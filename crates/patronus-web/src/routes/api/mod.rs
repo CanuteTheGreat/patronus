@@ -9,6 +9,7 @@ pub mod backup_targets;
 pub mod dashboard;
 pub mod device;
 pub mod firewall;
+pub mod generations;
 pub mod groups;
 pub mod ha;
 #[cfg(feature = "intrusion-detection")]
