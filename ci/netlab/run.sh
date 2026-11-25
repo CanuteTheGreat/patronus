@@ -62,6 +62,8 @@ cp ci/dashboard-page-e2e.py ci/a11y/vendor/axe.min.js "$OUT/"
 cp ci/revproxy-page-e2e.py "$OUT/"
 # lane J Kea DDNS UI scenario
 cp ci/kea-ddns-page-e2e.py "$OUT/"
+# lane N plugin settings UI scenario (lane-n-plugin-settings.sh) drives this Playwright script
+cp ci/plugin-settings-e2e.py "$OUT/"
 # lane J XDP data plane: the shipped BPF program source
 cp crates/patronus-ebpf/src/xdp_firewall.bpf.c "$OUT/"
 OLD_ENV=
