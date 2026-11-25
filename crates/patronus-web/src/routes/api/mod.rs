@@ -19,6 +19,7 @@ pub mod interfaces;
 #[cfg(feature = "ipsec")]
 pub mod ipsec_rw;
 pub mod lan;
+pub mod logs;
 pub mod network;
 pub mod packages;
 pub mod qos;
