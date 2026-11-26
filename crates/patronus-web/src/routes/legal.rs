@@ -14,6 +14,9 @@
 //! - `about.source_url`     address of the public source code.
 //! - `about.support_url`    where to support the project financially (one link on the About card).
 
+// Askama resolves the `t` / `crumb` / ... template filters (`{{ "key"|t }}`) here
+#[allow(unused_imports)]
+use crate::i18n::filters;
 use crate::state::AppState;
 use askama::Template;
 use axum::{
