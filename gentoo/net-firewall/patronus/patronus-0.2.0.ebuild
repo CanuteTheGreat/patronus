@@ -33,7 +33,7 @@ IUSE="
 	+monitoring prometheus netflow collectd
 	+captive-portal
 	intrusion-detection suricata snort
-	syslog igmp udp-relay rfc2136 tunnels nat64 l2tp upnp vrf web-proxy dynamic-routing sdwan
+	syslog igmp udp-relay rfc2136 tunnels lldp nat64 l2tp upnp vrf web-proxy dynamic-routing sdwan
 	+vlan qos +tc
 	certificates acme certbot
 	ldap radius +totp +plugins
@@ -103,6 +103,7 @@ RDEPEND="
 	syslog? ( app-admin/rsyslog )
 	igmp? ( net-misc/igmpproxy )
 	rfc2136? ( net-dns/bind-tools )
+	lldp? ( net-misc/lldpd )
 	nat64? ( net-proxy/tayga )
 	l2tp? ( net-dialup/xl2tpd net-dialup/ppp )
 	upnp? ( net-misc/miniupnpd[nftables] )
@@ -268,6 +269,7 @@ src_configure() {
 		$(usex udp-relay "udp-relay" "")
 		$(usex rfc2136 "rfc2136" "")
 		$(usex tunnels "tunnels" "")
+		$(usex lldp "lldp" "")
 		$(usex nat64 "nat64" "")
 		$(usex l2tp "l2tp" "")
 		$(usex upnp "upnp" "")
@@ -386,6 +388,7 @@ src_install() {
 		use udp-relay && webfeatures+=( udp-relay )
 		use rfc2136 && webfeatures+=( rfc2136 )
 		use tunnels && webfeatures+=( tunnels )
+		use lldp && webfeatures+=( lldp )
 		use nat64 && webfeatures+=( nat64 )
 		use l2tp && webfeatures+=( l2tp )
 		use upnp && webfeatures+=( upnp )
