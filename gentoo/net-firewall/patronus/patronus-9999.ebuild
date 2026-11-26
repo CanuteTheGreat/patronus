@@ -34,6 +34,7 @@ IUSE="
 	+captive-portal
 	intrusion-detection suricata snort
 	syslog igmp mdns udp-relay kea-ddns nat64 l2tp upnp vrf web-proxy reverse-proxy dynamic-routing sdwan
+	+bruteforce
 	+vlan qos +tc
 	certificates acme certbot
 	ldap radius +totp +plugins
@@ -265,6 +266,7 @@ src_configure() {
 		$(usex web-proxy "web-proxy" "")
 		$(usex reverse-proxy "reverse-proxy" "")
 		$(usex intrusion-detection "intrusion-detection" "")
+		$(usex bruteforce "bruteforce" "")
 		$(usex dynamic-routing "dynamic-routing" "")
 		$(usex sdwan "sdwan-edge" "")
 		$(usex ldap "ldap" "")
@@ -417,6 +419,7 @@ src_install() {
 		use web-proxy && webfeatures+=( web-proxy )
 		use reverse-proxy && webfeatures+=( reverse-proxy )
 		use intrusion-detection && webfeatures+=( intrusion-detection )
+		use bruteforce && webfeatures+=( bruteforce )
 		use dynamic-routing && webfeatures+=( dynamic-routing )
 		use sdwan && webfeatures+=( sdwan-edge )
 		# TLS backend and the live threat-feed / journald readers are optional web features now (the router tier
@@ -647,6 +650,7 @@ pkg_postinst() {
 	use multiwan && elog "  ✓ Multi-WAN with failover"
 	use ha && elog "  ✓ High Availability"
 	use intrusion-detection && elog "  ✓ IDS/IPS (Suricata)"
+	use bruteforce && elog "  ✓ Brute-force protection (SSH / web login bans)"
 	use qos && elog "  ✓ Traffic Shaping/QoS"
 	use certificates && use acme && elog "  ✓ ACME/Let's Encrypt"
 	use geoip && elog "  ✓ GeoIP blocking"
