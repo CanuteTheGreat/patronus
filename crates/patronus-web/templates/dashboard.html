@@ -78,6 +78,7 @@
 {% else if w.id == "vpn" %}{% include "widgets/vpn.html" %}
 {% else if w.id == "dhcp" %}{% include "widgets/dhcp.html" %}
 {% else if w.id == "traffic" %}{% include "widgets/traffic.html" %}
+{% else if w.id == "security" %}{% include "widgets/security.html" %}
 {% else if w.id == "system" %}{% include "widgets/system.html" %}
 {% else if w.id == "activity" %}{% include "widgets/activity.html" %}
 {% else if w.id == "network-interfaces" %}{% include "widgets/network-interfaces.html" %}
@@ -238,6 +239,26 @@
                     });
                 }).catch(function () {});
         }, secs * 1000);
+    }
+
+    // the Security widget: filled after the page is up (never blocks the dashboard)
+    var secCard = document.getElementById('security-card');
+    if (secCard) {
+        fetch('/api/security?cached=1', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+            var g = document.getElementById('security-grade'), s = document.getElementById('security-summary');
+            if (!d) { g.textContent = '?'; s.textContent = 'Security overview not available'; return; }
+            g.textContent = d.grade + ' \u00b7 ' + d.score;
+            if (d.counts.fail) secCard.classList.add('warning');
+            s.textContent = d.counts.fail + ' to fix, ' + d.counts.warn + ' to review, ' + d.counts.pass + ' passed';
+            return fetch('/api/security/feeds?hours=24', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (f) {
+                if (!f) return;
+                var on = f.threat.feeds.filter(function (x) { return x.enabled; });
+                var top = on.slice().sort(function (a, b) { return b.hits_24h - a.hits_24h; }).slice(0, 3).filter(function (x) { return x.hits_24h > 0; });
+                document.getElementById('security-feeds').textContent = on.length
+                    ? 'Threat feeds: ' + on.length + ' on' + (top.length ? ', hits 24 h: ' + top.map(function (x) { return x.name + ' ' + x.hits_24h; }).join(', ') : ', no hits in 24 h')
+                    : 'Threat feeds: none on';
+            });
+        }).catch(function () { document.getElementById('security-summary').textContent = 'Security overview not available'; });
     }
 
     // the System activity widget reads the cached sampler

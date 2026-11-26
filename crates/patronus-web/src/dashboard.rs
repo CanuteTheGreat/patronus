@@ -140,6 +140,14 @@ pub const REGISTRY: &[WidgetDef] = &[
         Gate::Always,
     ),
     w(
+        "security",
+        "Security",
+        true,
+        false,
+        MinRole::ReadOnly,
+        Gate::Always,
+    ),
+    w(
         "system",
         "System",
         true,
