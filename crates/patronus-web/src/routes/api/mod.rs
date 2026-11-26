@@ -6,6 +6,7 @@ pub mod activity;
 pub mod apikeys;
 pub mod authservers;
 pub mod backup_targets;
+pub mod bootenv;
 pub mod dashboard;
 pub mod device;
 pub mod firewall;
