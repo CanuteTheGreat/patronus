@@ -188,6 +188,8 @@ pub fn all() -> Vec<Arc<dyn Svc>> {
     v.push(Arc::new(crate::rfc2136::Rfc2136Svc));
     #[cfg(feature = "tunnels")]
     v.push(Arc::new(crate::tunnels::TunnelsSvc));
+    #[cfg(feature = "lldp")]
+    v.push(Arc::new(crate::lldp::LldpSvc));
     #[cfg(feature = "nat64")]
     v.push(Arc::new(crate::nat64::Nat64Svc));
     #[cfg(feature = "l2tp")]
@@ -289,6 +291,7 @@ pub const SVC_TABLES: &[&str] = &[
     "rfc2136_clients",
     "ip_tunnels",
     "ip_tunnel_routes",
+    "lldp_interfaces",
     "l2tp_users",
     "proxy_blocked",
     "vrf_instances",

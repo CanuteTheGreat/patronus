@@ -59,6 +59,7 @@ pub const LAN_TABLES: &[&str] = &[
     "rfc2136_clients",
     "ip_tunnels",
     "ip_tunnel_routes",
+    "lldp_interfaces",
     "l2tp_users",
     "proxy_blocked",
     "vrf_instances",
@@ -1010,6 +1011,8 @@ pub fn appliers_with(env: LanEnv) -> Vec<Arc<dyn patronus_config::Applier>> {
     v.push(Arc::new(crate::rfc2136::Rfc2136Applier::default()));
     #[cfg(feature = "tunnels")]
     v.push(Arc::new(crate::tunnels::TunnelsApplier));
+    #[cfg(feature = "lldp")]
+    v.push(Arc::new(crate::lldp::LldpApplier::default()));
     #[cfg(feature = "nat64")]
     v.push(Arc::new(crate::nat64::Nat64Applier::default()));
     #[cfg(feature = "l2tp")]
