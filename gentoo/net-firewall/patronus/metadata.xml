@@ -36,6 +36,7 @@
 		<flag name="rfc2136">Dynamic DNS client for your own DNS server (RFC 2136 UPDATE signed with a TSIG key, nsupdate from bind-tools)</flag>
 		<flag name="tunnels">IP tunnels: IPIP, 6in4 (SIT, tunnel brokers) and GIF-style generic IPv4/IPv6-in-IPv4 tunnels (kernel links, no extra package)</flag>
 		<flag name="mdns">mDNS repeater: Bonjour/AirPlay/printer discovery across LAN segments (avahi-daemon reflector)</flag>
+		<flag name="lldp">LLDP: announce the router to switches and list link neighbours (lldpd)</flag>
 		<flag name="nat64">NAT64 / DNS64 for IPv6-only clients (tayga + Unbound)</flag>
 		<flag name="l2tp">L2TP server with PPP users (xl2tpd)</flag>
 		<flag name="sdwan">SD-WAN edge agent: join a Patronus SD-WAN overlay (WireGuard mesh, endpoint failover, path reporting)</flag>

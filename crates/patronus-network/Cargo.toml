@@ -42,6 +42,7 @@ kea-ddns = ["dhcp"]
 rfc2136 = []
 # IP-in-IP / 6in4 / GIF-style tunnels: kernel links driven by `ip`, no extra package
 tunnels = []
+lldp = []
 nat64 = []
 l2tp = []
 upnp = []
