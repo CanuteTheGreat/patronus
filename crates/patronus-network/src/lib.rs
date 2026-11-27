@@ -111,10 +111,10 @@ pub mod igmp;
 pub mod keaddns;
 #[cfg(feature = "mdns")]
 pub mod mdns;
-#[cfg(feature = "udp-relay")]
-pub mod udprelay;
 #[cfg(feature = "tftp")]
 pub mod tftp;
+#[cfg(feature = "udp-relay")]
+pub mod udprelay;
 
 #[cfg(feature = "nat64")]
 pub mod nat64;
