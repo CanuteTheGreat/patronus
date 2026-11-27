@@ -425,6 +425,7 @@ async fn features() -> axum::Json<serde_json::Value> {
         "mdns",
         "udp-relay",
         "kea-ddns",
+        "tftp",
         "nat64",
         "upnp",
         "vrf",
@@ -583,6 +584,10 @@ pub fn absent_features(
             "UDP broadcast relay (discovery across segments)",
         ),
         ("kea-ddns", "Kea DDNS (register DHCP clients in DNS)"),
+        (
+            "tftp",
+            "TFTP server (network boot, firmware and config transfers)",
+        ),
         ("nat64", "NAT64 / DNS64"),
         ("upnp", "UPnP / NAT-PMP"),
         ("vrf", "VRFs"),

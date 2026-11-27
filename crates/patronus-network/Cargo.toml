@@ -38,6 +38,8 @@ mdns = []
 udp-relay = []
 # Kea DDNS: DHCP clients registered in DNS (Kea D2 + a built-in RFC 2136 receiver feeding Unbound)
 kea-ddns = ["dhcp"]
+# TFTP server: built-in engine (`patronus tftp run`), no external daemon
+tftp = []
 nat64 = []
 l2tp = []
 upnp = []

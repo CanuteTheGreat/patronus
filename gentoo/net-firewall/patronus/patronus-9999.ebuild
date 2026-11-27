@@ -33,7 +33,7 @@ IUSE="
 	+monitoring prometheus netflow collectd
 	+captive-portal
 	intrusion-detection suricata snort
-	syslog igmp mdns udp-relay kea-ddns nat64 l2tp upnp vrf web-proxy reverse-proxy dynamic-routing sdwan
+	syslog igmp mdns udp-relay kea-ddns tftp nat64 l2tp upnp vrf web-proxy reverse-proxy dynamic-routing sdwan
 	+vlan qos +tc
 	certificates acme certbot
 	ldap radius +totp +plugins
@@ -251,6 +251,7 @@ src_configure() {
 		$(usex igmp "igmp" "")
 		$(usex udp-relay "udp-relay" "")
 		$(usex kea-ddns "kea-ddns" "")
+		$(usex tftp "tftp" "")
 		$(usex mdns "mdns" "")
 		$(usex nat64 "nat64" "")
 		$(usex l2tp "l2tp" "")
@@ -402,6 +403,7 @@ src_install() {
 		use igmp && webfeatures+=( igmp )
 		use udp-relay && webfeatures+=( udp-relay )
 		use kea-ddns && webfeatures+=( kea-ddns )
+		use tftp && webfeatures+=( tftp )
 		use mdns && webfeatures+=( mdns )
 		use nat64 && webfeatures+=( nat64 )
 		use l2tp && webfeatures+=( l2tp )

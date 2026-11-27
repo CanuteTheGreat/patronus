@@ -211,6 +211,12 @@ enum Commands {
         action: KeaDdnsCommands,
     },
 
+    /// TFTP server (USE=tftp)
+    Tftp {
+        #[command(subcommand)]
+        action: TftpCommands,
+    },
+
     /// UDP broadcast relay (USE=udp-relay)
     UdpRelay {
         #[command(subcommand)]
@@ -455,6 +461,21 @@ enum KeaDdnsCommands {
         stats: Option<PathBuf>,
     },
     /// Print the Kea DDNS configuration the stored settings resolve to (the secret is hidden)
+    Show,
+}
+
+#[derive(Subcommand)]
+enum TftpCommands {
+    /// Run the server (what the patronus-daemon@tftp service does)
+    Run {
+        /// Generated server configuration (JSON)
+        #[arg(long)]
+        conf: PathBuf,
+        /// Where to write the counters (JSON), refreshed every 2 s
+        #[arg(long)]
+        stats: Option<PathBuf>,
+    },
+    /// Print the configuration the server would run with, from the store
     Show,
 }
 
@@ -808,6 +829,10 @@ async fn main() -> anyhow::Result<()> {
 
         Commands::KeaDdns { action } => {
             commands::keaddns::run(action, cli.db).await?;
+        }
+
+        Commands::Tftp { action } => {
+            commands::tftp::run(action, cli.db).await?;
         }
 
         Commands::UdpRelay { action } => {
