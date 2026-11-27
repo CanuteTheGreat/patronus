@@ -105,12 +105,12 @@ pub mod syslog;
 #[cfg(feature = "netflow")]
 pub mod netflow;
 
-#[cfg(feature = "igmp")]
-pub mod igmp;
 #[cfg(feature = "kea-ddns")]
 pub mod keaddns;
 #[cfg(feature = "certs")]
 pub mod certs;
+#[cfg(feature = "igmp")]
+pub mod igmp;
 #[cfg(feature = "mdns")]
 pub mod mdns;
 #[cfg(feature = "udp-relay")]
