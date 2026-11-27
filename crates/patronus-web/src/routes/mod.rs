@@ -587,6 +587,10 @@ pub fn absent_features(
         ("rfc2136", "Dynamic DNS (RFC 2136, TSIG)"),
         ("tunnels", "IP tunnels (IPIP, 6in4, GIF)"),
         ("lldp", "LLDP (announce this router, list switch neighbours)"),
+        (
+            "lldp",
+            "LLDP (announce this router, list switch neighbours)",
+        ),
         ("nat64", "NAT64 / DNS64"),
         ("upnp", "UPnP / NAT-PMP"),
         ("vrf", "VRFs"),

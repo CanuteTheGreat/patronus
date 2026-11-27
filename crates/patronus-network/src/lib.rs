@@ -109,6 +109,8 @@ pub mod netflow;
 pub mod igmp;
 #[cfg(feature = "kea-ddns")]
 pub mod keaddns;
+#[cfg(feature = "lldp")]
+pub mod lldp;
 #[cfg(feature = "mdns")]
 pub mod mdns;
 #[cfg(feature = "rfc2136")]
@@ -119,8 +121,6 @@ pub mod udprelay;
 pub mod tunnels;
 #[cfg(feature = "udp-relay")]
 pub mod udprelay;
-#[cfg(feature = "lldp")]
-pub mod lldp;
 
 #[cfg(feature = "nat64")]
 pub mod nat64;
