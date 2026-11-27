@@ -12,6 +12,7 @@ pub mod declarative;
 pub mod defaults;
 pub mod mgmt;
 pub mod migrate;
+pub mod netmap;
 pub mod policy;
 pub mod seg;
 pub mod seg_wifi;
