@@ -109,6 +109,8 @@ pub mod netflow;
 pub mod igmp;
 #[cfg(feature = "kea-ddns")]
 pub mod keaddns;
+#[cfg(feature = "certs")]
+pub mod certs;
 #[cfg(feature = "mdns")]
 pub mod mdns;
 #[cfg(feature = "udp-relay")]

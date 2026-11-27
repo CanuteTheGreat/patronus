@@ -423,6 +423,7 @@ async fn features() -> axum::Json<serde_json::Value> {
         "netflow",
         "igmp",
         "mdns",
+        "certs",
         "udp-relay",
         "kea-ddns",
         "nat64",
@@ -578,6 +579,7 @@ pub fn absent_features(
         ("netflow", "NetFlow export"),
         ("igmp", "IGMP proxy"),
         ("mdns", "mDNS repeater (device discovery across networks)"),
+        ("certs", "Certificates (ACME)"),
         (
             "udp-relay",
             "UDP broadcast relay (discovery across segments)",
