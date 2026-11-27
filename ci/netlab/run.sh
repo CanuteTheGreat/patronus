@@ -66,6 +66,7 @@ cp ci/kea-ddns-page-e2e.py "$OUT/"
 cp ci/plugin-settings-e2e.py "$OUT/"
 # lane J NTP UI scenario
 cp ci/ntp-page-e2e.py "$OUT/"
+cp ci/dns-filter-e2e.py "$OUT/"
 # lane J XDP data plane: the shipped BPF program source
 cp crates/patronus-ebpf/src/xdp_firewall.bpf.c "$OUT/"
 OLD_ENV=
