@@ -186,7 +186,7 @@ pub async fn serve(
                     let _g = lock.lock().await;
                     // same guard as `patronus apply`: never put a port's settings on the wrong
                     // NIC (a failed boot-time NIC identity restore); the lockdown stays loaded
-                    match crate::nic_names::misassigned_refusal(&store).await {
+                    match registry.refusal(&store).await {
                         Some(why) => reply(&Err(why)),
                         None => {
                             tracing::info!("applyd: applying {}", a.name());

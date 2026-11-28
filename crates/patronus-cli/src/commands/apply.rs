@@ -25,6 +25,10 @@ use std::path::{Path, PathBuf};
 /// Every applier this binary knows about.
 pub fn registry() -> ApplierRegistry {
     let r = ApplierRegistry::new()
+        // NIC identity: nothing is applied while a port is carried by the wrong NIC
+        .with_guard(std::sync::Arc::new(
+            patronus_network::nic_names::IdentityGuard,
+        ))
         // --- Phase::Sysctl (lane A) ---
         .with(patronus_network::SysctlApplier::default())
         // --- Phase::Interfaces (lane C: interfaces, VLANs, bonds, bridges) ---
@@ -310,7 +314,8 @@ async fn identity_guard(store: &ConfigStore, phases: Option<&[Phase]>) -> anyhow
             .load_lockdown_except(store, Some(&ex))
             .await
         {
-            Ok(()) => "lockdown ruleset loaded: management only on ports whose NIC is verified".to_string(),
+            Ok(()) => "lockdown ruleset loaded: management only on ports whose NIC is verified"
+                .to_string(),
             Err(e) => e.to_string(),
         }
     } else {

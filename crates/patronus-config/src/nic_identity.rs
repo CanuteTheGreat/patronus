@@ -222,7 +222,10 @@ impl BootReport {
                 "NIC identity: recorded {} = permanent MAC {}{}",
                 p.name,
                 p.hw_mac,
-                p.bus_hint.as_deref().map(|b| format!(" at {b}")).unwrap_or_default()
+                p.bus_hint
+                    .as_deref()
+                    .map(|b| format!(" at {b}"))
+                    .unwrap_or_default()
             )
         }));
         v.extend(
@@ -267,7 +270,8 @@ pub fn valid_pin_name(n: &str) -> bool {
         && n != ".."
         && !n.starts_with(PARK_PREFIX)
         && !n.starts_with(TMP_PREFIX)
-        && n.bytes().all(|c| c.is_ascii_graphic() && c != b'/' && c != b':')
+        && n.bytes()
+            .all(|c| c.is_ascii_graphic() && c != b'/' && c != b':')
 }
 
 enum Res<'a> {
@@ -300,12 +304,7 @@ fn resolve<'a>(pin: &Pin, observed: &'a [NicObservation]) -> Res<'a> {
     }
 }
 
-fn warn(
-    kind: NicWarningKind,
-    names: &ConfigNames,
-    iface: &str,
-    message: String,
-) -> NicWarning {
+fn warn(kind: NicWarningKind, names: &ConfigNames, iface: &str, message: String) -> NicWarning {
     NicWarning {
         kind,
         interface: iface.to_string(),
@@ -421,11 +420,7 @@ fn no_identity(
 /// [`PARK_PREFIX`]). Anything else blocks it, and a blocked rename blocks every rename that
 /// needed its NIC to move away (computed to a fixpoint, so the plan never puts two NICs on one
 /// name).
-pub fn plan_restore(
-    pins: &[Pin],
-    observed: &[NicObservation],
-    names: &ConfigNames,
-) -> RestorePlan {
+pub fn plan_restore(pins: &[Pin], observed: &[NicObservation], names: &ConfigNames) -> RestorePlan {
     let mut p = RestorePlan::default();
     let ok = resolve_all(pins, observed, names, &mut p.warnings);
     let pinned_macs: HashSet<&str> = pins.iter().map(|p| p.hw_mac.as_str()).collect();
@@ -453,10 +448,7 @@ pub fn plan_restore(
             if moving.contains(&o.ifindex) {
                 continue;
             }
-            let unpinned = o
-                .hw_mac
-                .as_deref()
-                .is_none_or(|m| !pinned_macs.contains(m));
+            let unpinned = o.hw_mac.as_deref().is_none_or(|m| !pinned_macs.contains(m));
             if o.physical && unpinned {
                 parks.insert(o.ifindex, o);
                 continue;
@@ -825,7 +817,8 @@ fn is_pci_addr(s: &str) -> bool {
         && b[4] == b':'
         && b[7] == b':'
         && b[10] == b'.'
-        && s.bytes().all(|c| c.is_ascii_hexdigit() || c == b':' || c == b'.')
+        && s.bytes()
+            .all(|c| c.is_ascii_hexdigit() || c == b':' || c == b'.')
 }
 
 /// Bus hint from the resolved `device` link of a NIC: `pci:<addr>` for a PCI function, else
@@ -858,7 +851,11 @@ pub fn observe_from(
     let Ok(rd) = std::fs::read_dir(sys_net) else {
         return v;
     };
-    let read = |p: &Path| std::fs::read_to_string(p).ok().map(|s| s.trim().to_string());
+    let read = |p: &Path| {
+        std::fs::read_to_string(p)
+            .ok()
+            .map(|s| s.trim().to_string())
+    };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         let dir = e.path();

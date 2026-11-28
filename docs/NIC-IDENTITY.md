@@ -78,11 +78,14 @@ Nothing is guessed. These are reported and left exactly as they are:
 ## The guard in `patronus apply`
 
 `patronus apply` (boot, reload, the second boot pass, rollback), applyd and the web UI never
-rename a link. `patronus apply` checks the live state first ([`check`]): a configured port name
+rename a link. Every apply through the shipped applier registry (`patronus apply`, the root
+broker `patronus applyd` that the web UI uses, the GitOps engine) first checks the live state
+([`check`], `ApplierRegistry::with_guard`): a configured port name
 that is carried by a card pinned to another name, or whose own pinned card is present under
 another name while an unknown card has the name, is **misassigned**. Configuring it would put
 that port's settings on another cable (the LAN's management access on the WAN, the WAN's DHCP
-client on the LAN). The apply then configures nothing, loads a lockdown ruleset whose
+client on the LAN). Nothing is applied then (applyd and GitOps answer with the reason and
+GitOps puts the store back); `patronus apply` also loads a lockdown ruleset whose
 anti-lockout access is open only on ports whose card is verified (never on a misassigned port and
 never on "any interface"; with none left, only the console works), prints why on the console and
 exits with an error. A reboot (which runs the restore again) or a re-pin resolves it.

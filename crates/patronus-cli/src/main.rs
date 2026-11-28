@@ -925,7 +925,9 @@ async fn main() -> anyhow::Result<()> {
             NicIdentityCommands::Pin { name, replace } => {
                 commands::nic_identity::pin(cli.db, name, replace).await?
             }
-            NicIdentityCommands::Unpin { name } => commands::nic_identity::unpin(cli.db, name).await?,
+            NicIdentityCommands::Unpin { name } => {
+                commands::nic_identity::unpin(cli.db, name).await?
+            }
         },
 
         #[cfg(feature = "wifi-ap")]

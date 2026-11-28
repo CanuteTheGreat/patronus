@@ -2010,12 +2010,16 @@ mod tests {
         assert!(l.contains("policy drop"), "{l}");
         assert!(!l.contains("tcp dport"), "no anti-lockout anywhere: {l}");
         let none: std::collections::BTreeSet<String> = Default::default();
-        let l = FirewallApplier.render_lockdown_except(&s, Some(&none)).await;
+        let l = FirewallApplier
+            .render_lockdown_except(&s, Some(&none))
+            .await;
         assert!(l.contains("iifname \"eth1\" tcp dport"), "{l}");
         assert!(!l.contains("eth0\" tcp dport"), "{l}");
         // no roles at all: the plain lockdown widens to any interface, the identity one does not
         let bare = ConfigStore::open_in_memory().await.unwrap();
-        let l = FirewallApplier.render_lockdown_except(&bare, Some(&none)).await;
+        let l = FirewallApplier
+            .render_lockdown_except(&bare, Some(&none))
+            .await;
         assert!(!l.contains("tcp dport"), "{l}");
     }
 

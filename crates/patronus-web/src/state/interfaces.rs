@@ -800,56 +800,57 @@ impl InterfacesManager {
         }
         let pin_after = role.is_some();
         let target = name.clone();
-        let rep = self.mutate(format!("interface {name}"), client, u.force, move |c| {
-            let i: &mut IfaceConfig = c.iface_mut(&name);
-            i.role = role;
-            if let Some(e) = u.enabled {
-                i.enabled = e;
-            }
-            i.ipv4_mode = ipv4_mode;
-            i.ipv4 = if ipv4_mode == V4Mode::Static {
-                ipv4
-            } else {
-                Vec::new()
-            };
-            i.gateway4 = if ipv4_mode == V4Mode::Static {
-                gateway4
-            } else {
-                None
-            };
-            i.ipv6_mode = ipv6_mode;
-            i.ipv6 = if ipv6_mode == V6Mode::Static {
-                ipv6
-            } else {
-                Vec::new()
-            };
-            i.gateway6 = if ipv6_mode == V6Mode::Static {
-                gateway6
-            } else {
-                None
-            };
-            i.pd_downstream = if ipv6_mode == V6Mode::Dhcp6 {
-                pd_downstream
-            } else {
-                Vec::new()
-            };
-            i.mtu = u.mtu.filter(|m| *m > 0);
-            i.metric = u.metric.filter(|m| *m > 0);
-            i.dhcp6_duid = if ipv6_mode == V6Mode::Dhcp6 {
-                dhcp6_duid
-            } else {
-                None
-            };
-            i.dhcp6_iaid = if ipv6_mode == V6Mode::Dhcp6 {
-                u.dhcp6_iaid
-            } else {
-                None
-            };
-            i.mac = mac;
-            i.description = opt(&u.description);
-            Ok(())
-        })
-        .await?;
+        let rep = self
+            .mutate(format!("interface {name}"), client, u.force, move |c| {
+                let i: &mut IfaceConfig = c.iface_mut(&name);
+                i.role = role;
+                if let Some(e) = u.enabled {
+                    i.enabled = e;
+                }
+                i.ipv4_mode = ipv4_mode;
+                i.ipv4 = if ipv4_mode == V4Mode::Static {
+                    ipv4
+                } else {
+                    Vec::new()
+                };
+                i.gateway4 = if ipv4_mode == V4Mode::Static {
+                    gateway4
+                } else {
+                    None
+                };
+                i.ipv6_mode = ipv6_mode;
+                i.ipv6 = if ipv6_mode == V6Mode::Static {
+                    ipv6
+                } else {
+                    Vec::new()
+                };
+                i.gateway6 = if ipv6_mode == V6Mode::Static {
+                    gateway6
+                } else {
+                    None
+                };
+                i.pd_downstream = if ipv6_mode == V6Mode::Dhcp6 {
+                    pd_downstream
+                } else {
+                    Vec::new()
+                };
+                i.mtu = u.mtu.filter(|m| *m > 0);
+                i.metric = u.metric.filter(|m| *m > 0);
+                i.dhcp6_duid = if ipv6_mode == V6Mode::Dhcp6 {
+                    dhcp6_duid
+                } else {
+                    None
+                };
+                i.dhcp6_iaid = if ipv6_mode == V6Mode::Dhcp6 {
+                    u.dhcp6_iaid
+                } else {
+                    None
+                };
+                i.mac = mac;
+                i.description = opt(&u.description);
+                Ok(())
+            })
+            .await?;
         if pin_after {
             self.pin_assigned(&target).await;
         }
@@ -1386,7 +1387,11 @@ mod tests {
         let pins = store.nic_pins().await.unwrap();
         assert_eq!(pins.len(), 1, "{pins:?}");
         assert_eq!(
-            (pins[0].name.as_str(), pins[0].hw_mac.as_str(), pins[0].source.as_str()),
+            (
+                pins[0].name.as_str(),
+                pins[0].hw_mac.as_str(),
+                pins[0].source.as_str()
+            ),
             ("eth1", "52:54:00:aa:00:01", "assigned")
         );
         // pins are not configuration: the save above made a revision without them
@@ -1395,17 +1400,34 @@ mod tests {
         // an absent NIC cannot be re-pinned; a pinned name on another card needs an explicit re-pin
         let mut u = static_lan("192.168.1.1/24");
         u.repin = true;
-        let e = m.update_interface("nosuchnic9", u, admin()).await.unwrap_err().to_string();
+        let e = m
+            .update_interface("nosuchnic9", u, admin())
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("Invalid"), "{e}");
         let m = m.with_nic_observer(two_nics_swapped);
-        let e = m.pin_interface("eth1", false).await.unwrap_err().to_string();
+        let e = m
+            .pin_interface("eth1", false)
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("Invalid") && e.contains("re-pin"), "{e}");
         m.update_interface("eth1", static_lan("192.168.1.1/24"), admin())
             .await
             .unwrap();
-        assert_eq!(store.nic_pins().await.unwrap()[0].hw_mac, "52:54:00:aa:00:01", "kept");
+        assert_eq!(
+            store.nic_pins().await.unwrap()[0].hw_mac,
+            "52:54:00:aa:00:01",
+            "kept"
+        );
         m.unpin_interface("eth1").await.unwrap();
-        assert!(m.unpin_interface("eth1").await.unwrap_err().to_string().contains("Invalid"));
+        assert!(m
+            .unpin_interface("eth1")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Invalid"));
     }
 
     #[tokio::test]
@@ -1416,15 +1438,28 @@ mod tests {
         m.pin_interface("eth1", false).await.unwrap();
         let o = m.overview(admin()).await.unwrap();
         assert_eq!(o["nic_identity"]["pins"].as_array().unwrap().len(), 2);
-        assert_eq!(o["nic_identity"]["check"]["verified"], json!(["eth0", "eth1"]));
-        assert!(o["problems"].as_array().unwrap().is_empty(), "{}", o["problems"]);
+        assert_eq!(
+            o["nic_identity"]["check"]["verified"],
+            json!(["eth0", "eth1"])
+        );
+        assert!(
+            o["problems"].as_array().unwrap().is_empty(),
+            "{}",
+            o["problems"]
+        );
         // the kernel swapped the names and nothing restored them: unsafe, and the page says so
         let m = m.with_nic_observer(two_nics_swapped);
         let o = m.overview(admin()).await.unwrap();
-        assert_eq!(o["nic_identity"]["check"]["misassigned"], json!(["eth0", "eth1"]));
+        assert_eq!(
+            o["nic_identity"]["check"]["misassigned"],
+            json!(["eth0", "eth1"])
+        );
         let p = o["problems"].as_array().unwrap();
-        assert!(p.iter().any(|x| x["kind"] == "misassigned"
-            && x["message"].as_str().unwrap().contains("WAN (eth0)")), "{p:?}");
+        assert!(
+            p.iter().any(|x| x["kind"] == "misassigned"
+                && x["message"].as_str().unwrap().contains("WAN (eth0)")),
+            "{p:?}"
+        );
         // what the boot restore did is shown and survives page loads (nothing here rewrites it)
         let rep = patronus_config::nic_identity::BootReport {
             checked_at: 1,
@@ -1443,7 +1478,10 @@ mod tests {
         for _ in 0..2 {
             let n = m.nic_identity_overview().await.unwrap();
             assert_eq!(n["boot_report"]["renames"][0]["from"], "enp0s3");
-            assert!(n["boot_lines"][0].as_str().unwrap().contains("WAN port came up as enp0s3"));
+            assert!(n["boot_lines"][0]
+                .as_str()
+                .unwrap()
+                .contains("WAN port came up as enp0s3"));
         }
     }
 

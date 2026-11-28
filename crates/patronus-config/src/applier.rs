@@ -178,11 +178,19 @@ impl ApplyRunReport {
     }
 }
 
+/// A check every apply through a registry passes first (NIC identity: never configure a port
+/// that is carried by the wrong NIC). `Some(reason)` refuses the whole apply.
+#[async_trait]
+pub trait ApplyGuard: Send + Sync {
+    async fn refuse(&self, store: &ConfigStore) -> Option<String>;
+}
+
 /// The set of appliers a binary knows about. Built once per binary (see
 /// `patronus-cli/src/commands/apply.rs::registry`).
 #[derive(Default, Clone)]
 pub struct ApplierRegistry {
     appliers: Vec<Arc<dyn Applier>>,
+    guard: Option<Arc<dyn ApplyGuard>>,
 }
 
 impl ApplierRegistry {
@@ -194,6 +202,21 @@ impl ApplierRegistry {
     pub fn with(mut self, a: impl Applier + 'static) -> Self {
         self.register(Arc::new(a));
         self
+    }
+
+    /// Every apply through this registry ([`apply_all`](Self::apply_all), GitOps, the root
+    /// broker) asks `g` first.
+    pub fn with_guard(mut self, g: Arc<dyn ApplyGuard>) -> Self {
+        self.guard = Some(g);
+        self
+    }
+
+    /// Why applying is refused right now, if it is.
+    pub async fn refusal(&self, store: &ConfigStore) -> Option<String> {
+        match &self.guard {
+            Some(g) => g.refuse(store).await,
+            None => None,
+        }
     }
 
     pub fn register(&mut self, a: Arc<dyn Applier>) {
@@ -234,11 +257,21 @@ impl ApplierRegistry {
     /// config must not keep the firewall from loading at boot.
     pub async fn apply_all(&self, store: &ConfigStore, phases: Option<&[Phase]>) -> ApplyRunReport {
         let mut run = ApplyRunReport::default();
+        let refused = self.refusal(store).await;
         for a in self.ordered() {
             if let Some(p) = phases {
                 if !p.contains(&a.phase()) {
                     continue;
                 }
+            }
+            if let Some(why) = &refused {
+                run.outcomes.push(ApplierOutcome {
+                    applier: a.name(),
+                    phase: a.phase(),
+                    report: None,
+                    error: Some(why.clone()),
+                });
+                continue;
             }
             tracing::info!("applying {} ({})", a.name(), a.phase().as_str());
             let outcome = match a.apply(store).await {
@@ -424,6 +457,24 @@ mod tests {
 
         log.lock().unwrap().clear();
         let run = reg.apply_all(&store, Some(&[Phase::Firewall])).await;
+        // a guard refuses every applier, and none of them runs
+        struct No;
+        #[async_trait]
+        impl ApplyGuard for No {
+            async fn refuse(&self, _s: &ConfigStore) -> Option<String> {
+                Some("ports on the wrong NIC".into())
+            }
+        }
+        let before = log.lock().unwrap().len();
+        let guarded = reg.clone().with_guard(Arc::new(No));
+        let r = guarded.apply_all(&store, None).await;
+        assert!(
+            !r.ok()
+                && r.outcomes
+                    .iter()
+                    .all(|o| o.error.as_deref() == Some("ports on the wrong NIC"))
+        );
+        assert_eq!(log.lock().unwrap().len(), before, "nothing applied");
         assert!(run.ok());
         assert_eq!(*log.lock().unwrap(), vec!["firewall"]);
     }

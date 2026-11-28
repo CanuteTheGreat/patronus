@@ -9,8 +9,8 @@
 
 use crate::netconf::NetConfig;
 use patronus_config::nic_identity::{
-    self, BootReport, Check, ConfigNames, LinkOps, NicObservation, NicWarning, NicWarningKind,
-    Pin, RenameWhy,
+    self, BootReport, Check, ConfigNames, LinkOps, NicObservation, NicWarning, NicWarningKind, Pin,
+    RenameWhy,
 };
 use patronus_config::ConfigStore;
 use patronus_core::{Error, Result};
@@ -153,11 +153,12 @@ pub async fn config_names(store: &ConfigStore) -> Result<ConfigNames> {
     }
     // WireGuard links (lane F) are created by Patronus too; the table exists only with that lane
     let pool = store.pool()?;
-    let has_wg: Option<String> =
-        sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'wg_interfaces'")
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| Error::Config(format!("NIC identity: {e}")))?;
+    let has_wg: Option<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'wg_interfaces'",
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| Error::Config(format!("NIC identity: {e}")))?;
     if has_wg.is_some() {
         for r in sqlx::query("SELECT name FROM wg_interfaces")
             .fetch_all(pool)
@@ -193,6 +194,18 @@ pub async fn misassigned_refusal(store: &ConfigStore) -> Option<String> {
     }
 }
 
+/// The registry guard (`ApplierRegistry::with_guard`): every apply through the shipped
+/// registry (boot apply, the root broker, GitOps) is refused while a configured port is carried
+/// by the wrong NIC.
+pub struct IdentityGuard;
+
+#[async_trait::async_trait]
+impl patronus_config::applier::ApplyGuard for IdentityGuard {
+    async fn refuse(&self, store: &ConfigStore) -> Option<String> {
+        misassigned_refusal(store).await
+    }
+}
+
 /// Record pins for present NICs nobody pinned yet, when that is safe (see
 /// [`nic_identity::learn_candidates`]). Never renames anything.
 pub async fn learn_live(store: &ConfigStore) -> Result<(Vec<Pin>, Option<NicWarning>)> {
@@ -219,7 +232,14 @@ fn udev_settle() {
 /// Without `boot` it refuses to touch a link that is up (and stores no report unless it
 /// renamed something).
 pub async fn restore(store: &ConfigStore, boot: bool) -> Result<BootReport> {
-    restore_with(store, boot, &mut IpLink, &observe_live, boot.then_some(udev_settle as fn())).await
+    restore_with(
+        store,
+        boot,
+        &mut IpLink,
+        &observe_live,
+        boot.then_some(udev_settle as fn()),
+    )
+    .await
 }
 
 /// [`restore`] with the kernel side injected (tests).
@@ -255,7 +275,11 @@ pub async fn restore_with(
             .iter()
             .any(|o| o.name == r.to && o.hw_mac.is_some() && o.hw_mac == r.hw_mac);
         if !ok {
-            let e = format!("after renaming, {} is not the NIC with MAC {}", r.to, r.hw_mac.as_deref().unwrap_or("?"));
+            let e = format!(
+                "after renaming, {} is not the NIC with MAC {}",
+                r.to,
+                r.hw_mac.as_deref().unwrap_or("?")
+            );
             rep.error = Some(match rep.error.take() {
                 Some(p) => format!("{p}; {e}"),
                 None => e,
@@ -358,21 +382,37 @@ mod tests {
         let st = store_wan_lan().await;
         // as installed: learn
         let k = FakeKernel::new(&[(2, "ens18", A), (3, "ens19", B)]);
-        let r = restore_with(&st, true, &mut Ops(&k), &|| k.observe(), None).await.unwrap();
+        let r = restore_with(&st, true, &mut Ops(&k), &|| k.observe(), None)
+            .await
+            .unwrap();
         assert_eq!(r.learned.len(), 2, "{r:?}");
         assert!(r.renames.is_empty() && r.error.is_none());
         // same disk, NICs on other slots: names come back, nothing new learned
         let k = FakeKernel::new(&[(2, "enp0s3", A), (3, "enp0s4", B)]);
-        let r = restore_with(&st, true, &mut Ops(&k), &|| k.observe(), None).await.unwrap();
+        let r = restore_with(&st, true, &mut Ops(&k), &|| k.observe(), None)
+            .await
+            .unwrap();
         assert_eq!(r.error, None);
         assert_eq!((k.name(2), k.name(3)), ("ens18".into(), "ens19".into()));
         assert!(r.learned.is_empty());
-        assert_eq!(st.nic_boot_report().await.unwrap().unwrap().renames.len(), 2, "the UI sees the moved NICs");
+        assert_eq!(
+            st.nic_boot_report().await.unwrap().unwrap().renames.len(),
+            2,
+            "the UI sees the moved NICs"
+        );
         // swapped names
         let k = FakeKernel::new(&[(2, "ens19", A), (3, "ens18", B), (4, "ens20", C)]);
-        let r = restore_with(&st, true, &mut Ops(&k), &|| k.observe(), None).await.unwrap();
+        let r = restore_with(&st, true, &mut Ops(&k), &|| k.observe(), None)
+            .await
+            .unwrap();
         assert_eq!((k.name(2), k.name(3)), ("ens18".into(), "ens19".into()));
-        assert_eq!(r.learned.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["ens20"]);
+        assert_eq!(
+            r.learned
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["ens20"]
+        );
         // the configuration was never rewritten: roles still name ens18 / ens19
         let roles: BTreeMap<_, _> = st.interface_roles().await.unwrap().into_iter().collect();
         assert_eq!(roles.get("ens18").map(String::as_str), Some("wan"));
@@ -383,10 +423,18 @@ mod tests {
     async fn an_upgraded_box_that_already_lost_its_names_learns_nothing() {
         let st = store_wan_lan().await;
         let k = FakeKernel::new(&[(2, "enp0s3", A), (3, "enp0s4", B)]);
-        let r = restore_with(&st, true, &mut Ops(&k), &|| k.observe(), None).await.unwrap();
+        let r = restore_with(&st, true, &mut Ops(&k), &|| k.observe(), None)
+            .await
+            .unwrap();
         assert!(r.learned.is_empty() && r.renames.is_empty());
-        assert!(r.warnings.iter().any(|w| w.kind == NicWarningKind::LearnHeld));
-        assert!(r.warnings.iter().any(|w| w.kind == NicWarningKind::NoIdentity));
+        assert!(r
+            .warnings
+            .iter()
+            .any(|w| w.kind == NicWarningKind::LearnHeld));
+        assert!(r
+            .warnings
+            .iter()
+            .any(|w| w.kind == NicWarningKind::NoIdentity));
         assert!(st.nic_pins().await.unwrap().is_empty());
     }
 
@@ -394,13 +442,21 @@ mod tests {
     async fn outside_boot_an_up_link_is_not_renamed_and_no_report_is_overwritten() {
         let st = store_wan_lan().await;
         let k = FakeKernel::new(&[(2, "ens18", A), (3, "ens19", B)]);
-        restore_with(&st, true, &mut Ops(&k), &|| k.observe(), None).await.unwrap();
+        restore_with(&st, true, &mut Ops(&k), &|| k.observe(), None)
+            .await
+            .unwrap();
         let before = st.nic_boot_report().await.unwrap().unwrap();
         let k = FakeKernel::new(&[(2, "ens19", A), (3, "ens18", B)]);
         k.0.lock().unwrap().get_mut(&2).unwrap().2 = true;
-        let r = restore_with(&st, false, &mut Ops(&k), &|| k.observe(), None).await.unwrap();
+        let r = restore_with(&st, false, &mut Ops(&k), &|| k.observe(), None)
+            .await
+            .unwrap();
         assert!(r.error.as_deref().unwrap().contains("up"), "{r:?}");
-        assert_eq!((k.name(2), k.name(3)), ("ens19".into(), "ens18".into()), "untouched");
+        assert_eq!(
+            (k.name(2), k.name(3)),
+            ("ens19".into(), "ens18".into()),
+            "untouched"
+        );
         assert_eq!(st.nic_boot_report().await.unwrap().unwrap(), before);
         // and the guard sees the danger
         let pins = st.nic_pins().await.unwrap();
@@ -423,7 +479,10 @@ mod tests {
         cfg.save(&st).await.unwrap();
         let n = config_names(&st).await.unwrap();
         assert!(n.virtual_names.contains("ens18.7") && n.used.contains("ens18"));
-        assert_eq!(n.nic_names().into_iter().collect::<Vec<_>>(), vec!["ens18", "ens19"]);
+        assert_eq!(
+            n.nic_names().into_iter().collect::<Vec<_>>(),
+            vec!["ens18", "ens19"]
+        );
     }
 
     #[test]
@@ -431,5 +490,108 @@ mod tests {
         assert_eq!(ioctl_perm_mac("nosuchdev0"), None);
         assert_eq!(ioctl_perm_mac(""), None);
         assert_eq!(ioctl_perm_mac("a-name-much-too-long"), None);
+    }
+
+    /// Real kernel, real `ip`: a WAN/LAN name swap with one link up is restored through
+    /// temporary names, and a name the kernel refuses (another link's altname) rolls everything
+    /// back. Needs CAP_NET_ADMIN in a throw-away network namespace (a container):
+    /// `PATRONUS_KERNEL_TESTS=1 cargo test -p patronus-network nic_names -- --ignored`.
+    #[test]
+    #[ignore]
+    fn kernel_swap_and_rollback_with_real_links() {
+        if std::env::var("PATRONUS_KERNEL_TESTS").as_deref() != Ok("1") {
+            return;
+        }
+        let sh = |c: &str| {
+            let o = Command::new("sh").arg("-c").arg(c).output().unwrap();
+            assert!(
+                o.status.success(),
+                "{c}: {}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+        };
+        let idx = |n: &str| -> u32 {
+            std::fs::read_to_string(format!("/sys/class/net/{n}/ifindex"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap()
+        };
+        let up = |n: &str| -> bool {
+            let f = std::fs::read_to_string(format!("/sys/class/net/{n}/flags")).unwrap();
+            u32::from_str_radix(f.trim().trim_start_matches("0x"), 16).unwrap() & 1 == 1
+        };
+        let _ = Command::new("sh")
+            .arg("-c")
+            .arg("ip link del kt-wan; ip link del kt-lan; ip link del kt-x")
+            .output();
+        // the card pinned as WAN came up as kt-lan (up), the LAN card as kt-wan
+        sh("ip link add kt-wan type dummy && ip link add kt-lan type dummy && ip link set kt-lan up");
+        let (iw, il) = (idx("kt-wan"), idx("kt-lan"));
+        let ob = |name: &str, i: u32, mac: &str| NicObservation {
+            name: name.into(),
+            ifindex: i,
+            hw_mac: Some(mac.into()),
+            bus_hint: None,
+            physical: true,
+            up: up(name),
+        };
+        let obs = vec![ob("kt-lan", il, A), ob("kt-wan", iw, B)];
+        let pins = vec![
+            Pin {
+                name: "kt-wan".into(),
+                hw_mac: A.into(),
+                bus_hint: None,
+                source: "t".into(),
+                recorded_at: 0,
+            },
+            Pin {
+                name: "kt-lan".into(),
+                hw_mac: B.into(),
+                bus_hint: None,
+                source: "t".into(),
+                recorded_at: 0,
+            },
+        ];
+        let plan = nic_identity::plan_restore(&pins, &obs, &ConfigNames::default());
+        assert_eq!(plan.renames.len(), 2);
+        // outside the boot pass an up link is never touched
+        let x = nic_identity::execute(&plan.renames, &obs, &mut IpLink, false);
+        assert!(x.error.is_some() && x.done.is_empty());
+        assert_eq!(idx("kt-lan"), il);
+        let x = nic_identity::execute(&plan.renames, &obs, &mut IpLink, true);
+        assert_eq!(x.error, None);
+        assert_eq!((idx("kt-wan"), idx("kt-lan")), (il, iw), "swapped back");
+        assert!(
+            up("kt-wan") && !up("kt-lan"),
+            "the link that was up is up again under its new name"
+        );
+        // a target the kernel refuses (an altname of another link): everything goes back
+        sh("ip link add kt-x type dummy && ip link property add dev kt-x altname kt-alt");
+        let obs = vec![ob("kt-wan", il, A), ob("kt-lan", iw, B)];
+        let pins = vec![
+            Pin {
+                name: "kt-alt".into(),
+                hw_mac: A.into(),
+                bus_hint: None,
+                source: "t".into(),
+                recorded_at: 0,
+            },
+            Pin {
+                name: "kt-wan".into(),
+                hw_mac: B.into(),
+                bus_hint: None,
+                source: "t".into(),
+                recorded_at: 0,
+            },
+        ];
+        let plan = nic_identity::plan_restore(&pins, &obs, &ConfigNames::default());
+        assert_eq!(plan.renames.len(), 2, "{plan:?}");
+        let x = nic_identity::execute(&plan.renames, &obs, &mut IpLink, true);
+        assert!(x.error.as_deref().unwrap_or("").contains("kt-alt"), "{x:?}");
+        assert!(x.rolled_back, "{x:?}");
+        assert_eq!((idx("kt-wan"), idx("kt-lan")), (il, iw), "nothing moved");
+        assert!(up("kt-wan"));
+        sh("ip link del kt-wan; ip link del kt-lan; ip link del kt-x");
     }
 }

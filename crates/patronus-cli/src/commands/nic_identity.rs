@@ -35,7 +35,10 @@ pub async fn restore(db: Option<PathBuf>, boot: bool) -> anyhow::Result<()> {
         }
     }
     if rep.renames.is_empty() && rep.error.is_none() {
-        println!("{} NIC identity: every pinned NIC has its name", "✓".green());
+        println!(
+            "{} NIC identity: every pinned NIC has its name",
+            "✓".green()
+        );
     }
     if let Some(e) = rep.error {
         anyhow::bail!("NIC identity: {e}");
@@ -96,7 +99,10 @@ pub async fn status(db: Option<PathBuf>, json: bool) -> anyhow::Result<()> {
     }
     println!("{}", "Now".bold());
     if check.warnings.is_empty() {
-        println!("  {} every configured port is on its pinned NIC", "✓".green());
+        println!(
+            "  {} every configured port is on its pinned NIC",
+            "✓".green()
+        );
     }
     for w in &check.warnings {
         println!("  {} {}", "!".yellow(), w.message);
@@ -107,14 +113,8 @@ pub async fn status(db: Option<PathBuf>, json: bool) -> anyhow::Result<()> {
 /// `patronus nic-identity pin NAME [--replace]`
 pub async fn pin(db: Option<PathBuf>, name: String, replace: bool) -> anyhow::Result<()> {
     let store = open_store(db.as_deref()).await?;
-    let r = nic_identity::pin_live(
-        &store,
-        &name,
-        &nic_names::observe_live(),
-        "manual",
-        replace,
-    )
-    .await;
+    let r =
+        nic_identity::pin_live(&store, &name, &nic_names::observe_live(), "manual", replace).await;
     if let Ok(p) = &r {
         let _ = store
             .audit(
@@ -128,7 +128,12 @@ pub async fn pin(db: Option<PathBuf>, name: String, replace: bool) -> anyhow::Re
     }
     store.close().await;
     let p = r.map_err(|e| anyhow::anyhow!("{e}"))?;
-    println!("{} {} pinned to permanent MAC {}", "✓".green(), p.name, p.hw_mac);
+    println!(
+        "{} {} pinned to permanent MAC {}",
+        "✓".green(),
+        p.name,
+        p.hw_mac
+    );
     Ok(())
 }
 
@@ -138,7 +143,13 @@ pub async fn unpin(db: Option<PathBuf>, name: String) -> anyhow::Result<()> {
     let r = store.remove_nic_pin(&name).await;
     if matches!(r, Ok(true)) {
         let _ = store
-            .audit("cli", "unpin", "nic_pins", Some(&name), &serde_json::json!({}))
+            .audit(
+                "cli",
+                "unpin",
+                "nic_pins",
+                Some(&name),
+                &serde_json::json!({}),
+            )
             .await;
     }
     store.close().await;
