@@ -33,7 +33,10 @@ trap 'docker rm -f -v "$C" >/dev/null 2>&1 || true' EXIT
 mkdir -p "$OUT"
 docker pull -q "$PW_IMAGE" >/dev/null
 PWV=${PW_IMAGE##*:v}; PWV=${PWV%%-*}
-docker create --name "$C" --memory 6g --memory-swap 6g --cpus 3 --ipc host --cap-add NET_ADMIN --cap-add NET_RAW \
+# --dns-search: the System page shows the resolver's search domain, and the sibling container would otherwise inherit
+# the runner host's (a private domain on some runners: the crawl's private-text rule fails on it, and the shots differ
+# per runner). home.arpa = the standard home-network domain (RFC 8375).
+docker create --name "$C" --dns-search home.arpa --memory 6g --memory-swap 6g --cpus 3 --ipc host --cap-add NET_ADMIN --cap-add NET_RAW \
   -e PWV="$PWV" -e VARIANTS="${UI_QA_VARIANTS:-std router-ap router-gw}" -e UI_QA_BASELINE_DIR=/q/baseline -e UI_QA_ONLY="${UI_QA_ONLY:-}" \
   -w /q --entrypoint bash "$PW_IMAGE" /q/ci/ui-qa/inner.sh >/dev/null
 # one tar stream into / : /q/ci/{ux-qa,ui-qa}, /q/bin/{patronus-web-std,patronus-cli-emb}, /q/baseline (optional)

@@ -198,6 +198,18 @@ def settle(page):
             .some(e => e.offsetParent !== null)""", timeout=int(os.environ.get("UX_LOADING_MS", "20000")))
     except Exception:  # noqa: BLE001  (a page stuck loading shows in its screenshot)
         pass
+    # older sections still say a plain "Loading..." (no kit class): on a slow runner the shot was taken before their
+    # fetch returned (half-empty page, visual diff fail). Wait for the requests to settle and for those texts to go.
+    try:
+        page.wait_for_load_state("networkidle", timeout=int(os.environ.get("UX_IDLE_MS", "8000")))
+    except Exception:  # noqa: BLE001  (pages that poll never go idle: the text wait below still applies)
+        pass
+    try:
+        page.wait_for_function(r"""() => ![...document.querySelectorAll('main *, #main *, .content *')]
+            .some(e => e.childElementCount === 0 && e.offsetParent !== null && /^Loading(\.\.\.|…)?$/.test((e.textContent || '').trim()))""",
+            timeout=int(os.environ.get("UX_LOADING_MS", "20000")))
+    except Exception:  # noqa: BLE001
+        pass
     page.wait_for_timeout(900)
 
 
