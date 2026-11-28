@@ -460,6 +460,7 @@ async fn features() -> axum::Json<serde_json::Value> {
         "mdns",
         "udp-relay",
         "kea-ddns",
+        "tunnels",
         "nat64",
         "upnp",
         "vrf",
@@ -504,6 +505,7 @@ pub(crate) const AP_ROUTER_JOBS: &[&str] = &[
     "sdwan-edge",
     "dynamic-routing",
     "vrf",
+    "tunnels",
     "web-proxy",
     "reverse-proxy",
 ];
@@ -618,6 +620,7 @@ pub fn absent_features(
             "UDP broadcast relay (discovery across segments)",
         ),
         ("kea-ddns", "Kea DDNS (register DHCP clients in DNS)"),
+        ("tunnels", "IP tunnels (IPIP, 6in4, GIF)"),
         ("nat64", "NAT64 / DNS64"),
         ("upnp", "UPnP / NAT-PMP"),
         ("vrf", "VRFs"),

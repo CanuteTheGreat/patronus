@@ -124,6 +124,8 @@ pub mod keaddns;
 pub mod mdns;
 #[cfg(feature = "udp-relay")]
 pub mod udprelay;
+#[cfg(feature = "tunnels")]
+pub mod tunnels;
 
 #[cfg(feature = "nat64")]
 pub mod nat64;

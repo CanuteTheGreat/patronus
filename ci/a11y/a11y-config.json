@@ -25,6 +25,7 @@
     {"id": "reverse-proxy", "path": "/svc/revproxy", "use": "reverse-proxy", "wait_for": "#svc-settings-form [name=enabled]"},
     {"id": "kea-ddns", "path": "/svc/kea-ddns", "use": "kea-ddns", "wait_for": "#kea-ddns-records"},
     {"id": "ids", "path": "/svc/ids", "wait_for": "#svc-settings-form", "skip_if_not_built": true},
-    {"id": "ids-alerts", "path": "/svc/ids/alerts", "wait_for": "#ids-filter", "skip_if_not_built": true}
+    {"id": "ids-alerts", "path": "/svc/ids/alerts", "wait_for": "#ids-filter", "skip_if_not_built": true},
+    {"id": "tunnels", "path": "/svc/tunnels", "use": "tunnels", "wait_for": "#svc-settings-form [name=clamp_mss]"}
   ]
 }
