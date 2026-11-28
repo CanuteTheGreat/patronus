@@ -7,9 +7,9 @@ use std::net::SocketAddr;
 pub mod apikeys;
 pub mod auth;
 pub mod backup_remote;
-pub mod dashboard;
 #[cfg(feature = "certs")]
 pub mod certmgr;
+pub mod dashboard;
 pub mod geo_centroid;
 #[cfg(feature = "ldap")]
 pub mod ldap;
