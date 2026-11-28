@@ -77,6 +77,19 @@ if common:
 else:
     fails.append("no common/ layer found")
 
+# every shipped patronus.toml must parse as TOML (a second [system] table once made patronus-web crash at boot)
+try:
+    import tomllib
+    for dp, dn, fn in os.walk(os.path.join(ROOT, "gentoo")):
+        for n in fn:
+            if n == "patronus.toml":
+                try:
+                    tomllib.loads(open(os.path.join(dp, n)).read())
+                except Exception as e:
+                    fails.append(f"{rel(os.path.join(dp, n))}: not valid TOML: {e}")
+except ImportError:
+    pass
+
 if fails:
     print("check-default-editor: FAIL")
     for f in fails:
