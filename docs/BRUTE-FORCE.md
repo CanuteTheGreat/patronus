@@ -147,6 +147,7 @@ off until switched on, and costs:
 |---|---|
 | AX1800 access point, release build (aarch64 musl, the CI recipe) | binary 16,048,944 -> 16,311,328 bytes (+262,384, +1.6 %); xz-compressed 5,823,408 -> 5,891,964 (+68,556) |
 | Slate, release build (mips musl, size-optimised, the CI recipe) | binary 15,189,872 -> 15,321,084 bytes (+131,212, +0.9 %); xz-compressed 4,110,180 -> 4,148,504 (+38,324) |
+| AX1800 image, guard on (QEMU gate, `GATEMETRIC guard_applyd_rss_*`) | applyd resident memory: OpenRC 14,108 kB before -> 14,484 kB with a ban (+376 kB); systemd 13,972 -> 14,492 kB (+520 kB) |
 | any router image, guard on | measured by the QEMU gates as `GATEMETRIC guard_applyd_rss_*` (applyd resident memory before and with a ban) |
 
 The IDS source is for the standard tier (the router tier has no IDS engine) and the
