@@ -1,0 +1,21 @@
+#!/bin/sh
+# pppd ip-up hook of the Patronus PPPoE server (installed as
+# /etc/ppp/ip-up.d/50patronus-pppoe-server). rp-pppoe's kernel mode gives each
+# session an arbitrary ppp<N> (unit 0, 1, ... can collide with a PPPoE WAN
+# link), so the session device joins the interface group named in the options
+# file of the server's pppd; the firewall matches that group (iifgroup).
+# Sessions of any other pppd (WAN client, L2TP, ...) are left alone.
+PATH=$PATH:/sbin:/usr/sbin:/bin:/usr/bin
+dev=$1
+[ -n "$dev" ] && [ -n "$PPPD_PID" ] && [ -r "/proc/$PPPD_PID/cmdline" ] || exit 0
+opts=$(tr '\0' '\n' < "/proc/$PPPD_PID/cmdline" | awk 'p { print; exit } $0 == "file" { p = 1 }')
+case $opts in
+  */pppoe-server/options) ;;
+  *) exit 0 ;;
+esac
+[ -r "$opts" ] || exit 0
+group=$(sed -n 's/^# patronus-iface-group: *//p' "$opts" | head -n 1)
+case $group in
+  ''|*[!0-9]*) exit 0 ;;
+esac
+ip link set dev "$dev" group "$group"
