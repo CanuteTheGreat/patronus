@@ -99,7 +99,9 @@ pub struct NtpInput {
     pub gps_prefer: Option<bool>,
 }
 
-fn num_or_string<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<u32>, D::Error> {
+fn num_or_string<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<u32>, D::Error> {
     use serde::de::Error;
     match Option::<Value>::deserialize(d)? {
         None | Some(Value::Null) => Ok(None),
@@ -544,10 +546,7 @@ impl Applier for NtpApplier {
         }
         let allow = self.allow(store, &s, &mut rep).await?;
         let pps_ok = self.pps_ok(&s, &mut rep);
-        let mut out = format!(
-            "## {CHRONY_CONF} (chronyd)\n{}",
-            render(&s, &allow, pps_ok)
-        );
+        let mut out = format!("## {CHRONY_CONF} (chronyd)\n{}", render(&s, &allow, pps_ok));
         if s.gps.enabled {
             out.push_str(&format!("## {GPSD_CONF} (gpsd)\n{}", render_gpsd(&s.gps)));
         }
@@ -640,7 +639,10 @@ mod tests {
         let i: NtpInput = serde_json::from_str(r#"{"gps_baud":9600}"#).unwrap();
         assert_eq!(i.gps_baud, Some(9600));
         assert!(serde_json::from_str::<NtpInput>(r#"{"gps_baud":"fast"}"#).is_err());
-        assert_eq!(serde_json::from_str::<NtpInput>("{}").unwrap().gps_baud, None);
+        assert_eq!(
+            serde_json::from_str::<NtpInput>("{}").unwrap().gps_baud,
+            None
+        );
     }
 
     #[test]
@@ -715,9 +717,16 @@ mod tests {
         .await
         .unwrap();
         let rep = a.apply(&s).await.unwrap();
-        assert!(rep.warnings.iter().any(|w| w.contains("/dev/pps0")), "{:?}", rep.warnings);
+        assert!(
+            rep.warnings.iter().any(|w| w.contains("/dev/pps0")),
+            "{:?}",
+            rep.warnings
+        );
         let c = read(&t, CHRONY_CONF);
-        assert!(c.contains("refclock SHM 0 refid GPS") && !c.contains("refclock PPS"), "{c}");
+        assert!(
+            c.contains("refclock SHM 0 refid GPS") && !c.contains("refclock PPS"),
+            "{c}"
+        );
         std::fs::write(t.env.path("/dev/pps0"), "").unwrap();
         a.apply(&s).await.unwrap();
         let c = read(&t, CHRONY_CONF);

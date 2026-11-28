@@ -150,6 +150,12 @@ that are not finished are listed separately under
   overrides and blocked names come back NXDOMAIN. [C25]
 - The NTP page serves time to the LAN with chrony; dynamic DNS publishes
   the WAN address to a provider and re-checks it every 5 minutes. [C26]
+- The NTP server has an access list (extra allow and deny addresses or
+  blocks, an explicit-only mode, rate limiting) and can use a GPS receiver,
+  with an optional PPS pulse, read through gpsd as its own reference clock
+  (USE=gps); a missing PPS device falls back to the GPS time instead of
+  stopping chrony. Every value is a setting in the configuration, the API and
+  the page. [C1304]
 - LAN service configuration survives a reboot (`patronus apply` rewrites
   the configs and starts the daemons), and service files are never
   written from unvalidated input. [C27]

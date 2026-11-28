@@ -822,6 +822,11 @@ mod ntp_routes {
     use axum::extract::State;
     use patronus_network::ntp;
 
+    pub struct BaudChoice {
+        pub value: u32,
+        pub selected: bool,
+    }
+
     #[derive(Template)]
     #[template(path = "ntp.html")]
     pub struct NtpTemplate {
@@ -838,8 +843,7 @@ mod ntp_routes {
         pub ratelimit: bool,
         pub gps_enabled: bool,
         pub gps_device: String,
-        pub gps_baud: u32,
-        pub gps_baud_list: Vec<u32>,
+        pub gps_baud_list: Vec<BaudChoice>,
         pub gps_pps_device: String,
         pub gps_offset: String,
         pub gps_prefer: bool,
@@ -873,8 +877,13 @@ mod ntp_routes {
             ratelimit: s.ratelimit,
             gps_enabled: s.gps.enabled,
             gps_device: s.gps.device.clone(),
-            gps_baud: s.gps.baud,
-            gps_baud_list: ntp::GPS_BAUDS.to_vec(),
+            gps_baud_list: ntp::GPS_BAUDS
+                .iter()
+                .map(|&value| BaudChoice {
+                    value,
+                    selected: value == s.gps.baud,
+                })
+                .collect(),
             gps_pps_device: s.gps.pps_device.clone(),
             gps_offset: s.gps.offset.to_string(),
             gps_prefer: s.gps.prefer,
