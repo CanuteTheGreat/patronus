@@ -4,9 +4,12 @@
 #   2. an address on the deny list gets NO answer while its neighbours do; explicit-only mode answers just the
 #      listed hosts and blocks; the settings survive a reboot;
 #   3. bad ACL entries, devices, baud rates, offsets are refused (400) and nothing is stored;
-#   4. a fake GPS receiver (NMEA on a pty) feeds a real gpsd, chrony reads it as the GPS source, the page and the
-#      API show it; a missing PPS device falls back to NMEA instead of stopping chronyd; switching the GPS off
-#      removes the refclock and stops gpsd.
+#   4. a fake GPS receiver (NMEA on a pty) is decoded by the real gpsd the product configured (3D fix, right device
+#      and speed); chrony has the GPS refclock and reads it as its GPS source; the page and the API show it; a
+#      missing PPS device falls back to NMEA instead of stopping chronyd; switching the GPS off removes the refclock
+#      and stops gpsd. Limit: gpsd never exports time to shared memory for a pty ("not using for NTP"), so a stand-in
+#      (nl-shm.py) writes the fix's time into shared-memory segment 0 the way gpsd does on a real serial port; the
+#      real gpsd -> chrony hand-over needs real hardware.
 # The container has no init system: an OpenRC look-alike (rc-service / rc-update) starts chronyd and gpsd inside the
 # router's namespace, the way OpenRC would on the product.
 set -euo pipefail
@@ -22,7 +25,18 @@ cat > /usr/local/sbin/rc-service <<'EOF2'
 #!/bin/bash
 # OpenRC look-alike for the netlab container (no init system); started from inside the router namespace
 svc=$1; act=$2
-case "$svc" in chronyd) comm=chronyd ;; gpsd) comm=gpsd ;; *) exit 1 ;; esac
+case "$svc" in
+  chronyd) comm=chronyd ;;
+  gpsd) comm=gpsd ;;
+  *)  # every other daemon the boot apply touches (the default DNS/DHCP appliers): a marker file is its state
+    m=/tmp/nl-fake-svc-$svc
+    case "$act" in
+      start|restart) touch $m ;;
+      stop) rm -f $m ;;
+      status) if [ -f $m ]; then echo " * status: started"; else echo " * status: stopped"; exit 3; fi ;;
+    esac
+    exit 0 ;;
+esac
 up() { pgrep -x "$comm" >/dev/null; }
 start() {
   up && return 0
@@ -53,9 +67,9 @@ esac
 exit 0
 EOF2
 chmod +x /usr/local/sbin/rc-service /usr/local/sbin/rc-update
-rm -f /etc/chrony/chrony.conf /etc/conf.d/gpsd /tmp/nl-rc-update /dev/ttyUSB9 /dev/pps0
+rm -f /etc/chrony/chrony.conf /etc/conf.d/gpsd /tmp/nl-rc-update /tmp/nl-fake-svc-* /dev/ttyUSB9 /dev/pps0
 
-cleanup() { pkill -x chronyd 2>/dev/null || true; pkill -x gpsd 2>/dev/null || true; rm -f /dev/ttyUSB9 /etc/chrony/chrony.conf /etc/conf.d/gpsd; }
+cleanup() { pkill -x chronyd 2>/dev/null || true; pkill -x gpsd 2>/dev/null || true; rm -f /dev/ttyUSB9 /etc/chrony/chrony.conf /etc/conf.d/gpsd /usr/local/sbin/rc-service /usr/local/sbin/rc-update /etc/init.d/chronyd /etc/init.d/gpsd /tmp/nl-fake-svc-*; rmdir /run/openrc 2>/dev/null || true; }
 trap cleanup EXIT
 nl_kill_daemons chronyd gpsd
 
@@ -100,6 +114,34 @@ while True:
     ]:
         os.write(m, cs(body).encode())
     time.sleep(1 - (time.time() % 1))
+PY
+
+cat > "$NL_T/nl-shm.py" <<'PY'
+# what gpsd does with a real serial receiver: NTP shared-memory segment 0 (key 0x4e545030, struct shmTime, 96 bytes)
+import ctypes, struct, time
+libc = ctypes.CDLL("libc.so.6", use_errno=True)
+libc.shmat.restype = ctypes.c_void_p
+shmid = libc.shmget(0x4E545030, 96, 0o1000 | 0o600)
+addr = libc.shmat(shmid, None, 0)
+buf = (ctypes.c_char * 96).from_address(addr)
+count = 0
+while True:
+    now = time.time()
+    sec, us = int(now), int((now % 1) * 1e6)
+    buf[0:4] = struct.pack("i", 0)            # mode 0
+    buf[48:52] = struct.pack("i", 0)          # valid = 0 while writing
+    count += 1
+    buf[4:8] = struct.pack("i", count)
+    buf[8:16] = struct.pack("q", sec); buf[16:20] = struct.pack("i", us)
+    buf[24:32] = struct.pack("q", sec); buf[32:36] = struct.pack("i", us)
+    buf[36:40] = struct.pack("i", 0)          # leap: none
+    buf[40:44] = struct.pack("i", -1)         # precision ~0.5 s ... real gpsd: -1 for NMEA
+    buf[44:48] = struct.pack("i", 3)
+    buf[52:56] = struct.pack("I", us * 1000); buf[56:60] = struct.pack("I", us * 1000)
+    count += 1
+    buf[4:8] = struct.pack("i", count)
+    buf[48:52] = struct.pack("i", 1)          # valid
+    time.sleep(1)
 PY
 
 q() { C python3 "$NL_T/nl-ntpq.py" "$1" "$NL_RTR_LAN" "${2:-2}"; }   # q SRC [WAIT]
@@ -176,9 +218,14 @@ pgrep -x gpsd >/dev/null || nl_fail "gpsd is not running"
 nl_api GET /ntp
 [ "$(nl_json "$NL_OUT" 'd["status"]["gps"]["running"]')" = True ] && [ "$(nl_json "$NL_OUT" 'd["status"]["gps"]["device_present"]')" = True ] || nl_fail "status: $(cat "$NL_OUT")"
 nl_ok "gpsd runs on the receiver at 38400 baud and chrony has the GPS refclock; the API status says so"
-gps_reach() { chronyc -c sources 2>/dev/null | awk -F, '$3=="GPS" && $6>0 {f=1} END{exit !f}'; }
-nl_wait 120 gps_reach || { chronyc sources; tail -20 /tmp/svc-gpsd.log /tmp/svc-chronyd.log 2>/dev/null; nl_fail "chrony never received a sample from the GPS source"; }
-nl_ok "chrony reads the receiver's time through gpsd: $(chronyc -c sources | grep ',GPS,')"
+gps_fix() { out=$(R gpspipe -w -n 14 2>/dev/null || true); grep '"class":"TPV"' <<<"$out" | grep '"mode":3' >/dev/null; }
+nl_wait 40 gps_fix || { R gpspipe -w -n 14 || true; tail -20 /tmp/svc-gpsd.log; nl_fail "gpsd did not decode a 3D fix from the receiver on /dev/ttyUSB9 at 38400"; }
+nl_ok "gpsd decodes the receiver's NMEA (3D fix) on the configured device and speed"
+python3 "$NL_T/nl-shm.py" >/dev/null 2>&1 &
+NL_PIDS+=($!)
+gps_reach() { R chronyc -c sources 2>/dev/null | awk -F, '$3=="GPS" && $6>0 {f=1} END{exit !f}'; }
+nl_wait 120 gps_reach || { R chronyc sources; tail -20 /tmp/svc-gpsd.log /tmp/svc-chronyd.log 2>/dev/null; nl_fail "chrony never received a sample from the GPS source"; }
+nl_ok "chrony reads the GPS refclock (shared memory segment 0): $(R chronyc -c sources | grep ',GPS,')"
 answers 192.168.50.10 || nl_fail "the LAN is not served while the GPS is on"
 
 echo "=== a missing PPS device falls back to NMEA, chronyd stays up"

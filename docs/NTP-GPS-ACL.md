@@ -55,5 +55,5 @@ gpsd and chronyd are driven through the same service abstraction as every LAN da
 * Netlab `lane-j-ntp.sh`: a real chronyd answers a LAN client; a denied host gets no answer, `explicit` mode answers
   only the listed hosts and blocks; a fake NMEA receiver on a pty drives a real gpsd whose time chrony reads as the
   `GPS` source; GPS off removes it. `lane-j-ntp-ui.sh` drives the page in Firefox (`ci/ntp-page-e2e.py`).
-* Not proven in CI: a real PPS pulse needs hardware (`/dev/pps0`); the rendered `refclock PPS` line and the
+* Not proven in CI: gpsd's own export of the time to chrony (gpsd refuses shared-memory export for a pseudo-terminal, so the lane decodes the fake receiver with the real gpsd and feeds segment 0 with a stand-in), and a real PPS pulse needs hardware (`/dev/pps0`); the rendered `refclock PPS` line and the
   fallback are unit-tested, the pulse itself is not.

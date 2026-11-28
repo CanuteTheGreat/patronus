@@ -101,7 +101,7 @@ apt-get install -y -qq --no-install-recommends wireguard-tools >/dev/null
 # lane F IPsec road warriors (lane-f-ipsec-rw.sh): strongSwan server + a second charon as the client
 apt-get install -y -qq --no-install-recommends strongswan-swanctl charon-systemd libcharon-extra-plugins libcharon-extauth-plugins libstrongswan-extra-plugins libstrongswan-standard-plugins openssl >/dev/null
 # lane J NTP (lane-j-ntp*.sh): chrony + gpsd (not started here; the scenario's rc-service stand-in runs them)
-apt-get install -y -qq --no-install-recommends chrony gpsd >/dev/null
+apt-get install -y -qq --no-install-recommends chrony gpsd gpsd-clients >/dev/null
 # lane J XDP data plane (lane-j-xdp.sh): clang (BPF target), libbpf, headers
 apt-get install -y -qq --no-install-recommends clang gcc libc6-dev libbpf-dev linux-libc-dev libelf-dev zlib1g-dev >/dev/null
 # lane T UI (lane-t-guest-ui.sh): Playwright + Firefox are installed HERE, with the other packages while DNS
