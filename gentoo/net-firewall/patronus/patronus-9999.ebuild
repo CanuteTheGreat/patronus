@@ -33,7 +33,7 @@ IUSE="
 	+monitoring prometheus netflow collectd
 	+captive-portal
 	intrusion-detection suricata snort
-	syslog igmp mdns udp-relay rfc2136 nat64 l2tp upnp vrf web-proxy reverse-proxy dynamic-routing sdwan
+	syslog igmp mdns udp-relay rfc2136 tunnels nat64 l2tp upnp vrf web-proxy reverse-proxy dynamic-routing sdwan
 	+vlan qos +tc
 	certificates acme certbot
 	ldap radius +totp +plugins
@@ -250,6 +250,7 @@ src_configure() {
 		$(usex igmp "igmp" "")
 		$(usex udp-relay "udp-relay" "")
 		$(usex rfc2136 "rfc2136" "")
+		$(usex tunnels "tunnels" "")
 		$(usex mdns "mdns" "")
 		$(usex nat64 "nat64" "")
 		$(usex l2tp "l2tp" "")
@@ -401,6 +402,7 @@ src_install() {
 		use igmp && webfeatures+=( igmp )
 		use udp-relay && webfeatures+=( udp-relay )
 		use rfc2136 && webfeatures+=( rfc2136 )
+		use tunnels && webfeatures+=( tunnels )
 		use mdns && webfeatures+=( mdns )
 		use nat64 && webfeatures+=( nat64 )
 		use l2tp && webfeatures+=( l2tp )
