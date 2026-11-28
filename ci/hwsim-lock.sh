@@ -38,7 +38,7 @@ hwsim_lock_drop() {
 # right away, so a module that is loaded while we hold the lock AND has every radio back in the host network namespace
 # (no container owns one) was left by a run that was killed before its EXIT trap ran. The dead-holder check above frees
 # that run's lock, but the module stayed, and every later run waited its 65 min and failed (xbss + band steering jobs on
-# rw-man-02/03, 2026-11-27). Such a module is unloaded with CMD (the caller's unload); one whose radios sit in some
+# CI hosts, 2026-11-27). Such a module is unloaded with CMD (the caller's unload); one whose radios sit in some
 # container's namespace is in use and is left alone. Reads sysfs from a --net=host IMAGE container: hwsimN/ieee80211
 # lists only the phys of the reading network namespace, the hwsimN devices themselves are host-wide.
 # HWSIM_RECHECK_S (default 10): the idle state must hold for two readings this far apart. HWSIM_PROC_MODULES: for the
