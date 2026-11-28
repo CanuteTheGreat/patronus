@@ -17,10 +17,6 @@ use patronus_network::activity::{self, ProcessRow};
 use serde::Deserialize;
 use serde_json::json;
 
-fn error(code: StatusCode, msg: impl Into<String>) -> Response {
-    (code, Json(json!({ "error": msg.into() }))).into_response()
-}
-
 #[derive(Debug, Deserialize)]
 pub struct Params {
     /// cpu (default), memory, pid, name, user, threads
