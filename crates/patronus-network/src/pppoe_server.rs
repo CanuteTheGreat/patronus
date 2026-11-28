@@ -20,23 +20,27 @@
 //! With RADIUS on, pppd's `radius.so` plugin asks the RADIUS server instead
 //! (and sends accounting); the local list is then not consulted.
 //!
-//! Session devices are numbered from `unit_base` (`ppp<base>` ..
-//! `ppp<base+max-1>`), a range of their own, so the firewall can match exactly
-//! those devices and never the PPPoE *client* of a WAN link (`ppp0`).
+//! Session devices (whatever number pppd gives them: rp-pppoe's kernel mode
+//! ignores any numbering) are put into the interface group `iface_group` by the
+//! pppd ip-up hook `/etc/ppp/ip-up.d/50patronus-pppoe-server`, so the firewall
+//! can match exactly those devices (`iifgroup N`) and never the PPPoE *client*
+//! of a WAN link. The group is read from the options file (`GROUP_MARK`).
 
 use crate::lan::{self, invalid};
-use crate::supervise::{which, write_atomic, Supervisor};
+use crate::supervise::{Supervisor, which, write_atomic};
 use crate::svc::{self, Coll, Field, Kind, Settings, Spec, Svc};
 use async_trait::async_trait;
 use patronus_config::applier::{Applier, ApplyReport, Phase};
 use patronus_config::store::ConfigStore;
 use patronus_core::{Error, Result};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
 pub const INSTANCE: &str = "pppoe-server";
 pub const CHAP_SECRETS: &str = "/etc/ppp/chap-secrets";
+/// Comment line of the pppd options file that tells the ip-up hook the group.
+pub const GROUP_MARK: &str = "# patronus-iface-group:";
 pub const PAP_SECRETS: &str = "/etc/ppp/pap-secrets";
 const BEGIN: &str = "# BEGIN Managed by Patronus (PPPoE server users)";
 const END: &str = "# END Managed by Patronus (PPPoE server users)";
@@ -81,9 +85,9 @@ static FIELDS: [Field; 32] = [
     Field::new("mode", "Session mode", Kind::Select(MODES))
         .def("auto")
         .help("kernel = in-kernel PPPoE (fast); userspace = pppoe helper per session; auto = kernel when the pppd plugin is installed"),
-    Field::new("unit_base", "First session device number", Kind::Int(100, 60_000))
+    Field::new("iface_group", "Interface group of the session devices", Kind::Int(1, 60_000))
         .def("1000")
-        .help("sessions are ppp<N>, N from this number up; keeps them apart from a PPPoE WAN link (ppp0)"),
+        .help("every session device (ppp<N>) joins this interface group; the firewall rules match it, so a PPPoE WAN link (ppp0) is never covered"),
     Field::new("internet", "Clients reach the internet", Kind::Bool).def("1"),
     Field::new("internet_interface", "Internet interface", Kind::Iface).def("@wan"),
     Field::new("nat", "Masquerade clients out of the internet interface", Kind::Bool)
@@ -277,23 +281,10 @@ impl Svc for PppoeServerSvc {
 // generated files
 // ---------------------------------------------------------------------------
 
-/// The session device names `ppp<base>` .. `ppp<base+n-1>`. Exact names, not
-/// prefix globs: `ppp100*` would also match `ppp1000` and `ppp100`.
-pub fn unit_patterns(base: u32, n: u32) -> Vec<String> {
-    (base..base.saturating_add(n))
-        .map(|u| format!("ppp{u}"))
-        .collect()
-}
-
-/// The session device patterns for stored settings (used by the firewall
-/// rules through the same maths).
-pub fn session_patterns(s: &Settings, pool_size: i64) -> Vec<String> {
-    unit_patterns(s.n("unit_base") as u32, pool_size as u32)
-}
-
 /// pppd options for every session (`pppoe-server -O`).
 pub fn render_options(s: &Settings, radius_conf: Option<&Path>) -> String {
     let mut c = lan::header("#", "pppd options for PPPoE server sessions");
+    c.push_str(&format!("{GROUP_MARK} {}\n", s.s("iface_group")));
     match s.s("auth").as_str() {
         "mschap-v2" => c.push_str("require-mschap-v2\nrefuse-pap\nrefuse-chap\nrefuse-mschap\n"),
         "pap" => c.push_str("require-pap\nrefuse-chap\nrefuse-mschap\nrefuse-mschap-v2\n"),
@@ -624,9 +615,6 @@ pub fn server_argv(
         options.to_string_lossy().into(),
         "-X".into(),
         pidfile.to_string_lossy().into(),
-        "-u".into(),
-        "-o".into(),
-        s.s("unit_base"),
     ]);
     if s.n("per_mac_limit") > 0 {
         a.push("-x".into());
@@ -712,13 +700,27 @@ impl PppoeServerApplier {
     }
 
     /// Ports and devices of live sessions for the status page.
-    fn sessions(&self, base: u32, n: u32) -> Vec<String> {
+    fn sessions(&self, group: u32) -> Vec<String> {
         let mut v = Vec::new();
-        for i in 0..n.min(MAX_SESSIONS as u32) {
-            let dev = format!("ppp{}", base + i);
-            if !Path::new("/sys/class/net").join(&dev).exists() {
-                continue;
-            }
+        let links = std::process::Command::new("ip")
+            .args(["-o", "link", "show", "group", &group.to_string()])
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default();
+        for dev in links
+            .lines()
+            .filter_map(|l| l.split_whitespace().nth(1))
+            .map(|n| {
+                n.trim_end_matches(':')
+                    .split('@')
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .filter(|n| n.starts_with("ppp"))
+            .take(MAX_SESSIONS as usize)
+        {
             let rd = |f: &str| {
                 std::fs::read_to_string(format!("/sys/class/net/{dev}/statistics/{f}"))
                     .unwrap_or_default()
@@ -785,11 +787,6 @@ impl Applier for PppoeServerApplier {
             &s.s("range_end"),
             s.n("max_sessions"),
         )?;
-        if (s.n("unit_base") + pool) > 65_000 {
-            return Err(invalid(
-                "PPPoE server: the first session device number plus the session count must stay below 65000",
-            ));
-        }
         let mut devices: Vec<String> = Vec::new();
         for spec in s.s("interfaces").split(',') {
             let spec = spec.trim();
@@ -964,18 +961,12 @@ impl Applier for PppoeServerApplier {
             ));
         }
         out.push_str(&format!(
-            "## pool\n{} - {} (server {}), {} session(s), devices {}\n",
+            "## pool\n{} - {} (server {}), {} session(s), interface group {}\n",
             s.s("range_start"),
             s.s("range_end"),
             s.s("local_ip"),
             pool,
-            {
-                let d = session_patterns(&s, pool);
-                match (d.first(), d.last()) {
-                    (Some(f), Some(l)) => format!("{f}..{l}"),
-                    _ => String::new(),
-                }
-            }
+            s.s("iface_group")
         ));
         Ok(out)
     }
@@ -990,7 +981,7 @@ impl Applier for PppoeServerApplier {
         )
         .unwrap_or(0);
         let sessions = if s.b("enabled") {
-            self.sessions(s.n("unit_base") as u32, pool as u32)
+            self.sessions(s.n("iface_group") as u32)
         } else {
             Vec::new()
         };
@@ -1009,16 +1000,6 @@ impl Applier for PppoeServerApplier {
 mod tests {
     use super::*;
     use crate::supervise::{InitMode, NetPaths};
-
-    #[test]
-    fn unit_patterns_cover_exactly_the_range() {
-        assert_eq!(
-            unit_patterns(1000, 3),
-            vec!["ppp1000", "ppp1001", "ppp1002"]
-        );
-        assert_eq!(unit_patterns(60000, 0), Vec::<String>::new());
-        assert_eq!(unit_patterns(100, 4000).len(), 4000);
-    }
 
     #[test]
     fn secrets_block_keeps_foreign_lines() {
@@ -1095,7 +1076,7 @@ mod tests {
             json!({"mtu": 100}),
             json!({"auth": "plain"}),
             json!({"router_ports": "53"}),
-            json!({"unit_base": 5}),
+            json!({"iface_group": 0}),
             json!({"nope": 1}),
         ] {
             assert!(svc.put(&s, &bad).await.is_err(), "{bad}");
@@ -1127,15 +1108,16 @@ mod tests {
         .await
         .unwrap();
         // the same fixed address twice is refused
-        assert!(svc
-            .save_row(
+        assert!(
+            svc.save_row(
                 &s,
                 "users",
                 None,
                 &json!({"username": "bob", "password": "bob-secret-123", "address": "10.70.0.77"})
             )
             .await
-            .is_err());
+            .is_err()
+        );
         let rows = svc::list_rows(&s, c).await.unwrap();
         assert_eq!(rows[0]["password"], json!(svc::SECRET_MASK));
         assert_eq!(users(&s).await.unwrap()[0].password, "alice-secret-1");
@@ -1161,7 +1143,7 @@ mod tests {
         assert!(o.contains("plugin radius.so\nradius-config-file /x/radiusclient.conf"));
         // plan: text, no secrets
         let plan = a.render(&s).await.unwrap();
-        assert!(plan.contains("ppp1000..ppp1190") && !plan.contains("alice-secret-1"));
+        assert!(plan.contains("interface group 1000") && !plan.contains("alice-secret-1"));
         // radius: files carry the secret only where they must
         svc.put(&s, &json!({"radius_enabled": true, "radius_server": "192.0.2.10", "radius_secret": "radius-secret-1", "radius_source": "192.0.2.1"})).await.unwrap();
         let st = Settings::load(&s, &SPEC).await.unwrap();
@@ -1186,7 +1168,7 @@ mod tests {
         assert!(
             j.contains("-I eth1 -I eth2")
                 && j.contains("-L 10.70.0.1 -R 10.70.0.10 -N 191")
-                && j.contains("-u -o 1000")
+                && !j.contains(" -u ")
                 && j.ends_with("-k")
         );
     }
