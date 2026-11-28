@@ -63,6 +63,9 @@ cp ci/revproxy-page-e2e.py "$OUT/"
 # lane J Kea DDNS UI scenario
 cp ci/kea-ddns-page-e2e.py "$OUT/"
 cp ci/revproxy-page-e2e.py ci/rfc2136-page-e2e.py "$OUT/"
+cp ci/revproxy-page-e2e.py "$OUT/"
+# lane J IP tunnels UI scenario
+cp ci/tunnels-page-e2e.py "$OUT/"
 # lane J XDP data plane: the shipped BPF program source
 cp crates/patronus-ebpf/src/xdp_firewall.bpf.c "$OUT/"
 OLD_ENV=
