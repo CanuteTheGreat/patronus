@@ -186,6 +186,8 @@ pub fn all() -> Vec<Arc<dyn Svc>> {
     v.push(Arc::new(crate::udprelay::UdpRelaySvc));
     #[cfg(feature = "kea-ddns")]
     v.push(Arc::new(crate::keaddns::KeaDdnsSvc));
+    #[cfg(feature = "rfc2136")]
+    v.push(Arc::new(crate::rfc2136::Rfc2136Svc));
     #[cfg(feature = "nat64")]
     v.push(Arc::new(crate::nat64::Nat64Svc));
     #[cfg(feature = "l2tp")]
@@ -284,6 +286,7 @@ pub const SVC_TABLES: &[&str] = &[
     "igmp_interfaces",
     "mdns_interfaces",
     "udp_relay_rules",
+    "rfc2136_clients",
     "l2tp_users",
     "proxy_blocked",
     "vrf_instances",

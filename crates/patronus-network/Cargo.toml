@@ -38,6 +38,8 @@ mdns = []
 udp-relay = []
 # Kea DDNS: DHCP clients registered in DNS (Kea D2 + a built-in RFC 2136 receiver feeding Unbound)
 kea-ddns = ["dhcp"]
+# RFC 2136 dynamic DNS client: built-in scheduler (`patronus rfc2136 run`) driving nsupdate (net-dns/bind-tools)
+rfc2136 = []
 nat64 = []
 l2tp = []
 upnp = []
