@@ -35,6 +35,17 @@ class Init(unittest.TestCase):
         self.assertNotIn("\n", line)
 
 
+class NicSlot(unittest.TestCase):
+    def test_default_is_first_free_slot(self):
+        from vmtest.node import nic_device_arg
+        self.assertEqual(nic_device_arg("virtio-net-pci", 0, "52:54:00:01:00:00"), "virtio-net-pci,netdev=n0,mac=52:54:00:01:00:00")
+
+    def test_pinned_slot_keeps_mac_and_netdev(self):
+        from vmtest.node import nic_device_arg
+        self.assertEqual(nic_device_arg("virtio-net-pci", 1, "52:54:00:01:00:01", 0x11),
+                         "virtio-net-pci,netdev=n1,mac=52:54:00:01:00:01,bus=pcie.0,addr=0x11")
+
+
 class HubTest(unittest.TestCase):
     def _port(self, hub):
         s = socket.create_connection(("127.0.0.1", hub.port))
