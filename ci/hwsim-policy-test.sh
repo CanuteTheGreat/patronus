@@ -83,7 +83,7 @@ reap_t "reap: direct run, same host + pid namespace, process alive -> kept" "non
 reap_t "reap: direct run, process gone -> removed" "c1" "c1|host|$HN|$HN|4299|777|pid:[111]|$OLD|$EXP_NEW"
 reap_t "reap: direct run, pid reused by another process -> removed" "c1" "c1|host|$HN|$HN|4243|777|pid:[111]|$OLD|$EXP_NEW"
 reap_t "reap: direct run seen from another host name (job container), not expired -> kept" "none" "c1|host|otherhost|otherhost|4299|777|pid:[111]|$NOW|$EXP_NEW"
-reap_t "reap: direct run, other host, expired lifetime -> removed" "c1" "c1|host|otherhost|otherhost|4299|777|pid:[111]|$OLD|$EXP_OLD"
+reap_t "reap: direct run, other host, expired lifetime -> kept" "none" "c1|host|otherhost|otherhost|4299|777|pid:[111]|$OLD|$EXP_OLD"
 reap_t "reap: same host name but other pid namespace, not expired -> kept (never falsely dead)" "none" "c1|host|$HN|$HN|4299|777|pid:[999]|$NOW|$EXP_NEW"
 reap_t "reap: direct run without pid labels, not expired -> kept" "none" "c1|host|$HN|$HN||||$NOW|$EXP_NEW"
 # docker failures

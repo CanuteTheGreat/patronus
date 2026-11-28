@@ -761,6 +761,8 @@ package plus `patronus-xbss.diff`, built by `stage-hostapd.sh` and installed by 
 - a MAC that hops between the SSIDs of one radio more than 6 times a minute is refused on the new BSS for 30 s and stays
   where it is (hostapd logs `patronus-xbss: hopped between SSIDs ...`).
 
+The host-wide hwsim lock serializes these tests across CI jobs. Test containers carry owner and start-time labels and have a bounded lifetime; after acquiring the lock, the next job removes only labelled containers whose owner is verified dead, then checks the radios before unloading a leaked module. Live-owned, unlabelled, and unverifiable containers are left alone. `ci/hwsim-policy-test.sh` exercises the cleanup policy with a fake Docker daemon.
+
 Proof without hardware: `tests/xbss-hwsim.sh` (CI job `xbss-hwsim`, mac80211_hwsim on an x86_64 runner) associates a
 station on SSID A and a second station with the same MAC on SSID B of the same radio, and reads the kernel's station
 events: Alpine's hostapd creates the peer on B before deleting it on A (the overlap the firmware asserts on), the Patronus

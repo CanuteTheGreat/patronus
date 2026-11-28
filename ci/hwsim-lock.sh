@@ -43,7 +43,7 @@ hwsim_lock_drop() {
 # hwsim-owner-host; hwsim-owner-pid, -pidstart (field 22 of /proc/PID/stat) and -pidns (host kind only); hwsim-start
 # (epoch s) and hwsim-expires (start + HWSIM_LIFE_MIN, default 150 min: longer than the longest hwsim job, 90 min).
 # hwsim_reap_orphans runs UNDER THE HOST LOCK (after hwsim_lock_take) and removes only containers that carry these labels
-# AND whose owner is verified dead, or whose owner cannot be verified (unknown) and whose lifetime has expired. Never:
+# AND whose owner is verified dead. Unknown owners are retained even after expiry. Never:
 # an unlabelled or partly labelled container, one with a live owner (however old), one while docker itself fails.
 # Owner state (hwsim_owner_state): live | dead | unknown | error
 #  - container kind: `docker container inspect` of the id: Running=true live; Running=false or "No such container" dead;
@@ -97,7 +97,7 @@ hwsim_reap_orphans() {
     _s=$(hwsim_owner_state "$_k" "$_own" "$_host" "$_pid" "$_pst" "$_pns")
     _life=; [ "$(date +%s)" -gt "$_ex" ] && _life=expired
     case "$_s:$_life" in
-      dead:*|unknown:expired)
+      dead:*)
         echo "hwsim reap: removing $_c (owner $_k $_own is $_s${_life:+, lifetime expired}, started $(( ($(date +%s) - _st) / 60 )) min ago)"
         if $_d rm -fv "$_c" >/dev/null 2>&1; then HWSIM_REAPED=$((HWSIM_REAPED + 1)); else echo "hwsim reap: could not remove $_c"; _err=$((_err + 1)); fi;;
       error:*) echo "hwsim reap: docker could not verify the owner of $_c, left alone"; _err=$((_err + 1));;
