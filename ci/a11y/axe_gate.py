@@ -66,6 +66,8 @@ def main():
     lg = cfg["login"]
 
     failures, warnings, results = [], [], []
+    skipped = set()
+    built = None
     with sync_playwright() as p:
         for kind in browsers:
             browser = getattr(p, kind).launch(headless=True)
@@ -88,8 +90,20 @@ def main():
                         if not pg.get("auth", True) and logged_in:
                             ctx.clear_cookies()
                             logged_in = False
-                        page.goto(base + pg["path"], wait_until="load")
                         label = f"{kind}/{vp}/{scheme}/{pg['id']}"
+                        if pg.get("feature"):
+                            # pages of optional features (USE flags) are checked only when this build has them:
+                            # the product hides their menu entry and the route does not exist otherwise
+                            if built is None:
+                                try:
+                                    built = set(page.request.get(base + "/api/features").json().get("features", []))
+                                except Exception as e:  # noqa: BLE001
+                                    failures.append({"where": label, "rule": "features-unreadable", "impact": "critical", "detail": str(e)[:200]})
+                                    built = set()
+                            if pg["feature"] not in built:
+                                skipped.add(f"{pg['id']} (feature {pg['feature']} not in this build)")
+                                continue
+                        page.goto(base + pg["path"], wait_until="load")
                         if pg.get("wait_for"):
                             try:
                                 page.wait_for_selector(pg["wait_for"], state="attached", timeout=30000)
@@ -125,7 +139,11 @@ def main():
                     ctx.close()
             browser.close()
 
-    stale = [e for e in allow if id(e) not in used and (not want or e["page"] in want or e["page"] == "*")]
+    skipped_ids = {x.split(" ")[0] for x in skipped}
+    for x in sorted(skipped):
+        log(f"skip {x}")
+    stale = [e for e in allow if id(e) not in used and e["page"] not in skipped_ids
+             and (not want or e["page"] in want or e["page"] == "*")]
     byrule = Counter((f["rule"], f["impact"]) for f in failures)
     # one line per rule and page (first node as the example), the full list is in --report
     first = {}
