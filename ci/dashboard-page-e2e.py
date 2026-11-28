@@ -80,7 +80,8 @@ def drawn(page):
 
 def saved(page):
     j = api(page, "/api/v1/dashboard/layout")["json"]
-    return [w["id"] for w in j["layout"]["widgets"] if w["on"]], j
+    # "uplinks" draws only when a gateway is configured (this lane has none), like dhcp/traffic without data
+    return [w["id"] for w in j["layout"]["widgets"] if w["on"] and w["id"] != "uplinks"], j
 
 
 def only_core(ids):
@@ -198,7 +199,7 @@ def run_view(p, kind, scheme, vp_name, size, listener_port):
     vj = api(vpage, "/api/v1/dashboard/layout")["json"]
     check(f"[{tag}] a read-only user saves their own layout", vj["customized"] is True)
     aj = api(page, "/api/v1/dashboard/layout")["json"]
-    check(f"[{tag}] ... and the administrator's layout is unchanged", [w["id"] for w in aj["layout"]["widgets"] if w["on"]] == order, aj)
+    check(f"[{tag}] ... and the administrator's layout is unchanged", saved(page)[0] == order, aj)
     vctx.close()
 
     # ---- accessibility in edit mode

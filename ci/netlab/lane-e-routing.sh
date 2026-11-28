@@ -88,7 +88,7 @@ applyd_stop() {
   APPLYD_PID=
   rm -f "$PATRONUS_APPLYD_SOCKET"
 }
-cleanup() { kill $SND_PID $SRV_PID $IDLE_PID 2>/dev/null; nl_web_stop; applyd_stop; nl_down; ip netns del nl-isp2 2>/dev/null || true; }
+cleanup() { kill $SND_PID $SRV_PID $IDLE_PID 2>/dev/null || true; nl_web_stop; applyd_stop; nl_down; ip netns del nl-isp2 2>/dev/null || true; }
 trap cleanup EXIT
 
 must() { # CODE METHOD PATH [JSON]
