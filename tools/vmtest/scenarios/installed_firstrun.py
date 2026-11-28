@@ -249,8 +249,13 @@ def define(args):
             nic = nic if code == 200 and isinstance(nic, dict) else {}
             rep = nic.get("boot_report") or {}
             renamed = {r.get("hw_mac"): (r.get("from"), r.get("to")) for r in rep.get("renames", [])}
-            want = {} if kernel_names == (WAN, LAN) else {WAN_MAC: (kernel_names[0], WAN), LAN_MAC: (kernel_names[1], LAN)}
-            m.check(f"boot-renamed-the-kernels-names-back-{what}", renamed == want and not rep.get("error"), f"{code} renames={renamed} want={want} error={rep.get('error')} lines={nic.get('boot_lines')}")
+            # the exact kernel names depend on the guest's naming policy; what matters: both cards came up under another name and were renamed to their pins
+            if kernel_names == (WAN, LAN):
+                ok = renamed == {}
+            else:
+                ok = (set(renamed) == {WAN_MAC, LAN_MAC} and renamed[WAN_MAC][1] == WAN and renamed[LAN_MAC][1] == LAN
+                      and renamed[WAN_MAC][0] != WAN and renamed[LAN_MAC][0] != LAN)
+            m.check(f"boot-renamed-the-kernels-names-back-{what}", ok and not rep.get("error"), f"{code} renames={renamed} (kernel names expected about {kernel_names}) error={rep.get('error')} lines={nic.get('boot_lines')}")
             chk = nic.get("check") or {}
             m.check(f"identity-check-clean-{what}", not chk.get("misassigned") and sorted(chk.get("verified", [])) == sorted([WAN, LAN]), str(chk)[:400])
             fwd, ports = serving(what)
