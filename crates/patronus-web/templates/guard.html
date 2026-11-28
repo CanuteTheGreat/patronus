@@ -20,13 +20,15 @@
     fieldset.g-src label { flex-direction: row !important; gap: 4px; align-items: center; color: var(--ink-2) !important; font-size: 1em !important; }
     form.lan-form label.chk { flex-direction: row; align-items: center; gap: 6px; color: var(--ink-2); font-size: 0.85em; justify-content: flex-start; }
     form.lan-form input[type=checkbox] { min-width: 0; }
+    /* WCAG 2.2 target size: stacked checkboxes on a phone sit closer than 24px apart, so each box is 24px itself */
+    form.lan-form input[type=checkbox] { width: 24px; height: 24px; margin: 0; flex: 0 0 24px; }
     details.g-adv { flex-basis: 100%; }
     details.g-adv > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
     @media (max-width: 640px) {
         form.lan-form input, form.lan-form select, form.lan-form textarea { min-width: 0; width: 100%; }
         form.lan-form label { width: 100%; }
         form.lan-form label.chk { width: 100%; }
-        form.lan-form input[type=checkbox] { width: auto; flex: 0 0 auto; }
+        form.lan-form input[type=checkbox] { width: 24px; flex: 0 0 24px; }
         fieldset.g-src { width: 100%; box-sizing: border-box; }
         fieldset.g-src label { width: auto !important; }
         table.stack, table.stack tbody, table.stack tr, table.stack td { display: block; width: 100%; box-sizing: border-box; }
