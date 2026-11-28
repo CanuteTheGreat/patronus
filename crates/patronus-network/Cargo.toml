@@ -40,6 +40,8 @@ udp-relay = []
 kea-ddns = ["dhcp"]
 # RFC 2136 dynamic DNS client: built-in scheduler (`patronus rfc2136 run`) driving nsupdate (net-dns/bind-tools)
 rfc2136 = []
+# IP-in-IP / 6in4 / GIF-style tunnels: kernel links driven by `ip`, no extra package
+tunnels = []
 nat64 = []
 l2tp = []
 upnp = []
