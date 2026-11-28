@@ -5,6 +5,8 @@
 # wizard with the default "DHCP from the ISP" WAN (200 + a dhcpcd client for the WAN port), a wizard that fails half-way (one readable
 # sentence, nothing applied), then LAN pool + reservation + static WAN, a REBOOT, and: dnsmasq running, a second machine on the LAN gets
 # the reserved address, the static default route is back, the system dhcpcd does not manage the Patronus ports.
+# The same scenario also boots the installed disk with its NICs on other PCI slots (MACs unchanged, so the kernel names the ports differently) and
+# back: the WAN lease, the LAN DHCP server and the firewall ruleset must follow the ports.
 # installed-lagg-vlan (vmtest, x86_64): an answer file with an 802.3ad bond and WAN / LAN / management on VLANs of it. At the FIRST boot,
 # with nobody at the console, the web UI (443 + the 80 redirect) and SSH answer on the management VLAN and nowhere else, the bond has
 # the switch as its LACP partner, the WAN VLAN gets its lease from a fake ISP, and cutting one member keeps the box reachable.
