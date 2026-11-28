@@ -38,9 +38,10 @@ modctl() { # load|unload
   local cmd="rmmod mac80211_hwsim"
   [ "$1" = load ] && cmd="modprobe mac80211_hwsim radios=$RADIOS"
   if $SUDO $cmd >/dev/null 2>&1; then return 0; fi
-  docker run --rm --privileged -v /lib/modules:/lib/modules:ro "$IMAGE" sh -c \
+  docker run --rm $HWSIM_LABELS --privileged -v /lib/modules:/lib/modules:ro "$IMAGE" sh -c \
     "command -v modprobe >/dev/null || (apt-get update -qq >/dev/null && apt-get install -y -qq kmod >/dev/null); $cmd" >/dev/null 2>&1
 }
+hwsim_reap_orphans
 hwsim_reclaim_leaked "$IMAGE" modctl unload
 if grep -q '^mac80211_hwsim ' /proc/modules; then
   echo "mac80211_hwsim is already loaded on this host (another user?): refusing to touch it"; exit 1
@@ -60,12 +61,12 @@ if [ -z "$C" ]; then
   OWN=1
   C=hwsim-$$
   BIN=${NETLAB_BIN_DIR:-target/debug}
-  docker run -d --name "$C" --cap-add NET_ADMIN --cap-add NET_RAW --cap-add SYS_ADMIN \
+  docker run -d $HWSIM_LABELS --name "$C" --cap-add NET_ADMIN --cap-add NET_RAW --cap-add SYS_ADMIN \
     --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
     `# iwd (the Wi-Fi uplink lane ends one on the router's radio) needs AF_ALG sockets, which docker's seccomp` \
     `# refuses, and /dev/rfkill (misc major 10; the lane creates the node)` \
     --security-opt seccomp=unconfined --device-cgroup-rule 'c 10:* rmw' \
-    --memory 2g --cpus 2 "$IMAGE" sleep infinity >/dev/null
+    --memory 2g --cpus 2 "$IMAGE" sleep "$HWSIM_LIFE_S" >/dev/null
   docker exec "$C" bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq hostapd wpasupplicant iw nftables iproute2 curl python3 dnsmasq-base conntrack sqlite3 iputils-ping udhcpc iwd dbus-daemon >/dev/null'
   docker exec "$C" mkdir -p /t
   docker cp "$BIN/patronus-cli" "$C:/t/patronus"; docker cp "$BIN/patronus-web" "$C:/t/patronus-web"
@@ -77,11 +78,11 @@ PID=$(docker inspect -f '{{.State.Pid}}' "$C")
 # where /sys/class/ieee80211 is empty even though the module is loaded ("expected 6 hwsim radios, found
 # 0" in the nightly), so ask a --net=host sibling, which sees the host's sysfs, instead of looking locally.
 host_phys() {
-  docker run --rm --net=host "$IMAGE" sh -c 'ls /sys/class/ieee80211 2>/dev/null' | sort -V | tail -n "$RADIOS"
+  docker run --rm $HWSIM_LABELS --net=host "$IMAGE" sh -c 'ls /sys/class/ieee80211 2>/dev/null' | sort -V | tail -n "$RADIOS"
 }
 mapfile -t PHYS < <(host_phys)
 [ "${#PHYS[@]}" -eq "$RADIOS" ] || { echo "expected $RADIOS hwsim radios, found ${#PHYS[@]}"; exit 1; }
-docker run --rm --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
+docker run --rm $HWSIM_LABELS --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
   "command -v iw >/dev/null || (apt-get update -qq >/dev/null && apt-get install -y -qq iw >/dev/null); for p in ${PHYS[*]}; do iw phy \$p set netns $PID || exit 1; done"
 echo "--- ${#PHYS[@]} radios (${PHYS[*]}) moved into $C"
 for s in $SCENARIOS; do

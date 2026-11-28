@@ -33,6 +33,80 @@ hwsim_lock_drop() {
   [ "${HWSIM_LOCK_HELD:-}" = 1 ] || return 0
   ${HWSIM_DOCKER:-docker} network rm "${HWSIM_LOCK_NAME:-patronus-hwsim-lock}" >/dev/null 2>&1; HWSIM_LOCK_HELD=; }
 
+# --- owner labels and orphan reaping for every hwsim test container --------------------------------------------------
+# A cancelled/killed job leaves its scenario container (sleep infinity, radios moved into its namespaces) behind: the
+# module cannot be unloaded and the next runs wait out HWSIM_WAIT_MIN. Every container the hwsim scripts start (scenario
+# containers AND the throw-away --rm helpers) therefore carries $HWSIM_LABELS (use unquoted: `docker run -d $HWSIM_LABELS
+# --name ...`; no value contains a space) and the scenario containers run `sleep $HWSIM_LIFE_S` instead of `sleep
+# infinity`. Labels: patronus.hwsim-test=1; hwsim-owner (hostname of the owning run); hwsim-owner-kind (container = a CI
+# job container, its hostname is the 12-hex container id; host = a direct run on a machine, hostname is the physical host);
+# hwsim-owner-host; hwsim-owner-pid, -pidstart (field 22 of /proc/PID/stat) and -pidns (host kind only); hwsim-start
+# (epoch s) and hwsim-expires (start + HWSIM_LIFE_MIN, default 150 min: longer than the longest hwsim job, 90 min).
+# hwsim_reap_orphans runs UNDER THE HOST LOCK (after hwsim_lock_take) and removes only containers that carry these labels
+# AND whose owner is verified dead, or whose owner cannot be verified (unknown) and whose lifetime has expired. Never:
+# an unlabelled or partly labelled container, one with a live owner (however old), one while docker itself fails.
+# Owner state (hwsim_owner_state): live | dead | unknown | error
+#  - container kind: `docker container inspect` of the id: Running=true live; Running=false or "No such container" dead;
+#    any other docker failure = error (nothing is removed).
+#  - host kind: dead only when we are on the same host (hostname) AND in the same pid namespace AND the pid is gone or
+#    now belongs to another process (start time differs); same pid+start time = live; a reader in a job container (other
+#    hostname/pid namespace) cannot see the pid: unknown, so the physical host's name is never taken for a dead owner.
+# HWSIM_PROC_DIR (default /proc) is for the unit test (ci/hwsim-policy-test.sh).
+HWSIM_LIFE_MIN=${HWSIM_LIFE_MIN:-150}
+HWSIM_LIFE_S=$(( HWSIM_LIFE_MIN * 60 ))
+hwsim_pidstart() { # PID -> start time ticks, empty if the process is gone
+  sed 's/^.*) //' "${HWSIM_PROC_DIR:-/proc}/$1/stat" 2>/dev/null | cut -d' ' -f20; }
+hwsim_labels_init() {
+  _hn=$(hostname); _now=$(date +%s)
+  case "$_hn" in
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) _kind=container; _x=;;
+    *) _kind=host
+       _x="--label patronus.hwsim-owner-pid=$$ --label patronus.hwsim-owner-pidstart=$(hwsim_pidstart $$) --label patronus.hwsim-owner-pidns=$(readlink "${HWSIM_PROC_DIR:-/proc}/self/ns/pid" 2>/dev/null)";;
+  esac
+  HWSIM_LABELS="--label patronus.hwsim-test=1 --label patronus.hwsim-owner=$_hn --label patronus.hwsim-owner-kind=$_kind --label patronus.hwsim-owner-host=$_hn --label patronus.hwsim-start=$_now --label patronus.hwsim-expires=$(( _now + HWSIM_LIFE_S )) $_x"
+}
+hwsim_labels_init
+# hwsim_owner_state KIND OWNER HOST PID PIDSTART PIDNS -> prints live|dead|unknown|error
+hwsim_owner_state() {
+  _d=${HWSIM_DOCKER:-docker}
+  case "$1" in
+    container)
+      [ "$2" = "$(hostname)" ] && { echo live; return 0; }
+      _r=$($_d container inspect -f '{{.State.Running}}' "$2" 2>&1) && {
+        [ "$_r" = true ] && echo live || echo dead; return 0; }
+      case "$_r" in *[Nn]o\ such*) echo dead;; *) echo error;; esac;;
+    host)
+      [ "$3" = "$(hostname)" ] && [ -n "$4" ] && [ -n "$5" ] && [ -n "$6" ] \
+        && [ "$6" = "$(readlink "${HWSIM_PROC_DIR:-/proc}/self/ns/pid" 2>/dev/null)" ] || { echo unknown; return 0; }
+      _ps=$(hwsim_pidstart "$4")
+      if [ -n "$_ps" ] && [ "$_ps" = "$5" ]; then echo live; else echo dead; fi;;
+    *) echo unknown;;
+  esac; }
+# hwsim_reap_orphans: call with the host lock held. Sets HWSIM_REAPED (number removed). Never fails the caller.
+hwsim_reap_orphans() {
+  HWSIM_REAPED=0; _d=${HWSIM_DOCKER:-docker}; _kept=0; _err=0
+  _ids=$($_d ps -a -q --filter label=patronus.hwsim-test=1 2>/dev/null) || { echo "hwsim reap: docker ps failed, nothing removed"; return 0; }
+  for _c in $_ids; do
+    _i=$($_d container inspect -f '{{index .Config.Labels "patronus.hwsim-owner-kind"}}|{{index .Config.Labels "patronus.hwsim-owner"}}|{{index .Config.Labels "patronus.hwsim-owner-host"}}|{{index .Config.Labels "patronus.hwsim-owner-pid"}}|{{index .Config.Labels "patronus.hwsim-owner-pidstart"}}|{{index .Config.Labels "patronus.hwsim-owner-pidns"}}|{{index .Config.Labels "patronus.hwsim-start"}}|{{index .Config.Labels "patronus.hwsim-expires"}}' "$_c" 2>/dev/null) \
+      || { echo "hwsim reap: cannot inspect $_c, left alone"; _err=$((_err + 1)); continue; }
+    _o=$IFS; IFS='|'; set -- $_i; IFS=$_o
+    _k=${1:-}; _own=${2:-}; _host=${3:-}; _pid=${4:-}; _pst=${5:-}; _pns=${6:-}; _st=${7:-}; _ex=${8:-}
+    case "$_k" in container|host) :;; *) echo "hwsim reap: $_c has incomplete labels, left alone"; continue;; esac
+    case "$_st$_ex" in ""|*[!0-9]*) echo "hwsim reap: $_c has incomplete labels, left alone"; continue;; esac
+    [ -n "$_st" ] && [ -n "$_ex" ] && [ -n "$_own" ] || { echo "hwsim reap: $_c has incomplete labels, left alone"; continue; }
+    _s=$(hwsim_owner_state "$_k" "$_own" "$_host" "$_pid" "$_pst" "$_pns")
+    _life=; [ "$(date +%s)" -gt "$_ex" ] && _life=expired
+    case "$_s:$_life" in
+      dead:*|unknown:expired)
+        echo "hwsim reap: removing $_c (owner $_k $_own is $_s${_life:+, lifetime expired}, started $(( ($(date +%s) - _st) / 60 )) min ago)"
+        if $_d rm -fv "$_c" >/dev/null 2>&1; then HWSIM_REAPED=$((HWSIM_REAPED + 1)); else echo "hwsim reap: could not remove $_c"; _err=$((_err + 1)); fi;;
+      error:*) echo "hwsim reap: docker could not verify the owner of $_c, left alone"; _err=$((_err + 1));;
+      *) _kept=$((_kept + 1));;
+    esac
+  done
+  echo "hwsim reap: removed=$HWSIM_REAPED kept=$_kept errors=$_err"
+  return 0; }
+
 # hwsim_reclaim_leaked IMAGE CMD...: call with the host lock HELD, before refusing or waiting because mac80211_hwsim is
 # loaded. Every user of the module loads it only while holding the lock and moves its radios into a scenario container
 # right away, so a module that is loaded while we hold the lock AND has every radio back in the host network namespace
@@ -44,7 +118,7 @@ hwsim_lock_drop() {
 # HWSIM_RECHECK_S (default 10): the idle state must hold for two readings this far apart. HWSIM_PROC_MODULES: for the
 # unit test (ci/hwsim-policy-test.sh, fake docker + modules file).
 hwsim_radio_state() { # IMAGE -> "radios radios_in_host_netns"
-  ${HWSIM_DOCKER:-docker} run --rm --net=host "$1" sh -c 'n=0; h=0
+  ${HWSIM_DOCKER:-docker} run --rm $HWSIM_LABELS --net=host "$1" sh -c 'n=0; h=0
     for r in /sys/devices/virtual/mac80211_hwsim/hwsim*; do [ -d "$r" ] || continue; n=$((n + 1))
       [ -n "$(ls "$r/ieee80211" 2>/dev/null)" ] && h=$((h + 1)); done; echo "$n $h"' 2>/dev/null; }
 hwsim_reclaim_leaked() {

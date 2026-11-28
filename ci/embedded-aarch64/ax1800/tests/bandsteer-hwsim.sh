@@ -35,7 +35,7 @@ KIMG=${KMOD_IMAGE:-debian:trixie}
 # privileged sibling that sees the host's /lib/modules (as xbss-hwsim.sh)
 modctl() { local cmd="rmmod mac80211_hwsim"; [ "$1" = load ] && cmd="modprobe mac80211_hwsim radios=3"
   if $SUDO $cmd >/dev/null 2>&1; then return 0; fi
-  $DOCKER run --rm --privileged -v /lib/modules:/lib/modules:ro "$KIMG" sh -c \
+  $DOCKER run --rm $HWSIM_LABELS --privileged -v /lib/modules:/lib/modules:ro "$KIMG" sh -c \
     "command -v modprobe >/dev/null || (apt-get update -qq >/dev/null && apt-get install -y -qq kmod >/dev/null); $cmd" >/dev/null 2>&1; }
 cleanup() { rc=$?
   if [ "${KEEP:-0}" = 1 ]; then echo "KEEP=1: container $C, workdir $WD, module and lock left in place"; exit $rc; fi
@@ -47,6 +47,7 @@ cleanup() { rc=$?
   exit $rc; }
 trap cleanup EXIT
 hwsim_lock_take || exit 1
+hwsim_reap_orphans
 hwsim_reclaim_leaked "$IMAGE" modctl unload
 # the module is host-global and may belong to a run in another job container (the lock is per host, but older runners
 # may not take it): wait up to WAIT_MIN for it to go away
@@ -55,16 +56,16 @@ while grep '^mac80211_hwsim ' /proc/modules >/dev/null; do
   [ $(( $(date +%s) - tw )) -gt $((WAIT_MIN * 60)) ] && { echo "mac80211_hwsim still loaded after ${WAIT_MIN} min (another user?): refusing"; exit 1; }
   echo "mac80211_hwsim is loaded by another run: waiting"; sleep 20; done
 echo "--- container $C ($IMAGE), packages"
-$DOCKER run -d --name "$C" --privileged --security-opt apparmor=unconfined "$IMAGE" sleep infinity >/dev/null
+$DOCKER run -d $HWSIM_LABELS --name "$C" --privileged --security-opt apparmor=unconfined "$IMAGE" sleep "$HWSIM_LIFE_S" >/dev/null
 $DOCKER exec "$C" sh -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hostapd wpasupplicant iw iproute2 python3-minimal iputils-ping procps >/dev/null 2>&1; hostapd -v 2>&1 | head -1; wpa_supplicant -v | head -1'
 tar -cf "$WD/ov.tar" overlay/usr/libexec/patronus/ap overlay/usr/libexec/patronus/ap-steer overlay/usr/libexec/patronus/ap-event overlay/etc/patronus/board.sh
 $DOCKER exec "$C" mkdir -p /w/ov && $DOCKER exec -i "$C" tar -xf - -C /w/ov < "$WD/ov.tar"
 sed -n '/^#--INNER-BEGIN/,/^#--INNER-END/p' "$SELF" > "$WD/inner.sh"; $DOCKER cp "$WD/inner.sh" "$C:/w/inner.sh"
 modctl load || { echo "SKIP: no mac80211_hwsim on this kernel"; [ "${HWSIM_REQUIRED:-0}" = 1 ] && exit 1; exit 0; }
 LOADED=1
-PHYS=$($DOCKER run --rm --net=host "$IMAGE" sh -c 'ls /sys/class/ieee80211' | sort -V | tail -n 3); [ "$(echo $PHYS | wc -w)" = 3 ] || { echo "expected 3 hwsim radios, got: $PHYS"; exit 1; }
+PHYS=$($DOCKER run --rm $HWSIM_LABELS --net=host "$IMAGE" sh -c 'ls /sys/class/ieee80211' | sort -V | tail -n 3); [ "$(echo $PHYS | wc -w)" = 3 ] || { echo "expected 3 hwsim radios, got: $PHYS"; exit 1; }
 PID=$($DOCKER inspect -f '{{.State.Pid}}' "$C")
-$DOCKER run --rm --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
+$DOCKER run --rm $HWSIM_LABELS --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
   "apt-get update -qq >/dev/null && apt-get install -y -qq iw >/dev/null 2>&1; for p in $(echo $PHYS); do iw phy \$p set netns $PID || exit 1; done"
 echo "--- radios $PHYS moved into $C"
 set -- $PHYS

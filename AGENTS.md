@@ -128,6 +128,16 @@ config file that only one process knows about.
   MAC-less device = `hostapd_cli -a` script -> `patronus wifi-event` (hidden CLI subcommand) -> bind MAC.
   hwsim proof: `ci/netlab/wifi-hwsim.sh` (host-side: loads the host-global module, moves phys into the
   container, runs `lane-s-wifi-hwsim.sh`; rw-man-02/03 only, one run at a time).
+  Every hwsim script (`ci/hwsim-lock.sh` is the shared library) labels each container it starts with
+  `$HWSIM_LABELS` (`patronus.hwsim-test`, owner = hostname, owner kind container|host, owner pid/start for direct host
+  runs, start and expiry; expiry = `HWSIM_LIFE_MIN`, default 150 min, longer than the 90 min job limit) and runs the
+  scenario container as `sleep $HWSIM_LIFE_S`, never `sleep infinity`. Under the host lock `hwsim_reap_orphans`
+  removes a labelled container only when its owner is verified dead (job container gone/stopped; direct run: same host
+  name AND pid namespace and the pid gone or reused), or the owner cannot be verified and the expiry has passed. It
+  never removes unlabelled or partly labelled containers, a container with a live owner (however old), or anything
+  while docker itself errors. Direct runs have the physical host as owner name, so a job container reading them sees
+  "unknown", not dead. New hwsim script: take the lock, call `hwsim_reap_orphans`, label every `docker run`;
+  `ci/hwsim-policy-test.sh` checks all four existing scripts and the reaper with a fake docker.
 - **Policy routing contract (B <-> E):** `firewall_rules.gateway` names a
   gateway or gateway group; lane E resolves it to an fwmark, lane B renders
   `meta mark set`.

@@ -47,10 +47,11 @@ cleanup() { rc=$?
   exit $rc; }
 trap cleanup EXIT
 hwsim_lock_take || exit 1
+hwsim_reap_orphans
 hwsim_reclaim_leaked "$IMAGE" $SUDO rmmod mac80211_hwsim
 if grep -q '^mac80211_hwsim ' /proc/modules; then echo "mac80211_hwsim is already loaded (another user?): pick another host"; exit 1; fi
 echo "--- container $C ($IMAGE), packages"
-$DOCKER run -d --name "$C" --privileged --security-opt apparmor=unconfined "$IMAGE" sleep infinity >/dev/null
+$DOCKER run -d $HWSIM_LABELS --name "$C" --privileged --security-opt apparmor=unconfined "$IMAGE" sleep "$HWSIM_LIFE_S" >/dev/null
 $DOCKER exec "$C" sh -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hostapd wpasupplicant iw iproute2 bridge-utils python3-minimal iputils-ping procps >/dev/null 2>&1; hostapd -v 2>&1 | head -1; wpa_supplicant -v | head -1'
 # the files under test
 tar -cf "$WD/ov.tar" overlay/usr/libexec/patronus/ap overlay/usr/libexec/patronus/ap-steer overlay/usr/libexec/patronus/ap-event overlay/etc/patronus/board.sh
@@ -61,7 +62,7 @@ LOADED=1
 PHYS=$(ls /sys/class/ieee80211 | sort -V | tail -n 3); [ "$(echo $PHYS | wc -w)" = 3 ] || { echo "expected 3 hwsim radios, got: $PHYS"; exit 1; }
 PID=$($DOCKER inspect -f '{{.State.Pid}}' "$C")
 # iw is not on the hosts: a throw-away container in the host's net+pid namespace moves the radios
-$DOCKER run --rm --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
+$DOCKER run --rm $HWSIM_LABELS --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
   "apt-get update -qq >/dev/null && apt-get install -y -qq iw >/dev/null 2>&1; for p in $(echo $PHYS); do iw phy \$p set netns $PID || exit 1; done"
 echo "--- radios $PHYS moved into $C"
 set -- $PHYS

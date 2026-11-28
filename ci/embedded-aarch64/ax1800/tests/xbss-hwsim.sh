@@ -22,33 +22,30 @@ KIMG=${KMOD_IMAGE:-debian:trixie}
 # throw-away privileged sibling that sees the host's /lib/modules (as ci/netlab/wifi-hwsim.sh does)
 modctl() { local cmd="rmmod mac80211_hwsim"; [ "$1" = load ] && cmd="modprobe mac80211_hwsim radios=4"
   if $SUDO $cmd >/dev/null 2>&1; then return 0; fi
-  $DOCKER run --rm --privileged -v /lib/modules:/lib/modules:ro "$KIMG" sh -c \
+  $DOCKER run --rm $HWSIM_LABELS --privileged -v /lib/modules:/lib/modules:ro "$KIMG" sh -c \
     "command -v modprobe >/dev/null || (apt-get update -qq >/dev/null && apt-get install -y -qq kmod >/dev/null); $cmd" >/dev/null 2>&1; }
-regset() { $DOCKER run --rm --net=host --cap-add NET_ADMIN "$IMAGE" sh -c "apk add -q --no-cache iw >/dev/null && iw reg set $1" >/dev/null 2>&1; }
+regset() { $DOCKER run --rm $HWSIM_LABELS --net=host --cap-add NET_ADMIN "$IMAGE" sh -c "apk add -q --no-cache iw >/dev/null && iw reg set $1" >/dev/null 2>&1; }
 cleanup() { $DOCKER rm -fv "$C" >/dev/null 2>&1 || true
   # unload only what THIS run loaded (a second run's rmmod removed the radios of a running one)
   if [ -n "$LOADED" ]; then regset 00 || true; sleep 1; modctl unload || { sleep 2; modctl unload || echo "could not unload mac80211_hwsim"; }; fi
   hwsim_lock_drop; }
-# The module is host-global and $LOCK is not shared with runs in other job containers: when it is loaded, wait for the
-# other run (a few minutes) instead of failing (65 min, as long as the lock wait in hwsim-lock.sh; 20 min failed run 2629); a scenario container of ours older than STALE_MIN (a cancelled job never
-# ran its cleanup) is removed and the module it left is unloaded.
-STALE_MIN=${HWSIM_STALE_MIN:-60}; WAIT_MIN=${HWSIM_WAIT_MIN:-65}; t0=$(date +%s)
+# The module is host-global and a flock is not shared with runs in other job containers: when it is loaded, wait for the
+# other run (a few minutes) instead of failing (65 min, as long as the lock wait in hwsim-lock.sh; 20 min failed run 2629).
+# A scenario container of a cancelled job (it never ran its cleanup) is removed by hwsim_reap_orphans only when it is
+# labelled and its owner is verified dead; a live run's container is never removed for its age (the old name+age rule
+# did exactly that), and the module it left is then unloaded by hwsim_reclaim_leaked.
+WAIT_MIN=${HWSIM_WAIT_MIN:-65}; t0=$(date +%s)
 trap cleanup EXIT
 hwsim_lock_take || exit 1
+hwsim_reap_orphans
 hwsim_reclaim_leaked "$IMAGE" modctl unload
 while grep -q '^mac80211_hwsim ' /proc/modules; do
-  removed=0
-  for o in $($DOCKER ps -a --filter name=xbss-hwsim- --format '{{.Names}}' 2>/dev/null); do
-    age=$(( $(date +%s) - $(date -d "$($DOCKER inspect -f '{{.Created}}' "$o")" +%s) ))
-    [ $age -gt $((STALE_MIN * 60)) ] && { echo "removing stale $o (${age}s old)"; $DOCKER rm -fv "$o" >/dev/null; removed=1; }
-  done
-  if [ $removed = 1 ] && [ -z "$($DOCKER ps --filter name=xbss-hwsim- -q 2>/dev/null)" ]; then
-    echo "unloading the mac80211_hwsim the stale run left"; modctl unload; continue; fi
   [ $(( $(date +%s) - t0 )) -gt $((WAIT_MIN * 60)) ] && { echo "mac80211_hwsim still loaded after ${WAIT_MIN} min (another user?): refusing"; exit 1; }
   echo "mac80211_hwsim is loaded by another run: waiting"; sleep 20
+  hwsim_reap_orphans; [ "$HWSIM_REAPED" -gt 0 ] && hwsim_reclaim_leaked "$IMAGE" modctl unload
 done
-$DOCKER run -d --name "$C" --cap-add NET_ADMIN --cap-add NET_RAW --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
-  --memory 2g --cpus 2 "$IMAGE" sleep infinity >/dev/null
+$DOCKER run -d $HWSIM_LABELS --name "$C" --cap-add NET_ADMIN --cap-add NET_RAW --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
+  --memory 2g --cpus 2 "$IMAGE" sleep "$HWSIM_LIFE_S" >/dev/null
 $DOCKER exec "$C" apk add -q --no-cache bash hostapd wpa_supplicant iw iproute2 abuild build-base openssl-dev libnl3-dev linux-headers util-linux
 $DOCKER exec "$C" mkdir -p /w/h
 tar -cf - stage-hostapd.sh hostapd tests/xbss-scenario.sh tests/acs-scenario.sh tests/coord-scenario.sh overlay/usr/libexec/patronus/ap overlay/usr/libexec/patronus/ap-coord overlay/etc/patronus/board.sh \
@@ -58,8 +55,8 @@ $DOCKER exec "$C" sh -c 'mkdir -p /out /cache && bash /w/h/stage-hostapd.sh >/de
 modctl load || hwsim_skip_or_fail "this kernel has no mac80211_hwsim"
 LOADED=1
 PID=$($DOCKER inspect -f '{{.State.Pid}}' "$C")
-PHYS=$($DOCKER run --rm --net=host "$IMAGE" sh -c 'ls /sys/class/ieee80211' | sort -V | tail -n 4); [ "$(echo $PHYS | wc -w)" = 4 ] || { echo "expected 4 hwsim radios"; exit 1; }
-$DOCKER run --rm --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
+PHYS=$($DOCKER run --rm $HWSIM_LABELS --net=host "$IMAGE" sh -c 'ls /sys/class/ieee80211' | sort -V | tail -n 4); [ "$(echo $PHYS | wc -w)" = 4 ] || { echo "expected 4 hwsim radios"; exit 1; }
+$DOCKER run --rm $HWSIM_LABELS --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
   "apk add -q --no-cache iw && for p in $(echo $PHYS); do iw phy \$p set netns $PID || exit 1; done"
 echo "--- radios $PHYS moved into $C"
 rc=0
