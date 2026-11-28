@@ -83,6 +83,34 @@ pub async fn update(
     )
 }
 
+/// GET /api/interfaces/nic-identity
+pub async fn nic_identity(State(state): State<AppState>) -> Response {
+    match state.interfaces.nic_identity_overview().await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+/// POST /api/interfaces/:name/pin: record the NIC's permanent MAC and bus position.
+pub async fn pin(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    match state.interfaces.pin_interface(&name).await {
+        Ok(id) => Json(id).into_response(),
+        Err(e) => {
+            let msg = e.to_string();
+            let status = if msg.contains("Invalid ") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            (status, Json(serde_json::json!({"error": msg}))).into_response()
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
 pub struct Force {
@@ -276,6 +304,8 @@ pub fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/interfaces", get(overview))
         .route("/interfaces/apply", post(apply))
+        .route("/interfaces/nic-identity", get(nic_identity))
+        .route("/interfaces/:name/pin", post(pin))
         .route("/interfaces/dhcp-client", put(set_dhcp_client))
         .route("/interfaces/system-dhcpcd", put(set_system_dhcpcd))
         .route("/interfaces/vlans", post(add_vlan))

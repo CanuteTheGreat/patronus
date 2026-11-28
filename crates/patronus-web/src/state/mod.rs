@@ -187,6 +187,14 @@ pub async fn startup(db: Option<std::path::PathBuf>) -> anyhow::Result<AppState>
     for w in &mgmt.warnings {
         tracing::warn!("{w}");
     }
+    // roles follow their NIC's permanent MAC when the kernel renames devices; new roles get
+    // their identity recorded. Warnings are logged and stored for the Interfaces page.
+    if let Err(e) =
+        patronus_config::nic_identity::reconcile(&store, &patronus_config::nic_identity::observe_live())
+            .await
+    {
+        tracing::error!("NIC identity check failed: {e}");
+    }
     let applier: Arc<dyn Applier> = Arc::new(patronus_firewall::FirewallApplier);
     let state = AppState::new(store.clone(), applier.clone()).await?;
     // Interfaces before the firewall (boot phase order). A failure here is

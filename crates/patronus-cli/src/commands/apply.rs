@@ -104,6 +104,21 @@ pub async fn seed(store: &ConfigStore, bootstrap: Option<&Path>) -> anyhow::Resu
             role.to_uppercase()
         );
     }
+    // roles follow their NIC (permanent MAC) across device renames; warnings are stored for the UI
+    match patronus_config::nic_identity::reconcile(
+        store,
+        &patronus_config::nic_identity::observe_live(),
+    )
+    .await
+    {
+        Ok(nic) => {
+            for l in nic.lines() {
+                println!("{} {l}", "!".yellow());
+                console_notice(&l);
+            }
+        }
+        Err(e) => println!("{} NIC identity check failed: {e}", "!".yellow()),
+    }
     if rep.defaults_seeded {
         println!(
             "{} first boot: seeded the default ruleset (anti-lockout, LAN->any, outbound NAT, ip_forward)",
@@ -133,6 +148,15 @@ pub async fn seed(store: &ConfigStore, bootstrap: Option<&Path>) -> anyhow::Resu
         println!("{} first boot: {line}", "•".cyan());
     }
     Ok(())
+}
+
+/// Best-effort copy of a boot warning to the system console (the boot log may be on a service
+/// manager's journal only). Never fails.
+fn console_notice(line: &str) {
+    use std::io::Write;
+    if let Ok(mut c) = std::fs::OpenOptions::new().write(true).open("/dev/console") {
+        let _ = writeln!(c, "patronus: {line}");
+    }
 }
 
 /// The store cannot be opened at boot (unreadable, corrupt, disk gone):

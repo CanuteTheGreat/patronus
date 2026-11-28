@@ -138,6 +138,14 @@ pub struct IfaceConfig {
     /// dhcpcd's defaults (IA_NA from the MAC address, IA_PD [`DEFAULT_PD_IAID`]).
     #[serde(default)]
     pub dhcp6_iaid: Option<u32>,
+    /// Permanent hardware MAC of the NIC this entry was assigned to (never the
+    /// spoofed `mac`); lets boot follow the card when its device name changes.
+    /// Recorded by the installer / first boot / the Interfaces page, not edited by hand.
+    #[serde(default)]
+    pub hw_mac: Option<String>,
+    /// Where that NIC sits (`pci:0000:02:00.0`, ...).
+    #[serde(default)]
+    pub bus_hint: Option<String>,
 }
 
 /// IA_PD IAID when none is configured.
@@ -824,7 +832,8 @@ impl NetConfig {
         let mut cfg = NetConfig::default();
         let rows = sqlx::query(
             "SELECT name, role, enabled, ipv4_mode, ipv6_mode, gateway4, gateway6, mtu, mac,
-                    description, dhcp, pd_downstream, metric, dhcp6_duid, dhcp6_iaid
+                    description, dhcp, pd_downstream, metric, dhcp6_duid, dhcp6_iaid,
+                    hw_mac, bus_hint
              FROM interfaces ORDER BY name",
         )
         .fetch_all(pool)
@@ -858,6 +867,8 @@ impl NetConfig {
             i.dhcp6_iaid = r
                 .get::<Option<i64>, _>(14)
                 .and_then(|v| u32::try_from(v).ok());
+            i.hw_mac = r.get(15);
+            i.bus_hint = r.get(16);
             cfg.interfaces.push(i);
         }
         let addrs = sqlx::query(
@@ -1068,8 +1079,8 @@ impl NetConfig {
             sqlx::query(
                 "INSERT INTO interfaces (name, role, enabled, dhcp, ipv4_mode, ipv6_mode,
                      gateway4, gateway6, mtu, mac, description, pd_downstream, metric, dhcp6_duid,
-                     dhcp6_iaid, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     dhcp6_iaid, hw_mac, bus_hint, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(name) DO UPDATE SET role = excluded.role,
                      enabled = excluded.enabled, dhcp = excluded.dhcp,
                      ipv4_mode = excluded.ipv4_mode, ipv6_mode = excluded.ipv6_mode,
@@ -1079,6 +1090,7 @@ impl NetConfig {
                      pd_downstream = excluded.pd_downstream, metric = excluded.metric,
                      dhcp6_duid = excluded.dhcp6_duid,
                      dhcp6_iaid = excluded.dhcp6_iaid,
+                     hw_mac = excluded.hw_mac, bus_hint = excluded.bus_hint,
                      updated_at = excluded.updated_at",
             )
             .bind(&i.name)
@@ -1096,6 +1108,8 @@ impl NetConfig {
             .bind(i.metric.map(|m| m as i64))
             .bind(i.dhcp6_duid.as_deref().map(normalize_duid).transpose()?)
             .bind(i.dhcp6_iaid.map(i64::from))
+            .bind(&i.hw_mac)
+            .bind(&i.bus_hint)
             .bind(now)
             .execute(&mut *tx)
             .await

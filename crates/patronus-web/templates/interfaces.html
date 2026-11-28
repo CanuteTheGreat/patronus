@@ -80,6 +80,9 @@
                 <div><label>MTU<input name="mtu" type="number" min="68" max="65535" placeholder="default"></label></div>
                 <div><label>MAC address (spoof)<input name="mac" placeholder="hardware default"></label></div>
                 <div><label>Description<input name="description"></label></div>
+                <div id="pin-row"><span class="muted">NIC identity:</span> <span id="pin-info" class="mono"></span>
+                    <label><input type="checkbox" name="repin"> Pin the role to the NIC that is on this name now (after replacing a card)</label>
+                    <div class="muted">A role is pinned to the card's permanent MAC address, so it follows the card if the kernel renames the device.</div></div>
             </div>
             <p><button class="btn btn-primary" type="submit">Save &amp; apply</button>
                <button class="btn" type="button" onclick="hide('edit-card')">Cancel</button></p>
@@ -365,6 +368,8 @@ function edit(name) {
     f.mtu.value = c.mtu || '';
     f.mac.value = c.mac || '';
     f.description.value = c.description || '';
+    f.repin.checked = false;
+    document.getElementById('pin-info').textContent = c.hw_mac ? c.hw_mac + (c.bus_hint ? ' @ ' + c.bus_hint : '') : 'not recorded yet (recorded when a role is saved)';
     document.getElementById('edit-title').textContent = 'Edit ' + name;
     modeVis();
     show('edit-card');
@@ -380,7 +385,7 @@ async function saveIface(ev) {
         role: f.role.value || null, enabled: f.enabled.checked,
         ipv4_mode: f.ipv4_mode.value, ipv4: lines(f.ipv4.value), gateway4: f.gateway4.value || null,
         ipv6_mode: f.ipv6_mode.value, ipv6: lines(f.ipv6.value), gateway6: f.gateway6.value || null, pd_downstream: f.pd_downstream.value.split(',').map(x => x.trim()).filter(x => x), dhcp6_duid: f.dhcp6_duid.value || null, dhcp6_iaid: f.dhcp6_iaid.value === '' ? null : parseInt(f.dhcp6_iaid.value, 10),
-        metric: f.metric.value ? parseInt(f.metric.value, 10) : null, mtu: f.mtu.value ? parseInt(f.mtu.value, 10) : null, mac: f.mac.value || null, description: f.description.value || null,
+        metric: f.metric.value ? parseInt(f.metric.value, 10) : null, mtu: f.mtu.value ? parseInt(f.mtu.value, 10) : null, mac: f.mac.value || null, description: f.description.value || null, repin: f.repin.checked,
     };
     if (await call('PUT', '/api/interfaces/' + encodeURIComponent(f.name.value), body)) hide('edit-card');
     return false;

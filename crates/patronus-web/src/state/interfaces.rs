@@ -60,6 +60,10 @@ pub struct InterfaceUpdate {
     pub dhcp6_duid: Option<String>,
     /// DHCPv6 IAID for IA_NA and IA_PD (the replaced router's, to keep its prefix); null = automatic.
     pub dhcp6_iaid: Option<u32>,
+    /// Re-record the permanent MAC / bus position of this NIC from the live device (use after
+    /// replacing a card). Without it an existing pin is kept, and a first one is recorded
+    /// automatically when a role is assigned.
+    pub repin: bool,
     /// Apply even if it may cut off the current management session.
     pub force: bool,
 }
@@ -533,7 +537,10 @@ impl InterfacesManager {
             .filter_map(|i| {
                 i.role
                     .as_ref()
-                    .map(|r| json!({"role": r, "interface": i.name, "enabled": i.enabled}))
+                    .map(|r| {
+                        json!({"role": r, "interface": i.name, "enabled": i.enabled,
+                               "hw_mac": i.hw_mac, "bus_hint": i.bus_hint})
+                    })
             })
             .collect();
         let client_dev = self.client_path(client).await;
@@ -550,7 +557,18 @@ impl InterfacesManager {
             )
         })
         .collect();
-        let problems = dhcp6_problems(&cfg, &k, &patronus_network::supervise::NetPaths::default());
+        let mut problems =
+            dhcp6_problems(&cfg, &k, &patronus_network::supervise::NetPaths::default());
+        let nic = self.nic_identity_overview().await?;
+        // the boot-time identity warnings show in the same banner as the other problems
+        if let Some(ws) = nic["report"]["warnings"].as_array() {
+            for x in ws {
+                problems.push(json!({
+                    "interface": x["interface"],
+                    "message": x["message"],
+                }));
+            }
+        }
         let dhcp_override = self
             .store
             .load_system_config(patronus_network::dhcp_client::CLIENT_KEY)
@@ -572,7 +590,42 @@ impl InterfacesManager {
             "pppoe": cfg.pppoe.iter().map(PppoeConfig::redacted).collect::<Vec<_>>(),
             "daemons": daemons,
             "problems": problems,
+            "nic_identity": nic,
         }))
+    }
+
+    /// `GET /api/interfaces/nic-identity`: the pins, the NICs the kernel reports now, and what
+    /// the last boot reconcile did (re-pins and warnings).
+    pub async fn nic_identity_overview(&self) -> anyhow::Result<Value> {
+        let rows = self.store.nic_rows().await.map_err(Self::e)?;
+        let report = self.store.nic_report().await.map_err(Self::e)?;
+        Ok(json!({
+            "pinned": rows.iter().filter(|r| r.hw_mac.is_some()).collect::<Vec<_>>(),
+            "present": patronus_config::nic_identity::observe_live(),
+            "report": report,
+        }))
+    }
+
+    /// `POST /api/interfaces/:name/pin`: record the permanent MAC and bus position of the NIC
+    /// that currently carries `name`.
+    pub async fn pin_interface(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<patronus_config::nic_identity::NicIdentity> {
+        if !netconf::is_valid_ifname(name) {
+            anyhow::bail!("Invalid interface name {name:?}");
+        }
+        let _g = self.edit.lock().await;
+        let id = self
+            .store
+            .pin_nic(name, &patronus_config::nic_identity::observe_live())
+            .await
+            .map_err(Self::e)?;
+        let _ = self
+            .store
+            .audit("web", "pin", "interfaces", Some(name), &json!({"hw_mac": id.hw_mac, "bus_hint": id.bus_hint}))
+            .await;
+        Ok(id)
     }
 
     /// Configured role per device (`wan`, `lan`, `opt1`, ...); devices without a role are absent.
@@ -674,9 +727,25 @@ impl InterfacesManager {
             .map(|r| r.to_ascii_lowercase())
             .filter(|r| r != "none");
         let name = name.to_string();
+        let live = patronus_config::nic_identity::observe_live();
+        let repin = u.repin;
+        if repin && !live.iter().any(|o| o.name == name && o.physical && o.hw_mac.is_some()) {
+            anyhow::bail!(
+                "Invalid request: {name} is not a present physical NIC with a permanent MAC address"
+            );
+        }
         self.mutate(format!("interface {name}"), client, u.force, move |c| {
             let i: &mut IfaceConfig = c.iface_mut(&name);
             i.role = role;
+            if i.role.is_some() && (repin || i.hw_mac.is_none()) {
+                if let Some(o) = live
+                    .iter()
+                    .find(|o| o.name == name && o.physical && o.hw_mac.is_some())
+                {
+                    i.hw_mac = o.hw_mac.clone();
+                    i.bus_hint = o.bus_hint.clone();
+                }
+            }
             if let Some(e) = u.enabled {
                 i.enabled = e;
             }
@@ -1221,6 +1290,33 @@ mod tests {
             ipv4: vec![addr.into()],
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn repin_of_an_absent_nic_is_a_400_and_pins_survive_a_save() {
+        let (m, _ifa, _fw, store) = mgr().await;
+        let mut u = static_lan("192.168.1.1/24");
+        u.repin = true;
+        let e = m
+            .update_interface("nosuchnic9", u, admin())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("Invalid request"), "{e}");
+        // an identity recorded earlier is not lost when the row is re-saved from the UI
+        store.set_interface_role("eth1", Some("lan")).await.unwrap();
+        sqlx::query("UPDATE interfaces SET hw_mac = 'aa:00:00:00:00:01', bus_hint = 'pci:0000:02:00.0' WHERE name = 'eth1'")
+            .execute(store.pool().unwrap())
+            .await
+            .unwrap();
+        m.update_interface("eth1", static_lan("192.168.1.1/24"), admin())
+            .await
+            .unwrap();
+        let id = store.nic_identity("eth1").await.unwrap().unwrap();
+        assert_eq!(id.hw_mac.as_deref(), Some("aa:00:00:00:00:01"));
+        assert_eq!(id.bus_hint.as_deref(), Some("pci:0000:02:00.0"));
+        let o = m.overview(admin()).await.unwrap();
+        assert!(o["nic_identity"]["pinned"].as_array().unwrap().len() == 1);
     }
 
     #[tokio::test]

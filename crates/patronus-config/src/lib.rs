@@ -12,6 +12,7 @@ pub mod declarative;
 pub mod defaults;
 pub mod mgmt;
 pub mod migrate;
+pub mod nic_identity;
 pub mod policy;
 pub mod seg;
 pub mod seg_wifi;
