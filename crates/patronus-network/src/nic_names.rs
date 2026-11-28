@@ -151,6 +151,30 @@ pub async fn config_names(store: &ConfigStore) -> Result<ConfigNames> {
     for o in &cfg.overlays {
         n.virtual_names.insert(o.name.clone());
     }
+    // links other subsystems create at apply time (route-based IPsec, mesh VPN, PPP, tunnels):
+    // absent at boot by design, never a NIC
+    const CREATED: &[&str] = &[
+        "xfrm",
+        "tailscale",
+        "ppp",
+        "wg",
+        "tun",
+        "tap",
+        "gre",
+        "vxlan",
+        "ifb",
+        "veth",
+        "dummy",
+        "lo",
+    ];
+    let created: Vec<String> = n
+        .used
+        .iter()
+        .chain(n.roles.keys())
+        .filter(|x| CREATED.iter().any(|p| x.starts_with(p)))
+        .cloned()
+        .collect();
+    n.virtual_names.extend(created);
     // WireGuard links (lane F) are created by Patronus too; the table exists only with that lane
     let pool = store.pool()?;
     let has_wg: Option<String> = sqlx::query_scalar(
