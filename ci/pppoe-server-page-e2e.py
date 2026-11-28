@@ -87,7 +87,7 @@ def run(p, kind):
 
     keys = ["enabled", "interfaces", "ac_name", "service_name", "local_ip", "range_start", "range_end", "max_sessions",
             "per_mac_limit", "auth", "dns1", "dns2", "mtu", "lcp_interval", "lcp_failures", "idle_timeout", "mode",
-            "unit_base", "internet", "internet_interface", "nat", "lan_access", "router_ports", "radius_enabled",
+            "iface_group", "internet", "internet_interface", "nat", "lan_access", "router_ports", "radius_enabled",
             "radius_server", "radius_auth_port", "radius_acct_port", "radius_secret", "radius_accounting",
             "radius_timeout", "radius_retries", "radius_source"]
     missing = [k for k in keys if page.locator(f"#svc-settings-form [name={k}]").count() != 1]

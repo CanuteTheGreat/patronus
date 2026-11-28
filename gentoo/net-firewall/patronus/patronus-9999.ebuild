@@ -431,6 +431,13 @@ src_install() {
 		rm -f "${ED}/usr/.crates2.json" || die
 	fi
 
+	# pppd ip-up hook: puts the PPPoE server's session devices into their
+	# interface group (the firewall rules match that group)
+	if use pppoe-server; then
+		exeinto /etc/ppp/ip-up.d
+		newexe "${FILESDIR}/patronus-pppoe-server.ip-up" 50patronus-pppoe-server
+	fi
+
 	# USE=dashboard: the multi-site SD-WAN enterprise dashboard
 	# (crates/patronus-dashboard, used by docker-compose.ha.yml's 3-node HA
 	# stack). Like patronus-web it is a feature-less sibling crate, so it must

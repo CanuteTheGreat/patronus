@@ -82,6 +82,10 @@ src_install() {
 	exeinto /etc/cron.monthly
 	newexe files/patronus-ipdb.cron patronus-ipdb
 
+	# pppd ip-up hook of the PPPoE server (inert unless that service runs)
+	exeinto /etc/ppp/ip-up.d
+	newexe files/patronus-pppoe-server.ip-up 50patronus-pppoe-server
+
 	insinto /etc/patronus
 	doins files/patronus.toml files/web-auth.toml
 	# web login = system users: the "patronus" PAM service mirrors the system login
