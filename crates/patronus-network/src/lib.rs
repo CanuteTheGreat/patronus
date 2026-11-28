@@ -117,6 +117,8 @@ pub mod rfc2136;
 pub mod udprelay;
 #[cfg(feature = "tunnels")]
 pub mod tunnels;
+#[cfg(feature = "udp-relay")]
+pub mod udprelay;
 
 #[cfg(feature = "nat64")]
 pub mod nat64;
