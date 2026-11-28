@@ -21,6 +21,7 @@ pub mod general;
 pub mod interfaces;
 pub mod lan;
 pub mod linkstate;
+pub mod nic_names;
 pub mod netconf;
 pub mod overlay;
 pub mod relay;

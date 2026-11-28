@@ -430,6 +430,8 @@ src_install() {
 	if use systemd; then
 		systemd_dounit "${FILESDIR}/patronus-web.service"
 		systemd_dounit "${FILESDIR}/patronus-firewall.service"
+		# shared files/: patronus-firewall needs it (a no-op with a binary older than nic-identity)
+		systemd_dounit "${FILESDIR}/patronus-nic-names.service"
 		# root apply broker (lanes C, D) + per-interface DHCP client / pppd
 		systemd_dounit "${FILESDIR}/patronus-applyd.service"
 		# second boot pass: interfaces, routes and daemons once the network is up
@@ -449,6 +451,7 @@ src_install() {
 	if use openrc; then
 		newinitd "${FILESDIR}/patronus-web.initd" patronus-web
 		newinitd "${FILESDIR}/patronus-firewall.initd" patronus-firewall
+		newinitd "${FILESDIR}/patronus-nic-names.initd" patronus-nic-names
 		newinitd "${FILESDIR}/patronus-applyd.initd" patronus-applyd
 		newinitd "${FILESDIR}/patronus-services.initd" patronus-services
 		use gitops && newinitd "${FILESDIR}/patronus-gitops.initd" patronus-gitops

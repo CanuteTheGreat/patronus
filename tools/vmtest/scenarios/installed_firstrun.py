@@ -9,8 +9,10 @@ What it proves on the SHIPPED image (the daily ISO's own files, init scripts and
  2. a wizard that fails half-way answers one readable sentence and leaves NOTHING applied (LAN address, roles, completed flag all unchanged)
  3. the wizard with the default WAN = "DHCP from the ISP" answers 200 and a dhcpcd client for the WAN interface runs (the supervised
     patronus-dhcpc instance), the LAN is static and the installer's system dhcpcd is told to keep off both ports
- 4. the same disk booted with its NICs on other PCI slots (so the kernel names the ports differently, MACs unchanged) and then back: the WAN
-    keeps its DHCP lease, the LAN keeps serving DHCP and the firewall ruleset follows the ports (roles are bound to the hardware, not to enpXsN)
+ 4. NIC identity: the same disk booted with its NICs on other PCI slots (the kernel names them enp0s17/enp0s16), then with the WAN and LAN
+    cards on each other's slots (the kernel hands out the two names the other way round), then back: before the network starts every card
+    gets its pinned name again (boot report: renamed from the kernel's name), so the WAN keeps its DHCP lease, the LAN keeps serving DHCP,
+    forwarding and the firewall ruleset are unchanged and nothing in the configuration was rewritten
  5. a LAN pool + a reservation + a static WAN gateway configured through the API are all still there after a reboot: dnsmasq runs, the client gets
     the RESERVED address, the static default route (proto 250) is present, no DHCP default route fights it
 
@@ -35,9 +37,11 @@ LAN_IP, POOL = "10.77.0.1", ("10.77.0.100", "10.77.0.199")
 CLIENT_MAC, RESERVED = "52:54:00:02:00:01", "10.77.0.50"
 WAN_MAC, LAN_MAC = "52:54:00:01:00:00", "52:54:00:01:00:01"      # the firewall's ports, fixed: the PCI slots move, these do not
 HOME_SLOTS = {0: 1, 1: 2}            # as installed (enp0s1, enp0s2)
-MOVED_SLOTS = {0: 0x11, 1: 0x10}     # WAN and LAN on other slots, in the opposite order (enp0s17 = WAN, enp0s16 = LAN)
-MOVED_WAN, MOVED_LAN = "enp0s17", "enp0s16"
-MOVED_NAMES = (MOVED_WAN, MOVED_LAN)
+# other slot layouts and the names the kernel gives the (WAN card, LAN card) there; NIC identity must rename them back to WAN, LAN
+SLOT_MOVES = (("on-other-slots", {0: 0x11, 1: 0x10}, ("enp0s17", "enp0s16")),
+              ("wan-lan-slots-swapped", {0: 2, 1: 1}, ("enp0s2", "enp0s1")),
+              ("slots-restored", HOME_SLOTS, (WAN, LAN)))
+OTHER_NAMES = ("enp0s16", "enp0s17")
 WAN_ISP_GW = "10.0.2.2"              # QEMU user-net gateway: the WAN's "ISP"
 UNUSED_LAN = "10.88.0.1/24"          # what a half-applied failing wizard would leave on the LAN port
 
@@ -190,30 +194,31 @@ def define(args):
             toks = set(re.findall(r"[A-Za-z][\w.\-]*", fw.succeed("nft list ruleset")))
             return {n for n in names if n in toks}
 
-        def serving(when, wan, lan):
-            """WAN lease, LAN DHCP and firewall of the machine with WAN on port `wan`, LAN on port `lan`; -> (forwarded ping works, ports the ruleset names)."""
+        def serving(when):
+            """WAN lease, LAN DHCP, forwarding and firewall on the pinned names; -> (forwarded ping works, port names the ruleset uses)."""
             got = port_names()
-            m.check(f"wan-mac-is-port-{wan}-{when}", got.get(WAN_MAC) == wan and got.get(LAN_MAC) == lan, f"{got.get(WAN_MAC)}/{got.get(LAN_MAC)} (want {wan}/{lan})")
+            m.check(f"ports-carry-their-pinned-names-{when}", got.get(WAN_MAC) == WAN and got.get(LAN_MAC) == LAN, f"WAN card on {got.get(WAN_MAC)}, LAN card on {got.get(LAN_MAC)} (want {WAN}/{LAN})")
             fw.wait_until_succeeds(fw.init.is_active("patronus-firewall"), 120, 3)
-            fw.wait_until_succeeds(f"dhcpcd -U {wan} 2>&1 | grep -q '^ip_address='", 120, 3)
-            fw.wait_until_succeeds(f"ip -4 route show default dev {wan} | grep -q 'via {WAN_ISP_GW}'", 120, 3)
-            m.check(f"wan-lease-and-default-route-{when}", True, fw.succeed(f"dhcpcd -U {wan} 2>&1 | grep -E '^(ip_address|routers)='").strip()[:200])
-            m.check(f"no-lease-or-route-on-the-lan-port-{when}", f"dev {lan}" not in default_routes(), default_routes().strip())
-            fw.wait_until_succeeds(f"ip -4 addr show dev {lan} | grep -q 'inet {LAN_IP}/24'", 120, 3)
+            fw.wait_until_succeeds(f"dhcpcd -U {WAN} 2>&1 | grep -q '^ip_address='", 120, 3)
+            fw.wait_until_succeeds(f"ip -4 route show default dev {WAN} | grep -q 'via {WAN_ISP_GW}'", 120, 3)
+            m.check(f"wan-lease-and-default-route-{when}", True, fw.succeed(f"dhcpcd -U {WAN} 2>&1 | grep -E '^(ip_address|routers)='").strip()[:200])
+            m.check(f"no-lease-or-route-on-the-lan-port-{when}", f"dev {LAN}" not in default_routes(), default_routes().strip())
+            fw.wait_until_succeeds(f"ip -4 addr show dev {LAN} | grep -q 'inet {LAN_IP}/24'", 120, 3)
             fw.wait_until_succeeds("pgrep -x dnsmasq >/dev/null", 120, 3)
-            m.check(f"lan-address-and-dhcp-server-on-the-lan-port-{when}", True, fw.succeed(f"ip -4 -o addr show dev {lan}").strip()[:120])
+            m.check(f"lan-address-and-dhcp-server-on-the-lan-port-{when}", True, fw.succeed(f"ip -4 -o addr show dev {LAN}").strip()[:120])
             cli.succeed("ip addr flush dev eth1; ip link set eth1 up")
             cli.wait_until_succeeds("udhcpc -i eth1 -n -q -t 3 -T 2 >/dev/null 2>&1", 150, 5)
             got = cli.succeed("ip -4 -o addr show dev eth1")
             ip = re.search(r"inet (10\.77\.0\.(\d+))/", got)
             m.check(f"client-gets-a-lan-lease-{when}", ip is not None and int(POOL[0].rsplit(".", 1)[1]) <= int(ip.group(2)) <= int(POOL[1].rsplit(".", 1)[1]), got.strip()[:200])
             m.check(f"ip-forwarding-on-{when}", fw.succeed("cat /proc/sys/net/ipv4/ip_forward").strip() == "1", "net.ipv4.ip_forward")
-            m.check(f"firewall-ruleset-loaded-{when}", fw.execute("nft list ruleset | grep -q 'table '")[0] == 0, fw.execute("nft list tables")[1].strip()[:200])
+            m.check(f"firewall-ruleset-loaded-{when}", fw.execute("nft list ruleset | grep -q 'table inet patronus'")[0] == 0, fw.execute("nft list tables")[1].strip()[:200])
             cli.succeed(f"ip route replace {WAN_ISP_GW}/32 via {LAN_IP} dev eth1")
             fwd = cli.execute(f"ping -c 2 -W 3 {WAN_ISP_GW} >/dev/null 2>&1")[0] == 0
             web = cli.execute(f"nc -z -w 3 {LAN_IP} 443")[0] == 0
             m.check(f"lan-client-reaches-the-web-ui-{when}", web, f"tcp {LAN_IP}:443 from the LAN")
-            return fwd, ruleset_ports([WAN, LAN, *MOVED_NAMES])
+            m.check(f"wan-port-has-no-web-ui-{when}", fw.execute(f"nft list ruleset | grep -E 'iifname \"{WAN}\" tcp dport .*(443|22)' >/dev/null")[0] != 0, "anti-lockout is not on the WAN card")
+            return fwd, ruleset_ports([WAN, LAN, *OTHER_NAMES])
 
         def move_ports(slots, what):
             """Power the firewall off cleanly and start the SAME disk again with its NICs on other PCI slots (same MACs, same networks)."""
@@ -224,22 +229,36 @@ def define(args):
             fw.start()
             fw.wait_for_shell(420)
             fw.wait_for_unit(P["svc"], 300)
+            fw.put_file(_write_tmp(API_PY), "/tmp/fwapi.py")        # /tmp did not survive the power cycle
             m.check(f"fw-back-{what}", True, f"nic slots {slots}")
 
-        m.phase("3b. same disk, NICs on other PCI slots (MACs unchanged), then back")
-        fwd0, ports0 = serving("as-installed", WAN, LAN)
-        m.check("ruleset-names-the-ports-as-installed", True, f"ports named in the ruleset: {sorted(ports0)} (none = role groups / no names)")
-        move_ports(MOVED_SLOTS, "on-other-slots")
-        m.check("port-names-changed", set(port_names()) >= {WAN_MAC, LAN_MAC} and WAN not in port_names().values() and LAN not in port_names().values(), str(port_names()))
-        fwd1, ports1 = serving("on-other-slots", MOVED_WAN, MOVED_LAN)
-        want = {{WAN: MOVED_WAN, LAN: MOVED_LAN}[p] for p in ports0}
-        m.check("ruleset-follows-the-ports-to-the-new-names", ports1 == want, f"before {sorted(ports0)} -> after {sorted(ports1)} (want {sorted(want)})")
-        m.check("forwarding-works-like-before-on-other-slots", fwd1 == fwd0, f"forwarded ping to the ISP gateway: before={fwd0} after={fwd1}")
-        move_ports(HOME_SLOTS, "on-the-original-slots")
-        fwd2, ports2 = serving("slots-restored", WAN, LAN)
-        m.check("ruleset-names-the-original-ports-again", ports2 == ports0, f"{sorted(ports2)} vs {sorted(ports0)}")
-        m.check("forwarding-works-like-before-slots-restored", fwd2 == fwd0, f"before={fwd0} restored={fwd2}")
-        fw.put_file(_write_tmp(API_PY), "/tmp/fwapi.py")        # /tmp did not survive the power cycles
+        m.phase("3b. NIC identity: same disk, NICs on other PCI slots, then WAN and LAN slots swapped, then back")
+        code, nic = api("GET", "/api/interfaces/nic-identity")
+        pins = {p["name"]: p["hw_mac"] for p in nic.get("pins", [])} if code == 200 and isinstance(nic, dict) else {}
+        m.check("wan-and-lan-are-pinned-to-their-cards", pins.get(WAN) == WAN_MAC and pins.get(LAN) == LAN_MAC, f"{code} pins={pins}")
+        def roles():
+            c, o = api("GET", "/api/interfaces")
+            return sorted((r["role"], r["interface"]) for r in o.get("roles", [])) if c == 200 else f"HTTP {c}"
+        roles0 = roles()
+        m.check("roles-as-installed", roles0 == sorted([("lan", LAN), ("wan", WAN)]), str(roles0))
+        fwd0, ports0 = serving("as-installed")
+        m.check("ruleset-names-the-ports-as-installed", WAN in ports0 or LAN in ports0, f"ports named in the ruleset: {sorted(ports0)}")
+        for what, slots, kernel_names in SLOT_MOVES:
+            move_ports(slots, what)
+            code, nic = api("GET", "/api/interfaces/nic-identity")
+            nic = nic if code == 200 and isinstance(nic, dict) else {}
+            rep = nic.get("boot_report") or {}
+            renamed = {r.get("hw_mac"): (r.get("from"), r.get("to")) for r in rep.get("renames", [])}
+            want = {} if kernel_names == (WAN, LAN) else {WAN_MAC: (kernel_names[0], WAN), LAN_MAC: (kernel_names[1], LAN)}
+            m.check(f"boot-renamed-the-kernels-names-back-{what}", renamed == want and not rep.get("error"), f"{code} renames={renamed} want={want} error={rep.get('error')} lines={nic.get('boot_lines')}")
+            chk = nic.get("check") or {}
+            m.check(f"identity-check-clean-{what}", not chk.get("misassigned") and sorted(chk.get("verified", [])) == sorted([WAN, LAN]), str(chk)[:400])
+            fwd, ports = serving(what)
+            m.check(f"ruleset-uses-the-same-port-names-{what}", ports == ports0, f"{sorted(ports)} vs {sorted(ports0)} (never {OTHER_NAMES})")
+            m.check(f"forwarding-works-like-before-{what}", fwd == fwd0, f"forwarded ping to the ISP gateway: before={fwd0} now={fwd}")
+        m.check("configuration-was-not-rewritten", roles() == roles0, f"roles {roles()} vs {roles0}")
+        fw.succeed("patronus nic-identity status > /tmp/nic-status.txt 2>&1 || true")
+        m.check("nic-identity-status-runs", True, fw.succeed("tail -5 /tmp/nic-status.txt").strip()[:300])
         code, st = api("GET", "/api/setup/status")
         m.check("wizard-still-done-after-the-slot-changes", st.get("completed") is True, str(st.get("completed")))
 

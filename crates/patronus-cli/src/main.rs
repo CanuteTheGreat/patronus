@@ -54,6 +54,14 @@ enum Commands {
         dry_run: bool,
     },
 
+    /// Device names pinned to the NICs' permanent MACs: the boot-time restore that gives a
+    /// NIC on another PCI slot its name back, status, manual pin / unpin
+    #[command(name = "nic-identity")]
+    NicIdentity {
+        #[command(subcommand)]
+        action: NicIdentityCommands,
+    },
+
     /// Import an OpenWrt UCI config (a `sysupgrade -b` tarball or a directory
     /// with etc/config/*) into the config store. Review with `patronus apply
     /// --dry-run`.
@@ -519,6 +527,30 @@ enum BgpCommands {
     Routes,
 }
 
+#[derive(Subcommand)]
+enum NicIdentityCommands {
+    /// Give every pinned NIC its pinned name back and record new NICs. `--boot` (the boot
+    /// unit, before the network is configured) may take links down to rename them
+    Restore {
+        #[arg(long)]
+        boot: bool,
+    },
+    /// Pins, NICs present, the live check and the last boot report
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pin NAME to the NIC that carries it now
+    Pin {
+        name: String,
+        /// Adopt a different NIC for a name that is already pinned (a replaced card)
+        #[arg(long)]
+        replace: bool,
+    },
+    /// Drop the pin of NAME
+    Unpin { name: String },
+}
+
 #[cfg(feature = "wifi-ap")]
 #[derive(Subcommand)]
 enum WifiChanCommands {
@@ -882,6 +914,19 @@ async fn main() -> anyhow::Result<()> {
             })
             .await?;
         }
+
+        Commands::NicIdentity { action } => match action {
+            NicIdentityCommands::Restore { boot } => {
+                commands::nic_identity::restore(cli.db, boot).await?
+            }
+            NicIdentityCommands::Status { json } => {
+                commands::nic_identity::status(cli.db, json).await?
+            }
+            NicIdentityCommands::Pin { name, replace } => {
+                commands::nic_identity::pin(cli.db, name, replace).await?
+            }
+            NicIdentityCommands::Unpin { name } => commands::nic_identity::unpin(cli.db, name).await?,
+        },
 
         #[cfg(feature = "wifi-ap")]
         Commands::ApWifi { action } => match action {

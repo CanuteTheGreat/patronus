@@ -75,11 +75,14 @@ config file that only one process knows about.
   so re-assigning a NIC never strands config on the old device name. An
   unassigned role must skip the item with a warning, never widen it to
   "any".
-- **NIC identity:** each role row also stores the card's permanent MAC and
-  bus hint (`interfaces.hw_mac` / `bus_hint`, migration 0290). `patronus apply` and
-  web start-up call `nic_identity::reconcile`, which re-pins a role to the new
-  device name when exactly one NIC has the MAC and otherwise changes nothing and warns
-  (never guess). See `docs/NIC-IDENTITY.md`.
+- **NIC identity (`patronus_config::nic_identity`, `patronus_network::nic_names`):** device
+  names stay stable instead of references being rewritten. `nic_pins` (migration 0290,
+  NON_CONFIG) pins each name to the card's permanent MAC; `patronus nic-identity restore --boot`
+  (`patronus-nic-names` unit/initd, before the network and `patronus-firewall`) renames pinned
+  cards back to their names (transactional, temp names for swaps, never guesses). Nothing else
+  renames links; `patronus apply` refuses to configure a port carried by the wrong card
+  (lockdown, management only on verified ports). New code that stores a device name needs
+  nothing extra. See `docs/NIC-IDENTITY.md`.
 - **Rule origins:** `firewall_rules.origin` / `nat_rules.origin` is
   `system` (anti-lockout; the store refuses to delete/edit it), `default`
   (seeded once on first boot, user-deletable, never re-seeded), `user`, or

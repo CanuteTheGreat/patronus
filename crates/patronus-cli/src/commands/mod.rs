@@ -21,6 +21,7 @@ pub mod init;
 pub mod ipdb;
 pub mod keaddns;
 pub mod metrics;
+pub mod nic_identity;
 #[cfg(feature = "plugins")]
 pub mod plugin;
 pub mod policy;

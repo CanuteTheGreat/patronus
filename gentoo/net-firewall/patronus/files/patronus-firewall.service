@@ -7,9 +7,9 @@
 # then applies every subsystem in dependency order:
 #   sysctl -> interfaces/VLANs -> routes/gateways -> firewall/NAT -> services
 Description=Patronus boot apply (sysctl, interfaces, routes, firewall/NAT, services)
-After=network-pre.target local-fs.target systemd-udev-trigger.service
+After=network-pre.target local-fs.target systemd-udev-trigger.service patronus-nic-names.service
 Before=network.target
-Wants=network-pre.target
+Wants=network-pre.target patronus-nic-names.service
 RequiresMountsFor=/var/lib/patronus
 # Never give up: a failed boot apply leaves NO forwarding, and the health check
 # of the router that steers traffic here only proves ping + HTTPS. After an

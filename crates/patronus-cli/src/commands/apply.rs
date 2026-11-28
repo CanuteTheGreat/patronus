@@ -104,20 +104,23 @@ pub async fn seed(store: &ConfigStore, bootstrap: Option<&Path>) -> anyhow::Resu
             role.to_uppercase()
         );
     }
-    // roles follow their NIC (permanent MAC) across device renames; warnings are stored for the UI
-    match patronus_config::nic_identity::reconcile(
-        store,
-        &patronus_config::nic_identity::observe_live(),
-    )
-    .await
-    {
-        Ok(nic) => {
-            for l in nic.lines() {
-                println!("{} {l}", "!".yellow());
-                console_notice(&l);
+    // record the permanent MAC of NICs nobody pinned yet (installs, upgrades), only while the
+    // configured names match the NICs; renaming is the boot unit's job (nic-identity restore)
+    match patronus_network::nic_names::learn_live(store).await {
+        Ok((learned, held)) => {
+            for p in &learned {
+                println!(
+                    "{} NIC identity: recorded {} = permanent MAC {}",
+                    "•".cyan(),
+                    p.name,
+                    p.hw_mac
+                );
+            }
+            if let Some(w) = held {
+                println!("{} {}", "!".yellow(), w.message);
             }
         }
-        Err(e) => println!("{} NIC identity check failed: {e}", "!".yellow()),
+        Err(e) => println!("{} NIC identity: recording NICs failed: {e}", "!".yellow()),
     }
     if rep.defaults_seeded {
         println!(
@@ -152,7 +155,7 @@ pub async fn seed(store: &ConfigStore, bootstrap: Option<&Path>) -> anyhow::Resu
 
 /// Best-effort copy of a boot warning to the system console (the boot log may be on a service
 /// manager's journal only). Never fails.
-fn console_notice(line: &str) {
+pub fn console_notice(line: &str) {
     use std::io::Write;
     if let Ok(mut c) = std::fs::OpenOptions::new().write(true).open("/dev/console") {
         let _ = writeln!(c, "patronus: {line}");
@@ -233,6 +236,10 @@ pub async fn run(opts: ApplyOptions) -> anyhow::Result<()> {
     if let Err(e) = &seeded {
         println!("{} first-boot seeding failed: {e}", "✗".red());
     }
+    if let Err(e) = identity_guard(&store, phases.as_deref()).await {
+        store.close().await;
+        return Err(e);
+    }
     let run = reg.apply_all(&store, phases.as_deref()).await;
     for o in &run.outcomes {
         match (&o.report, &o.error) {
@@ -270,6 +277,49 @@ pub async fn run(opts: ApplyOptions) -> anyhow::Result<()> {
         anyhow::bail!("apply failed for: {}", names.join(", "));
     }
     seeded
+}
+
+/// Refuse to configure ports that are carried by the wrong NIC (a NIC identity restore that
+/// failed or never ran): their settings would land on another cable, e.g. the LAN's management
+/// access on the WAN. The firewall phase then loads a lockdown that opens management only on
+/// ports whose NIC is right (none = console only). Other identity findings are printed.
+async fn identity_guard(store: &ConfigStore, phases: Option<&[Phase]>) -> anyhow::Result<()> {
+    let c = match patronus_network::nic_names::check_live(store).await {
+        Ok(c) => c,
+        Err(e) => {
+            println!("{} NIC identity check failed: {e}", "!".yellow());
+            return Ok(());
+        }
+    };
+    for w in &c.warnings {
+        println!("{} {}", "!".yellow(), w.message);
+    }
+    if c.misassigned.is_empty() {
+        return Ok(());
+    }
+    for w in c
+        .warnings
+        .iter()
+        .filter(|w| w.kind == patronus_config::nic_identity::NicWarningKind::Misassigned)
+    {
+        console_notice(&w.message);
+    }
+    let ex: std::collections::BTreeSet<String> = c.misassigned.iter().cloned().collect();
+    let what = if phases.is_none_or(|p| p.contains(&Phase::Firewall)) {
+        match patronus_firewall::FirewallApplier
+            .load_lockdown_except(store, Some(&ex))
+            .await
+        {
+            Ok(()) => "lockdown ruleset loaded: management only on ports whose NIC is verified".to_string(),
+            Err(e) => e.to_string(),
+        }
+    } else {
+        "nothing applied".to_string()
+    };
+    anyhow::bail!(
+        "NIC identity: {} carried by the wrong NIC; the configuration was NOT applied ({what})",
+        c.misassigned.join(", ")
+    )
 }
 
 /// `patronus firewall flush`

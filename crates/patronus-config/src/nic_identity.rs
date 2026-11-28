@@ -1,155 +1,253 @@
-//! Stable NIC identity for interface roles.
+//! Stable NIC identity: kernel device names that stay put when the hardware path changes.
 //!
-//! A role (`wan`, `lan`, `optN`, `mgmt`) is stored against a kernel device
-//! name, and device names are not stable: a new kernel, a different PCI
-//! enumeration order, an added card or a BIOS update can turn yesterday's
-//! `eth0` into `eth1`. Every role row therefore also carries the NIC's
-//! **permanent hardware MAC** (not a spoofed one) and a **bus hint** (the PCI
-//! address, or the USB/other bus path) recorded when the role was assigned
-//! (installer / first boot / web UI / API).
+//! Every stored reference to a port in Patronus is a kernel device NAME: interface roles,
+//! addresses, DHCP server and RA settings, VPN binds, routes and gateways, firewall and NAT
+//! rules, bond and bridge members, VLAN and PPPoE parents, segmentation, Wi-Fi. Device names
+//! are not stable: the same disk booted with its NICs on other PCI slots (a VM moved to another
+//! hypervisor, a card moved to another slot, a firmware or naming-policy change) gets `enp0s3`
+//! where yesterday it had `ens18`, and every one of those references then points at nothing,
+//! or worse, at the wrong cable.
 //!
-//! At boot [`reconcile`] compares the stored identities with the devices the
-//! kernel reports and:
+//! Patronus therefore keeps the NAMES stable instead of rewriting the references:
 //!
-//! * leaves a role alone when the named device still has the recorded MAC;
-//! * **re-pins** the role (and the rows that name the device) to the new
-//!   name when exactly one present NIC has the recorded permanent MAC;
-//! * never guesses: duplicate MACs that the bus hint cannot separate, a
-//!   device name now owned by a different NIC, a missing NIC, and a rename
-//!   that would collide with another configured entry are all left exactly
-//!   as stored and reported as warnings;
-//! * records the identity of roles that predate this feature (backfill) from
-//!   the device that currently carries the name.
+//! * each name is **pinned** to the NIC's permanent hardware MAC (`ETHTOOL_GPERMADDR`, never a
+//!   spoofed or bond-inherited address) plus the bus position it had (`nic_pins`, NON_CONFIG);
+//! * at boot, before any network configuration ([`plan_restore`] + [`execute`], run by
+//!   `patronus nic-identity restore --boot` ahead of `patronus-firewall`), every pinned NIC that
+//!   came up under another name gets its pinned name back. Swaps and longer cycles go through
+//!   temporary names; the whole set is one transaction that is rolled back on any failure;
+//! * nothing is guessed: a missing NIC, a MAC two NICs share (and the bus position cannot tell
+//!   apart), two pins on one NIC, a name held by a virtual device or by a pinned NIC that cannot
+//!   move are left exactly as they are and reported. A NIC nobody pinned that sits on a pinned
+//!   name is renamed aside (`pxparkN`) so the pinned NIC can have its name; it carries no
+//!   configuration afterwards;
+//! * `patronus apply` and the web UI never rename anything. They [`check`] the live state: a
+//!   configured name carried by a NIC that is pinned somewhere else (a restore that failed) is
+//!   **misassigned**, and `patronus apply` then refuses to configure the box and loads a lockdown
+//!   ruleset that only allows management on verified ports;
+//! * pins are recorded when a role is assigned (web/API), on demand (re-pin after a card swap)
+//!   and learned for present NICs whose name and MAC nobody pinned yet, but only while every
+//!   name the configuration expects on a NIC is present ([`learn_candidates`]): an upgraded
+//!   installation that already lost its names is never "learned" in the wrong state.
 //!
-//! The decision is a pure function ([`plan`]) over plain data so it is unit
-//! tested without hardware; [`observe_live`] reads `/sys/class/net`.
+//! Everything here is pure (plain data in, plain data out) except the store accessors; the
+//! kernel side (sysfs, the ethtool ioctl, `ip link`) is `patronus_network::nic_names`.
 
 use crate::ConfigStore;
 use patronus_core::{Error, Result};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-/// `system_config` key holding the last [`NicReport`] (JSON) for the UI.
-pub const REPORT_KEY: &str = "nic_identity.report";
+/// Names given to an unpinned NIC that was moved off a pinned name.
+pub const PARK_PREFIX: &str = "pxpark";
+/// Names used for one step during a restore (a swap needs a free name).
+pub const TMP_PREFIX: &str = "pxtmp";
+/// `nic_identity_state` key of the last boot report.
+const BOOT_REPORT_KEY: &str = "boot_report";
+/// Linux IFNAMSIZ - 1.
+const IFNAME_MAX: usize = 15;
 
 /// A NIC as the kernel reports it now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NicObservation {
     pub name: String,
-    /// Permanent (burned-in) MAC, lower-case colon form. `None` when the
-    /// driver does not expose one.
+    #[serde(default)]
+    pub ifindex: u32,
+    /// Permanent (burned-in) MAC, lower-case colon form. `None` when the driver exposes none.
     pub hw_mac: Option<String>,
-    /// `pci:0000:02:00.0`, `usb:1-2:1.0`, ... `None` for virtual devices.
+    /// `pci:0000:02:00.0`, `usb:1-2:1.0@pci:0000:00:14.0`, ... `None` for virtual devices.
     pub bus_hint: Option<String>,
-    /// Backed by hardware (a `device` link in sysfs). Bonds, VLANs, bridges
-    /// and tunnels are not: they have no identity to pin.
+    /// Backed by hardware (a `device` link in sysfs). Bonds, VLANs, bridges and tunnels are not.
     pub physical: bool,
+    /// Administratively up (IFF_UP).
+    #[serde(default)]
+    pub up: bool,
 }
 
-/// A stored interface row that carries a role and/or an identity.
+/// A device name pinned to a NIC.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoredNic {
+pub struct Pin {
     pub name: String,
-    pub role: Option<String>,
-    pub hw_mac: Option<String>,
+    pub hw_mac: String,
     pub bus_hint: Option<String>,
+    /// `learned` (boot / apply), `assigned` (role set in the UI or API), `manual` (re-pin).
+    pub source: String,
+    pub recorded_at: i64,
 }
 
-/// Role identity as shown by the API/UI.
+/// What the configuration expects to exist, by device name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigNames {
+    /// device -> role (`wan`, `lan`, `optN`, ...)
+    pub roles: BTreeMap<String, String>,
+    /// Names the configuration uses for a port: interface rows, VLAN / PPPoE parents, bond and
+    /// bridge members (and the role names).
+    pub used: BTreeSet<String>,
+    /// Names Patronus itself creates (VLANs, bonds, bridges, PPPoE, overlays, WireGuard): they
+    /// do not exist before the interfaces phase and have no hardware identity.
+    pub virtual_names: BTreeSet<String>,
+}
+
+impl ConfigNames {
+    /// Names that must be a NIC (used, not created by Patronus).
+    pub fn nic_names(&self) -> BTreeSet<&str> {
+        self.used
+            .iter()
+            .chain(self.roles.keys())
+            .filter(|n| !self.virtual_names.contains(*n))
+            .map(String::as_str)
+            .collect()
+    }
+    fn role(&self, name: &str) -> Option<String> {
+        self.roles.get(name).cloned()
+    }
+    fn label(&self, name: &str) -> String {
+        match self.roles.get(name) {
+            Some(r) => format!("{} ({name})", r.to_uppercase()),
+            None => name.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RenameWhy {
+    /// A pinned NIC gets its pinned name back.
+    Restore,
+    /// An unpinned NIC moves off a pinned name.
+    Park,
+}
+
+/// One kernel rename.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NicIdentity {
+pub struct LinkRename {
+    pub ifindex: u32,
+    pub from: String,
+    pub to: String,
     pub hw_mac: Option<String>,
-    pub bus_hint: Option<String>,
+    pub why: RenameWhy,
+    pub role: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NicWarningKind {
-    /// The pinned NIC is not present and nothing else claims its MAC.
+    /// The pinned NIC is not present.
     Missing,
-    /// Several present NICs carry the recorded MAC and the bus hint does not
-    /// single one out: nothing was changed.
+    /// Several present NICs carry the pinned MAC and the bus position does not single one out.
     Ambiguous,
-    /// The role's device name is present but has a different permanent MAC
-    /// (replaced card?) and the recorded NIC is nowhere: nothing was changed.
+    /// Two pins resolve to the same NIC.
+    DuplicatePin,
+    /// The pinned NIC is absent and another, unknown NIC now carries the name (replaced card?):
+    /// the name keeps its configuration, as before NIC identity existed.
     MacMismatch,
-    /// A re-pin was refused (target name is another configured entry, or
-    /// two roles want the same device).
-    RenameBlocked,
-    /// A role without a recorded identity names a device that is not present
-    /// (cannot be recovered automatically).
+    /// A restore rename was not done (its name is held by something that cannot move).
+    Blocked,
+    /// An unpinned NIC was renamed off a pinned name.
+    Parked,
+    /// A name the configuration expects on a NIC is absent and was never pinned.
     NoIdentity,
+    /// New identities were not recorded because the configured names do not match the NICs.
+    LearnHeld,
+    /// A configured name is carried by a NIC pinned to another name (failed restore): unsafe.
+    Misassigned,
+    /// A pinned NIC is present under another name (restore pending or failed).
+    Moved,
+    /// The kernel refused a rename; everything was put back.
+    RestoreFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NicWarning {
     pub kind: NicWarningKind,
-    /// Device name the role is stored against.
+    /// Device name the warning is about (the pinned / configured name).
     pub interface: String,
     pub role: Option<String>,
     pub message: String,
 }
 
-/// A role moved to another device name because its permanent MAC moved.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NicRename {
-    pub role: Option<String>,
-    pub from: String,
-    pub to: String,
-    pub hw_mac: String,
-}
-
-/// Identity recorded (new or refreshed bus hint) for a row.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NicRecord {
-    pub interface: String,
-    pub hw_mac: Option<String>,
-    pub bus_hint: Option<String>,
-}
-
+/// What a restore would do.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Plan {
-    pub renames: Vec<NicRename>,
-    /// Identity to store; `interface` is the name AFTER renames.
-    pub records: Vec<NicRecord>,
+pub struct RestorePlan {
+    pub renames: Vec<LinkRename>,
     pub warnings: Vec<NicWarning>,
 }
 
-/// What a boot-time reconcile did; persisted under [`REPORT_KEY`].
+/// What the boot-time restore did; kept in `nic_identity_state` for the Interfaces page.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NicReport {
+pub struct BootReport {
     pub checked_at: i64,
-    pub renames: Vec<NicRename>,
-    pub recorded: Vec<NicRecord>,
+    /// Ran from the boot unit (allowed to take links down).
+    pub boot: bool,
+    /// Renames that are in effect now.
+    pub renames: Vec<LinkRename>,
+    /// Pins recorded by this run.
+    pub learned: Vec<Pin>,
     pub warnings: Vec<NicWarning>,
+    /// Set when the renames failed (and were rolled back when `rolled_back`).
+    pub error: Option<String>,
+    pub rolled_back: bool,
 }
 
-impl NicReport {
-    /// One human line per rename and warning, for the console and logs.
+impl BootReport {
+    /// One human line per rename, learned pin, warning and error, for the console and logs.
     pub fn lines(&self) -> Vec<String> {
         let mut v: Vec<String> = self
             .renames
             .iter()
-            .map(|r| {
-                format!(
-                    "NIC identity: {} role moved {} -> {} (permanent MAC {} now on {})",
-                    r.role.as_deref().unwrap_or("(none)").to_uppercase(),
+            .map(|r| match r.why {
+                RenameWhy::Restore => format!(
+                    "NIC identity: {} came up as {}; renamed back to {} (permanent MAC {})",
+                    r.role
+                        .as_deref()
+                        .map(|x| format!("{} port", x.to_uppercase()))
+                        .unwrap_or_else(|| format!("port {}", r.to)),
                     r.from,
                     r.to,
-                    r.hw_mac,
-                    r.to
-                )
+                    r.hw_mac.as_deref().unwrap_or("?")
+                ),
+                RenameWhy::Park => format!(
+                    "NIC identity: unrecognised NIC (MAC {}) moved from {} to {} so the pinned NIC can have {}; it carries no configuration",
+                    r.hw_mac.as_deref().unwrap_or("unknown"),
+                    r.from,
+                    r.to,
+                    r.from
+                ),
             })
             .collect();
-        v.extend(self.warnings.iter().map(|w| w.message.clone()));
+        v.extend(self.learned.iter().map(|p| {
+            format!(
+                "NIC identity: recorded {} = permanent MAC {}{}",
+                p.name,
+                p.hw_mac,
+                p.bus_hint.as_deref().map(|b| format!(" at {b}")).unwrap_or_default()
+            )
+        }));
+        v.extend(
+            self.warnings
+                .iter()
+                .filter(|w| w.kind != NicWarningKind::Parked)
+                .map(|w| w.message.clone()),
+        );
+        if let Some(e) = &self.error {
+            v.push(format!(
+                "NIC identity: renaming failed: {e}; {}",
+                if self.rolled_back {
+                    "every NIC keeps the name it came up with"
+                } else {
+                    "the rollback failed too, NIC names are as listed by `ip link`"
+                }
+            ));
+        }
         v
     }
 }
 
-/// Lower-case colon MAC, or `None` for anything else (including all-zero).
+/// Lower-case colon MAC, or `None` for anything else (including all-zero and broadcast).
 pub fn normalize_mac(s: &str) -> Option<String> {
-    let b: Vec<&str> = s.trim().split(|c| c == ':' || c == '-').collect();
+    let b: Vec<&str> = s.trim().split([':', '-']).collect();
     if b.len() != 6
         || !b
             .iter()
@@ -158,213 +256,600 @@ pub fn normalize_mac(s: &str) -> Option<String> {
         return None;
     }
     let m = b.join(":").to_ascii_lowercase();
-    (m != "00:00:00:00:00:00").then_some(m)
+    (m != "00:00:00:00:00:00" && m != "ff:ff:ff:ff:ff:ff").then_some(m)
 }
 
-/// Decide what to do. Pure: no I/O.
-///
-/// `stored` is every interface row (rows with neither role nor identity only
-/// matter as occupied names).
-pub fn plan(stored: &[StoredNic], observed: &[NicObservation]) -> Plan {
-    let mut p = Plan::default();
-    let obs = |n: &str| observed.iter().find(|o| o.name == n);
+/// A name the kernel accepts (and that is not one of our scratch names).
+pub fn valid_pin_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() <= IFNAME_MAX
+        && n != "."
+        && n != ".."
+        && !n.starts_with(PARK_PREFIX)
+        && !n.starts_with(TMP_PREFIX)
+        && n.bytes().all(|c| c.is_ascii_graphic() && c != b'/' && c != b':')
+}
 
-    // (row name, target name) per row that wants to move
-    let mut moves: Vec<(&StoredNic, &NicObservation)> = Vec::new();
+enum Res<'a> {
+    Dev(&'a NicObservation),
+    Missing,
+    Ambiguous(Vec<&'a NicObservation>),
+}
 
-    for row in stored.iter().filter(|r| r.role.is_some() || r.hw_mac.is_some()) {
-        let role_s = row.role.as_deref().unwrap_or("no role");
-        match row.hw_mac.as_deref() {
-            Some(m) => {
-                let mut cands: Vec<&NicObservation> = observed
-                    .iter()
-                    .filter(|o| o.physical && o.hw_mac.as_deref() == Some(m))
-                    .collect();
-                if cands.len() > 1 {
-                    if let Some(b) = row.bus_hint.as_deref() {
-                        let narrowed: Vec<_> = cands
-                            .iter()
-                            .copied()
-                            .filter(|o| o.bus_hint.as_deref() == Some(b))
-                            .collect();
-                        if narrowed.len() == 1 {
-                            cands = narrowed;
-                        }
-                    }
-                }
-                match cands.as_slice() {
-                    [c] if c.name == row.name => {
-                        if row.bus_hint != c.bus_hint && c.bus_hint.is_some() {
-                            p.records.push(NicRecord {
-                                interface: row.name.clone(),
-                                hw_mac: Some(m.to_string()),
-                                bus_hint: c.bus_hint.clone(),
-                            });
-                        }
-                    }
-                    [c] => moves.push((row, c)),
-                    [] => match obs(&row.name).filter(|o| o.physical) {
-                        Some(o) => p.warnings.push(NicWarning {
-                            kind: NicWarningKind::MacMismatch,
-                            interface: row.name.clone(),
-                            role: row.role.clone(),
-                            message: format!(
-                                "NIC identity: {role_s} role is stored on {n}, pinned to MAC {m}, \
-                                 but {n} now has MAC {now} and no present NIC has {m}; role left on \
-                                 {n} (if the card was replaced, re-pin it from the Interfaces page)",
-                                n = row.name,
-                                now = o.hw_mac.as_deref().unwrap_or("(unknown)"),
-                            ),
-                        }),
-                        None => p.warnings.push(NicWarning {
-                            kind: NicWarningKind::Missing,
-                            interface: row.name.clone(),
-                            role: row.role.clone(),
-                            message: format!(
-                                "NIC identity: {role_s} role is pinned to MAC {m} (last seen as {n}{bus}), \
-                                 which is not present; nothing was changed",
-                                n = row.name,
-                                bus = row
-                                    .bus_hint
-                                    .as_deref()
-                                    .map(|b| format!(" at {b}"))
-                                    .unwrap_or_default(),
-                            ),
-                        }),
-                    },
-                    many => p.warnings.push(NicWarning {
-                        kind: NicWarningKind::Ambiguous,
-                        interface: row.name.clone(),
-                        role: row.role.clone(),
-                        message: format!(
-                            "NIC identity: {role_s} role is pinned to MAC {m}, which {n} NICs share ({}); \
-                             not guessing, role left on {}",
-                            many.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", "),
-                            row.name,
-                            n = many.len(),
-                        ),
-                    }),
-                }
+fn resolve<'a>(pin: &Pin, observed: &'a [NicObservation]) -> Res<'a> {
+    let mut c: Vec<&NicObservation> = observed
+        .iter()
+        .filter(|o| o.physical && o.hw_mac.as_deref() == Some(pin.hw_mac.as_str()))
+        .collect();
+    if c.len() > 1 {
+        if let Some(b) = pin.bus_hint.as_deref() {
+            let n: Vec<_> = c
+                .iter()
+                .copied()
+                .filter(|o| o.bus_hint.as_deref() == Some(b))
+                .collect();
+            if n.len() == 1 {
+                c = n;
             }
-            None => match obs(&row.name) {
-                Some(o) if o.physical => {
-                    if o.hw_mac.is_some() || o.bus_hint.is_some() {
-                        p.records.push(NicRecord {
-                            interface: row.name.clone(),
-                            hw_mac: o.hw_mac.clone(),
-                            bus_hint: o.bus_hint.clone(),
-                        });
-                    }
-                }
-                Some(_) => {} // virtual device: nothing to pin
-                None => p.warnings.push(NicWarning {
-                    kind: NicWarningKind::NoIdentity,
-                    interface: row.name.clone(),
-                    role: row.role.clone(),
-                    message: format!(
-                        "NIC identity: {role_s} role names {}, which is not present, and no \
-                         hardware identity was recorded for it; cannot recover it automatically",
-                        row.name
-                    ),
-                }),
-            },
         }
     }
+    match c.len() {
+        0 => Res::Missing,
+        1 => Res::Dev(c[0]),
+        _ => Res::Ambiguous(c),
+    }
+}
 
-    // Validate the moves: no two rows to one target, and a target must not be
-    // another stored entry that stays where it is.
-    let mut ok: Vec<(&StoredNic, &NicObservation)> = Vec::new();
-    for (row, c) in &moves {
-        let dup = moves
-            .iter()
-            .filter(|(r, t)| t.name == c.name && r.name != row.name)
-            .count()
-            > 0;
-        let occupied = stored.iter().any(|s| {
-            s.name == c.name && s.name != row.name && !moves.iter().any(|(r, _)| r.name == s.name)
-        });
-        let reason = if dup {
-            Some(format!("another role also resolves to {}", c.name))
-        } else if occupied {
-            Some(format!("{} is already another configured interface", c.name))
-        } else {
-            None
-        };
-        match reason {
-            Some(why) => p.warnings.push(NicWarning {
-                kind: NicWarningKind::RenameBlocked,
-                interface: row.name.clone(),
-                role: row.role.clone(),
-                message: format!(
-                    "NIC identity: {} role would move {} -> {} (MAC {}) but {why}; nothing was changed",
-                    row.role.as_deref().unwrap_or("(none)").to_uppercase(),
-                    row.name,
-                    c.name,
-                    row.hw_mac.as_deref().unwrap_or("?"),
-                ),
-            }),
-            None => ok.push((row, c)),
+fn warn(
+    kind: NicWarningKind,
+    names: &ConfigNames,
+    iface: &str,
+    message: String,
+) -> NicWarning {
+    NicWarning {
+        kind,
+        interface: iface.to_string(),
+        role: names.role(iface),
+        message: format!("NIC identity: {message}"),
+    }
+}
+
+/// Warnings about the pins themselves (missing, ambiguous, duplicate, replaced card), shared by
+/// [`plan_restore`] and [`check`]. Returns the pins that resolve to exactly one NIC.
+fn resolve_all<'a>(
+    pins: &'a [Pin],
+    observed: &'a [NicObservation],
+    names: &ConfigNames,
+    w: &mut Vec<NicWarning>,
+) -> Vec<(&'a Pin, &'a NicObservation)> {
+    let obs = |n: &str| observed.iter().find(|o| o.name == n);
+    let resolved: Vec<(&Pin, Res)> = pins.iter().map(|p| (p, resolve(p, observed))).collect();
+    let mut claims: HashMap<u32, Vec<&str>> = HashMap::new();
+    for (p, r) in &resolved {
+        if let Res::Dev(d) = r {
+            claims.entry(d.ifindex).or_default().push(&p.name);
         }
     }
-    for (row, c) in ok {
-        p.renames.push(NicRename {
-            role: row.role.clone(),
-            from: row.name.clone(),
-            to: c.name.clone(),
-            hw_mac: row.hw_mac.clone().unwrap_or_default(),
-        });
-        if row.bus_hint != c.bus_hint && c.bus_hint.is_some() {
-            p.records.push(NicRecord {
-                interface: c.name.clone(),
-                hw_mac: row.hw_mac.clone(),
-                bus_hint: c.bus_hint.clone(),
+    let mut ok = Vec::new();
+    for (p, r) in resolved {
+        let label = names.label(&p.name);
+        match r {
+            Res::Dev(d) if claims[&d.ifindex].len() > 1 => w.push(warn(
+                NicWarningKind::DuplicatePin,
+                names,
+                &p.name,
+                format!(
+                    "{label}: the NIC {} (MAC {}) is pinned to several names ({}); not guessing which, nothing renamed",
+                    d.name,
+                    p.hw_mac,
+                    claims[&d.ifindex].join(", ")
+                ),
+            )),
+            Res::Dev(d) => ok.push((p, d)),
+            Res::Missing => match obs(&p.name).filter(|o| o.physical) {
+                Some(o) => w.push(warn(
+                    NicWarningKind::MacMismatch,
+                    names,
+                    &p.name,
+                    format!(
+                        "{label} is pinned to MAC {}, which is not present; {} is now a different NIC (MAC {}) and keeps the configuration of {}. \
+                         If the card was replaced, re-pin {} on the Interfaces page",
+                        p.hw_mac,
+                        p.name,
+                        o.hw_mac.as_deref().unwrap_or("unknown"),
+                        p.name,
+                        p.name
+                    ),
+                )),
+                None => w.push(warn(
+                    NicWarningKind::Missing,
+                    names,
+                    &p.name,
+                    format!(
+                        "{label} is pinned to MAC {}{}, which is not present; nothing was changed",
+                        p.hw_mac,
+                        p.bus_hint
+                            .as_deref()
+                            .map(|b| format!(" (last at {b})"))
+                            .unwrap_or_default()
+                    ),
+                )),
+            },
+            Res::Ambiguous(v) => w.push(warn(
+                NicWarningKind::Ambiguous,
+                names,
+                &p.name,
+                format!(
+                    "{label} is pinned to MAC {}, which {} NICs share ({}) and the bus position does not tell apart; not guessing, nothing renamed",
+                    p.hw_mac,
+                    v.len(),
+                    v.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", ")
+                ),
+            )),
+        }
+    }
+    ok
+}
+
+fn no_identity(
+    pins: &[Pin],
+    observed: &[NicObservation],
+    names: &ConfigNames,
+    w: &mut Vec<NicWarning>,
+) {
+    for n in names.nic_names() {
+        if pins.iter().any(|p| p.name == n) || observed.iter().any(|o| o.name == n) {
+            continue;
+        }
+        w.push(warn(
+            NicWarningKind::NoIdentity,
+            names,
+            n,
+            format!(
+                "{} is configured but no NIC has that name, and no hardware identity was recorded for it; \
+                 it cannot be recovered automatically (assign the port again on the Interfaces page)",
+                names.label(n)
+            ),
+        ));
+    }
+}
+
+/// Decide which kernel renames give every pinned NIC its pinned name back. Pure.
+///
+/// A rename happens only when its target name is free afterwards: free now, held by a NIC that
+/// itself moves (swaps and cycles), or held by an unpinned NIC (which is parked under
+/// [`PARK_PREFIX`]). Anything else blocks it, and a blocked rename blocks every rename that
+/// needed its NIC to move away (computed to a fixpoint, so the plan never puts two NICs on one
+/// name).
+pub fn plan_restore(
+    pins: &[Pin],
+    observed: &[NicObservation],
+    names: &ConfigNames,
+) -> RestorePlan {
+    let mut p = RestorePlan::default();
+    let ok = resolve_all(pins, observed, names, &mut p.warnings);
+    let pinned_macs: HashSet<&str> = pins.iter().map(|p| p.hw_mac.as_str()).collect();
+    let moves: Vec<(&Pin, &NicObservation)> =
+        ok.into_iter().filter(|(p, d)| d.name != p.name).collect();
+    let mut active = vec![true; moves.len()];
+    let mut why: Vec<Option<String>> = vec![None; moves.len()];
+    let mut parks: BTreeMap<u32, &NicObservation>;
+    loop {
+        parks = BTreeMap::new();
+        let moving: HashSet<u32> = moves
+            .iter()
+            .zip(&active)
+            .filter(|(_, a)| **a)
+            .map(|((_, d), _)| d.ifindex)
+            .collect();
+        let mut changed = false;
+        for (i, (pin, _)) in moves.iter().enumerate() {
+            if !active[i] {
+                continue;
+            }
+            let Some(o) = observed.iter().find(|o| o.name == pin.name) else {
+                continue;
+            };
+            if moving.contains(&o.ifindex) {
+                continue;
+            }
+            let unpinned = o
+                .hw_mac
+                .as_deref()
+                .is_none_or(|m| !pinned_macs.contains(m));
+            if o.physical && unpinned {
+                parks.insert(o.ifindex, o);
+                continue;
+            }
+            active[i] = false;
+            changed = true;
+            why[i] = Some(if !o.physical {
+                format!("{} is a virtual device", pin.name)
+            } else {
+                format!(
+                    "{} is held by the NIC with MAC {}, which stays where it is",
+                    pin.name,
+                    o.hw_mac.as_deref().unwrap_or("unknown")
+                )
             });
         }
+        if !changed {
+            break;
+        }
     }
+    for (i, (pin, d)) in moves.iter().enumerate() {
+        if active[i] {
+            p.renames.push(LinkRename {
+                ifindex: d.ifindex,
+                from: d.name.clone(),
+                to: pin.name.clone(),
+                hw_mac: Some(pin.hw_mac.clone()),
+                why: RenameWhy::Restore,
+                role: names.role(&pin.name),
+            });
+        } else {
+            p.warnings.push(warn(
+                NicWarningKind::Blocked,
+                names,
+                &pin.name,
+                format!(
+                    "{} (MAC {}) came up as {} but was not renamed back: {}",
+                    names.label(&pin.name),
+                    pin.hw_mac,
+                    d.name,
+                    why[i].as_deref().unwrap_or("blocked")
+                ),
+            ));
+        }
+    }
+    let mut taken: HashSet<String> = observed.iter().map(|o| o.name.clone()).collect();
+    taken.extend(pins.iter().map(|p| p.name.clone()));
+    let mut n = 0;
+    for o in parks.values() {
+        let to = loop {
+            let c = format!("{PARK_PREFIX}{n}");
+            n += 1;
+            if !taken.contains(&c) {
+                break c;
+            }
+        };
+        taken.insert(to.clone());
+        p.warnings.push(warn(
+            NicWarningKind::Parked,
+            names,
+            &o.name,
+            format!(
+                "an unrecognised NIC (MAC {}) was on {}, which is pinned to another NIC; renamed to {} with no configuration",
+                o.hw_mac.as_deref().unwrap_or("unknown"),
+                o.name,
+                to
+            ),
+        ));
+        p.renames.push(LinkRename {
+            ifindex: o.ifindex,
+            from: o.name.clone(),
+            to,
+            hw_mac: o.hw_mac.clone(),
+            why: RenameWhy::Park,
+            role: None,
+        });
+    }
+    no_identity(pins, observed, names, &mut p.warnings);
     p
 }
 
+/// Result of [`check`]: the live state as the configuration would see it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    pub warnings: Vec<NicWarning>,
+    /// Configured names carried by a NIC that belongs elsewhere: configuring them would put the
+    /// settings of one port on another cable.
+    pub misassigned: Vec<String>,
+    /// Configured names whose NIC is the pinned one.
+    pub verified: Vec<String>,
+}
+
+/// Compare pins, configuration and the kernel without changing anything (apply, web). Pure.
+pub fn check(pins: &[Pin], observed: &[NicObservation], names: &ConfigNames) -> Check {
+    let mut c = Check::default();
+    let ok = resolve_all(pins, observed, names, &mut c.warnings);
+    let used: BTreeSet<&str> = names.nic_names();
+    let pin_of_mac: HashMap<&str, &str> = pins
+        .iter()
+        .map(|p| (p.hw_mac.as_str(), p.name.as_str()))
+        .collect();
+    for (p, d) in &ok {
+        if d.name == p.name {
+            if used.contains(p.name.as_str()) {
+                c.verified.push(p.name.clone());
+            }
+            continue;
+        }
+        c.warnings.push(warn(
+            NicWarningKind::Moved,
+            names,
+            &p.name,
+            format!(
+                "the NIC pinned as {} (MAC {}) is present as {}; it gets its name back at the next boot",
+                names.label(&p.name),
+                p.hw_mac,
+                d.name
+            ),
+        ));
+    }
+    // a configured name on a NIC that is pinned to (or whose pinned NIC is) somewhere else
+    for n in &used {
+        let Some(o) = observed.iter().find(|o| o.name == *n && o.physical) else {
+            continue;
+        };
+        let own_pin = pins.iter().find(|p| p.name == *n);
+        if own_pin.is_some_and(|p| o.hw_mac.as_deref() == Some(p.hw_mac.as_str())) {
+            continue;
+        }
+        let belongs_to = o
+            .hw_mac
+            .as_deref()
+            .and_then(|m| pin_of_mac.get(m))
+            .filter(|other| *other != n);
+        let own_elsewhere = own_pin.and_then(|p| {
+            ok.iter()
+                .find(|(q, d)| q.name == p.name && d.name != *n)
+                .map(|(_, d)| d.name.as_str())
+        });
+        if belongs_to.is_none() && own_elsewhere.is_none() {
+            continue;
+        }
+        c.misassigned.push(n.to_string());
+        c.warnings.push(warn(
+            NicWarningKind::Misassigned,
+            names,
+            n,
+            format!(
+                "{} is carried by the NIC with MAC {}{}{}; configuring it would put its settings on the wrong cable, \
+                 so Patronus refuses to apply the configuration (reboot, or see `patronus nic-identity status`)",
+                names.label(n),
+                o.hw_mac.as_deref().unwrap_or("unknown"),
+                belongs_to
+                    .map(|b| format!(", which is pinned as {b}"))
+                    .unwrap_or_default(),
+                own_elsewhere
+                    .map(|e| format!(", while its own NIC is present as {e}"))
+                    .unwrap_or_default()
+            ),
+        ));
+    }
+    no_identity(pins, observed, names, &mut c.warnings);
+    c
+}
+
+/// Pins to record for NICs nobody pinned yet. Pure.
+///
+/// Only while it is safe: every name the configuration expects on a NIC and that has no pin
+/// must be present now. Otherwise (an upgraded installation that already came up with other
+/// names) nothing is learned, and the returned warning says why. Learned are physical NICs with
+/// a permanent MAC no other present NIC shares, whose name and MAC are both unpinned.
+pub fn learn_candidates(
+    pins: &[Pin],
+    observed: &[NicObservation],
+    names: &ConfigNames,
+    now: i64,
+) -> (Vec<Pin>, Option<NicWarning>) {
+    let pinned_name = |n: &str| pins.iter().any(|p| p.name == n);
+    let absent: Vec<&str> = names
+        .nic_names()
+        .into_iter()
+        .filter(|n| !pinned_name(n) && !observed.iter().any(|o| o.name == *n))
+        .collect();
+    if !absent.is_empty() {
+        return (
+            Vec::new(),
+            Some(NicWarning {
+                kind: NicWarningKind::LearnHeld,
+                interface: absent[0].to_string(),
+                role: names.role(absent[0]),
+                message: format!(
+                    "NIC identity: not recording NIC identities: configured port(s) {} are not present, so the \
+                     present NICs may not be the ones the configuration was written for",
+                    absent.join(", ")
+                ),
+            }),
+        );
+    }
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    for o in observed.iter().filter(|o| o.physical) {
+        if let Some(m) = o.hw_mac.as_deref() {
+            *count.entry(m).or_default() += 1;
+        }
+    }
+    let v = observed
+        .iter()
+        .filter(|o| o.physical && valid_pin_name(&o.name) && !pinned_name(&o.name))
+        .filter_map(|o| {
+            let m = o.hw_mac.as_deref()?;
+            (count[m] == 1 && !pins.iter().any(|p| p.hw_mac == m)).then(|| Pin {
+                name: o.name.clone(),
+                hw_mac: m.to_string(),
+                bus_hint: o.bus_hint.clone(),
+                source: "learned".into(),
+                recorded_at: now,
+            })
+        })
+        .collect();
+    (v, None)
+}
+
 // ---------------------------------------------------------------------------
-// reading the kernel
+// executing a plan (the kernel side is a trait, so failures are testable)
+// ---------------------------------------------------------------------------
+
+/// Link operations a restore needs. The real one is `patronus_network::nic_names::IpLink`.
+pub trait LinkOps {
+    fn set_up(&mut self, name: &str, up: bool) -> std::result::Result<(), String>;
+    fn rename(&mut self, from: &str, to: &str) -> std::result::Result<(), String>;
+}
+
+/// Outcome of [`execute`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExecOutcome {
+    /// Renames now in effect.
+    pub done: Vec<LinkRename>,
+    pub error: Option<String>,
+    /// After an error: every NIC is back on the name it came up with.
+    pub rolled_back: bool,
+}
+
+/// Carry out `renames` as one transaction: links that are up are taken down first (only when
+/// `allow_down`, i.e. at boot before any network configuration; otherwise nothing is done),
+/// every NIC goes to a temporary name, then to its final name, and links that were up come up
+/// again. Any failure puts every NIC back on its original name.
+pub fn execute(
+    renames: &[LinkRename],
+    observed: &[NicObservation],
+    ops: &mut dyn LinkOps,
+    allow_down: bool,
+) -> ExecOutcome {
+    let mut out = ExecOutcome::default();
+    if renames.is_empty() {
+        return out;
+    }
+    let orig: Vec<String> = renames.iter().map(|r| r.from.clone()).collect();
+    let was_up: Vec<bool> = renames
+        .iter()
+        .map(|r| observed.iter().any(|o| o.ifindex == r.ifindex && o.up))
+        .collect();
+    if was_up.iter().any(|u| *u) && !allow_down {
+        out.error = Some(format!(
+            "{} up; renaming a link needs it down, which only the boot pass does",
+            renames
+                .iter()
+                .zip(&was_up)
+                .filter(|(_, u)| **u)
+                .map(|(r, _)| r.from.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        out.rolled_back = true;
+        return out;
+    }
+    let mut taken: HashSet<String> = observed.iter().map(|o| o.name.clone()).collect();
+    taken.extend(renames.iter().map(|r| r.to.clone()));
+    let mut fresh = {
+        let mut n = 0usize;
+        move |taken: &mut HashSet<String>| loop {
+            let c = format!("{TMP_PREFIX}{n}");
+            n += 1;
+            if taken.insert(c.clone()) {
+                break c;
+            }
+        }
+    };
+    let mut cur = orig.clone();
+    let mut downed: Vec<usize> = Vec::new();
+    let mut fail: Option<String> = None;
+    for (i, up) in was_up.iter().enumerate() {
+        if *up {
+            match ops.set_up(&cur[i], false) {
+                Ok(()) => downed.push(i),
+                Err(e) => {
+                    fail = Some(format!("{} down: {e}", cur[i]));
+                    break;
+                }
+            }
+        }
+    }
+    if fail.is_none() {
+        'steps: for final_step in [false, true] {
+            for (i, r) in renames.iter().enumerate() {
+                let to = if final_step {
+                    r.to.clone()
+                } else {
+                    fresh(&mut taken)
+                };
+                if let Err(e) = ops.rename(&cur[i], &to) {
+                    fail = Some(format!("{} -> {to}: {e}", cur[i]));
+                    break 'steps;
+                }
+                cur[i] = to;
+            }
+        }
+    }
+    if let Some(e) = fail {
+        // put everything back: through fresh names, so a half-done swap cannot collide
+        let mut ok = true;
+        for final_step in [false, true] {
+            for i in 0..renames.len() {
+                if cur[i] == orig[i] {
+                    continue;
+                }
+                let to = if final_step {
+                    orig[i].clone()
+                } else {
+                    fresh(&mut taken)
+                };
+                match ops.rename(&cur[i], &to) {
+                    Ok(()) => cur[i] = to,
+                    Err(_) => ok = false,
+                }
+            }
+        }
+        for i in downed {
+            if ops.set_up(&cur[i], true).is_err() {
+                ok = false;
+            }
+        }
+        out.error = Some(e);
+        out.rolled_back = ok && cur == orig;
+        return out;
+    }
+    let mut up_err = Vec::new();
+    for i in downed {
+        if let Err(e) = ops.set_up(&cur[i], true) {
+            up_err.push(format!("{} up: {e}", cur[i]));
+        }
+    }
+    out.done = renames.to_vec();
+    if !up_err.is_empty() {
+        out.error = Some(up_err.join("; "));
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// reading sysfs (the ethtool ioctl lives in patronus-network)
 // ---------------------------------------------------------------------------
 
 /// PCI-address-shaped path component (`0000:02:00.0`).
 fn is_pci_addr(s: &str) -> bool {
     let b = s.as_bytes();
-    b.len() >= 12
+    b.len() == 12
         && b[4] == b':'
         && b[7] == b':'
         && b[10] == b'.'
         && s.bytes().all(|c| c.is_ascii_hexdigit() || c == b':' || c == b'.')
 }
 
-/// Bus hint from the resolved `device` link of a NIC: the deepest PCI address
-/// on the path (a USB or virtio NIC hangs below its controller), else
-/// `<subsystem>:<leaf>`.
+/// Bus hint from the resolved `device` link of a NIC: `pci:<addr>` for a PCI function, else
+/// `<subsystem>:<leaf>` plus the PCI controller it hangs below (virtio, USB).
 pub fn bus_hint_from_path(real: &Path, subsystem: Option<&str>) -> Option<String> {
     let comps: Vec<String> = real
         .components()
         .filter_map(|c| c.as_os_str().to_str().map(String::from))
         .collect();
-    let last_pci = comps.iter().rposition(|c| is_pci_addr(c));
     let leaf = comps.last()?;
-    match (last_pci, subsystem) {
-        (Some(i), Some("pci")) | (Some(i), None) if i + 1 == comps.len() => {
-            Some(format!("pci:{}", comps[i]))
-        }
-        (_, Some(sub)) => match last_pci {
-            // virtio / usb below a PCI controller: keep both, so two USB ports
-            // behind one controller still differ
-            Some(i) if comps[i] != *leaf => Some(format!("{sub}:{leaf}@pci:{}", comps[i])),
-            _ => Some(format!("{sub}:{leaf}")),
-        },
-        (Some(i), None) => Some(format!("pci:{}", comps[i])),
-        (None, None) => Some(leaf.clone()),
+    let last_pci = comps.iter().rposition(|c| is_pci_addr(c));
+    match last_pci {
+        Some(i) if i + 1 == comps.len() => Some(format!("pci:{}", comps[i])),
+        Some(i) => Some(format!(
+            "{}:{leaf}@pci:{}",
+            subsystem.unwrap_or("dev"),
+            comps[i]
+        )),
+        None => Some(format!("{}:{leaf}", subsystem.unwrap_or("dev"))),
     }
 }
 
-/// Observe the NICs under `sys_net` (normally `/sys/class/net`). `perm` looks
-/// up a device's permanent MAC when sysfs cannot tell (see [`live_perm_mac`]).
+/// Observe the NICs under `sys_net` (normally `/sys/class/net`). `perm` returns a device's
+/// permanent MAC (the ethtool ioctl on a live system).
 pub fn observe_from(
     sys_net: &Path,
     perm: &dyn Fn(&str, &Path) -> Option<String>,
@@ -373,11 +858,18 @@ pub fn observe_from(
     let Ok(rd) = std::fs::read_dir(sys_net) else {
         return v;
     };
+    let read = |p: &Path| std::fs::read_to_string(p).ok().map(|s| s.trim().to_string());
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         let dir = e.path();
         let dev = dir.join("device");
         let physical = dev.exists();
+        let ifindex = read(&dir.join("ifindex"))
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        let up = read(&dir.join("flags"))
+            .and_then(|s| u32::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+            .is_some_and(|f| f & 1 == 1);
         let (hw_mac, bus_hint) = if physical {
             let real = std::fs::canonicalize(&dev).unwrap_or_else(|_| dev.clone());
             let sub = std::fs::read_link(dev.join("subsystem"))
@@ -389,487 +881,207 @@ pub fn observe_from(
         };
         v.push(NicObservation {
             name,
+            ifindex,
             hw_mac,
             bus_hint,
             physical,
+            up,
         });
     }
     v.sort_by(|a, b| a.name.cmp(&b.name));
     v
 }
 
-/// The permanent MAC: sysfs `address` when `addr_assign_type` says it was not
-/// changed (0 = permanent), otherwise `ethtool -P`. A spoofed MAC with no
-/// ethtool answer yields `None` (never the spoofed value).
-pub fn live_perm_mac(name: &str, dir: &Path) -> Option<String> {
-    let assign = std::fs::read_to_string(dir.join("addr_assign_type"))
-        .ok()
-        .and_then(|s| s.trim().parse::<u32>().ok());
-    if assign == Some(0) {
-        if let Some(m) = std::fs::read_to_string(dir.join("address"))
-            .ok()
-            .and_then(|s| normalize_mac(&s))
-        {
-            return Some(m);
-        }
-    }
-    let out = std::process::Command::new("ethtool")
-        .arg("-P")
-        .arg(name)
-        .output()
-        .ok()?;
-    parse_ethtool_perm(&String::from_utf8_lossy(&out.stdout))
-}
-
-/// `Permanent address: aa:bb:cc:dd:ee:ff`
+/// `Permanent address: aa:bb:cc:dd:ee:ff` (ethtool -P)
 pub fn parse_ethtool_perm(out: &str) -> Option<String> {
     out.lines()
         .find_map(|l| l.trim().strip_prefix("Permanent address:"))
         .and_then(normalize_mac)
 }
 
-/// The NICs of this machine now.
-pub fn observe_live() -> Vec<NicObservation> {
-    observe_from(Path::new("/sys/class/net"), &live_perm_mac)
-}
-
 // ---------------------------------------------------------------------------
 // store
 // ---------------------------------------------------------------------------
-
-/// Tables whose column holds an interface name that follows a re-pin.
-const RENAME_TARGETS: &[(&str, &str)] = &[
-    ("interface_addresses", "interface_name"),
-    ("vlans", "parent_interface"),
-    ("pppoe_links", "parent_interface"),
-    ("l2_bond_members", "member"),
-    ("l2_bridge_members", "member"),
-];
 
 fn db(what: &'static str) -> impl Fn(sqlx::Error) -> Error {
     move |e| Error::Config(format!("{what}: {e}"))
 }
 
 impl ConfigStore {
-    /// Every interface row with a role or a recorded identity.
-    pub async fn nic_rows(&self) -> Result<Vec<StoredNic>> {
-        let rows = sqlx::query("SELECT name, role, hw_mac, bus_hint FROM interfaces ORDER BY name")
-            .fetch_all(self.pool()?)
-            .await
-            .map_err(db("load NIC identities"))?;
+    /// Every pin, by name.
+    pub async fn nic_pins(&self) -> Result<Vec<Pin>> {
+        let rows = sqlx::query(
+            "SELECT name, hw_mac, bus_hint, source, recorded_at FROM nic_pins ORDER BY name",
+        )
+        .fetch_all(self.pool()?)
+        .await
+        .map_err(db("load NIC pins"))?;
         Ok(rows
             .iter()
-            .map(|r| StoredNic {
+            .map(|r| Pin {
                 name: r.get(0),
-                role: r.get(1),
-                hw_mac: r.get(2),
-                bus_hint: r.get(3),
+                hw_mac: r.get(1),
+                bus_hint: r.get(2),
+                source: r.get(3),
+                recorded_at: r.get(4),
             })
             .collect())
     }
 
-    /// Identity recorded for `name`.
-    pub async fn nic_identity(&self, name: &str) -> Result<Option<NicIdentity>> {
-        Ok(self
-            .nic_rows()
-            .await?
-            .into_iter()
-            .find(|r| r.name == name)
-            .map(|r| NicIdentity {
-                hw_mac: r.hw_mac,
-                bus_hint: r.bus_hint,
-            }))
-    }
-
-    /// Record the identity of `name` from the kernel observation (creating
-    /// the row when it has none). Returns what was stored; an error when the
-    /// device is absent, virtual, or exposes no permanent MAC.
-    pub async fn pin_nic(&self, name: &str, observed: &[NicObservation]) -> Result<NicIdentity> {
-        let o = observed
-            .iter()
-            .find(|o| o.name == name)
-            .ok_or_else(|| Error::Config(format!("Invalid interface {name:?}: not present")))?;
-        if !o.physical {
+    /// Insert or replace the pin of `pin.name`.
+    pub async fn save_nic_pin(&self, pin: &Pin) -> Result<()> {
+        if !valid_pin_name(&pin.name) || normalize_mac(&pin.hw_mac).as_deref() != Some(&pin.hw_mac)
+        {
             return Err(Error::Config(format!(
-                "Invalid interface {name:?}: virtual devices have no hardware identity"
+                "Invalid NIC pin {} = {}",
+                pin.name, pin.hw_mac
             )));
         }
-        let mac = o.hw_mac.clone().ok_or_else(|| {
-            Error::Config(format!(
-                "Invalid interface {name:?}: the driver exposes no permanent MAC address"
-            ))
-        })?;
         sqlx::query(
-            "INSERT INTO interfaces (name, hw_mac, bus_hint, updated_at) VALUES (?, ?, ?, ?)
-             ON CONFLICT(name) DO UPDATE SET hw_mac = excluded.hw_mac,
-                 bus_hint = excluded.bus_hint, updated_at = excluded.updated_at",
+            "INSERT INTO nic_pins (name, hw_mac, bus_hint, source, recorded_at) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(name) DO UPDATE SET hw_mac = excluded.hw_mac, bus_hint = excluded.bus_hint,
+                 source = excluded.source, recorded_at = excluded.recorded_at",
         )
-        .bind(name)
-        .bind(&mac)
-        .bind(&o.bus_hint)
-        .bind(chrono::Utc::now().timestamp())
+        .bind(&pin.name)
+        .bind(&pin.hw_mac)
+        .bind(&pin.bus_hint)
+        .bind(&pin.source)
+        .bind(pin.recorded_at)
         .execute(self.pool()?)
         .await
-        .map_err(db("pin NIC"))?;
-        Ok(NicIdentity {
-            hw_mac: Some(mac),
-            bus_hint: o.bus_hint.clone(),
-        })
+        .map_err(db("save NIC pin"))?;
+        Ok(())
     }
 
-    /// The report the last boot reconcile stored.
-    pub async fn nic_report(&self) -> Result<Option<NicReport>> {
-        Ok(self
-            .load_system_config(REPORT_KEY)
-            .await?
-            .and_then(|t| serde_json::from_str(&t).ok()))
-    }
-
-    async fn apply_nic_plan(&self, p: &Plan) -> Result<()> {
-        let mut tx = self.pool()?.begin().await.map_err(db("begin re-pin"))?;
-        sqlx::query("PRAGMA defer_foreign_keys = ON")
-            .execute(&mut *tx)
-            .await
-            .map_err(db("defer fks"))?;
-        // two phases through a scratch name, so a swap (eth0 <-> eth1) works
-        for (i, r) in p.renames.iter().enumerate() {
-            let tmp = format!("~pin{i}");
-            rename_everywhere(&mut tx, &r.from, &tmp).await?;
+    /// Record learned pins in one transaction; a pin whose name or MAC was taken meanwhile is
+    /// skipped (never overwritten). Returns what was stored.
+    pub async fn record_learned_pins(&self, pins: &[Pin]) -> Result<Vec<Pin>> {
+        if pins.is_empty() {
+            return Ok(Vec::new());
         }
-        for (i, r) in p.renames.iter().enumerate() {
-            let tmp = format!("~pin{i}");
-            rename_everywhere(&mut tx, &tmp, &r.to).await?;
-        }
-        for r in &p.records {
-            sqlx::query(
-                "UPDATE interfaces SET hw_mac = COALESCE(?, hw_mac), bus_hint = COALESCE(?, bus_hint),
-                     updated_at = ? WHERE name = ?",
+        let mut tx = self.pool()?.begin().await.map_err(db("begin NIC pins"))?;
+        let mut stored = Vec::new();
+        for p in pins {
+            let r = sqlx::query(
+                "INSERT INTO nic_pins (name, hw_mac, bus_hint, source, recorded_at)
+                 SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM nic_pins WHERE name = ? OR hw_mac = ?)",
             )
-            .bind(&r.hw_mac)
-            .bind(&r.bus_hint)
-            .bind(chrono::Utc::now().timestamp())
-            .bind(&r.interface)
+            .bind(&p.name)
+            .bind(&p.hw_mac)
+            .bind(&p.bus_hint)
+            .bind(&p.source)
+            .bind(p.recorded_at)
+            .bind(&p.name)
+            .bind(&p.hw_mac)
             .execute(&mut *tx)
             .await
-            .map_err(db("record NIC identity"))?;
+            .map_err(db("record NIC pin"))?;
+            if r.rows_affected() == 1 {
+                stored.push(p.clone());
+            }
         }
-        tx.commit().await.map_err(db("commit re-pin"))
+        tx.commit().await.map_err(db("commit NIC pins"))?;
+        Ok(stored)
     }
-}
 
-async fn rename_everywhere(
-    tx: &mut sqlx::SqliteConnection,
-    from: &str,
-    to: &str,
-) -> Result<()> {
-    sqlx::query("UPDATE interfaces SET name = ? WHERE name = ?")
-        .bind(to)
-        .bind(from)
-        .execute(&mut *tx)
-        .await
-        .map_err(db("re-pin interface"))?;
-    for (t, c) in RENAME_TARGETS {
-        // optional tables of disabled lanes simply do not exist in older stores
-        let _ = sqlx::query(&format!("UPDATE {t} SET {c} = ? WHERE {c} = ?"))
-            .bind(to)
-            .bind(from)
-            .execute(&mut *tx)
-            .await;
+    /// Remove the pin of `name`; `false` when there was none.
+    pub async fn remove_nic_pin(&self, name: &str) -> Result<bool> {
+        let r = sqlx::query("DELETE FROM nic_pins WHERE name = ?")
+            .bind(name)
+            .execute(self.pool()?)
+            .await
+            .map_err(db("remove NIC pin"))?;
+        Ok(r.rows_affected() > 0)
     }
-    Ok(())
-}
 
-/// Boot-time reconcile: plan against `observed`, apply the safe parts, store
-/// the report for the UI and log every line. Safe to call at every boot and
-/// after role assignment (it then only backfills identity).
-pub async fn reconcile(store: &ConfigStore, observed: &[NicObservation]) -> Result<NicReport> {
-    let stored = store.nic_rows().await?;
-    let p = plan(&stored, observed);
-    store.apply_nic_plan(&p).await?;
-    let rep = NicReport {
-        checked_at: chrono::Utc::now().timestamp(),
-        renames: p.renames,
-        recorded: p.records,
-        warnings: p.warnings,
-    };
-    for l in rep.lines() {
-        tracing::warn!("{l}");
+    /// What the last boot-time restore did.
+    pub async fn nic_boot_report(&self) -> Result<Option<BootReport>> {
+        let v: Option<String> =
+            sqlx::query_scalar("SELECT value FROM nic_identity_state WHERE key = ?")
+                .bind(BOOT_REPORT_KEY)
+                .fetch_optional(self.pool()?)
+                .await
+                .map_err(db("load NIC boot report"))?;
+        v.map(|t| {
+            serde_json::from_str(&t)
+                .map_err(|e| Error::Config(format!("NIC boot report is unreadable: {e}")))
+        })
+        .transpose()
     }
-    store
-        .save_system_config(
-            REPORT_KEY,
-            &serde_json::to_string(&rep).map_err(|e| Error::Config(e.to_string()))?,
+
+    pub async fn save_nic_boot_report(&self, r: &BootReport) -> Result<()> {
+        let v = serde_json::to_string(r).map_err(|e| Error::Config(e.to_string()))?;
+        sqlx::query(
+            "INSERT INTO nic_identity_state (key, value, updated_at) VALUES (?, ?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
         )
-        .await?;
-    Ok(rep)
+        .bind(BOOT_REPORT_KEY)
+        .bind(v)
+        .bind(r.checked_at)
+        .execute(self.pool()?)
+        .await
+        .map_err(db("save NIC boot report"))?;
+        Ok(())
+    }
+}
+
+/// Pin `name` to the NIC that carries it now (role assignment, re-pin). `replace` adopts a
+/// different NIC for an already pinned name (a replaced card). Errors starting with "Invalid"
+/// are the caller's (HTTP 400).
+pub async fn pin_live(
+    store: &ConfigStore,
+    name: &str,
+    observed: &[NicObservation],
+    source: &str,
+    replace: bool,
+) -> Result<Pin> {
+    let o = observed
+        .iter()
+        .find(|o| o.name == name)
+        .ok_or_else(|| Error::Config(format!("Invalid interface {name:?}: not present")))?;
+    if !o.physical {
+        return Err(Error::Config(format!(
+            "Invalid interface {name:?}: a virtual device has no hardware identity"
+        )));
+    }
+    if !valid_pin_name(name) {
+        return Err(Error::Config(format!(
+            "Invalid interface {name:?}: give the NIC a regular name first"
+        )));
+    }
+    let mac = o.hw_mac.clone().ok_or_else(|| {
+        Error::Config(format!(
+            "Invalid interface {name:?}: the driver reports no permanent MAC address"
+        ))
+    })?;
+    let pins = store.nic_pins().await?;
+    if let Some(other) = pins.iter().find(|p| p.hw_mac == mac && p.name != name) {
+        return Err(Error::Config(format!(
+            "Invalid request: the NIC on {name} (MAC {mac}) is already pinned as {}; remove that pin first",
+            other.name
+        )));
+    }
+    if let Some(cur) = pins.iter().find(|p| p.name == name) {
+        if cur.hw_mac == mac {
+            return Ok(cur.clone());
+        }
+        if !replace {
+            return Err(Error::Config(format!(
+                "Invalid request: {name} is pinned to MAC {}, but the NIC on it now has {mac}; re-pin to adopt this NIC",
+                cur.hw_mac
+            )));
+        }
+    }
+    let pin = Pin {
+        name: name.to_string(),
+        hw_mac: mac,
+        bus_hint: o.bus_hint.clone(),
+        source: source.to_string(),
+        recorded_at: chrono::Utc::now().timestamp(),
+    };
+    store.save_nic_pin(&pin).await?;
+    Ok(pin)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn o(name: &str, mac: &str, bus: &str) -> NicObservation {
-        NicObservation {
-            name: name.into(),
-            hw_mac: Some(mac.into()),
-            bus_hint: Some(bus.into()),
-            physical: true,
-        }
-    }
-    fn s(name: &str, role: &str, mac: Option<&str>, bus: Option<&str>) -> StoredNic {
-        StoredNic {
-            name: name.into(),
-            role: Some(role.into()),
-            hw_mac: mac.map(Into::into),
-            bus_hint: bus.map(Into::into),
-        }
-    }
-    const A: &str = "aa:00:00:00:00:01";
-    const B: &str = "aa:00:00:00:00:02";
-
-    #[test]
-    fn unchanged_names_change_nothing() {
-        let p = plan(
-            &[s("eth0", "wan", Some(A), Some("pci:0000:01:00.0"))],
-            &[o("eth0", A, "pci:0000:01:00.0")],
-        );
-        assert_eq!(p, Plan::default());
-    }
-
-    #[test]
-    fn a_unique_mac_on_a_new_name_repins_the_role() {
-        let p = plan(
-            &[s("eth0", "wan", Some(A), Some("pci:0000:01:00.0"))],
-            &[o("eth1", A, "pci:0000:03:00.0"), o("eth0", B, "pci:0000:01:00.0")],
-        );
-        assert_eq!(p.renames.len(), 1);
-        assert_eq!((p.renames[0].from.as_str(), p.renames[0].to.as_str()), ("eth0", "eth1"));
-        assert_eq!(p.records[0].interface, "eth1");
-        assert_eq!(p.records[0].bus_hint.as_deref(), Some("pci:0000:03:00.0"));
-        assert!(p.warnings.is_empty());
-    }
-
-    #[test]
-    fn a_swap_moves_both_roles() {
-        let p = plan(
-            &[
-                s("eth0", "wan", Some(A), None),
-                s("eth1", "lan", Some(B), None),
-            ],
-            &[o("eth0", B, "x"), o("eth1", A, "y")],
-        );
-        assert_eq!(p.renames.len(), 2);
-        assert!(p.warnings.is_empty());
-    }
-
-    #[test]
-    fn duplicate_macs_without_a_distinguishing_bus_hint_are_not_guessed() {
-        let p = plan(
-            &[s("eth0", "wan", Some(A), None)],
-            &[o("eth1", A, "usb:1"), o("eth2", A, "usb:2")],
-        );
-        assert!(p.renames.is_empty());
-        assert_eq!(p.warnings[0].kind, NicWarningKind::Ambiguous);
-    }
-
-    #[test]
-    fn duplicate_macs_are_split_by_the_bus_hint() {
-        let p = plan(
-            &[s("eth0", "wan", Some(A), Some("usb:2"))],
-            &[o("eth1", A, "usb:1"), o("eth2", A, "usb:2")],
-        );
-        assert_eq!(p.renames[0].to, "eth2");
-        assert!(p.warnings.is_empty());
-    }
-
-    #[test]
-    fn a_replaced_card_under_the_same_name_is_reported_not_adopted() {
-        let p = plan(
-            &[s("eth0", "wan", Some(A), None)],
-            &[o("eth0", B, "pci:0000:01:00.0")],
-        );
-        assert!(p.renames.is_empty() && p.records.is_empty());
-        assert_eq!(p.warnings[0].kind, NicWarningKind::MacMismatch);
-        assert!(p.warnings[0].message.contains(B));
-    }
-
-    #[test]
-    fn a_missing_nic_is_reported() {
-        let p = plan(&[s("eth0", "lan", Some(A), None)], &[]);
-        assert_eq!(p.warnings[0].kind, NicWarningKind::Missing);
-    }
-
-    #[test]
-    fn roles_without_identity_are_backfilled_or_reported() {
-        let p = plan(
-            &[s("eth0", "wan", None, None), s("eth7", "lan", None, None)],
-            &[o("eth0", A, "pci:0000:01:00.0")],
-        );
-        assert_eq!(p.records[0].hw_mac.as_deref(), Some(A));
-        assert_eq!(p.warnings.len(), 1);
-        assert_eq!(p.warnings[0].kind, NicWarningKind::NoIdentity);
-    }
-
-    #[test]
-    fn virtual_devices_are_never_pinned() {
-        let br = NicObservation {
-            name: "br0".into(),
-            hw_mac: None,
-            bus_hint: None,
-            physical: false,
-        };
-        let p = plan(&[s("br0", "lan", None, None)], &[br]);
-        assert_eq!(p, Plan::default());
-    }
-
-    #[test]
-    fn a_repin_onto_another_configured_entry_is_blocked() {
-        // eth1 is a roleless-but-configured row that stays: do not take its name
-        let mut other = s("eth1", "opt1", None, None);
-        other.role = None;
-        let p = plan(
-            &[s("eth0", "wan", Some(A), None), other],
-            &[o("eth1", A, "pci:0000:03:00.0")],
-        );
-        assert!(p.renames.is_empty());
-        assert_eq!(p.warnings[0].kind, NicWarningKind::RenameBlocked);
-    }
-
-    #[test]
-    fn two_roles_resolving_to_one_device_are_both_blocked() {
-        let p = plan(
-            &[s("eth0", "wan", Some(A), None), s("eth5", "lan", Some(A), None)],
-            &[o("eth9", A, "x")],
-        );
-        assert!(p.renames.is_empty());
-        assert_eq!(p.warnings.len(), 2);
-    }
-
-    #[test]
-    fn mac_and_bus_parsing() {
-        assert_eq!(normalize_mac("AA-BB-CC-DD-EE-0F").as_deref(), Some("aa:bb:cc:dd:ee:0f"));
-        assert_eq!(normalize_mac("00:00:00:00:00:00"), None);
-        assert_eq!(normalize_mac("nonsense"), None);
-        assert_eq!(
-            parse_ethtool_perm("Permanent address: AA:BB:CC:DD:EE:FF\n").as_deref(),
-            Some("aa:bb:cc:dd:ee:ff")
-        );
-        assert_eq!(
-            bus_hint_from_path(
-                Path::new("/sys/devices/pci0000:00/0000:00:1c.0/0000:02:00.0"),
-                Some("pci")
-            )
-            .as_deref(),
-            Some("pci:0000:02:00.0")
-        );
-        assert_eq!(
-            bus_hint_from_path(
-                Path::new("/sys/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0"),
-                Some("usb")
-            )
-            .as_deref(),
-            Some("usb:1-2:1.0@pci:0000:00:14.0")
-        );
-    }
-
-    #[test]
-    fn observe_from_a_fake_sysfs() {
-        let d = tempfile::tempdir().unwrap();
-        let net = d.path().join("net");
-        let pci = d.path().join("devices/pci0000:00/0000:00:1c.0/0000:02:00.0");
-        std::fs::create_dir_all(&pci).unwrap();
-        std::fs::create_dir_all(net.join("eth3")).unwrap();
-        std::os::unix::fs::symlink(&pci, net.join("eth3/device")).unwrap();
-        std::fs::create_dir_all(net.join("br0")).unwrap();
-        let v = observe_from(&net, &|n, _| (n == "eth3").then(|| A.to_string()));
-        assert_eq!(v.len(), 2);
-        let eth3 = v.iter().find(|x| x.name == "eth3").unwrap();
-        assert!(eth3.physical);
-        assert_eq!(eth3.hw_mac.as_deref(), Some(A));
-        assert_eq!(eth3.bus_hint.as_deref(), Some("pci:0000:02:00.0"));
-        assert!(!v.iter().find(|x| x.name == "br0").unwrap().physical);
-    }
-
-    #[test]
-    fn perm_mac_ignores_a_spoofed_address() {
-        let d = tempfile::tempdir().unwrap();
-        std::fs::write(d.path().join("address"), "de:ad:be:ef:00:01\n").unwrap();
-        std::fs::write(d.path().join("addr_assign_type"), "3\n").unwrap();
-        // spoofed (assign type 3): the sysfs value must not be reported
-        // (ethtool does not know this device name either)
-        assert_eq!(live_perm_mac("nosuchdev0", d.path()), None);
-        std::fs::write(d.path().join("addr_assign_type"), "0\n").unwrap();
-        assert_eq!(
-            live_perm_mac("nosuchdev0", d.path()).as_deref(),
-            Some("de:ad:be:ef:00:01")
-        );
-    }
-
-    #[tokio::test]
-    async fn reconcile_renames_the_row_and_what_hangs_off_it() {
-        let st = ConfigStore::open_in_memory().await.unwrap();
-        st.set_interface_role("eth0", Some("wan")).await.unwrap();
-        st.set_interface_role("eth1", Some("lan")).await.unwrap();
-        let before = vec![o("eth0", A, "pci:1"), o("eth1", B, "pci:2")];
-        let r = reconcile(&st, &before).await.unwrap();
-        assert!(r.renames.is_empty() && r.recorded.len() == 2, "backfill: {r:?}");
-        sqlx::query(
-            "INSERT INTO interface_addresses (interface_name, address, prefix_len, family)
-             VALUES ('eth1', '192.0.2.1', 24, 'ipv4')",
-        )
-        .execute(st.pool().unwrap())
-        .await
-        .unwrap();
-        // kernel enumerates the other way round now
-        let after = vec![o("eth0", B, "pci:2"), o("eth1", A, "pci:1")];
-        let r = reconcile(&st, &after).await.unwrap();
-        assert_eq!(r.renames.len(), 2, "{r:?}");
-        assert_eq!(st.interfaces_with_role("wan").await.unwrap(), vec!["eth1"]);
-        assert_eq!(st.interfaces_with_role("lan").await.unwrap(), vec!["eth0"]);
-        let addr: String = sqlx::query("SELECT interface_name FROM interface_addresses")
-            .fetch_one(st.pool().unwrap())
-            .await
-            .unwrap()
-            .get(0);
-        assert_eq!(addr, "eth0", "addressing followed the LAN NIC");
-        // the report is what the UI reads, and a second boot is a no-op
-        let stored = st.nic_report().await.unwrap().unwrap();
-        assert_eq!(stored.renames.len(), 2);
-        let again = reconcile(&st, &after).await.unwrap();
-        assert!(again.renames.is_empty() && again.warnings.is_empty());
-        assert_eq!(
-            st.nic_identity("eth1").await.unwrap().unwrap().hw_mac.as_deref(),
-            Some(A)
-        );
-    }
-
-    #[tokio::test]
-    async fn reconcile_leaves_ambiguity_untouched_and_says_so() {
-        let st = ConfigStore::open_in_memory().await.unwrap();
-        st.set_interface_role("eth0", Some("wan")).await.unwrap();
-        reconcile(&st, &[o("eth0", A, "usb:1")]).await.unwrap();
-        let r = reconcile(&st, &[o("eth1", A, "usb:2"), o("eth2", A, "usb:3")])
-            .await
-            .unwrap();
-        assert_eq!(r.warnings[0].kind, NicWarningKind::Ambiguous);
-        assert_eq!(st.interfaces_with_role("wan").await.unwrap(), vec!["eth0"]);
-    }
-
-    #[tokio::test]
-    async fn pin_nic_records_and_rejects_virtual_or_absent_devices() {
-        let st = ConfigStore::open_in_memory().await.unwrap();
-        let obs = vec![
-            o("eth0", A, "pci:1"),
-            NicObservation {
-                name: "br0".into(),
-                hw_mac: None,
-                bus_hint: None,
-                physical: false,
-            },
-        ];
-        let id = st.pin_nic("eth0", &obs).await.unwrap();
-        assert_eq!(id.hw_mac.as_deref(), Some(A));
-        assert!(st.pin_nic("br0", &obs).await.unwrap_err().to_string().contains("Invalid"));
-        assert!(st.pin_nic("eth9", &obs).await.unwrap_err().to_string().contains("Invalid"));
-    }
-}
+mod tests;

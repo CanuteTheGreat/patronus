@@ -184,8 +184,15 @@ pub async fn serve(
                 (None, _) => reply(&Err(format!("unknown applier {name:?}"))),
                 (Some(a), "apply") => {
                     let _g = lock.lock().await;
-                    tracing::info!("applyd: applying {}", a.name());
-                    reply(&a.apply(&store).await.map_err(|e| e.to_string()))
+                    // same guard as `patronus apply`: never put a port's settings on the wrong
+                    // NIC (a failed boot-time NIC identity restore); the lockdown stays loaded
+                    match crate::nic_names::misassigned_refusal(&store).await {
+                        Some(why) => reply(&Err(why)),
+                        None => {
+                            tracing::info!("applyd: applying {}", a.name());
+                            reply(&a.apply(&store).await.map_err(|e| e.to_string()))
+                        }
+                    }
                 }
                 (Some(a), "status") => match a.status(&store).await {
                     Ok(st) => json!({"ok": true, "status": st}),

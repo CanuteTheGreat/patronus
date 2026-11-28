@@ -81,6 +81,11 @@ const NON_CONFIG_TABLES: &[&str] = &[
     "config_revisions",
     "audit_log",
     "config_backups",
+    // NIC identity (lane c, migration 0290): which permanent MAC carries which device name on THIS
+    // machine, and what the last boot restore did. Hardware facts: a rollback must not re-pin a
+    // replaced card, and a backup restored onto new hardware must learn that hardware's NICs.
+    "nic_pins",
+    "nic_identity_state",
     // device segmentation: logs and counters, not configuration (a revision
     // or a rollback must not rewind usage minutes or carry 200k log rows)
     "seg_dns_log",
