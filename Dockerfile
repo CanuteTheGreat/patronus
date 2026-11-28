@@ -63,7 +63,7 @@ RUN echo "net-firewall/patronus ~amd64" > /etc/portage/package.accept_keywords/p
 # scratch" problem -- a .dockerignore .git/ exclusion alone was NOT enough,
 # because the expensive dependency build was previously gated behind the
 # full-source COPY below, not behind the (rarely-changing) ebuild metadata.
-RUN emerge --verbose --autounmask-write --onlydeps net-firewall/patronus && \
+RUN emerge --verbose --autounmask-write --onlydeps =net-firewall/patronus-9999 && \
     etc-update --automode -5 || true
 
 # The live ebuild (patronus-9999) fetches via git-r3 from this project's own
@@ -88,7 +88,9 @@ ENV EGIT_OVERRIDE_COMMIT_CANUTETHEGREAT_PATRONUS=${PATRONUS_COMMIT} EGIT_OVERRID
 
 # Dependencies are already merged above, so this now only builds and links
 # patronus itself -- the part that's actually supposed to run on every commit.
-RUN emerge --verbose net-firewall/patronus
+# The live atom is named explicitly: with a plain `net-firewall/patronus` an invalid 9999 ebuild (Portage masks
+# it) made emerge silently build patronus-0.2.0's recipe and feature list against the tree under test instead.
+RUN emerge --verbose =net-firewall/patronus-9999
 
 # --- Runtime --------------------------------------------------------------
 # NOTE: this intentionally does NOT copy just the patronus-web binary into

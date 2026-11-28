@@ -77,7 +77,10 @@ REQUIRED_USE="
 # /etc/radvd.conf) and drives them through OpenRC or systemd. USE=ntp: chrony.
 # USE=web: curl (event webhooks, DDNS), conntrack-tools, the Monitoring page's "top connections" reader on
 # kernels without CONFIG_NF_CONNTRACK_PROCFS (no /proc/net/nf_conntrack).
-# (No comments inside RDEPEND: Portage would parse '#' as an atom.)
+# USE=wifi7 (with wifi-ap): Wi-Fi 7 (802.11be) and multi-link need hostapd 2.11+ built with CONFIG_IEEE80211BE
+# (Gentoo builds it so); without it Patronus probes the installed hostapd and runs Wi-Fi 7 settings as Wi-Fi 6
+# (docs/WIFI-MODERN.md).
+# (No comments inside RDEPEND: Portage would parse '#' as an atom and mask the ebuild; ci/check-ebuild-dep-strings.py.)
 RDEPEND="
 	acct-user/patronus
 	sys-auth/pambase
@@ -131,8 +134,6 @@ RDEPEND="
 	segmentation? ( sys-apps/iproute2 net-firewall/nftables )
 	guest? ( net-dns/dnsmasq sys-apps/iproute2 net-firewall/nftables hostapd? ( net-wireless/hostapd ) )
 	wifi-ap? ( net-wireless/hostapd net-wireless/iw )
-	# Wi-Fi 7 (802.11be) and multi-link need hostapd 2.11+ built with CONFIG_IEEE80211BE (Gentoo builds it so);
-	# without it Patronus probes the installed hostapd and runs Wi-Fi 7 settings as Wi-Fi 6 (docs/WIFI-MODERN.md)
 	wifi-ap? ( wifi7? ( >=net-wireless/hostapd-2.11 ) )
 	wifi-client? ( net-wireless/wpa_supplicant net-wireless/iw )
 	qos? ( sys-apps/iproute2 )
