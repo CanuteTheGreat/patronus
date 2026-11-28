@@ -22,6 +22,7 @@
     {"id": "wifi", "path": "/wifi", "wait_for": ".sidebar-nav"},
     {"id": "system", "path": "/system", "wait_for": "#users"},
     {"id": "reverse-proxy", "path": "/svc/revproxy", "use": "reverse-proxy", "wait_for": "#svc-settings-form [name=enabled]"},
-    {"id": "kea-ddns", "path": "/svc/kea-ddns", "use": "kea-ddns", "wait_for": "#kea-ddns-records"}
+    {"id": "kea-ddns", "path": "/svc/kea-ddns", "use": "kea-ddns", "wait_for": "#kea-ddns-records"},
+    {"id": "rfc2136-ddns", "path": "/svc/rfc2136", "use": "rfc2136", "wait_for": "x"}
   ]
 }
