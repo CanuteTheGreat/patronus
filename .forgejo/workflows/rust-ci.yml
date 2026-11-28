@@ -102,6 +102,7 @@ jobs:
     name: Plan (what needs to run)
     runs-on: linux-any
     outputs:
+      rust: ${{ steps.p.outputs.rust }}
       heavy: ${{ steps.p.outputs.heavy }}
       dup: ${{ steps.p.outputs.dup }}
       docs: ${{ steps.p.outputs.docs }}
@@ -118,21 +119,30 @@ jobs:
           API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
           TOKEN: ${{ github.token }}
         run: |
-          heavy=true; dup=false; docs=false
+          rust=true; heavy=true; dup=false; docs=false
           case "$EVENT" in
             schedule|workflow_dispatch) ;;
             push|pull_request)
               case "$REF" in refs/tags/*) ;; *)
-                base="$BEFORE"; [ "$EVENT" = pull_request ] && base="$PR_BASE"
+                base="$BEFORE"; base_ok=false
+                [ "$EVENT" = pull_request ] && { base="$PR_BASE"; base_ok=true; }
                 # branch push (no PR): BEFORE is the branch's previous tip or all zeros; diff against the merge-base with main
                 case "$REF" in refs/heads/main) ;; refs/heads/*)
                   if git fetch -q --no-tags --unshallow origin 2>/dev/null || git fetch -q --no-tags --depth=1000 origin 2>/dev/null; then
                     git fetch -q --no-tags origin main:refs/remotes/origin/main 2>/dev/null
-                    mb=$(git merge-base refs/remotes/origin/main HEAD 2>/dev/null) && [ -n "$mb" ] && base="$mb"
+                    mb=$(git merge-base refs/remotes/origin/main HEAD 2>/dev/null) && [ -n "$mb" ] && { base="$mb"; base_ok=true; }
                   fi ;;
                 esac
                 heavy=true
                 if [ -n "$base" ] && [ "${base#0000000}" = "$base" ] && git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
+                  # Fail closed on missing/empty diffs and on quoted unusual filenames.
+                  # Never skip on main, tags, dispatches or scheduled runs.
+                  if [ "$REF" != refs/heads/main ] && [ "$base_ok" = true ]; then
+                    paths=$(git diff --name-only --no-renames "$base" HEAD 2>/dev/null) &&
+                    [ -n "$paths" ] &&
+                    ! grep -qE '^(Cargo[^/]*|crates/|src/|gentoo/|build/)' <<<"$paths" &&
+                    ! grep -vqE '^(docs/|site/|ci/ux-qa/|branding/|\.forgejo/workflows/deploy-site\.yml$)|\.md$' <<<"$paths" && rust=false
+                  fi
                   files=$(git diff --name-only "$base" HEAD 2>/dev/null) && {
                     if grep -qE '^(gentoo/|Dockerfile|\.dockerignore|operator/|Cargo\.toml$|Cargo\.lock$|\.forgejo/workflows/rust-ci\.yml$)' <<<"$files"; then heavy=true; else heavy=false; fi
                     # docs-only change (every file under docs/ or a *.md): the netlab jobs build and run binaries no doc reaches,
@@ -155,6 +165,7 @@ jobs:
               fi ;;
           esac
           echo "event=$EVENT heavy=$heavy dup=$dup docs=$docs"
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
           echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
           echo "dup=$dup" >> "$GITHUB_OUTPUT"
           echo "docs=$docs" >> "$GITHUB_OUTPUT"
@@ -339,7 +350,7 @@ jobs:
     name: Netlab (network namespaces) - journeys, failure/recovery, upgrade, LAN services
     runs-on: linux-cross-x86_64
     needs: plan
-    if: needs.plan.outputs.dup != 'true' && needs.plan.outputs.docs != 'true'
+    if: needs.plan.outputs.dup != 'true' && needs.plan.outputs.rust != 'false'
     timeout-minutes: 100
     env:
       CARGO_BUILD_JOBS: 4
@@ -445,7 +456,7 @@ jobs:
     name: Netlab features (lane J feature pages + lane K SD-WAN edge)
     runs-on: linux-cross-x86_64
     needs: plan
-    if: needs.plan.outputs.dup != 'true' && needs.plan.outputs.docs != 'true'
+    if: needs.plan.outputs.dup != 'true' && needs.plan.outputs.rust != 'false'
     timeout-minutes: 100
     env:
       CARGO_BUILD_JOBS: 4
