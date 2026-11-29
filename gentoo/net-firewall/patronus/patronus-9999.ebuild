@@ -33,7 +33,7 @@ IUSE="
 	+monitoring prometheus netflow collectd
 	+captive-portal
 	intrusion-detection suricata snort
-	syslog igmp ups mdns udp-relay nat64 l2tp upnp vrf web-proxy reverse-proxy dynamic-routing sdwan
+	syslog igmp ups mdns udp-relay kea-ddns nat64 l2tp upnp vrf web-proxy reverse-proxy dynamic-routing sdwan
 	zabbix-agent telegraf
 	+vlan qos +tc
 	certificates acme certbot
@@ -63,6 +63,7 @@ REQUIRED_USE="
 	certificates? ( || ( acme certbot ) )
 	wireless? ( || ( hostapd iwd ) )
 	wifi-ap? ( segmentation )
+	kea-ddns? ( dhcp )
 	squid? ( !tinyproxy )
 	tinyproxy? ( !squid )
 	geoip2? ( !geoip )
@@ -91,6 +92,7 @@ RDEPEND="
 		!kea? ( net-dns/dnsmasq )
 	)
 	ntp? ( net-misc/chrony )
+	kea-ddns? ( net-misc/kea )
 	dns? (
 		unbound? ( net-dns/unbound )
 		bind? ( net-dns/bind )
@@ -258,6 +260,7 @@ src_configure() {
 		$(usex zabbix-agent "zabbix-agent" "")
 		$(usex telegraf "telegraf" "")
 		$(usex udp-relay "udp-relay" "")
+		$(usex kea-ddns "kea-ddns" "")
 		$(usex mdns "mdns" "")
 		$(usex nat64 "nat64" "")
 		$(usex l2tp "l2tp" "")
@@ -412,6 +415,7 @@ src_install() {
 		use zabbix-agent && webfeatures+=( zabbix-agent )
 		use telegraf && webfeatures+=( telegraf )
 		use udp-relay && webfeatures+=( udp-relay )
+		use kea-ddns && webfeatures+=( kea-ddns )
 		use mdns && webfeatures+=( mdns )
 		use nat64 && webfeatures+=( nat64 )
 		use l2tp && webfeatures+=( l2tp )
