@@ -1,0 +1,2 @@
+# GitHub workflows allowed to run by themselves on the GitHub mirror (ci/ux-qa/check_github_workflows.py). CI is Forgejo.
+# <file>  # reason [(until YYYY-MM-DD)]
