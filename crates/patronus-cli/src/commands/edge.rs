@@ -120,7 +120,9 @@ pub mod agent {
             return false;
         }
         st.idx %= n;
-        if hs >= st.since && hs > 0 {
+        // WireGuard keeps its existing session when the endpoint changes, so a
+        // successful probe is evidence even when no new handshake was needed.
+        if ping_ok || (hs >= st.since && hs > 0) {
             st.confirmed = true;
             st.prev_idx = None;
         }
@@ -512,8 +514,24 @@ pub mod agent {
         let mut steered = false;
         // ping first: it also triggers the handshake of a fresh peer
         let mut pings: BTreeMap<String, (f64, Option<f64>)> = BTreeMap::new();
+        let mut probe_armed = BTreeSet::new();
         for p in &peers {
             if let (Some(site), Some(ip)) = (p["site_id"].as_str(), p["overlay_ip"].as_str()) {
+                // Authenticated packets from the old path may roam WireGuard
+                // back after a switch. Reassert only unconfirmed multi-path
+                // trials; confirmed peers retain normal WireGuard roaming.
+                if let Some(s) = st.steer.get(site).filter(|s| !s.confirmed) {
+                    if let Some(eps) = p["endpoints"].as_array().filter(|v| v.len() > 1) {
+                        if let (Some(key), Some(ep)) = (
+                            p["public_key"].as_str(),
+                            eps.get(s.idx).and_then(|x| x["address"].as_str()),
+                        ) {
+                            if run_cmd("wg", &["set", WG_IF, "peer", key, "endpoint", ep]).is_ok() {
+                                probe_armed.insert(site.to_string());
+                            }
+                        }
+                    }
+                }
                 let out = run_cmd(
                     "ping",
                     &["-n", "-c", "3", "-W", "1", "-i", "0.2", "-I", WG_IF, ip],
@@ -525,6 +543,14 @@ pub mod agent {
         let hs = parse_handshakes(
             &run_cmd("wg", &["show", WG_IF, "latest-handshakes"]).unwrap_or_default(),
         );
+        let live_endpoints: BTreeMap<String, String> = run_cmd("wg", &["show", WG_IF, "endpoints"])
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let (key, endpoint) = line.split_once(char::is_whitespace)?;
+                Some((key.to_string(), endpoint.trim().to_string()))
+            })
+            .collect();
         let t = now();
         for p in &peers {
             let site = p["site_id"].as_str().unwrap_or("").to_string();
@@ -540,7 +566,24 @@ pub mod agent {
             let hts = hs.get(key).copied().unwrap_or(0);
             let (loss, rtt) = pings.get(&site).copied().unwrap_or((100.0, None));
             if let Some(s) = st.steer.get_mut(&site) {
-                if steer(s, eps.len(), hts, t, loss < 100.0) {
+                let trial_matches = if !s.confirmed && eps.len() > 1 {
+                    let desired = eps
+                        .get(s.idx)
+                        .and_then(|v| v.parse::<std::net::SocketAddr>().ok());
+                    let actual = live_endpoints
+                        .get(key)
+                        .and_then(|v| v.parse::<std::net::SocketAddr>().ok());
+                    probe_armed.contains(&site) && desired.is_some() && desired == actual
+                } else {
+                    true
+                };
+                if steer(
+                    s,
+                    eps.len(),
+                    if trial_matches { hts } else { 0 },
+                    t,
+                    trial_matches && loss < 100.0,
+                ) {
                     steered = true;
                     tracing::warn!(site = %site, endpoint = ?eps.get(s.idx), "switching endpoint");
                 }
@@ -559,6 +602,13 @@ pub mod agent {
         if steered {
             reconcile(store, &e, &cfg, &mut st.steer).await?;
             apply_all(store).await?;
+            // Send traffic immediately: this teaches the remote peer which
+            // local uplink to use instead of waiting a whole agent interval.
+            for p in &peers {
+                if let Some(ip) = p["overlay_ip"].as_str() {
+                    let _ = run_cmd("ping", &["-n", "-c", "1", "-W", "1", "-I", WG_IF, ip]);
+                }
+            }
         }
         let r = client
             .post(format!("{}{HEARTBEAT_PATH}", e.dashboard_url))
@@ -641,16 +691,27 @@ pub mod agent {
         use super::*;
 
         #[test]
+        fn traffic_on_a_new_endpoint_confirms_even_with_an_existing_session() {
+            let mut s = PeerSteer {
+                idx: 1,
+                since: 1021,
+                ..Default::default()
+            };
+            assert!(!steer(&mut s, 2, 1000, 1030, true));
+            assert!(s.confirmed, "a working tunnel can reuse an older handshake");
+        }
+
+        #[test]
         fn a_dead_endpoint_is_replaced_after_the_patience_and_the_working_one_kept() {
             let mut s = PeerSteer {
                 since: 1000,
                 ..Default::default()
             };
             // no handshake yet, still patient
-            assert!(!steer(&mut s, 2, 0, 1010, true));
+            assert!(!steer(&mut s, 2, 0, 1010, false));
             assert_eq!(s.idx, 0);
             // patience over: next endpoint
-            assert!(steer(&mut s, 2, 0, 1021, true));
+            assert!(steer(&mut s, 2, 0, 1021, false));
             assert_eq!((s.idx, s.since), (1, 1021));
             // a handshake after the switch confirms it
             assert!(!steer(&mut s, 2, 1030, 1035, true));
@@ -676,7 +737,7 @@ pub mod agent {
             assert!(steer(&mut s, 2, 1500, 1100, true));
             assert_eq!((s.idx, s.prev_idx, s.confirmed), (0, Some(1), false));
             // no handshake on it within the patience: back to the one that worked
-            assert!(steer(&mut s, 2, 1090, 1125, true));
+            assert!(steer(&mut s, 2, 1090, 1125, false));
             assert_eq!((s.idx, s.confirmed), (1, true));
             // a successful trial sticks
             let mut t = PeerSteer {
