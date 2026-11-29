@@ -696,19 +696,17 @@ mod tests {
             !f.contains("ppp0") && !f.contains("oifname \"eth1\""),
             "{f}"
         );
-        assert!(
-            r.nat_exempt
-                .join("\n")
-                .contains(&format!("postrouting {set} oifname \"eth0\" masquerade"))
-        );
+        assert!(r
+            .nat_exempt
+            .join("\n")
+            .contains(&format!("postrouting {set} oifname \"eth0\" masquerade")));
         put(&s, "pppoe-server.lan_access", "1").await;
         put(&s, "pppoe-server.nat", "0").await;
         let r = svc_rules(&s).await.unwrap();
-        assert!(
-            r.filter
-                .join("\n")
-                .contains(&format!("forward {set} oifname \"eth1\" accept"))
-        );
+        assert!(r
+            .filter
+            .join("\n")
+            .contains(&format!("forward {set} oifname \"eth1\" accept")));
         assert!(r.nat_exempt.is_empty());
         put(&s, "pppoe-server.enabled", "0").await;
         assert_eq!(svc_rules(&s).await.unwrap(), VpnRules::default());

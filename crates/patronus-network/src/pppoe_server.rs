@@ -27,13 +27,13 @@
 //! of a WAN link. The group is read from the options file (`GROUP_MARK`).
 
 use crate::lan::{self, invalid};
-use crate::supervise::{Supervisor, which, write_atomic};
+use crate::supervise::{which, write_atomic, Supervisor};
 use crate::svc::{self, Coll, Field, Kind, Settings, Spec, Svc};
 use async_trait::async_trait;
 use patronus_config::applier::{Applier, ApplyReport, Phase};
 use patronus_config::store::ConfigStore;
 use patronus_core::{Error, Result};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
@@ -1108,16 +1108,15 @@ mod tests {
         .await
         .unwrap();
         // the same fixed address twice is refused
-        assert!(
-            svc.save_row(
+        assert!(svc
+            .save_row(
                 &s,
                 "users",
                 None,
                 &json!({"username": "bob", "password": "bob-secret-123", "address": "10.70.0.77"})
             )
             .await
-            .is_err()
-        );
+            .is_err());
         let rows = svc::list_rows(&s, c).await.unwrap();
         assert_eq!(rows[0]["password"], json!(svc::SECRET_MASK));
         assert_eq!(users(&s).await.unwrap()[0].password, "alice-secret-1");
