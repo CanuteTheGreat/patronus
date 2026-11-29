@@ -15,7 +15,14 @@ on:
   # solely for drift of the moving Portage tree / stage3 / base images, which has no change signal.
   schedule:
     - cron: '30 22 * * 1'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      landing:
+        # ff-merge-when-green.sh sets landing=true: the full tier of a branch push (x86 matrix on), with the same
+        # skip rules as a branch push (merge-base diff), instead of an unconditional full run
+        description: 'full CI of a branch that is landing (branch-push skip rules, light tier off)'
+        required: false
+        default: 'false'
 
 env:
   CARGO_TERM_COLOR: always
@@ -98,13 +105,22 @@ jobs:
           cmp /tmp/tpl-1.txt.gz /tmp/tpl-2.txt.gz
           ls -l /tmp/tpl-1.txt /tmp/tpl-1.txt.gz
 
+  # Light branch tier (2026-11-28, CI demand; goal: no CI job waits more than a few hours): a plain BRANCH push runs only
+  # the light checks (fmt/clippy/check, UI build, audits, leak guard, static QA) on linux-any. The x86 matrix (Netlab, Netlab features, k3s operator, Gentoo Docker Build, Feature matrix)
+  # runs when the branch LANDS: ff-merge-when-green.sh sees the "Light tier" marker job, dispatches this workflow on the
+  # branch head (workflow_dispatch = full, nothing skipped) and lands only on that run's green; main-guard rejects a main
+  # update whose only green run is a light one. Measured 24 h before: 78 horcrux + 82 patronus branches ran the full matrix
+  # (~250 linux-cross job-hours) while 15 + 6 feature commits landed. Full matrix on a branch push: put [ci full] in the
+  # head commit message. main, tags, PRs, schedule and dispatch are always full.
   plan:
     name: Plan (what needs to run)
     runs-on: linux-any
     outputs:
+      rust: ${{ steps.p.outputs.rust }}
       heavy: ${{ steps.p.outputs.heavy }}
       dup: ${{ steps.p.outputs.dup }}
       docs: ${{ steps.p.outputs.docs }}
+      tier: ${{ steps.p.outputs.tier }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -117,22 +133,35 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
           TOKEN: ${{ github.token }}
+          LANDING: ${{ github.event.inputs.landing }}
         run: |
-          heavy=true; dup=false; docs=false
+          rust=true; heavy=true; dup=false; docs=false
+          ORIG_EVENT=$EVENT
+          # a landing dispatch (ff-merge-when-green.sh) is planned like a branch push of the same head, tier full
+          [ "$EVENT" = workflow_dispatch ] && [ "${LANDING:-}" = true ] && EVENT=push
           case "$EVENT" in
             schedule|workflow_dispatch) ;;
             push|pull_request)
               case "$REF" in refs/tags/*) ;; *)
-                base="$BEFORE"; [ "$EVENT" = pull_request ] && base="$PR_BASE"
+                base="$BEFORE"; base_ok=false
+                [ "$EVENT" = pull_request ] && { base="$PR_BASE"; base_ok=true; }
                 # branch push (no PR): BEFORE is the branch's previous tip or all zeros; diff against the merge-base with main
                 case "$REF" in refs/heads/main) ;; refs/heads/*)
                   if git fetch -q --no-tags --unshallow origin 2>/dev/null || git fetch -q --no-tags --depth=1000 origin 2>/dev/null; then
                     git fetch -q --no-tags origin main:refs/remotes/origin/main 2>/dev/null
-                    mb=$(git merge-base refs/remotes/origin/main HEAD 2>/dev/null) && [ -n "$mb" ] && base="$mb"
+                    mb=$(git merge-base refs/remotes/origin/main HEAD 2>/dev/null) && [ -n "$mb" ] && { base="$mb"; base_ok=true; }
                   fi ;;
                 esac
                 heavy=true
                 if [ -n "$base" ] && [ "${base#0000000}" = "$base" ] && git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
+                  # Fail closed on missing/empty diffs and on quoted unusual filenames.
+                  # Never skip on main, tags, dispatches or scheduled runs.
+                  if [ "$REF" != refs/heads/main ] && [ "$base_ok" = true ]; then
+                    paths=$(git diff --name-only --no-renames "$base" HEAD 2>/dev/null) &&
+                    [ -n "$paths" ] &&
+                    ! grep -qE '^(Cargo[^/]*|crates/|src/|gentoo/|build/)' <<<"$paths" &&
+                    ! grep -vqE '^(docs/|site/|ci/ux-qa/|branding/|\.forgejo/workflows/deploy-site\.yml$)|\.md$' <<<"$paths" && rust=false
+                  fi
                   files=$(git diff --name-only "$base" HEAD 2>/dev/null) && {
                     if grep -qE '^(gentoo/|Dockerfile|\.dockerignore|operator/|Cargo\.toml$|Cargo\.lock$|\.forgejo/workflows/rust-ci\.yml$)' <<<"$files"; then heavy=true; else heavy=false; fi
                     # docs-only change (every file under docs/ or a *.md): the netlab jobs build and run binaries no doc reaches,
@@ -150,11 +179,23 @@ jobs:
               fi
               # fast-forward of main to a branch tip that already passed (no PR): same sha, so same bytes
               if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
-                st=$(curl -fsS -H "Authorization: token ${TOKEN}" "$API/commits/${GITHUB_SHA}/statuses?limit=100" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(any(x.get("context","").startswith("Rust CI / Netlab (network namespaces)") and x.get("context","").endswith("(push)") and x.get("status")=="success" for x in d))' 2>/dev/null || echo False)
+                st=$(curl -fsS -H "Authorization: token ${TOKEN}" "$API/commits/${GITHUB_SHA}/statuses?limit=100" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(any(x.get("context","").startswith("Rust CI / Netlab (network namespaces)") and (x.get("context","").endswith("(push)") or x.get("context","").endswith("(workflow_dispatch)")) and x.get("status")=="success" for x in d))' 2>/dev/null || echo False)
                 [ "$st" = True ] && dup=true
+                # Forgejo posts no commit statuses for workflow_dispatch runs, so the landing run ff-merge-when-green.sh
+                # dispatched (landing=true, full tier) is invisible above: ask the runs API for a green landing run of this sha.
+                if [ "$dup" != true ]; then
+                  st=$(curl -fsS -H "Authorization: token ${TOKEN}" "$API/actions/runs?event=workflow_dispatch&status=success&head_sha=${GITHUB_SHA}&limit=20" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(any(r.get("workflow_id")=="rust-ci.yml" and r.get("status")=="success" and r.get("commit_sha")==sys.argv[1] and (json.loads(r.get("event_payload") or "{}").get("inputs") or {}).get("landing")=="true" for r in d.get("workflow_runs",[])))' "$GITHUB_SHA" 2>/dev/null || echo False)
+                  [ "$st" = True ] && dup=true
+                fi
               fi ;;
           esac
-          echo "event=$EVENT heavy=$heavy dup=$dup docs=$docs"
+          # light branch tier (see the comment above this job): plain branch pushes defer the x86 matrix to landing
+          tier=full
+          if [ "$ORIG_EVENT" = push ] && [ "${REF#refs/heads/}" != "$REF" ] && [ "$REF" != refs/heads/main ] \
+             && ! grep -qiF '[ci full]' <<<"$(git log -1 --format=%B HEAD)"; then tier=light; fi
+          echo "event=$ORIG_EVENT landing=${LANDING:-} heavy=$heavy dup=$dup docs=$docs tier=$tier"
+          echo "tier=$tier" >> "$GITHUB_OUTPUT"
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
           echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
           echo "dup=$dup" >> "$GITHUB_OUTPUT"
           echo "docs=$docs" >> "$GITHUB_OUTPUT"
@@ -339,7 +380,7 @@ jobs:
     name: Netlab (network namespaces) - journeys, failure/recovery, upgrade, LAN services
     runs-on: linux-cross-x86_64
     needs: plan
-    if: needs.plan.outputs.dup != 'true' && needs.plan.outputs.docs != 'true'
+    if: needs.plan.outputs.dup != 'true' && needs.plan.outputs.rust != 'false' && needs.plan.outputs.tier != 'light'
     timeout-minutes: 100
     env:
       CARGO_BUILD_JOBS: 4
@@ -445,7 +486,7 @@ jobs:
     name: Netlab features (lane J feature pages + lane K SD-WAN edge)
     runs-on: linux-cross-x86_64
     needs: plan
-    if: needs.plan.outputs.dup != 'true' && needs.plan.outputs.docs != 'true'
+    if: needs.plan.outputs.dup != 'true' && needs.plan.outputs.rust != 'false' && needs.plan.outputs.tier != 'light'
     timeout-minutes: 100
     env:
       CARGO_BUILD_JOBS: 4
@@ -495,6 +536,8 @@ jobs:
     # linux-any: arch-independent, served by the arm64 hosts and the x86 linux-cross slots
     # (ctg-infrastructure ci-runners); ci-rust-env.sh pins mold/sccache for both arches.
     runs-on: linux-any
+    needs: plan
+    if: needs.plan.outputs.tier != 'light'
     timeout-minutes: 75
     env:
       # keep peak memory well inside the cap (the 2026-10-16 run stalled
@@ -563,7 +606,7 @@ jobs:
     name: Operator tests against a real k3s cluster
     runs-on: linux-cross-x86_64
     needs: plan
-    if: needs.plan.outputs.heavy == 'true' && needs.plan.outputs.dup != 'true'
+    if: needs.plan.outputs.heavy == 'true' && needs.plan.outputs.dup != 'true' && needs.plan.outputs.tier != 'light'
     timeout-minutes: 45
     container:
       image: catthehacker/ubuntu:act-latest
@@ -676,7 +719,7 @@ jobs:
     runs-on: linux-cross-x86_64
     container: catthehacker/ubuntu:act-latest  # pin multi-arch manifest-list image to avoid a known dual-runner platform-mismatch race (one registered x86_64-labeled runner enforces linux/arm64 for its default single-platform digest image, causing instant 'docker create' failures)
     needs: [lint-test-audit, plan]
-    if: needs.plan.outputs.heavy == 'true' && needs.plan.outputs.dup != 'true'
+    if: needs.plan.outputs.heavy == 'true' && needs.plan.outputs.dup != 'true' && needs.plan.outputs.tier != 'light'
     # Uses the prebuilt patronus-ci-base image (Portage tree pre-synced,
     # runtime deps pre-installed, Rust toolchain warm -- see
     # .forgejo/workflows/build-ci-base.yml and Dockerfile.ci-base) so this
@@ -784,7 +827,9 @@ jobs:
           # Every USE flag that maps to a cargo feature (see the ebuild's
           # myfeatures) plus dashboard, so the real emerge compiles and
           # installs all of them, not just the Dockerfile's default subset.
-          USE_ALL="web cli api dashboard nftables dhcp dns unbound vpn wireguard openvpn ipsec multiwan monitoring prometheus captive-portal vlan qos backup systemd"
+          # Pages the a11y gate visits need their USE flag here: a page entry's "use" in ci/a11y/a11y-config.json
+          # must appear in this list (ci/a11y/test_a11y_config.py checks it), or the page 404s in the image.
+          USE_ALL="web cli api dashboard nftables dhcp dns unbound vpn wireguard openvpn ipsec multiwan monitoring prometheus captive-portal vlan qos backup reverse-proxy systemd"
           until rw_docker_build patronus-web --build-arg CI_BASE_IMAGE="${BASE_IMAGE}" --build-arg PATRONUS_USE="${USE_ALL}" --build-arg PATRONUS_COMMIT="${{ github.sha }}" --build-arg PATRONUS_BRANCH="${{ github.head_ref || github.ref_name }}" -t patronus/web:${{ github.sha }} . \
                 && docker image inspect patronus/web:${{ github.sha }} >/dev/null; do
             # The inspect also retries a build whose image vanished from the host's image store
@@ -1024,3 +1069,16 @@ jobs:
           python3 -m unittest discover -s ci/ux-qa -p 'test_*.py'
           python3 ci/ux-qa/check_owner_findings.py
           python3 ci/ux-qa/check_public_text.py docs README.md --baseline ci/ux-qa/public-text-baseline.json
+
+  light-tier:
+    name: Light tier (x86 matrix deferred to landing)
+    runs-on: linux-any
+    needs: plan
+    if: needs.plan.outputs.tier == 'light'
+    timeout-minutes: 5
+    steps:
+      - name: Explain
+        run: |
+          echo "Branch push: light checks only. The x86 matrix (Netlab, Netlab features, k3s operator, Gentoo Docker Build, Feature matrix) runs when the branch lands:"
+          echo "ff-merge-when-green.sh dispatches the full workflow on the branch head and lands only on that run's green."
+          echo "Full matrix on a branch push: put [ci full] in the head commit message."

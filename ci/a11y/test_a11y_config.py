@@ -34,6 +34,17 @@ class A11yConfig(unittest.TestCase):
             self.assertTrue(e.get("rule") and e.get("reason") and len(e["reason"]) > 30, e)
             self.assertIn(e.get("page"), known, e)
 
+    def test_feature_pages_are_built_into_the_ci_image(self):
+        # A page behind a USE flag only exists in the Gentoo Docker image when the workflow's USE_ALL has that flag
+        # (the reverse-proxy page 404'd in the gate because USE_ALL lacked reverse-proxy).
+        wf = open(os.path.join(HERE, "..", "..", ".forgejo", "workflows", "rust-ci.yml")).read()
+        line = next(l for l in wf.splitlines() if l.strip().startswith('USE_ALL="'))
+        use_all = set(line.split('"')[1].split())
+        for p in CFG["pages"]:
+            if p.get("use"):
+                self.assertIn(p["use"], use_all, p["id"])
+        self.assertIn("use", next(p for p in CFG["pages"] if p["id"] == "reverse-proxy"))
+
 
 if __name__ == "__main__":
     unittest.main()
