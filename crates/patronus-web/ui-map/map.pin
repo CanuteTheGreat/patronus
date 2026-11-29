@@ -4,6 +4,6 @@
 version = 0.1
 repo = https://github.com/CanuteTheGreat/horcrux
 path = ui-kit/map
-commit = 963d8e9e5e648163c3616df82ba9f97c8e1927ff
+commit = dc9523c8f75dc89e599341923de0cc749c79e880
 sha256 map.js = b40aee4434d980faa89f70a87ca7a8ba0816a636e8905cd7037767f08d0f276c
 sha256 map.css = f91be32ffd2797971974aa811037c901bb3b9e53365c801c5207960a295bca7f
