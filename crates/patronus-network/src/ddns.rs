@@ -754,66 +754,7 @@ impl DdnsApplier {
     }
 }
 
-/// Rank of a device whose gateway is down.
-pub const RANK_DOWN: u32 = 1000;
-
-/// Rank of each WAN device from the gateway monitor: 0 = its gateway is
-/// usable and in the lowest tier of a gateway group (carries the default
-/// route), 1 + tier for usable higher tiers, 1000 = its gateway is down.
-/// Devices without a gateway are not in the map.
-pub async fn gateway_ranks(store: &ConfigStore) -> BTreeMap<String, u32> {
-    let mut out = BTreeMap::new();
-    let Ok(cfg) = crate::routes::load(store).await else {
-        return out;
-    };
-    let status = crate::routes::current_status().unwrap_or_default();
-    let mut best_tier: BTreeMap<&str, u32> = BTreeMap::new();
-    for g in &cfg.groups {
-        for m in &g.members {
-            let t = best_tier.entry(m.gateway.as_str()).or_insert(m.tier);
-            *t = (*t).min(m.tier);
-        }
-    }
-    // the lowest tier that has a usable member is the active one
-    let up = |name: &str| {
-        status
-            .get(name)
-            .map(|s| s.state != crate::routes::GwState::Down)
-            .unwrap_or(true)
-    };
-    let active_tier = cfg
-        .gateways
-        .iter()
-        .filter(|g| up(&g.name))
-        .filter_map(|g| best_tier.get(g.name.as_str()).copied())
-        .min();
-    for g in &cfg.gateways {
-        let Ok(devs) = lan::resolve_iface(store, &g.interface).await else {
-            continue;
-        };
-        let rank = if !up(&g.name) {
-            RANK_DOWN
-        } else {
-            match (best_tier.get(g.name.as_str()), active_tier) {
-                (Some(t), Some(a)) if *t <= a => 0,
-                (Some(t), _) => 1 + *t,
-                (None, _) => 1,
-            }
-        };
-        for d in devs {
-            let e = out.entry(d).or_insert(rank);
-            *e = (*e).min(rank);
-        }
-    }
-    out
-}
-
-/// Sort devices by their gateway rank (stable: equal ranks keep the
-/// configured order; devices without a gateway rank like an idle backup).
-pub fn rank_devices(mut devs: Vec<String>, ranks: &BTreeMap<String, u32>) -> Vec<String> {
-    devs.sort_by_key(|d| ranks.get(d).copied().unwrap_or(1));
-    devs
-}
+pub use crate::relay::{gateway_ranks, rank_devices, RANK_DOWN};
 
 /// The address to publish as AAAA: global unicast, not ULA/link-local. A
 /// `/128` (what DHCPv6 IA_NA hands a WAN) wins, otherwise the first one.
