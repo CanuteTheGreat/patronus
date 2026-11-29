@@ -60,7 +60,7 @@ case "$1" in
 check)
   [ -f "${2:-}" ] || { echo "usage: $0 check <image.tar>"; exit 2; }
   load_fwcheck
-  if res=$(fw_check_tar "$2" "$T/chk" 2>&1); then rc=0; log "OK: $(sed -n 's/^BUILD=//p' "$T/chk/patronus-release")"; else rc=1; echo "$res" >&2; fi
+  if res=$(fw_check_tar "$2" "$T/chk" 2>&1); then rc=0; [ -z "$res" ] || echo "$res"; log "OK: $(sed -n 's/^BUILD=//p' "$T/chk/patronus-release")"; else rc=1; echo "$res" >&2; fi
   rm -rf $T/chk; exit $rc ;;
 root|sysupgrade)
   op=$1

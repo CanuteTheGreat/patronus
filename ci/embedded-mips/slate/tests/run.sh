@@ -169,6 +169,7 @@ t "flash root: old root kept as rootfs_prev" test "$(vol rootfs_prev)" = hsqs-A
 tn "flash root: refuses a non-squashfs" "$F" root "$W/rec/sysupgrade.tgz"
 # --- release signatures (the GL-AX1800 scheme): only a release-signed Patronus tar is ever flashed
 SLV=$W/variants; python3 "$D/tools/sig-variants.py" "$W/b.tar" "$SLV" --foreign "$W/gk2" >/dev/null 2>&1; ls "$SLV"/*.tar >/dev/null 2>&1 || no "sig-variants.py made no images"
+t "flash check: a release-signed image says which release key signed it" sh -c "'$F' check '$W/b.tar' 2>&1 | grep 'signature: good, release key' >/dev/null"
 t "flash check: a release-signed image is accepted (no write)" sh -c "'$F' check '$W/b.tar' && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ]"
 tn_msg "flash check: a bare squashfs is refused (only the signed tar carries the metadata)" "no image metadata" "$F" check "$W/b.sq"
 tn_msg "flash root: a bare squashfs is refused" "no image metadata" "$F" root "$W/b.sq"

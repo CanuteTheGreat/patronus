@@ -479,6 +479,48 @@ one 3 s pass + the announcement), then the address answered from wl5-sta's MAC u
 (alias and extra rule removed, 25 s later) with no further loss. The kept limit: a primary that is associated but whose gateway
 is dead does not trigger it (that stays the job of the gateway probe in 6h, which drops or blacklists the client).
 
+### 6i. Release-signed upgrade images on the Slate (2026-11-29, `ci/embedded-mips/slate/`)
+
+The GL-AX1800's scheme (12.4: `patronus.sha256` signed with the Errant Solutions release key, the signature in the fwtool metadata,
+`patronus-flash` refuses everything else) now covers the Slate's sysupgrade tar. Same key (`keys/release-signing.asc`), same format:
+
+- **Image.** `assemble.sh` adds `patronus-release` and `patronus.sha256` (sha256 of `kernel`, `root` and `patronus-release`) to the tar,
+  signs `patronus.sha256` with `RELEASE_SIGNING_KEY`, checks the signature against the keyring that goes into the root
+  (`/usr/share/openpgp-keys/errantsolutions.{asc,gpg}`) so a foreign key fails the BUILD, and `fwmeta.py add --sig` stores it as
+  `patronus_sig`. No key = no build (`ALLOW_UNSIGNED=1` makes a test image no Patronus box installs; the NOR budget job uses it when
+  the CI secret is absent). The stock kernel must be an OpenWrt uImage (checked at build time, because `patronus-flash` checks it).
+  OpenWrt's own `sysupgrade` (the FIRST install, from stock) ignores the extra member and JSON key and cannot check them: that one
+  step trusts the file you hold, so compare its `.asc` with the release key first.
+- **Box.** `overlay/usr/libexec/patronus/fwcheck.sh` (sourced only by the commands that install a Patronus image; `rollback`, `openwrt`
+  and the guard's way back never depend on it): `patronus-flash check <tar>` and `patronus-flash root <tar>` (`sysupgrade <tar> [--now]`
+  is the same, the name the web Firmware page calls). Order, each step fails closed: fwtool metadata lists the running board (`BOARD=`
+  of `/etc/patronus-release`) and dist Patronus; only the five sysupgrade members; THE SIGNATURE (gpgv, `--ignore-time-conflict`
+  because the board has no RTC, a `REVKEYSIG` is refused explicitly) before anything else is read; kernel/root/release hashes
+  streamed out of the tar against the signed list (no second 12 MB copy in RAM; the root is unpacked once and re-hashed from the file
+  that is written); uImage and squashfs magic; release board. A raw squashfs is no longer accepted by `root`.
+- **gpgv.** `gpgv-build.sh` + `gpgv.pin` cross-build a static `gpgv` (mips32r2 soft-float musl) inside the builder: libgpg-error,
+  npth, libassuan, libksba, libgcrypt cut to sha1/256/512/sha3 + ECC (the release key is Ed25519) and gnupg 2.5.24 reduced to `g10/gpgv`.
+  Distfiles are fetched through Portage's Manifest check and sha256-pinned. The build is part of `nor-image-inner.sh` and `rebuild.sh`.
+- **Proof.** `tests/run.sh` (184 checks, real throwaway gpg keys and real signed tars): a signed image is accepted; a bare squashfs, an
+  unsigned image, a tampered image (root changed, `patronus.sha256` re-made, original signature kept), an image signed by a FOREIGN
+  key, a modified root with the signed hashes, a wrong-board image, a tar with an extra member, a `REVKEYSIG` verdict, a box
+  with no keyring and a box with no gpgv are all refused by `check` AND by `root`, with the running root and the UBI volumes unchanged;
+  `sysupgrade --now` installs then restarts, an unsigned one never restarts; `check-rootfs.sh` refuses a root without gpgv, keyring,
+  `fwcheck.sh` or the applets it needs. `tools/sig-variants.py` derives the refused images from any good tar. The QEMU gate
+  (`qemu-gate.py`) repeats it on the real release-signed image with the real MIPS gpgv (results below).
+  `tests/unit-rollback-proof/` installs through a signed throwaway tar (`mk-b-tar.sh`) so the on-unit proof also runs the image's own gpgv.
+
+**NOR does not fit, so NOR does not get gpgv (measured 2026-11-29 on the OpenRC NOR root, `nor-budget.sh`).** The static gpgv is
+1,467,024 bytes stripped (563,436 xz -9e). Repacked with the same 1 MiB xz blocks the NOR root grows 11,780,096 -> 12,345,344 bytes
+with gpgv, keyring and `fwcheck.sh`: kernel 3008 + root 12096 + settings 1024 = 16128 of 16000 KiB, free -128 KiB (wanted 256), versus
+free 448 KiB without them. The systemd NOR root was already over before this work (free -1408 KiB without, -1984 with). A gnupg
+`gpgv` cannot shrink to the ~190 KiB the OpenRC NOR root can afford. So the NOR-profile root ships WITHOUT gpgv (`assemble.sh`
+removes it, `check-rootfs.sh` accepts that only for `NOR_PROFILE=1`; keyring and `fwcheck.sh` stay: shipped NOR root 11,784,192 bytes,
++4 KiB, same 448 KiB free) and `patronus-flash`
+there refuses every image (`REFUSED: gpgv is missing: cannot check the release signature`): fail closed, never unchecked. The NOR
+sysupgrade tars are still signed. The fix for NOR is a verifier inside the multi-call binary (OpenSSL's Ed25519 is already linked), not
+a second crypto stack: tracked in `open-items.md`.
+
 ## 6a. Local web UI (the LuCI equivalent)
 
 **Yes: the Slate keeps a local web UI, and it is the real Patronus UI**, not a lite copy. Decision rule that was applied: try the straight port first; fall back to a `web-lite` only if it missed the 16 MiB slot or a 25-30 MB RSS cap. It met both, so no second UI exists to maintain.
