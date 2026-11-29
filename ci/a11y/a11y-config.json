@@ -22,7 +22,6 @@
     {"id": "wifi", "path": "/wifi", "wait_for": ".sidebar-nav"},
     {"id": "system", "path": "/system", "wait_for": "#users"},
     {"id": "reverse-proxy", "path": "/svc/revproxy", "use": "reverse-proxy", "wait_for": "#svc-settings-form [name=enabled]"},
-    {"id": "reverse-proxy", "path": "/svc/revproxy", "use": "reverse-proxy", "wait_for": "#svc-settings-form [name=enabled]"},
     {"id": "rfc2136-ddns", "path": "/svc/rfc2136", "use": "rfc2136", "wait_for": "#svc-settings-form [name=enabled]"},
     {"id": "tunnels", "path": "/svc/tunnels", "use": "tunnels", "wait_for": "#svc-settings-form [name=clamp_mss]"}
   ]
