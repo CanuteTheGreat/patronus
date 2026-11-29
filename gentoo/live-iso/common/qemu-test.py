@@ -1352,7 +1352,9 @@ class Runner:
                 bad = vm.expect_raw(r"(ANSWER-FILE-ERROR[^\n]*|No answer file found[^\n]*)", 3, consume=False)
                 self.step("answer-file-accepted", not bad, bad.group(0).decode() if bad else "validated")
                 ok = self.wait_installer(vm, 1700 * (2 if a.fs == "zfs" and SLOW > 1 else 1), stall_retry)   # ZFS under TCG: 2x the budget
-                self.step("installer-finished", ok and b"AUTOINSTALL-OK" in ok.group(0), ok.group(0).decode() if ok else "timeout" + serial_tail(vm))
+                good = bool(ok and b"AUTOINSTALL-OK" in ok.group(0))
+                # a FAILED install names only the command; the command's own output is the lines before it, so print them (run 7208 apple-t2 apply)
+                self.step("installer-finished", good, (ok.group(0).decode() + ("" if good else serial_tail(vm, 40))) if ok else "timeout" + serial_tail(vm))
                 vm.shot("auto-finished")
                 if a.headless_gates:
                     # the live clock started MONTHS off: the installer must have corrected it and written the hardware clock (liveinst/rtc.py `rtc:` line)
@@ -1432,6 +1434,7 @@ class Runner:
                 kb.key("UP")                               # -> 'ZFS layout'
                 kb.key("RIGHT")
                 shot("03b-filesystem-zfs-mirror")
+                kb.key("TAB")                              # -> 'ZFS pool name' (advanced text row under the layout; keeps rpool)
                 kb.key("TAB")
                 if p == "horcrux":
                     kb.key("TAB")                          # -> 'TEST MACHINE: NO disk encryption' (advanced row added by b9d3838; the VGA zfs-mirror run pressed ENTER on 'Show advanced options' and sat on the disk screen for 1700 s)
@@ -1485,6 +1488,8 @@ class Runner:
                 kb.key("TAB"); kb.key("TAB"); kb.key("ENTER", 1)   # 'Show advanced options' -> buttons -> Next
         wait(r"\] Services", "08-services")
         kb.key("TAB")                                      # optional services list -> buttons
+        if installer_profile().get("update_channels") and installer_profile().get("update_channel_file"):
+            kb.key("TAB")                                  # the update channel choice (liveinst updchan.enabled): default kept
         kb.key("ENTER", 1)
         wait(r"\] Security hardening", "09-hardening")
         if a.ssh_password_opt_in or a.console_open:
@@ -1672,7 +1677,13 @@ class Runner:
         rc, out = self.gsh(vm, "ps -eo comm,args | grep -E '^cage' | head -2; cat /run/live-installer/gui-result 2>/dev/null; ps -eo comm | grep -qx cage && echo CAGE-RUNNING-$((40+2))")
         self.step("gui-running-in-cage-kiosk", "CAGE-RUNNING-42" in (out or ""), (out or "")[-120:].replace("\n", " "))
         # AT-SPI: the accessibility tree must expose the sidebar, the headline widgets and the buttons
-        want = ["Next", "Abort", "High contrast", "Larger text", "Server (default)", "1  Keyboard", "11  Finish"]
+        # the sidebar is one numbered label per page and Finish is the last page: read the page list the GUI publishes instead of a fixed
+        # count (profiles add pages, e.g. Patronus' optional bonds/VLANs step)
+        _, pout = self.gsh(vm, "python3 -c \"import json;print('PAGES='+','.join(json.load(open('/run/live-installer/gui-status.json'))['pages']))\" 2>/dev/null")
+        pm = re.search(r"PAGES=([\w,]+)", pout or "")
+        pages = pm.group(1).split(",") if pm else []
+        netadv = "netadv" in pages
+        want = ["Next", "Abort", "High contrast", "Larger text", "Server (default)", "1  Keyboard", f"{len(pages) or 11}  Finish"]
         n, missing = 0, want
         for _ in range(10):                       # the toolkit registers with the accessibility bus a few seconds after the first frame
             n, missing = self.gnames(vm, *want)
@@ -1773,6 +1784,9 @@ class Runner:
             self.gfocus(vm, "LAN address/prefix")
             self.gkey(vm, "ctrl", "a")
             self.gtype(vm, f"{a.lan_ip}/24")
+        if netadv:                                       # optional bonds / VLANs / management network page: defaults = plain ports
+            self.gnext(vm, "netadv")
+            self.gshot(vm, "netadv", "Bonds (LAGG), VLANs and management network (off by default)")
         self.gnext(vm, "services")
         self.gshot(vm, "services", "Services")
         self.gnext(vm, "hardening")
@@ -2153,6 +2167,9 @@ class Runner:
         dlg = [("Interface to configure", nic), ("IP configuration", "s"), ("IP address/prefix", addr)]
         if a.project == "horcrux":
             dlg += [("Gateway", "10.0.2.2"), ("DNS server", "10.0.2.3")]
+        # the menu asks for the IPv6 mode after the IPv4 answers (484be61c); an unanswered prompt left the menu waiting, dhcpcd.conf was never
+        # written and the step failed with the guest still on its DHCP lease (run 7208). Keep the default (auto).
+        dlg += [("IPv6: \\(a\\)uto", "a")]
         t = self.opt(vm, "2", dlg, timeout=120)
         # dhcpcd re-applies the address and the port-forwarded sshd can be unreachable for a while afterwards: on the aarch64 TCG
         # guest the single immediate ssh failed (run 1302, rc 255 -> "ssh still works" FAIL) while x86 KVM passed. Retry for up to
