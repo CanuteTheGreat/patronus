@@ -52,6 +52,13 @@ ignore = [
                          # x25519-dalek's x-only multiplication (WireGuard keys) is unaffected on
                          # any backend. Real fix: x25519-dalek 3 / ed25519-dalek 3 (curve25519-dalek
                          # >=5.1) in patronus-network + patronus-sdwan; remove this entry then.
+    "RUSTSEC-2026-0620", # curve25519-dalek 4.1.3 (published 2026-11-29) - scalar multiplication bug in
+                         # the AVX-512 backend only. That backend is an explicit opt-in
+                         # (cfg curve25519_dalek_backend=\"avx512\" on nightly); patronus builds use
+                         # the default serial/simd-less selection, so it is not reachable. Fix is
+                         # curve25519-dalek >=5.1.0 (breaking, pulled via ed25519/x25519-dalek and
+                         # ssh/rustls chains) - deferred to a CI-verifiable dependency pass; remove
+                         # this entry when bumped.
 ]
 
 # Unmaintained-crate warnings (not vulnerabilities) for transitive deps we
