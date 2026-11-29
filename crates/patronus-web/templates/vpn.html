@@ -131,7 +131,7 @@
         <label>Relay host public interface <input name="host_wan_interface" placeholder="any"></label>
         <label>Relay host tunnel name <input name="host_tunnel_interface" placeholder="patronus-relay"></label>
         <button class="btn btn-primary btn-sm" type="submit">Save relay</button>
-        <a class="btn btn-secondary btn-sm" id="relay-host-config" href="/api/vpn/relay/host-config">Relay host config</a>
+        <button class="btn btn-secondary btn-sm" type="button" id="relay-host-config" onclick="relayHostConfig()">Download relay host config</button>
     </form>
     <p class="text-sm" id="relay-msg" aria-live="polite"></p>
     {% endif %}
@@ -388,6 +388,28 @@
         m.className = 'text-sm ' + (r.ok ? 'ok' : 'bad');
         if (r.ok) relayLoad();
         return false;
+    }
+    // The host config only exists once the relay is set up: fetch it so an
+    // unconfigured relay shows why here, instead of a bare JSON error page.
+    async function relayHostConfig() {
+        const m = document.getElementById('relay-msg');
+        const r = await fetch('/api/vpn/relay/host-config');
+        if (!r.ok) {
+            let j = {};
+            try { j = await r.json(); } catch (_) {}
+            m.textContent = 'No relay host config yet: ' + (j.error || ('HTTP ' + r.status));
+            m.className = 'text-sm bad';
+            return;
+        }
+        const cd = r.headers.get('content-disposition') || '';
+        const name = (cd.match(/filename="([^"]+)"/) || [])[1] || 'patronus-relay.conf';
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(await r.blob());
+        a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        m.textContent = 'Downloaded ' + name + ' (install it on the relay host as /etc/wireguard/' + name + ').';
+        m.className = 'text-sm ok';
     }
     relayLoad();
 

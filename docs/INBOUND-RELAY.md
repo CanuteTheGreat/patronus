@@ -61,7 +61,7 @@ rollback (they live in the store's `lan_settings`).
    `10.69.70.1/32`, endpoint `<relay public address>:<tunnel port>`,
    keepalive 25. Then set the relay settings above.
 3. Download the relay host config (`GET /api/vpn/relay/host-config`, the
-   "Relay host config" button, or `patronus relay host-config`), install it
+   "Download relay host config" button, or `patronus relay host-config`), install it
    as `/etc/wireguard/patronus-relay.conf` on the relay and start
    `wg-quick@patronus-relay` (systemd) or `wg-quick.patronus-relay` (OpenRC:
    `ln -s wg-quick /etc/init.d/wg-quick.patronus-relay`). It creates the
