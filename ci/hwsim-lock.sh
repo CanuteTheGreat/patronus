@@ -47,8 +47,27 @@ hwsim_radio_state() { # IMAGE -> "radios radios_in_host_netns"
   ${HWSIM_DOCKER:-docker} run --rm --net=host "$1" sh -c 'n=0; h=0
     for r in /sys/devices/virtual/mac80211_hwsim/hwsim*; do [ -d "$r" ] || continue; n=$((n + 1))
       [ -n "$(ls "$r/ieee80211" 2>/dev/null)" ] && h=$((h + 1)); done; echo "$n $h"' 2>/dev/null; }
+# hwsim_reap_orphans: with the host lock HELD, remove scenario containers of runs that died without their EXIT trap.
+# hwsim_reclaim_leaked above leaves a module alone when a container owns radios ("in use"), but the owner can be an
+# orphan: bandsteer-hwsim-153 (job killed 12:52) kept its radios, hostapd and wpa_supplicant for 10 h on one CI host, so
+# the module stayed "in use" and every xbss/band-steering job on that host waited its 65 min and failed (2026-11-29).
+# Holding the lock means no live run owns the module, so a scenario container (name <something>hwsim-<pid>) older than
+# HWSIM_STALE_MIN (default 60, the longest legitimate job) is an orphan. Prints what it removed; returns 0 always.
+hwsim_reap_orphans() {
+  _d=${HWSIM_DOCKER:-docker}; _lim=$(( ${HWSIM_STALE_MIN:-60} * 60 )); _reaped=0
+  for _o in $($_d ps -a --format '{{.Names}}' 2>/dev/null | grep -E '(^|-)hwsim-[0-9]+$'); do
+    _c=$($_d inspect -f '{{.Created}}' "$_o" 2>/dev/null) || continue
+    _age=$(( $(date +%s) - $(date -d "$_c" +%s 2>/dev/null || date +%s) ))
+    if [ "$_age" -gt "$_lim" ]; then
+      echo "removing orphaned hwsim scenario container $_o (${_age}s old, its run is gone)"
+      $_d rm -fv "$_o" >/dev/null 2>&1 && _reaped=1
+    fi
+  done
+  [ "$_reaped" = 1 ] && sleep "${HWSIM_RECHECK_S:-10}"
+  return 0; }
 hwsim_reclaim_leaked() {
   _img=$1; shift
+  hwsim_reap_orphans
   grep '^mac80211_hwsim ' "${HWSIM_PROC_MODULES:-/proc/modules}" >/dev/null 2>&1 || return 0
   _st1=$(hwsim_radio_state "$_img") || return 0
   case "$_st1" in ""|"0 0"|*[!0-9\ ]*) return 0;; esac
