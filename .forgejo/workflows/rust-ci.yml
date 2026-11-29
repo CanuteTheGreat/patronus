@@ -186,7 +186,7 @@ jobs:
           # light branch tier (see the comment above this job): plain branch pushes defer the x86 matrix to landing
           tier=full
           if [ "$ORIG_EVENT" = push ] && [ "${REF#refs/heads/}" != "$REF" ] && [ "$REF" != refs/heads/main ] \
-             && ! git log -1 --format=%B HEAD | grep -qiF '[ci full]'; then tier=light; fi
+             && ! grep -qiF '[ci full]' <<<"$(git log -1 --format=%B HEAD)"; then tier=light; fi
           echo "event=$ORIG_EVENT landing=${LANDING:-} heavy=$heavy dup=$dup docs=$docs tier=$tier"
           echo "tier=$tier" >> "$GITHUB_OUTPUT"
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
