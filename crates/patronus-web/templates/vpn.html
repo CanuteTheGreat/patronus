@@ -112,6 +112,31 @@
 </div>
 {% endif %}
 
+<div class="card" id="relay-card">
+    <div class="card-header"><h2 class="card-title">Inbound relay (reachable behind CGNAT)</h2></div>
+    <p class="text-sm text-muted">When a WAN has no public address (a cellular or satellite backup line behind carrier-grade NAT),
+        nothing can connect in: road-warrior VPN, port forwards and remote access stop. A relay is an always-on host with a public
+        address. This router keeps an outgoing WireGuard tunnel to it (a tunnel above whose only peer is the relay, with its endpoint
+        and a keepalive), the relay forwards the ports listed here through that tunnel, and dynamic DNS publishes the relay's address
+        while no WAN has a public IPv4 (or always). See docs/INBOUND-RELAY.md.</p>
+    <div id="relay-status" class="text-sm" aria-live="polite">Loading...</div>
+    {% if can_modify %}
+    <form class="lan-form" id="relay-form" onsubmit="return saveRelay(event)">
+        <label>Relay tunnel interface <input name="interface" placeholder="relay0 (empty = off)"></label>
+        <label>Relay public address <input name="public_address" placeholder="192.0.2.10, 2001:db8::10" size="28"></label>
+        <label>Publish relay in DNS <select name="mode">
+            <option value="fallback">only while no WAN has a public IPv4</option>
+            <option value="always">always</option></select></label>
+        <label>Forwarded ports <input name="forwards" placeholder="udp/51820, tcp/443" size="24"></label>
+        <label>Relay host public interface <input name="host_wan_interface" placeholder="any"></label>
+        <label>Relay host tunnel name <input name="host_tunnel_interface" placeholder="patronus-relay"></label>
+        <button class="btn btn-primary btn-sm" type="submit">Save relay</button>
+        <a class="btn btn-secondary btn-sm" id="relay-host-config" href="/api/vpn/relay/host-config">Relay host config</a>
+    </form>
+    <p class="text-sm" id="relay-msg" aria-live="polite"></p>
+    {% endif %}
+</div>
+
 <div class="card">
     <div class="card-header"><h2 class="card-title">IPsec tunnels (IKEv2, site-to-site)</h2></div>
     {% if !has_ipsec %}
@@ -322,6 +347,49 @@
         location.reload();
         return false;
     }
+
+    // ---- inbound relay ----
+    function relayText(d) {
+        const p = d.ddns_publishes_ipv4, t = d.tunnel;
+        const parts = [];
+        if (!d.settings.interface) parts.push('Relay off.');
+        else if (!t) parts.push('Tunnel ' + d.settings.interface + ': no state.');
+        else if (t.up) parts.push('Tunnel ' + d.settings.interface + ' up (last handshake ' + t.last_handshake_secs_ago + ' s ago, relay ' + (t.relay_endpoint || '?') + ').');
+        else parts.push('Tunnel ' + d.settings.interface + ' DOWN' + (t.last_handshake_secs_ago != null ? ' (last handshake ' + t.last_handshake_secs_ago + ' s ago)' : '') + (t.detail ? ': ' + t.detail : '') + '.');
+        parts.push(d.behind_nat ? 'No WAN has a public IPv4 now (behind NAT).' : 'A WAN has a public IPv4.');
+        parts.push(p ? 'Dynamic DNS publishes ' + p.address + ' (' + (p.source === 'relay' ? 'the relay' : 'the WAN') + ').' : 'Dynamic DNS publishes no IPv4 now.');
+        if (d.error) parts.push('Settings problem: ' + d.error);
+        return parts.join(' ');
+    }
+    async function relayLoad() {
+        const st = document.getElementById('relay-status');
+        if (!st) return;
+        let d;
+        try {
+            const r = await fetch('/api/vpn/relay', { credentials: 'same-origin' });
+            d = await r.json();
+            if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+        } catch (e) { st.textContent = 'Relay status unavailable: ' + e.message; return; }
+        st.textContent = relayText(d);
+        const f = document.getElementById('relay-form');
+        if (f) for (const k of ['interface', 'public_address', 'mode', 'forwards', 'host_wan_interface', 'host_tunnel_interface'])
+            if (f.elements[k] && d.settings[k] !== undefined) f.elements[k].value = d.settings[k];
+    }
+    async function saveRelay(ev) {
+        ev.preventDefault();
+        const f = ev.target, o = {};
+        for (const k of ['interface', 'public_address', 'mode', 'forwards', 'host_wan_interface', 'host_tunnel_interface']) o[k] = f.elements[k].value;
+        const m = document.getElementById('relay-msg');
+        const r = await fetch('/api/vpn/relay', { method: 'PUT', credentials: 'same-origin',
+            headers: {'content-type': 'application/json'}, body: JSON.stringify(o) });
+        let j = {};
+        try { j = await r.json(); } catch (_) {}
+        m.textContent = r.ok ? 'Saved.' : ('Not saved: ' + (j.error || r.status));
+        m.className = 'text-sm ' + (r.ok ? 'ok' : 'bad');
+        if (r.ok) relayLoad();
+        return false;
+    }
+    relayLoad();
 
     // ---- IPsec road warriors ----
     async function rwApi(method, path, body) {

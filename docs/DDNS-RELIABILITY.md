@@ -19,3 +19,8 @@ Settings (`lan_settings`, defaults in brackets):
 Boot ordering: `patronus-services.initd` starts `after *` (behind every other service of the runlevel) and no unit orders
 `patronus-web` after the pass; `ci/check-boot-order.sh` guards both inits, `ci/netlab/lane-s-ddns-boot.sh` proves the behaviour with
 a DROPped provider.
+
+Which address is published (docs/INBOUND-RELAY.md): the WAN that carries traffic now comes first (gateway monitor order; a WAN
+whose gateway is down does not count), a private or CGNAT IPv4 is never published (`ddns.publish_private` = 0 by default), and
+while no WAN has a public IPv4 the inbound relay's address is published when one is set up (`relay.*`). `patronus applyd` runs
+DDNS within 15 s of a gateway changing state and every 5 minutes otherwise.
