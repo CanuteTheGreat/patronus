@@ -10,6 +10,7 @@
 
 Used by tests/run.sh (test keys) and qemu-bundle.sh (the real release-signed image). stdlib + gpg for --foreign."""
 import hashlib, io, json, os, struct, subprocess, sys, tarfile
+sys.dont_write_bytecode = True   # the repo dir may be a root-owned build mount
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/..")
 import fwmeta
 

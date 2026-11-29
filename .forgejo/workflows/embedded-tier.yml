@@ -35,7 +35,7 @@ jobs:
       options: --memory 1g --memory-swap 1g --cpus 1
     steps:
       - uses: actions/checkout@v4
-      - name: Install dependencies (gpg/gpgv + xxd: the release-signature tests make throwaway keys and signed images)
+      - name: Install dependencies (gpg, gpgv and xxd for the release-signature tests, which make throwaway keys and signed images)
         run: bash ci/apt-install.sh gnupg gpgv xxd python3
       - name: Tooling tests
         run: sh ci/embedded-mips/slate/tests/run.sh
