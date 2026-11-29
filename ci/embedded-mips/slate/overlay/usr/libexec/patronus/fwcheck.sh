@@ -11,9 +11,12 @@
 #     patronus.sha256 (streamed out of the tar: no second copy of a 15 MB root in RAM)
 #   - kernel is an OpenWrt uImage, root is a squashfs, patronus-release names this board
 # Not checked here: whether the root fits the UBI device (patronus-flash root does that while writing, and keeps the old root).
-# Test hooks: FW_KEYRING, FW_RELEASE (the running image's patronus-release), FW_NO_KERNEL_MAGIC.
+# Test hooks: FW_KEYRING, FW_RELEASE, FW_GPGV, FW_NO_KERNEL_MAGIC.
+# The 16 MiB NOR tier ships WITHOUT gpgv (it does not fit the flash budget, docs 6i): there every Patronus image is refused here ("gpgv is
+# missing"), i.e. fail closed, never "unchecked".
 FW_KEYRING=${FW_KEYRING:-/usr/share/openpgp-keys/errantsolutions.gpg}
 FW_RELEASE=${FW_RELEASE:-/etc/patronus-release}
+FW_GPGV=${FW_GPGV:-gpgv}
 
 fw_err() { echo "patronus-flash: REFUSED: $*" >&2; logger -t patronus-flash "REFUSED: $*" 2>/dev/null; return 1; }
 
@@ -53,11 +56,11 @@ fw_sig_ok() {
   d=$1
   [ -s "$d/patronus.sha256.sig" ] || { fw_err "the image is not signed (no release signature): unsigned firmware is never installed"; return 1; }
   [ -s "$FW_KEYRING" ] || { fw_err "no release signing key on this box ($FW_KEYRING): cannot check the image"; return 1; }
-  command -v gpgv >/dev/null 2>&1 || { fw_err "gpgv is missing: cannot check the release signature"; return 1; }
+  command -v "$FW_GPGV" >/dev/null 2>&1 || { fw_err "gpgv is missing: cannot check the release signature"; return 1; }
   g=$d/.gnupg; rm -rf "$g"; mkdir -p "$g" && chmod 700 "$g"
   # --ignore-time-conflict: the board has no RTC (a freshly booted unit reads 1970), so the key and every signature look "made in
   # the future"; the time of a release signature proves nothing here
-  st=$(GNUPGHOME=$g gpgv --ignore-time-conflict --status-fd 1 --keyring "$FW_KEYRING" "$d/patronus.sha256.sig" "$d/patronus.sha256" 2>/dev/null); rm -rf "$g"
+  st=$(GNUPGHOME=$g "$FW_GPGV" --ignore-time-conflict --status-fd 1 --keyring "$FW_KEYRING" "$d/patronus.sha256.sig" "$d/patronus.sha256" 2>/dev/null); rm -rf "$g"
   # gpgv reports a signature by a REVOKED key as REVKEYSIG followed by a normal VALIDSIG and exits 0: refuse it explicitly
   echo "$st" | grep '^\[GNUPG:\] REVKEYSIG ' >/dev/null && { fw_err "the image is signed by a REVOKED release key: refused"; return 1; }
   fp=$(echo "$st" | sed -n 's/^\[GNUPG:\] VALIDSIG \([0-9A-F]*\) .*/\1/p' | head -n 1)

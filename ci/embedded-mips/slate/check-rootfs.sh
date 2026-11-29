@@ -94,7 +94,10 @@ if command -v readelf >/dev/null 2>&1; then
 fi
 # release signatures of upgrade images (fwcheck.sh, same scheme as the GL-AX1800): gpgv, the release keyring and the checker must be on
 # every image, or patronus-flash refuses every upgrade (and an image that cannot check signatures must never ship)
-[ -x "$R/usr/bin/gpgv" ] || [ -x "$R/bin/gpgv" ] || fail "gpgv missing: patronus-flash could not check release signatures (every upgrade would be refused)"
+# (NOR_PROFILE=1, the 16 MiB NOR tier, ships without gpgv: it does not fit the flash budget, so patronus-flash refuses every image there, fail closed)
+if [ -z "${NOR_PROFILE:-}" ]; then
+  [ -x "$R/usr/bin/gpgv" ] || [ -x "$R/bin/gpgv" ] || fail "gpgv missing: patronus-flash could not check release signatures (every upgrade would be refused)"
+fi
 [ -s "$R/usr/share/openpgp-keys/errantsolutions.gpg" ] || fail "release keyring /usr/share/openpgp-keys/errantsolutions.gpg missing"
 [ -r "$R/usr/libexec/patronus/fwcheck.sh" ] || fail "missing /usr/libexec/patronus/fwcheck.sh (the release checks of patronus-flash)"
 for b in xxd base64 sha256sum tar; do

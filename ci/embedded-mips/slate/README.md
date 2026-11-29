@@ -21,9 +21,15 @@ confirmed within 600 s), `patronus-flash root|openwrt|rollback|factory-reset` (A
 
 Host tests (CI job "Slate image tooling" in `.forgejo/workflows/embedded-tier.yml`): `sh tests/run.sh`.
 
-First install from stock OpenWrt: `sysupgrade -n patronus-<tag>-glinet_gl-ar750s-nor-nand-sysupgrade.tar`.
-Later updates from Patronus: extract `root` from the tar and `patronus-flash root <root>` (keeps settings; the
-previous root stays as `rootfs_prev` for `patronus-flash rollback`).
+First install from stock OpenWrt: `sysupgrade -n patronus-<tag>-glinet_gl-ar750s-nor-nand-sysupgrade.tar` (OpenWrt cannot check
+our signature: this one step trusts the file you hold; check its `.asc` against `keys/release-signing.asc` first).
+Later updates from Patronus: `patronus-flash check <tar>` and `patronus-flash root <tar>` (keeps settings; the previous root stays as
+`rootfs_prev` for `patronus-flash rollback`). The tar is the whole sysupgrade image, not its root: since the signed-upgrade work
+(docs/embedded-routers.md 6i) `assemble.sh` signs `patronus.sha256` (kernel, root and release record hashes) with the release key
+(`RELEASE_SIGNING_KEY`, or `ALLOW_UNSIGNED=1` for a test build no box installs), the signature rides in the fwtool metadata, and
+`patronus-flash` (`overlay/usr/libexec/patronus/fwcheck.sh`, gpgv + `/usr/share/openpgp-keys/errantsolutions.gpg`) refuses raw
+squashfs files and unsigned, foreign-signed, modified or wrong-board images before it writes anything. `gpgv-build.sh` (+ `gpgv.pin`)
+cross-builds the static gpgv; `tools/sig-variants.py` derives the refused images for tests/run.sh and qemu-gate.py.
 
 ## ETPhoneHome (always in the image)
 

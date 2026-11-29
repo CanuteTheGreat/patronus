@@ -20,7 +20,8 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/out/target-s}
 bash "$HERE/stage-patronus.sh"
 # gpgv (patronus-flash checks the release signature of upgrade images with it; check-rootfs refuses a root without it): built once into
 # /rootfs by gpgv-build.sh (the current builder image may predate it), so pack.sh carries it
-bash "$HERE/gpgv-build.sh"
+# (only for the QEMU bundle: the NOR roots themselves ship without gpgv, assemble.sh drops it)
+[ -z "${NOR_CI_GPGV:-}" ] || bash "$HERE/gpgv-build.sh"
 bash "$HERE/pack.sh"
 # stock OpenWrt pieces: its root (kmods, firmware, swconfig) and kernel
 tar xf "$STOCK_SU" -C "$W/kern" --wildcards '*/kernel' '*/root'

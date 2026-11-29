@@ -37,6 +37,7 @@ blob = s(b"ssh-ed25519") + s(seed + pub)
 open(os.path.join(d, "dropbear_ed25519_host_key"), "wb").write(blob)
 PY
 # --- build + assemble (nor-ci.sh with this unit), then the test roots
+export NOR_CI_GPGV=1   # nor-ci.sh builds gpgv into /rootfs (the NOR roots drop it: budget); the test roots below get it back so the gate can prove the signature checks on MIPS
 export NOR_CI_DIR=$QB/nor NOR_CI_UNIT=$U NOR_CI_VARIANTS="$INITS" SOURCE_REV="${SOURCE_REV:-local}"
 bash "$H/nor-ci.sh" || echo "qemu-bundle: nor-ci.sh reported an overage (informational for systemd, see its output); the roots below were still assembled"
 B=$QB/bundle; rm -rf "$B"; mkdir -p "$B/gate"
@@ -47,6 +48,7 @@ for init in $INITS; do
   T=$QB/t-$init; rm -rf "$T"; mkdir -p "$T"; unsquashfs -q -d "$T/r" "$SQ" >/dev/null
   # the shipped modules are ath79's: swap in malta's netfilter set (same release, same version string), and say so for the early boot
   rm -rf "$T/r/lib/modules" "$T/r/etc/modules.d" "$T/r/etc/modules-boot.d"; mkdir -p "$T/r/lib/modules" "$T/r/etc/modules.d"
+  install -m755 /rootfs/usr/bin/gpgv "$T/r/usr/bin/gpgv"   # not in the shipped NOR root (nor-budget.sh): added to the TEST root only
   tar -xf "$QB/cache/kmods.tar" -C "$T/r"; depmod -b "$T/r" "$KV"; : > "$T/r/etc/patronus/qemu-kmods"
   # the WAN of the test unit is the emulator's second NIC (the board's Wi-Fi uplinks do not exist there)
   sed -i 's/^wan_interfaces *=.*/wan_interfaces = ["eth1"]/' "$T/r/etc/patronus/patronus.toml"; grep -q '^wan_interfaces = \["eth1"\]' "$T/r/etc/patronus/patronus.toml"
