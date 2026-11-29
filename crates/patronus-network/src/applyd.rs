@@ -56,6 +56,54 @@ fn reply(r: &std::result::Result<ApplyReport, String>) -> Value {
     }
 }
 
+/// Give the freshly bound socket `tmp` its mode (0660) and group, then move it
+/// onto `socket` in one rename.
+fn publish_socket(tmp: &Path, socket: &Path, group: Option<&str>) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(tmp, std::fs::Permissions::from_mode(0o660))
+        .map_err(|e| Error::Network(format!("chmod {}: {e}", tmp.display())))?;
+    if let Some(g) = group {
+        match nix::unistd::Group::from_name(g) {
+            Ok(Some(gr)) => {
+                nix::unistd::chown(tmp, None, Some(gr.gid))
+                    .map_err(|e| Error::Network(format!("chown {}: {e}", tmp.display())))?;
+            }
+            _ => tracing::warn!("group {g} not found; {} stays root-only", socket.display()),
+        }
+    }
+    std::fs::rename(tmp, socket)
+        .map_err(|e| Error::Network(format!("rename onto {}: {e}", socket.display())))
+}
+
+/// How long a caller waits for a broker that is restarting (its socket file is
+/// there but nothing listens yet) before the request fails.
+const RESTART_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Connect to the broker. A missing socket fails at once (no broker on this
+/// system); a refused connection means the broker is restarting (the old
+/// process left its socket file, the new one has not taken over yet), so it
+/// is retried for up to [`RESTART_WAIT`].
+async fn connect(socket: &Path) -> Result<UnixStream> {
+    let start = std::time::Instant::now();
+    loop {
+        match UnixStream::connect(socket).await {
+            Ok(c) => return Ok(c),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::ConnectionRefused
+                    && start.elapsed() < RESTART_WAIT =>
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            Err(e) => {
+                return Err(Error::Network(format!(
+                    "apply broker {}: {e}",
+                    socket.display()
+                )));
+            }
+        }
+    }
+}
+
 /// Serve apply requests until the process is stopped.
 pub async fn serve(
     registry: ApplierRegistry,
@@ -67,22 +115,21 @@ pub async fn serve(
         std::fs::create_dir_all(dir)
             .map_err(|e| Error::Network(format!("{}: {e}", dir.display())))?;
     }
-    let _ = std::fs::remove_file(socket);
-    let listener = UnixListener::bind(socket)
-        .map_err(|e| Error::Network(format!("bind {}: {e}", socket.display())))?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))
-            .map_err(|e| Error::Network(format!("chmod {}: {e}", socket.display())))?;
-        if let Some(g) = group {
-            match nix::unistd::Group::from_name(g) {
-                Ok(Some(gr)) => {
-                    nix::unistd::chown(socket, None, Some(gr.gid))
-                        .map_err(|e| Error::Network(format!("chown {}: {e}", socket.display())))?;
-                }
-                _ => tracing::warn!("group {g} not found; {} stays root-only", socket.display()),
-            }
-        }
+    // Bind under a temporary name, set mode and group, then rename onto the
+    // real path: a client never meets a socket that exists but still has the
+    // bind-time owner and mode (a web request right after an applyd restart
+    // got "Permission denied" in that window).
+    let name = socket
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "applyd.sock".into());
+    let tmp = socket.with_file_name(format!(".{name}.{}", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let listener = UnixListener::bind(&tmp)
+        .map_err(|e| Error::Network(format!("bind {}: {e}", tmp.display())))?;
+    if let Err(e) = publish_socket(&tmp, socket, group) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
     tracing::info!("applyd listening on {}", socket.display());
     let store = Arc::new(store);
@@ -202,9 +249,7 @@ pub async fn serve(
 
 /// One request/response round trip with the broker.
 async fn call(socket: &Path, req: Value) -> Result<Value> {
-    let conn = UnixStream::connect(socket)
-        .await
-        .map_err(|e| Error::Network(format!("apply broker {}: {e}", socket.display())))?;
+    let conn = connect(socket).await?;
     let (rd, mut wr) = conn.into_split();
     wr.write_all(format!("{req}\n").as_bytes())
         .await
@@ -490,5 +535,39 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("not a Patronus-managed service"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn socket_appears_ready_and_a_restart_is_waited_for() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("c.db");
+        let sock = d.path().join("applyd.sock");
+        // the socket file a broker that just stopped left behind: refused
+        drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
+        assert!(sock.exists());
+        let store = ConfigStore::open(&db).await.unwrap();
+        let s2 = sock.clone();
+        let caller = tokio::spawn(async move { request(&s2, "nope").await });
+        // the new broker comes up a moment later; the caller waits for it
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let s3 = sock.clone();
+        tokio::spawn(async move { serve(ApplierRegistry::new(), store, &s3, None).await });
+        let e = caller.await.unwrap().unwrap_err().to_string();
+        assert!(e.contains("unknown applier"), "{e}");
+        // the socket only shows up with its final mode; no temp file is left
+        let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o660);
+        let left: Vec<String> = std::fs::read_dir(d.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(".applyd.sock"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        // no socket at all = no broker on this system: fails at once
+        let t = std::time::Instant::now();
+        assert!(request(&d.path().join("none.sock"), "x").await.is_err());
+        assert!(t.elapsed() < std::time::Duration::from_secs(2));
     }
 }
