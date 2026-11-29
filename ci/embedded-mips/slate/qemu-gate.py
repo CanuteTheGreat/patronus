@@ -4,7 +4,8 @@ kernel of the Slate's own release) and test the router role end to end. The boar
 system, services, web UI, firewall in the kernel, DHCP/DNS to a LAN client, settings persistence across a guest restart, boot guard, memory), not the
 board drivers. The test unit is a throwaway one (qemu-bundle.sh): a fresh ssh key, never a real unit's files.
 
-Bundle layout (qemu-bundle.sh): vmlinux.elf, ci_ed25519 (the gate's ssh key), <init>/root.img (the shipped NOR root + malta kernel modules, squashfs).
+Bundle layout (qemu-bundle.sh): vmlinux.elf, ci_ed25519 (the gate's ssh key), <init>/root.img (the shipped NOR root + malta kernel modules, squashfs),
+<init>/images/*.tar (the release-signed upgrade image the same build made and the images patronus-flash must refuse: unsigned, tampered, foreign, ...).
 Env: GATE_SSHP/GATE_WEBP/GATE_HTTPP/GATE_INJP (host ports, defaults 23222/28443/28080/22224), RESULTS (dir), BOOT_TIMEOUT (s, default 2400),
 GATE_QEMU (default qemu-system-mips), GATE_LAN (router LAN address, default 10.0.66.1), GATE_HOLD (s: keep the unit up after the checks).
 stdlib only (python3.9+); needs qemu-system-mips, ssh, mke2fs. Prints PASS:/FAIL: per check and GATEMETRIC lines, ends with "FAILED: none" (exit 0) or
@@ -483,6 +484,38 @@ def etph():
     Rok("pgrep etphonehome >/dev/null"); Rok("test -x /usr/sbin/etphonehome")
 
 
+# ------------------------------------------------------------------ release signatures of upgrade images (patronus-flash check/root, real gpgv on MIPS)
+IMG = os.path.join(B, INIT, "images")
+FWT = "/data/fwt.tar"      # the throwaway settings disk (64 MB): one image at a time, 12-15 MB each
+
+
+def fw_push(name):
+    p = subprocess.run(["scp", "-O", "-q"] + SSHO + ["-P", str(SSHP), os.path.join(IMG, name + ".tar"), "root@127.0.0.1:" + FWT], capture_output=True, text=True, timeout=900)
+    need(p.returncode == 0, f"scp {name}.tar: {p.stderr[-300:]}")
+
+
+def fw_good():
+    if not os.path.exists(os.path.join(IMG, "signed.tar")):
+        out("SKIP: no release-signed image in the bundle (built without RELEASE_SIGNING_KEY): the positive case is not covered"); return
+    fw_push("signed"); t = time.time()
+    rc, o = R(f"patronus-flash check {FWT}", timeout=1800); GM("fwcheck_secs", int(time.time() - t))
+    need(rc == 0, f"a release-signed image was refused: {o[-500:]}")
+    need("signature: good, release key" in o and "OK:" in o, "no signature verdict: " + o[-300:])
+    need(not R("ls /data/.fwcheck* /tmp/pf 2>/dev/null")[1], "check left files behind")
+    Rok(f"rm -f {FWT}")
+
+
+def fw_bad(name, msg):
+    if not os.path.exists(os.path.join(IMG, name + ".tar")):
+        need(name != "unsigned", "bundle has no unsigned.tar"); out(f"SKIP: no {name}.tar in the bundle (unsigned build: only the cases that do not need a signature are made)"); return
+    fw_push(name)
+    rc, o = R(f"patronus-flash check {FWT}", timeout=1800)
+    need(rc != 0 and msg in o, f"check of a {name} image: rc={rc} (wanted a refusal naming '{msg}'): {o[-400:]}")
+    rc, o = R(f"patronus-flash root {FWT}", timeout=1800)       # the install path refuses it too, before any volume is touched
+    need(rc != 0 and msg in o and "wrote " not in o, f"root of a {name} image: rc={rc}: {o[-400:]}")
+    Rok(f"rm -f {FWT}")
+
+
 def main():
     global LANC, COOKIE
     shutil.copy(os.path.join(B, INIT, "root.img"), os.path.join(W, "root.img"))
@@ -497,6 +530,10 @@ def main():
     check("boot 1: boot markers (settings disk mounted, patronus started)", times)
     check(f"boot 1: init system {INIT}: PID 1, every service up, 0 crashed/failed", lambda: init_checks("boot1"))
     check("boot 1: ETPhoneHome router client running (baked into every Slate image)", etph)
+    check("boot 1: release signature: a release-signed upgrade image passes patronus-flash check (gpgv + keyring of the image, on MIPS)", fw_good)
+    for name, msg in (("unsigned", "not signed"), ("tampered", "signature check FAILED"), ("foreign", "signature check FAILED"),
+                      ("rootswap", "does not match the signed"), ("wrongboard", "does not list"), ("extra", "unexpected tar member")):
+        check(f"boot 1: release signature: a {name} image is refused by check and by root, nothing written", lambda n=name, m=msg: fw_bad(n, m))
     check("boot 1: router role: first-run claim (setup code; weak, mismatch, second claim refused) and login", first_run)
     check("boot 1: web UI on 443 and the plain-http redirect on 80, both listening", web_ports)
     check("boot 1: boot guard armed, `patronus-guard ok` confirms the boot", boot_guard)

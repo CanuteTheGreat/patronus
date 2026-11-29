@@ -8,7 +8,7 @@ HERE=$(cd "$(dirname "$0")" && pwd); REF=${1:-}
 SRC=$(cd "$HERE/../../.." && pwd)
 D=$(agent-workdir new pembed-nor --ttl 12); C=pembed-nor-build-$$
 agent-workdir track "$D" container "$C"
-mkdir -p "$D/w" "$D/out"; cp "$HERE"/*.sh "$HERE/busybox.portage-env" "$D/w/"
+mkdir -p "$D/w" "$D/out"; cp "$HERE"/*.sh "$HERE/busybox.portage-env" "$HERE/gpgv.pin" "$D/w/"
 eval "$(python3 "$SRC/ci/hw-profile/hwprofile.py" env "$SRC/profiles/hw/ath79-gl-ar750s.toml")"
 printf 'STOCK_NAME=%s\nSTOCK_SHA256=%s\nSTOCK_URL=https://downloads.openwrt.org/releases/25.12.6/targets/ath79/nand/%s\n' \
   "$HW_STOCK_SYSUPGRADE" "$HW_OPENWRT_STOCK_SHA256" "$HW_STOCK_SYSUPGRADE" > "$D/w/stock.env"

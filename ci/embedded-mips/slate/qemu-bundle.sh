@@ -50,6 +50,14 @@ for init in $INITS; do
   tar -xf "$QB/cache/kmods.tar" -C "$T/r"; depmod -b "$T/r" "$KV"; : > "$T/r/etc/patronus/qemu-kmods"
   # the WAN of the test unit is the emulator's second NIC (the board's Wi-Fi uplinks do not exist there)
   sed -i 's/^wan_interfaces *=.*/wan_interfaces = ["eth1"]/' "$T/r/etc/patronus/patronus.toml"; grep -q '^wan_interfaces = \["eth1"\]' "$T/r/etc/patronus/patronus.toml"
+  # the upgrade images of this build for the signature checks: the image assemble.sh made (release-signed when RELEASE_SIGNING_KEY was set) and
+  # the ones patronus-flash must refuse, derived from it (tools/sig-variants.py; "foreign" = a valid signature by a throwaway key)
+  GOOD=$(ls "$QB"/nor/out/nor-$init/patronus-*-sysupgrade.tar 2>/dev/null | head -n 1); [ -n "$GOOD" ] || { echo "no sysupgrade tar for $init" >&2; exit 1; }
+  mkdir -p "$B/$init/images"; FH=$QB/foreign-gnupg; rm -rf "$FH"; mkdir -m700 "$FH"
+  gpg --homedir "$FH" --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key 'qemu-gate-foreign <foreign@example.test>' ed25519 sign never 2>/dev/null
+  if python3 "$H/fwmeta.py" show "$GOOD" | grep patronus_sig >/dev/null; then cp "$GOOD" "$B/$init/images/signed.tar"; else echo "qemu-bundle: $init image is UNSIGNED (no RELEASE_SIGNING_KEY): the gate cannot test the positive case"; fi
+  python3 "$H/tools/sig-variants.py" "$GOOD" "$B/$init/images" --foreign "$FH" >/dev/null
+  if [ ! -e "$B/$init/images/signed.tar" ]; then rm -f "$B/$init/images/"{foreign,tampered,rootswap}.tar; fi   # derived from an unsigned image they would just be "not signed" again
   mkdir -p "$B/$init"; mksquashfs "$T/r" "$B/$init/root.img" -comp xz -b 256K -noappend -no-xattrs -all-root -quiet >/dev/null
   rm -rf "$T"
 done

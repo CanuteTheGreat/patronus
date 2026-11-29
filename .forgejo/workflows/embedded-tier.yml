@@ -35,6 +35,8 @@ jobs:
       options: --memory 1g --memory-swap 1g --cpus 1
     steps:
       - uses: actions/checkout@v4
+      - name: Install dependencies (gpg/gpgv + xxd: the release-signature tests make throwaway keys and signed images)
+        run: bash ci/apt-install.sh gnupg gpgv xxd python3
       - name: Tooling tests
         run: sh ci/embedded-mips/slate/tests/run.sh
       - name: Device-profile tooling (schema, tier minimums, Slate golden values, TOML fallback parser)
@@ -129,5 +131,7 @@ jobs:
           git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
           git -c http.extraheader="Authorization: token ${{ github.token }}" fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
-      - name: Build, assemble (OpenRC + systemd, NOR profile) and check the budget
+      - name: Build, assemble (OpenRC + systemd, NOR profile, release-signed) and check the budget
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}   # patronus.sha256 signature in the image metadata; unset = unsigned test build (ALLOW_UNSIGNED)
         run: bash /tmp/src/ci/embedded-mips/slate/nor-ci.sh

@@ -1,0 +1,11 @@
+# gpgv for the Slate's root (patronus-flash checks the release signature of every upgrade image with it): the sources gpgv-build.sh
+# builds, as Portage atoms (fetched with Portage's Manifest check) plus the sha256 of each distfile.
+GPGV_ATOMS="dev-libs/libgpg-error-1.61 dev-libs/libgcrypt-1.12.4 dev-libs/npth-1.8 dev-libs/libassuan-3.0.0-r1 dev-libs/libksba-1.8.1 app-crypt/gnupg-2.5.24-r2"
+GPGV_SHA256="
+7a85413f2bc354f4f8aa832b718af122e48965e9e0eb9012ee659c13c6385c93  libgpg-error-1.61.tar.bz2
+d77f68f48879510e79a2f65977ccc68981781ea0923e5bdffac2a193ea3d660e  libgcrypt-1.12.4.tar.bz2
+8bd24b4f23a3065d6e5b26e98aba9ce783ea4fd781069c1b35d149694e90ca3e  npth-1.8.tar.bz2
+0b160cbb898b852c6c04314b9a63e90ca87501305ad72a58a010f808665bbaf6  libassuan-3.0.0.tar.bz2
+c2f84393011827219ae117131dba8e7684c2bed0961eed11b0642c2acba440b5  libksba-1.8.1.tar.bz2
+bf149d01a2b9fcc0e4589b8ae8697d3d5c557ea48ed95a3fa55dd3b1187e6039  gnupg-2.5.24.tar.bz2
+"

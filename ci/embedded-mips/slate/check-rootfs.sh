@@ -92,4 +92,11 @@ if command -v readelf >/dev/null 2>&1; then
            [ -e "$R/usr/lib/$l" ] || [ -e "$R/lib/$l" ] || [ -e "$R/usr/lib/openwrt/$l" ] || [ -e "$R/usr/lib/systemd/$l" ] || echo "$l"; done)
   [ -z "$miss" ] || fail "shared libraries needed but not in the image: $(echo $miss)"
 fi
+# release signatures of upgrade images (fwcheck.sh, same scheme as the GL-AX1800): gpgv, the release keyring and the checker must be on
+# every image, or patronus-flash refuses every upgrade (and an image that cannot check signatures must never ship)
+[ -x "$R/usr/bin/gpgv" ] || [ -x "$R/bin/gpgv" ] || fail "gpgv missing: patronus-flash could not check release signatures (every upgrade would be refused)"
+[ -s "$R/usr/share/openpgp-keys/errantsolutions.gpg" ] || fail "release keyring /usr/share/openpgp-keys/errantsolutions.gpg missing"
+[ -r "$R/usr/libexec/patronus/fwcheck.sh" ] || fail "missing /usr/libexec/patronus/fwcheck.sh (the release checks of patronus-flash)"
+for b in xxd base64 sha256sum tar; do
+  for d in bin sbin usr/bin usr/sbin; do [ -e "$R/$d/$b" ] || [ -L "$R/$d/$b" ] && continue 2; done; fail "patronus-flash's image check needs $b"; done
 exit $bad

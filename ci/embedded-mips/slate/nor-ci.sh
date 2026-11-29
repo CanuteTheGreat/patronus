@@ -18,6 +18,9 @@ W=${NOR_CI_DIR:-/tmp/nor-ci}; rm -rf "$W"; mkdir -p "$W"/{unit/hostapd,out,stock
 mkdir -p /w /out; rm -rf /w/src; mkdir -p /w/src; tar cf - -C "$SRC" --exclude=./target --exclude=./.git . | tar xf - -C /w/src
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/out/target-s}
 bash "$HERE/stage-patronus.sh"
+# gpgv (patronus-flash checks the release signature of upgrade images with it; check-rootfs refuses a root without it): built once into
+# /rootfs by gpgv-build.sh (the current builder image may predate it), so pack.sh carries it
+bash "$HERE/gpgv-build.sh"
 bash "$HERE/pack.sh"
 # stock OpenWrt pieces: its root (kmods, firmware, swconfig) and kernel
 tar xf "$STOCK_SU" -C "$W/kern" --wildcards '*/kernel' '*/root'
@@ -31,6 +34,9 @@ python3 -c 'import base64,os,struct; t=b"ssh-ed25519"; k=os.urandom(32); print("
 for k in rsa ecdsa ed25519; do head -c 400 /dev/urandom > "$U/dropbear_${k}_host_key"; done
 { echo 'network={'; echo ' ssid="ci"'; printf ' %s="%s"\n' psk "$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"; echo '}'; } > "$U/wpa_supplicant.conf"
 fi
+# release signing: with the CI secret the images are signed and verified against keys/release-signing.asc like a release; without it (the budget
+# does not depend on the signature) assemble.sh gets ALLOW_UNSIGNED=1
+[ -n "${RELEASE_SIGNING_KEY:-}" ] || export ALLOW_UNSIGNED=1
 rc=0
 for v in ${NOR_CI_VARIANTS:-openrc systemd}; do
   if [ $v = openrc ]; then export OPENRC_TREE=/out/pack/openrc.tar; unset SYSTEMD_TREE SYSTEMD_LIBS
