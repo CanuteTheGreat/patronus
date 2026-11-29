@@ -337,8 +337,8 @@
         if (!r0) return;
         // an answer without a list (a reload cut the request short) is an empty list, not a script error
         const r = {names: Array.isArray(r0.names) ? r0.names : [], total: r0.total || 0, truncated: !!r0.truncated};
-        const scroll = document.createElement('div'); scroll.className = 'svc-scroll'; scroll.tabIndex = 0; scroll.setAttribute('role', 'region'); scroll.setAttribute('aria-label', 'Registered names');
-        const t = document.createElement('table'); t.className = 'lan'; t.id = 'kea-ddns-table';
+        const scroll = document.createElement('div'); scroll.className = 'ui-grid-wrap svc-scroll'; scroll.tabIndex = 0; scroll.setAttribute('role', 'region'); scroll.setAttribute('aria-label', 'Registered names');
+        const t = document.createElement('table'); t.className = 'lan ui-grid'; t.id = 'kea-ddns-table';
         const head = document.createElement('tr');
         for (const x of ['Name', 'Type', 'Value', 'TTL (s)']) { const th = document.createElement('th'); th.textContent = x; head.appendChild(th); }
         t.appendChild(head);
