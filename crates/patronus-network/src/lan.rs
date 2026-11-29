@@ -992,6 +992,8 @@ pub fn appliers_with(env: LanEnv) -> Vec<Arc<dyn patronus_config::Applier>> {
     v.push(Arc::new(crate::ssh::SshApplier::new(env.clone())));
     #[cfg(feature = "dns")]
     v.push(Arc::new(crate::ddns::DdnsApplier::new(env.clone())));
+    // after DHCP/RA: it adjusts the lifetimes of the prefixes those daemons advertise
+    v.push(Arc::new(crate::v6follow::V6FollowApplier::new(env.clone())));
     #[cfg(feature = "ha")]
     v.push(Arc::new(crate::ha::HaApplier::new(env.clone())));
     #[cfg(feature = "qos")]

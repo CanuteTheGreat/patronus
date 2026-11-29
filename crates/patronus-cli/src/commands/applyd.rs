@@ -56,6 +56,11 @@ pub async fn run(
         let store = std::sync::Arc::new(open_store(db.as_deref()).await?);
         patronus_network::ids::spawn_task(store, false);
     }
+    // the LAN's IPv6 prefix follows the uplink that carries the default route (docs/IPV6-FAILOVER.md)
+    if let Some(v6) = reg.by_name("v6follow") {
+        let store = std::sync::Arc::new(open_store(db.as_deref()).await?);
+        patronus_network::v6follow::spawn(v6, store);
+    }
     // access point: names of Wi-Fi clients from the DHCP requests crossing the bridge (read only)
     let ap = patronus_network::apwifi::Paths::default();
     if ap.present() {

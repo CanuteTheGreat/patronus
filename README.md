@@ -285,6 +285,11 @@ that are not finished are listed separately under
   RADIUS and RADIUS accounts never start as admin. [C44]
 - IPv6 network prefix translation (NPTv6): map an internal (ULA) prefix to
   an external prefix in both directions from the firewall's NPTv6 tab. [C43]
+- IPv6 through a WAN failover: a backup uplink can be delegated its own LAN
+  prefix, the LAN's router advertisements keep the active uplink's prefix
+  preferred and deprecate the other one (an uplink with no delegation can
+  masquerade the LAN's private prefix instead, NAT66), so hosts keep working
+  IPv6 on either line. [C1900]
 - Updates and power: the System page checks and applies updates through
   Portage as background jobs, and reboots or powers off the box. [C41]
 - Syslog (USE=syslog): forward the system log to remote collectors (UDP or

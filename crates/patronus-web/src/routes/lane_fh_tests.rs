@@ -2213,6 +2213,43 @@ async fn feature_pages_validate_apply_undo_and_report_what_is_not_built() {
 }
 
 #[tokio::test]
+async fn the_ipv6_failover_page_stores_validated_settings() {
+    let t = setup().await;
+    let c = t.admin().await;
+    let (s, b) = t.call(&c, Method::GET, "/api/svc/v6follow", None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["settings"]["enabled"], json!(true), "{b}");
+    assert_eq!(b["settings"]["withdraw_secs"], json!(7200), "{b}");
+    assert_eq!(b["settings"]["interval"], json!(2), "{b}");
+    // out-of-range numbers and a non-private prefix are refused and change nothing
+    for bad in [
+        json!({"withdraw_secs": 10}),
+        json!({"interval": 0}),
+        json!({"nat_internal": "2001:db8::/64"}),
+        json!({"nat_internal": "fd00:9::/56"}),
+        json!({"bogus": 1}),
+    ] {
+        let (s, b) = t
+            .call(&c, Method::PUT, "/api/svc/v6follow", Some(bad.clone()))
+            .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {b}");
+    }
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/svc/v6follow",
+            Some(json!({"withdraw_secs": 600, "nat_wans": "@opt1", "nat_internal": "fd00:9::/64"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (_, b) = t.call(&c, Method::GET, "/api/svc/v6follow", None).await;
+    assert_eq!(b["settings"]["withdraw_secs"], json!(600), "{b}");
+    assert_eq!(b["settings"]["nat_wans"], json!("@opt1"), "{b}");
+    assert_eq!(b["settings"]["nat_internal"], json!("fd00:9::/64"), "{b}");
+}
+
+#[tokio::test]
 async fn groups_grant_per_area_privileges_that_the_gate_enforces() {
     let t = setup().await;
     let c = t.admin().await;

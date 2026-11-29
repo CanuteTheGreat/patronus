@@ -98,6 +98,7 @@ pub mod shaping;
 pub mod ha;
 
 pub mod svc;
+pub mod v6follow;
 pub mod wol;
 
 #[cfg(feature = "sdwan-edge")]

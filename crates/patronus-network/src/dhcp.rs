@@ -1235,6 +1235,24 @@ impl DhcpApplier {
         }
     }
 
+    /// Re-render only radvd's configuration (the LAN prefixes of a followed LAN changed lifetimes)
+    /// and install it. Returns whether the file changed; the caller makes radvd re-read it.
+    pub async fn refresh_radvd(&self, store: &ConfigStore) -> Result<bool> {
+        let mut rep = ApplyReport::default();
+        let p = plan(store, &self.env, &mut rep).await?;
+        if p.ra_backend != RaBackend::Radvd
+            || p.ras.is_empty()
+            || !lan::is_managed(&self.env, ra::RADVD_CONF)
+            || !self.env.has_binary(ra::RADVD_BIN)
+        {
+            return Ok(false);
+        }
+        let Some((_, _, f, _)) = self.files(&p).into_iter().find(|(s, ..)| *s == "radvd") else {
+            return Ok(false);
+        };
+        lan::install(&self.env, &f)
+    }
+
     /// Status for the UI: backend, daemons, leases.
     pub async fn status_value(&self, store: &ConfigStore) -> Result<Value> {
         let b = backend(store, &self.env).await?;
