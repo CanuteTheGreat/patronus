@@ -74,7 +74,10 @@ impl PeeringManager {
         rand::rngs::OsRng.fill_bytes(&mut private_key_bytes);
         let secret = StaticSecret::from(private_key_bytes);
         let public_key = PublicKey::from(&secret);
-        let private_key = secret.to_bytes();
+        // x25519-dalek 3 keeps the raw scalar in `StaticSecret` (2.x clamped
+        // on construction), so clamp explicitly to keep the stored/kernel
+        // private key identical to what 2.x produced.
+        let private_key = clamp_scalar(secret.to_bytes());
 
         Self {
             db,
@@ -437,6 +440,15 @@ impl PeeringManager {
     }
 }
 
+/// RFC 7748 X25519 scalar clamping (what `wg genkey` stores and x25519-dalek
+/// 2.x applied in `StaticSecret::from`).
+pub(crate) fn clamp_scalar(mut k: [u8; 32]) -> [u8; 32] {
+    k[0] &= 248;
+    k[31] &= 127;
+    k[31] |= 64;
+    k
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,5 +474,49 @@ mod tests {
         assert_eq!(allowed_ips.len(), 1);
         assert!(allowed_ips[0].starts_with("10.99."));
         assert!(allowed_ips[0].ends_with("/32"));
+    }
+
+    /// Fixture produced by x25519-dalek 2.x (RFC 7748 section 6.1, Alice):
+    /// the key pair, and the WireGuard base64 form of both keys, must stay
+    /// byte-identical after the 3.x upgrade. Also pins the clamping of a raw
+    /// (unclamped) scalar, which is what `wg genkey` stores.
+    #[test]
+    fn x25519_fixture_from_dalek2_stays_byte_compatible() {
+        use base64::Engine;
+        let sk: [u8; 32] = [
+            0x77, 0x07, 0x6d, 0x0a, 0x73, 0x18, 0xa5, 0x7d, 0x3c, 0x16, 0xc1, 0x72, 0x51, 0xb2,
+            0x66, 0x45, 0xdf, 0x4c, 0x2f, 0x87, 0xeb, 0xc0, 0x99, 0x2a, 0xb1, 0x77, 0xfb, 0xa5,
+            0x1d, 0xb9, 0x2c, 0x2a,
+        ];
+        let pk: [u8; 32] = [
+            0x85, 0x20, 0xf0, 0x09, 0x89, 0x30, 0xa7, 0x54, 0x74, 0x8b, 0x7d, 0xdc, 0xb4, 0x3e,
+            0xf7, 0x5a, 0x0d, 0xbf, 0x3a, 0x0d, 0x26, 0x38, 0x1a, 0xf4, 0xeb, 0xa4, 0xa9, 0x8e,
+            0xaa, 0x9b, 0x4e, 0x6a,
+        ];
+        let secret = StaticSecret::from(sk);
+        assert_eq!(PublicKey::from(&secret).to_bytes(), pk);
+        let b64 = base64::engine::general_purpose::STANDARD;
+        assert_eq!(
+            b64.encode(pk),
+            "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo="
+        );
+        assert_eq!(
+            b64.encode(clamp_scalar(secret.to_bytes())),
+            "cAdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LGo="
+        );
+        // 2.x stored the clamped scalar (RFC secret: byte 0 &= 248, byte 31 =
+        // (b & 127) | 64); the public key must be the same for raw and clamped.
+        assert_eq!(clamp_scalar(secret.to_bytes())[0], 0x70);
+        assert_eq!(clamp_scalar(secret.to_bytes())[31], 0x6a);
+        let raw = [0xffu8; 32];
+        let clamped = clamp_scalar(raw);
+        assert_eq!(clamped[0], 0xf8);
+        assert_eq!(clamped[31], 0x7f);
+        // Public key from the raw and the clamped scalar must be identical.
+        assert_eq!(
+            PublicKey::from(&StaticSecret::from(raw)).to_bytes(),
+            PublicKey::from(&StaticSecret::from(clamped)).to_bytes()
+        );
+        assert_eq!(&clamped[1..31], &[0xffu8; 30][..]);
     }
 }

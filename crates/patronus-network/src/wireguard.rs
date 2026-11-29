@@ -48,9 +48,24 @@ pub const DEFAULT_PORT: u16 = 51820;
 
 /// A new (private, public) key pair, base64 like `wg genkey | wg pubkey`.
 pub fn generate_keypair() -> (String, String) {
-    let secret = x25519_dalek::StaticSecret::random_from_rng(rand::rngs::OsRng);
+    use rand::RngCore;
+    let mut raw = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut raw);
+    // x25519-dalek 3 no longer clamps in `StaticSecret`; clamp here so the
+    // stored private key is the same clamped form `wg genkey` (and x25519-dalek
+    // 2.x `random_from_rng`) produced.
+    let private = clamp_scalar(raw);
+    let secret = x25519_dalek::StaticSecret::from(private);
     let public = x25519_dalek::PublicKey::from(&secret);
-    (B64.encode(secret.to_bytes()), B64.encode(public.as_bytes()))
+    (B64.encode(private), B64.encode(public.as_bytes()))
+}
+
+/// RFC 7748 X25519 scalar clamping.
+pub(crate) fn clamp_scalar(mut k: [u8; 32]) -> [u8; 32] {
+    k[0] &= 248;
+    k[31] &= 127;
+    k[31] |= 64;
+    k
 }
 
 /// A new pre-shared key (`wg genpsk`).

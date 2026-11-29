@@ -632,6 +632,29 @@ impl Applier for PluginsApplier {
 mod tests {
     use super::*;
 
+    /// Fixture produced by ed25519-dalek 2.x (RFC 8032 TEST 1): the base64
+    /// seed/public key form and the signature must stay byte-identical.
+    #[test]
+    fn ed25519_fixture_from_dalek2_stays_byte_compatible() {
+        let seed = B64
+            .decode("nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=")
+            .unwrap();
+        let seed: [u8; 32] = seed.try_into().unwrap();
+        let sk = SigningKey::from_bytes(&seed);
+        assert_eq!(
+            B64.encode(sk.verifying_key().to_bytes()),
+            "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+        );
+        let sig = sk.sign(b"");
+        let want = B64
+            .decode("5VZDAMNgrHKQhuLMgG6CioSHfx645dl02HPgZSJJAVVfuIIVkKM7rMYeOXAc+bRr0lv18FlbviRlUUFDjnoQCw==")
+            .unwrap();
+        assert_eq!(sig.to_bytes().to_vec(), want);
+        let pk = parse_public("11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=").unwrap();
+        let sig_arr: [u8; 64] = want.try_into().unwrap();
+        pk.verify(b"", &Signature::from_bytes(&sig_arr)).unwrap();
+    }
+
     fn make(dir: &Path, version: &str, body: &str) {
         std::fs::create_dir_all(dir.join("files/bin")).unwrap();
         std::fs::write(
