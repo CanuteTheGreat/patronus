@@ -1073,11 +1073,20 @@ pub fn flow_bytes(line: &str, ip: &str) -> Option<(String, u64)> {
     Some((key, bytes))
 }
 
+/// Polls a flow may be absent before its counter baseline is forgotten.
+const FLOW_FORGET_POLLS: u8 = 5;
+
 /// Accounting state of the minute ticker.
 #[derive(Default)]
 pub struct TimeTicker {
     /// last byte count of each flow (per device) to turn counters into deltas
     last: HashMap<(i64, String), u64>,
+    /// consecutive polls a remembered flow was missing from the conntrack
+    /// text: reading /proc/net/nf_conntrack while entries come and go can
+    /// skip a live entry once, and forgetting it at once made its whole
+    /// byte counter count as new traffic in the next poll (an idle minute
+    /// then counted against the quota)
+    missing: HashMap<(i64, String), u8>,
     /// bytes moved in the current clock minute
     minute_bytes: HashMap<i64, u64>,
     minute: Option<NaiveDateTime>,
@@ -1144,8 +1153,9 @@ impl TimeTicker {
                     // a flow first seen mid-minute contributes only what we
                     // see after this poll, unless it is brand new (small)
                     let delta = match prev {
-                        Some(p) => bytes.saturating_sub(p),
-                        None => bytes,
+                        Some(p) if bytes >= p => bytes - p,
+                        // counter went backwards: a new flow reused the tuple
+                        _ => bytes,
                     };
                     *self.minute_bytes.entry(t.device_id).or_default() += delta;
                     self.last.insert(k.clone(), bytes);
@@ -1153,7 +1163,22 @@ impl TimeTicker {
                 }
             }
         }
-        self.last.retain(|k, _| seen.contains(k));
+        let mut gone = Vec::new();
+        for k in self.last.keys() {
+            if seen.contains(k) {
+                self.missing.remove(k);
+            } else {
+                let n = self.missing.entry(k.clone()).or_insert(0);
+                *n += 1;
+                if *n >= FLOW_FORGET_POLLS {
+                    gone.push(k.clone());
+                }
+            }
+        }
+        for k in gone {
+            self.last.remove(&k);
+            self.missing.remove(&k);
+        }
     }
 
     /// Close the previous minute if the clock moved on: devices above the
@@ -1544,8 +1569,28 @@ mod tests {
         tk.account(&tg, &grown);
         assert_eq!(tk.minute_bytes[&7], 12_000);
         // the flow ends; its entry is forgotten (a new flow starts from 0)
-        tk.account(&tg, "");
+        for _ in 0..FLOW_FORGET_POLLS {
+            tk.account(&tg, "");
+        }
         assert!(tk.last.is_empty());
+    }
+
+    #[test]
+    fn a_flow_skipped_by_one_conntrack_read_is_not_counted_twice() {
+        let line = "ipv4 2 tcp 6 100 TIME_WAIT src=10.0.0.5 dst=1.2.3.4 sport=40000 dport=443 packets=10 bytes=1000 src=1.2.3.4 dst=10.0.0.5 sport=443 dport=40000 packets=12 bytes=9000 [ASSURED]\n";
+        let tg = vec![Target {
+            device_id: 7,
+            name: "tab".into(),
+            ip: "10.0.0.5".parse().unwrap(),
+            mac: None,
+            policy: pol(Some(60), vec![]),
+        }];
+        let mut tk = TimeTicker::new();
+        tk.account(&tg, line);
+        tk.minute_bytes.clear();
+        tk.account(&tg, ""); // the read skipped the entry
+        tk.account(&tg, line); // it is back with unchanged counters
+        assert_eq!(tk.minute_bytes.get(&7).copied().unwrap_or(0), 0);
     }
 
     #[test]
