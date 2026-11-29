@@ -38,6 +38,12 @@ ignore = [
                          # (several majors, k8s-openapi + admission/derive API changes across three
                          # crates) - deferred to a dedicated upgrade that CI can build-verify;
                          # remove this entry when kube is bumped.
+    "RUSTSEC-2026-0620", # curve25519-dalek 4.1.3 AVX-512 backend arithmetic bug (published
+                         # 2026-11-29). The backend is opt-in via RUSTFLAGS
+                         # --cfg curve25519_dalek_backend="simd"; no Patronus build sets it
+                         # (x86-64-v2 baseline, see .cargo/config.toml), so the serial backend
+                         # is used. The fix is dalek >=5.1, which ed25519-dalek 2 / x25519-dalek 2
+                         # do not accept; remove when those move to the 5.x line.
 ]
 
 # Unmaintained-crate warnings (not vulnerabilities) for transitive deps we
