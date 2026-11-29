@@ -1,7 +1,8 @@
 //! `patronus applyd`: the root apply broker for the unprivileged web UI
 //! (protocol and client in `patronus_network::applyd`). Besides serving
-//! requests it refreshes dynamic DNS every five minutes (WAN address changes
-//! happen without any UI action) and runs the gateway monitor, which pings
+//! requests it refreshes dynamic DNS every five minutes and within 15 s of a
+//! gateway state change (WAN address changes and failovers happen without
+//! any UI action) and runs the gateway monitor, which pings
 //! every gateway once a second and moves the default route when a gateway
 //! group member goes down or comes back (lane E).
 
@@ -19,9 +20,26 @@ pub async fn run(
     if let Some(ddns) = reg.by_name("ddns") {
         let store = open_store(db.as_deref()).await?;
         tokio::spawn(async move {
-            let mut t = tokio::time::interval(std::time::Duration::from_secs(300));
+            // every 5 min, and within 15 s of a gateway changing state: a WAN
+            // failover changes the address to publish (or makes it the relay's)
+            let mut t = tokio::time::interval(std::time::Duration::from_secs(15));
+            let mut last_sig = String::new();
+            let mut last_run = std::time::Instant::now() - std::time::Duration::from_secs(3600);
             loop {
                 t.tick().await;
+                let sig = patronus_network::routes::current_status()
+                    .map(|m| {
+                        m.iter()
+                            .map(|(k, v)| format!("{k}={:?}", v.state))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    })
+                    .unwrap_or_default();
+                if sig == last_sig && last_run.elapsed() < std::time::Duration::from_secs(300) {
+                    continue;
+                }
+                last_sig = sig;
+                last_run = std::time::Instant::now();
                 if let Err(e) = ddns.apply(&store).await {
                     tracing::warn!("dynamic DNS refresh: {e}");
                 }

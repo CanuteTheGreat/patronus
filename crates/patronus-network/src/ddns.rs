@@ -58,6 +58,10 @@ pub const KEY_MAX_TIME: &str = "ddns.max_time_secs";
 pub const KEY_RUN_BUDGET: &str = "ddns.run_budget_secs";
 pub const KEY_RETRY_MIN: &str = "ddns.retry_min_secs";
 pub const KEY_RETRY_MAX: &str = "ddns.retry_max_secs";
+/// Publish a private (RFC 1918 / CGNAT) address when that is all a WAN has
+/// (default 0: such an address is unreachable from the internet, so it is
+/// skipped, or replaced by the inbound relay's address when one is set up).
+pub const KEY_PUBLISH_PRIVATE: &str = "ddns.publish_private";
 pub const DEFAULT_CONNECT_TIMEOUT: u64 = 5;
 pub const DEFAULT_MAX_TIME: u64 = 15;
 pub const DEFAULT_RUN_BUDGET: u64 = 30;
@@ -675,10 +679,7 @@ pub async fn update(
 }
 
 fn is_private(a: Ipv4Addr) -> bool {
-    a.is_private()
-        || a.is_loopback()
-        || a.is_link_local()
-        || (a.octets()[0] == 100 && (a.octets()[1] & 0xc0) == 64)
+    crate::relay::is_private_v4(a)
 }
 
 // ---------------------------------------------------------------------------
@@ -695,38 +696,123 @@ impl DdnsApplier {
         Self { env }
     }
 
-    async fn address(&self, store: &ConfigStore, c: &DdnsClient) -> Result<Option<Ipv4Addr>> {
+    /// Devices of the client's interface, the WAN that carries traffic now
+    /// first (see [`rank_devices`]).
+    async fn devices(&self, store: &ConfigStore, c: &DdnsClient) -> Result<Vec<String>> {
         let devs = lan::resolve_iface(store, &c.interface).await?;
+        let ranks = gateway_ranks(store).await;
+        Ok(rank_devices(devs, &ranks))
+    }
+
+    /// The best public IPv4 on the client's interfaces (active WAN first),
+    /// and the private one seen if there is none. An interface whose gateway
+    /// the monitor reports down does not count: its address is not reachable
+    /// now (the upstream is gone even if the address is still configured).
+    async fn address(
+        &self,
+        store: &ConfigStore,
+        c: &DdnsClient,
+    ) -> Result<(Option<Ipv4Addr>, Option<Ipv4Addr>)> {
+        let ranks = gateway_ranks(store).await;
+        let devs = rank_devices(lan::resolve_iface(store, &c.interface).await?, &ranks);
         let addrs = self.env.addrs()?;
-        let v4: Vec<Ipv4Addr> = addrs
-            .iter()
-            .filter(|a| devs.contains(&a.ifname))
-            .filter_map(|a| match a.addr {
-                IpAddr::V4(x) => Some(x),
-                _ => None,
-            })
-            .collect();
-        Ok(v4
-            .iter()
-            .copied()
-            .find(|a| !is_private(*a))
-            .or_else(|| v4.first().copied()))
+        let mut public = None;
+        let mut private = None;
+        for d in &devs {
+            let down = ranks.get(d).is_some_and(|r| *r >= RANK_DOWN);
+            for a in addrs.iter().filter(|a| &a.ifname == d) {
+                if let IpAddr::V4(x) = a.addr {
+                    if is_private(x) {
+                        private.get_or_insert(x);
+                    } else if !down {
+                        public.get_or_insert(x);
+                    }
+                }
+            }
+        }
+        Ok((public, private))
     }
 
     async fn address6(&self, store: &ConfigStore, c: &DdnsClient) -> Result<Option<Ipv6Addr>> {
-        let devs = lan::resolve_iface(store, &c.interface).await?;
-        let v6: Vec<(Ipv6Addr, u8)> = self
-            .env
-            .addrs()?
-            .iter()
-            .filter(|a| devs.contains(&a.ifname))
-            .filter_map(|a| match a.addr {
-                IpAddr::V6(x) => Some((x, a.prefix)),
-                _ => None,
-            })
-            .collect();
-        Ok(pick_v6(&v6))
+        let devs = self.devices(store, c).await?;
+        let addrs = self.env.addrs()?;
+        // per device in rank order, so the active WAN's address wins
+        for d in &devs {
+            let v6: Vec<(Ipv6Addr, u8)> = addrs
+                .iter()
+                .filter(|a| &a.ifname == d)
+                .filter_map(|a| match a.addr {
+                    IpAddr::V6(x) => Some((x, a.prefix)),
+                    _ => None,
+                })
+                .collect();
+            if let Some(a) = pick_v6(&v6) {
+                return Ok(Some(a));
+            }
+        }
+        Ok(None)
     }
+}
+
+/// Rank of a device whose gateway is down.
+pub const RANK_DOWN: u32 = 1000;
+
+/// Rank of each WAN device from the gateway monitor: 0 = its gateway is
+/// usable and in the lowest tier of a gateway group (carries the default
+/// route), 1 + tier for usable higher tiers, 1000 = its gateway is down.
+/// Devices without a gateway are not in the map.
+pub async fn gateway_ranks(store: &ConfigStore) -> BTreeMap<String, u32> {
+    let mut out = BTreeMap::new();
+    let Ok(cfg) = crate::routes::load(store).await else {
+        return out;
+    };
+    let status = crate::routes::current_status().unwrap_or_default();
+    let mut best_tier: BTreeMap<&str, u32> = BTreeMap::new();
+    for g in &cfg.groups {
+        for m in &g.members {
+            let t = best_tier.entry(m.gateway.as_str()).or_insert(m.tier);
+            *t = (*t).min(m.tier);
+        }
+    }
+    // the lowest tier that has a usable member is the active one
+    let up = |name: &str| {
+        status
+            .get(name)
+            .map(|s| s.state != crate::routes::GwState::Down)
+            .unwrap_or(true)
+    };
+    let active_tier = cfg
+        .gateways
+        .iter()
+        .filter(|g| up(&g.name))
+        .filter_map(|g| best_tier.get(g.name.as_str()).copied())
+        .min();
+    for g in &cfg.gateways {
+        let Ok(devs) = lan::resolve_iface(store, &g.interface).await else {
+            continue;
+        };
+        let rank = if !up(&g.name) {
+            RANK_DOWN
+        } else {
+            match (best_tier.get(g.name.as_str()), active_tier) {
+                (Some(t), Some(a)) if *t <= a => 0,
+                (Some(t), _) => 1 + *t,
+                (None, _) => 1,
+            }
+        };
+        for d in devs {
+            let e = out.entry(d).or_insert(rank);
+            *e = (*e).min(rank);
+        }
+    }
+    out
+}
+
+/// Sort devices by their gateway rank (stable: equal ranks keep the
+/// configured order; devices without a gateway rank like an idle backup).
+pub fn rank_devices(mut devs: Vec<String>, ranks: &BTreeMap<String, u32>) -> Vec<String> {
+    devs.sort_by_key(|d| ranks.get(d).copied().unwrap_or(1));
+    devs
 }
 
 /// The address to publish as AAAA: global unicast, not ULA/link-local. A
@@ -781,6 +867,10 @@ impl Applier for DdnsApplier {
         let retry_min = secs_setting(store, KEY_RETRY_MIN, DEFAULT_RETRY_MIN as u64).await? as i64;
         let retry_max = secs_setting(store, KEY_RETRY_MAX, DEFAULT_RETRY_MAX as u64).await? as i64;
         let started = std::time::Instant::now();
+        let relay = crate::relay::load(store)
+            .await?
+            .validated()
+            .unwrap_or_default();
         let mut st = load_status(&self.env);
         let t = now();
         let mut failures = Vec::new();
@@ -803,25 +893,47 @@ impl Applier for DdnsApplier {
                         }
                     }
                 } else {
-                    match self.address(store, c).await? {
-                        Some(a) => IpAddr::V4(a),
-                        None => {
+                    let (public, private) = self.address(store, c).await?;
+                    match crate::relay::choose_v4(&relay, public) {
+                        crate::relay::V4Choice::Wan(a) => IpAddr::V4(a),
+                        crate::relay::V4Choice::Relay(a) => {
                             rep.warn(format!(
-                                "DDNS {}: no IPv4 address on {}",
-                                c.hostname, c.interface
+                                "DDNS {}: publishing the relay address {a} ({})",
+                                c.hostname,
+                                if relay.always() {
+                                    "relay mode always"
+                                } else {
+                                    "no WAN has a public IPv4 now"
+                                }
                             ));
-                            continue;
+                            IpAddr::V4(a)
                         }
+                        crate::relay::V4Choice::None => match private {
+                            Some(p)
+                                if lan::flag(
+                                    &lan::setting_or(store, KEY_PUBLISH_PRIVATE, "0").await?,
+                                ) =>
+                            {
+                                IpAddr::V4(p)
+                            }
+                            Some(p) => {
+                                rep.warn(format!(
+                                        "DDNS {}: {} has only the private address {p} (behind NAT): not published; \
+                                         set up an inbound relay (docs/INBOUND-RELAY.md) or set {KEY_PUBLISH_PRIVATE}=1",
+                                        c.hostname, c.interface
+                                    ));
+                                continue;
+                            }
+                            None => {
+                                rep.warn(format!(
+                                    "DDNS {}: no IPv4 address on {}",
+                                    c.hostname, c.interface
+                                ));
+                                continue;
+                            }
+                        },
                     }
                 };
-                if let IpAddr::V4(a) = ip {
-                    if is_private(a) {
-                        rep.warn(format!(
-                            "DDNS {}: {} has only the private address {ip} (behind NAT?)",
-                            c.hostname, c.interface
-                        ));
-                    }
-                }
                 let due = !prev.ok
                     || prev.ip.as_deref() != Some(ip.to_string().as_str())
                     || t - prev.last_update > REFRESH_SECS
@@ -1155,5 +1267,26 @@ mod tests {
         );
         assert_eq!(pick_v6(&[]), None);
         assert_eq!(pick_v6(&[a("::1", 128)]), None);
+    }
+
+    #[test]
+    fn devices_follow_the_active_wan() {
+        let devs = vec!["ens19".to_string(), "wlan0".to_string()];
+        let mut r = BTreeMap::new();
+        r.insert("ens19".to_string(), 0);
+        r.insert("wlan0".to_string(), 3);
+        assert_eq!(rank_devices(devs.clone(), &r), devs);
+        // primary down: the backup that carries traffic now comes first
+        r.insert("ens19".to_string(), 1000);
+        r.insert("wlan0".to_string(), 0);
+        assert_eq!(
+            rank_devices(devs.clone(), &r),
+            vec!["wlan0".to_string(), "ens19".to_string()]
+        );
+        // no monitor data: configured order
+        assert_eq!(rank_devices(devs.clone(), &BTreeMap::new()), devs);
+        assert!(is_private("100.72.3.4".parse().unwrap()));
+        assert!(is_private("192.168.1.217".parse().unwrap()));
+        assert!(!is_private("98.97.35.178".parse().unwrap()));
     }
 }
