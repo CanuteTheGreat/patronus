@@ -44,6 +44,14 @@ ignore = [
                          # (x86-64-v2 baseline, see .cargo/config.toml), so the serial backend
                          # is used. The fix is dalek >=5.1, which ed25519-dalek 2 / x25519-dalek 2
                          # do not accept; remove when those move to the 5.x line.
+    "RUSTSEC-2026-0620", # curve25519-dalek 4.1.3 (published 2026-11-29) - AVX-512 backend
+                         # scalar-mult bug. On 4.0-4.1.3 that backend exists only when the crate
+                         # is compiled with a NIGHTLY rustc (runtime avx512ifma selection); every
+                         # Patronus build (CI dtolnay/rust-toolchain@stable, Gentoo dev-lang/rust)
+                         # uses stable, so the serial/AVX2 backends are compiled and unaffected.
+                         # x25519-dalek's x-only multiplication (WireGuard keys) is unaffected on
+                         # any backend. Real fix: x25519-dalek 3 / ed25519-dalek 3 (curve25519-dalek
+                         # >=5.1) in patronus-network + patronus-sdwan; remove this entry then.
 ]
 
 # Unmaintained-crate warnings (not vulnerabilities) for transitive deps we
