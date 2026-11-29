@@ -23,7 +23,7 @@ use patronus_config::ConfigStore;
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Row, Sqlite};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -377,8 +377,8 @@ enum Msg {
 pub struct Handle {
     tx: mpsc::Sender<Msg>,
     enabled: Arc<AtomicBool>,
-    dropped: Arc<AtomicU64>,
-    written: Arc<AtomicU64>,
+    dropped: Arc<std::sync::Mutex<u64>>,
+    written: Arc<std::sync::Mutex<u64>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -399,7 +399,7 @@ impl Handle {
             return;
         }
         if self.tx.try_send(Msg::Entry(Box::new(e))).is_err() {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+            *self.dropped.lock().unwrap() += 1;
         }
     }
 
@@ -414,8 +414,8 @@ impl Handle {
     pub fn status(&self) -> WriterStatus {
         WriterStatus {
             enabled: self.enabled(),
-            queued_dropped: self.dropped.load(Ordering::Relaxed),
-            written: self.written.load(Ordering::Relaxed),
+            queued_dropped: *self.dropped.lock().unwrap(),
+            written: *self.written.lock().unwrap(),
         }
     }
 }
@@ -427,8 +427,8 @@ pub async fn spawn(store: Arc<ConfigStore>) -> Handle {
     let h = Handle {
         tx,
         enabled: Arc::new(AtomicBool::new(settings.enabled)),
-        dropped: Arc::new(AtomicU64::new(0)),
-        written: Arc::new(AtomicU64::new(0)),
+        dropped: Arc::new(std::sync::Mutex::new(0)),
+        written: Arc::new(std::sync::Mutex::new(0)),
     };
     tokio::spawn(writer(store, rx, h.clone(), settings));
     h
@@ -477,7 +477,7 @@ async fn writer(
             let n = batch.len() as u64;
             match insert_batch(&store, &batch).await {
                 Ok(()) => {
-                    h.written.fetch_add(n, Ordering::Relaxed);
+                    *h.written.lock().unwrap() += n;
                 }
                 Err(e) => tracing::warn!("access log: could not write {n} rows: {e}"),
             }
