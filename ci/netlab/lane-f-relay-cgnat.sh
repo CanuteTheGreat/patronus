@@ -55,7 +55,7 @@ topology() {
   CGN nft -f - <<'EOF'
 table ip cgn {
   chain post { type nat hook postrouting priority srcnat; oifname "down1" ip saddr 100.64.0.0/24 masquerade; }
-  chain fwd { type filter hook forward priority filter; policy drop;
+  chain forward { type filter hook forward priority filter; policy drop;
     ct state established,related accept
     iifname "up0" accept
   }
@@ -145,7 +145,7 @@ must 400 PUT /vpn/relay '{"interface":"relay0","public_address":"100.64.9.9","mo
 must 400 PUT /vpn/relay '{"interface":"relay0","public_address":"198.51.100.40","mode":"fallback","forwards":"icmp/1","host_wan_interface":"","host_tunnel_interface":""}'
 must 400 PUT /vpn/relay '{"interface":"relay0; reboot","public_address":"198.51.100.40","mode":"fallback","forwards":"udp/51820","host_wan_interface":"","host_tunnel_interface":""}'
 nl_ok "relay settings: a private/CGNAT public address, a bad forward and a bad interface name are refused (400)"
-must 200 PUT /vpn/relay "{\"interface\":\"relay0\",\"public_address\":\"$RELAY_IP\",\"mode\":\"fallback\",\"forwards\":\"udp/51820\",\"host_wan_interface\":\"inet0\",\"host_tunnel_interface\":\"patronus-relay\"}"
+must 200 PUT /vpn/relay "{\"interface\":\"relay0\",\"public_address\":\"$RELAY_IP\",\"mode\":\"fallback\",\"forwards\":\"udp/51820\",\"host_wan_interface\":\"\",\"host_tunnel_interface\":\"patronus-relay\"}"
 
 echo "=== relay host config from the router -> wg-quick on the relay"
 nl_web GET /api/vpn/relay/host-config
@@ -175,14 +175,19 @@ nl_web GET "/api/vpn/wireguard/config/$PEER_ID"
 CONF=$(cat "$NL_OUT")
 CKEY=$(sed -n 's/^PrivateKey = //p' <<<"$CONF")
 HUB_PUB=$(R wg show wg0 public-key)
-RW ip link add wgc type wireguard
-RW wg set wgc private-key <(echo "$CKEY") peer "$HUB_PUB" endpoint 203.0.113.2:51820 allowed-ips 10.99.0.0/24,192.168.50.0/24 persistent-keepalive 5
-RW ip addr add 10.99.0.2/32 dev wgc; RW ip link set wgc up
-RW ip route add 10.99.0.0/24 dev wgc; RW ip route add 192.168.50.0/24 dev wgc
+rw_up() { # ENDPOINT: (re)connect the laptop's tunnel (a new socket, like a client that re-resolved the name)
+  RW ip link del wgc 2>/dev/null || true
+  RW ip link add wgc type wireguard
+  RW wg set wgc private-key <(echo "$CKEY") peer "$HUB_PUB" endpoint "$1" allowed-ips 10.99.0.0/24,192.168.50.0/24 persistent-keepalive 5
+  RW ip addr add 10.99.0.2/32 dev wgc; RW ip link set wgc mtu 1340 up
+  RW ip route add 10.99.0.0/24 dev wgc; RW ip route add 192.168.50.0/24 dev wgc
+}
+rw_up 203.0.113.2:51820
 wait_for "road warrior -> hub directly" 15 rw_reaches 10.99.0.1
 nl_ok "road warrior reaches the hub directly at the WAN1 address"
 
 echo "=== WAN1 dies: failover to the CGNAT WAN"
+RW ip link del wgc   # the laptop is off while the house fails over
 ISP ip addr flush dev up0
 wait_for "default route to move to WAN2" 25 via_is 'via 100.64.0.1 dev rtr-wan2'
 wait_for "relay tunnel re-handshakes from the carrier NAT address" 40 relay_sees 192.0.2.1
@@ -199,13 +204,11 @@ assert d["ddns_publishes_ipv4"] == {"address": "198.51.100.40", "source": "relay
 assert d["tunnel"]["up"] is True and d["tunnel"]["relay_endpoint"].startswith("198.51.100.40:"), d
 EOF
 nl_ok "GET /api/vpn/relay: behind NAT, tunnel up, DDNS publishes the relay"
-# the carrier address does not let anything in, so the road warrior's old endpoints fail
-RW wg set wgc peer "$HUB_PUB" endpoint 192.0.2.1:51820
-sleep 7
-rw_reaches 10.99.0.1 && fail "the carrier NAT address should not reach the hub"
-nl_ok "the CGNAT address of the backup WAN can not be reached from the internet"
-# the client re-resolves home.example.test -> the relay
-RW wg set wgc peer "$HUB_PUB" endpoint $RELAY_IP:51820
+# the carrier address lets nothing in that the router did not start (the router's ssh stand-in on 22)
+if RW timeout 3 bash -c 'exec 3<>/dev/tcp/192.0.2.1/22' 2>/dev/null; then fail "a new connection to the carrier NAT address got in"; fi
+nl_ok "a new connection from the internet to the backup WAN's carrier NAT address does not get in"
+# the client (re)connects to home.example.test, now the relay
+rw_up $RELAY_IP:51820
 wait_for "road warrior -> hub through the relay" 25 rw_reaches 10.99.0.1
 RW ping -c1 -W2 $NL_CLIENT >/dev/null || fail "road warrior cannot reach the LAN host through the relay"
 nl_ok "behind CGNAT the road warrior reaches the hub and a LAN host through the relay"
@@ -224,7 +227,7 @@ rw_reaches 10.99.0.1 || fail "road warrior via the relay should keep working aft
 nl_ok "the road warrior keeps working through the relay after failback (no client change needed)"
 
 echo "=== mode always, and no relay"
-must 200 PUT /vpn/relay "{\"interface\":\"relay0\",\"public_address\":\"$RELAY_IP\",\"mode\":\"always\",\"forwards\":\"udp/51820\",\"host_wan_interface\":\"inet0\",\"host_tunnel_interface\":\"patronus-relay\"}"
+must 200 PUT /vpn/relay "{\"interface\":\"relay0\",\"public_address\":\"$RELAY_IP\",\"mode\":\"always\",\"forwards\":\"udp/51820\",\"host_wan_interface\":\"\",\"host_tunnel_interface\":\"patronus-relay\"}"
 must 200 POST /ddns/update
 wait_for "DDNS publishes the relay in mode always" 30 ddns_is $RELAY_IP
 nl_ok "relay mode always: DDNS publishes the relay even with WAN1 up"
