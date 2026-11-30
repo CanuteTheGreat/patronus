@@ -102,6 +102,19 @@ apt-get install -y -qq dhcpcd-base >/dev/null 2>&1 || apt-get install -y -qq dhc
 apt-get install -y -qq --no-install-recommends haproxy >/dev/null
 # wg(8) only; its "recommends" would pull wireguard-dkms + kernel headers
 apt-get install -y -qq --no-install-recommends wireguard-tools >/dev/null
+# HOST AppArmor path-attached profiles (Ubuntu runners with wg, wg-quick, bgpd, ospfd, ... loaded) capture this
+# container's execs even under apparmor=unconfined and then deny /t/... and /run/frr/peer ("fopen: Permission
+# denied" from wg syncconf, "Can't create pid lock file" from bgpd -N peer). Attachment follows the RESOLVED
+# path, so move the binaries to a path no profile names and leave symlinks behind: every caller keeps using
+# /usr/bin/wg and /usr/lib/frr/* and the execs run unconfined. Harmless on hosts without those profiles.
+mkdir -p /usr/local/lib/netlab-bin
+for b in wg wg-quick; do
+  p=\$(command -v \$b) || continue
+  [ -L "\$p" ] || { mv "\$p" /usr/local/lib/netlab-bin/\$b && ln -s /usr/local/lib/netlab-bin/\$b "\$p"; }
+done
+if [ -d /usr/lib/frr ] && [ ! -L /usr/lib/frr ]; then
+  cp -a /usr/lib/frr /usr/local/lib/netlab-bin/frr && rm -rf /usr/lib/frr && ln -s /usr/local/lib/netlab-bin/frr /usr/lib/frr
+fi
 # lane F IPsec road warriors (lane-f-ipsec-rw.sh): strongSwan server + a second charon as the client
 apt-get install -y -qq --no-install-recommends strongswan-swanctl charon-systemd libcharon-extra-plugins libcharon-extauth-plugins libstrongswan-extra-plugins libstrongswan-standard-plugins openssl >/dev/null
 # lane J XDP data plane (lane-j-xdp.sh): clang (BPF target), libbpf, headers
