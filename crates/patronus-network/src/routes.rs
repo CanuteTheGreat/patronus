@@ -2055,7 +2055,13 @@ pub fn desired(
             });
         }
     }
-    // monitor host routes: probes for a monitor IP leave via that gateway
+    // monitor host routes: probes for a monitor IP leave via that gateway.
+    // A monitor IP that several gateways share is pinned to the first one only
+    // (the probes themselves are bound to their device, so every gateway can
+    // still check it). Pinning it to each of them gave the kernel two routes for
+    // one /32: every reconcile replaced the other, so real traffic to that
+    // address (often the house's DNS upstream) switched WAN every 30 seconds.
+    let mut mon_owner: BTreeMap<IpAddr, String> = BTreeMap::new();
     for g in &cfg.gateways {
         let Some(r) = resolved.get(&g.name) else {
             continue;
@@ -2069,6 +2075,14 @@ pub fn desired(
                 continue;
             }
             seen.push(mon);
+            if let Some(other) = mon_owner.get(&mon) {
+                d.warnings.push(format!(
+                    "monitor IP {mon} of gateway {} is also monitored by {other}: it is pinned to {other}, so real traffic to it does not follow failover; give each gateway its own monitor IPs",
+                    g.name
+                ));
+                continue;
+            }
+            mon_owner.insert(mon, g.name.clone());
             d.routes.push(KRoute {
                 v6: g.family.v6(),
                 dst: host_net(&mon),

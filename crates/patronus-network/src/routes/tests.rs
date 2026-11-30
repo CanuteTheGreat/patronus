@@ -1875,6 +1875,39 @@ fn probe_targets_are_pinned_to_their_gateway_like_a_monitor_ip() {
 }
 
 #[test]
+fn a_monitor_ip_shared_by_two_gateways_is_pinned_once() {
+    // kingscross 2026-11-30: wan and wwan (imported from mwan3) both monitor
+    // 1.1.1.1; two /32 routes for one address made every reconcile flip it
+    let (mut cfg, res) = two_wan_cfg();
+    cfg.groups.clear();
+    cfg.default4 = Some("WAN1".into());
+    cfg.gateways[0].monitor_ips = vec!["1.1.1.1".parse().unwrap(), "9.9.9.9".parse().unwrap()];
+    cfg.gateways[1].monitor_ips = vec!["1.1.1.1".parse().unwrap(), "8.8.8.8".parse().unwrap()];
+    let d = desired(&cfg, &res, &BTreeMap::new(), &BTreeMap::new());
+    let pins: Vec<String> = d
+        .routes
+        .iter()
+        .filter(|r| r.proto == MONITOR_PROTO)
+        .map(|r| r.replace_args().join(" "))
+        .collect();
+    assert_eq!(
+        pins,
+        [
+            "-4 route replace 1.1.1.1/32 metric 0 proto 252 via 198.51.100.1 dev wan1",
+            "-4 route replace 9.9.9.9/32 metric 0 proto 252 via 198.51.100.1 dev wan1",
+            "-4 route replace 8.8.8.8/32 metric 0 proto 252 via 203.0.113.1 dev wan2",
+        ]
+    );
+    assert!(
+        d.warnings
+            .iter()
+            .any(|w| w.contains("monitor IP 1.1.1.1 of gateway WAN2 is also monitored by WAN1")),
+        "{:?}",
+        d.warnings
+    );
+}
+
+#[test]
 fn probe_addresses_come_from_ip_literals_only() {
     let p = |kind, target: &str| ProbeSpec {
         id: 1,
