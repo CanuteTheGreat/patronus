@@ -17,13 +17,20 @@
 <div class="card" id="ha-status-card">
     <div class="card-header"><h2 class="card-title">State</h2></div>
     <p id="ha-state" class="text-sm">Loading...</p>
+    <div id="ha-standby-banner" class="text-sm" role="status" aria-live="polite" style="display:none;background:var(--warn-bg);color:var(--warn-fg);padding:.6em 1em;border-radius:4px;margin-bottom:.6em">
+        <strong>Passive standby:</strong> configuration is received and stored; DHCP, DNS, router advertisements, VPN, VRRP and forwarding are held.
+        <span id="ha-standby-held"></span>
+    </div>
+    <p id="ha-maint-banner" class="text-sm" role="status" aria-live="polite" style="display:none;background:var(--warn-bg);color:var(--warn-fg);padding:.6em 1em;border-radius:4px"></p>
     {% if can_modify %}
     <p>
         <button class="btn btn-sm btn-secondary" id="ha-maint-on" onclick="maint(true)">Enter maintenance mode</button>
         <button class="btn btn-sm btn-secondary" id="ha-maint-off" onclick="maint(false)">Leave maintenance mode</button>
     </p>
     <p class="text-sm text-muted">Maintenance mode advertises the lowest priority, so the other node takes over all
-        virtual IPs; leave it to hand them back (this node preempts again).</p>
+        virtual IPs; leave it to hand them back (this node preempts again). Entering checks that the other node is
+        healthy and waits until it carries every virtual IP; it is refused (with the reason) when the other node
+        cannot take over. Firmware upgrades, package updates, restarts and shutdowns do this by themselves.</p>
     {% endif %}
 </div>
 
@@ -38,8 +45,35 @@
         <label>Sync connection states <input type="checkbox" name="sync"></label>
         <label>Sync interface (device or @opt1) <input name="sync_interface" data-keep-empty="1"></label>
         <label>Peer address on the sync interface <input name="sync_peer" data-keep-empty="1"></label>
+        <label>Standby mode <select name="standby"><option value="off">off: serve normally</option><option value="passive">passive: receive and store the configuration, serve nothing, never take over</option></select></label>
+        <label>Enter maintenance mode by itself before an upgrade, update or restart <input type="checkbox" name="auto_maintenance" checked></label>
+        <label>Seconds to wait for the other node to take over (5-3600) <input name="handoff_timeout" type="number" min="5" max="3600" value="60"></label>
+        <label>Seconds the other node is watched before maintenance starts (2-60) <input name="peer_check_secs" type="number" min="2" max="60" value="4"></label>
+        <label>Seconds to wait for the node to rejoin after a restart (10-3600) <input name="rejoin_timeout" type="number" min="10" max="3600" value="300"></label>
         {% if can_modify %}<button class="btn btn-primary btn-sm" type="submit">Save and apply</button>{% endif %}
     </form>
+</div>
+
+<div class="card" id="ha-sync-card">
+    <div class="card-header"><h2 class="card-title">Configuration sync</h2></div>
+    <p class="text-sm text-muted">The source node sends the switched-on parts of its configuration to the other node
+        over HTTPS whenever they change; the other node applies them through its normal appliers, keeps a revision
+        and reports a refusal back. Interfaces, addresses, accounts and the HA settings themselves are never sent.</p>
+    <p id="sync-status" class="text-sm" role="status" aria-live="polite">Loading...</p>
+    <p id="sync-fail" class="alert-error text-sm" role="alert" style="display:none"></p>
+    <form class="lan-form" id="sync-form" onsubmit="return saveSync(event)">
+        <label>Role of this node
+            <select name="role"><option value="off">off</option><option value="push">source: push my configuration to the other node</option><option value="accept">target: accept the other node's configuration</option></select></label>
+        <label>Other node's web address (https://host or https://host:port; empty = https://&lt;peer address&gt;) <input name="peer_url" data-keep-empty="1"></label>
+        <label>Other node's TLS pin (sha256//..., from its HA page) <input name="peer_pin" data-keep-empty="1" autocomplete="off"></label>
+        <label>API key made on the other node (operator key; write-only) <input name="api_key" type="password" data-keep-empty="1" autocomplete="off"></label>
+        <fieldset><legend>What to send</legend><div id="sync-sections"></div></fieldset>
+        <label>Look for changes every (seconds, 5-3600) <input name="check_secs" type="number" min="5" max="3600" value="20"></label>
+        <label>Try a failed push again after (seconds, 10-3600) <input name="retry_secs" type="number" min="10" max="3600" value="60"></label>
+        {% if can_modify %}<button class="btn btn-primary btn-sm" type="submit">Save</button>
+        <button class="btn btn-sm btn-secondary" type="button" onclick="pushNow()">Push now</button>{% endif %}
+    </form>
+    <p class="text-sm">This node's TLS pin (give it to the source node): <code id="sync-own-pin">-</code></p>
 </div>
 
 <div class="card" id="ha-vips-card">
@@ -82,14 +116,22 @@
         const f = document.getElementById('ha-form').elements;
         f['enabled'].checked = s.enabled; f['priority'].value = s.priority; f['preempt'].checked = s.preempt;
         f['peer'].value = s.peer || ''; f['password'].value = s.password || '';
+        if (document.activeElement && document.activeElement.form !== document.getElementById('ha-form')) {
+            f['auto_maintenance'].checked = s.auto_maintenance; f['handoff_timeout'].value = s.handoff_timeout;
+            f['peer_check_secs'].value = s.peer_check_secs; f['rejoin_timeout'].value = s.rejoin_timeout;
+        }
         f['sync'].checked = s.sync; f['sync_interface'].value = s.sync_interface || ''; f['sync_peer'].value = s.sync_peer || '';
+        f['standby'].value = s.standby === 'passive' ? 'passive' : 'off';
+        const sb = document.getElementById('ha-standby-banner');
+        sb.style.display = s.standby === 'passive' ? '' : 'none';
+        document.getElementById('ha-standby-held').textContent = 'Held: ' + ((d.standby && d.standby.held) || []).join(', ') + '.';
         const el = document.getElementById('ha-state');
         let t = st.installed === false ? 'keepalived is not installed (emerge sys-cluster/keepalived). ' : '';
         if (!s.enabled) t += 'High availability is off on this node.';
         else {
             t += 'This node is ' + (st.state ? st.state : 'not reporting a state yet') + '. keepalived: '
                 + (st.keepalived ? 'running' : 'stopped') + '; state sync: ' + (s.sync ? (st.conntrackd ? 'running' : 'stopped') : 'off') + '.';
-            if (s.maintenance) t += ' MAINTENANCE MODE (lowest priority).';
+            if (s.maintenance) t += ' MAINTENANCE MODE (lowest priority' + (s.maintenance_auto ? ', entered for an upgrade or restart: it ends by itself' : '') + ').';
         }
         el.textContent = t; el.dataset.state = st.state || '';
         const tb = document.querySelector('#ha-vips tbody'); tb.textContent = '';
@@ -111,7 +153,10 @@
         ev.preventDefault();
         const f = ev.target.elements;
         const body = {enabled: f['enabled'].checked, priority: Number(f['priority'].value), preempt: f['preempt'].checked,
-            peer: f['peer'].value, sync: f['sync'].checked, sync_interface: f['sync_interface'].value, sync_peer: f['sync_peer'].value};
+            peer: f['peer'].value, sync: f['sync'].checked, sync_interface: f['sync_interface'].value, sync_peer: f['sync_peer'].value,
+            auto_maintenance: f['auto_maintenance'].checked, handoff_timeout: Number(f['handoff_timeout'].value),
+            peer_check_secs: Number(f['peer_check_secs'].value), rejoin_timeout: Number(f['rejoin_timeout'].value),
+            standby: f['standby'].value};
         if (f['password'].value) body.password = f['password'].value;
         if (await api('PUT', '/api/ha/settings', body)) loadHa();
         return false;
@@ -124,7 +169,82 @@
         if (await api('POST', '/api/ha/vips', body)) { ev.target.reset(); loadHa(); }
         return false;
     }
-    async function maint(on) { if (await api('POST', '/api/ha/maintenance', {enabled: on})) loadHa(); }
-    document.addEventListener('DOMContentLoaded', () => { loadHa(); setInterval(loadHa, 5000); });
+    async function loadSync() {
+        const r = await fetch('/api/ha/sync', {credentials: 'same-origin'});
+        if (!r.ok) return;
+        const d = await r.json(), s = d.settings, st = d.status || {};
+        const f = document.getElementById('sync-form').elements;
+        if (!document.getElementById('sync-form').contains(document.activeElement)) {
+            f['role'].value = s.push ? 'push' : (s.accept ? 'accept' : 'off');
+            f['peer_url'].value = s.peer_url || ''; f['peer_pin'].value = s.peer_pin || '';
+            f['api_key'].placeholder = d.api_key_set ? '(set)' : '';
+            f['check_secs'].value = s.check_secs; f['retry_secs'].value = s.retry_secs;
+            const box = document.getElementById('sync-sections'); box.textContent = '';
+            for (const x of d.sections) {
+                const l = document.createElement('label'); const c = document.createElement('input');
+                c.type = 'checkbox'; c.name = 'sec_' + x.name; c.checked = x.enabled;
+                l.appendChild(c); l.appendChild(document.createTextNode(' ' + x.label)); box.appendChild(l);
+            }
+        }
+        document.getElementById('sync-own-pin').textContent = d.own_pin || 'not available (no certificate file)';
+        const ago = t => t ? new Date(t * 1000).toLocaleString() : 'never';
+        let t = s.push ? 'This node is the sync source. ' + (st.last_push_ok ? 'Last good push: ' + ago(st.last_push_ok.ts) + '.' : 'Nothing pushed yet.')
+            : s.accept ? 'This node accepts the other node\'s configuration. ' + (st.last_receive ? 'Last received: ' + ago(st.last_receive.ts) + (st.last_receive.ok ? ' (applied).' : ' (NOT applied).') : 'Nothing received yet.')
+            : 'Configuration sync is off.';
+        document.getElementById('sync-status').textContent = t;
+        const fail = document.getElementById('sync-fail');
+        const bad = s.push && st.last_push && !st.last_push.ok ? st.last_push
+            : (s.accept && st.last_receive && !st.last_receive.ok ? st.last_receive : null);
+        if (bad) { fail.style.display = ''; fail.textContent = 'Last sync failed (' + ago(bad.ts) + '): ' + bad.message; }
+        else fail.style.display = 'none';
+    }
+    async function saveSync(ev) {
+        ev.preventDefault();
+        const f = ev.target.elements, role = f['role'].value;
+        const sections = {}; for (const c of ev.target.querySelectorAll('#sync-sections input')) sections[c.name.slice(4)] = c.checked;
+        const body = {push: role === 'push', accept: role === 'accept', peer_url: f['peer_url'].value, peer_pin: f['peer_pin'].value,
+            check_secs: Number(f['check_secs'].value), retry_secs: Number(f['retry_secs'].value), sections};
+        if (f['api_key'].value) body.api_key = f['api_key'].value;
+        if (await api('PUT', '/api/ha/sync/settings', body)) { f['api_key'].value = ''; loadSync(); }
+        return false;
+    }
+    async function pushNow() {
+        const j = await api('POST', '/api/ha/sync/push');
+        if (j) alert('Pushed: ' + j.message);
+        loadSync();
+    }
+    // the banner follows the hand-over: checking -> waiting for the peer -> handed over / failed
+    async function showProgress() {
+        const b = document.getElementById('ha-maint-banner');
+        const r = await fetch('/api/ha/maintenance', {credentials: 'same-origin'});
+        if (!r.ok) return;
+        const p = await r.json();
+        const live = ['checking', 'handoff', 'leaving'].includes(p.phase);
+        const recent = p.updated && (Date.now() / 1000 - p.updated) < 120;
+        if (live || (recent && p.phase !== 'idle')) {
+            b.style.display = '';
+            b.textContent = (p.reason && p.reason !== 'manual' ? 'Maintenance for ' + p.reason + ': ' : 'Maintenance: ') + p.message
+                + (p.phase === 'handoff' && p.vips_total ? ' (' + (p.vips_total - p.vips_left) + ' of ' + p.vips_total + ' virtual IPs moved)' : '');
+        } else b.style.display = 'none';
+    }
+    async function maint(on) {
+        const body = {enabled: on};
+        const poll = setInterval(showProgress, 1000);
+        try {
+            let r = await fetch('/api/ha/maintenance', {method: 'POST', credentials: 'same-origin',
+                headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
+            let j = {}; try { j = await r.json(); } catch (_) {}
+            if (!r.ok && on && /not healthy|cannot tell|nothing to hand over/.test(j.error || '')
+                && confirm((j.error || '') + '\n\nGo into maintenance mode anyway? Traffic may be cut.')) {
+                body.force = true;
+                r = await fetch('/api/ha/maintenance', {method: 'POST', credentials: 'same-origin',
+                    headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
+                try { j = await r.json(); } catch (_) {}
+            }
+            if (!r.ok) alert('Not applied: ' + (j.error || r.status));
+        } finally { clearInterval(poll); }
+        showProgress(); loadHa();
+    }
+    document.addEventListener('DOMContentLoaded', () => { loadHa(); loadSync(); showProgress(); setInterval(loadHa, 5000); setInterval(loadSync, 10000); setInterval(showProgress, 5000); });
 </script>
 {% endblock %}

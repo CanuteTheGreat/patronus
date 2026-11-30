@@ -354,12 +354,21 @@ impl SshApplier {
         Self { env }
     }
 
-    async fn ctx(&self, store: &ConfigStore, s: &SshSettings) -> Result<RenderCtx> {
+    /// The render context and warnings. A listen address the box does not have (a copied
+    /// configuration) is a warning; when none of them exists sshd stays reachable
+    /// on the configured port on all addresses (a dead sshd would lock the box out and make the
+    /// whole boot apply fail).
+    async fn ctx(&self, store: &ConfigStore, s: &SshSettings) -> Result<(RenderCtx, Vec<String>)> {
         let mut addrs: Vec<IpAddr> = Vec::new();
+        let mut warnings: Vec<String> = Vec::new();
+        let mut present = false;
         if !s.listen.is_empty() {
             let live = self.env.addrs()?;
             for spec in &s.listen {
                 if let Ok(ip) = spec.parse::<IpAddr>() {
+                    if live.iter().any(|a| a.addr == ip) {
+                        present = true;
+                    }
                     addrs.push(ip);
                     continue;
                 }
@@ -368,19 +377,23 @@ impl SshApplier {
                     let ll =
                         matches!(a.addr, IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfe80);
                     if !ll {
+                        present = true;
                         addrs.push(a.addr);
                     }
                 }
             }
             addrs.sort_by_key(|a| (a.is_ipv6(), *a));
             addrs.dedup();
-            if addrs.is_empty() {
-                // never widen "listen on X" into "listen everywhere"
-                return Err(Error::Config(format!(
-                    "ssh.listen {:?} resolves to no address (interface down, role unassigned or \
-                     no address yet); sshd left as it was",
-                    s.listen.join(",")
-                )));
+            if !present {
+                addrs.clear();
+                // a sshd that cannot bind is worse than one on all addresses: stay reachable
+                warnings.push(format!(
+                    "ssh.listen {:?} resolves to no address on this box (interface down, role \
+                     unassigned, address missing): sshd listens on ALL addresses on port {} until \
+                     the setting is corrected",
+                    s.listen.join(","),
+                    s.port
+                ));
             }
         }
         let host_keys = HOST_KEYS
@@ -388,10 +401,13 @@ impl SshApplier {
             .filter(|k| self.env.has_binary(k))
             .map(|k| k.to_string())
             .collect();
-        Ok(RenderCtx {
-            listen_addrs: addrs.iter().map(|a| a.to_string()).collect(),
-            host_keys,
-        })
+        Ok((
+            RenderCtx {
+                listen_addrs: addrs.iter().map(|a| a.to_string()).collect(),
+                host_keys,
+            },
+            warnings,
+        ))
     }
 
     fn write_plain(&self, abs: &str, content: &str, mode: u32) -> Result<bool> {
@@ -547,7 +563,10 @@ impl Applier for SshApplier {
             ));
         }
         let s = settings(store).await?;
-        let ctx = self.ctx(store, &s).await?;
+        let (ctx, warnings) = self.ctx(store, &s).await?;
+        for w in warnings {
+            rep.warn(w);
+        }
         let mut changed = self.ensure_include(&mut rep)?;
         changed |= self.write_aux(&s)?;
         if lan::install(
@@ -586,7 +605,7 @@ impl Applier for SshApplier {
             return Ok("# SSH server not managed\n".into());
         }
         let s = settings(store).await?;
-        let ctx = self.ctx(store, &s).await?;
+        let (ctx, _) = self.ctx(store, &s).await?;
         Ok(format!("## {DROPIN}\n{}", render(&s, &ctx)))
     }
 
@@ -769,23 +788,50 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn listen_that_resolves_to_nothing_is_an_error_not_all_addresses() {
+    async fn listen_that_resolves_to_nothing_keeps_sshd_up_on_all_addresses_with_a_warning() {
+        use crate::lan::ServiceControl;
         let t = testutil::env(&[SSHD_BIN]);
         let s = testutil::store().await;
+        // a copied configuration: a role this box has no address for, and addresses it does not have
         save_settings(
             &s,
             &SshInput {
-                listen: Some("@opt7".into()),
+                listen: Some("@opt7, 198.51.100.1, 2001:db8::1".into()),
+                port: Some(2222),
                 ..Default::default()
             },
         )
         .await
         .unwrap();
         let a = SshApplier::new(t.env.clone());
-        let e = a.apply(&s).await.unwrap_err().to_string();
-        assert!(e.contains("resolves to no address"), "{e}");
-        assert!(!t.env.path(DROPIN).exists());
-        assert!(t.services.log.lock().unwrap().is_empty());
+        let r = a.apply(&s).await.unwrap();
+        assert!(
+            r.warnings.iter().any(|w| w.contains("ALL addresses")),
+            "{r:?}"
+        );
+        assert!(
+            r.warnings.iter().any(|w| w.contains("198.51.100.1")),
+            "{r:?}"
+        );
+        let d = std::fs::read_to_string(t.env.path(DROPIN)).unwrap();
+        assert!(d.contains("Port 2222"), "{d}");
+        assert!(!d.contains("ListenAddress"), "{d}");
+        assert!(t.services.is_running(SERVICE), "sshd must run");
+        // when some listen addresses exist they are used (a missing one is a warning)
+        save_settings(
+            &s,
+            &SshInput {
+                listen: Some("192.168.50.1, 198.51.100.1".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let r = a.apply(&s).await.unwrap();
+        let d = std::fs::read_to_string(t.env.path(DROPIN)).unwrap();
+        assert!(d.contains("ListenAddress 192.168.50.1"), "{d}");
+        assert!(d.contains("ListenAddress 198.51.100.1"), "{d}");
+        assert!(r.warnings.is_empty(), "{r:?}");
     }
 
     #[tokio::test]

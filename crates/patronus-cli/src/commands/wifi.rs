@@ -111,6 +111,11 @@ pub async fn chan_run(db: Option<PathBuf>, name: String) -> anyhow::Result<()> {
             .unwrap_or(15),
     );
     loop {
+        // HA passive standby: the radios are held, nothing is re-checked or switched
+        if patronus_network::ha_standby::passive(&store).await {
+            tokio::time::sleep(poll).await;
+            continue;
+        }
         if let Ok(Some(n)) = seg_wifi::network_by_name(&store, &name).await {
             if n.enabled && n.channel == 0 {
                 if let Ok(Some(st)) = seg_wifi_chan::get_state(&store, n.id).await {
@@ -143,6 +148,9 @@ pub async fn chan_run(db: Option<PathBuf>, name: String) -> anyhow::Result<()> {
 pub async fn chan_recheck(db: Option<PathBuf>, name: String) -> anyhow::Result<()> {
     use patronus_network::wireless::WifiApplier;
     let store = apply::open_store(db.as_deref()).await?;
+    if patronus_network::ha_standby::passive(&store).await {
+        anyhow::bail!("this node is a passive HA standby: the Wi-Fi radios are held");
+    }
     let n = seg_wifi::network_by_name(&store, &name)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?

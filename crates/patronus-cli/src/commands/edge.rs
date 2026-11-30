@@ -447,10 +447,12 @@ pub mod agent {
     }
 
     async fn apply_all(store: &ConfigStore) -> Result<()> {
-        wireguard::WireGuardApplier::default()
-            .apply(store)
-            .await
-            .map_err(|e| anyhow!("WireGuard: {e}"))?;
+        patronus_network::ha_standby::Held::new(std::sync::Arc::new(
+            wireguard::WireGuardApplier::default(),
+        ))
+        .apply(store)
+        .await
+        .map_err(|e| anyhow!("WireGuard: {e}"))?;
         patronus_firewall::FirewallApplier
             .apply(store)
             .await

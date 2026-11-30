@@ -105,6 +105,22 @@ impl SystemManager {
         self
     }
 
+    /// Apply what `ha.standby` changes: the sysctls (forwarding) and every held subsystem, in
+    /// boot phase order. A failure names the applier.
+    pub async fn apply_standby_change(&self, store: &ConfigStore) -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        for a in &self.appliers {
+            if a.name() != "sysctl" && !patronus_network::ha_standby::is_held(a.name()) {
+                continue;
+            }
+            match a.apply(store).await {
+                Ok(r) => out.extend(r.applied.into_iter().map(|l| format!("{}: {l}", a.name()))),
+                Err(e) => return Err(format!("{}: {e}", a.name())),
+            }
+        }
+        Ok(out)
+    }
+
     async fn apply_all(&self, store: &ConfigStore) -> Result<Vec<String>, String> {
         let mut out = Vec::new();
         for a in &self.appliers {

@@ -96,6 +96,11 @@ pub mod shaping;
 
 #[cfg(feature = "ha")]
 pub mod ha;
+#[cfg(feature = "ha")]
+pub mod ha_maint;
+pub mod ha_standby;
+#[cfg(feature = "ha")]
+pub mod ha_sync;
 
 pub mod svc;
 pub mod v6follow;
@@ -195,7 +200,8 @@ pub fn vpn_appliers() -> Vec<std::sync::Arc<dyn patronus_config::Applier>> {
     v.push(std::sync::Arc::new(wireguard::WireGuardApplier::default()));
     #[cfg(feature = "ipsec")]
     v.push(std::sync::Arc::new(ipsec::IpsecApplier::default()));
-    v
+    // HA passive standby: VPNs idle while `ha.standby = passive` (crate::ha_standby)
+    ha_standby::hold_all(v, &lan::LanEnv::system().services)
 }
 
 #[cfg(feature = "dns")]
