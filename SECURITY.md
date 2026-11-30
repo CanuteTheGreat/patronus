@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report security problems in Patronus privately by e-mail to **security@errant.solutions**. Do not open a public issue for a
+Please report security problems in Patronus privately by e-mail to **security@support.errant.solutions**. Do not open a public issue for a
 vulnerability. If you want to encrypt your report, use the OpenPGP key published at
 https://patronus.errant.solutions/signing-key.asc (fingerprint below).
 
