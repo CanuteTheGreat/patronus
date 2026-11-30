@@ -565,6 +565,7 @@ act_station() { # one live station of the current act_round line: $m $sig $bytes
     elif { [ "$a_mob" = 1 ] || [ "$a_act" = 1 ]; } && { [ "$a_bcn" = 0 ] || [ -f "$SD/norep-$m" ] || [ $((t - $(cat "$SD/areq-$m" 2>/dev/null || echo 0))) -ge 15 ]; }; then
       # nothing known about the other units: ask (soft): it measures them itself
       wt=$ABTMEVERY; i=1; while [ "$i" -lt "$bn" ] && [ "$wt" -lt "$ABTMMAX" ]; do wt=$((wt * 2)); i=$((i + 1)); done; [ "$wt" -le "$ABTMMAX" ] || wt=$ABTMMAX
+      [ -f "$SD/no7-$m" ] && [ "$wt" -lt 1800 ] && wt=1800   # it said "no suitable candidate": blind requests are rare from then on
       if [ "$bt" -eq 0 ] || [ $((t - bt)) -ge "$wt" ]; then
         acli "$ifn" bss_tm_req "$m" pref=1 abridged=1 valid_int=255 $cl
         bt=$t; bn=$((bn + 1)); act=btm; why="poor for $a_pf s ($([ $a_mob = 1 ] && echo "lost $((a_sl - sig)) dB lately" || echo "in use, $a_rate kbit/s")), nothing known about the other units: asked to move, it measures them itself (try $bn)"
