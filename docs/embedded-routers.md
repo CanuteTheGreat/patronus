@@ -1690,7 +1690,7 @@ Changes (`libexec/patronus/ap-steer`, `act_round`/`act_station`; the header comm
   station landed (signal before and after). The other unit is `AP_STEER_PEERS` or found from the neighbour table.
 - Every decision about a poor station is a JSON line in `/var/lib/patronus/ap-steer/decisions` (signal, slow average,
   seconds poor, evidence, what it hears elsewhere, action, reason; newest `AP_STEER_DECISIONS`) and a log line.
-  `AP_STEER_DRYRUN=on` records the decisions and sends nothing. `AP_STEER_ACTIVE=off` turns it off.
+  `AP_STEER_DRYRUN=on` records the decisions, asks stations what they hear (a measurement) and moves nobody. `AP_STEER_ACTIVE=off` turns it off.
 - `AP_REJECT_RSSI5` / `AP_REJECT_RSSI24` (-85 / -90 dBm, 0 = off): hostapd `rssi_reject_assoc_rssi`, a station weaker
   than that is not let in (30 s per refusal) so it tries the other unit or band; connected stations are untouched.
 - Proof: host tests with recorded traces (the walk away: asked 15 s after -70 dBm, accept, landed; ignore -> forced;

@@ -469,7 +469,7 @@ status() { settings; t=$(now)
 # just sent here (that unit says so, ap-coord peerlink) or that came back after being moved: held AP_STEER_ACTIVE_HOLD s (600),
 # doubling per return in a row (no ping-pong); the hold never keeps a station below AP_STEER_ACTIVE_POOR where it is (someone
 # walking back the way they came is not ping-pong). AP_STEER_ACTIVE=off turns it off, AP_STEER_ACTIVE_LEGACY=off the one disconnect,
-# AP_STEER_DRYRUN=on only records what it would do (observe mode). Every decision about a poor station goes to
+# AP_STEER_DRYRUN=on only records what it would do and asks stations what they hear (observe mode). Every decision about a poor station goes to
 # $DB/decisions (JSON lines: signal, what it hears elsewhere, action, why) and to the log with its time.
 adump() { # BSS -> "mac signal bytes connected inactive_ms" per station
   if [ -n "${AP_STEER_DUMP_DIR:-}" ]; then cat "$AP_STEER_DUMP_DIR/$1" 2>/dev/null; else iw dev "$1" station dump 2>/dev/null; fi | awk '
@@ -583,7 +583,7 @@ a_measure() { # ask the station what it hears of the other units (beacon request
   if [ "$n" -ge 2 ] && [ ! -f "$SD/rep-$m" ]; then echo "$t" > "$SD/norep-$m"; adec measure "did not answer 2 beacon requests: treated as a station without 802.11k"; return 0; fi
   case "$REPORT" in table) md=02 ch=255;; passive) md=00 ch=$2;; *) md=01 ch=$2;; esac
   sh=$(ssidhex "$(ssid_of "$ifn" | sed 's/_/ /g')"); req="$(hex2 "$1")$(hex2 "$ch")00003200${md}ffffffffffff00$(hex2 $(( ${#sh} / 2 )))${sh}020100"
-  [ "$DRY" = 1 ] || $CLI -p "$CTRL" -i "$ifn" req_beacon "$m" "$req" > /dev/null 2>&1
+  $CLI -p "$CTRL" -i "$ifn" req_beacon "$m" "$req" > /dev/null 2>&1   # a measurement, harmless: also in observe mode
   echo "$t" > "$SD/areq-$m"; echo $((n + 1)) > "$SD/areqn-$m"; adec measure "asked what it hears (beacon report on channel $2, request $((n + 1)))"; }
 act_round() {
   settings; [ "$ACT" = 1 ] || return 0; mkdir -p "$SD"; t=$(now); events
