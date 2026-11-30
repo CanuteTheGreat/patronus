@@ -1678,12 +1678,12 @@ Changes (`libexec/patronus/ap-steer`, `act_round`/`act_station`; the header comm
   naming that unit's BSS first (no disconnect); ignored or accepted-but-still-here after `AP_STEER_ACTIVE_ESCALATE` s
   (25): once more with "disassociation imminent" in 10 s, and this unit refuses the station for 20 s after it; a
   station that answered "no suitable candidate" is never forced; (2) no report and the station is moving (lost 4 dB
-  lately) or in use: a plain request to every other BSS of the SSID (the station measures), repeated after 45 s,
+  lately) or in use, and 5 dB below the poor level: a plain request to every other BSS of the SSID (the station measures), repeated after 45 s,
   doubling per decline to 900 s; a report showing nowhere better stops asking for 5 minutes; (3) no 802.11v: only
   below -78 dBm and when its own report shows another unit 15 dB better and at -75 dBm or better there: one disconnect
   (refused here 20 s), once per 5 minutes. Never into nothing.
 - No ping-pong: a station that joined less than 60 s ago, one the other unit just sent here, and one that came back
-  after this unit moved it away are held 600 s (doubling per return, up to 1 h); the hold never keeps a station below
+  after this unit moved it away are held 600 s (doubling per return or landing weaker, up to 6 h); the hold never keeps a station below
   -78 dBm where it is (walking back the way you came is not ping-pong).
 - `ap-coord peerlink` (TCP 47281, LAN, busybox nc, one text message every 5 s, strictly parsed): each unit sends the
   other its live stations (band, signal) and the stations it moved away. Used for the hold and to log where a moved

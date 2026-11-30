@@ -505,8 +505,8 @@ act_station() { # one live station of the current act_round line: $m $sig $bytes
   [ "$tp" -gt 0 ] && a_sl=$(( (sl * 7 + sig - 4) / 8 )) || a_sl=$sig
   [ "$sig" -ne 0 ] || { echo "$ws $bt $bn $be $kt $ho $bytes $t $dr $s0 $sl $mt $nr $rc" > "$SD/act-$m"; return 0; }
   # back here after this unit moved it away (it joined again after it left): it stays here, held longer each time in a row
-  if [ "$mt" -gt 0 ] && [ "$conn" -lt $((t - mt + 30)) ]; then rc=$((rc + 1)); h=$AHOLD; i=1; while [ "$i" -lt "$rc" ] && [ "$h" -lt 3600 ]; do h=$((h * 2)); i=$((i + 1)); done
-    [ "$h" -le 3600 ] || h=3600; ho=$((t + h)); away=$((t - mt)); mt=0; a_rate=0
+  if [ "$mt" -gt 0 ] && [ "$conn" -lt $((t - mt + 30)) ]; then rc=$((rc + 1)); h=$AHOLD; i=1; while [ "$i" -lt "$rc" ] && [ "$h" -lt 21600 ]; do h=$((h * 2)); i=$((i + 1)); done
+    [ "$h" -le 21600 ] || h=21600; ho=$((t + h)); away=$((t - mt)); mt=0; a_rate=0
     adec returned "came back $away s after this unit moved it away (time $rc in a row): not steered again for $h s"; fi
   # poor: at or below the threshold; ends only 4 dB above it
   if [ "$sig" -le "$thr" ]; then [ "$ws" -gt 0 ] || { ws=$t; be=0; { [ "$bt" -gt 0 ] && [ $((t - bt)) -lt "$ABTMMAX" ]; } || { bn=0; bt=0; }; rm -f "$SD/rep-$m" "$SD/btm-$m" "$SD/areq-$m" "$SD/areqn-$m" "$SD/norep-$m" "$SD/no7-$m" "$SD/stay-$m"; }
@@ -559,6 +559,7 @@ act_station() { # one live station of the current act_round line: $m $sig $bytes
         kt=$t; act=kick; why="no 802.11v, $sig dBm for $a_pf s, $rb hears it at $a_rd dBm ($a_bet dB better): refused here for $ABLOCK s so it joins there"
       elif [ "$kt" -gt 0 ] && [ $((t - kt)) -lt "$AKICK" ]; then why="disconnected once $((t - kt)) s ago: not again within $AKICK s"
       else why="no 802.11v and no proof of a clearly better unit (needs below $APOOR dBm and a report $ALEGMARGIN dB better): left alone"; fi
+    elif [ "$sig" -gt $((thr - 5)) ]; then why="poor, but nothing known about the other units and not yet 5 dB below the threshold: no blind request"
     elif { [ "$a_mob" = 1 ] || [ "$a_act" = 1 ]; } && { [ "$a_bcn" = 0 ] || [ -f "$SD/norep-$m" ] || [ $((t - $(cat "$SD/areq-$m" 2>/dev/null || echo 0))) -ge 15 ]; }; then
       # nothing known about the other units: ask (soft): it measures them itself
       wt=$ABTMEVERY; i=1; while [ "$i" -lt "$bn" ] && [ "$wt" -lt "$ABTMMAX" ]; do wt=$((wt * 2)); i=$((i + 1)); done; [ "$wt" -le "$ABTMMAX" ] || wt=$ABTMMAX
@@ -620,7 +621,7 @@ peer_in() { # what the other unit told this one (ap-coord peerlink): who it just
   awk '$1 == "M" && $3 + 0 >= '"$((t - 900))"' { print $2, $3, $4, $5 }' "$OUTD/peer-sta" | while read -r pm pt psg prc; do
     grep -q "^$pm " "$SD/anow" || continue
     [ -f "$SD/pheld-$pm" ] && [ "$(cat "$SD/pheld-$pm")" = "$pt" ] && continue
-    echo "$pt" > "$SD/pheld-$pm"; h=$AHOLD; i=0; while [ "$i" -lt "${prc:-0}" ] && [ "$h" -lt 3600 ]; do h=$((h * 2)); i=$((i + 1)); done
+    echo "$pt" > "$SD/pheld-$pm"; h=$AHOLD; i=0; while [ "$i" -lt "${prc:-0}" ] && [ "$h" -lt 21600 ]; do h=$((h * 2)); i=$((i + 1)); done
     ph=0; [ -f "$SD/act-$pm" ] && read -r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 < "$SD/act-$pm"
     echo "${a1:-0} ${a2:-0} ${a3:-0} ${a4:-0} ${a5:-0} $((t + h)) ${a7:--1} ${a8:-0} ${a9:-0} ${a10:-0} ${a11:-$(grep "^$pm " "$SD/anow" | cut -d' ' -f2)} ${a12:-0} ${a13:-0} ${a14:-0}" > "$SD/act-$pm"
   done
@@ -630,7 +631,11 @@ peer_in() { # what the other unit told this one (ap-coord peerlink): who it just
     ln=$(awk -v m="$mm" '$1 == "S" && $2 == m { print $3, $4; exit }' "$OUTD/peer-sta"); [ -n "$ln" ] || continue
     set -- $ln; lb=$1; lsig=$2; echo "$mm $mt0" >> "$SD/landed"
     m=$mm; ifn=-; sig=$lsig; a_band=$lb; a_sl=$lsig; a_pf=0; conn=0; a_rate=0; a_btm=0; a_bcn=0; a_ev=none; a_rd=; a_rb=; a_bet=
-    adec landed "now on the other unit's $lb GHz at $lsig dBm there (was $ms dBm here, moved $((t - mt0)) s ago)"; done < "$SD/moved"; true; }
+    adec landed "now on the other unit's $lb GHz at $lsig dBm there (was $ms dBm here, moved $((t - mt0)) s ago)"
+    if [ "$lsig" -lt $((ms - 2)) ] && [ -f "$SD/act-$mm" ]; then   # it landed somewhere worse: the same as a return, this unit holds it longer
+      read -r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 < "$SD/act-$mm"; a14=$(( ${a14:-0} + 1 )); h=$AHOLD; i=1; while [ "$i" -lt "$a14" ] && [ "$h" -lt 21600 ]; do h=$((h * 2)); i=$((i + 1)); done
+      echo "$a1 $a2 $a3 $a4 $a5 $((t + h)) $a7 $a8 $a9 $a10 $a11 $a12 $a13 $a14" > "$SD/act-$mm"; adec landed-worse "it landed $((ms - lsig)) dB weaker than it was here (time $a14): not moved again for $h s"; fi
+    done < "$SD/moved"; true; }
 peer_out() { # what this unit tells the other: its live stations and the ones it just moved away
   key=$(own_bssids | head -1 | cut -d: -f2-); [ -n "$key" ] || return 0
   { echo "PL1 $key $t"; while read -r pm psg pb pc pi pifn; do echo "S $pm $(band_of "$pifn") $psg"; done < "$SD/anow"

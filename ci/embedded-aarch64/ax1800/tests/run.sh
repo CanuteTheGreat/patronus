@@ -890,7 +890,7 @@ grep -q centr_freq "$A/two/ap24.conf" && no "ap: 2.4 GHz config got a 5 GHz cent
 # by the other unit.
 AS=$ST; rm -rf "$AS/state" "$AS/db"; : > "$AS/cli.log"; : > "$AS/out"; rm -f "$AS/run/peer-sta"
 M1=aa:00:00:00:00; ASLAST=0
-printf '%s\n%s\n' "$BTM" "$BCN" > "$AS/sta/$M1:11"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:12"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:13"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:14"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:1c"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:1d"
+printf '%s\n%s\n' "$BTM" "$BCN" > "$AS/sta/$M1:11"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:12"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:13"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:14"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:1c"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:1d"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:20"
 echo "$BTM" > "$AS/sta/$M1:15"; echo "$BTM" > "$AS/sta/$M1:1e"; echo "$BTM" > "$AS/sta/$M1:16"; echo "$BTM" > "$AS/sta/$M1:1a"; echo "$BTM" > "$AS/sta/$M1:1b"
 echo "$BCN" > "$AS/sta/$M1:17"; cp "$AS/sta/$M1:17" "$AS/sta/$M1:18"; cp "$AS/sta/$M1:17" "$AS/sta/$M1:19"
 walk() { # N: the walk away: strong, then falling past -70 at 5015, poor and worse
@@ -907,25 +907,27 @@ fdbhead
 actrace() { # FROM TO [extras]: the whole scene
   for n in $(seq $1 5 $2); do
     w=$(walk $n)
+    [ "$n" -lt 5040 ] && stsay wl5-m $M1:20 $w $((n * 100000)) 700
     if [ "$n" -lt 5040 ]; then stsay wl5-m $M1:11 $w $((n * 100000)) 700; elif [ "$n" -ge 5100 ] && [ "$n" -lt 5200 ]; then stsay wl5-m $M1:11 -75 $((n * 100000)) $((n - 5090)); fi
     stsay wl5-m $M1:12 $w $((n * 100000)) 700; stsay wl5-m $M1:13 $w $((n * 100000)) 700; stsay wl5-m $M1:14 $w $((n * 100000)) 700
-    if [ "$n" -lt 5010 ]; then stsay wl24-m $M1:15 -50 $((n * 100000)) 700; elif [ "$n" -lt 5030 ]; then stsay wl24-m $M1:15 -$((50 + (n - 5005) * 2)) $((n * 100000)) 700; else stsay wl24-m $M1:15 -76 $((n * 100000)) 700; fi
+    if [ "$n" -lt 5010 ]; then stsay wl24-m $M1:15 -50 $((n * 100000)) 700; elif [ "$n" -lt 5030 ]; then stsay wl24-m $M1:15 -$((50 + (n - 5005) * 2)) $((n * 100000)) 700; else stsay wl24-m $M1:15 -79 $((n * 100000)) 700; fi
     stsay wl5-m $M1:16 -76 5000 700; stsay wl5-m $M1:1a -80 $((n * 100000)) 700; stsay wl5-m $M1:1b -55 $((n * 100000)) 700
     for k in 17 18 19; do stsay wl5-m $M1:$k -82 $((n * 100000)) 700; done
-    if [ $(( (n - 5000) / 20 % 2 )) = 0 ]; then stsay wl5-m $M1:1e -74 $((n * 100000)) 700; else stsay wl5-m $M1:1e -62 $((n * 100000)) 700; fi   # hovers around the threshold
+    if [ $(( (n - 5000) / 20 % 2 )) = 0 ]; then stsay wl5-m $M1:1e -77 $((n * 100000)) 700; else stsay wl5-m $M1:1e -62 $((n * 100000)) 700; fi   # hovers around the threshold
     [ "$n" -ge 5100 ] && { stsay wl5-m $M1:1c -75 $((n * 100000)) 700; stsay wl5-m $M1:1d -82 $((n * 100000)) 700; }
     asr $n "${3:-}"; done; }
 rep() { # TIME MAC OTHER_DBM OWN_DBM: the beacon report a station sends
   { echo "$1 wl5-m BEACON-RESP-RX $2 1 00 $(evh 94:00:00:00:00:01 $4)"; echo "$1 wl5-m BEACON-RESP-RX $2 1 00 $(evh 06:aa:bb:cc:11:11 $3)"; } >> "$AS/state/events"; }
 actrace 5000 5020 "AP_STEER_DRYRUN=0"
 mkdir -p "$AS/state"
-for k in 11 12 13; do rep 5022 $M1:$k -52 -76; done; rep 5022 $M1:14 -72 -76; rep 5022 $M1:17 -60 -82; rep 5022 $M1:18 -70 -82; rep 5022 $M1:19 -80 -82
+for k in 11 12 13; do rep 5022 $M1:$k -52 -76; done; rep 5022 $M1:14 -72 -76; rep 5022 $M1:20 -52 -76; rep 5022 $M1:17 -60 -82; rep 5022 $M1:18 -70 -82; rep 5022 $M1:19 -80 -82
 actrace 5025 5030
 echo "5033 wl5-m BSS-TM-RESP $M1:11 dialog_token=1 status_code=0 bss_termination_delay=0 target_bssid=06:aa:bb:cc:11:11" >> "$AS/state/events"
 echo "5033 wl5-m BSS-TM-RESP $M1:13 dialog_token=1 status_code=7 bss_termination_delay=0" >> "$AS/state/events"
+echo "5033 wl5-m BSS-TM-RESP $M1:20 dialog_token=1 status_code=0 bss_termination_delay=0 target_bssid=06:aa:bb:cc:11:11" >> "$AS/state/events"
 actrace 5035 5045
 # the station is on the other unit now; its signal there (the other unit's message, ap-coord peerlink)
-printf 'R 5046 83:c4:12:83:d7\nS %s:11 5 -52\n' "$M1" > "$AS/run/peer-sta"
+printf 'R 5046 83:c4:12:83:d7\nS %s:11 5 -52\nS %s:20 5 -90\n' "$M1" "$M1" > "$AS/run/peer-sta"
 actrace 5050 5095
 { printf 'R 5100 83:c4:12:83:d7\nM %s:1c 5090 -77 0\nM %s:1d 5090 -77 0\n' "$M1" "$M1"; } > "$AS/run/peer-sta"
 actrace 5100 5105; rep 5107 $M1:1d -58 -82; actrace 5110 5310
@@ -963,6 +965,8 @@ grep -q "$M1:1c" "$AS/cli.log" && no "active steering: steered a station the oth
   || ok "active steering: a station the other unit just sent here is held (600 s), not sent back"
 [ "$(al $M1:1e bss_tm_req | wc -l)" -le 4 ] && [ "$(al $M1:1e bss_tm_req | wc -l)" -ge 1 ] && ok "active steering: a station hovering around the threshold keeps its back-off across short recoveries ($(al $M1:1e bss_tm_req | wc -l) requests in 310 s, not one per dip)" || no "active steering: flapping station asked $(al $M1:1e bss_tm_req | wc -l) times"
 al $M1:1d bss_tm_req | head -1 | grep . >/dev/null && ok "active steering: the hold never keeps a station below -78 dBm where it is (walking back the way it came is not ping-pong)" || no "active steering: held station at -82 dBm was not steered"
+grep '"mac":"aa:00:00:00:00:20".*"action":"landed-worse".*landed 16 dB weaker than it was here (time 1): not moved again for 600 s' "$AS/db/decisions" >/dev/null \
+  && ok "active steering: a station that landed on the other unit 16 dB weaker is held here 600 s (doubling), so a bad move is not repeated every few minutes" || { no "active steering: landed-worse"; grep ':20"' "$AS/db/decisions" | tail -3; }
 bad=$(grep '^ap-steer:' "$AS/out" | head -1); [ -z "$bad" ] && grep -q '^1970-01-01 [0-9:]* ap-steer: aa:00:00:00:00:11 btm' "$AS/out" && ok "ap-steer: every log line starts with its date and time" || { no "ap-steer: untimestamped log line: $bad"; tail -3 "$AS/out"; }
 python3 - "$AS/db/decisions" <<'PY' && ok "active steering: the decision records are valid JSON with signal, evidence, other unit's signal, action and reason" || no "active steering: decisions file is not valid JSON"
 import json,sys
