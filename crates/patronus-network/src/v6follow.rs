@@ -532,14 +532,75 @@ pub fn active_devs(table4250: &[RouteJson], main: &[RouteJson]) -> BTreeSet<Stri
         .collect()
 }
 
+/// Table of the IPv6 default route that follows the active uplink (see [`v6_default_plan`]).
+pub const V6_TABLE: u32 = 4251;
+/// Rule preferences of that table: outside the routes phase's own range (31000-31999, which it
+/// prunes) and before the main table's 32766.
+pub const V6_RULE_PREF_MAIN: u32 = 32000;
+pub const V6_RULE_PREF_TABLE: u32 = 32010;
+
+/// The uplinks the gateway monitor says carry the traffic now (rank 0 of
+/// [`crate::relay::gateway_ranks`]): the gateway groups are usually IPv4 only, and the IPv4
+/// monitor is what notices a dead line whose modem keeps the link (and its IPv6 router
+/// advertisements) up. Empty when no group decides.
+pub fn active_from_ranks(ranks: &std::collections::BTreeMap<String, u32>) -> BTreeSet<String> {
+    if !ranks.values().any(|r| *r != 0) {
+        // a single uplink or no group: nothing to choose between
+        return BTreeSet::new();
+    }
+    ranks
+        .iter()
+        .filter(|(_, r)| **r == 0)
+        .map(|(d, _)| d.clone())
+        .collect()
+}
+
+/// IPv6 default routes that must replace the main table's while `active` uplinks carry the
+/// traffic: `None` when the main table's best default already leaves through an active uplink
+/// (or nothing is known), so a router on its primary line keeps the kernel untouched; `None`
+/// as well when no active uplink has an IPv6 router (never route IPv6 into a link that cannot
+/// carry it, such as a backup that is gone).
+pub fn v6_default_plan(active: &BTreeSet<String>, main: &[RouteJson]) -> Option<Vec<RouteJson>> {
+    if active.is_empty() {
+        return None;
+    }
+    let defaults: Vec<&RouteJson> = main
+        .iter()
+        .filter(|r| {
+            (r.dst == "default" || r.dst == "::/0") && r.dev.is_some() && r.gateway.is_some()
+        })
+        .collect();
+    let best = defaults.iter().map(|r| r.metric.unwrap_or(1024)).min()?;
+    if defaults
+        .iter()
+        .filter(|r| r.metric.unwrap_or(1024) == best)
+        .any(|r| r.dev.as_ref().is_some_and(|d| active.contains(d)))
+    {
+        return None;
+    }
+    let mut via: Vec<RouteJson> = defaults
+        .into_iter()
+        .filter(|r| r.dev.as_ref().is_some_and(|d| active.contains(d)))
+        .cloned()
+        .collect();
+    if via.is_empty() {
+        return None;
+    }
+    via.sort_by_key(|r| r.metric.unwrap_or(1024));
+    via.truncate(1);
+    Some(via)
+}
+
 // ---------------------------------------------------------------------------
 // parsing of `ip -j` output and of dhcpcd's hook state
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct RouteJson {
     #[serde(default)]
     pub dst: String,
+    #[serde(default)]
+    pub gateway: Option<String>,
     #[serde(default)]
     pub dev: Option<String>,
     #[serde(default)]
@@ -548,7 +609,7 @@ pub struct RouteJson {
     pub nexthops: Vec<NextHopJson>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct NextHopJson {
     #[serde(default)]
     pub dev: Option<String>,
@@ -796,6 +857,86 @@ pub fn live_addrs() -> Result<Vec<LanAddr>> {
     parse_addrs(&out)
 }
 
+/// Put the IPv6 default of the active uplink into [`V6_TABLE`] (with the wg-quick style rule
+/// pair) or take it all away again. Returns a line for the report when something changed.
+fn apply_v6_default(active: &BTreeSet<String>) -> std::result::Result<Option<String>, String> {
+    let main = parse_routes(&ip_out(&["-j", "-6", "route", "show", "default"]).unwrap_or_default());
+    let have = parse_routes(
+        &ip_out(&["-j", "-6", "route", "show", "table", &V6_TABLE.to_string()]).unwrap_or_default(),
+    );
+    let rules = ip_out(&["-6", "rule", "show"]).unwrap_or_default();
+    let has_rule = |pref: u32| rules.lines().any(|l| l.starts_with(&format!("{pref}:")));
+    let ip = |args: &[&str]| -> std::result::Result<(), String> {
+        let a: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        run("ip", &a).map(|_| ()).map_err(|e| e.to_string())
+    };
+    let table = V6_TABLE.to_string();
+    match v6_default_plan(active, &main) {
+        Some(want) => {
+            let r = &want[0];
+            let (gw, dev) = (
+                r.gateway.clone().unwrap_or_default(),
+                r.dev.clone().unwrap_or_default(),
+            );
+            let same = have.len() == 1
+                && have[0].gateway.as_deref() == Some(gw.as_str())
+                && have[0].dev.as_deref() == Some(dev.as_str());
+            let mut changed = false;
+            if !same {
+                ip(&[
+                    "-6", "route", "replace", "default", "via", &gw, "dev", &dev, "table", &table,
+                    "metric", "1",
+                ])?;
+                changed = true;
+            }
+            if !has_rule(V6_RULE_PREF_MAIN) {
+                ip(&[
+                    "-6",
+                    "rule",
+                    "add",
+                    "pref",
+                    &V6_RULE_PREF_MAIN.to_string(),
+                    "lookup",
+                    "main",
+                    "suppress_prefixlength",
+                    "0",
+                ])?;
+                changed = true;
+            }
+            if !has_rule(V6_RULE_PREF_TABLE) {
+                ip(&[
+                    "-6",
+                    "rule",
+                    "add",
+                    "pref",
+                    &V6_RULE_PREF_TABLE.to_string(),
+                    "lookup",
+                    &table,
+                ])?;
+                changed = true;
+            }
+            Ok(changed.then(|| {
+                format!("IPv6 default route follows the active uplink: via {gw} dev {dev}")
+            }))
+        }
+        None => {
+            let mut changed = false;
+            // rules first: without them the table is never consulted
+            for pref in [V6_RULE_PREF_TABLE, V6_RULE_PREF_MAIN] {
+                if has_rule(pref) {
+                    ip(&["-6", "rule", "del", "pref", &pref.to_string()])?;
+                    changed = true;
+                }
+            }
+            if !have.is_empty() {
+                ip(&["-6", "route", "flush", "table", &table])?;
+                changed = true;
+            }
+            Ok(changed.then(|| "IPv6 default route back to the main table".to_string()))
+        }
+    }
+}
+
 fn live_active() -> BTreeSet<String> {
     let t = ip_out(&["-j", "-6", "route", "show", "table", "4250"]).unwrap_or_default();
     let m = ip_out(&["-j", "-6", "route", "show", "default"]).unwrap_or_default();
@@ -1016,6 +1157,9 @@ impl V6FollowApplier {
             rep.applied("IPv6 prefix following is off: placeholders removed");
         }
         self.apply_nat(&[], rep);
+        if let Ok(Some(l)) = apply_v6_default(&BTreeSet::new()) {
+            rep.applied(l);
+        }
     }
 
     fn apply_nat(&self, rules: &[(String, Ipv6Network)], rep: &mut ApplyReport) {
@@ -1098,7 +1242,15 @@ impl V6FollowApplier {
             return Ok((rep, Vec::new(), BTreeSet::new()));
         }
         let addrs = live_addrs()?;
-        let active = live_active();
+        let mut active = active_from_ranks(&crate::relay::gateway_ranks(store).await);
+        if active.is_empty() {
+            active = live_active();
+        }
+        match apply_v6_default(&active) {
+            Ok(Some(l)) => rep.applied(l),
+            Ok(None) => {}
+            Err(e) => rep.warn(format!("IPv6 default route: {e}")),
+        }
         let state = self.load_state();
         let withdraw = s.n("withdraw_secs").clamp(60, 86_400) as u32;
         let p = plan(&Input {
@@ -1467,6 +1619,64 @@ mod tests {
         }];
         let p = run_plan(&addrs, &["w2"], &State::default(), 1500);
         assert!(matches!(p.ops.as_slice(), [Op::Drop { .. }]));
+    }
+
+    fn rt(dev: &str, gw: &str, metric: u32) -> RouteJson {
+        RouteJson {
+            dst: "default".into(),
+            gateway: Some(gw.into()),
+            dev: Some(dev.into()),
+            metric: Some(metric),
+            nexthops: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_ipv4_monitor_decides_the_active_uplink() {
+        let m = |v: &[(&str, u32)]| v.iter().map(|(d, r)| (d.to_string(), *r)).collect();
+        // kingscross: cable marked down by the monitor, Starlink active
+        assert_eq!(
+            active_from_ranks(&m(&[("ens19", crate::relay::RANK_DOWN), ("wlan0", 0)])),
+            BTreeSet::from(["wlan0".to_string()])
+        );
+        // primary up: the backup (tier 2) is not active
+        assert_eq!(
+            active_from_ranks(&m(&[("ens19", 0), ("wlan0", 3)])),
+            BTreeSet::from(["ens19".to_string()])
+        );
+        // one uplink or no group: the monitor does not choose
+        assert!(active_from_ranks(&m(&[("ens19", 0)])).is_empty());
+        assert!(active_from_ranks(&m(&[])).is_empty());
+    }
+
+    #[test]
+    fn the_ipv6_default_follows_the_active_uplink_only_when_needed() {
+        // the modem keeps the cable link and its advertisements up while the line is dead
+        let main = vec![
+            rt("ens19", "fe80::21c:73ff:fe00:99", 10),
+            rt("wlan0", "fe80::7624:9fff:fe9a:23bb", 1024),
+        ];
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        // on the primary: the kernel is left alone
+        assert_eq!(v6_default_plan(&set(&["ens19"]), &main), None);
+        // failover: Starlink's router becomes the IPv6 default
+        let p = v6_default_plan(&set(&["wlan0"]), &main).expect("override");
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].dev.as_deref(), Some("wlan0"));
+        assert_eq!(p[0].gateway.as_deref(), Some("fe80::7624:9fff:fe9a:23bb"));
+        // the backup is gone (dish packed away): never route IPv6 into it
+        assert_eq!(v6_default_plan(&set(&["wlan0"]), &main[..1]), None);
+        // nothing known: nothing changes
+        assert_eq!(v6_default_plan(&BTreeSet::new(), &main), None);
+        // an on-link default without a router is not a next hop to copy
+        let onlink = vec![
+            RouteJson {
+                gateway: None,
+                ..rt("wlan0", "", 1)
+            },
+            main[0].clone(),
+        ];
+        assert_eq!(v6_default_plan(&set(&["wlan0"]), &onlink), None);
     }
 
     #[test]
