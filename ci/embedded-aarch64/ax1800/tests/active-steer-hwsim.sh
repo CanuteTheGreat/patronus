@@ -114,7 +114,7 @@ say "A=$BSSA B=$BSSB station=$STAMAC"
 # (Debian here, Alpine on the unit) has no -k ("nc: invalid option -- 'k'", persistent listen is -ll), so the listener never
 # starts and the units never hear each other. FINDING below; NC_SHIM=1 (default) maps -lk to -ll so the rest can be proven.
 FINDINGS=
-if timeout 2 busybox nc -lk -p 47999 2>&1 | grep -q "invalid option"; then
+if timeout 2 busybox nc -lk -p 47999 2>&1 | grep "invalid option" >/dev/null; then
   say "FINDING: busybox nc has no -k: ap-coord peerlink run's listener (nc -lk) cannot start"
   FINDINGS="busybox nc rejects -k (nc -lk in ap-coord peerlink_run): the peer link listener never starts, so hold-after-arrival and 'landed' never work;"
   if [ "${NC_SHIM:-1}" = 1 ]; then
@@ -187,7 +187,7 @@ echo "hostapd A sees: $(hcli A sta $STAMAC | grep -E '^(ext_capab|rrm_enabled_ca
 ns sta ping -c 3 -W 1 $SRV >/dev/null && say "station reaches the server through A" || bad "no ping through A"
 board A 0; board B 0; start_steer A; start_steer B
 wcli set bss_transition 1 >/dev/null 2>&1 || true
-sleep 3; ns apA ss -ltn 2>/dev/null | grep -q 47281 && say "peer link listening on 47281 in apA" || bad "nothing listens on 47281 in apA (peer link): $(tail -2 $L/peerlink-A.log | tr '\n' ' ')"
+sleep 3; ns apA ss -ltn 2>/dev/null | grep 47281 >/dev/null && say "peer link listening on 47281 in apA" || bad "nothing listens on 47281 in apA (peer link): $(tail -2 $L/peerlink-A.log | tr '\n' ' ')"
 
 pw() { ns ap$1 iw dev wl$1 set txpower limit $(($2 * 100)); }
 pw A 30; pw B 30
@@ -225,7 +225,7 @@ reset_to() { # A|B [nobtm]: steering off, forget the station, associate it afres
   local t o; t=$(to_bss $1); [ "$1" = A ] && o=$BSSB || o=$BSSA; board A 0; board B 0; sleep 7
   for x in A B; do cd $W/st-$x; rm -f act-* rep-* rep5-* btm-* areq-* areqn-* norep-* no7-* stay-* pheld-* cap-* moved landed pblock blocked; cd - >/dev/null; rm -f $R/$x/peer-sta; hcli $x deny_acl DEL_MAC $STAMAC >/dev/null 2>&1; done
   wcli set disable_btm $([ "${2:-}" = nobtm ] && echo 1 || echo 0) >/dev/null 2>&1
-  waitfor "station associated" 60 sh -c "ip netns exec sta wpa_cli -p /run/wpa-sta -i $STAIF status | grep -q wpa_state=COMPLETED"
+  waitfor "station associated" 60 sh -c "ip netns exec sta wpa_cli -p /run/wpa-sta -i $STAIF status | grep wpa_state=COMPLETED" >/dev/null
   if on_bss $t; then wcli bssid_ignore clear >/dev/null; wcli roam $o >/dev/null; for i in $(seq 20); do on_bss $o && break; sleep 0.5; done; sleep 1; fi
   local k; for k in 1 2 3; do wcli bssid_ignore clear >/dev/null; wcli roam $t >/dev/null; for i in $(seq 20); do on_bss $t && break; sleep 0.5; done; on_bss $t && break; done
   wcli bssid_ignore clear >/dev/null; waitfor "station on $1" 5 on_bss $t; sleep 8; }
@@ -259,7 +259,7 @@ ord=0; [ -n "$tb" ] && [ -n "$td" ] && [ "$tb" -le "$td" ] && ord=1
 chk move-decisions-btm-then-departed $ord "A decisions btm@${tb:--} departed@${td:--}; history btm-answer accepted: $(grep -c '"event":"btm-answer".*accepted' $W/db-A/history 2>/dev/null)"
 ld=0; [ -n "$td" ] && [ -n "$tl" ] && [ "$td" -le "$tl" ] && ld=1
 chk move-landed-recorded $ld "A decision landed@${tl:--} (needs B's peer-link share of its stations): $(decs A $T0 $((${t1%.*} + 30)) | awk '$2 == "landed"' | cut -d'|' -f2 | head -1)"
-decs A $T0 $T1 | grep ' btm ' | head -1 | grep -q 'asked to move (no disconnect)' && chk move-btm-plain 1 "request without disassociation imminent" || chk move-btm-plain 0 "no plain 'asked to move' btm decision on A"
+decs A $T0 $T1 | grep ' btm ' | head -1 | grep 'asked to move (no disconnect)' >/dev/null && chk move-btm-plain 1 "request without disassociation imminent" || chk move-btm-plain 0 "no plain 'asked to move' btm decision on A"
 decs A $T0 $T1 | awk '$2 == "btm" { print $3, $4 }' | head -1 | { read -r s k; [ "${s:--0}" -le -10 ] && [ "${k:-0}" -ge 0 ]; } && chk move-poor-signal 1 "signal at the request: $(decs A $T0 $T1 | awk '$2 == "btm" { print $3 " dBm, " $4 " kbit/s" ; exit }')" || chk move-poor-signal 0 "no btm record with a signal at/below -10"
 LAND_T=$t1
 json_add cases "{\"case\":\"move\",\"seconds_to_B\":\"$rt\",\"replies\":$rcv,\"lost\":$lost,\"max_gap_ms\":$gap,\"disconnect_events\":$dis,\"bss_tm_resp_status0\":$tmr,\"decisions_A\":\"$(acts A $T0 $T1)\"}"
@@ -273,7 +273,7 @@ bafter=$(decs B $((${got%.*} + 56)) ${t3%.*} | awk '$2 == "btm" || $2 == "btm-im
 say "decisions B after landing: $bdec"; decs B $T1 ${t3%.*} | head -4 | cut -c1-230
 chk stay-on-B $(on_bss $BSSB && [ "$ev" = 0 ] && echo 1 || echo 0) "on B after ${WATCH:-180} s, connect/disconnect events in the window: $ev"
 chk stay-no-request-from-B-while-held $([ "$bmoves" = 0 ] && echo 1 || echo 0) "move requests sent by B in the 55 s after the landing (HOLD 60): $bmoves; later (hold over, station declines, stays): $bafter"
-decs B $T1 ${t3%.*} | grep -q 'held for\|staying\|not clearly better' && chk stay-B-says-why 1 "B logs why it holds/stays" || chk stay-B-says-why 0 "no 'held for'/'staying' decision on B"
+decs B $T1 ${t3%.*} | grep 'held for\|staying\|not clearly better' >/dev/null && chk stay-B-says-why 1 "B logs why it holds/stays" || chk stay-B-says-why 0 "no 'held for'/'staying' decision on B"
 chk stay-ping $([ "$gap2" -le $GAPMAX ] && echo 1 || echo 0) "lost=$lost2 max_gap_ms=$gap2"
 json_add cases "{\"case\":\"stay\",\"watch_s\":${WATCH:-180},\"connect_events\":$ev,\"requests_from_B_in_hold\":$bmoves,\"requests_from_B_after_hold\":$bafter,\"lost\":$lost2,\"max_gap_ms\":$gap2,\"decisions_B\":\"$bdec\"}"
 logfmt

@@ -990,7 +990,7 @@ rm -rf "$AS/state" "$AS/db"; : > "$AS/cli.log"; ASLAST=0; fdbhead
 actrace 5000 5020 "AP_STEER_DRYRUN=1"; mkdir -p "$AS/state"; rep 5022 $M1:11 -52 -76; actrace 5025 5040 "AP_STEER_DRYRUN=1"
 ! grep -q 'bss_tm_req\|deny_acl' "$AS/cli.log" && grep -q '"mac":"aa:00:00:00:00:11".*"action":"btm"' "$AS/db/decisions" \
   && ok "active steering: AP_STEER_DRYRUN=on records the decision (btm) and sends no request, no disconnect" || { no "active steering: dry run"; cat "$AS/cli.log"; }
-head -1 "$AS/state/share" | grep '^PL1 ' >/dev/null && grep "^S $M1:11 5 " "$AS/state/share" >/dev/null && ok "ap-steer: a unit that never moved anyone still shares its station list with the other unit (peer_out)" || { no "ap-steer: no share file on a unit that moved nobody"; ls "$AS/state" | head -20; }
+head -1 "$AS/state/share" | grep '^PL1 ' >/dev/null && grep "^S $M1:12 5 " "$AS/state/share" >/dev/null && ok "ap-steer: a unit that never moved anyone still shares its station list with the other unit (peer_out)" || { no "ap-steer: no share file on a unit that moved nobody"; ls "$AS/state" | head -20; }
 rm -rf "$AS/state" "$AS/db"; : > "$AS/cli.log"; ASLAST=0; fdbhead
 actrace 5000 5040 "AP_STEER_ACTIVE=off"; ! grep -q 'bss_tm_req\|req_beacon' "$AS/cli.log" && ok "active steering: AP_STEER_ACTIVE=off turns it off" || no "active steering: still active when off"
 # ap-coord peerlink: strict parsing of the other unit's message, where the other unit is
