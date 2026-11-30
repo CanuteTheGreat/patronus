@@ -509,7 +509,7 @@ act_station() { # one live station of the current act_round line: $m $sig $bytes
     [ "$h" -le 21600 ] || h=21600; ho=$((t + h)); away=$((t - mt)); mt=0; a_rate=0
     adec returned "came back $away s after this unit moved it away (time $rc in a row): not steered again for $h s"; fi
   # poor: at or below the threshold; ends only 4 dB above it
-  if [ "$sig" -le "$thr" ]; then [ "$ws" -gt 0 ] || { ws=$t; be=0; { [ "$bt" -gt 0 ] && [ $((t - bt)) -lt "$ABTMMAX" ]; } || { bn=0; bt=0; }; rm -f "$SD/rep-$m" "$SD/btm-$m" "$SD/areq-$m" "$SD/areqn-$m" "$SD/norep-$m" "$SD/no7-$m" "$SD/stay-$m"; }
+  if [ "$sig" -le "$thr" ]; then [ "$ws" -gt 0 ] || { ws=$t; be=0; { [ "$bt" -gt 0 ] && [ $((t - bt)) -lt "$ABTMMAX" ]; } || { bn=0; bt=0; }; rm -f "$SD/rep-$m" "$SD/btm-$m" "$SD/areq-$m" "$SD/areqn-$m" "$SD/norep-$m" "$SD/no7-$m" "$SD/stay-$m" "$SD/areqo-$m"; }
   elif [ "$sig" -ge $((thr + 4)) ]; then
     [ "$ws" -gt 0 ] && { a_pf=$((t - ws)); a_ev=none; a_rd=; a_rb=; a_bet=; adec recovered "signal back above $((thr + 4)) dBm after $a_pf s poor"; }; ws=0; be=0; rm -f "$SD/no7-$m" "$SD/stay-$m"; fi
   a_pf=0; [ "$ws" -gt 0 ] && a_pf=$((t - ws))
@@ -536,16 +536,18 @@ act_station() { # one live station of the current act_round line: $m $sig $bytes
       if [ "$a_bcn" = 1 ] && [ "$REPORT" != off ] && [ "$a_pf" -ge 3 ] && [ ! -f "$SD/areq-$m" ]; then a_measure; fi
     elif [ -f "$SD/stay-$m" ] && read -r sy_u sy_s < "$SD/stay-$m" && [ "$sy_u" -gt "$t" ] && [ "$sig" -gt $((sy_s - 6)) ] && ! { [ "$a_ev" = report ] && [ "$a_bet" -ge "$AMARGIN" ]; }; then
       why="its last report showed nowhere better ($sy_s dBm then): not asked again for $((sy_u - t)) s unless it falls 6 dB more"
+    elif [ "$a_ev" = report ] && [ "$ro" -eq 0 ] && [ ! -f "$SD/areqo-$m" ] && a_measure_own; then
+      why="asked what it hears of this unit too (its own view of both, not this unit's reading of it)"
     elif [ "$a_btm" = 1 ] && [ "$a_ev" = report ] && [ "$a_bet" -ge "$AMARGIN" ]; then
       # evidence: another unit is clearly better. Soft request first; forced only after it was ignored.
       wt=$ABTMEVERY; i=1; while [ "$i" -lt "$bn" ] && [ "$wt" -lt "$ABTMMAX" ]; do wt=$((wt * 2)); i=$((i + 1)); done; [ "$wt" -le "$ABTMMAX" ] || wt=$ABTMMAX
       [ "${st:-}" = 0 ] && wt=$AESC
       [ -f "$SD/no7-$m" ] && [ "$wt" -lt 300 ] && wt=300
-      if [ "$bn" -ge 1 ] && [ "$be" -eq 0 ] && [ $((t - bt)) -ge "$AESC" ] && [ ! -f "$SD/no7-$m" ] && [ $((t - kt)) -ge "$AKICK" ]; then
+      if [ "$bn" -ge 1 ] && [ "$bt" -ge "$ws" ] && [ "$be" -eq 0 ] && [ $((t - bt)) -ge "$AESC" ] && [ ! -f "$SD/no7-$m" ] && [ $((t - kt)) -ge "$AKICK" ]; then
         acli "$ifn" bss_tm_req "$m" pref=1 abridged=1 disassoc_imminent=1 disassoc_timer=$((ATIMER * 10)) valid_int=255 $(nbr_args "$ifn" "$rb")
         [ "$DRY" = 1 ] || { echo "$m $((t + ATIMER)) $((t + ATIMER + ABLOCK))" >> "$SD/pblock"; }
         be=$t; kt=$t; act=btm-imminent; why="ignored the request of $((t - bt)) s ago and still $sig dBm: asked again with disassociation in $ATIMER s, to $rb ($a_rd dBm there, $ref dBm here)"
-      elif [ "$bt" -eq 0 ] || { [ "$be" -eq 0 ] && [ $((t - bt)) -ge "$wt" ]; }; then
+      elif [ "$bt" -lt "$ws" ] || { [ "$be" -eq 0 ] && [ $((t - bt)) -ge "$wt" ]; }; then
         acli "$ifn" bss_tm_req "$m" pref=1 abridged=1 valid_int=255 $(nbr_args "$ifn" "$rb")
         bt=$t; bn=$((bn + 1)); act=btm; why="poor for $a_pf s, it hears $rb $a_bet dB better ($a_rd dBm there, $ref dBm here): asked to move (no disconnect)"
       else why="request sent $((t - bt)) s ago, waiting for the station to move"; fi
@@ -587,6 +589,12 @@ a_measure() { # ask the station what it hears of the other units (beacon request
   sh=$(ssidhex "$(ssid_of "$ifn" | sed 's/_/ /g')"); req="$(hex2 "$1")$(hex2 "$ch")00003200${md}ffffffffffff00$(hex2 $(( ${#sh} / 2 )))${sh}020100"
   $CLI -p "$CTRL" -i "$ifn" req_beacon "$m" "$req" > /dev/null 2>&1   # a measurement, harmless: also in observe mode
   echo "$t" > "$SD/areq-$m"; echo $((n + 1)) > "$SD/areqn-$m"; adec measure "asked what it hears (beacon report on channel $2, request $((n + 1)))"; }
+a_measure_own() { # a beacon request on THIS unit's channel: the station's reading of this BSS, to compare with its reading of the other unit
+  oc=$($CLI -p "$CTRL" -i "$ifn" status 2>/dev/null | sed -n 's/^channel=//p' | head -1); case "$oc" in ''|*[!0-9]*) return 1;; esac
+  case "$REPORT" in table) return 1;; passive) md=00;; *) md=01;; esac
+  sh=$(ssidhex "$(ssid_of "$ifn" | sed 's/_/ /g')"); req="$(hex2 "$(opclass "$a_band" "$oc")")$(hex2 "$oc")00003200${md}ffffffffffff00$(hex2 $(( ${#sh} / 2 )))${sh}020100"
+  $CLI -p "$CTRL" -i "$ifn" req_beacon "$m" "$req" > /dev/null 2>&1; echo "$t" > "$SD/areqo-$m"
+  adec measure "asked what it hears of this unit (channel $oc), to compare like with like"; return 0; }
 act_round() {
   settings; [ "$ACT" = 1 ] || return 0; mkdir -p "$SD"; t=$(now); events
   [ -f "$SD/cand" ] || return 0
@@ -633,13 +641,13 @@ peer_in() { # what the other unit told this one (ap-coord peerlink): who it just
     m=$mm; ifn=-; sig=$lsig; a_band=$lb; a_sl=$lsig; a_pf=0; conn=0; a_rate=0; a_btm=0; a_bcn=0; a_ev=none; a_rd=; a_rb=; a_bet=
     adec landed "now on the other unit's $lb GHz at $lsig dBm there (was $ms dBm here, moved $((t - mt0)) s ago)"
     if [ "$lsig" -lt $((ms - 2)) ] && [ -f "$SD/act-$mm" ]; then   # it landed somewhere worse: the same as a return, this unit holds it longer
-      read -r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 < "$SD/act-$mm"; a14=$(( ${a14:-0} + 1 )); h=$AHOLD; i=1; while [ "$i" -lt "$a14" ] && [ "$h" -lt 21600 ]; do h=$((h * 2)); i=$((i + 1)); done
+      read -r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 < "$SD/act-$mm"; a14=$(( ${a14:-0} + 1 )); h=3600; i=1; while [ "$i" -lt "$a14" ] && [ "$h" -lt 21600 ]; do h=$((h * 2)); i=$((i + 1)); done
       echo "$a1 $a2 $a3 $a4 $a5 $((t + h)) $a7 $a8 $a9 $a10 $a11 $a12 $a13 $a14" > "$SD/act-$mm"; adec landed-worse "it landed $((ms - lsig)) dB weaker than it was here (time $a14): not moved again for $h s"; fi
     done < "$SD/moved"; true; }
 peer_out() { # what this unit tells the other: its live stations and the ones it just moved away
   key=$(own_bssids | head -1 | cut -d: -f2-); [ -n "$key" ] || return 0
   { echo "PL1 $key $t"; while read -r pm psg pb pc pi pifn; do echo "S $pm $(band_of "$pifn") $psg"; done < "$SD/anow"
-    [ -s "$SD/moved" ] && awk -v n="$t" '$2 + 0 >= n - 900 { print "M", $1, $2, $3, $4 }' "$SD/moved"; } > "$SD/share.new" && mv "$SD/share.new" "$SD/share"; }
+    [ -s "$SD/moved" ] && awk -v n="$t" '$2 + 0 >= n - 900 { print "M", $1, $2, $3, $4 }' "$SD/moved"; true; } > "$SD/share.new" && mv "$SD/share.new" "$SD/share"; }
 
 case "${1:-}" in
 once) round ;;
