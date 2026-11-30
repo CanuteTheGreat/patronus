@@ -891,7 +891,7 @@ grep -q centr_freq "$A/two/ap24.conf" && no "ap: 2.4 GHz config got a 5 GHz cent
 AS=$ST; rm -rf "$AS/state" "$AS/db"; : > "$AS/cli.log"; : > "$AS/out"; rm -f "$AS/run/peer-sta"
 M1=aa:00:00:00:00; ASLAST=0
 printf '%s\n%s\n' "$BTM" "$BCN" > "$AS/sta/$M1:11"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:12"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:13"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:14"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:1c"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:1d"
-echo "$BTM" > "$AS/sta/$M1:15"; echo "$BTM" > "$AS/sta/$M1:16"; echo "$BTM" > "$AS/sta/$M1:1a"; echo "$BTM" > "$AS/sta/$M1:1b"
+echo "$BTM" > "$AS/sta/$M1:15"; echo "$BTM" > "$AS/sta/$M1:1e"; echo "$BTM" > "$AS/sta/$M1:16"; echo "$BTM" > "$AS/sta/$M1:1a"; echo "$BTM" > "$AS/sta/$M1:1b"
 echo "$BCN" > "$AS/sta/$M1:17"; cp "$AS/sta/$M1:17" "$AS/sta/$M1:18"; cp "$AS/sta/$M1:17" "$AS/sta/$M1:19"
 walk() { # N: the walk away: strong, then falling past -70 at 5015, poor and worse
   case $1 in [0-9]*) n=$1;; esac
@@ -912,6 +912,7 @@ actrace() { # FROM TO [extras]: the whole scene
     if [ "$n" -lt 5010 ]; then stsay wl24-m $M1:15 -50 $((n * 100000)) 700; elif [ "$n" -lt 5030 ]; then stsay wl24-m $M1:15 -$((50 + (n - 5005) * 2)) $((n * 100000)) 700; else stsay wl24-m $M1:15 -76 $((n * 100000)) 700; fi
     stsay wl5-m $M1:16 -76 5000 700; stsay wl5-m $M1:1a -80 $((n * 100000)) 700; stsay wl5-m $M1:1b -55 $((n * 100000)) 700
     for k in 17 18 19; do stsay wl5-m $M1:$k -82 $((n * 100000)) 700; done
+    if [ $(( (n - 5000) / 20 % 2 )) = 0 ]; then stsay wl5-m $M1:1e -74 $((n * 100000)) 700; else stsay wl5-m $M1:1e -62 $((n * 100000)) 700; fi   # hovers around the threshold
     [ "$n" -ge 5100 ] && { stsay wl5-m $M1:1c -75 $((n * 100000)) 700; stsay wl5-m $M1:1d -82 $((n * 100000)) 700; }
     asr $n "${3:-}"; done; }
 rep() { # TIME MAC OTHER_DBM OWN_DBM: the beacon report a station sends
@@ -960,6 +961,7 @@ grep -q '"mac":"aa:00:00:00:00:11".*"action":"returned".*time 1 in a row): not s
   && ok "active steering: a station that comes back after it was moved is held 600 s (no ping-pong), not asked again although poor" || { no "active steering: returned hold"; grep ':11"' "$AS/db/decisions" | grep returned; al $M1:11 bss_tm_req; }
 grep -q "$M1:1c" "$AS/cli.log" && no "active steering: steered a station the other unit had just sent here: $(grep $M1:1c "$AS/cli.log" | head -2)" \
   || ok "active steering: a station the other unit just sent here is held (600 s), not sent back"
+[ "$(al $M1:1e bss_tm_req | wc -l)" -le 4 ] && [ "$(al $M1:1e bss_tm_req | wc -l)" -ge 1 ] && ok "active steering: a station hovering around the threshold keeps its back-off across short recoveries ($(al $M1:1e bss_tm_req | wc -l) requests in 310 s, not one per dip)" || no "active steering: flapping station asked $(al $M1:1e bss_tm_req | wc -l) times"
 al $M1:1d bss_tm_req | head -1 | grep -q . && ok "active steering: the hold never keeps a station below -78 dBm where it is (walking back the way it came is not ping-pong)" || no "active steering: held station at -82 dBm was not steered"
 bad=$(grep '^ap-steer:' "$AS/out" | head -1); [ -z "$bad" ] && grep -q '^1970-01-01 [0-9:]* ap-steer: aa:00:00:00:00:11 btm' "$AS/out" && ok "ap-steer: every log line starts with its date and time" || { no "ap-steer: untimestamped log line: $bad"; tail -3 "$AS/out"; }
 python3 - "$AS/db/decisions" <<'PY' && ok "active steering: the decision records are valid JSON with signal, evidence, other unit's signal, action and reason" || no "active steering: decisions file is not valid JSON"
