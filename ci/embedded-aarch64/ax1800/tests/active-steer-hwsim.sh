@@ -1,0 +1,358 @@
+#!/usr/bin/env bash
+# active-steer-hwsim.sh: proves on mac80211_hwsim (no radio) that ap-steer's ACTIVE steering (docs 12.18c, act_round /
+# act_station, `ap-steer run` runs the full round and the active pass) moves a station that is IN USE and "poor" from one
+# access point of a network to the other, with the real hostapd, wpa_supplicant, hostapd_cli and iw (no AP_CLI, no dump dir).
+#
+# Topology and set-up are those of steer-hwsim.sh (read its header): 3 hwsim radios in a privileged debian:trixie container,
+# apA / apB (hostapd with `ap render`'s configs, SSID "Home Net", WPA2-PSK, 2.4 GHz channels 1 and 6, bridged to a `lan`
+# namespace with the server 192.168.77.1) and sta (wpa_supplicant 192.168.77.50, ping -s 1000 -i 0.2 = in use, >64 kbit/s).
+# New here: each unit also gets a LAN address (.11 / .12) and runs the real `ap-coord peerlink run` (busybox nc, as on the
+# unit), so the units tell each other who they moved and who just arrived (the hold that prevents ping-pong).
+# hwsim reports every station at about -20..-30 dBm, so the "poor" thresholds are lowered to -10 dBm (AP_STEER_ACTIVE_SIGNAL5/24),
+# AP_STEER_ACTIVE_MARGIN=0 (both units sound alike), AFTER=15, SETTLE=0, INTERVAL=5, HOLD=60 (case 5: 150), ESCALATE=25 (default).
+# The unit the station must leave is made to sound weaker to the station (tx power 5 dBm: the station's beacon report shows
+# the other unit 25 dB better) and runs without 802.11n so wpa_supplicant does not stay for its "great signal" rule
+# (see steer-hwsim.sh); the units' own full round (AP_STEER=1, default AP_STEER_SIGNAL -65) never sees a weak station at -30 dBm.
+#
+# Cases (one station, ping -s 1000 -i 0.2 to the server throughout, real hostapd_cli/iw, no fake CLI):
+#  1. MOVE   in use + poor on A -> 802.11v request -> on B within AAFTER+20 s, NO CTRL-EVENT-DISCONNECTED, short ping gap;
+#            hostapd BSS-TM-RESP status 0; $DB/decisions on A: btm, then departed, then landed; every ap-steer log line
+#            starts with "YYYY-MM-DD HH:MM:SS ap-steer:".
+#  2. STAY   (same run, HOLD 60, B hears A 25 dB weaker) the station stays on B for WATCH s (180): no connect/disconnect
+#            events, no request from B while the hold lasts (the first 55 s), B says why in its decisions.
+#  3. FORCE  wpa_cli set disable_btm 1 (global option; set AFTER the association, hostapd still sees the 802.11v bit): the
+#            request is ignored, after AP_STEER_ACTIVE_ESCALATE s it comes again with disassociation imminent, the unit
+#            refuses the station for BLOCK s, it ends on B. A disconnect is expected here; the gap is recorded.
+#  4. LEGACY disable_btm 1 BEFORE the association (no 802.11v bit) and AP_STEER_ACTIVE_POOR=-10: no request is sent, the one
+#            disconnect (kick, refusal BLOCK s) with the beacon report as proof, it ends on B.
+#  5. HOLD   equal tx power (B WOULD send it back: A is not worse for the station), hold 150 s on B: for HOLD2WATCH s (100)
+#            B sends no request ("held for N s more") and the station stays; HOLDCTRL=1 repeats it with hold 0 on B and
+#            expects B to ask the station back (what the hold is for).
+# Peer link: the real `ap-coord peerlink run`. Its listener is `nc -lk`, which busybox 1.37 rejects (no -k): reported as a
+# FINDING and worked around with NC_SHIM=1 (default; -lk -> -ll in a wrapper), NC_SHIM=0 runs the product as it is.
+# Takes about 15 min (WATCH, HOLD2WATCH, HOLDCTRL=0, LEGACY=0 shorten it).
+# Env: WATCH (180), HOLD2WATCH (100), HOLDCTRL=1|0, LEGACY=1|0, NC_SHIM=1|0, KEEP=1 (leave container + module), IMAGE (debian:trixie).
+# One JSON object (RESULT_JSON ...) and a table at the end; non-zero exit on any failed check. Logs of the run are copied to
+# the agent-workdir named at the end.
+# Run ON a KVM/hwsim build host (rw-man-02/06), never on a workstation:  bash ci/embedded-aarch64/ax1800/tests/active-steer-hwsim.sh
+set -euo pipefail
+SELF=$(readlink -f "$0"); cd "$(dirname "$SELF")/.."
+IMAGE=${IMAGE:-debian:trixie}
+SUDO=; [ "$(id -u)" = 0 ] || SUDO=sudo
+DOCKER="${DOCKER:-$SUDO docker}"
+HWSIM_DOCKER=$DOCKER; . ../../hwsim-lock.sh
+C=active-steer-hwsim-$$
+LOADED=
+WD=$(agent-workdir new active-steer-hwsim 2>/dev/null || mktemp -d)
+cleanup() { rc=$?
+  if [ "${KEEP:-0}" = 1 ]; then echo "KEEP=1: container $C, workdir $WD, module and lock left in place"; exit $rc; fi
+  $DOCKER exec "$C" iw reg set 00 >/dev/null 2>&1 || true
+  [ -n "${WD:-}" ] && $DOCKER cp "$C:/w/log" "$WD/log" >/dev/null 2>&1 && echo "logs kept in $WD/log"
+  $DOCKER rm -fv "$C" >/dev/null 2>&1 || true
+  if [ -n "$LOADED" ]; then sleep 1; $SUDO rmmod mac80211_hwsim 2>/dev/null || { sleep 3; $SUDO rmmod mac80211_hwsim || echo "could not unload mac80211_hwsim"; }; fi
+  hwsim_lock_drop
+  exit $rc; }
+trap cleanup EXIT
+hwsim_lock_take || exit 1
+hwsim_reclaim_leaked "$IMAGE" $SUDO rmmod mac80211_hwsim
+if grep -q '^mac80211_hwsim ' /proc/modules; then echo "mac80211_hwsim is already loaded (another user?): pick another host"; exit 1; fi
+echo "--- container $C ($IMAGE), packages"
+$DOCKER run -d --name "$C" --privileged --security-opt apparmor=unconfined "$IMAGE" sleep infinity >/dev/null
+$DOCKER exec "$C" sh -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hostapd wpasupplicant iw iproute2 bridge-utils python3-minimal iputils-ping procps busybox >/dev/null 2>&1; hostapd -v 2>&1 | head -1; wpa_supplicant -v | head -1; busybox | head -1'
+# the files under test (ap-coord for the peer link)
+tar -cf "$WD/ov.tar" overlay/usr/libexec/patronus/ap overlay/usr/libexec/patronus/ap-steer overlay/usr/libexec/patronus/ap-event overlay/usr/libexec/patronus/ap-coord overlay/etc/patronus/board.sh
+$DOCKER exec "$C" mkdir -p /w/ov && $DOCKER exec -i "$C" tar -xf - -C /w/ov < "$WD/ov.tar"
+sed -n '/^#--INNER-BEGIN/,/^#--INNER-END/p' "$SELF" > "$WD/inner.sh"; $DOCKER cp "$WD/inner.sh" "$C:/w/inner.sh"
+$SUDO modprobe mac80211_hwsim radios=3 || { echo "SKIP: no mac80211_hwsim on this kernel"; exit 0; }
+LOADED=1
+PHYS=$(ls /sys/class/ieee80211 | sort -V | tail -n 3); [ "$(echo $PHYS | wc -w)" = 3 ] || { echo "expected 3 hwsim radios, got: $PHYS"; exit 1; }
+PID=$($DOCKER inspect -f '{{.State.Pid}}' "$C")
+# iw is not on the hosts: a throw-away container in the host's net+pid namespace moves the radios
+$DOCKER run --rm --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
+  "apt-get update -qq >/dev/null && apt-get install -y -qq iw >/dev/null 2>&1; for p in $(echo $PHYS); do iw phy \$p set netns $PID || exit 1; done"
+echo "--- radios $PHYS moved into $C"
+set -- $PHYS
+rc=0
+$DOCKER exec -e PHYA=$1 -e PHYB=$2 -e PHYSTA=$3 -e WATCH="${WATCH:-180}" -e HOLD2WATCH="${HOLD2WATCH:-100}" -e HOLDCTRL="${HOLDCTRL:-1}" -e LEGACY="${LEGACY:-1}" -e NC_SHIM="${NC_SHIM:-1}" "$C" bash /w/inner.sh || rc=$?
+$DOCKER cp "$C:/w/out/result.json" "$WD/result.json" 2>/dev/null && echo "RESULT_JSON $(cat "$WD/result.json")"
+exit $rc
+
+#--INNER-BEGIN
+#!/bin/bash
+# runs inside the container as root. Env: PHYA PHYB PHYSTA WATCH HOLD2WATCH HOLDCTRL
+set -u
+O=/w/ov/overlay; W=/w; R=$W/r; L=$W/log; OUT=$W/out; mkdir -p "$R" "$L" "$OUT"
+SSID="Home Net"; PSK=examplekey123; SRV=192.168.77.1; STAIP=192.168.77.50; IPA=192.168.77.11; IPB=192.168.77.12
+AAFTER=15; AESC=25; ABLOCK=20; GAPMAX=3000
+EVLOG=$L/hostapd-events.log; WPALOG=$L/wpa.log
+say() { echo "[$(date +%H:%M:%S)] $*"; }
+ns() { local n=$1; shift; ip netns exec "$n" "$@"; }
+fail=0; bad() { say "FAIL: $*"; fail=1; }
+tnow() { date +%s.%N; }
+wcli() { ns sta wpa_cli -p /run/wpa-sta -i "$STAIF" "$@"; }
+hcli() { local x=$1; shift; ns ap$x hostapd_cli -p /run/hostapd-$x -i wl$x "$@"; }
+bssid_of() { ns ap$1 cat /sys/class/net/wl$1/address; }
+
+# ---------- topology
+for n in apA apB sta lan; do ip netns add $n; done
+iw phy "$PHYA" set netns name apA; iw phy "$PHYB" set netns name apB; iw phy "$PHYSTA" set netns name sta
+ren() { local n=$1 new=$2 old; old=$(ns $n iw dev | awk '/Interface/ { print $2; exit }'); ns $n ip link set "$old" down; ns $n ip link set "$old" name "$new"; }
+ren apA wlA; ren apB wlB; ren sta wsta; STAIF=wsta
+ip -n lan link add brL type bridge; ip -n lan link set brL up
+ip link add srvh netns lan type veth peer name srvb netns lan
+ip -n lan link set srvb master brL up; ip -n lan addr add $SRV/24 dev srvh; ip -n lan link set srvh up; ip -n lan link set lo up
+for x in A B; do
+  ip link add vl$x netns lan type veth peer name vp$x netns ap$x
+  ip -n lan link set vl$x master brL up
+  ns ap$x ip link add br-lan type bridge; ns ap$x ip link set br-lan up; ns ap$x ip link set vp$x master br-lan up; ns ap$x ip link set lo up
+done
+ns apA ip addr add $IPA/24 dev br-lan; ns apB ip addr add $IPB/24 dev br-lan
+ns sta ip link set lo up; ns sta ip addr add $STAIP/24 dev $STAIF
+BSSA=$(bssid_of A); BSSB=$(bssid_of B); STAMAC=$(ns sta cat /sys/class/net/$STAIF/address)
+say "A=$BSSA B=$BSSB station=$STAMAC"
+# the unit's nc (peer link) is busybox's. ap-coord peerlink run starts its listener as `nc -lk -p PORT -e ...`; busybox 1.37
+# (Debian here, Alpine on the unit) has no -k ("nc: invalid option -- 'k'", persistent listen is -ll), so the listener never
+# starts and the units never hear each other. FINDING below; NC_SHIM=1 (default) maps -lk to -ll so the rest can be proven.
+FINDINGS=
+if timeout 2 busybox nc -lk -p 47999 2>&1 | grep -q "invalid option"; then
+  say "FINDING: busybox nc has no -k: ap-coord peerlink run's listener (nc -lk) cannot start"
+  FINDINGS="busybox nc rejects -k (nc -lk in ap-coord peerlink_run): the peer link listener never starts, so hold-after-arrival and 'landed' never work;"
+  if [ "${NC_SHIM:-1}" = 1 ]; then
+    printf '#!/bin/sh\nif [ "$1" = -lk ]; then shift; set -- -ll "$@"; fi\nexec busybox nc "$@"\n' > /usr/local/bin/nc; chmod +x /usr/local/bin/nc; say "NC_SHIM=1: nc -lk -> nc -ll"
+  else ln -sf "$(command -v busybox)" /usr/local/bin/nc; fi
+else ln -sf "$(command -v busybox)" /usr/local/bin/nc; fi
+
+# ---------- configs from the product's `ap render`
+mkdir -p $R/sys/phy0 $R/sys/phy1
+render() { # NAME MAC24 CHANNEL
+  echo 02:00:00:00:09:00 > $R/sys/phy0/macaddress; echo "$2" > $R/sys/phy1/macaddress
+  printf '. %s\nAP_COUNTRY=US AP_CHAN24=%s AP_CHAN5=36 AP_HE=0 AP_HTCAPS24="[SHORT-GI-20]"\nAP_SSIDS=m\nSSID_m="%s" KEY_m=%s SEC_m=wpa2\n' $O/etc/patronus/board.sh "$3" "$SSID" "$PSK" > $R/board-$1.sh
+  rm -rf $R/$1; AP_BOARD=$R/board-$1.sh AP_RENDER_OUT=$R/$1 AP_SYSFS=$R/sys AP_PHY5=phy0 AP_PHY24=phy1 sh $O/usr/libexec/patronus/ap render > $R/$1.render 2>&1; }
+render A "$BSSA" 1; render B "$BSSB" 6
+for x in A B; do f=$R/$x/ap24.conf; [ -s $f ] || { cat $R/$x.render; bad "ap render wrote no ap24.conf"; exit 1; }
+  rm -f $R/$x/ap5.conf   # 2.4 GHz only here: the 5 GHz radio does not exist
+  # interface names to the hwsim ones, the product's own parameters (patronus_*) are not known to the stock hostapd
+  sed -i "/^patronus_/d; s#/run/hostapd#/run/hostapd-$x#; s#wl24-m#wl$x#g" $f; mv $R/$x/deny-wl24-m $R/$x/deny-wl$x
+  mkdir -p /run/hostapd-$x; cp $f $f.ht
+done
+grep -h '^bss_transition\|^rrm_' $R/A/ap24.conf | tr '\n' ' '; echo "(from ap render)"
+printf '%s 2437 -40 wpa2 20 6 Home_Net\n' "$BSSB" > $R/A/peers-24; printf '%s 2412 -40 wpa2 20 1 Home_Net\n' "$BSSA" > $R/B/peers-24
+
+# ---------- hostapd + hooks, A first; B appears after the station joined A
+cat > $L/hlog.sh <<'X'
+#!/bin/sh
+echo "$(date +%s.%N) $*" >> /w/log/hostapd-events.log
+X
+chmod +x $L/hlog.sh
+start_ap() { local x=$1
+  ns ap$x hostapd -B -t -P $L/hostapd-$x.pid -f $L/hostapd-$x.log $R/$x/ap24.conf || bad "hostapd $x"
+  for i in $(seq 40); do hcli $x status 2>/dev/null | grep state=ENABLED >/dev/null && break; sleep 0.5; done
+  hcli $x status | grep state=ENABLED >/dev/null || { bad "hostapd $x not enabled"; tail -5 $L/hostapd-$x.log; }
+  mkdir -p $W/st-$x $W/db-$x
+  ns ap$x env AP_STEER_STATE=$W/st-$x AP_CTRL=/run/hostapd-$x AP_RENDER_OUT=$R/$x hostapd_cli -B -P $L/cli1-$x.pid -p /run/hostapd-$x -i wl$x -a $O/usr/libexec/patronus/ap-event
+  ns ap$x hostapd_cli -B -P $L/cli2-$x.pid -p /run/hostapd-$x -i wl$x -a $L/hlog.sh; }
+stop_ap() { kill $(cat $L/cli1-$1.pid $L/cli2-$1.pid $L/hostapd-$1.pid 2>/dev/null) 2>/dev/null; sleep 1; }
+# the unit a station should leave runs without 802.11n (est. 54 Mbit/s against 65), see steer-hwsim.sh
+setmode() { local x=$1 m=$2 f=$R/$1/ap24.conf; if [ "$m" = legacy ]; then sed '/^ieee80211n=/d; /^ht_capab=/d; /^wmm_enabled=/d' $f.ht > $f; else cp $f.ht $f; fi; }
+phase() { # LEGACY_UNIT: that unit runs without 802.11n, the other with
+  local l=$1 h; [ "$l" = A ] && h=B || h=A
+  stop_ap A; stop_ap B; setmode $l legacy; setmode $h ht; start_ap $l; start_ap $h; say "phase: $l without 802.11n (the one stations leave), $h with"; }
+# the unit's settings file; ap-steer re-reads it every pass. The product's defaults except what the header lists.
+# board X ACTIVE(1|0) [extra assignments]
+board() { local x=$1 on=$2 peer; shift 2; [ "$x" = A ] && peer=$IPB || peer=$IPA
+  printf '. %s\nAP_STEER=1 AP_STEER_INTERVAL=10 AP_STEER_CLOCK=14:00 AP_STEER_ACTIVE=%s AP_STEER_ACTIVE_SIGNAL5=-10 AP_STEER_ACTIVE_SIGNAL24=-10 AP_STEER_ACTIVE_MARGIN=0 AP_STEER_ACTIVE_AFTER=%s AP_STEER_ACTIVE_SETTLE=0 AP_STEER_ACTIVE_INTERVAL=5 AP_STEER_ACTIVE_HOLD=60 AP_STEER_ACTIVE_ESCALATE=%s AP_STEER_ACTIVE_BLOCK=%s AP_STEER_PEERS=%s AP_PEERLINK_EVERY=5\n%s\n' \
+    $O/etc/patronus/board.sh "$on" $AAFTER $AESC $ABLOCK "$peer" "$*" > $W/board-$x.sh.new; mv $W/board-$x.sh.new $W/board-$x.sh; }
+unit_env() { echo "AP_BOARD=$W/board-$1.sh AP_RENDER_OUT=$R/$1 AP_STEER_STATE=$W/st-$1 AP_STEER_DB=$W/db-$1 AP_CTRL=/run/hostapd-$1"; }
+start_steer() { local x=$1
+  ns ap$x env $(unit_env $x) AP_STEER_PID=$L/steer-$x.pid sh $O/usr/libexec/patronus/ap-steer run >> $L/steer-$x.log 2>&1 &
+  ns ap$x env $(unit_env $x) AP_PEERLINK_PID=$L/pl-$x.pid AP_COORD_SELF=$O/usr/libexec/patronus/ap-coord sh $O/usr/libexec/patronus/ap-coord peerlink run >> $L/peerlink-$x.log 2>&1 & }
+start_ap A
+cat > $L/sta.conf <<X
+ctrl_interface=/run/wpa-sta
+update_config=0
+network={
+  ssid="$SSID"
+  psk="$PSK"
+  key_mgmt=WPA-PSK
+}
+X
+ns sta wpa_supplicant -B -t -i $STAIF -c $L/sta.conf -f $WPALOG -P $L/wpa.pid || bad "wpa_supplicant"
+waitfor() { local what=$1 tmo=$2; shift 2; local i; for i in $(seq $((tmo * 2))); do "$@" && return 0; sleep 0.5; done; bad "timeout waiting for $what"; return 1; }
+cur_bss() { wcli status 2>/dev/null | sed -n 's/^bssid=//p'; }
+on_bss() { [ "$(cur_bss)" = "$1" ] && wcli status | grep wpa_state=COMPLETED >/dev/null; }
+waitfor "station on A" 30 on_bss $BSSA || { tail -20 $WPALOG; exit 1; }
+start_ap B
+cap=$(hcli A sta $STAMAC | sed -n 's/^capability=0x//p'); [ $(( 0x$cap & 4096 )) -ne 0 ] || bad "the station does not advertise radio measurement (802.11k)"
+echo "hostapd A sees: $(hcli A sta $STAMAC | grep -E '^(ext_capab|rrm_enabled_capab)=' | tr '\n' ' ')"
+ns sta ping -c 3 -W 1 $SRV >/dev/null && say "station reaches the server through A" || bad "no ping through A"
+board A 0; board B 0; start_steer A; start_steer B
+wcli set bss_transition 1 >/dev/null 2>&1 || true
+sleep 3; ns apA ss -ltn 2>/dev/null | grep -q 47281 && say "peer link listening on 47281 in apA" || bad "nothing listens on 47281 in apA (peer link): $(tail -2 $L/peerlink-A.log | tr '\n' ' ')"
+
+pw() { ns ap$1 iw dev wl$1 set txpower limit $(($2 * 100)); }
+pw A 30; pw B 30
+# ---------- measuring helpers (as steer-hwsim.sh)
+pingstat() { # FILE T0 T1 -> "received lost max_gap_ms"
+  awk -v a="$2" -v b="$3" '/^\[[0-9.]+\].*icmp_seq=/ { ts = substr($1, 2) + 0; if (ts < a || ts > b) next
+      match($0, /icmp_seq=[0-9]+/); s = substr($0, RSTART + 9, RLENGTH - 9) + 0; n++
+      if (n == 1) f = s; else { g = (ts - pt) * 1000; if (g > mg) mg = g }; pt = ts; l = s }
+    END { printf "%d %d %.0f\n", n, (n ? l - f + 1 - n : 0), mg }' "$1"; }
+wpa_ev() { awk -v a="$2" -v b="$3" -v p="$1" '{ ts = $1 + 0; if (ts >= a && ts <= b && $0 ~ p) n++ } END { print n + 0 }' $WPALOG; }
+wpa_first() { awk -v a="$2" -v p="$1" '{ ts = $1 + 0; if (ts >= a && $0 ~ p) { printf "%.3f\n", ts; exit } }' $WPALOG; }
+hap_ev() { awk -v a="$2" -v b="$3" -v p="$1" '{ if ($1 + 0 >= a && $1 + 0 <= b && $0 ~ p) n++ } END { print n + 0 }' $EVLOG; }
+PINGF=; PINGP=
+ping_start() { PINGF=$L/ping-$1.log; ip netns exec sta ping -D -s 1000 -i 0.2 -W 1 $SRV > $PINGF 2>&1 & PINGP=$!; sleep 1; }
+ping_stop() { kill $PINGP 2>/dev/null; wait $PINGP 2>/dev/null; }
+to_bss() { [ "$1" = A ] && echo $BSSA || echo $BSSB; }
+cat > $W/dj.py <<'PY'
+import sys, json
+f, t0, t1, mac = sys.argv[1], int(float(sys.argv[2])), int(float(sys.argv[3])) + 1, sys.argv[4]
+try: lines = open(f).read().splitlines()
+except OSError: lines = []
+for l in lines:
+    try: d = json.loads(l)
+    except ValueError: continue
+    if d.get('mac') == mac and t0 <= d['t'] <= t1:
+        print(d['t'], d['action'], d['signal'], d['kbps'], d['bss'], '|', d['why'])
+PY
+decs() { python3 $W/dj.py $W/db-$1/decisions "$2" "$3" "$STAMAC"; }   # X T0 T1 -> "t action signal kbps bss | why"
+acts() { decs "$@" | awk '{ printf "%s%s", s, $2; s = "," }'; }
+first_t() { decs "$2" "$3" "$4" | awk -v a="$1" '$2 == a { print $1; exit }'; }   # ACTION X T0 T1
+nlog() { grep -c . "$1" 2>/dev/null || echo 0; }
+
+reset_to() { # A|B [nobtm]: steering off, forget the station, associate it afresh at that unit (hostapd keeps the capabilities
+  # of the association, so a changed disable_btm only counts for the next one), quiet
+  local t o; t=$(to_bss $1); [ "$1" = A ] && o=$BSSB || o=$BSSA; board A 0; board B 0; sleep 7
+  for x in A B; do cd $W/st-$x; rm -f act-* rep-* rep5-* btm-* areq-* areqn-* norep-* no7-* stay-* pheld-* cap-* moved landed pblock blocked; cd - >/dev/null; rm -f $R/$x/peer-sta; hcli $x deny_acl DEL_MAC $STAMAC >/dev/null 2>&1; done
+  wcli set disable_btm $([ "${2:-}" = nobtm ] && echo 1 || echo 0) >/dev/null 2>&1
+  waitfor "station associated" 60 sh -c "ip netns exec sta wpa_cli -p /run/wpa-sta -i $STAIF status | grep -q wpa_state=COMPLETED"
+  if on_bss $t; then wcli bssid_ignore clear >/dev/null; wcli roam $o >/dev/null; for i in $(seq 20); do on_bss $o && break; sleep 0.5; done; sleep 1; fi
+  local k; for k in 1 2 3; do wcli bssid_ignore clear >/dev/null; wcli roam $t >/dev/null; for i in $(seq 20); do on_bss $t && break; sleep 0.5; done; on_bss $t && break; done
+  wcli bssid_ignore clear >/dev/null; waitfor "station on $1" 5 on_bss $t; sleep 8; }
+json_add() { echo "$2" >> $OUT/$1.jsonl; }
+CHK=; chk() { # NAME OK(0/1) DETAIL
+  if [ "$2" = 1 ]; then say "PASS $1: $3"; CHK="$CHK{\"check\":\"$1\",\"pass\":true,\"detail\":\"$3\"},"; else bad "$1: $3"; CHK="$CHK{\"check\":\"$1\",\"pass\":false,\"detail\":\"$3\"},"; fi; }
+logfmt() { # steer log files: every line carries a date and time
+  local x n bad_n; for x in A B; do n=$(nlog $L/steer-$x.log); bad_n=$(grep -vcE '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} ap-steer: ' $L/steer-$x.log); bad_n=${bad_n:-0}
+    [ "$n" -gt 0 ] && [ "$bad_n" -eq 0 ] && chk "log-time-prefix-$x" 1 "$n lines, all start with date+time" || chk "log-time-prefix-$x" 0 "$n lines, $bad_n without prefix: $(grep -vE '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} ap-steer: ' $L/steer-$x.log | head -2 | tr '"\\' "'/")"; done; }
+steering_on() { board A 1 "$1"; board B 1 "$2"; }
+wait_on() { # BSS-NAME T0 MAXSECONDS -> epoch of the connect (or empty)
+  local got= i; for i in $(seq $(($3 * 2))); do got=$(wpa_first "CTRL-EVENT-CONNECTED - Connection to $(to_bss $1)" "$2"); [ -n "$got" ] && break; sleep 0.5; done; echo "$got"; }
+
+# ================= case 1 + 2: MOVE, STAY
+say "=== case 1: in use + poor on A -> request -> B (HOLD 60, B hears A 25 dB weaker)"
+phase A; reset_to A; pw A 5; pw B 30; sleep 2
+ping_start move; t0=$(tnow); steering_on "" ""; say "active steering on at both units"
+got=$(wait_on B $t0 90); sleep 8; t1=$(tnow)
+if [ -z "$got" ]; then bad "move: not on B within 90 s"; rt=-; else rt=$(awk -v a="$got" -v b="$t0" 'BEGIN { printf "%.1f", a - b }'); fi
+set -- $(pingstat $PINGF "$t0" "$t1"); rcv=$1; lost=$2; gap=$3
+dis=$(wpa_ev "CTRL-EVENT-DISCONNECTED" "$t0" "$t1"); tmr=$(hap_ev "BSS-TM-RESP.*status_code=0" "$t0" "$t1")
+T0=${t0%.*}; T1=${t1%.*}
+say "decisions A: $(acts A $T0 $T1)  B: $(acts B $T0 $T1)"; decs A $T0 $T1 | cut -c1-230
+okt=0; [ -n "$got" ] && awk -v r="$rt" -v m=$((AAFTER + 20)) 'BEGIN { exit !(r <= m) }' && okt=1
+chk move-reached-B-in-time $okt "on B after ${rt}s (AAFTER=$AAFTER, allowed $((AAFTER + 20)))"
+chk move-no-disconnect $([ "$dis" = 0 ] && echo 1 || echo 0) "CTRL-EVENT-DISCONNECTED events: $dis"
+chk move-ping-gap $([ "$gap" -le $GAPMAX ] && echo 1 || echo 0) "lost=$lost max_gap_ms=$gap (limit $GAPMAX), replies=$rcv"
+chk move-bss-tm-resp-0 $([ "$tmr" -ge 1 ] && echo 1 || echo 0) "hostapd BSS-TM-RESP status_code=0 events: $tmr"
+tb=$(first_t btm A $T0 $T1); td=$(first_t departed A $T0 $T1); tl=$(first_t landed A $T0 $T1)
+ord=0; [ -n "$tb" ] && [ -n "$td" ] && [ "$tb" -le "$td" ] && ord=1
+chk move-decisions-btm-then-departed $ord "A decisions btm@${tb:--} departed@${td:--}; history btm-answer accepted: $(grep -c '"event":"btm-answer".*accepted' $W/db-A/history 2>/dev/null)"
+ld=0; [ -n "$td" ] && [ -n "$tl" ] && [ "$td" -le "$tl" ] && ld=1
+chk move-landed-recorded $ld "A decision landed@${tl:--} (needs B's peer-link share of its stations): $(decs A $T0 $((${t1%.*} + 30)) | awk '$2 == "landed"' | cut -d'|' -f2 | head -1)"
+decs A $T0 $T1 | grep ' btm ' | head -1 | grep -q 'asked to move (no disconnect)' && chk move-btm-plain 1 "request without disassociation imminent" || chk move-btm-plain 0 "no plain 'asked to move' btm decision on A"
+decs A $T0 $T1 | awk '$2 == "btm" { print $3, $4 }' | head -1 | { read -r s k; [ "${s:--0}" -le -10 ] && [ "${k:-0}" -ge 0 ]; } && chk move-poor-signal 1 "signal at the request: $(decs A $T0 $T1 | awk '$2 == "btm" { print $3 " dBm, " $4 " kbit/s" ; exit }')" || chk move-poor-signal 0 "no btm record with a signal at/below -10"
+LAND_T=$t1
+json_add cases "{\"case\":\"move\",\"seconds_to_B\":\"$rt\",\"replies\":$rcv,\"lost\":$lost,\"max_gap_ms\":$gap,\"disconnect_events\":$dis,\"bss_tm_resp_status0\":$tmr,\"decisions_A\":\"$(acts A $T0 $T1)\"}"
+
+say "=== case 2: stays on B for ${WATCH:-180} s (hold 60 s, then B's own evidence: A is not better)"
+t2=$(tnow); sleep "${WATCH:-180}"; t3=$(tnow); ping_stop
+set -- $(pingstat $PINGF "$t2" "$t3"); rcv2=$1; lost2=$2; gap2=$3
+ev=$(wpa_ev "CTRL-EVENT-CONNECTED|CTRL-EVENT-DISCONNECTED|CTRL-EVENT-SSID-TEMP-DISABLED" "$t2" "$t3")
+bdec=$(acts B $T0 $(( ${t3%.*} ))); bmoves=$(decs B ${got%.*} $((${got%.*} + 55)) | awk '$2 == "btm" || $2 == "btm-imminent"' | wc -l)
+bafter=$(decs B $((${got%.*} + 56)) ${t3%.*} | awk '$2 == "btm" || $2 == "btm-imminent"' | wc -l)
+say "decisions B after landing: $bdec"; decs B $T1 ${t3%.*} | head -4 | cut -c1-230
+chk stay-on-B $(on_bss $BSSB && [ "$ev" = 0 ] && echo 1 || echo 0) "on B after ${WATCH:-180} s, connect/disconnect events in the window: $ev"
+chk stay-no-request-from-B-while-held $([ "$bmoves" = 0 ] && echo 1 || echo 0) "move requests sent by B in the 55 s after the landing (HOLD 60): $bmoves; later (hold over, station declines, stays): $bafter"
+decs B $T1 ${t3%.*} | grep -q 'held for\|staying\|not clearly better' && chk stay-B-says-why 1 "B logs why it holds/stays" || chk stay-B-says-why 0 "no 'held for'/'staying' decision on B"
+chk stay-ping $([ "$gap2" -le $GAPMAX ] && echo 1 || echo 0) "lost=$lost2 max_gap_ms=$gap2"
+json_add cases "{\"case\":\"stay\",\"watch_s\":${WATCH:-180},\"connect_events\":$ev,\"requests_from_B_in_hold\":$bmoves,\"requests_from_B_after_hold\":$bafter,\"lost\":$lost2,\"max_gap_ms\":$gap2,\"decisions_B\":\"$bdec\"}"
+logfmt
+
+# ================= case 3: FORCE
+say "=== case 3: station ignores 802.11v (disable_btm=1): escalation to disassociation imminent"
+if wcli set disable_btm 1 2>/dev/null | grep OK >/dev/null; then
+  reset_to A; wcli set disable_btm 1 >/dev/null 2>&1; pw A 5; pw B 30; sleep 2
+  ping_start force; t0=$(tnow); steering_on "" ""; say "active steering on at both units"
+  got=$(wait_on B $t0 150); sleep 8; t1=$(tnow); ping_stop
+  T0=${t0%.*}; T1=${t1%.*}
+  set -- $(pingstat $PINGF "$t0" "$t1"); rcv=$1; lost=$2; gap=$3
+  dis=$(wpa_ev "CTRL-EVENT-DISCONNECTED" "$t0" "$t1"); tdis=$(wpa_first "CTRL-EVENT-DISCONNECTED" "$t0")
+  say "decisions A: $(acts A $T0 $T1)"; decs A $T0 $T1 | cut -c1-260
+  tb=$(first_t btm A $T0 $T1); ti=$(first_t btm-imminent A $T0 $T1); w=-; [ -n "$tb" ] && [ -n "$ti" ] && w=$((ti - tb))
+  rt=-; [ -n "$got" ] && rt=$(awk -v a="$got" -v b="$t0" 'BEGIN { printf "%.1f", a - b }')
+  gapdis=-; [ -n "$got" ] && [ -n "$tdis" ] && gapdis=$(awk -v a="$got" -v b="$tdis" 'BEGIN { printf "%.1f", a - b }')
+  chk force-plain-request-first $([ -n "$tb" ] && echo 1 || echo 0) "plain request at t=${tb:--}"
+  chk force-escalated-after-AESC $([ "$w" != - ] && [ "$w" -ge $AESC ] && [ "$w" -le $((AESC + 10)) ] && echo 1 || echo 0) "btm-imminent ${w}s after the request (AP_STEER_ACTIVE_ESCALATE=$AESC, 5 s pass)"
+  chk force-on-B $([ -n "$got" ] && on_bss $BSSB && echo 1 || echo 0) "on B after ${rt}s; disconnect events $dis; disconnected-to-connected ${gapdis}s"
+  chk force-disconnected-once $([ "$dis" -ge 1 ] && echo 1 || echo 0) "expected a disconnect here: $dis event(s)"
+  say "force: lost=$lost max_gap_ms=$gap (a disconnect is expected for this case)"
+  json_add cases "{\"case\":\"force\",\"seconds_to_B\":\"$rt\",\"escalate_after_s\":\"$w\",\"disconnect_events\":$dis,\"disconnect_to_connect_s\":\"$gapdis\",\"lost\":$lost,\"max_gap_ms\":$gap,\"decisions_A\":\"$(acts A $T0 $T1)\"}"
+else say "skip case 3: this wpa_supplicant has no 'set disable_btm'"; chk force-skipped 0 "wpa_cli set disable_btm unsupported"; fi
+
+# ================= case 4: LEGACY (no 802.11v at all: one disconnect, only with proof; POOR lowered to -10 so -20 dBm is "below POOR")
+say "=== case 4: station without 802.11v (disable_btm before the association), AP_STEER_ACTIVE_POOR=-10: the one disconnect"
+if [ "${LEGACY:-1}" = 1 ]; then
+  reset_to A nobtm; pw A 5; pw B 30; sleep 2
+  ping_start legacy; t0=$(tnow); steering_on "AP_STEER_ACTIVE_POOR=-10" "AP_STEER_ACTIVE_POOR=-10"; say "active steering on at both units"
+  got=$(wait_on B $t0 90); sleep 8; t1=$(tnow); ping_stop; wcli set disable_btm 0 >/dev/null 2>&1
+  T0=${t0%.*}; T1=${t1%.*}
+  set -- $(pingstat $PINGF "$t0" "$t1"); rcv=$1; lost=$2; gap=$3
+  dis=$(wpa_ev "CTRL-EVENT-DISCONNECTED" "$t0" "$t1"); say "decisions A: $(acts A $T0 $T1)"; decs A $T0 $T1 | cut -c1-260
+  tk=$(first_t kick A $T0 $T1); nb=$(decs A $T0 $T1 | awk '$2 == "btm" || $2 == "btm-imminent"' | wc -l)
+  rt=-; [ -n "$got" ] && rt=$(awk -v a="$got" -v b="$t0" 'BEGIN { printf "%.1f", a - b }')
+  chk legacy-one-kick $([ -n "$tk" ] && [ "$nb" = 0 ] && echo 1 || echo 0) "kick@${tk:--}, move requests sent to a station without 802.11v: $nb"
+  chk legacy-on-B $([ -n "$got" ] && on_bss $BSSB && [ "$dis" -ge 1 ] && [ "$dis" -le 2 ] && echo 1 || echo 0) "on B after ${rt}s, disconnect events $dis (one disconnect expected); lost=$lost max_gap_ms=$gap"
+  json_add cases "{\"case\":\"legacy\",\"seconds_to_B\":\"$rt\",\"disconnect_events\":$dis,\"lost\":$lost,\"max_gap_ms\":$gap,\"decisions_A\":\"$(acts A $T0 $T1)\"}"
+fi
+
+# ================= case 5: HOLD (B would send it back; the hold must stop it)
+holdcase() { # NAME HOLD_B WATCH
+  local nm=$1 hb=$2 wsec=$3
+  reset_to A; pw A 30; pw B 30; sleep 2
+  ping_start $nm; t0=$(tnow); steering_on "" "AP_STEER_ACTIVE_HOLD=$hb"; say "$nm: equal power, hold on B = $hb s"
+  got=$(wait_on B $t0 90); [ -n "$got" ] || { bad "$nm: not on B within 90 s"; ping_stop; return; }
+  local tl; tl=$(tnow); say "$nm: on B after $(awk -v a="$got" -v b="$t0" 'BEGIN { printf "%.1f", a - b }') s; watching ${wsec}s"
+  sleep "$wsec"; local te; te=$(tnow); ping_stop
+  local reqs; reqs=$(decs B ${tl%.*} ${te%.*} | awk '$2 == "btm" || $2 == "btm-imminent"' | wc -l)
+  local held; held=$(decs B ${tl%.*} ${te%.*} | grep -c 'held for')
+  local ev; ev=$(wpa_ev "CTRL-EVENT-CONNECTED|CTRL-EVENT-DISCONNECTED" "$tl" "$te")
+  say "$nm decisions B: $(acts B ${tl%.*} ${te%.*})"; decs B ${tl%.*} ${te%.*} | head -5 | cut -c1-240
+  HREQ=$reqs; HHELD=$held; HEV=$ev; HON=$(on_bss $BSSB && echo 1 || echo 0); }
+say "=== case 5: hold, equal power, HOLD=150 on B, watching ${HOLD2WATCH:-100} s"
+holdcase hold 150 "${HOLD2WATCH:-100}"
+chk hold-no-request-from-B $([ "${HREQ:-1}" = 0 ] && echo 1 || echo 0) "move requests from B in ${HOLD2WATCH:-100} s: ${HREQ:-?}"
+chk hold-B-says-held $([ "${HHELD:-0}" -ge 1 ] && echo 1 || echo 0) "'held for N s more' decisions on B: ${HHELD:-0}"
+chk hold-stays-on-B $([ "${HON:-0}" = 1 ] && [ "${HEV:-1}" = 0 ] && echo 1 || echo 0) "on B at the end: ${HON:-?}, connect/disconnect events: ${HEV:-?}"
+json_add cases "{\"case\":\"hold\",\"watch_s\":${HOLD2WATCH:-100},\"requests_from_B\":${HREQ:-null},\"held_records\":${HHELD:-0},\"connect_events\":${HEV:-null}}"
+if [ "${HOLDCTRL:-1}" = 1 ]; then
+  say "=== case 5 control: same without the hold (AP_STEER_ACTIVE_HOLD=0 on B): B should ask it back"
+  holdcase holdctl 0 60
+  chk hold-control-B-asks-back $([ "${HREQ:-0}" -ge 1 ] && echo 1 || echo 0) "move requests from B within 60 s without the hold: ${HREQ:-?} (proves the hold is what stops it)"
+  json_add cases "{\"case\":\"hold-control\",\"requests_from_B\":${HREQ:-null},\"connect_events\":${HEV:-null}}"
+fi
+
+# ---------- report
+board A 0; board B 0
+say "=== ap-steer status of A:"; ns apA env $(unit_env A) sh $O/usr/libexec/patronus/ap-steer status 2>&1 | head -8
+say "=== A's log (tail):"; tail -n 12 $L/steer-A.log | cut -c1-250
+python3 - "$OUT" "$CHK" "$fail" "$FINDINGS" <<'PY'
+import sys, json
+d, chk, fail = sys.argv[1], sys.argv[2], sys.argv[3]
+cases = [json.loads(l) for l in open(d + '/cases.jsonl') if l.strip()]
+checks = json.loads('[' + chk.rstrip(',') + ']')
+print('%-34s %-5s %s' % ('check', 'pass', 'detail'))
+for c in checks: print('%-34s %-5s %s' % (c['check'], 'yes' if c['pass'] else 'NO', c['detail']))
+open(d + '/result.json', 'w').write(json.dumps({'cases': cases, 'checks': checks, 'findings': sys.argv[4], 'ok': fail == '0'}))
+PY
+say "done, fail=$fail"; exit $fail
+#--INNER-END
