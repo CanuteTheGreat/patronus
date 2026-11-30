@@ -986,6 +986,10 @@ mod ha_impl {
                 "settings": ha::settings(&self.store).await.map_err(e)?,
                 "vips": ha::list_vips(&self.store).await.map_err(e)?,
                 "status": self.status("ha").await?,
+                "standby": {
+                    "passive": patronus_network::ha_standby::passive(&self.store).await,
+                    "held": patronus_network::ha_standby::HELD_LABELS,
+                },
             }))
         }
 

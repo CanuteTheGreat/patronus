@@ -109,6 +109,8 @@ const NON_CONFIG_TABLES: &[&str] = &[
     "traffic_daily",
     "system_events",
     "firewall_log",
+    // HA configuration sync (lane g): one row per push / receive, pruned by the sync code
+    "ha_sync_history",
     // DNS filtering (lane d): per-list refresh status, blocked-answer counters, recent blocked
     // names, the DNS query log and the tailer position are measured data
     "dnsf_status",

@@ -134,11 +134,13 @@ nl_wait 10 bash -c "R ss -ltnH | grep :$PORT >/dev/null" || nl_fail "sshd not li
 OUT=$(ssh_c "$K/good" -o CertificateFile="$K/good-cert.pub") || nl_fail "login after reboot: $OUT"
 nl_ok "config survives a reboot (apply): listener, anti-lockout and CA login"
 
-echo "=== a bad change is refused and rolled back"
+echo "=== a listen address this box does not have keeps sshd up (copied configuration)"
 nl_web_start "$DB"; nl_login
-nl_api_code "listen on an unassigned role" 500 PUT /system/ssh '{"listen":"@opt7"}' || true
-[ "$(sqlite3 "$DB" "SELECT value FROM system_config WHERE key='ssh.listen'")" = "@lan" ] || nl_fail "failed change was not rolled back"
-nl_wait 5 bash -c "R ss -ltnH | grep :$PORT >/dev/null" || nl_fail "sshd gone after the failed change"
-nl_ok "listen on a role with no address fails, the store keeps @lan and sshd keeps listening"
+nl_api_code "listen on an unassigned role" 200 PUT /system/ssh '{"listen":"@opt7"}' || true
+[ "$(sqlite3 "$DB" "SELECT value FROM system_config WHERE key='ssh.listen'")" = "@opt7" ] || nl_fail "listen setting not stored"
+nl_wait 5 bash -c "R ss -ltnH | grep :$PORT >/dev/null" || nl_fail "sshd gone after the change"
+nl_api_code "listen on the LAN again" 200 PUT /system/ssh '{"listen":"@lan"}' || true
+nl_wait 5 bash -c "R ss -ltnH | grep :$PORT >/dev/null" || nl_fail "sshd gone after restoring the listen role"
+nl_ok "listen on a role with no address warns and sshd keeps listening on port $PORT (all addresses)"
 nl_web_stop; nl_down
 echo "PASS lane-h-ssh"
