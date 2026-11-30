@@ -1691,6 +1691,12 @@ async fn ha_is_managed_through_the_api_and_undone_when_the_applier_refuses() {
         state.config_store.clone(),
         vec![ha.clone()],
     ));
+    // entering / leaving passive standby re-applies the sysctls and the held subsystems: fakes only
+    let sysctl_fake = Fake::new("sysctl", Phase::Sysctl);
+    state.system = Arc::new(
+        crate::state::SystemManager::new(dir.join("backups"))
+            .with_appliers(vec![sysctl_fake.clone(), ha.clone()]),
+    );
     state
         .config_store
         .set_interface_role("eth1", Some("lan"))
@@ -1756,6 +1762,63 @@ async fn ha_is_managed_through_the_api_and_undone_when_the_applier_refuses() {
         assert_eq!(s, StatusCode::BAD_REQUEST, "{m} {uri}");
     }
 
+    // passive standby: a typed setting of the HA member, shown by GET, with the held list
+    let (_, b) = t.call(&c, Method::GET, "/api/ha", None).await;
+    assert_eq!(b["settings"]["standby"], "off", "{b}");
+    assert_eq!(b["standby"]["passive"], false);
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/ha/settings",
+            Some(json!({"standby": "sideways"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/ha/settings",
+            Some(json!({"standby": "passive"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (_, b) = t.call(&c, Method::GET, "/api/ha", None).await;
+    assert_eq!(b["settings"]["standby"], "passive", "{b}");
+    assert!(
+        sysctl_fake.applies.load(Ordering::SeqCst) >= 1,
+        "forwarding follows the mode at once"
+    );
+    assert_eq!(b["standby"]["passive"], true);
+    assert!(b["standby"]["held"].as_array().unwrap().len() > 5);
+    assert_eq!(b["settings"]["priority"], 150, "other settings are kept");
+    // a passive member is never a sync source
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/ha/sync/settings",
+            Some(json!({"push": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    assert!(
+        b["error"].as_str().unwrap().contains("passive standby"),
+        "{b}"
+    );
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/ha/settings",
+            Some(json!({"standby": "off"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (_, b) = t.call(&c, Method::GET, "/api/ha", None).await;
+    assert_eq!(b["settings"]["standby"], "off");
+
     // the applier refusing (keepalived missing...) undoes the store write
     ha.fail.store(true, Ordering::SeqCst);
     let (s, b) = t
@@ -1774,8 +1837,9 @@ async fn ha_is_managed_through_the_api_and_undone_when_the_applier_refuses() {
     );
     ha.fail.store(false, Ordering::SeqCst);
 
-    // maintenance mode
-    let (s, _) = t
+    // maintenance mode is a confirmed hand-off: with nothing to hand over to it is refused
+    // (with the reason) and changes nothing; `force` goes ahead
+    let (s, b) = t
         .call(
             &c,
             Method::POST,
@@ -1783,7 +1847,20 @@ async fn ha_is_managed_through_the_api_and_undone_when_the_applier_refuses() {
             Some(json!({"enabled": true})),
         )
         .await;
-    assert_eq!(s, StatusCode::OK);
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    assert!(b["error"].as_str().unwrap().contains("virtual IP"), "{b}");
+    let (_, b) = t.call(&c, Method::GET, "/api/ha", None).await;
+    assert_eq!(b["settings"]["maintenance"], false);
+    let (s, b) = t
+        .call(
+            &c,
+            Method::POST,
+            "/api/ha/maintenance",
+            Some(json!({"enabled": true, "force": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["confirmed"], false);
     let (_, b) = t.call(&c, Method::GET, "/api/ha", None).await;
     assert_eq!(b["settings"]["maintenance"], true);
 

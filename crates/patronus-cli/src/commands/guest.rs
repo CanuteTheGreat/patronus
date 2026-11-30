@@ -15,7 +15,10 @@ use std::path::PathBuf;
 /// Apply what a change needs; on failure put the store back as it was.
 async fn change(store: &ConfigStore, what: &str, snap: Value) -> anyhow::Result<()> {
     let mut failure = None;
-    if let Err(e) = guest::GuestApplier::default().apply(store).await {
+    let held = patronus_network::ha_standby::Held::new(std::sync::Arc::new(
+        guest::GuestApplier::default(),
+    ));
+    if let Err(e) = held.apply(store).await {
         failure = Some(e.to_string());
     } else if let Err(e) = patronus_firewall::FirewallApplier.apply(store).await {
         failure = Some(e.to_string());

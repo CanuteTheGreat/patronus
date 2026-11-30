@@ -27,6 +27,10 @@ pub async fn run(
             let mut last_run = std::time::Instant::now() - std::time::Duration::from_secs(3600);
             loop {
                 t.tick().await;
+                // HA passive standby: nothing is published (the wrapped applier would also do nothing)
+                if patronus_network::ha_standby::passive(&store).await {
+                    continue;
+                }
                 let sig = patronus_network::routes::current_status()
                     .map(|m| {
                         m.iter()

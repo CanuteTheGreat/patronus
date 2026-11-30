@@ -1,0 +1,125 @@
+# House router HA pair: kingscross-alpha / kingscross-bravo
+
+The house router of the reference install (the owner's home network) becomes an HA pair of two Patronus
+VMs on one Horcrux host (azkaban). This page is the plan and the record; the product features it uses are
+documented in [HA-MAINTENANCE.md](HA-MAINTENANCE.md) (VRRP, maintenance hand-off, configuration sync,
+passive standby).
+
+## Names and addresses
+
+Groups use NATO words: `kingscross-alpha`, `kingscross-bravo`. The bare `kingscross` is the group /
+service name: the LAN gateway `192.0.2.1` and its DNS name. Today 192.0.2.1 is alpha's own LAN
+address; from step 2 on it is the VRRP virtual IP and each member keeps its own management address.
+
+| | alpha | bravo |
+| --- | --- | --- |
+| Horcrux VM | id `kingscross-patronus` (Proxmox id 117), name `kingscross-alpha`, zvol disk | id/name `kingscross-bravo`, qcow2 disk |
+| size | 2 vCPU, 2 GB | 2 vCPU, 2 GB |
+| LAN (ens18, bridge `lan`) | 192.0.2.1/24 (= `kingscross`, later the VIP) | 192.0.2.9/24 static (management), gateway 192.0.2.1 |
+| WAN (ens19, bridge `wan`, cable modem) | DHCP + DHCPv6 (lease bound to the NIC MAC, DUID and IAID) | administratively down; host-side drop of its tap |
+| Starlink (Wi-Fi) | passed-through card `wlan0` (0000:ad:00.0) | none |
+| role | active, sync source (`ha.cfgsync.push`) | passive standby, sync target (`ha.cfgsync.accept`, `ha.standby=passive`) |
+
+DNS (alpha's dnsmasq): `kingscross` -> 192.0.2.1 (+ ULA), `kingscross-alpha` -> 192.0.2.1 (its
+management address, the same for now), `kingscross-bravo` -> 192.0.2.9.
+
+## Step 1 (2026-11-30): a passive second member, configuration in sync
+
+- **Rename** without a restart: Horcrux `PUT /api/vms/<id>/config {"name": ...}` (QEMU process, taps,
+  MACs and the Wi-Fi passthrough unchanged); host name through the store (`general.hostname`) and the
+  `general` applier.
+- **bravo** was seeded from an offline copy of alpha's disk (a ZFS snapshot clone, mounted on the host,
+  never booted as alpha): in its store every client-facing service was removed (DHCP and DHCPv6 pools,
+  router advertisements, DNS service, WireGuard interfaces and peers, the inbound relay, dynamic DNS,
+  static routes and gateways, IP forwarding) and the member-specific settings were set (host name,
+  LAN address, SSH listen address, WAN down with no DUID/IAID); outside the store it got its own SSH
+  host keys (and an SSH-CA host certificate), web TLS key (its own sync pin), machine-id, DHCP DUID
+  and RNG seed, and its own Rustinion enrolment. It was first booted on two isolated bridges, checked,
+  then moved to `lan` / `wan`.
+- **WAN guard on the host**: bravo's WAN NIC is on the modem bridge (ready for step 2) but every frame
+  from or to its tap is dropped by `table bridge kx_bravo_wan_guard` on azkaban
+  (`/etc/ctg-hostplat/kx-bravo-wan-guard.nft`, loaded at boot by `/etc/local.d`). So even a guest that
+  brings ens19 up cannot reach the modem. Its counters show the modem's broadcasts being dropped.
+- **Passive standby** (`ha.standby = passive`, HA-MAINTENANCE.md): the synced configuration is stored and
+  goes through the normal appliers, but DHCP, DNS, RA, every VPN, VRRP, dynamic DNS and forwarding are
+  held. bravo cannot take over by accident: it has no VIP, no WAN and no client service.
+- **Configuration sync** (HA-MAINTENANCE.md "Configuration sync"): alpha pushes the firewall, aliases,
+  schedules, NAT, DHCP, DNS and VPN sections over HTTPS to bravo with an operator API key made on bravo
+  and bravo's TLS key pinned. Interfaces, addresses, host name, `ha.*`, accounts, TLS and API keys are
+  member-specific and never sent; interface names travel as roles (`@lan`, `@wan`).
+
+Checks before and after every change: gateway ping,
+DNS (home name, internet, `kingscross`), WireGuard handshakes, DHCP offers on the LAN come from
+192.0.2.1 only (nmap broadcast-dhcp-discover), one MAC per address for .1 and .9 (arping from the host),
+bravo passive (forwarding 0/0, ens19 down, no dnsmasq/unbound/keepalived/radvd/kea/charon/openvpn/dhcpcd,
+no WireGuard interface).
+
+## Step 2 (planned): shared WAN identity on the cable modem
+
+The cable ISP binds the IPv4 lease to the WAN MAC and DHCPv4 client id, and the IPv6 address and
+delegated prefix to the DHCPv6 DUID + IAID (see the kingscross cutover notes in the Patronus skill:
+`interfaces.dhcp6_iaid`, the DUID in `interfaces.dhcp6_duid`). A WAN hand-over keeps the same public
+addresses only if the new master presents the same identity.
+
+1. **One WAN identity per pair**: a typed HA setting (proposal `ha.wan_identity`: MAC, DHCPv4 client id,
+   DHCPv6 DUID, IAID per WAN role) that is configuration of the *pair* (synced), applied to the WAN
+   interface of whichever member is MASTER. Today these values live in alpha's own `interfaces` row
+   and dhcpcd state: they move into the pair setting, alpha keeps using them.
+2. **Only the MASTER's WAN link is up.** BACKUP keeps the WAN interface administratively down (as in
+   step 1), so the shared MAC is never on the modem bridge twice. keepalived's notify (`render_notify`
+   in ha.rs) drives it: on MASTER set the shared MAC, link up, start the DHCP clients (INIT-REBOOT with
+   the last address = an immediate ACK from the same server), start the held services; on BACKUP/FAULT
+   do the reverse *before* releasing the VIP. The Horcrux bridge relearns the MAC on the new tap at the
+   first frame.
+3. **Split brain is the real risk** (both MASTER -> the same MAC on two taps -> the modem flaps):
+   - VRRP runs over the LAN *and* a dedicated sync link (a host-only bridge between the two VMs that also
+     carries conntrackd); a node brings the WAN up only when the peer is silent on both, or when the peer
+     has said it is giving up (maintenance hand-off).
+   - A WAN bring-up is refused while the shared MAC is seen on the bridge from the peer (the BACKUP can
+     watch the sync link for the peer's adverts; the host can be the arbiter: both members are guests of
+     the same host, so a host-side check of "which tap carries the WAN MAC" is cheap and authoritative).
+   - Horcrux gap to close first: a NIC link-state control (QEMU `set_link`) in the VM API, so the host
+     guard of step 1 becomes "link off on the BACKUP's WAN NIC" driven by the HA role instead of a static
+     drop table.
+4. **Remove the static guard** (`kx_bravo_wan_guard`) only in the change that enables 2 and 3, in the
+   same maintenance window, with automatic rollback (re-load the guard, bravo back to passive).
+
+## Step 3 (planned): a host-owned Starlink uplink
+
+The Starlink backup is reached over Wi-Fi by a card passed through to alpha. Passthrough cannot follow a
+failover and the Starlink router does not allow a bridged (4-address) client, so the uplink moves to the
+host:
+
+- azkaban owns the Wi-Fi card (package-managed `wpa_supplicant` or `iwd` + a small routed uplink: the
+  host takes Starlink's DHCP address on `wlan0` and offers a routed, NATed transfer network on a new
+  host bridge `wan2` (e.g. 100.127.69.0/29, host .1). Inbound on `wlan0` is dropped on the host; the host
+  forwards only `wan2` -> `wlan0`.
+- Both routers get a `wan2` NIC: a normal second WAN (gateway 100.127.69.1) in a Patronus gateway group
+  behind the cable WAN, so the existing multi-WAN failover and the inbound relay (`relay0`, CGNAT backup
+  line) work unchanged on whichever member is MASTER. BACKUP holds it down like the cable WAN.
+- The PSK moves from alpha's store to the host (secret handling: root 0600, never in a package or a log).
+- Monitoring: the host uplink becomes a Rustinion check on azkaban (link, address, a probe through it).
+- Until then alpha keeps the passthrough; bravo has no Starlink path (accepted for steps 1-2: Starlink is
+  only the backup, and it is packed away in wet weather).
+
+## Step 4 (planned): failover tests
+
+Rehearse every case first in netlab (`ci/netlab/ha-services-test.sh`, `ha-sync-test.sh`) and on two lab VMs
+with a fake cable modem (a DHCP/DHCPv6 server that binds leases to MAC/DUID/IAID like the real one), then
+on the house pair inside the quiet window (01:00-05:00 Pacific), one case per window, with an automatic
+rollback armed (snapshot both disks, re-load the WAN guard, bravo back to passive) and never together
+with an access-point change.
+
+| # | case | pass when |
+| --- | --- | --- |
+| 1 | planned hand-off alpha -> bravo (`POST /api/ha/maintenance`) and back | < 3 s of LAN ping loss, same public IPv4 and IPv6 prefix, DHCP renewals answered, WireGuard peers re-handshake within 2 min, established TCP survives (conntrackd) |
+| 2 | alpha VM hard stop | bravo MASTER within 5 s, as in 1 |
+| 3 | alpha keepalived / patronus-web crash | as in 2, alpha does not come back as MASTER while unhealthy |
+| 4 | alpha LAN link cut (tap down) | bravo MASTER; alpha drops its WAN before bravo raises it (no MAC flap seen on the bridge) |
+| 5 | failback / preemption | alpha MASTER again only after it is healthy; one short loss, no flapping |
+| 6 | cable WAN down on the MASTER | multi-WAN moves to Starlink (`wan2`), DDNS publishes it or the relay keeps inbound working |
+| 7 | split-brain attempt (VRRP blocked on the LAN only) | the sync link keeps one MASTER; never two WAN links up |
+| 8 | DHCP continuity | clients keep their leases across 1-5 (the lease database is shared: Kea HA hot-standby, or dnsmasq's lease file synced to the BACKUP) |
+
+Measurements go into a log next to this page; a case that fails is fixed in the product and re-run, never
+waived.

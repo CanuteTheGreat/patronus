@@ -1041,8 +1041,9 @@ pub fn appliers_with(env: LanEnv) -> Vec<Arc<dyn patronus_config::Applier>> {
     v.push(Arc::new(crate::edge::EdgeApplier::default()));
     #[cfg(feature = "plugins")]
     v.push(Arc::new(crate::plugins::PluginsApplier::default()));
-    let _ = env;
-    v
+    // HA passive standby: the appliers that serve clients or could take over idle while
+    // `ha.standby = passive` (crate::ha_standby)
+    crate::ha_standby::hold_all(v, &env.services)
 }
 
 #[cfg(test)]

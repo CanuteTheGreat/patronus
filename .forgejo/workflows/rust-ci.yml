@@ -462,6 +462,20 @@ jobs:
           REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
           NETLAB_TEST: ha-services-test.sh
         run: ci/netlab/lan-services.sh systemd
+      # Lane G phase 2 (ci/netlab/ha-sync-test.sh): HA configuration sync between two complete
+      # Patronus routers (B in a private mount namespace): a rule added on A appears in B's
+      # nftables over pinned HTTPS, a wrong pin never receives the key, a switched-off section is
+      # untouched, a push B cannot apply is undone and reported on A. Once per init system.
+      - name: Lane G HA configuration sync - OpenRC path (Gentoo stage3)
+        env:
+          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
+          NETLAB_TEST: ha-sync-test.sh
+        run: ci/netlab/lan-services.sh openrc
+      - name: Lane G HA configuration sync - systemd path (Gentoo stage3)
+        env:
+          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
+          NETLAB_TEST: ha-sync-test.sh
+        run: ci/netlab/lan-services.sh systemd
       # Device segmentation, per-device/group DNS policy
       # (ci/netlab/segmentation-dns-services-test.sh): real Unbound views per
       # group and device, family preset, block/allow/override rules, bypass
@@ -831,7 +845,7 @@ jobs:
           # installs all of them, not just the Dockerfile's default subset.
           # Pages the a11y gate visits need their USE flag here: a page entry's "use" in ci/a11y/a11y-config.json
           # must appear in this list (ci/a11y/test_a11y_config.py checks it), or the page 404s in the image.
-          USE_ALL="web cli api dashboard nftables dhcp dns unbound ntp vpn wireguard openvpn ipsec multiwan monitoring prometheus captive-portal vlan qos backup reverse-proxy kea-ddns systemd"
+          USE_ALL="web cli api dashboard nftables dhcp dns unbound ntp vpn wireguard openvpn ipsec multiwan monitoring prometheus captive-portal vlan qos backup reverse-proxy kea-ddns intrusion-detection suricata systemd"
           until rw_docker_build patronus-web --build-arg CI_BASE_IMAGE="${BASE_IMAGE}" --build-arg PATRONUS_USE="${USE_ALL}" --build-arg PATRONUS_COMMIT="${{ github.sha }}" --build-arg PATRONUS_BRANCH="${{ github.head_ref || github.ref_name }}" -t patronus/web:${{ github.sha }} . \
                 && docker image inspect patronus/web:${{ github.sha }} >/dev/null; do
             # The inspect also retries a build whose image vanished from the host's image store
