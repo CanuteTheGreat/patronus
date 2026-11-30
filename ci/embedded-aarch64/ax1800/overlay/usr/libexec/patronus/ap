@@ -164,7 +164,15 @@ bss_lines() { # settings every BSS gets (OpenWrt's wifi-iface defaults)
   # hear (beacon reports); neighbor reports list the other units. 802.11r: FT_<id> per network (render_band).
   if on "${AP_BSS_TRANSITION:-1}"; then echo "bss_transition=1"; fi
   if on "${AP_WNM_SLEEP:-0}"; then echo "wnm_sleep_mode=1"; fi
-  if on "${AP_RRM:-1}"; then echo "rrm_neighbor_report=1"; echo "rrm_beacon_report=1"; fi; }
+  if on "${AP_RRM:-1}"; then echo "rrm_neighbor_report=1"; echo "rrm_beacon_report=1"; fi
+  # do not let a station JOIN this radio at a signal that cannot carry traffic when another unit may serve it (docs 12.18c):
+  # AP_REJECT_RSSI5 / AP_REJECT_RSSI24 (dBm, 0 = off) refuse authentication below it, for AP_REJECT_TIMEOUT s the station
+  # is not even answered again; a station already connected is never touched by this. (rssi_ignore_probe_request is not
+  # offered: the IPQ6018 firmware answers probe requests itself, hostapd never sees them.)
+  eval "rj=\${AP_REJECT_RSSI$b:-0}"
+  case "$rj" in -[0-9]*) case "${rj#-}" in *[!0-9]*) rj=0;; *) [ "${rj#-}" -ge 60 ] && [ "${rj#-}" -le 100 ] || { echo "ap: AP_REJECT_RSSI$b=$rj is outside -60..-100: off" >&2; rj=0; };; esac;; *) rj=0;; esac
+  if [ "$rj" -lt 0 ]; then echo "rssi_reject_assoc_rssi=$rj"; echo "rssi_reject_assoc_timeout=$(num_or "${AP_REJECT_TIMEOUT:-}" 30)"; fi; }
+num_or() { case "$1" in ''|*[!0-9]*) echo "$2";; *) echo "$1";; esac; }
 # the image's hostapd limits for misbehaving stations, per radio (hostapd/patronus-xbss.diff, docs 12.6d + 12.18):
 # AP_XBSS_MAX hops between this radio's SSIDs within AP_XBSS_WINDOW s -> refused on the new SSID for AP_XBSS_HOLD s;
 # more than AP_AUTHFAIL_MAX unacknowledged authentication responses within AP_AUTHFAIL_WINDOW s -> the station is ignored
@@ -310,7 +318,10 @@ start_all() { # [BAND]: both radios, or only 5 / 24
     setsid "$COORD" run >> /tmp/ap-coord.log 2>&1 < /dev/null & fi
   # stations left on this unit with a weak signal are moved to a better access point of the network (ap-steer)
   if [ -x "$STEER" ] && [ -z "${1:-}" ]; then p=$(cat /run/patronus-ap-steer.pid 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null
-    setsid "$STEER" run >> /tmp/ap-steer.log 2>&1 < /dev/null & fi; }
+    setsid "$STEER" run >> /tmp/ap-steer.log 2>&1 < /dev/null & fi
+  # the link to the other unit(s): station lists and moves, for steering without ping-pong (docs 12.18c)
+  if [ -x "$COORD" ] && [ -z "${1:-}" ]; then p=$(cat /run/patronus-ap-peerlink.pid 2>/dev/null); [ -n "$p" ] && { pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; }
+    setsid "$COORD" peerlink run >> /tmp/ap-coord.log 2>&1 < /dev/null & fi; }
 stop_all() { # [BAND]: wait until each hostapd has really exited (a new one started while the old still holds the radio's
   # nl80211 registrations fails with "Match already configured" and then crashes)
   pids=; for p in /run/hostapd-cli-*.pid /run/hostapd-ap*.pid; do [ -f "$p" ] || continue
@@ -357,7 +368,8 @@ txpower) mkdir -p $OUTD; txpower ;;
 airtime) airtime ;;
 candidates) l=$(acs_candidates "${2:-5}" 2>/dev/null); [ -n "$l" ] || [ "${2:-5}" = 5 ] || l="1 2 3 4 5 6 7 8 9 10 11 12 13"; echo "$l" ;;
 acl) mkdir -p $OUTD; acl ;;
-stop) for pf in /run/patronus-ap-coord.pid /run/patronus-ap-steer.pid; do p=$(cat $pf 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null; rm -f $pf; done
+stop) p=$(cat /run/patronus-ap-peerlink.pid 2>/dev/null); [ -n "$p" ] && { pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; }; rm -f /run/patronus-ap-peerlink.pid
+      for pf in /run/patronus-ap-coord.pid /run/patronus-ap-steer.pid; do p=$(cat $pf 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null; rm -f $pf; done
   stop_all ;;
 restart-band) # BAND (5|24): restart one radio; its channel list is planned again (ap-coord)
   case "${2:-}" in 5|24) ;; *) echo "usage: ap restart-band 5|24" >&2; exit 2;; esac

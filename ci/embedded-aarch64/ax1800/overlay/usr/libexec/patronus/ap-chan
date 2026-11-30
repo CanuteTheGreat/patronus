@@ -54,7 +54,7 @@ CTRL=${AP_CTRL:-/run/hostapd}
 DB=${AP_CHAN_DB:-/var/lib/patronus/ap-chan}
 num() { case "$1" in ''|-|*[!0-9-]*) echo "$2";; *) echo "$1";; esac; }
 on() { case "${1:-0}" in 1|yes|on|true) return 0;; esac; return 1; }
-say() { echo "ap-chan: $*"; logger -t patronus-ap-chan "$*" 2>/dev/null; true; }
+say() { echo "$(date '+%Y-%m-%d %H:%M:%S') ap-chan: $*"; logger -t patronus-ap-chan "$*" 2>/dev/null; true; }
 now() { echo "${AP_CHAN_NOW:-$(date +%s)}"; }
 nap() { [ -n "${AP_CHAN_NOSLEEP:-}" ] || sleep "$1"; }
 settings() {

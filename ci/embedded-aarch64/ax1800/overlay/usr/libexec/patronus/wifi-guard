@@ -26,7 +26,7 @@ RUN=${WG_RUN:-/run}
 CRASH_MAX=${CRASH_MAX:-3} CRASH_WINDOW=${CRASH_WINDOW:-600} SAFE_HOLD=${SAFE_HOLD:-3600}
 LOOP_BOOTS=${LOOP_BOOTS:-2} RECOVER_WAIT=${RECOVER_WAIT:-20}
 up() { cut -d. -f1 "$UPF"; }
-log() { $LOGGER -p "daemon.$1" -t patronus-wifi "$2" 2>/dev/null; echo "$2"; }
+log() { $LOGGER -p "daemon.$1" -t patronus-wifi "$2" 2>/dev/null; echo "$(date '+%Y-%m-%d %H:%M:%S') $2"; }
 boot_no() { cat "$STATE/boot" 2>/dev/null || echo 0; }
 persist() { sync; }
 level() { cat "$STATE/safe-level" 2>/dev/null || echo 0; }

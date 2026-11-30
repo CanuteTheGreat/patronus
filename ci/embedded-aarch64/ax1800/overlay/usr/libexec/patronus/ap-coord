@@ -14,6 +14,16 @@
 #   ap-coord check BAND [now]  on the running radio: when another unit sits on an overlapping block and this unit's
 #                            tie-break key is the higher one, restart that radio (`ap restart-band`) so ACS avoids it
 #   ap-coord run             background loop started by `ap start` (first check after AP_COORD_DELAY, then every AP_COORD_INTERVAL)
+#   ap-coord peerlink run|recv|push|status   the link between the units (docs 12.18c): every AP_PEERLINK_EVERY s (5) this unit
+#                            sends the other unit(s) its live stations (band, signal) and the stations it just moved away (TCP
+#                            AP_PEERLINK_PORT, 47281, one small text message, LAN only); `run` also listens (busybox nc -lk) and
+#                            `recv` (the nc handler) keeps the other unit's last message in $OUTD/peer-sta. Where the other
+#                            unit is: AP_STEER_PEERS (IP addresses) or, by default, the neighbour-table entry whose MAC
+#                            shares octets 2-5 with a BSSID heard in ap-coord's scan (the units' LAN and Wi-Fi addresses are
+#                            allocated together). ap-steer uses it to hold a station the other unit just sent here, and to
+#                            log where a station it moved landed (signal before/after). The firmware answers probe requests
+#                            itself, so a unit cannot hear another unit's stations on its own channel: what the units
+#                            share is what each knows from its own associations.
 #   ap-coord parse           `iw ... scan` output on stdin -> "bssid freq signal above|below|none width centre ssid"
 #   ap-coord covered         parse output on stdin -> the 20 MHz channel numbers each BSS covers (2.4 GHz: every channel it overlaps)
 #   ap-coord busy BAND       parse output on stdin -> channels the peers cover (sorted, unique); own BSSIDs are skipped
@@ -31,7 +41,7 @@ CHAN=${AP_COORD_CHAN:-/usr/libexec/patronus/ap-chan}
 PIDF=${AP_COORD_PID:-/run/patronus-ap-coord.pid}
 on() { case "${1:-0}" in 1|yes|on|true) return 0;; esac; return 1; }
 num() { case "$1" in ''|*[!0-9-]*) echo "$2";; *) echo "$1";; esac; }
-say() { echo "ap-coord: $*"; logger -t patronus-ap-coord "$*" 2>/dev/null; true; }
+say() { echo "$(date '+%Y-%m-%d %H:%M:%S') ap-coord: $*"; logger -t patronus-ap-coord "$*" 2>/dev/null; true; }
 coord_on() { eval "v=\${AP_COORD$1:-1}"; on "$v"; }
 
 parse() {
@@ -275,7 +285,33 @@ run() {
   done
   rm -f "$PIDF"; }
 
+PLPORT=${AP_PEERLINK_PORT:-47281}
+SDIR=${AP_STEER_STATE:-$OUTD/steer}
+peer_ips() { # the other units' addresses
+  if [ -n "${AP_STEER_PEERS:-}" ]; then echo $AP_STEER_PEERS | tr ' ' '\n'; return; fi
+  mine=$(own_keys | cut -d: -f1-4 | sort -u)
+  { for b in 5 24; do [ -f "$OUTD/peers-$b" ] && cut -d' ' -f1 "$OUTD/peers-$b"; done; } | tr 'A-F' 'a-f' | cut -d: -f2-5 | sort -u | while read -r k; do
+    [ -n "$k" ] || continue; case " $mine " in *" $k "*) continue;; esac
+    ip neigh show 2>/dev/null | tr 'A-F' 'a-f' | awk -v k="$k" '{ for (i = 1; i < NF; i++) if ($i == "lladdr") { m = $(i + 1); sub(/^[0-9a-f][0-9a-f]:/, "", m); sub(/:[0-9a-f][0-9a-f]$/, "", m); if (m == k) print $1 } }'; done | sort -u; }
+peerlink_recv() { # nc handler: one message on stdin -> $OUTD/peer-sta (strictly parsed; nothing in it is ever executed)
+  mkdir -p "$OUTD"; n=${AP_COORD_EPOCH:-$(date +%s)}
+  head -c 65536 | tr -d '\r' | awk -v n="$n" -v own="$(own_keys | head -1)" '
+    function mac(x) { return x ~ /^[0-9a-f][0-9a-f](:[0-9a-f][0-9a-f]){5}$/ }
+    function num(x) { return x ~ /^-?[0-9]+$/ }
+    NR == 1 { if ($1 == "PL1" && $2 ~ /^[0-9a-f]{2}(:[0-9a-f]{2}){4}$/ && num($3) && $2 != own) { ok = 1; print "R", n, $2 }; next }
+    ok && $1 == "S" && mac($2) && ($3 == 5 || $3 == 24) && num($4) { print; next }
+    ok && $1 == "M" && mac($2) && num($3) && num($4) && num($5) { print }' > "$OUTD/peer-sta.new"
+  [ -s "$OUTD/peer-sta.new" ] && mv "$OUTD/peer-sta.new" "$OUTD/peer-sta" || rm -f "$OUTD/peer-sta.new"; }
+peerlink_push() { [ -s "$SDIR/share" ] || return 0; for ip in $(peer_ips); do nc -w 2 "$ip" "$PLPORT" < "$SDIR/share" > /dev/null 2>&1; done; true; }
+peerlink_run() {
+  PLPID=${AP_PEERLINK_PID:-/run/patronus-ap-peerlink.pid}; echo $$ > "$PLPID"; srv=
+  while :; do . "${AP_BOARD:-/etc/patronus/board.sh}"
+    if [ -z "$srv" ] || ! kill -0 "$srv" 2>/dev/null; then nc -lk -p "$PLPORT" -e "${AP_COORD_SELF:-/usr/libexec/patronus/ap-coord}" peerlink recv > /dev/null 2>&1 & srv=$!; fi
+    peerlink_push; sleep "$(num "${AP_PEERLINK_EVERY:-}" 5)"; done; }
+peerlink_status() { echo "peers: $(peer_ips | tr '\n' ' ')"; [ -s "$OUTD/peer-sta" ] && { read -r rk rt rkey < "$OUTD/peer-sta"; echo "last message from $rkey ${rt}: $(grep -c '^S ' "$OUTD/peer-sta") stations, $(grep -c '^M ' "$OUTD/peer-sta") moves"; } || echo "no message from another unit yet"; }
+
 case "${1:-}" in
+peerlink) case "${2:-}" in run) peerlink_run;; recv) peerlink_recv;; push) peerlink_push;; status) peerlink_status;; *) sed -n '2,40p' "$0"; exit 2;; esac ;;
 parse) parse ;;
 covered) covered ;;
 busy) busy "$2" ;;

@@ -882,6 +882,133 @@ grep -q 'hostapd_cli -B .* -a /usr/libexec/patronus/ap-event' "$O/usr/libexec/pa
 grep -q centr_freq "$A/two/ap24.conf" && no "ap: 2.4 GHz config got a 5 GHz centre channel" || ok "ap: 2.4 GHz config has no VHT/HE centre channel"
 [ "$(stat -c %a "$A/two/ap5.conf")" = 600 ] && ok "ap: config is 0600 (holds the keys)" || no "ap: config mode $(stat -c %a "$A/two/ap5.conf")"
 
+# 3c3. active steering (docs 12.18c): a station IN USE that stays poor is moved within seconds when another unit is clearly
+# better. Recorded traces, one pass every 5 s (the loop's full round every 30 s), many stations in one run: 11 = Ron's case
+# (walks away from the unit, accepts the request), 12 = ignores the request, 13 = declines (no suitable candidate), 14 = the
+# other unit is not clearly better, 15 = no 802.11k but moving, 16 = poor but idle and still, 17-19 = no 802.11v (17: proof of a
+# much better unit, 18: not much better, 19: the other unit hears it too weakly), 1a = exempt, 1b = strong, 1c = sent here
+# by the other unit.
+AS=$ST; rm -rf "$AS/state" "$AS/db"; : > "$AS/cli.log"; : > "$AS/out"; rm -f "$AS/run/peer-sta"
+M1=aa:00:00:00:00; ASLAST=0
+printf '%s\n%s\n' "$BTM" "$BCN" > "$AS/sta/$M1:11"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:12"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:13"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:14"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:1c"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:1d"
+echo "$BTM" > "$AS/sta/$M1:15"; echo "$BTM" > "$AS/sta/$M1:16"; echo "$BTM" > "$AS/sta/$M1:1a"; echo "$BTM" > "$AS/sta/$M1:1b"
+echo "$BCN" > "$AS/sta/$M1:17"; cp "$AS/sta/$M1:17" "$AS/sta/$M1:18"; cp "$AS/sta/$M1:17" "$AS/sta/$M1:19"
+walk() { # N: the walk away: strong, then falling past -70 at 5015, poor and worse
+  case $1 in [0-9]*) n=$1;; esac
+  if [ "$n" -lt 5010 ]; then echo -55; elif [ "$n" -lt 5015 ]; then echo -$((55 + (n - 5005) * 3)); elif [ "$n" -lt 5030 ]; then echo -$((71 + (n - 5015) / 3)); else echo -78; fi; }
+asr() { # NOW [board extras]
+  printf '. %s\nAP_STEER=1 AP_STEER_AFTER=99999 AP_STEER_EXEMPT=aa:00:00:00:00:1a %s\n' "$O/etc/patronus/board.sh" "${2:-}" > "$AS/board.sh"
+  for mode in once active; do
+    if [ $mode = once ]; then [ $(( $1 - ASLAST )) -ge 30 ] || continue; ASLAST=$1; fi
+    AP_BOARD=$AS/board.sh AP_RENDER_OUT=$AS/run AP_STEER_STATE=$AS/state AP_STEER_DB=$AS/db AP_STEER_NOW=$1 AP_STEER_CLOCK=14:00 \
+      AP_STEER_DUMP_DIR=$AS/dump AP_STEER_FDB_FILE=$AS/fdb AP_STEER_WIRED="1 2 3 4 5" AP_CLI=$AS/cli sh "$O/usr/libexec/patronus/ap-steer" $mode >> "$AS/out" 2>&1; done
+  rm -f "$AS/dump"/*; }
+fdbhead
+actrace() { # FROM TO [extras]: the whole scene
+  for n in $(seq $1 5 $2); do
+    w=$(walk $n)
+    if [ "$n" -lt 5040 ]; then stsay wl5-m $M1:11 $w $((n * 100000)) 700; elif [ "$n" -ge 5100 ] && [ "$n" -lt 5200 ]; then stsay wl5-m $M1:11 -75 $((n * 100000)) $((n - 5090)); fi
+    stsay wl5-m $M1:12 $w $((n * 100000)) 700; stsay wl5-m $M1:13 $w $((n * 100000)) 700; stsay wl5-m $M1:14 $w $((n * 100000)) 700
+    if [ "$n" -lt 5010 ]; then stsay wl24-m $M1:15 -50 $((n * 100000)) 700; elif [ "$n" -lt 5030 ]; then stsay wl24-m $M1:15 -$((50 + (n - 5005) * 2)) $((n * 100000)) 700; else stsay wl24-m $M1:15 -76 $((n * 100000)) 700; fi
+    stsay wl5-m $M1:16 -76 5000 700; stsay wl5-m $M1:1a -80 $((n * 100000)) 700; stsay wl5-m $M1:1b -55 $((n * 100000)) 700
+    for k in 17 18 19; do stsay wl5-m $M1:$k -82 $((n * 100000)) 700; done
+    [ "$n" -ge 5100 ] && { stsay wl5-m $M1:1c -75 $((n * 100000)) 700; stsay wl5-m $M1:1d -82 $((n * 100000)) 700; }
+    asr $n "${3:-}"; done; }
+rep() { # TIME MAC OTHER_DBM OWN_DBM: the beacon report a station sends
+  { echo "$1 wl5-m BEACON-RESP-RX $2 1 00 $(evh 94:00:00:00:00:01 $4)"; echo "$1 wl5-m BEACON-RESP-RX $2 1 00 $(evh 06:aa:bb:cc:11:11 $3)"; } >> "$AS/state/events"; }
+actrace 5000 5020 "AP_STEER_DRYRUN=0"
+mkdir -p "$AS/state"
+for k in 11 12 13; do rep 5022 $M1:$k -52 -76; done; rep 5022 $M1:14 -72 -76; rep 5022 $M1:17 -60 -82; rep 5022 $M1:18 -70 -82; rep 5022 $M1:19 -80 -82
+actrace 5025 5030
+echo "5033 wl5-m BSS-TM-RESP $M1:11 dialog_token=1 status_code=0 bss_termination_delay=0 target_bssid=06:aa:bb:cc:11:11" >> "$AS/state/events"
+echo "5033 wl5-m BSS-TM-RESP $M1:13 dialog_token=1 status_code=7 bss_termination_delay=0" >> "$AS/state/events"
+actrace 5035 5045
+# the station is on the other unit now; its signal there (the other unit's message, ap-coord peerlink)
+printf 'R 5046 83:c4:12:83:d7\nS %s:11 5 -52\n' "$M1" > "$AS/run/peer-sta"
+actrace 5050 5095
+{ printf 'R 5100 83:c4:12:83:d7\nM %s:1c 5090 -77 0\nM %s:1d 5090 -77 0\n' "$M1" "$M1"; } > "$AS/run/peer-sta"
+actrace 5100 5105; rep 5107 $M1:1d -58 -82; actrace 5110 5310
+al() { awk -v m="$1" -v c="$2" '$3 == c && ($4 == m || $5 == m)' "$AS/cli.log"; }   # lines: TIME IF CMD MAC ARGS (deny_acl: TIME IF deny_acl ADD_MAC MAC)
+t11=$(al $M1:11 bss_tm_req | head -1 | cut -d' ' -f1)
+[ "$t11" = 5025 ] && al $M1:11 bss_tm_req | head -1 | grep -q 'valid_int=255 neighbor=06:aa:bb:cc:11:11,0x0000008f,[0-9]*,36,9,0301ff' && ! al $M1:11 bss_tm_req | head -1 | grep -q disassoc \
+  && ok "active steering: Ron's walk (a request 15 s after the signal reached -70 dBm, naming the better unit first, no disconnect)" || { no "active steering: first request of 11 at [$t11]"; al $M1:11 bss_tm_req; tail -5 "$AS/db/decisions"; }
+al $M1:11 req_beacon | head -1 | grep -q . && [ "$(al $M1:11 req_beacon | head -1 | cut -d' ' -f1)" -le 5020 ] \
+  && ok "active steering: the station is asked what it hears as soon as it turns poor (the answer is there when the time is up)" || { no "active steering: no early beacon request"; al $M1:11 req_beacon; }
+[ "$(al $M1:11 bss_tm_req | wc -l)" = 1 ] && ! al $M1:11 deny_acl | grep -q . \
+  && ok "active steering: a station that accepts is asked once, never disconnected, and the departure is recorded" || { no "active steering: 11 asked $(al $M1:11 bss_tm_req | wc -l) times"; al $M1:11 bss_tm_req deny_acl; }
+grep -q '"mac":"aa:00:00:00:00:11".*"action":"departed"' "$AS/db/decisions" && grep -q '"mac":"aa:00:00:00:00:11".*"action":"landed".*now on the other unit.s 5 GHz at -52 dBm there (was -74 dBm here' "$AS/db/decisions" \
+  && ok "active steering: decision records show the move: left this unit at -78 dBm, landed on the other unit at -52 dBm" || { no "active steering: departed/landed missing"; grep ':11"' "$AS/db/decisions" | tail -6; }
+grep -q '"action":"btm-answer".*accepted' "$AS/db/decisions" && ok "active steering: the answer to the request is in the records" || no "active steering: no btm-answer record"
+i12=$(al $M1:12 bss_tm_req | grep -c disassoc_imminent=1); t12=$(al $M1:12 bss_tm_req | grep disassoc_imminent=1 | head -1 | cut -d' ' -f1)
+[ "$i12" = 1 ] && [ "$t12" = 5050 ] && al $M1:12 bss_tm_req | grep disassoc_imminent=1 | grep -q 'disassoc_timer=100 .*neighbor=06:aa:bb:cc:11:11' \
+  && ok "active steering: a station that ignored the request and is still poor 25 s later is asked again, once, with disassociation in 10 s" || { no "active steering: escalation of 12 ($i12 at $t12)"; al $M1:12 bss_tm_req; }
+a12=$(awk -v m=$M1:12 '$3 == "deny_acl" && $5 == m { print $1, $4 }' "$AS/cli.log" | tr '\n' ' ')
+case "$a12" in *"5060 ADD_MAC"*"5080 DEL_MAC"*) ok "active steering: the forced one is refused here for 20 s only after its timer, then released ($a12)";; *) no "active steering: block of 12: $a12"; grep 'deny_acl' "$AS/cli.log" | head;; esac
+{ al $M1:13 deny_acl; al $M1:13 bss_tm_req | grep disassoc; } | grep -q . && no "active steering: forced a station that answered 'no suitable candidate': $(grep $M1:13 "$AS/cli.log")" \
+  || ok "active steering: a station that declines with 'no suitable candidate' is never forced"
+al $M1:14 bss_tm_req | grep -q . && no "active steering: moved a station although the other unit is only 4 dB better" \
+  || { grep -q '"mac":"aa:00:00:00:00:14".*other unit not clearly better' "$AS/db/decisions" && grep -q '"mac":"aa:00:00:00:00:14".*nowhere better' "$AS/db/decisions" && ok "active steering: the other unit not clearly better (4 dB < 10) -> staying, with the reason recorded" || no "active steering: no 'not clearly better' record"; }
+t15=$(al $M1:15 bss_tm_req | cut -d' ' -f1 | tr '\n' ' ')
+case "$t15" in "5035 5080 5170 "*) ok "active steering: a moving station without 802.11k is asked to measure (soft), retried after 45 s, doubling per decline ($t15)";; *) no "active steering: soft requests for 15 at [$t15]"; grep ':15"' "$AS/db/decisions" | tail -4;; esac
+al $M1:15 bss_tm_req | head -1 | grep -q 'neighbor=06:aa:bb:cc:11:12,.*,1,7,0301ff\|neighbor=06:aa:bb:cc:11:12,.*,7,0301ff' && ok "active steering: the soft request lists every other unit's BSS of the SSID" || { no "active steering: soft request candidates"; al $M1:15 bss_tm_req | head -2; }
+grep -q "$M1:16\|$M1:1a\|$M1:1b" "$AS/cli.log" && no "active steering: touched an idle, exempt or strong station: $(grep "$M1:16\|$M1:1a\|$M1:1b" "$AS/cli.log" | head -2)" || ok "active steering: a poor but idle and still station, an exempt-listed one and a strong one are left alone"
+al $M1:17 deny_acl | grep -q . && [ "$(awk -v m=$M1:17 '$3 == "deny_acl" && $4 == "ADD_MAC" && $5 == m { print $1 }' "$AS/cli.log" | sort -u | wc -l)" = 1 ] \
+  && ok "active steering: no 802.11v, below -78 dBm and its report shows the other unit 22 dB better: ONE disconnect (refused here 20 s), not repeated within 5 min" || { no "active steering: legacy 17"; grep $M1:17 "$AS/cli.log" | head; }
+grep "$M1:18\|$M1:19" "$AS/cli.log" | grep -qv req_beacon && no "active steering: disconnected a legacy station without proof (12 dB / other unit too weak): $(grep "$M1:18\|$M1:19" "$AS/cli.log")" \
+  || ok "active steering: a station without 802.11v is not disconnected when the other unit is not 15 dB better or hears it below -75 dBm (never into nothing)"
+grep -q '"mac":"aa:00:00:00:00:11".*"action":"returned".*time 1 in a row): not steered again for 600 s' "$AS/db/decisions" && [ "$(al $M1:11 bss_tm_req | wc -l)" = 1 ] \
+  && ok "active steering: a station that comes back after it was moved is held 600 s (no ping-pong), not asked again although poor" || { no "active steering: returned hold"; grep ':11"' "$AS/db/decisions" | grep returned; al $M1:11 bss_tm_req; }
+grep -q "$M1:1c" "$AS/cli.log" && no "active steering: steered a station the other unit had just sent here: $(grep $M1:1c "$AS/cli.log" | head -2)" \
+  || ok "active steering: a station the other unit just sent here is held (600 s), not sent back"
+al $M1:1d bss_tm_req | head -1 | grep -q . && ok "active steering: the hold never keeps a station below -78 dBm where it is (walking back the way it came is not ping-pong)" || no "active steering: held station at -82 dBm was not steered"
+bad=$(grep '^ap-steer:' "$AS/out" | head -1); [ -z "$bad" ] && grep -q '^1970-01-01 [0-9:]* ap-steer: aa:00:00:00:00:11 btm' "$AS/out" && ok "ap-steer: every log line starts with its date and time" || { no "ap-steer: untimestamped log line: $bad"; tail -3 "$AS/out"; }
+python3 - "$AS/db/decisions" <<'PY' && ok "active steering: the decision records are valid JSON with signal, evidence, other unit's signal, action and reason" || no "active steering: decisions file is not valid JSON"
+import json,sys
+n=0
+for l in open(sys.argv[1]):
+    d=json.loads(l); n+=1
+    for k in ("t","mac","bss","signal","evidence","other_dbm","better_db","action","why"): assert k in d,k
+assert n>10,n
+PY
+# observe mode: the same trace records what it would do and sends nothing
+rm -rf "$AS/state" "$AS/db"; : > "$AS/cli.log"; ASLAST=0; fdbhead
+actrace 5000 5020 "AP_STEER_DRYRUN=1"; mkdir -p "$AS/state"; rep 5022 $M1:11 -52 -76; actrace 5025 5040 "AP_STEER_DRYRUN=1"
+! grep -q 'bss_tm_req\|deny_acl' "$AS/cli.log" && grep -q '"mac":"aa:00:00:00:00:11".*"action":"btm"' "$AS/db/decisions" \
+  && ok "active steering: AP_STEER_DRYRUN=on records the decision (btm) and sends no request, no disconnect" || { no "active steering: dry run"; cat "$AS/cli.log"; }
+rm -rf "$AS/state" "$AS/db"; : > "$AS/cli.log"; ASLAST=0; fdbhead
+actrace 5000 5040 "AP_STEER_ACTIVE=off"; ! grep -q 'bss_tm_req\|req_beacon' "$AS/cli.log" && ok "active steering: AP_STEER_ACTIVE=off turns it off" || no "active steering: still active when off"
+# ap-coord peerlink: strict parsing of the other unit's message, where the other unit is
+PL=$W/pl; rm -rf "$PL"; mkdir -p "$PL/run" "$PL/bin"; printf 'interface=wl5-m\nbssid=94:83:c4:18:83:fc\n' > "$PL/run/ap5.conf"; echo "94:83:c4:12:83:d7 5180 -60 none 80 42 Home_Net" > "$PL/run/peers-5"
+printf '. %s\n' "$O/etc/patronus/board.sh" > "$PL/board.sh"
+plx() { env AP_BOARD=$PL/board.sh AP_RENDER_OUT=$PL/run AP_COORD_EPOCH=7000 "$@"; }
+printf 'PL1 83:c4:12:83:d7 6999\nS aa:bb:cc:dd:ee:01 5 -61\nS aa:bb:cc:dd:ee:02 24 -70\nS ; rm -rf / 5 -50\nS aa:bb:cc:dd:ee:03 7 -50\nM aa:bb:cc:dd:ee:04 6990 -77 1\nM aa:bb:cc:dd:ee:05 x -77 1\nX anything\n' \
+  | plx sh "$O/usr/libexec/patronus/ap-coord" peerlink recv
+[ "$(cat "$PL/run/peer-sta")" = "R 7000 83:c4:12:83:d7
+S aa:bb:cc:dd:ee:01 5 -61
+S aa:bb:cc:dd:ee:02 24 -70
+M aa:bb:cc:dd:ee:04 6990 -77 1" ] && ok "ap-coord peerlink: the other unit's message is parsed strictly (bad MACs, bands, numbers, unknown lines dropped)" || { no "ap-coord peerlink recv"; cat "$PL/run/peer-sta"; }
+printf 'PL1 83:c4:18:83:fc 6999\nS aa:bb:cc:dd:ee:01 5 -61\n' | plx sh "$O/usr/libexec/patronus/ap-coord" peerlink recv; [ "$(head -1 "$PL/run/peer-sta" | cut -d' ' -f3)" = 83:c4:12:83:d7 ] \
+  && ok "ap-coord peerlink: a message from this unit itself (or garbage) never replaces the other unit's" || no "ap-coord peerlink accepted its own message"
+printf 'garbage\n' | plx sh "$O/usr/libexec/patronus/ap-coord" peerlink recv; head -1 "$PL/run/peer-sta" | grep -q '^R 7000 ' && ok "ap-coord peerlink: garbage keeps the last good message" || no "ap-coord peerlink: garbage replaced the message"
+printf '#!/bin/sh\nif [ "$1" = neigh ]; then echo "10.0.0.7 dev br-lan lladdr 94:83:c4:12:83:d5 STALE"; echo "10.0.0.9 dev br-lan lladdr 94:83:c4:18:83:fc REACHABLE"; echo "10.0.0.1 dev br-lan lladdr 02:00:00:00:00:01 REACHABLE"; fi\n' > "$PL/bin/ip"
+printf '#!/bin/sh\ncat > %s/nc.in; echo "$@" > %s/nc.args\n' "$PL" "$PL" > "$PL/bin/nc"; chmod +x "$PL/bin/ip" "$PL/bin/nc"
+[ "$(plx env PATH="$PL/bin:$PATH" sh "$O/usr/libexec/patronus/ap-coord" peerlink status | head -1)" = "peers: 10.0.0.7 " ] \
+  && ok "ap-coord peerlink: the other unit is found from the neighbour table (LAN MAC shares octets 2-5 with its BSSID), not this unit" || no "ap-coord peerlink peer discovery: $(plx env PATH="$PL/bin:$PATH" sh "$O/usr/libexec/patronus/ap-coord" peerlink status)"
+mkdir -p "$PL/run/steer"; echo "PL1 83:c4:18:83:fc 7000" > "$PL/run/steer/share"; plx env PATH="$PL/bin:$PATH" sh "$O/usr/libexec/patronus/ap-coord" peerlink push
+[ "$(cat "$PL/nc.args")" = "-w 2 10.0.0.7 47281" ] && grep -q '^PL1 83:c4:18:83:fc' "$PL/nc.in" && ok "ap-coord peerlink: pushes the station list to the other unit (TCP 47281)" || { no "ap-coord peerlink push"; cat "$PL/nc.args"; }
+printf '. %s\nAP_STEER_PEERS="192.168.9.2 192.168.9.3"\n' "$O/etc/patronus/board.sh" > "$PL/board2.sh"; plx env AP_BOARD=$PL/board2.sh PATH="$PL/bin:$PATH" sh "$O/usr/libexec/patronus/ap-coord" peerlink status | head -1 | grep -q 'peers: 192.168.9.2 192.168.9.3' && ok "ap-coord peerlink: AP_STEER_PEERS names the other units explicitly" || no "ap-coord peerlink AP_STEER_PEERS"
+# hostapd's own minimum signal to join (rssi_reject_assoc_rssi), per radio, defaults conservative, validated
+aprender rj "$TWO"
+{ [ "$(seg rj rssi_reject_assoc_rssi)" = -85 ] && [ "$(sed -n 's/^rssi_reject_assoc_rssi=//p' "$A/rj/ap24.conf" | head -1)" = -90 ] && [ "$(grep -c '^rssi_reject_assoc_rssi=' "$A/rj/ap5.conf")" = 2 ] && [ "$(seg rj rssi_reject_assoc_timeout)" = 30 ]; } \
+  && ok "ap: hostapd refuses to let a station join below -85 dBm (5 GHz) / -90 dBm (2.4 GHz) on every BSS, for 30 s per refusal (conservative defaults)" || { no "ap: rssi_reject defaults"; grep rssi "$A/rj/ap5.conf"; }
+aprender rj2 "$TWO
+AP_REJECT_RSSI5=0 AP_REJECT_RSSI24=-75 AP_REJECT_TIMEOUT=5"
+{ ! grep -q rssi_reject "$A/rj2/ap5.conf" && [ "$(sed -n 's/^rssi_reject_assoc_rssi=//p' "$A/rj2/ap24.conf" | head -1)" = -75 ] && [ "$(sed -n 's/^rssi_reject_assoc_timeout=//p' "$A/rj2/ap24.conf" | head -1)" = 5 ]; } \
+  && ok "ap: AP_REJECT_RSSI5=0 turns the minimum off for that radio; the timeout is a setting" || no "ap: rssi_reject settings"
+aprender rj3 "$TWO
+AP_REJECT_RSSI5=-20 AP_REJECT_RSSI24=x"
+{ ! grep -q rssi_reject "$A/rj3/ap5.conf" "$A/rj3/ap24.conf"; } && grep -q 'AP_REJECT_RSSI5=-20 is outside -60..-100' "$A/rj3.out" && ok "ap: a minimum signal outside -60..-100 dBm (or not a number) is refused (off, with a message), so no setting can lock every station out" || { no "ap: rssi_reject validation"; cat "$A/rj3.out"; }
+
 # 3a. Wi-Fi firmware crash containment (wifi-guard) and the Patronus hostapd package (docs 12.6d)
 G=$W/wg; WGS=$O/usr/libexec/patronus/wifi-guard; mkdir -p "$G/bin"
 printf '#!/bin/sh\necho "ap $*" >> %s/calls\n' "$G" > "$G/bin/ap"

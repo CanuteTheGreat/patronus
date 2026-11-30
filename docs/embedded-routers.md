@@ -1655,6 +1655,48 @@ and 0 disconnects by steering):
 - Over the following hour (house devices only): no request (none of this unit's 2.4 GHz stations advertises 802.11v),
   0 disconnects by steering, no firmware assert, `wifi-guard` 0 crashes.
 
+### 12.18c Active steering: a station in use that stays poor is moved within seconds (2026-11-30)
+
+Found in use: the owner started on one unit, walked to the other end of the house and outside, and the phone stayed on
+the far unit with poor connectivity. 12.18a acts only on stations that were weak for 10 minutes and are idle (devices
+people look at are not disconnected), so a phone in use was never moved; the disconnect needed 01:00-05:00 and an idle
+station. Its log lines carried no time, so the event could not be reconstructed.
+
+What the firmware allows (measured 2026-11-30, hwsim-free, on both units): the IPQ6018 firmware answers probe requests
+itself and hostapd never sees one (`RX-PROBE-REQUEST` 0 in 120 s on a busy unit, 0 for six full scans of a client next
+to it), and a unit cannot hear another unit's stations on its own channel (different channels). A unit therefore
+cannot learn "how loud the other unit hears this client" from the air. What it can know: its own stations' signal
+(continuous), what the station itself reports (802.11k beacon report: its view of both units), and what the other unit
+tells it about its own associations (below). `rssi_ignore_probe_request` is therefore not offered.
+
+Changes (`libexec/patronus/ap-steer`, `act_round`/`act_station`; the header comment has the exact rules):
+- Every `ap-steer`/`ap-coord`/`ap-chan`/`wifi-guard` log line starts with date and time.
+- A second pass every `AP_STEER_ACTIVE_INTERVAL` s (5) reads each live station's average signal. Poor = at or below
+  `AP_STEER_ACTIVE_SIGNAL5/24` (-70/-72 dBm); poor again only after 4 dB better (no flapping). When a station turns poor
+  it is asked what it hears (beacon report on the other unit's channel); after `AP_STEER_ACTIVE_AFTER` s (15):
+  (1) the report shows another unit at least `AP_STEER_ACTIVE_MARGIN` dB (10) better: an 802.11v transition request
+  naming that unit's BSS first (no disconnect); ignored or accepted-but-still-here after `AP_STEER_ACTIVE_ESCALATE` s
+  (25): once more with "disassociation imminent" in 10 s, and this unit refuses the station for 20 s after it; a
+  station that answered "no suitable candidate" is never forced; (2) no report and the station is moving (lost 4 dB
+  lately) or in use: a plain request to every other BSS of the SSID (the station measures), repeated after 45 s,
+  doubling per decline to 900 s; a report showing nowhere better stops asking for 5 minutes; (3) no 802.11v: only
+  below -78 dBm and when its own report shows another unit 15 dB better and at -75 dBm or better there: one disconnect
+  (refused here 20 s), once per 5 minutes. Never into nothing.
+- No ping-pong: a station that joined less than 60 s ago, one the other unit just sent here, and one that came back
+  after this unit moved it away are held 600 s (doubling per return, up to 1 h); the hold never keeps a station below
+  -78 dBm where it is (walking back the way you came is not ping-pong).
+- `ap-coord peerlink` (TCP 47281, LAN, busybox nc, one text message every 5 s, strictly parsed): each unit sends the
+  other its live stations (band, signal) and the stations it moved away. Used for the hold and to log where a moved
+  station landed (signal before and after). The other unit is `AP_STEER_PEERS` or found from the neighbour table.
+- Every decision about a poor station is a JSON line in `/var/lib/patronus/ap-steer/decisions` (signal, slow average,
+  seconds poor, evidence, what it hears elsewhere, action, reason; newest `AP_STEER_DECISIONS`) and a log line.
+  `AP_STEER_DRYRUN=on` records the decisions and sends nothing. `AP_STEER_ACTIVE=off` turns it off.
+- `AP_REJECT_RSSI5` / `AP_REJECT_RSSI24` (-85 / -90 dBm, 0 = off): hostapd `rssi_reject_assoc_rssi`, a station weaker
+  than that is not let in (30 s per refusal) so it tries the other unit or band; connected stations are untouched.
+- Proof: host tests with recorded traces (the walk away: asked 15 s after -70 dBm, accept, landed; ignore -> forced;
+  decline -> never forced; no better unit; legacy with and without proof; holds, returns, dry run, peerlink parsing,
+  rssi_reject rendering) in `tests/run.sh`; the real unit's decision log is the day-one evidence.
+
 ### 12.19 Channel choice by measurement, nightly re-check by channel switch, steering back-off (2026-11-18)
 
 Until now the channel came from hostapd's ACS at radio start, minus the blocks of this network's other units (12.17).
