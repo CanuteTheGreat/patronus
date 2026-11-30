@@ -135,6 +135,27 @@
             <label>Only when 2.4 GHz is busier than (%) <input name="band_busy" type="number" min="0" max="100" size="3"
                 title="Share of time the 2.4 GHz channel was busy (0 = always)"></label>
             <label>Connected for at least (s) <input name="band_after" type="number" min="0" max="86400" size="6"></label>
+            <p class="wifi-note">Active steering: a device in use whose signal stays poor is moved within seconds (802.11v move request,
+                forced only when it ignored the request and says another unit is clearly better). Switches: AP_STEER_ACTIVE,
+                AP_STEER_ACTIVE_LEGACY, AP_STEER_DRYRUN (observe only) in the unit's ap.env. Every decision is recorded.</p>
+            <label>5 GHz poor below (dBm) <input name="active_signal5" type="number" min="-100" max="-30" size="5" title="Active steering: a device in use whose 5 GHz signal stays at or below this is moved to a better unit"></label>
+            <label>2.4 GHz poor below (dBm) <input name="active_signal24" type="number" min="-100" max="-30" size="5"></label>
+            <label>Poor for at least (s) <input name="active_after" type="number" min="5" max="3600" size="5" title="How long the signal must stay poor before a device is asked to move"></label>
+            <label>Other unit better by (dB) <input name="active_margin" type="number" min="1" max="60" size="5" title="The device's own report must show another unit at least this much stronger"></label>
+            <label>Very poor (dBm) <input name="active_poor" type="number" min="-100" max="-30" size="5" title="Below this a device without 802.11v may be disconnected once, and a hold never keeps it here"></label>
+            <label>No 802.11v: other unit better by (dB) <input name="active_legacy_margin" type="number" min="1" max="60" size="5"></label>
+            <label>No 802.11v: other unit hears it at least (dBm) <input name="active_min_other" type="number" min="-100" max="-30" size="5" title="Never disconnect a device into nothing"></label>
+            <label>Ask again after (s) <input name="active_btm_every" type="number" min="10" max="3600" size="5" title="Doubles per decline"></label>
+            <label>Longest wait between requests (s) <input name="active_btm_max" type="number" min="60" max="86400" size="5"></label>
+            <label>Ignored request: force after (s) <input name="active_escalate" type="number" min="10" max="3600" size="5" title="Then the request says the device will be disassociated"></label>
+            <label>Disassociation timer (s) <input name="active_timer" type="number" min="1" max="60" size="5"></label>
+            <label>Forced move at most every (s) <input name="active_kick_every" type="number" min="30" max="86400" size="5" title="Per device"></label>
+            <label>Refused here after a forced move (s) <input name="active_block" type="number" min="5" max="600" size="5"></label>
+            <label>Left alone after joining (s) <input name="active_settle" type="number" min="0" max="3600" size="5"></label>
+            <label>Hold after a move here or back (s) <input name="active_hold" type="number" min="0" max="86400" size="5" title="No ping-pong: not moved again for this long (not when below the very poor level)"></label>
+            <label>Check every (s) <input name="active_interval" type="number" min="1" max="60" size="5"></label>
+            <label>5 GHz: refuse joining below (dBm, 0 = off) <input name="reject_rssi5" type="number" min="-100" max="0" size="5" title="hostapd rssi_reject_assoc_rssi: a device that weak tries another unit or band; connected devices are not touched. Restarts the radios"></label>
+            <label>2.4 GHz: refuse joining below (dBm, 0 = off) <input name="reject_rssi24" type="number" min="-100" max="0" size="5"></label>
             <label>Time zone <input name="timezone" size="24" placeholder="UTC0"
                 title="POSIX time zone of this unit (e.g. PST8PDT,M3.2.0,M11.1.0): the local time of the quiet hours, the nightly channel re-check and the coordination hours"></label>
             <label><input type="checkbox" name="bss_transition"> Move requests (802.11v BSS transition; restarts the radios)</label>
@@ -313,7 +334,8 @@ const CHAN_NUMS = [['chan_hyst', 20], ['chan_min_gain', 10], ['chan_confirm', 3]
     ['chan_wait', 90], ['chan_jitter', 30], ['chan_sync_wait', 90], ['chan_stagger', 1800], ['chan_history', 200], ['chan_forget', 604800], ['steer_retry_max', 604800],
     ['aql_low24', 2500], ['aql_high24', 5000], ['aql_low5', 5000], ['aql_high5', 12000],
     ['steer_margin', 8], ['steer_btm_every', 1800], ['steer_btm_wait', 300], ['steer_quiet_idle', 1800], ['steer_kick_every', 86400], ['steer_history', 500],
-    ['band_signal', -60], ['band_min5', -70], ['band_busy', 0], ['band_after', 120]];
+    ['band_signal', -60], ['band_min5', -70], ['band_busy', 0], ['band_after', 120],
+    ['active_signal5', -70], ['active_signal24', -72], ['active_poor', -78], ['active_after', 15], ['active_margin', 10], ['active_legacy_margin', 15], ['active_min_other', -75], ['active_btm_every', 45], ['active_btm_max', 900], ['active_escalate', 25], ['active_timer', 10], ['active_kick_every', 300], ['active_block', 20], ['active_settle', 60], ['active_hold', 600], ['active_interval', 5], ['reject_rssi5', -85], ['reject_rssi24', -90]];
 function bandName(b) { return String(b) === '5' ? '5 GHz' : '2.4 GHz'; }
 function showChannels(d) {
     const w = document.getElementById('wifi-chan-why'); w.innerHTML = '';
