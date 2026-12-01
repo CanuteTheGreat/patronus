@@ -402,9 +402,20 @@ round() {
     read -r ba bn bh bm bq < "$f"; [ "$bh" -gt "$t" ] || [ $((ba + RETRY)) -gt "$t" ] || [ "$bm" -gt 0 ] \
       || rm -f "$f" "$SD/c5-$m" "$SD/rep5-$m"; done
   [ -f "$DB/seen5" ] && [ "$(wc -l < "$DB/seen5")" -gt 2400 ] && tail -n 2000 "$DB/seen5" > "$DB/seen5.new" && mv "$DB/seen5.new" "$DB/seen5"
-  trim_hist; status_json > "$SD/status.json.new" && mv "$SD/status.json.new" "$SD/status.json"; chmod 644 "$SD/status.json" 2>/dev/null
+  gwcache; trim_hist; status_json > "$SD/status.json.new" && mv "$SD/status.json.new" "$SD/status.json"; chmod 644 "$SD/status.json" 2>/dev/null
   true; }
 
+gwcache() { # docs 12.18c: what ap-event's post-roam nudge needs, ready before the roam: "EPOCH GWIP GWMAC ROUTER6 ROUTER6MAC" ('-' = not known)
+  # in $OUTD/gw-cache, from this unit's own default route and neighbour table. The gateway's neighbour entry is kept alive (a ping every
+  # round) and, when it is missing or failed, resolved at once: without it there is nothing true to tell a roaming station.
+  case "${AP_L2_NUDGE:-1}" in 0|no|off|false) rm -f "$OUTD/gw-cache"; return 0;; esac
+  br=${AP_L2_NUDGE_IF:-br-lan}; IPC=${AP_IP:-ip}; PINGC=${AP_PING:-ping}
+  gw=$($IPC route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
+  [ -n "$gw" ] || { rm -f "$OUTD/gw-cache"; return 0; }
+  gmac() { $IPC neigh show "$gw" dev "$br" 2>/dev/null | awk '/FAILED|INCOMPLETE/ { next } { for (i = 1; i < NF; i++) if ($i == "lladdr") { print $(i + 1); exit } }'; }
+  gm=$(gmac); if [ -z "$gm" ]; then $PINGC -c 1 -W 1 "$gw" > /dev/null 2>&1; gm=$(gmac); else $PINGC -c 1 -W 1 "$gw" > /dev/null 2>&1 & fi
+  r6=$($IPC -6 neigh show dev "$br" 2>/dev/null | awk '/FAILED|INCOMPLETE/ { next } /^fe80:/ && /router/ { for (i = 1; i < NF; i++) if ($i == "lladdr") { print $1, $(i + 1); exit } }')
+  set -- $r6; echo "$t $gw ${gm:--} ${1:--} ${2:--}" > "$OUTD/gw-cache.new" && mv "$OUTD/gw-cache.new" "$OUTD/gw-cache"; }
 status_json() { # for the Wi-Fi page (apwifi.rs steer_status)
   peers_known && { a=true; r="steering"; } || { a=false; r=$(why_not); }
   in_quiet && q=true || q=false

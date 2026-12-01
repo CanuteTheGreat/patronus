@@ -894,6 +894,26 @@ nudge() { : > "$N/calls"; env AP_IP=$N/ip AP_L2_NUDGE_BIN=$N/bin AP_CTRL=$N/none
 nudge
 [ "$(wc -l < "$N/calls")" = 3 ] && ! awk '!/^l2-nudge --iface br-lan --station 02:11:22:33:44:55 --gw-ip 192.168.77.1 --gw-mac 94:00:00:00:00:01 --router6 fe80::9400:ff:fe00:1 --router6-mac 94:00:00:00:00:01 --station-ip 192.168.77.50$/' "$N/calls" | grep . >/dev/null \
   && ok "ap-event: a roam is followed (0, 100, 300 ms) by an l2-nudge to THAT station only, with the gateway and router taken from this unit's own default route and neighbour table" || { no "ap-event nudge arguments"; cat "$N/calls"; }
+# first nudge from the cache ap-steer keeps (no lookup before it), later ones with the station's IP; a stale cache falls back to the lookup
+cache() { echo "$(date +%s) $1" > "$N/run/gw-cache"; }; mkdir -p "$N/run"
+cache "192.168.77.1 94:00:00:00:00:01 fe80::9400:ff:fe00:1 94:00:00:00:00:01"; nudge AP_RENDER_OUT=$N/run
+[ "$(wc -l < "$N/calls")" = 3 ] && ! head -1 "$N/calls" | grep -e '--station-ip' >/dev/null && head -1 "$N/calls" | grep -e '--gw-mac 94:00:00:00:00:01 --router6 fe80::9400:ff:fe00:1' >/dev/null && [ "$(grep -c -e '--station-ip 192.168.77.50' "$N/calls")" = 2 ] \
+  && ok "ap-event: the first nudge is sent from ap-steer's cached gateway data before any lookup (no station IP), two more follow with the station's IP" || { no "ap-event: cached first nudge"; cat "$N/calls"; }
+echo "1000 192.168.77.1 94:00:00:00:00:01 - -" > "$N/run/gw-cache"; nudge AP_RENDER_OUT=$N/run
+[ "$(grep -c -e '--station-ip 192.168.77.50' "$N/calls")" = 3 ] && ok "ap-event: a stale gateway cache (older than 120 s) is not used: the lookup path sends all three" || { no "ap-event: stale cache used"; cat "$N/calls"; }
+rm -f "$N/run/gw-cache"
+# ap-steer keeps that cache, refreshes the gateway's neighbour entry, resolves a missing one at once
+cat > "$N/ping" <<'EOF'
+#!/bin/sh
+echo "$@" >> "$PINGLOG"
+EOF
+chmod +x "$N/ping"; : > "$N/pings"; rm -rf "$ST/state" "$ST/db"; fdbhead
+PINGLOG=$N/pings AP_IP=$N/ip AP_PING=$N/ping stround 30000 14:00 "$SB"; sleep 0.3
+[ "$(cut -d' ' -f2- "$ST/run/gw-cache")" = "192.168.77.1 94:00:00:00:00:01 fe80::9400:ff:fe00:1 94:00:00:00:00:01" ] && grep -e '-c 1 -W 1 192.168.77.1' "$N/pings" >/dev/null \
+  && ok "ap-steer: keeps the gateway data for ap-event (default route + neighbour table) in gw-cache and pings the gateway every round to keep its entry alive" || { no "ap-steer: gw-cache"; cat "$ST/run/gw-cache"; cat "$N/pings"; }
+: > "$N/pings"; GWNEIGH="192.168.77.1 FAILED" PINGLOG=$N/pings AP_IP=$N/ip AP_PING=$N/ping stround 30100 14:00 "$SB"
+[ "$(cut -d' ' -f3 "$ST/run/gw-cache")" = - ] && grep -e '-c 1 -W 1 192.168.77.1' "$N/pings" >/dev/null && ok "ap-steer: a missing gateway entry is resolved with a ping at once and recorded as unknown (-) while it is not there" || { no "ap-steer: missing gateway entry"; cat "$ST/run/gw-cache" "$N/pings"; }
+PINGLOG=$N/pings AP_IP=$N/ip AP_PING=$N/ping stround 30200 14:00 "$SB AP_L2_NUDGE=0"; [ ! -e "$ST/run/gw-cache" ] && ok "ap-steer: AP_L2_NUDGE=0 removes the cache" || no "ap-steer: cache kept with AP_L2_NUDGE=0"
 nudge AP_L2_NUDGE=0; [ ! -s "$N/calls" ] && ok "ap-event: AP_L2_NUDGE=0 switches the nudge off" || no "ap-event: nudge although AP_L2_NUDGE=0"
 nudge GWNEIGH="192.168.77.1 FAILED" R6NEIGH="fe80::1 lladdr 94:00:00:00:00:01 REACHABLE"; [ ! -s "$N/calls" ] && ok "ap-event: no known gateway (neighbour FAILED, router entry without the router flag) = no frame" || { no "ap-event: nudged without gateway data"; cat "$N/calls"; }
 nudge GWNEIGH="192.168.77.1 FAILED"; if grep -e '--gw-ip' "$N/calls" >/dev/null; then no "ap-event: gave a failed gateway neighbour"; else grep -e '--router6 fe80::9400:ff:fe00:1' "$N/calls" >/dev/null && ok "ap-event: only the data this unit really has is sent (router known, IPv4 gateway failed: IPv6 only)" || no "ap-event: v6-only nudge missing"; fi

@@ -15,6 +15,18 @@ CLI=${AP_CLI:-hostapd_cli}
 NET=${AP_SYSNET:-/sys/class/net}
 ifn=$1; ev=$2; mac=$3
 # 802.11v/k answers are for ap-steer (docs 12.18): queued for its next round, oldest first
+# 12.18c: the FIRST nudge goes out before anything else, from the gateway data ap-steer keeps in $OUTD/gw-cache (a roaming station's ARP was
+# dropped before this unit authorised it: every millisecond counts). Later nudges (nudge below) add what only a lookup knows.
+FIRST=0
+l2first() { # MAC
+  bin=${AP_L2_NUDGE_BIN:-/usr/bin/patronus-cli}; [ -x "$bin" ] && [ -r "${AP_RENDER_OUT:-/run/hostapd}/gw-cache" ] || return 1
+  read -r ts gw gm r6 r6m < "${AP_RENDER_OUT:-/run/hostapd}/gw-cache" || return 1
+  case "$ts" in ''|*[!0-9]*) return 1;; esac; [ $(( $(date +%s) - ts )) -lt "${AP_L2_NUDGE_AGE:-120}" ] || return 1
+  a=; [ "$gm" != - ] && a="--gw-ip $gw --gw-mac $gm"; [ "$r6m" != - ] && a="$a --router6 $r6 --router6-mac $r6m"; [ -n "$a" ] || return 1
+  "$bin" l2-nudge --iface "${AP_L2_NUDGE_IF:-br-lan}" --station "$1" $a >/dev/null 2>&1 &
+  return 0; }
+if [ "$ev" = AP-STA-CONNECTED ]; then case "${AP_L2_NUDGE:-1}" in 0|no|off|false) ;; *)
+  case "$mac" in ??:??:??:??:??:??) l2first "$mac" && FIRST=1;; esac;; esac; fi
 case "$ev" in BSS-TM-RESP|BEACON-RESP-RX)
   case "$mac" in ??:??:??:??:??:??) ;; *) exit 0;; esac
   d=${AP_STEER_STATE:-${AP_RENDER_OUT:-/run/hostapd}/steer}; mkdir -p "$d"
@@ -38,7 +50,7 @@ nudge() { # MAC
   [ -n "$args" ] || return 0
   sip=$($IP -4 neigh show dev "$br" 2>/dev/null | awk -v m="$sm" '$0 ~ m && !/FAILED|INCOMPLETE/ { print $1; exit }')
   [ -n "$sip" ] && args="$args --station-ip $sip"
-  ( for d in 0 100000 300000; do usleep $d 2>/dev/null; "$bin" l2-nudge --iface "$br" --station "$sm" $args >/dev/null 2>&1; done ) >/dev/null 2>&1 &
+  ( for d in $([ "$FIRST" = 1 ] && echo "100000 200000" || echo "0 100000 200000"); do usleep $d 2>/dev/null; "$bin" l2-nudge --iface "$br" --station "$sm" $args >/dev/null 2>&1; done ) >/dev/null 2>&1 &
   return 0; }
 case "$mac" in ??:??:??:??:??:??) nudge "$mac";; esac
 phy() { cat "$NET/$1/phy80211/name" 2>/dev/null; }
