@@ -49,6 +49,21 @@ while on the backup.
    masqueraded address is the router's own. Dual-stack hosts prefer IPv4 over a ULA source
    (RFC 6724); that is the right choice on a network without IPv6 delegation.
 
+5. **The IPv6 default route follows the uplink the gateway monitor made active.** Gateway groups
+   are usually IPv4 only, and a dead line whose modem stays up keeps its link and its router
+   advertisements, so the IPv6 default would stay on it. While the IPv4 monitor has made another
+   uplink active (gateway ranks, the same view dynamic DNS and the inbound relay use), that
+   uplink's own advertised default is put in table 4251 behind the wg-quick rule pair (pref 32000
+   `lookup main suppress_prefixlength 0`, pref 32010 `lookup 4251`). On the primary, or when the
+   active uplink has no IPv6 router (a backup that is gone), the table and rules are removed.
+6. **A LAN that can change uplinks leases no addresses.** A DHCPv6 lease keeps its lifetimes until
+   the host renews (half the lease time, hours), so its address cannot be deprecated when the
+   prefix moves: the host keeps sourcing from the dead line. When following is on and the LAN
+   has a second uplink to move to (another delegation or a NAT66 uplink), a prefix-relative
+   DHCPv6 pool on it hands out DNS and other options only (`ra-stateless`) and hosts take their
+   global addresses by SLAAC; the Services page says so. (Measured on kingscross 2026-11-30: SLAAC
+   addresses deprecated within ~5 s of the failover; a leased /128 stayed preferred.)
+
 ## Settings (typed, `/api/svc/v6follow`, GitOps and export carry them)
 
 | key | default | meaning |

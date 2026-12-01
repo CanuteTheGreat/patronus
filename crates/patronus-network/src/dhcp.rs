@@ -821,6 +821,9 @@ struct Plan {
     v4: Vec<Resolved4>,
     v6: Vec<Resolved6>,
     ras: Vec<ResolvedRa>,
+    /// LANs whose prefix follows the active uplink: their prefix-relative DHCPv6 pool hands out no
+    /// addresses (SLAAC + DHCPv6 options only), see [`crate::v6follow::lan_switches_uplinks`].
+    v6_stateless: Vec<String>,
     /// (device, local address, servers)
     relays: Vec<(String, IpAddr, Vec<IpAddr>)>,
     dns_on: bool,
@@ -885,6 +888,24 @@ async fn plan(store: &ConfigStore, env: &LanEnv, rep: &mut ApplyReport) -> Resul
             }
         }
     }
+    // An address leased by DHCPv6 keeps its lifetimes until the host renews (T1 = half the lease,
+    // hours), so it cannot be deprecated when the LAN's prefix moves to another uplink: the host
+    // would keep sourcing from the dead line's prefix. A LAN that can switch uplinks therefore gets
+    // its global addresses by SLAAC only, which the advertisements deprecate at once.
+    let mut v6_stateless = Vec::new();
+    for r in v6.iter().filter(|r| r.pool.is_prefix_relative()) {
+        if !v6_stateless.contains(&r.dev)
+            && crate::v6follow::lan_switches_uplinks(store, &r.dev).await
+        {
+            rep.warn(format!(
+                "DHCPv6 pool {}-{} on {}: the LAN's IPv6 prefix follows the active uplink (IPv6 \
+                 failover prefix), and a leased address could not follow it, so the pool hands out \
+                 DNS and other options only and hosts take their addresses by SLAAC",
+                r.pool.range_start, r.pool.range_end, r.dev
+            ));
+            v6_stateless.push(r.dev.clone());
+        }
+    }
     let (dns_on, ntp_on) = service_flags(store, env).await?;
     let mut relays = Vec::new();
     for r in list_relays(store).await?.into_iter().filter(|r| r.enabled) {
@@ -932,6 +953,7 @@ async fn plan(store: &ConfigStore, env: &LanEnv, rep: &mut ApplyReport) -> Resul
         v4,
         v6,
         ras,
+        v6_stateless,
         relays,
         dns_on,
         ntp_on,
@@ -989,7 +1011,11 @@ pub async fn dnsmasq_part(
                 .iter()
                 .find(|ra| ra.dev == r.dev)
                 .is_some_and(|ra| ra.ra.mode != "managed");
-            lines.extend(dhcp6::dnsmasq_lines(r, slaac, p.dns_on));
+            if p.v6_stateless.contains(&r.dev) {
+                lines.extend(dhcp6::dnsmasq_stateless_lines(r, p.dns_on));
+            } else {
+                lines.extend(dhcp6::dnsmasq_lines(r, slaac, p.dns_on));
+            }
         }
     }
     if p.ra_backend == RaBackend::Dnsmasq && !p.ras.is_empty() {

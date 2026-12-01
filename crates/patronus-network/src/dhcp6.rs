@@ -359,6 +359,27 @@ pub fn dnsmasq_lines(r: &Resolved6, with_slaac: bool, dns_on: bool) -> Vec<Strin
     v
 }
 
+/// dnsmasq lines for a prefix-relative pool on a LAN whose prefix follows the active uplink:
+/// SLAAC on every prefix of the device and DHCPv6 for options (DNS) only, no leased addresses.
+pub fn dnsmasq_stateless_lines(r: &Resolved6, dns_on: bool) -> Vec<String> {
+    let tag = format!("v6p{}", r.pool.id);
+    let mut v = vec![format!(
+        "dhcp-range=set:{tag},::,constructor:{},ra-stateless,64",
+        r.dev
+    )];
+    let dns = dns_for(r, dns_on);
+    if !dns.is_empty() {
+        v.push(format!(
+            "dhcp-option=tag:{tag},option6:dns-server,{}",
+            dns.iter()
+                .map(|a| format!("[{a}]"))
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -408,6 +429,29 @@ mod tests {
             "0:0:0:1::2".parse().unwrap(),
             64
         ));
+    }
+
+    #[test]
+    fn a_followed_lan_leases_no_addresses() {
+        // kingscross 2026-11-30: a DHCPv6 /128 from the cable prefix stayed preferred through a
+        // Starlink failover (T1 = 12 h), so the host kept sourcing from the dead line
+        let r = Resolved6 {
+            pool: mk_pool("::1000", "::ffff"),
+            dev: "ens18".into(),
+            router: "fda7:54c1:2161::1".parse().unwrap(),
+            subnet: "fda7:54c1:2161::/64".into(),
+        };
+        let v = dnsmasq_stateless_lines(&r, false);
+        assert_eq!(
+            v,
+            ["dhcp-range=set:v6p1,::,constructor:ens18,ra-stateless,64"]
+        );
+        let v = dnsmasq_stateless_lines(&r, true);
+        assert_eq!(v.len(), 2, "DNS still comes by DHCPv6: {v:?}");
+        assert!(
+            v[1].starts_with("dhcp-option=tag:v6p1,option6:dns-server,["),
+            "{v:?}"
+        );
     }
 
     #[test]

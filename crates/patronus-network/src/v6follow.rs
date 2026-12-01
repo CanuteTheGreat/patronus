@@ -1061,6 +1061,32 @@ async fn setup(store: &ConfigStore, s: &Settings, paths: &NetPaths) -> Result<Se
     })
 }
 
+/// Whether the IPv6 prefix of LAN `dev` can move to another uplink: following is on, an uplink
+/// delegates to it, and there is a second uplink to move to (another delegation or the NAT66
+/// fallback). Such a LAN must not lease addresses by DHCPv6 (see `crate::dhcp`).
+pub async fn lan_switches_uplinks(store: &ConfigStore, dev: &str) -> bool {
+    let Ok(s) = Settings::load(store, &SPEC).await else {
+        return false;
+    };
+    if !s.b("enabled") {
+        return false;
+    }
+    let Ok(su) = setup(store, &s, &NetPaths::default()).await else {
+        return false;
+    };
+    switches_uplinks(&su.downstreams, su.wans.len(), &su.nat_devs, dev)
+}
+
+/// Pure part of [`lan_switches_uplinks`].
+pub fn switches_uplinks(
+    downstreams: &[String],
+    n_delegating: usize,
+    nat_devs: &[String],
+    dev: &str,
+) -> bool {
+    downstreams.iter().any(|d| d == dev) && (n_delegating > 1 || !nat_devs.is_empty())
+}
+
 /// For `ra::resolve`: the prefixes (with lifetimes) radvd announces on `dev`
 /// when `dev` is a followed LAN (a delegation target while following is on).
 pub async fn lan_prefixes(store: &ConfigStore, dev: &str) -> Option<Vec<RaPrefix>> {
@@ -1629,6 +1655,24 @@ mod tests {
             metric: Some(metric),
             nexthops: Vec::new(),
         }
+    }
+
+    #[test]
+    fn only_a_lan_that_can_change_uplinks_stops_leasing_addresses() {
+        let d = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // kingscross: one delegating uplink + the Starlink NAT66 fallback
+        assert!(switches_uplinks(&d(&["ens18"]), 1, &d(&["wlan0"]), "ens18"));
+        // two delegating uplinks
+        assert!(switches_uplinks(&d(&["ens18"]), 2, &[], "ens18"));
+        // a single uplink: DHCPv6 leases stay
+        assert!(!switches_uplinks(&d(&["ens18"]), 1, &[], "ens18"));
+        // another LAN that no uplink delegates to
+        assert!(!switches_uplinks(
+            &d(&["ens18"]),
+            2,
+            &d(&["wlan0"]),
+            "ens20"
+        ));
     }
 
     #[test]
