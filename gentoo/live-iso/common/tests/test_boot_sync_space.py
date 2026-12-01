@@ -3,11 +3,28 @@ rsync -aqx without -H needed 2.1 GiB for a 1.2 GiB /boot on 2 GiB copies)."""
 import os
 import pathlib
 import subprocess
+import tempfile
 import unittest
 
 D = pathlib.Path(__file__).resolve().parent
 SCRIPT = D.parent / "overlay/usr/bin/horcrux-boot-sync"
 PKG = D.parents[3] / "gentoo/sys-apps/horcrux-be/files/horcrux-boot-sync"
+
+
+def _loop_usable():
+    """Root, /dev/loop-control AND a loop device node that can actually be attached (a CI container has
+    /dev/loop-control but no /dev/loopN nodes: `losetup -f` fails with ENOENT)."""
+    if os.geteuid() != 0 or not os.path.exists("/dev/loop-control"):
+        return False
+    # `losetup -f` only names a free device and succeeds even when the node is missing
+    # ("device node /dev/loop0 is lost" on attach), so probe a real attach.
+    with tempfile.NamedTemporaryFile() as f:
+        f.truncate(1 << 20)
+        r = subprocess.run(["losetup", "--find", "--show", f.name], capture_output=True, text=True)
+        if r.returncode != 0:
+            return False
+        subprocess.run(["losetup", "-d", r.stdout.strip()], capture_output=True)
+        return True
 
 
 class BootSyncSpace(unittest.TestCase):
@@ -22,7 +39,7 @@ class BootSyncSpace(unittest.TestCase):
     def test_package_copy_identical(self):
         self.assertEqual(SCRIPT.read_text(), PKG.read_text())
 
-    @unittest.skipUnless(os.geteuid() == 0 and os.path.exists("/dev/loop-control"), "needs root + loop devices")
+    @unittest.skipUnless(_loop_usable(), "needs root + usable loop devices")
     def test_full_copy_repair(self):
         r = subprocess.run([str(D / "boot_sync_space_test.sh")], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

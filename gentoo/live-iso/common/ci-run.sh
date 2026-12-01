@@ -86,6 +86,9 @@ BUILD_S=0
 if [ "$result" = pass ]; then
   echo "::group::build ISO"
   t=$(date +%s)
+  # Secure Boot: with the repo secret present the build MUST sign (SECUREBOOT=on fails the build otherwise); riscv64 has no signed shim
+  # (x86_64: required. aarch64: signed when its kernel is an EFI image, else built unsigned with a warning, until proven in CI there)
+  if [ -n "${SECUREBOOT_SIGNING_KEY:-}" ] && [ "$ARCH" = x86_64 ]; then export SECUREBOOT=on; fi
   ARCH=$ARCH VARIANT=$VARIANT JOBS=${JOBS:-4} bash ../build.sh -o "$OUT" -n "$suffix" 2>&1 | tee "$EVI/build.log" | tail -60
   build_rc=${PIPESTATUS[0]}
   BUILD_S=$(( $(date +%s)-t ))
@@ -118,7 +121,7 @@ if [ "$result" = pass ]; then
       "bios-cdrom-tui-serial-xfs-static|--mode bios --media cdrom --flow tui --fs xfs --static-ip 10.0.2.77"
       "uefi-usb-tui-vga-zfs-mirror-static|--mode uefi --media usb --flow tui-vga --fs zfs --zfs-raid mirror --static-ip 10.0.2.88"
       "bios-cdrom-fallback-no-answer-file|--mode bios --media cdrom --flow fallback"
-      "uefi-usb-auto-zfs-mirror-sshpw|--mode uefi --media usb --flow auto --fs zfs --zfs-raid mirror --static-ip 10.0.2.99 --ssh-password-opt-in"
+      "uefi-usb-auto-zfs-mirror-sshpw-kernel-newest|--mode uefi --media usb --flow auto --fs zfs --zfs-raid mirror --static-ip 10.0.2.99 --ssh-password-opt-in --kernel-line newest"
       "uefi-usb-gui-ext4|--mode uefi --media usb --flow gui --fs ext4"
       "bios-cdrom-gui-xfs-static|--mode bios --media cdrom --flow gui --fs xfs --static-ip 10.0.2.66"
     )
@@ -142,7 +145,7 @@ if [ "$result" = pass ]; then
       "uefi-cdrom-tui-serial-xfs-static|--mode uefi --media cdrom --flow tui --fs xfs --static-ip 10.0.2.77"
       "uefi-usb-tui-vga-ext4|--mode uefi --media usb --flow tui-vga --fs ext4"
       "uefi-cdrom-fallback-no-answer-file|--mode uefi --media cdrom --flow fallback"
-      "uefi-usb-auto-zfs-mirror-sshpw|--mode uefi --media usb --flow auto --fs zfs --zfs-raid mirror --static-ip 10.0.2.99 --ssh-password-opt-in"
+      "uefi-usb-auto-zfs-mirror-sshpw-kernel-newest|--mode uefi --media usb --flow auto --fs zfs --zfs-raid mirror --static-ip 10.0.2.99 --ssh-password-opt-in --kernel-line newest"
     )
   else
     MATRIX=(
@@ -164,6 +167,22 @@ if [ "$result" = pass ]; then
       "bios-cdrom-auto-ext4-dhcp-openconsole|--mode bios --media cdrom --flow auto --fs ext4 --console-open --restarts 1"
       "uefi-usb-auto-zfs-mirror-sshpw|--mode uefi --media usb --flow auto --fs zfs --zfs-raid mirror --static-ip 10.0.2.99 --ssh-password-opt-in"
     )
+    # XFCE edition: it targets small portables (4 GB tablets): the installer's own default there is XFS+LUKS, so that is the second matrix entry
+    if [ "$IMG_DE" = xfce ]; then
+      MATRIX=(
+        "bios-cdrom-auto-ext4-dhcp-openconsole|--mode bios --media cdrom --flow auto --fs ext4 --console-open --restarts 1"
+        "uefi-usb-auto-xfs-luks|--mode uefi --media usb --flow auto --fs xfs-luks --mem 3800"
+      )
+    fi
+  fi
+  # UEFI SECURE BOOT (common/boot/secureboot-sign.sh): a signed ISO is installed and its installed system booted with Secure Boot ON
+  # (Microsoft keys in the firmware, the ISO's own certificate in MokList), asserting SB is on inside the guest and the signed
+  # out-of-tree modules load. secureboot-test.py (below) covers the no-key refusal, the MokManager enrollment walk and SB off.
+  SB_SIGNED=0
+  if xorriso -osirrox on -indev "$ISO" -ls / 2>/dev/null | grep -q ENROLL_THIS_KEY_IN_MOKMANAGER.cer; then SB_SIGNED=1; fi
+  if [ "$SB_SIGNED" = 1 ]; then
+    if [ "$PROJECT" = horcrux ]; then sbfs="--fs zfs --zfs-raid mirror"; else sbfs="--fs zfs --zfs-raid single"; fi
+    MATRIX+=("uefi-usb-auto-secureboot-mok|--mode uefi --media usb --flow auto $sbfs --secure-boot mok")
   fi
   # Hard per-test deadlines (a stuck QEMU test must FAIL in minutes-to-an-hour, not hold the single KVM runner for hours): the harness arms a
   # watchdog (QEMU_TEST_DEADLINE: kills its QEMUs, prints [FAIL] hard-deadline, exits 124) and `timeout` is the backstop (SIGTERM = same cleanup).
@@ -210,6 +229,16 @@ if [ "$result" = pass ]; then
     rm -f "$EVI/$name"/target*.qcow2 "$EVI/$name"/answers.img
     if [ "$rc" != 0 ]; then failed_list="$failed_list $name"; [ -z "$failed_step" ] && fail "qemu-$name" "$(grep -E '^\[FAIL\]' "$EVI/test-$name.log" | head -1)"; fi
   done
+  if [ "$SB_SIGNED" = 1 ]; then
+    name=secureboot
+    echo "::group::QEMU test $name (Secure Boot: no key refused, MokManager enrollment, SB off)"
+    with_deadline 2400 python3 -u "$HERE/secureboot-test.py" --iso "$ISO" --arch "$ARCH" --out "$EVI/$name" 2>&1 | tee "$EVI/test-$name.log" | tail -40
+    rc=${PIPESTATUS[0]}
+    echo "::endgroup::"
+    if [ "$rc" != 0 ]; then failed_list="$failed_list $name"; [ -z "$failed_step" ] && fail "qemu-$name" "$(grep -E '^\[FAIL\]' "$EVI/test-$name.log" | head -1)"; fi
+  elif [ "$ARCH" = x86_64 ] && [ -n "${SECUREBOOT_SIGNING_KEY:-}" ]; then
+    fail secureboot "SECUREBOOT_SIGNING_KEY is set but the ISO carries no signed boot chain"
+  fi
   if [ "$PROJECT" = horcrux ] || { [ "$PROJECT" = patronus ] && [ "$ARCH" = x86_64 ]; }; then
     # (both products boot an installed system with GRUB: Horcrux ships the menu scripts in sys-apps/horcrux-core, Patronus in net-firewall/patronus;
     # Patronus aarch64 runs under TCG with no time left in the job)
@@ -235,11 +264,22 @@ if [ "$result" = pass ]; then
     echo "::endgroup::"
     rm -f "$EVI/$name"/target*.qcow2 "$EVI/$name"/answers.img
     if [ "$rc" != 0 ]; then failed_list="$failed_list $name"; [ -z "$failed_step" ] && fail "qemu-$name" "$(grep -E '^\[FAIL\]' "$EVI/test-$name.log" | head -1)"; fi
+    if [ "$IMG_DE" = xfce ]; then
+      # the portable XFS-on-LUKS2 desktop (what a 4 GB tablet gets): passphrase at boot #1 (serial) and #2 (USB keyboard), LightDM greeter on VGA with no session,
+      # encrypted swap, root LOCKED (no root password in the answer file), no account password == the disk passphrase, no autologin, emerge @world resolves.
+      # --mem 3800: the RAM of the Surface Pro 1 (3.8 GB); the guest must install and run the desktop there.
+      name=luks-desktop-xfce
+      echo "::group::QEMU test $name"
+      zfs_enc_run "$name" --desktop --fs xfs-luks --public --mem 3800
+      echo "::endgroup::"
+      rm -f "$EVI/$name"/target*.qcow2 "$EVI/$name"/answers.img
+      if [ "$rc" != 0 ]; then failed_list="$failed_list $name"; [ -z "$failed_step" ] && fail "qemu-$name" "$(grep -E '^\[FAIL\]' "$EVI/test-$name.log" | head -1)"; fi
+    fi
   fi
   if [ "$IMG_DE" = server ] && [ "$PROJECT" = horcrux ]; then
     # HEADLESS SERVER GATE (server-first, both architectures): encrypted-ZFS answer-file install, then a REBOOT into the installed system on the SERIAL console only
     # (no VGA, no USB keyboard) with the NIC link down at boot (late network), months-off RTC on every boot, and the same regression gates as the desktop:
-    # chrony steps the clock, package-contents-complete, kernel module builds, zfs-kmod dist-kernel rule, shadow reuse, no autologin, web UI reachable,
+    # chrony steps the clock, package-contents-complete, kernel module builds, zfs module dist-kernel rule, shadow reuse, no autologin, web UI reachable,
     # no display stack installed (qlist + emerge -pv @world), nothing personal (public-forbidden.txt), first boot waits for the network and does not show crashed.
     name=server-headless-zfs-enc
     # a branch run (dispatch on a branch that is not on main yet): the installed system syncs the PUBLISHED overlay (main), which lacks the branch's
@@ -257,7 +297,8 @@ if [ "$result" = pass ]; then
     # Server ISO: the generic server profile. GNOME ISO: a laptop profile on a simulated Apple T2 Mac (hardware layer + firmware read from a
     # synthetic Mac EFI partition) with the REAL T2 kernel installed from the binhost lane amd64/t2 and booted (--real-t2-kernel: no TEST-ONLY t2_kernel = skip). Install wall time is a gate (< 30 min). Branch runs bundle the branch's overlay (not published yet).
     name=machine-profile; prof=generic-server; margs=""
-    if [ "$IMG_DE" != server ]; then prof=generic-desktop; margs="--desktop --fake-t2 --real-t2-kernel"; fi
+    if [ "$IMG_DE" = xfce ]; then prof=generic-xfce; margs="--desktop"
+    elif [ "$IMG_DE" != server ]; then prof=generic-desktop; margs="--desktop --fake-t2 --real-t2-kernel"; fi
     movl=""
     if [ "${GITHUB_REF_TYPE:-}" = branch ] && [ -n "${GITHUB_REF_NAME:-}" ] && [ "${GITHUB_REF_NAME}" != main ]; then movl="--dev-overlay $(cd "$HERE/../../.." && pwd)/gentoo"; fi
     echo "::group::QEMU test $name ($prof)"
@@ -330,6 +371,8 @@ if [ -n "${FORGEJO_TOKEN:-}" ] && [ "$result" = pass ]; then
     fail publish "GH_RELEASE_TOKEN is not set: the ISO cannot be delivered (the GitHub release is the only download location)"
   elif [ -z "${RELEASE_SIGNING_KEY:-}" ]; then
     fail publish "RELEASE_SIGNING_KEY is not set: unsigned images are never published (repo Actions secret)"
+  elif [ "$ARCH" = x86_64 ] && [ "${SB_SIGNED:-0}" != 1 ]; then
+    fail publish "the ISO has no Secure Boot chain (SECUREBOOT_SIGNING_KEY repo secret missing?): the download pages promise Secure Boot support"
   elif SBOM=$SBOM_FILE bash "$HERE/publish-github.sh" "$mode" "$PROJECT" "$ISO" "$OUT/$PROJECT-$VPFX$suffix-$ARCH-test-evidence.tgz" "$OUT/status.json"; then
     gh_note="GitHub release updated."
   else

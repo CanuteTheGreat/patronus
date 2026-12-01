@@ -468,6 +468,13 @@ def large_screen():
 # --------------------------------------------------------------------------
 # answer-file location
 # --------------------------------------------------------------------------
+SQUASHFS_CANDIDATES = ("/run/initramfs/live/LiveOS/squashfs.img", "/run/initramfs/squashfs.img", "/run/initramfs/squashed.img", "/cdrom/LiveOS/squashfs.img")
+
+
+ANSWERS_MNT = "/run/answers-media"       # where the answers volume is mounted (the answer file's profile source points here)
+ANSWERS_COPY = "/run/live-installer-answers.toml"
+
+
 def find_answer_file(proj, cmdline):
     """kernel arg <proj>.answers=URL | path, else a volume labelled <PROJ>-ANSWERS holding answer.toml"""
     m = re.search(rf"{proj}\.answers=(\S+)", cmdline)
@@ -485,14 +492,30 @@ def find_answer_file(proj, cmdline):
     for _ in range(15):          # USB media can take a few seconds to appear
         rc, dev = sh(["blkid", "-L", label])
         if rc == 0 and dev.strip():
-            mnt = "/run/answers-media"
+            mnt = ANSWERS_MNT
             os.makedirs(mnt, exist_ok=True)
             if sh(["mount", "-o", "ro", dev.strip(), mnt])[0] == 0 or os.path.ismount(mnt):
                 for name in ("answer.toml", "answers.toml"):
                     p = os.path.join(mnt, name)
                     if os.path.exists(p):
-                        shutil.copy(p, "/run/live-installer-answers.toml")
-                        return "/run/live-installer-answers.toml"
+                        shutil.copy(p, ANSWERS_COPY)
+                        # the answer file points at the volume's machine-profile bundle (source = "/run/answers-media/profile"): keep a
+                        # copy of it where that path still resolves once the volume is unmounted
+                        staged = None
+                        prof = os.path.join(mnt, "profile")
+                        if os.path.isdir(prof):
+                            staged = mnt + ".profile"
+                            shutil.rmtree(staged, ignore_errors=True)
+                            shutil.copytree(prof, staged)
+                        # the volume may sit on the TARGET disk: a mounted partition keeps the kernel from re-reading the new partition table
+                        sh(["umount", mnt])
+                        if staged:
+                            if os.path.ismount(mnt):
+                                shutil.rmtree(staged, ignore_errors=True)    # still mounted: the bundle is readable in place
+                            else:
+                                os.makedirs(mnt, exist_ok=True)
+                                shutil.move(staged, os.path.join(mnt, "profile"))
+                        return ANSWERS_COPY
         time.sleep(2)
     return None
 
@@ -571,6 +594,10 @@ def _default_config(profile, fs, fs_why):
         "services_off": [], "ssh_enabled": True,
         "sysctl_hardening": bool(profile.get("sysctl_hardening", True)),
         "use": {"preset": "recommended", "flags": {}},
+        # UEFI Secure Boot (secureboot.py): auto = shim + signed GRUB/kernel whenever the image is signed; machine key for updates
+        "secure_boot": "auto", "secure_boot_key": "", "secure_boot_cert": "", "secure_boot_mok_password": "", "secure_boot_machine_key": True,
+        # kernel line (kernelline.py; profile kernel_line_choice): default | newest
+        "kernel_line": "default",
     }
 
 
@@ -606,6 +633,7 @@ def config_from_answers(profile, path):
     for fl in u.get("disable", []):
         c["use"]["flags"][fl] = False
     c["use"]["from_answers"] = bool(u)
+    c["kernel_line"] = str(a.get("system", {}).get("kernel_line", c["kernel_line"])).lower()
     d = a.get("disk", {})
     if d.get("filesystem"):
         c["fs"], c["fs_why"] = d["filesystem"], "chosen in the answer file"
@@ -664,6 +692,15 @@ def config_from_answers(profile, path):
     netvirt.from_answers(c, n)
     from . import updchan
     updchan.from_answers(c, a, profile)
+    sb = a.get("secure_boot", {})
+    if sb:
+        c["secure_boot"] = str(sb.get("mode", "auto")).lower()
+        base = os.path.dirname(os.path.abspath(path))
+        for k in ("key", "cert"):
+            if sb.get(k):
+                c[f"secure_boot_{k}"] = sb[k] if os.path.isabs(sb[k]) else os.path.join(base, sb[k])
+        c["secure_boot_mok_password"] = str(sb.get("mok_password", ""))
+        c["secure_boot_machine_key"] = bool(sb.get("machine_key", True))
     return c
 
 
@@ -679,6 +716,17 @@ def validate_config(profile, c, unattended=False, nic_names=None, require_secret
     if bad_off:
         errs.append("services.disable may only name optional services: " + ", ".join(bad_off))
     errs += use_problems(profile, c)
+    from . import secureboot
+    sbp = secureboot.mode_problem(c, efi_boot())
+    if sbp:
+        errs.append(sbp)
+    from . import kernelline
+    kl = c.get("kernel_line", "default")
+    kp = kernelline.problem(kl)
+    if kp:
+        errs.append(f"system.{kp}")
+    elif kl != "default" and not kernelline.offered(profile):
+        errs.append("system.kernel_line: this product does not offer a kernel line choice")
     if c["fs"] not in profile["filesystems"]:
         errs.append(f"filesystem {c['fs']} not offered ({', '.join(profile['filesystems'])})")
     if hostname_problem(c["hostname"]):
@@ -997,6 +1045,12 @@ class Installer:
         if testmachine.requested(self.c):
             testmachine.install_payload(self)         # watchdog + never-suspend from the first boot (a lab machine must never need a power-cycle)
 
+    def stage_kernel(self):
+        self.prog(86, "Kernel line")
+        from . import kernelline
+        kernelline.apply(self, self.c.get("kernel_line", "default"), self.p)
+        self.log(f"kernel line: {self.c.get('kernel_line', 'default')}")
+
     def stage_use_flags(self):
         self.prog(87, "Software settings (USE flags)")
         self.cfg_use_flags()
@@ -1034,7 +1088,7 @@ class Installer:
         swap = self.swap_mb if self.swap_mode == "hibernate" else 0      # servers: no swap partition; portables: >= RAM for the image
         self.swap_mb = swap
         for di, disk in enumerate(self.c["disks"]):
-            self.run(["sh", "-c", f"swapoff -a 2>/dev/null; wipefs -a {shquote(disk)} >/dev/null 2>&1; sgdisk -Z {shquote(disk)} >/dev/null 2>&1; true"], check=False)
+            self.run(["sh", "-c", luksroot.scrub_cmd(disk)], check=False)
             first = ["-n", "1:0:+" + ("1G" if self.zfs() else "512M"), "-t", "1:ef00", "-c", "1:ESP"] if self.efi else ["-n", "1:0:+1M", "-t", "1:ef02", "-c", "1:BIOS-boot"]
             args = ["sgdisk"] + first + ["-n", "2:0:+" + ("2G" if self.zfs() else "1G"), "-t", "2:8300", "-c", "2:boot"]
             if self.zfs():
@@ -1097,7 +1151,8 @@ class Installer:
             self.run(["swapon", L[3]], check=False)
 
     def find_squashfs(self):
-        for pth in ("/run/initramfs/live/LiveOS/squashfs.img", "/run/initramfs/squashfs.img", "/cdrom/LiveOS/squashfs.img"):
+        # rd.live.ram=1 (medium on the target disk, e.g. an ISO file staged on a spare partition) copies the image to /run/initramfs/squashed.img
+        for pth in SQUASHFS_CANDIDATES:
             if os.path.exists(pth):
                 return pth
         label = read("/etc/live-iso-volid")
@@ -1484,7 +1539,8 @@ class Installer:
         name = p["name"]
         L = self.layout(c["disks"][0])
         serial_ok = not (self.hw_profile and self.hw_profile.get("defaults", {}).get("keep_serial_console") is False)
-        extra = arch.console_args() if serial_ok else ""     # a tablet has no UART: its LUKS prompt must be on tty0
+        # a tablet has no UART: its LUKS prompt must be on tty0; a desktop install on a LUKS root keeps the UART but puts tty0 LAST (/dev/console = the screen)
+        extra = arch.console_args(screen_last=(c.get("install_type") == "desktop" and self.luks())) if serial_ok else ""
         extra = " ".join(x for x in (extra, luksroot.grub_cmdline_stage(self) if self.luks() else "",
                                      " ".join(hwprofile.kernel_cmdline(self.hw_profile, self.hw_model)),
                                      str(c.get("kernel_cmdline") or "").strip(),
@@ -1498,6 +1554,9 @@ class Installer:
         for dev in L.values():
             self.run(f"blkid -s UUID -o value {dev}", check=False)
         self.run("udevadm trigger --subsystem-match=block --action=change; udevadm settle --timeout=10; true", check=False)
+        from . import secureboot
+        sb = secureboot.active(self)
+        c["secure_boot_used"] = sb
         if self.efi:
             for i, disk in enumerate(c["disks"]):
                 if i and self.zfs():
@@ -1507,7 +1566,14 @@ class Installer:
                 if i:
                     os.makedirs(f"{T}{mnt}", exist_ok=True)
                     self.run(["mount", l[1], T + mnt])
-                self.run(["grub-install", f"--target={arch.boot()['efi_target']}", f"--efi-directory={mnt}", f"--bootloader-id={p['title']}", "--removable"], chroot=True)
+                if sb:
+                    # Secure Boot chain: shim -> our signed GRUB (all modules embedded) -> signed kernel; grub-install would put an
+                    # unsigned GRUB there. The ESP grub.cfg finds this disk's /boot by UUID.
+                    secureboot.install_esp(self, T + mnt, fsuuid(l[2]))
+                else:
+                    self.run(["grub-install", f"--target={arch.boot()['efi_target']}", f"--efi-directory={mnt}", f"--bootloader-id={p['title']}", "--removable"], chroot=True)
+            if sb:
+                secureboot.finish(self)
         else:
             for disk in c["disks"]:
                 self.run(["grub-install", "--target=i386-pc", disk], chroot=True)

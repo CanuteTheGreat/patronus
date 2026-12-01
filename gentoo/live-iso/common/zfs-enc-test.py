@@ -13,6 +13,9 @@ Phases (UEFI, USB stick, unattended answer file with encryption=true):
   3. boot #2 with NO serial console and NO PS/2 keyboard (q35 i8042=off): the passphrase is typed on the emulated USB keyboard
      (QMP send-key) at the VGA prompt (screenshot saved), the system boots into the ROLLED-BACK boot environment: the change is gone.
   4. --desktop: GDM + GNOME Wayland session processes are running and the login screen is on the VGA console (screenshot).
+     XFCE edition (ISO name horcrux-xfce-*, or --de xfce): LightDM + its GTK greeter instead, no user session before the login.
+  --fs xfs-luks: the portable XFS-on-LUKS2 layout instead of ZFS (encrypted LVM swap, root LOCKED, no root password in the answer file): passphrase
+     typed on the serial console at boot #1 and on the USB keyboard at boot #2, then the same desktop checks.
 Evidence in --out; exit 0 = all steps passed.
 """
 import argparse, base64, hashlib, importlib.util, json, os, re, subprocess, sys, time, types
@@ -59,12 +62,14 @@ def zfs_scrub_progress(o):
 
 class ZRun(qt.Runner):
     def __init__(self, a):
-        ns = types.SimpleNamespace(iso=a.iso, project="horcrux", arch=qt.HOST_ARCH, mode="uefi", media="usb", flow="auto", fs="zfs",
+        ns = types.SimpleNamespace(iso=a.iso, project="horcrux", arch=qt.HOST_ARCH, mode="uefi", media="usb", flow="auto", fs=getattr(a, "fs", "zfs"),
                                    zfs_raid="single", ssh_password_opt_in=False, static_ip="", lan_ip="10.77.0.1", console_open=False,
                                    out=a.out, mem=a.mem, cpu=a.cpu, restarts=0, disk_gb=a.disk_gb, tpm="none", tpm_negative=False,
                                    init=a.init or ("systemd" if "-systemd-" in os.path.basename(a.iso) else "openrc"))
         super().__init__(ns)
         self.z = a
+        self.luks = getattr(a, "fs", "zfs") == "xfs-luks"
+        self.de = getattr(a, "de", "") or ("xfce" if "-xfce-" in os.path.basename(a.iso) else "gnome")
         self.no_ps2 = False
         self.vga_only = False
 
@@ -98,14 +103,20 @@ class ZRun(qt.Runner):
     # --- answers
     def toml(self, pubkey, pwhash):
         t = ["[global]", 'keyboard = "us"', 'timezone = "UTC"', 'hostname = "zfs-enc.test.lan"', 'email = "ops@example.test"',
-             f'root_password_hash = "{pwhash}"', f'ssh_keys = ["{pubkey}"]', "ssh_password_auth = false", f't2 = "{self.z.t2}"']
+             f'ssh_keys = ["{pubkey}"]', "ssh_password_auth = false", f't2 = "{self.z.t2}"']
+        if not self.luks:
+            t.insert(5, f'root_password_hash = "{pwhash}"')        # the LUKS run is the shipped shape: root has NO password (locked), the key is the way in
         if self.z.desktop:
             t.append('install_type = "desktop"')
-        t += ["", "[disk]", 'filesystem = "zfs"', 'zfs_raid = "single"', 'disks = ["/dev/vda"]', "encryption = true"]
+        if self.luks:
+            t += ["", "[disk]", 'filesystem = "xfs-luks"', 'disks = ["/dev/vda"]', f'luks_passphrase = "{PASSPHRASE}"']
+        else:
+            t += ["", "[disk]", 'filesystem = "zfs"', 'zfs_raid = "single"', 'disks = ["/dev/vda"]', "encryption = true"]
         if self.z.hibernate:
             t.append('swap = "hibernate"')
-        t += [
-              f'passphrase = "{PASSPHRASE}"', "", "[network.management]", 'mode = "dhcp"', ""]
+        if not self.luks:
+            t.append(f'passphrase = "{PASSPHRASE}"')
+        t += ["", "[network.management]", 'mode = "dhcp"', ""]
         # desktop: the owner's login user; server: the web-UI administrator (the web UI signs in system users, so the installer requires one)
         uh = subprocess.check_output(["openssl", "passwd", "-6", "-salt", "qemuuser1", USER_PW]).decode().strip()
         t += ["[user]", "name = \"" + ("owner" if self.z.desktop else "hxadmin") + "\"", f'password_hash = "{uh}"', ""]
@@ -133,9 +144,11 @@ class ZRun(qt.Runner):
         self.boot1(nvars)
         if a.server:
             self.boot2_server(nvars)      # reboot into the installed system on the serial console (no VGA / USB keyboard)
+        elif self.luks:
+            self.boot2_luks(nvars)
         else:
             self.boot2(nvars)
-        if a.hibernate:
+        if a.hibernate and not self.luks:
             self.hibernate_phase(nvars)
         self.res["ok"] = not getattr(self, "failed", [])
         json.dump(self.res, open(f"{a.out}/result.json", "w"), indent=1)
@@ -354,15 +367,29 @@ class ZRun(qt.Runner):
     def boot1(self, nvars):
         a = self.z
         qt.pflash_vars(nvars)
+        usb = self.luks and a.desktop        # LUKS desktop: /dev/console is the screen (tty0 last), so the prompt is answered on the USB keyboard, as on a laptop
+        if usb:
+            self.no_ps2 = True
         vm = qt.VM("2-boot1", self.qemu_args(None, True, nvars), a.out)
         try:
+            if usb:
+                ok, up = self.type_passphrase_usb(vm, "passphrase-prompt-boot1")
+                self.step("boot1-passphrase-prompt", ok, "VGA console settled at the LUKS passphrase prompt (/dev/console is tty0)")
+                self.step("boot1-ssh-after-passphrase", up, "system came up after the passphrase typed on the USB keyboard")
+                self.checks()
+                self.sh("sync; reboot", timeout=15)
+                t = time.time()
+                while vm.alive() and time.time() - t < 90:
+                    time.sleep(1)
+                return
             m = vm.expect_raw(r"(?i)(encrypted zfs password|enter passphrase|password for rpool|disk passphrase)[^\n]*", 420)
             self.step("boot1-passphrase-prompt", m, m.group(0).decode(errors="replace").strip() if m else "no prompt (system booted without asking?)")
             time.sleep(1)
             vm.send(PASSPHRASE + "\r")
             self.step("boot1-ssh-after-passphrase", self.wait_ssh(), "system came up after the passphrase")
             self.checks()
-            self.change_and_rollback()
+            if not self.luks:
+                self.change_and_rollback()
             self.sh("sync; reboot", timeout=15)
             t = time.time()
             while vm.alive() and time.time() - t < 90:
@@ -371,8 +398,75 @@ class ZRun(qt.Runner):
             if vm.alive():
                 vm.p.kill()
 
+    def checks_luks(self):
+        """XFS on LUKS2 (portable layout): encrypted root + encrypted swap, root locked, passphrase only for the disk"""
+        a = self.z
+        self.luks_layout_checks("boot1")
+        qt.no_autologin_config_gate(self.sh, self.step)
+        qt.shadow_reuse_gate(self.sh, self.step, PASSPHRASE)
+        rc, o = self.sh(f"grep -rIlF -- '{PASSPHRASE}' /etc /boot /var/log /root /var/lib/horcrux /run 2>/dev/null | head; echo done")
+        self.step("passphrase-not-stored-anywhere", o.strip() == "done", f"hits: {o.strip()}")
+        rc, o = self.sh("passwd -S root | awk '{print $2}'; grep -c '^root:[^:]' /etc/shadow >/dev/null; getent shadow root | cut -d: -f2 | cut -c1")
+        self.step("root-account-is-locked", o.split()[:1] == ["L"] and o.split()[-1:] in (["!"], ["*"]), "passwd -S root: " + o.strip().replace("\n", " | "))
+        rc, o = self.sh(WORLD_RESOLVE_CMD, timeout=600)
+        if "profile is invalid" in o:
+            # a first-boot service (horcrux-firstboot) is still fetching the Portage trees: wait for it, or the webrsync below races its rsync/git clone
+            # (run 9198: "rsync error: some files/attrs were not transferred (code 23)" into /var/db/repos/gentoo)
+            end = time.time() + qt.T(1200)
+            while time.time() < end:
+                rc, t = self.sh("test -e /var/db/repos/gentoo/profiles/repo_name && ! pgrep -f '[e]maint|[e]merge-webrsync|[g]it clone|[r]sync' >/dev/null && echo TREE-READY", timeout=60)
+                if "TREE-READY" in t:
+                    break
+                time.sleep(20)
+            rc, o = self.sh(WORLD_RESOLVE_CMD, timeout=600)
+        if "profile is invalid" in o:
+            for _try in range(3):
+                rc, t = self.sh("emerge-webrsync -q 2>&1 | tail -5; echo RC=${PIPESTATUS[0]}", timeout=1500)
+                if "RC=0" in t:
+                    break
+                time.sleep(30)
+            self.step("portage-tree-syncs-on-the-installed-system", "RC=0" in t, t.strip().replace("\n", " | ")[-300:])
+            rc, o = self.sh(WORLD_RESOLVE_CMD, timeout=600)
+        open(f"{a.out}/world-resolve.txt", "w").write(o)
+        ok, why = world_resolve_verdict(o)
+        self.step("emerge-world-resolves-no-blockers", ok, why + " :: " + o.strip().replace("\n", " | ")[-300:])
+        if a.desktop:
+            self.desktop_checks()
+
+    def luks_layout_checks(self, tag):
+        rc, o = self.sh("src=$(findmnt -no SOURCE /); echo SRC=$src; findmnt -no FSTYPE /; lsblk -s -rno NAME,TYPE,FSTYPE $src; echo ---; cat /proc/cmdline")
+        self.step(f"{tag}-root-is-xfs-on-a-dm-crypt-volume", "xfs" in o and " crypt" in o, re.sub(r"\s+", " ", o)[:260])
+        rc, o = self.sh("n=$(lsblk -s -rno NAME,TYPE $(findmnt -no SOURCE /) | awk '$2==\"crypt\"{print $1; exit}'); cryptsetup status $n 2>&1 | head -12")
+        self.step(f"{tag}-luks2-cipher", "LUKS2" in o and "aes" in o, re.sub(r"\s+", " ", o)[:200])
+        rc, o = self.sh("for d in $(swapon --noheadings --raw --show=NAME | grep -v zram); do echo \"SWAP $d: $(lsblk -s -rno TYPE $d | tr '\\n' ' ')\"; done; echo END; "
+                        "swapon --noheadings --raw --show=NAME | grep -c zram; grep -E '^[^#].*[[:space:]]swap[[:space:]]' /etc/fstab")
+        swaps = [l for l in o.splitlines() if l.startswith("SWAP ")]
+        self.step(f"{tag}-disk-swap-is-encrypted", bool(swaps) and all(" crypt" in l for l in swaps), "; ".join(swaps) or "NO disk swap on a portable install: " + re.sub(r"\s+", " ", o)[:160])
+
+    def boot2_luks(self, nvars):
+        a = self.z
+        self.no_ps2 = True
+        qt.pflash_vars(nvars)
+        vm = qt.VM("3-boot2", self.qemu_args(None, True, nvars), a.out)
+        try:
+            ok = self.vga_stable(vm, "passphrase-prompt-vga")
+            self.step("boot2-vga-prompt-screen", ok, "VGA console settled at the passphrase prompt (see 3-boot2-passphrase-prompt-vga.png); no serial console, PS/2 off")
+            kb = qt.Kbd(vm, True)
+            up = self.unlock_usb(vm, kb, "boot2")
+            self.step("boot2-ssh-after-usb-keyboard-passphrase", up, "passphrase typed on the USB keyboard")
+            self.luks_layout_checks("boot2")
+            if a.desktop:
+                self.desktop_checks(vm)
+            self.sh("poweroff", timeout=10)
+            self.wait_exit(vm)
+        finally:
+            if vm.alive():
+                vm.p.kill()
+
     def checks(self):
         a = self.z
+        if self.luks:
+            return self.checks_luks()
         rc, o = self.sh("zfs get -H -o property,value encryption,keyformat,keylocation,keystatus,compression rpool; "
                         "zpool get -H -o property,value ashift,autotrim,bootfs rpool")
         self.res["zfs_props"] = o
@@ -432,7 +526,7 @@ class ZRun(qt.Runner):
             # a first-boot service (gringotts-firstboot) is still fetching the Portage trees: wait for it, then resolve again
             end = time.time() + qt.T(1200)
             while time.time() < end:
-                rc, t = self.sh("test -e /var/db/repos/gentoo/profiles/repo_name && ! pgrep -f 'emaint|emerge-webrsync|git clone' >/dev/null && echo TREE-READY", timeout=60)
+                rc, t = self.sh("test -e /var/db/repos/gentoo/profiles/repo_name && ! pgrep -f '[e]maint|[e]merge-webrsync|[g]it clone' >/dev/null && echo TREE-READY", timeout=60)
                 if "TREE-READY" in t:
                     break
                 time.sleep(20)
@@ -655,8 +749,8 @@ class ZRun(qt.Runner):
                         "grep -c canutethegreat /etc/ctg-backup/paths /etc/ctg-backup/excludes; ls /etc/ctg-backup/required 2>&1 | head -1")
         self.step("backup-in-core-generic-not-provisioned-no-owner-paths", "BACKUP-RC=0" in o and "CONTENT-RC=0" in o and "/etc/cron.d/horcrux-backup" in o and "CRONDUP" in o
                   and "paths:0" in o and "excludes:0" in o and "No such file" in o, re.sub(r"\s+", " ", o).strip()[:300])
-        rc, o = self.sh("grep -x 'sys-fs/zfs-kmod dist-kernel' /etc/portage/package.use/horcrux-core && grep -qw dist-kernel /var/db/pkg/sys-fs/zfs-kmod-*/USE && echo KMOD-DIST-KERNEL-OK; "
-                        "grep -x 'sys-fs/zfs dist-kernel' /etc/portage/package.use/horcrux-core | head -1; grep -qw dist-kernel /var/db/pkg/sys-fs/zfs-[0-9]*/USE && echo ZFS-DIST-KERNEL-OK")
+        rc, o = self.sh("grep -x 'sys-fs/zfs rootfs dist-kernel modules' /etc/portage/package.use/horcrux-core && grep -qw modules /var/db/pkg/sys-fs/zfs-[0-9]*/USE && ! qlist -I sys-fs/zfs-kmod | grep -q . && echo KMOD-DIST-KERNEL-OK; "
+                        "grep -x 'sys-fs/zfs rootfs dist-kernel modules' /etc/portage/package.use/horcrux-core | head -1; grep -qw dist-kernel /var/db/pkg/sys-fs/zfs-[0-9]*/USE && echo ZFS-DIST-KERNEL-OK")
         self.step("zfs-dist-kernel-rule-owned-by-core-and-active", "KMOD-DIST-KERNEL-OK" in o and "ZFS-DIST-KERNEL-OK" in o, re.sub(r"\s+", " ", o).strip()[:300])
 
     def web_checks(self):
@@ -1102,7 +1196,7 @@ class ZRun(qt.Runner):
                   f"booted {int(time.time()) - first} s from the host clock ({(int(time.time()) - first) // 86400} days off), after {int(time.time() - t0)} s the offset is {delta} s | " + re.sub(r"\s+", " ", ch)[:200])
 
     def toolchain_check(self):
-        """the image strip once deleted /usr/include and every static lib: `C compiler cannot create executables`, no zfs-kmod rebuild on a kernel update"""
+        """the image strip once deleted /usr/include and every static lib: `C compiler cannot create executables`, no zfs module rebuild on a kernel update"""
         rc, o = self.sh("printf '#include <stdio.h>\\n#include <linux/types.h>\\nint main(void){puts(\"hx-ok\");return 0;}\\n' > /tmp/t.c && gcc /tmp/t.c -o /tmp/t && /tmp/t; rm -f /tmp/t /tmp/t.c", timeout=90)
         self.step("toolchain-compiles-and-links-a-c-program", "hx-ok" in o, o.strip()[-200:])
 
@@ -1121,14 +1215,14 @@ class ZRun(qt.Runner):
         self.step("package-contents-complete-no-missing-files", bool(m) and m.group(1) == "0" and "CONTENTS-PACKAGES" in o, re.sub(r"\s+", " ", o).strip()[:400])
 
     def kmod_build_check(self):
-        """a kernel module builds against the RUNNING kernel's build tree (what zfs-kmod needs after every kernel update: kernel tree + compiler + libelf/openssl)"""
+        """a kernel module builds against the RUNNING kernel's build tree (what the zfs module needs after every kernel update: kernel tree + compiler + libelf/openssl)"""
         rc, o = self.sh(self._b64sh("sh", self.KMOD_CHECK), timeout=600)
         self.step("kernel-module-builds-against-running-kernel", "KMOD-OK" in o, re.sub(r"\s+", " ", o).strip()[-300:])
-        # ... and a kernel UPDATE must rebuild the ZFS module in the same transaction (USE=dist-kernel on zfs-kmod), else the new initramfs has no zfs.ko
+        # ... and a kernel UPDATE must rebuild the ZFS module in the same transaction (USE=dist-kernel modules on sys-fs/zfs), else the new initramfs has no zfs.ko
         rc, o = self.sh("if qlist -I sys-kernel/gentoo-kernel-bin sys-kernel/gentoo-kernel | grep -q .; then "
-                        "grep -qw dist-kernel /var/db/pkg/sys-fs/zfs-kmod-*/USE && echo DISTKERNEL-OK || echo DISTKERNEL-MISSING; else echo NOT-DIST-KERNEL; fi; "
+                        "grep -qw dist-kernel /var/db/pkg/sys-fs/zfs-[0-9]*/USE && grep -qw modules /var/db/pkg/sys-fs/zfs-[0-9]*/USE && echo DISTKERNEL-OK || echo DISTKERNEL-MISSING; else echo NOT-DIST-KERNEL; fi; "
                         "grep -h dist-kernel /etc/portage/package.use/* 2>/dev/null | head -4; qfile -q /etc/portage/package.use/horcrux-zfs")
-        self.step("zfs-kmod-rebuilds-with-every-dist-kernel-update", "DISTKERNEL-OK" in o or "NOT-DIST-KERNEL" in o, re.sub(r"\s+", " ", o).strip()[:300])
+        self.step("zfs-module-rebuilds-with-every-dist-kernel-update", "DISTKERNEL-OK" in o or "NOT-DIST-KERNEL" in o, re.sub(r"\s+", " ", o).strip()[:300])
 
     def desktop_exec_check(self):
         rc, o = self.sh(DESKTOP_EXEC_CHECK, timeout=120)
@@ -1149,18 +1243,24 @@ class ZRun(qt.Runner):
         end = time.time() + qt.T(240)
         o = ""
         while time.time() < end:
-            rc, o = self.sh("pgrep -x gdm >/dev/null && echo GDM; pgrep -x gnome-shell >/dev/null && echo SHELL; pgrep -x NetworkManager >/dev/null && echo NM; "
-                            + init_cmds.running_list_sh("gdm|xdm|elogind|logind|NetworkManager|dbus") + "; id owner")
+            if self.de == "xfce":
+                rc, o = self.sh("pgrep -x lightdm >/dev/null && echo GDM; pgrep -f lightdm-gtk-greeter >/dev/null && echo SHELL; pgrep -x NetworkManager >/dev/null && echo NM; "
+                                + init_cmds.running_list_sh("lightdm|display-manager|elogind|logind|NetworkManager|dbus") + "; id owner")
+            else:
+                rc, o = self.sh("pgrep -x gdm >/dev/null && echo GDM; pgrep -x gnome-shell >/dev/null && echo SHELL; pgrep -x NetworkManager >/dev/null && echo NM; "
+                                + init_cmds.running_list_sh("gdm|xdm|elogind|logind|NetworkManager|dbus") + "; id owner")
             if "GDM" in o and "SHELL" in o:
                 break
             time.sleep(6)
-        self.step("desktop-gdm-and-gnome-shell-running", "GDM" in o and "SHELL" in o, o.strip().replace("\n", " | ")[:300])
-        qt.greeter_no_session_gate(self.sh, self.step, "owner", "gdm", wait=60)         # OWNER RULE: after the disk unlock the greeter shows, no user session exists before a greeter login
+        dm = "lightdm" if self.de == "xfce" else "gdm"
+        self.step(f"desktop-{dm}-and-{'greeter' if self.de == 'xfce' else 'gnome-shell'}-running", "GDM" in o and "SHELL" in o, o.strip().replace("\n", " | ")[:300])
+        qt.greeter_no_session_gate(self.sh, self.step, "owner", dm, wait=60)            # OWNER RULE: after the disk unlock the greeter shows, no user session exists before a greeter login
         self.desktop_exec_check()
         qt.HG.portage_group_gate(self.sh, self.step, "owner", wait=int(qt.T(300)))       # the desktop user is an administrator: portage group, equery + eix (owner 2026-11-17)
         if getattr(self.z, "public", False):
             self.public_image_checks()
-        self.keyring_pam_checks()
+        if self.de != "xfce":
+            self.keyring_pam_checks()
         self.clock_checks()
         self.toolchain_check()
         self.package_contents_check()
@@ -1187,8 +1287,8 @@ class ZRun(qt.Runner):
                         break
                 time.sleep(4)
             time.sleep(3)
-            vm.shot("gdm-login-screen")
-            self.step("gdm-greeter-is-graphical-on-vga", colours > 40, f"{colours} distinct colours sampled on the VGA console (text console has < 10)")
+            vm.shot(f"{dm}-login-screen")
+            self.step(f"{dm}-greeter-is-graphical-on-vga", colours > 40, f"{colours} distinct colours sampled on the VGA console (text console has < 10)")
 
 
 def main():
@@ -1197,8 +1297,10 @@ def main():
     ap.add_argument("--iso", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--desktop", action="store_true")
+    ap.add_argument("--fs", choices=["zfs", "xfs-luks"], default="zfs", help="root file system: encrypted ZFS (default) or the portable XFS-on-LUKS2 layout (root locked, no root password in the answer file)")
+    ap.add_argument("--de", choices=["", "gnome", "xfce"], default="", help="desktop environment of the ISO (default: from its file name)")
     ap.add_argument("--server", action="store_true", help="HEADLESS SERVER gate (server-first): serial console + ssh only, no VGA/USB keyboard path; the same checks as the desktop run "
-                    "(months-off RTC, late network, package-contents-complete, kernel-module build, zfs-kmod dist-kernel rule, shadow reuse, no autologin, reboot into the installed system) "
+                    "(months-off RTC, late network, package-contents-complete, kernel-module build, zfs module dist-kernel rule, shadow reuse, no autologin, reboot into the installed system) "
                     "plus: no display stack installed, web UI answers, core packages present, nothing personal. Runs on x86_64 (KVM) and aarch64 (TCG).")
     ap.add_argument("--public", action="store_true", help="a PUBLIC image: nothing personal / machine-specific may be installed (project/public-forbidden.txt)")
     ap.add_argument("--overlay-dir", default="", help="(--server) the repo's gentoo/ overlay: its horcrux-core packages are copied over the synced /var/db/repos/horcrux before `emerge -pvuDN @world`, "
@@ -1224,7 +1326,8 @@ def main():
         # the hibernate flow restores the whole guest RAM from swap while QEMU's disk writes fill the host page cache, all inside ONE job cgroup:
         # with a 6144 MiB guest in the kvm runner's 7 GiB cap the cgroup hit memory.max 35999 times (runs 4082/4083/4126/4127: reclaim thrash, then a
         # scrub that outlived 600 s, ssh banner timeouts, a guest gone seconds after the resume). A smaller guest leaves room for the page cache.
-        a.mem = max(a.mem, a.hibernate_mem if a.hibernate else 6144)
+        if a.fs != "xfs-luks":      # the LUKS desktop run keeps the RAM it was given (--mem 3800 = the Surface Pro 1)
+            a.mem = max(a.mem, a.hibernate_mem if a.hibernate else 6144)
     a.mem, note = qt.fit_guest_mem(a.mem, qt.cgroup_mem_limit_mb())      # never a guest the container's memory cap would OOM-kill mid-install
     if note:
         print("NOTE " + note, flush=True)

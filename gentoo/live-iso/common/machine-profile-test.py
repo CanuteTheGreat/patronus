@@ -284,7 +284,7 @@ class PRun(ZE.ZRun):
 
     def t2_kernel_checks(self):
         """--real-t2-kernel: the T2 kernel came from the binhost lane and this boot is on it (no t2_kernel = skip anywhere)"""
-        rc, o = self.sh("uname -r; echo MODS $(ls /lib/modules); echo PKGS $(qlist -ICv sys-kernel/gentoo-kernel sys-kernel/gentoo-kernel-bin sys-fs/zfs-kmod); "
+        rc, o = self.sh("uname -r; echo MODS $(ls /lib/modules); echo PKGS $(qlist -ICv sys-kernel/gentoo-kernel sys-kernel/gentoo-kernel-bin sys-fs/zfs); "
                         "kr=$(uname -r); echo BOOT $(ls /boot | grep -F $kr); "
                         "echo ZFSKO $(find /lib/modules/$kr -name 'zfs.ko*' | head -1); echo T2KO $(find /lib/modules/$kr -name 't2bce_core.ko*' | head -1); "
                         "echo INITRD $(lsinitrd /boot/initramfs-$kr.img 2>/dev/null | grep -cE 't2bce_core|t2bce_dma|t2bce_vhci|hid[-_]apple'); "
@@ -296,7 +296,7 @@ class PRun(ZE.ZRun):
         self.step("t2-kernel-booted-is-the-binhost-t2-kernel", "-t2" in kr, flat[:300])
         self.step("t2-use-flag-written-by-the-layer-matches-the-lane", "gentoo-kernel -debug" in o, flat[:300])
         self.step("t2-kernel-and-zfs-module-installed-from-the-binhost-stock-kernel-bin-gone",
-                  "sys-kernel/gentoo-kernel-" in flat and "sys-fs/zfs-kmod-" in flat and "sys-kernel/gentoo-kernel-bin" not in flat, flat[:300])
+                  "sys-kernel/gentoo-kernel-" in flat and re.search(r"sys-fs/zfs-\d", flat) is not None and "sys-kernel/gentoo-kernel-bin" not in flat, flat[:300])
         self.step("t2-kernel-has-zfs-ko-and-apple-bce-modules", "ZFSKO /lib/modules" in o and "T2KO /lib/modules" in o, flat[:300])
         m = re.search(r"(?m)^INITRD (\d+)$", o)
         self.step("t2-initramfs-lists-apple-bce-and-hid-apple", bool(m) and int(m.group(1)) >= 4, flat[:300])
@@ -307,12 +307,16 @@ class PRun(ZE.ZRun):
         end = time.time() + qt.T(240)
         o = ""
         while time.time() < end:
-            rc, o = self.sh("pgrep -x gdm >/dev/null && echo GDM; pgrep -x gnome-shell >/dev/null && echo SHELL")
+            if self.de == "xfce":
+                rc, o = self.sh("pgrep -x lightdm >/dev/null && echo GDM; pgrep -f lightdm-gtk-greeter >/dev/null && echo SHELL")
+            else:
+                rc, o = self.sh("pgrep -x gdm >/dev/null && echo GDM; pgrep -x gnome-shell >/dev/null && echo SHELL")
             if "GDM" in o and "SHELL" in o:
                 break
             time.sleep(6)
-        self.step("desktop-gdm-greeter-running", "GDM" in o and "SHELL" in o, o.strip().replace("\n", " | "))
-        qt.greeter_no_session_gate(self.sh, self.step, u, "gdm", wait=60)
+        dm = "lightdm" if self.de == "xfce" else "gdm"
+        self.step(f"desktop-{dm}-greeter-running", "GDM" in o and "SHELL" in o, o.strip().replace("\n", " | "))
+        qt.greeter_no_session_gate(self.sh, self.step, u, dm, wait=60)
         # a real PAM login of the profile's administrator with the password typed at install (login(1) on a pty)
         rc, o = self.sh(f"(sleep 2; printf '%s\\n' '{ZE.USER_PW}'; sleep 4; printf 'id -nG\\nexit\\n') | "
                         f"script -qec 'login {u}' /dev/null | tr -d '\\r' | tail -5", timeout=60)
