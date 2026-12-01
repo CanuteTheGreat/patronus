@@ -230,8 +230,8 @@ reset_to() { # A|B [nobtm]: steering off, forget the station, associate it afres
   for x in A B; do cd $W/st-$x; rm -f act-* rtp-* areqo-* pseen-* rep-* rep5-* btm-* areq-* areqn-* norep-* no7-* stay-* pheld-* cap-* moved landed pblock blocked; cd - >/dev/null; rm -f $R/$x/peer-sta; hcli $x deny_acl DEL_MAC $STAMAC >/dev/null 2>&1; done
   wcli set disable_btm $([ "${2:-}" = nobtm ] && echo 1 || echo 0) >/dev/null 2>&1
   waitfor "station associated" 60 sh -c "ip netns exec sta wpa_cli -p /run/wpa-sta -i $STAIF status | grep wpa_state=COMPLETED" >/dev/null
-  # wpa_supplicant expires BSS entries after 180 s without a scan (case 2 is quiet for 180 s): refresh, or roam fails silently
-  wcli scan >/dev/null 2>&1; sleep 4
+  # wpa_supplicant drops BSS entries after 180 s without a scan (case 2 is quiet for 180 s) and `roam` to an unknown BSS FAILS (cases 3 and 4 never left B): scan until the target is listed
+  for k in 1 2 3 4 5 6; do wcli scan >/dev/null 2>&1; sleep 4; [ "$(wcli scan_results | grep -c "$(to_bss $1)")" -ge 1 ] && break; done
   if on_bss $t; then wcli bssid_ignore clear >/dev/null; wcli roam $o >/dev/null; for i in $(seq 20); do on_bss $o && break; sleep 0.5; done; sleep 1; fi
   local k; for k in 1 2 3; do wcli bssid_ignore clear >/dev/null; wcli roam $t >/dev/null; for i in $(seq 20); do on_bss $t && break; sleep 0.5; done; on_bss $t && break; done
   wcli bssid_ignore clear >/dev/null; waitfor "station on $1" 5 on_bss $t; sleep 8; }
@@ -260,7 +260,7 @@ chk move-reached-B-in-time $okt "on B after ${rt}s (AAFTER=$AAFTER, allowed $((A
 chk move-no-disconnect $([ "$dis" = 0 ] && echo 1 || echo 0) "CTRL-EVENT-DISCONNECTED events: $dis"
 chk move-ping-gap $([ "$gap" -le $GAPMAX ] && echo 1 || echo 0) "lost=$lost max_gap_ms=$gap (limit $GAPMAX), replies=$rcv"
 chk move-bss-tm-resp-0 $([ "$tmr" -ge 1 ] && echo 1 || echo 0) "hostapd BSS-TM-RESP status_code=0 events: $tmr"
-tb=$(first_t btm A $T0 $T1); td=$(first_t departed A $T0 $T1); tl=$(first_t landed A $T0 $((T1 + 30)))
+tb=$(first_t btm A $T0 $T1); td=$(first_t departed A $T0 $T1); tl=; for i in $(seq 25); do tl=$(first_t landed A $T0 $((T1 + 60))); [ -n "$tl" ] && break; sleep 1; done  # B's peer-link share of its stations arrives up to ~10 s after the move
 ord=0; [ -n "$tb" ] && [ -n "$td" ] && [ "$tb" -le "$td" ] && ord=1
 chk move-decisions-btm-then-departed $ord "A decisions btm@${tb:--} departed@${td:--}; history btm-answer accepted: $(grep -c '"event":"btm-answer".*accepted' $W/db-A/history 2>/dev/null)"
 ld=0; [ -n "$td" ] && [ -n "$tl" ] && [ "$td" -le "$tl" ] && ld=1
@@ -358,7 +358,6 @@ NOPOOR="AP_STEER_ACTIVE_SIGNAL5=-95 AP_STEER_ACTIVE_SIGNAL24=-95"; steering_on "
 wcli bssid_ignore clear >/dev/null; wcli roam $BSSA >/dev/null; for i in $(seq 20); do on_bss $BSSA && break; sleep 0.5; done; sleep 2
 on_bss $BSSA || bad "case 6: station not on A"
 pw A 5; pw B 30; sleep 1
-[ "${ARPFAST:-0}" = 1 ] && ip netns exec sta sysctl -qw net.ipv4.neigh.default.retrans_time_ms=100 net.ipv4.neigh.$STAIF.retrans_time_ms=100  # experiment: is the ~1 s gap an ARP retransmit?
 call_start call; t0=$(tnow); steering_on "AP_STEER_RT_SIGNAL=-10 AP_STEER_RT_MARGIN=0" "AP_STEER_RT_SIGNAL=-10 AP_STEER_RT_MARGIN=0"; say "active steering on at both units, call running"
 got=$(wait_on B $t0 60); sleep 6; te=$(tnow); call_stop
 T0=${t0%.*}; TE=${te%.*}
