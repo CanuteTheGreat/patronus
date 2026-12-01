@@ -48,7 +48,7 @@ for v in ${NOR_CI_VARIANTS:-openrc systemd}; do
     # OpenRC variant, which is the strict gate here. The systemd/NOR numbers are still printed (and the root must still
     # assemble), but a tolerated-overage tripwire only broke every feature branch, so it no longer fails the job.
     if [ $v = systemd ] && [ -n "$free" ]; then
-      echo "NOR systemd + ETPhoneHome: DOES NOT FIT the 16 MiB NOR (free $free KiB, need 256): known limit, informational; NAND is the ETPhoneHome tier, the NOR tier ships OpenRC"
+      echo "NOR systemd + ETPhoneHome: DOES NOT FIT the 16 MiB NOR (free $free KiB, need 192): known limit, informational; NAND is the ETPhoneHome tier, the NOR tier ships OpenRC"
     else rc=1; fi
   fi
 done

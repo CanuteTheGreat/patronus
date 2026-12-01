@@ -49,18 +49,25 @@ DOCKER="${DOCKER:-$SUDO docker}"
 HWSIM_DOCKER=$DOCKER; . ../../hwsim-lock.sh
 C=active-steer-hwsim-$$
 LOADED=
+KIMG=${KMOD_IMAGE:-debian:trixie}
+# load/unload the host-global module: directly (root/sudo on the host) or, from a CI job container (no modprobe, no sudo), through a
+# throw-away privileged sibling that sees the host's /lib/modules (as bandsteer-hwsim.sh / xbss-hwsim.sh)
+modctl() { local cmd="rmmod mac80211_hwsim"; [ "$1" = load ] && cmd="modprobe mac80211_hwsim radios=3"
+  if $SUDO $cmd >/dev/null 2>&1; then return 0; fi
+  $DOCKER run --rm --privileged -v /lib/modules:/lib/modules:ro "$KIMG" sh -c \
+    "command -v modprobe >/dev/null || (apt-get update -qq >/dev/null && apt-get install -y -qq kmod >/dev/null); $cmd" >/dev/null 2>&1; }
 WD=$(agent-workdir new active-steer-hwsim 2>/dev/null || mktemp -d)
 cleanup() { rc=$?
   if [ "${KEEP:-0}" = 1 ]; then echo "KEEP=1: container $C, workdir $WD, module and lock left in place"; exit $rc; fi
   $DOCKER exec "$C" iw reg set 00 >/dev/null 2>&1 || true
   [ -n "${WD:-}" ] && $DOCKER cp "$C:/w/log" "$WD/log" >/dev/null 2>&1 && echo "logs kept in $WD/log"
   $DOCKER rm -fv "$C" >/dev/null 2>&1 || true
-  if [ -n "$LOADED" ]; then sleep 1; $SUDO rmmod mac80211_hwsim 2>/dev/null || { sleep 3; $SUDO rmmod mac80211_hwsim || echo "could not unload mac80211_hwsim"; }; fi
+  if [ -n "$LOADED" ]; then sleep 1; modctl unload || { sleep 3; modctl unload || echo "could not unload mac80211_hwsim"; }; fi
   hwsim_lock_drop
   exit $rc; }
 trap cleanup EXIT
 hwsim_lock_take || exit 1
-hwsim_reclaim_leaked "$IMAGE" $SUDO rmmod mac80211_hwsim
+hwsim_reclaim_leaked "$IMAGE" modctl unload
 if grep -q '^mac80211_hwsim ' /proc/modules; then echo "mac80211_hwsim is already loaded (another user?): pick another host"; exit 1; fi
 echo "--- container $C ($IMAGE), packages"
 $DOCKER run -d --name "$C" --privileged --security-opt apparmor=unconfined "$IMAGE" sleep infinity >/dev/null
@@ -73,9 +80,9 @@ $DOCKER cp "$PATRONUS_CLI" "$C:/usr/bin/patronus-cli" && $DOCKER exec "$C" chmod
 tar -cf "$WD/ov.tar" overlay/usr/libexec/patronus/ap overlay/usr/libexec/patronus/ap-steer overlay/usr/libexec/patronus/ap-event overlay/usr/libexec/patronus/ap-coord overlay/etc/patronus/board.sh
 $DOCKER exec "$C" mkdir -p /w/ov && $DOCKER exec -i "$C" tar -xf - -C /w/ov < "$WD/ov.tar"
 sed -n '/^#--INNER-BEGIN/,/^#--INNER-END/p' "$SELF" > "$WD/inner.sh"; $DOCKER cp "$WD/inner.sh" "$C:/w/inner.sh"
-$SUDO modprobe mac80211_hwsim radios=3 || { if [ "${HWSIM_REQUIRED:-0}" = 1 ]; then echo "FAIL: no mac80211_hwsim on this kernel (HWSIM_REQUIRED=1)"; exit 1; fi; echo "SKIP: no mac80211_hwsim on this kernel"; exit 0; }
+modctl load || { if [ "${HWSIM_REQUIRED:-0}" = 1 ]; then echo "FAIL: no mac80211_hwsim on this kernel (HWSIM_REQUIRED=1)"; exit 1; fi; echo "SKIP: no mac80211_hwsim on this kernel"; exit 0; }
 LOADED=1
-PHYS=$(ls /sys/class/ieee80211 | sort -V | tail -n 3); [ "$(echo $PHYS | wc -w)" = 3 ] || { echo "expected 3 hwsim radios, got: $PHYS"; exit 1; }
+PHYS=$($DOCKER run --rm --net=host "$IMAGE" sh -c 'ls /sys/class/ieee80211' | sort -V | tail -n 3); [ "$(echo $PHYS | wc -w)" = 3 ] || { echo "expected 3 hwsim radios, got: $PHYS"; exit 1; }
 PID=$($DOCKER inspect -f '{{.State.Pid}}' "$C")
 # iw is not on the hosts: a throw-away container in the host's net+pid namespace moves the radios
 $DOCKER run --rm --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
