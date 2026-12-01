@@ -117,6 +117,10 @@ ns apA ip addr add $IPA/24 dev br-lan; ns apB ip addr add $IPB/24 dev br-lan
 # like the real units: the LAN gateway is the default route, learned through ARP (ap-event's l2-nudge reads both)
 for x in A B; do ns ap$x ip route add default via $SRV dev br-lan; done
 for x in A B; do ns ap$x ping -c 1 -W 2 $SRV >/dev/null 2>&1 || true; done
+# a real unit talks to its gateway all the time (DNS, NTP, ETPhoneHome, the web UI), which keeps the gateway's neighbour entry alive; a
+# 2 s ping does the same here (without it the entry is garbage-collected within a minute and ap-event has nothing to tell a station)
+gwkeep() { local x; for x in A B; do [ -d /proc/$(cat $L/gwkeep-$x.pid 2>/dev/null || echo 0) ] || { ns ap$x ping -i 2 -q $SRV >/dev/null 2>&1 & echo $! > $L/gwkeep-$x.pid; }; done; }
+gwkeep
 ln -sf "$(command -v busybox)" /usr/local/bin/usleep   # the unit's busybox has usleep, ap-event's nudge spacing uses it
 ns sta ip link set lo up; ns sta ip addr add $STAIP/24 dev $STAIF
 BSSA=$(bssid_of A); BSSB=$(bssid_of B); STAMAC=$(ns sta cat /sys/class/net/$STAIF/address)
@@ -253,7 +257,7 @@ wait_on() { # BSS-NAME T0 MAXSECONDS -> epoch of the connect (or empty)
   local got= i; for i in $(seq $(($3 * 2))); do got=$(wpa_first "CTRL-EVENT-CONNECTED - Connection to $(to_bss $1)" "$2"); [ -n "$got" ] && break; sleep 0.5; done; echo "$got"; }
 
 # ================= VARIANTS="label:joinwait:hook:nudge ...": measure the case 6 call flow only, no checks (ARP stall analysis, l2-nudge proof)
-# hooks: none | ipknown (the AP learns the station's IP before the roam, so the nudge carries it) | perm (permanent ARP entry on the
+# hooks: none | nogw (AP B has no neighbour entry for the gateway: the nudge cannot know it) | ipknown (the AP learns the station's IP before the roam, so the nudge carries it) | perm (permanent ARP entry on the
 # station: what the stall is made of) | arpfast (station ARP retransmit 100 ms) | slow (5 pps flow) | settled (after the move, nudge the settled
 # station by hand 3 times: its entry and the flow must not notice). CAP=1 keeps tcpdump -e on every interface, 100 ms FDB / neighbour polls.
 set_nudge() { NUDGE=$1; local x
@@ -272,7 +276,7 @@ cap_stop() { [ -n "${CAPP:-}" ] && { kill $CAPP 2>/dev/null; sleep 1; }; CAPP=; 
 run_call() { # LABEL JOINWAIT HOOK NUDGE
   local lab=$1 jw=$2 hook=${3:-none} nd=${4:-1} PI=0.02 x
   say "=== variant $lab: joined A ~$jw s before the call, hook=$hook, AP_L2_NUDGE=$nd"
-  set_nudge $nd; reset_to B; steering_on "$NOPOOR" "$NOPOOR"; sleep 14
+  gwkeep; set_nudge $nd; reset_to B; steering_on "$NOPOOR" "$NOPOOR"; sleep 14
   wcli bssid_ignore clear >/dev/null; wcli roam $BSSA >/dev/null; for i in $(seq 20); do on_bss $BSSA && break; sleep 0.5; done
   on_bss $BSSA || bad "$lab: station not on A"
   for x in A B; do ns ap$x ip neigh del $STAIP dev br-lan 2>/dev/null; done
@@ -283,6 +287,7 @@ run_call() { # LABEL JOINWAIT HOOK NUDGE
     perm) ns sta ip neigh replace $SRV lladdr $(ns lan cat /sys/class/net/srvh/address) nud permanent dev $STAIF;;
     arpfast) ns sta sysctl -qw net.ipv4.neigh.$STAIF.retrans_time_ms=100;;
     slow) PI=0.2;;
+    nogw) kill $(cat $L/gwkeep-B.pid) 2>/dev/null; ns apB ip neigh del $SRV dev br-lan; say "AP B's gateway entry: [$(ns apB ip neigh show $SRV dev br-lan)] (gone: ap-event has nothing to send)";;
   esac
   cap_start $lab
   CALLF=$L/call-$lab.log; ip netns exec sta ping -D -i $PI -s 100 -W 1 $SRV > $CALLF 2>&1 & CALLP=$!; sleep 2
