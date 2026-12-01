@@ -734,7 +734,7 @@ TCG on the arm64 runners). The test copy of the root only swaps the board's kmod
 built for the virt kernel (`kmods.pin` "virt") and sets `/etc/patronus/qemu-kmods`; everything else is the shipped image.
 Checks over ssh (throwaway CI key) and HTTPS: PID 1 is `openrc-init` / systemd; every service up (no failed systemd unit);
 ETPhoneHome running; web UI and first-run page; system log; netfilter kmods loaded and the firewall applied by patronus-web;
-board/init in `patronus-release`; no DHCP/DNS server; no 802.11r anywhere; the flash guards (refused on a non-GL-AX1800
+board/init in `patronus-release`; no DHCP/DNS server; no 802.11r by default; the flash guards (refused on a non-GL-AX1800
 board, the real image passes with the board identity, a corrupt image is refused, staging + early-boot verify); then a
 power cut and a second boot from the same settings disk: the staged upgrade is rejected at boot (wrong board) without
 stopping the boot, settings persisted, everything up again. Local results 2026-11-15 (TCG on an arm64 build host): both
@@ -742,14 +742,89 @@ variants `FAILED: none` (24 checks each); patronus-web up 22.5 s (OpenRC) / 24.3
 RAM used after boot 32.2 MiB (OpenRC) / 34.8 MiB (systemd) of 482 MiB.
 The board drivers (NSS Ethernet, ath11k, caldata) cannot be emulated and are not covered.
 
-### 12.6 Wi-Fi: 802.11r is never enabled or imported
+### 12.6 Wi-Fi: 802.11r fast roaming (opt-in per network, `FT_<id>=1`)
 
-On this SoC's ath11k firmware lineage, 802.11r fast transition is what crashes the Wi-Fi firmware (and then the kernel in
-`ath11k_core_ssr_notifier_cb`), observed with OpenWrt on a unit. Patronus therefore never writes `ieee80211r` unless the
-unit's `ap.env` sets `AP_FT=1` (testing only), `check-rootfs.sh` refuses an image whose shipped config enables it, and
-`patronus import-uci` reports an OpenWrt wifi-iface with `ieee80211r '1'` (and its `mobility_domain`, `ft_over_ds`, ...)
-as NOT imported: the AP comes up with fast transition off and roaming falls back to plain re-association. The importer
-also recognises the IPQ6018 radio (`c000000.wifi`) and keeps `htmode` in its plan (fixture `tests/fixtures/uci-ax1800`).
+802.11r is OFF by default and turned on PER NETWORK: `FT_<id>=1` in `ap.env`, the "Fast roaming" column of the Wi-Fi
+page's network table, or `fast_transition` on a network in `PUT /api/wifi`. Every access point carrying that network
+needs it for fast roams between units. What the renderer writes on that network's BSSes (WPA2 and WPA2+WPA3 only; a
+WPA3-only network is refused): `wpa_key_mgmt=WPA-PSK FT-PSK` (FT-PSK NEXT TO plain PSK), `mobility_domain=$AP_MDID`
+(default `4f57`, the same on every unit), `ft_psk_generate_local=1` (PMK-R0/R1 derived from the passphrase on each unit:
+no key-holder lists, nothing exchanged between units), `ft_over_ds=0` (over the air only, as OpenWrt) and
+`nas_identifier` = the BSS' own BSSID. hostapd has no `ieee80211r` key (that is an OpenWrt UCI option): before
+2026-11-30 the renderer wrote `ieee80211r=1`, which the image's hostapd refuses (`unknown configuration item`), so the
+old `AP_FT=1` would have left a unit without Wi-Fi; check-rootfs, the QEMU gate and `tests/run.sh` now refuse that key,
+and `board.sh` may not turn FT on.
+
+Not every client copes with FT-PSK advertised next to WPA-PSK. Seen on the house units on 2026-11-30 (both SSIDs with FT
+for a few hours): a Broadcom BCM4364 client (brcmfmac, firmware handshake offload) authenticated 69 times on one unit and
+78 on the other without ever associating, and joined at once (association + 4-way handshake in the same second) when FT
+was removed again; about 55 other stations of every kind rejoined normally, and the household reported the Wi-Fi as
+slow or not working that evening. hostapd has no per-device fallback (the RSN element is per BSS, every client sees
+the same AKM list), so a device that cannot cope can only be served by a network without FT. Hence the guarded step:
+
+`/usr/libexec/patronus/ap-ft enable <id>` (also `status`, `disable <id>`):
+1. census of every associated station on this unit (all networks and bands) and, with `AP_FT_PEER_CMD` (a command that
+   prints the other units' associated MACs), on the peers;
+2. `FT_<id>=1` for ONE network on THIS unit (every other byte of `ap.env` kept), radios restarted;
+3. for up to `AP_FT_WAIT` s (600) every census MAC must be associated again here or on a peer; a device that
+   authenticates here and has not associated `AP_FT_GRACE` s (120) after its first authentication fails at once;
+4. on failure the previous `ap.env` goes back (FT off for that network), the radios restart, and the devices are
+   reported by MAC and client name (stdout, syslog tag `patronus-ap-ft`, `/var/lib/patronus/ap-ft/last`). Exit 0 kept,
+   1 reverted. Without `AP_FT_PEER_CMD` a device that moved to another unit cannot be told from a lost one, so it is
+   only reported; a device that tries here and fails always reverts.
+Roll out one unit and one network at a time. The Wi-Fi page's checkbox applies FT without this guard.
+
+Why it was off: on 2026-11-14 both units, then on GL.iNet's stock firmware (QSDK kernel, its own Wi-Fi firmware), got
+802.11r/k/v AND a second SSID on both radios in the same evening, and both crashed about 5 h later (Q6 firmware crash,
+then a kernel panic in `ath11k_core_ssr_notifier_cb`, a function of the QSDK driver: the upstream ath11k this image
+runs has none). 802.11r was blamed and turned off; the second SSID stayed. Three days later the same kind of crash
+came back WITHOUT 802.11r and was pinned to its real cause (12.6d): one MAC a peer on two BSSes of one radio. FT is
+exactly a roam that authenticates with the target while the station is still associated with its current BSS, so on a
+second BSS of the same radio it creates that overlap with stock hostapd. The image's hostapd (12.6d) removes the old
+peer first on the paths FT uses. In the house layout FT only moves a station between radios (2.4 <-> 5 GHz of one
+unit) or between units, never between two BSSes of one radio (FT needs the same SSID; each radio carries each SSID once).
+
+Proof without hardware: `tests/ft-scenario.sh` (scenario `ft` of `tests/xbss-hwsim.sh`, CI job `xbss-hwsim`), with a
+wpa_supplicant 2.11 built with `CONFIG_IEEE80211R` (Alpine's has none). Two BSSes of one SSID and mobility domain on
+one hwsim radio, a station fast-transitions from BSS 0 to BSS 1 (no 4-way handshake on the target):
+- stock hostapd, over the air: the kernel creates the station on BSS 1 about 8 ms BEFORE deleting it on BSS 0, the
+  overlap the IPQ6018 firmware asserts on (the check goes red with stock hostapd);
+- Patronus hostapd, over the air: deleted on BSS 0 first (`patronus-xbss: ... removed there synchronously`), FT
+  completes, both ways;
+- over the DS (not used: `ft_over_ds=0`): no overlap with either build; with the Patronus build the station fell back
+  to a full reconnect on its old BSS;
+- the image's own `ap render` with FT on one of two networks (house layout, both radios) on two units: the other network
+  stays plain WPA-PSK; 2.4 -> 5 GHz of unit A, unit A -> unit B, back, 5 -> 2.4 GHz, every hop a fast transition, never
+  a same-radio overlap;
+- a 20 ms ping flow from a station in its own network namespace across four roams between the two units, once as an
+  802.11r client and once as a client without 802.11r on the same network (it joins with WPA-PSK, roams with the full
+  handshake). Every roam of the 802.11r client was a fast transition (no 4-way handshake), the
+  other client joined with WPA2-PSK and roamed with the 4-way handshake. Request to "connected": FT 35-68 ms after the
+  authentication starts, plain 45-55 ms (hwsim has no air time, so the 4-way handshake is nearly free here). The longest
+  reply gap was about 1.05 s for BOTH kinds of client, and it is the Linux test client, not the AP: the carrier drops when
+  the new authentication starts and is back at the association (`ip monitor`: carrier on within 1 ms of "connected"),
+  but the station's transmit path resumes only when linkwatch runs again (rate-limited to once a second); one FT roam
+  that fell outside that window had a 128 ms gap. Phones do FT in their own firmware without that, so neither this rig
+  nor a Linux laptop measures what a phone call sees; the lab has no second FT-capable access point (its radios are
+  Intel AX211, which serves one AP interface, and Broadcom/Marvell FullMAC chips that hand authentication to firmware),
+  so a between-unit gap with a phone needs two Patronus units
+
+Hardware (unit "Platform 9 3/4", image p934-02ac075b with the old ath11k modules, 2026-11-30 from 12:16 PT, FT on both
+of its networks; the FT renderer bind-mounted over `/usr/libexec/patronus/ap` with a flag in /run, so a restart drops
+it): both radios came
+up with FT-PSK, house clients rejoined (some with FT-PSK, the rest with plain PSK), and a lab laptop (Intel AX211,
+wpa_supplicant 2.11 with 802.11r) did 20 of 20 fast transitions between the unit's 2.4 and 5 GHz BSSes (about 0.65 s
+from the roam request to a passing gateway ping, no 4-way handshake), with no firmware assert, no remoteproc crash and
+wifi-guard at `normal`. Soak the same afternoon (12:16-16:00 PT, FT on, the
+second unit without FT): 200 of 200 band fast transitions in one 100-round run (median 0.66 s, max 0.96 s) plus four
+20-round bursts every 30 min, about 460 fast transitions in all, one gateway ping lost right after one of them; house
+clients joined with FT-PSK (one to three at a time, the rest plain PSK); zero `PATRONUS-WIFI-CRASH`, zero remoteproc or
+assert lines, no unit restart. Roams from this unit to the unit without FT (plain authentication) did not complete from
+the lab laptop (no frame reached that unit; not an 802.11r path, still open). Tooling: `ft-on.sh`/`ft-off.sh` (bind
+mount + flag + crash tripwire that drops FT at the first firmware crash) in the job's scratch dir.
+
+`patronus import-uci` still does not carry an OpenWrt `ieee80211r '1'` over (it reports it as not imported): fast
+roaming is turned on per network, not by an old config.
 
 ### 12.6c Wi-Fi: 802.11ax (HE) settings
 
@@ -1774,6 +1849,16 @@ upstream queue of TCP acknowledgements). Band steering (12.18b) moves the dual-b
 channel; the 2.4-only smart-home devices that make up most of a house's 2.4 GHz stations stay, so it lowers the load
 there but does not remove it.
 5 GHz keeps mac80211's limits (its rates make the same budget a short queue).
+
+Firmware crash recovery (modules `25.12.6-k119-aql1-ssr1`, 2026-11-30): the same module set also carries three ath11k
+fixes that backports 6.18.55 lacks: `ath11k-10` (mainline a7ab5c835e42, CE interrupt enable/disable for AHB) and
+`ath11k-11` (mainline f7a74e131d3f, 6.12.y 5892ad415aae: interrupts off during firmware crash recovery; without it NAPI
+keeps polling a ring the crash cleared, and the kernel oopses in the rx path ~0.5 s after the Q6 crash, which
+`panic_on_oops` turns into a unit restart: exactly what 12.6d records), and `ath11k-12` (Remi Pommarel's posted, not yet
+merged "Avoid adding the same peer twice to a pdev": a second peer with the same MAC on another vdev of the same radio is
+refused by the driver instead of being sent to the firmware, a second guard behind the image's hostapd). The firmware
+itself stays WLAN.HK.2.5.0.1-03982 (2024-03): it is the newest public IPQ6018 build (quic/upstream-wifi-fw, now
+codelinaro ath-firmware; OpenWrt pins the same), and the 2.6/2.7 trees predate it and crashed on OpenWrt.
 
 ### 12.21 The embedded kernel tracks its LTS line (2026-11-21, `ci/embedded-openwrt/`)
 

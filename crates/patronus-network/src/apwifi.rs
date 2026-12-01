@@ -259,7 +259,7 @@ const MANAGED: &[&str] = &[
     "AP_TZ",
 ];
 const NET_PREFIXES: &[&str] = &[
-    "SSID_", "KEY_", "SEC_", "HIDE_", "BANDS_", "ISOLATE_", "GUEST_", "DENY_",
+    "SSID_", "KEY_", "SEC_", "HIDE_", "BANDS_", "ISOLATE_", "GUEST_", "DENY_", "FT_",
 ];
 /// Settings the `ap` script applies to running radios without restarting them (transmit power, MAC block lists).
 const LIVE_VARS: &[&str] = &[
@@ -340,6 +340,10 @@ pub struct Network {
     #[serde(default)]
     pub blocked: Vec<String>,
     pub has_key: bool,
+    /// 802.11r fast roaming on this network (`FT_<id>=1`; FT-PSK next to WPA-PSK, never on WPA3-only; off by default,
+    /// docs 12.6): opt-in per network so one network (e.g. the phones') can have it while the main one stays plain
+    #[serde(default)]
+    pub fast_transition: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1159,6 +1163,7 @@ pub fn view(f: &EnvFile) -> WifiConfig {
                 guest: g("GUEST_") == "1",
                 blocked: mac_list(&g("DENY_")),
                 has_key: !g("KEY_").is_empty(),
+                fast_transition: g("FT_") == "1",
                 id,
             }
         })
@@ -1311,6 +1316,9 @@ pub struct NetworkInput {
     /// guest network (internet only: no LAN, no access to this unit)
     #[serde(default)]
     pub guest: bool,
+    /// 802.11r fast roaming on this network (`FT_<id>`; ignored for WPA3-only, see `Network::fast_transition`)
+    #[serde(default)]
+    pub fast_transition: bool,
     /// new passphrase; absent or empty = keep the current one
     #[serde(default)]
     pub key: Option<String>,
@@ -2069,6 +2077,14 @@ pub fn update(f: &EnvFile, input: &WifiInput) -> Result<EnvFile> {
                 }
                 if n.guest {
                     net_vars.push((format!("GUEST_{id}"), "1".into()));
+                }
+                if n.fast_transition {
+                    if sec == "wpa3" {
+                        return Err(invalid(format!(
+                            "network {ssid:?}: fast roaming (802.11r) needs WPA2 or WPA2/WPA3, not WPA3 only"
+                        )));
+                    }
+                    net_vars.push((format!("FT_{id}"), "1".into()));
                 }
                 // the network's own block list is edited through block()/unblock(), never dropped by a page save
                 if n.id.is_some() {
@@ -4306,9 +4322,69 @@ mod tests {
                 bands: Some(n.bands),
                 isolate: n.isolate,
                 guest: n.guest,
+                fast_transition: n.fast_transition,
                 key: None,
             })
             .collect()
+    }
+
+    #[test]
+    fn fast_roaming_is_per_network() {
+        let f = sample();
+        assert!(
+            view(&f).networks.iter().all(|n| !n.fast_transition),
+            "off by default"
+        );
+        let mut l = nets(&f);
+        let hs = l
+            .iter()
+            .position(|n| n.id.as_deref() == Some("hs"))
+            .unwrap();
+        l[hs].fast_transition = true;
+        let n = update(
+            &f,
+            &WifiInput {
+                networks: Some(l.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let back = parse(&render(&n));
+        assert_eq!(back.get("FT_hs"), Some("1"));
+        assert_eq!(
+            back.get("FT_p"),
+            None,
+            "only the network it was turned on for"
+        );
+        let v = view(&back);
+        assert!(v.networks.iter().any(|n| n.id == "hs" && n.fast_transition));
+        assert!(v.networks.iter().any(|n| n.id == "p" && !n.fast_transition));
+        assert!(restart_needed(&f, &n), "a radio restart applies it");
+        // off again: the variable goes away
+        let mut l2 = nets(&back);
+        for x in l2.iter_mut() {
+            x.fast_transition = false;
+        }
+        let off = update(
+            &back,
+            &WifiInput {
+                networks: Some(l2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(parse(&render(&off)).get("FT_hs"), None);
+        // WPA3-only cannot carry FT-PSK
+        l[hs].security = Some("wpa3".into());
+        l[hs].key = Some("wpa3password".into());
+        assert!(update(
+            &f,
+            &WifiInput {
+                networks: Some(l),
+                ..Default::default()
+            },
+        )
+        .is_err());
     }
 
     #[test]

@@ -81,7 +81,8 @@ t "check-rootfs: good OpenRC root" $CR "$(mkroot good)"
 r=$(mkroot bbinit); echo INIT=busybox > "$r/etc/patronus-init"; tn "check-rootfs: rejects busybox init (not a variant)" $CR "$r"
 r=$(mkroot noetph); rm "$r/etc/runlevels/default/patronus-etph"; tn "check-rootfs: rejects ETPhoneHome not enabled" $CR "$r"
 r=$(mkroot noetphbin); rm "$r/usr/sbin/etphonehome"; tn "check-rootfs: rejects a missing ETPhoneHome binary" $CR "$r"
-r=$(mkroot ft); printf 'AP_SSIDS=m\nSSID_m=x KEY_m=yyyyyyyy\nAP_FT=1\n' > "$r/etc/patronus/ap.env"; tn "check-rootfs: rejects ap.env with 802.11r" $CR "$r"
+r=$(mkroot ft); printf 'AP_SSIDS=m\nSSID_m=x KEY_m=yyyyyyyy\nFT_m=1\n' > "$r/etc/patronus/ap.env"; t "check-rootfs: a unit's ap.env may opt in to 802.11r per network (Patronus hostapd)" $CR "$r"
+r=$(mkroot ftboard); echo 'FT_m=1' >> "$r/etc/patronus/board.sh"; tn "check-rootfs: rejects 802.11r on by default (board.sh)" $CR "$r"
 r=$(mkroot dhcp); : > "$r/etc/init.d/dnsmasq"; ln -s /etc/init.d/dnsmasq "$r/etc/runlevels/default/dnsmasq"; tn "check-rootfs: rejects a DHCP server on the AP" $CR "$r"
 r=$(mkroot rocal); sed -i 's#CALDATA_OUT:-/run/#CALDATA_OUT:-/lib/#' "$r/usr/libexec/patronus/ath11k-caldata"; tn "check-rootfs: rejects caldata written to the read-only root" $CR "$r"
 r=$(mkroot rmmod); echo 'rmmod ath11k_ahb' >> "$r/usr/libexec/patronus/early"; tn "check-rootfs: rejects an early boot that unloads ath11k" $CR "$r"
@@ -123,10 +124,21 @@ SSID_m=Example KEY_m=examplekey SEC_m=wpa2+3
 SSID_g=Guest KEY_g=guestkey99'
 aprender ft0 "AP_SSIDS=m
 SSID_m=Example KEY_m=examplekey SEC_m=wpa2+3"
-if [ -s "$A/ft0/ap5.conf" ] && ! grep -q ieee80211r "$A/ft0/ap5.conf"; then ok "ap: no 802.11r by default"; else no "ap: 802.11r rendered by default (or render failed)"; cat "$A/ft0.out"; fi
-aprender ft1 "AP_FT=1 AP_SSIDS=m
-SSID_m=Example KEY_m=examplekey"
-grep -q '^ieee80211r=1' "$A/ft1/ap5.conf" 2>/dev/null && ok "ap: 802.11r only when AP_FT=1" || no "ap: AP_FT=1 did not render 802.11r"
+if [ -s "$A/ft0/ap5.conf" ] && ! grep -q 'ieee80211r\|mobility_domain\|FT-PSK' "$A/ft0/ap5.conf"; then ok "ap: no 802.11r by default"; else no "ap: 802.11r rendered by default (or render failed)"; cat "$A/ft0.out"; fi
+aprender ft1 "AP_SSIDS='m g'
+SSID_m=Example KEY_m=examplekey
+SSID_g=Other KEY_g=otherkey99
+FT_g=1"
+# per network: the g BSS (second in the file) gets FT, the m BSS does not
+ftm=$(awk '/^ssid=Example$/{x=1} /^ssid=Other$/{x=0} x && /^(wpa_key_mgmt|mobility_domain)=/' "$A/ft1/ap5.conf" 2>/dev/null | tr '\n' ' ')
+ftg=$(awk '/^ssid=Other$/{x=1} /^ssid=Example$/{x=0} x && /^(wpa_key_mgmt|mobility_domain)=/' "$A/ft1/ap5.conf" 2>/dev/null | tr '\n' ' ')
+[ "$ftm" = "wpa_key_mgmt=WPA-PSK " ] && [ "$ftg" = "wpa_key_mgmt=WPA-PSK FT-PSK mobility_domain=4f57 " ] && ! grep -q '^ieee80211r' "$A/ft1/ap5.conf" \
+  && ok "ap: 802.11r per network (FT_g=1: FT-PSK next to WPA-PSK + mobility domain on g only), no OpenWrt-only ieee80211r key" \
+  || { no "ap: per-network 802.11r render (m: '$ftm' g: '$ftg')"; cat "$A/ft1.out"; }
+aprender ft3 "AP_SSIDS=m
+SSID_m=Example KEY_m=examplepw1 SEC_m=wpa3
+FT_m=1"
+! grep -q 'FT-\|mobility_domain' "$A/ft3/ap5.conf" 2>/dev/null && [ -s "$A/ft3/ap5.conf" ] && ok "ap: no 802.11r on a WPA3-only network even with FT_<id>=1" || no "ap: FT rendered on WPA3-only"
 # BSSIDs: one per BSS, explicit, unique across both radios, first BSS = the radio's MAC, the rest locally administered
 aprender two "$TWO
 AP_CHAN5=149 AP_CHAN24=6"
@@ -1261,6 +1273,53 @@ if command -v mkenvimage >/dev/null && command -v fw_printenv >/dev/null; then
   tn_msg "a bootcmd that is not the stock one is left alone" "not the stock one" env $GE sh "$G" env-install
   t "... and the environment is untouched" cmp -s $W/env.img $W/env.before
 else sk "boot rollback environment cases (no mkenvimage/fw_printenv: u-boot-tools)"; fi
+
+# 802.11r guarded enable (ap-ft, docs 12.6): census, FT on for ONE network, revert when a device cannot rejoin
+F=$W/apft; mkdir -p $F/ctrl $F/st
+for b in wl5-p wl24-p wl5-h; do : > $F/ctrl/$b; done   # stand-ins for hostapd's control sockets
+cat > $F/cli <<'FAKE'
+#!/bin/sh
+# fake hostapd_cli: -p DIR -i IF all_sta -> the stations listed in $F/sta-IF (one MAC per line, all authorized)
+while [ $# -gt 0 ]; do case $1 in -i) i=$2; shift 2;; -p) shift 2;; *) shift;; esac; done
+f=$(dirname "$0")/sta-$i; [ -f "$f" ] || exit 0
+while read -r m; do echo "$m"; echo "flags=[AUTH][ASSOC][AUTHORIZED]"; done < "$f"
+FAKE
+chmod +x $F/cli
+apft_env() { cat > $F/ap.env <<'APENV'
+# unit
+AP_SSIDS="p h"
+SSID_p='Plat 9 3/4' KEY_p=secretpw1 SEC_p=wpa2
+SSID_h=Hogs KEY_h=secretpw2
+AP_NAMES="aa:aa:aa:aa:aa:02=Doorbell"
+APENV
+}
+apft() { AP_ENV=$F/ap.env AP_CTRL=$F/ctrl AP_CLI=$F/cli AP_FT_STATE=$F/st AP_FT_LOG=$F/log AP_FT_POLL=0 AP_FT_RESTART="echo restart >> $F/restarts" sh "$O/usr/libexec/patronus/ap-ft" "$@"; }
+apft_env; : > $F/log; : > $F/restarts; echo aa:aa:aa:aa:aa:01 > $F/sta-wl5-p; echo aa:aa:aa:aa:aa:02 > $F/sta-wl24-p; rm -f $F/sta-wl5-h
+if AP_FT_WAIT=5 apft enable h > $F/out1 2>&1 && grep -q '^FT_h=1$' $F/ap.env && grep -q "^SSID_p='Plat 9 3/4' KEY_p=secretpw1 SEC_p=wpa2$" $F/ap.env \
+   && ! grep -q 'FT_p' $F/ap.env && [ "$(wc -l < $F/restarts)" = 1 ]; then ok "ap-ft: every census device back -> FT kept on that network only, other lines untouched, one restart"
+else no "ap-ft enable (all back)"; cat $F/out1 $F/ap.env; fi
+# a device that authenticates but never associates -> reverted at once (grace 0), reported by MAC and name
+apft_env; cp $F/ap.env $F/ap.env.orig; : > $F/restarts; : > $F/log; echo aa:aa:aa:aa:aa:01 > $F/sta-wl5-p; rm -f $F/sta-wl24-p
+# the authentication line arrives AFTER the change (appended by the restart hook)
+printf 'Dec  1 00:00:01 ax1800 daemon.info hostapd: wl5-h: STA aa:aa:aa:aa:aa:02 IEEE 802.11: authenticated\n' > $F/log.full
+if AP_FT_GRACE=0 AP_FT_WAIT=5 AP_ENV=$F/ap.env AP_CTRL=$F/ctrl AP_CLI=$F/cli AP_FT_STATE=$F/st AP_FT_LOG=$F/log AP_FT_POLL=0 \
+     AP_FT_RESTART="echo restart >> $F/restarts; cat $F/log.full >> $F/log" sh "$O/usr/libexec/patronus/ap-ft" enable h > $F/out2 2>&1; then no "ap-ft: kept FT although a device could not join"; cat $F/out2
+elif cmp -s $F/ap.env $F/ap.env.orig && grep -q 'aa:aa:aa:aa:aa:02 (Doorbell)' $F/st/last && [ "$(wc -l < $F/restarts)" = 2 ]; then ok "ap-ft: a device that authenticates but does not associate -> ap.env restored, radios restarted, device reported by name"
+else no "ap-ft revert on auth-without-association"; cat $F/out2 $F/st/last; diff $F/ap.env.orig $F/ap.env; fi
+# a census device not back anywhere (peer command given) -> reverted after the wait
+apft_env; cp $F/ap.env $F/ap.env.orig; : > $F/restarts; : > $F/log; echo aa:aa:aa:aa:aa:01 > $F/sta-wl5-p
+if AP_FT_WAIT=0 AP_FT_PEER_CMD="echo aa:aa:aa:aa:aa:09" AP_FT_RESTART="echo restart >> $F/restarts; echo aa:aa:aa:aa:aa:01 > $F/sta-wl5-p" \
+     AP_ENV=$F/ap.env AP_CTRL=$F/ctrl AP_CLI=$F/cli AP_FT_STATE=$F/st AP_FT_LOG=$F/log AP_FT_POLL=0 sh "$O/usr/libexec/patronus/ap-ft" enable h > $F/out3 2>&1; then
+  # the peer still lists :09, so it is back: kept
+  grep -q '^FT_h=1$' $F/ap.env && ok "ap-ft: a census device on the other unit (AP_FT_PEER_CMD) counts as back" || { no "ap-ft peer census"; cat $F/out3; }
+else no "ap-ft: reverted although every census device was back (here or on the peer)"; cat $F/out3; fi
+apft_env; cp $F/ap.env $F/ap.env.orig; : > $F/restarts; echo aa:aa:aa:aa:aa:01 > $F/sta-wl5-p; echo aa:aa:aa:aa:aa:03 > $F/sta-wl24-p
+if AP_FT_WAIT=0 AP_FT_PEER_CMD="true" AP_FT_RESTART="echo restart >> $F/restarts; rm -f $F/sta-wl24-p" \
+     AP_ENV=$F/ap.env AP_CTRL=$F/ctrl AP_CLI=$F/cli AP_FT_STATE=$F/st AP_FT_LOG=$F/log AP_FT_POLL=0 sh "$O/usr/libexec/patronus/ap-ft" enable h > $F/out4 2>&1; then
+  no "ap-ft: kept FT although a census device never came back"; cat $F/out4
+else cmp -s $F/ap.env $F/ap.env.orig && grep -q 'not back.*aa:aa:aa:aa:aa:03' $F/st/last && ok "ap-ft: a census device not back on any unit -> reverted and reported" || { no "ap-ft revert on missing device"; cat $F/out4 $F/st/last; }; fi
+apft_env; printf 'SEC_h=wpa3\n' >> $F/ap.env; apft enable h > $F/out5 2>&1; [ $? = 2 ] && ! grep -q FT_h $F/ap.env && ok "ap-ft: refuses a WPA3-only network" || { no "ap-ft wpa3"; cat $F/out5; }
+apft_env; echo 'FT_h=1' >> $F/ap.env; : > $F/restarts; apft disable h > /dev/null 2>&1; ! grep -q FT_h $F/ap.env && [ "$(wc -l < $F/restarts)" = 1 ] && ok "ap-ft disable: FT_<id> removed, radios restarted" || no "ap-ft disable"
 
 # 4. package-managed accounts (shared with the Slate)
 if out=$(sh "$D/../../embedded-common/tests/accounts-sync.sh" 2>&1); then ok "accounts-sync: $(echo "$out" | tail -1)"; else no "accounts-sync tests"; echo "$out" | grep FAIL | sed 's/^/    /'; fi

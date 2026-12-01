@@ -87,7 +87,7 @@ offboard() { R 'grep -q not-on-board /tmp/boot-times && ! grep -q caldata /tmp/b
 firewall() { t=$(R 'nft list tables') && [ -n "$t" ] && echo "$t"; }
 release() { R "grep -qx BOARD=glinet,gl-ax1800 /etc/patronus-release && grep -qx INIT=$INIT /etc/patronus-release && cat /etc/patronus-release"; }
 no_dhcp_server() { R '! pgrep -x dnsmasq >/dev/null && ! pgrep -x udhcpd >/dev/null'; }
-no_ft() { R '! grep -rqs "^ieee80211r=1" /run/hostapd /etc'; }
+no_ft() { R '! grep -rqsE "^(ieee80211r=|mobility_domain=|wpa_key_mgmt=.*FT-)" /run/hostapd /etc/hostapd'; }
 # first run: the setup code is root-only, nobody claims the unit without it, the owner does with it; an AP records
 # setup as complete at its first start (no "not set up yet" banner, no router wizard)
 FRPW='Ci-Gate-Passw0rd-2026'
@@ -129,7 +129,7 @@ no_ids() { c=$(wapi https://127.0.0.1:$WEBP/svc/ids); [ "$c" = 404 ] && grep -q 
   c=$(wapi https://127.0.0.1:$WEBP/api/svc/ids); [ "$c" = 404 ] || { echo "/api/svc/ids: $c"; return 1; }
   c=$(wapi https://127.0.0.1:$WEBP/api/features); f=$(cat "$W/api.json")
   case "$f" in *'"feature":"intrusion-detection"'*) ;; *) echo "the features list does not name intrusion detection as absent: $f"; return 1;; esac; }
-WIFI_SET='{"country":"US","chan24":"6","chan5":"36","width5":80,"wifi6":true,"networks":[{"ssid":"CI Gate Net","key":"ci-gate-wifi-pass","security":"wpa2+3","enabled":true},{"ssid":"CI Gate IoT","key":"ci-gate-iot-pass","bands":"24","isolate":true,"enabled":true}]}'
+WIFI_SET='{"country":"US","chan24":"6","chan5":"36","width5":80,"wifi6":true,"networks":[{"ssid":"CI Gate Net","key":"ci-gate-wifi-pass","security":"wpa2+3","enabled":true},{"ssid":"CI Gate IoT","key":"ci-gate-iot-pass","bands":"24","isolate":true,"fast_transition":true,"enabled":true}]}'
 # Dashboard widgets + system activity on the access-point image: both APIs answer 200 (/proc only, no top/ps), the
 # activity answer has real processes (patronus-web itself) and no secret, a layout round-trips, an unknown id is 400.
 dash_activity() { login || return 1
@@ -145,9 +145,9 @@ wifi_set() { c=$(wapi -X PUT -d "$WIFI_SET" https://127.0.0.1:$WEBP/api/wifi); r
   [ "$c" = 200 ] || { echo "PUT /api/wifi: $c $r"; return 1; }
   c=$(wapi https://127.0.0.1:$WEBP/api/wifi); g=$(cat "$W/api.json")
   case "$g" in *ci-gate-wifi-pass*|*ci-gate-iot-pass*) echo "GET /api/wifi leaks a key"; return 1;; esac
-  has_all "$g" '"ssid":"CI Gate Net"' '"security":"wpa2+3"' '"ssid":"CI Gate IoT"' '"bands":"24"' '"isolate":true' '"chan24":"6"' || { echo "GET after PUT: $g"; return 1; }
-  m=$(R 'ls -l /etc/patronus/ap.env; . /etc/patronus/board.sh; echo "SSIDS=$AP_SSIDS CH=$AP_CHAN24/$AP_CHAN5 HE=$AP_HE"') || return 1
-  case "$m" in "-rw------- "*"SSIDS=cigatene cigateio CH=6/36 HE=1"*) ;; *) echo "ap.env on the unit: $m"; return 1;; esac
+  has_all "$g" '"ssid":"CI Gate Net"' '"security":"wpa2+3"' '"ssid":"CI Gate IoT"' '"bands":"24"' '"isolate":true' '"fast_transition":true' '"fast_transition":false' '"chan24":"6"' || { echo "GET after PUT: $g"; return 1; }
+  m=$(R 'ls -l /etc/patronus/ap.env; . /etc/patronus/board.sh; echo "SSIDS=$AP_SSIDS CH=$AP_CHAN24/$AP_CHAN5 HE=$AP_HE FT=${FT_cigatene:-0}${FT_cigateio:-0}"') || return 1
+  case "$m" in "-rw------- "*"SSIDS=cigatene cigateio CH=6/36 HE=1 FT=01"*) ;; *) echo "ap.env on the unit: $m"; return 1;; esac
   c=$(wapi -X PUT -d '{"chan5":"150"}' https://127.0.0.1:$WEBP/api/wifi); [ "$c" = 400 ] || { echo "bad channel: HTTP $c"; return 1; }
   c=$(wapi -X POST https://127.0.0.1:$WEBP/api/wifi/networks/cigatene/reveal); grep -q ci-gate-wifi-pass "$W/api.json" || { echo "reveal: $c"; return 1; }; }
 # configuration backup carries the access-point file; restoring it puts the Wi-Fi settings back (chan24 6 -> 11 -> 6)

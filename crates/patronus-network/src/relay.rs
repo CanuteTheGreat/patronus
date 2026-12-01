@@ -419,6 +419,7 @@ pub struct TunnelInfo {
     pub mtu: Option<u32>,
 }
 
+#[cfg(any(feature = "wireguard", test))]
 fn parse_nets(s: &str) -> Vec<ipnetwork::IpNetwork> {
     s.split([',', ' '])
         .map(str::trim)

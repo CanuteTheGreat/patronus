@@ -7,7 +7,7 @@ LAN_IF=br-lan
 PORTS="lan1 lan2 lan3 lan4 wan"      # DT labels of the QCA8075 ports (qca-nss-dp names them like this)
 OWLIB=/usr/lib/openwrt
 AP_COUNTRY=00                         # 00 = world regulatory domain until ap.env sets one
-AP_CHAN24=auto AP_CHAN5=auto AP_HT5=80 AP_FT=0 AP_HE=1   # AP_HE=0: no 802.11ax (see libexec/patronus/ap)
+AP_CHAN24=auto AP_CHAN5=auto AP_HT5=80 AP_HE=1   # AP_HE=0: no 802.11ax (see libexec/patronus/ap)
 # channel plan defaults (libexec/patronus/ap header): ACS picks among 1/6/11 on 2.4 GHz and the non-DFS 5 GHz channels
 AP_HT24=20 AP_DFS=0 AP_UNII4=0 AP_CHANLIST24="1 6 11" AP_CHANLIST5= AP_ACS_SCANS=5
 # channel coordination between this network's access points (libexec/patronus/ap-coord): ACS avoids the blocks the other units use
@@ -24,7 +24,7 @@ AP_STEER_QUIET_IDLE=1800 AP_STEER_KICK_EVERY=86400 AP_STEER_HISTORY=500
 # band steering: a station on 2.4 GHz that has shown 5 GHz is ASKED (802.11v) to move to this unit's 5 GHz BSS of its SSID,
 # never disconnected for it (ap-steer, docs 12.18b)
 AP_BANDSTEER=on AP_BANDSTEER_SIGNAL=-60 AP_BANDSTEER_MIN5=-70 AP_BANDSTEER_BUSY=0 AP_BANDSTEER_AFTER=120
-# 802.11v BSS transition + 802.11k radio measurement on every BSS (never 802.11r: AP_FT stays 0, it crashes the IPQ6018 firmware)
+# 802.11v BSS transition + 802.11k radio measurement on every BSS (802.11r is opt-in per network: FT_<id>=1 in ap.env, docs 12.6)
 AP_BSS_TRANSITION=1 AP_RRM=1 AP_WNM_SLEEP=0
 # queueing and airtime sharing per radio, live (libexec/patronus/ap airtime, docs 12.20; needs the rebuilt ath11k, wifi-kmods/);
 # 2.4 GHz uses half of mac80211's 5000/12000 us (slower rates, busier channels: measured in docs 12.20)

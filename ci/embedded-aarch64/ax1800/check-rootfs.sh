@@ -107,13 +107,14 @@ if [ -d "$R/usr/share/patronus/accounts.d" ]; then
   for a in "$R"/usr/share/patronus/accounts.d/*/; do [ -s "$a/passwd" ] || fail "account ${a%/}: no passwd line"; done
 fi
 grep -qx 'PATRONUS_AUTH_BACKEND=shadow' "$R/etc/patronus/embedded.env" || fail "embedded.env must set PATRONUS_AUTH_BACKEND=shadow: pam_unix on musl cannot verify yescrypt hashes copied from Gentoo/Horcrux hosts"
-[ "${AP_FT:-0}" = 0 ] || fail "board.sh: AP_FT must default to 0 (802.11r crashes ath11k firmware)"
+# 802.11r (docs 12.6): off by default; a unit's own ap.env may turn it on per network (FT_<id>=1), which is safe only
+# with the Patronus hostapd (checked above: it removes a station from the radio's other BSSes before FT adds it there)
+grep -qE '^[[:space:]]*(AP_FT|FT_[A-Za-z0-9_]*)=' "$R/etc/patronus/board.sh" && fail "board.sh must not turn 802.11r on (it is opt-in per network in ap.env)"
 if [ -f "$R/etc/patronus/ap.env" ]; then
-  grep -qE '^[[:space:]]*AP_FT=1' "$R/etc/patronus/ap.env" && fail "ap.env enables 802.11r (AP_FT=1)"
   . "$R/etc/patronus/ap.env"; n=0; for s in $AP_SSIDS; do n=$((n+1)); done
   [ "$n" -ge 1 ] || fail "ap.env: no AP_SSIDS (Wi-Fi would stay off)"
 fi
-grep -rIlE '^[[:space:]]*ieee80211r=1' "$R/etc" 2>/dev/null | grep . >/dev/null && fail "a shipped hostapd config enables ieee80211r"
+grep -rIlE '^[[:space:]]*(ieee80211r=|mobility_domain=)' "$R/etc" 2>/dev/null | grep . >/dev/null && fail "a shipped hostapd config enables 802.11r (or carries the OpenWrt-only key ieee80211r, which hostapd refuses)"
 # every shared library an ELF in the image needs must be in it. Needs readelf (binutils); skipped without it.
 if command -v readelf >/dev/null 2>&1; then
   miss=$(cd "$R" && find . -type f \( -perm -u+x -o -name '*.so*' \) -exec sh -c 'head -c4 "$1" | grep ELF >/dev/null && readelf -d "$1" 2>/dev/null' _ {} \; \

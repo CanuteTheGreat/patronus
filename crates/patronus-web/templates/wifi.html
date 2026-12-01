@@ -228,7 +228,7 @@
 <div class="card">
     <div class="card-header"><h2 class="card-title">Networks</h2></div>
     <table class="lan" id="wifi-networks">
-        <thead><tr><th>On</th><th>Name (SSID)</th><th>Bands</th><th>Security</th><th>Password</th><th>Hidden</th><th>Isolate clients</th><th>Guest</th><th><span class="sr-only">Actions</span></th></tr></thead>
+        <thead><tr><th>On</th><th>Name (SSID)</th><th>Bands</th><th>Security</th><th>Password</th><th>Hidden</th><th>Isolate clients</th><th>Guest</th><th title="802.11r FT-PSK on this network (next to plain WPA2: devices without it still join). Turn it on for the same network on every access point. Not on WPA3-only networks.">Fast roaming</th><th><span class="sr-only">Actions</span></th></tr></thead>
         <tbody></tbody>
     </table>
     <p class="wifi-note">Leave a password empty to keep the current one. "Isolate clients" stops clients of that network from
@@ -408,6 +408,8 @@ function netRow(n) {
         el('td', {}, el('input', {type: 'checkbox', name: 'hidden', checked: n.hidden, disabled: dis})),
         el('td', {}, el('input', {type: 'checkbox', name: 'isolate', checked: n.isolate, disabled: dis})),
         el('td', {}, el('input', {type: 'checkbox', name: 'guest', checked: n.guest, disabled: dis})),
+        el('td', {}, el('input', {type: 'checkbox', name: 'fast_transition', checked: !!n.fast_transition, disabled: dis,
+            title: '802.11r fast roaming (FT-PSK) on this network only'})),
         el('td', {}, CAN_MODIFY ? el('button', {class: 'btn btn-danger btn-sm', type: 'button', text: 'Remove', onclick: () => tr.remove()}) : null));
     return tr;
 }
@@ -454,7 +456,7 @@ async function loadWifi() {
     if (!d.radio_count) rr.appendChild(el('div', {class: 'wifi-warn', text: 'No Wi-Fi radio is up on this unit right now: settings are saved and apply when the radios start.'}));
     const tb = document.querySelector('#wifi-networks tbody'); tb.innerHTML = '';
     for (const n of CFG.networks) tb.appendChild(netRow(n));
-    if (!CFG.networks.length) tb.appendChild(el('tr', {}, el('td', {colspan: '9', class: 'empty', text: 'No networks: Wi-Fi is off.'})));
+    if (!CFG.networks.length) tb.appendChild(el('tr', {}, el('td', {colspan: '10', class: 'empty', text: 'No networks: Wi-Fi is off.'})));
 }
 async function saveWifi() {
     const f = document.getElementById('wifi-radio-form');
@@ -462,7 +464,8 @@ async function saveWifi() {
     for (const tr of document.querySelectorAll('#wifi-networks tbody tr.wifi-net')) {
         const q = n => tr.querySelector('[name=' + n + ']');
         const n = {ssid: q('ssid').value, enabled: q('enabled').checked, security: q('security').value, bands: q('bands').value,
-            hidden: q('hidden').checked, isolate: q('isolate').checked, guest: q('guest').checked};
+            hidden: q('hidden').checked, isolate: q('isolate').checked, guest: q('guest').checked,
+            fast_transition: q('fast_transition').checked};
         if (tr.dataset.id) n.id = tr.dataset.id;
         if (q('key').value && q('key').type === 'password') n.key = q('key').value;
         else if (q('key').type === 'text' && q('key').value) n.key = q('key').value;

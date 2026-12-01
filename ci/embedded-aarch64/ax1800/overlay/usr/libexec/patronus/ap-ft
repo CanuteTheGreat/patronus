@@ -1,0 +1,106 @@
+#!/bin/sh
+# ap-ft status | enable ID | disable ID : 802.11r fast roaming per network, turned on with a guard (docs 12.6).
+# Advertising FT-PSK next to WPA-PSK is fine for most clients, but some older or embedded Wi-Fi stacks refuse to join a
+# network whose RSN element lists both (seen on a Broadcom BCM4364 client: 69 authentications, no association, joined at
+# once when FT was removed). The beacon's RSN element is per BSS, so hostapd has NO per-device fallback: a device that
+# cannot cope with FT-PSK can only be served by a network without it. `enable` therefore:
+#   1. takes a census of every station associated on this unit (every network and band) and, with AP_FT_PEER_CMD, on the
+#      other access points of the network (the command prints associated MACs, one per line, e.g. through ssh);
+#   2. sets FT_<ID>=1 in ap.env (one network on this unit; do the other units one at a time afterwards) and restarts the
+#      radios;
+#   3. waits up to AP_FT_WAIT seconds (default 600) for every census MAC to be associated again on this unit or a peer,
+#      and fails at once for a device that authenticates here but has not completed its association AP_FT_GRACE seconds
+#      (default 120) after its first authentication;
+#   4. on any failure puts the previous ap.env back (FT off for that network), restarts the radios and reports the devices
+#      (stdout, syslog `patronus-ap-ft`, state file). Exit 0 = kept, 1 = reverted, 2 = usage.
+# Without AP_FT_PEER_CMD a census device that is not back on THIS unit is reported as "not seen" (it may be on another
+# unit) but does not revert; a device that tries here and fails always does.
+# Test hooks: AP_ENV, AP_CTRL (hostapd control dir), AP_CLI, AP_FT_RESTART (command that applies ap.env), AP_FT_LOG
+# (log file read for authentication lines), AP_FT_STATE (state dir), AP_FT_POLL (seconds).
+ENV=${AP_ENV:-/etc/patronus/ap.env}
+CTRL=${AP_CTRL:-/run/hostapd}
+CLI=${AP_CLI:-hostapd_cli}
+RESTART=${AP_FT_RESTART:-/usr/libexec/patronus/ap stop; /usr/libexec/patronus/ap start}
+LOG=${AP_FT_LOG:-/var/log/messages}
+ST=${AP_FT_STATE:-/var/lib/patronus/ap-ft}
+WAIT=${AP_FT_WAIT:-600}; GRACE=${AP_FT_GRACE:-120}; POLL=${AP_FT_POLL:-5}
+say() { echo "ap-ft: $*"; logger -t patronus-ap-ft "$*" 2>/dev/null; }
+valid_id() { case "$1" in ''|*[!A-Za-z0-9_]*) return 1;; esac; return 0; }
+# associated (authorized) stations of every BSS of this unit: "MAC IFNAME"
+stations() { for s in "$CTRL"/*; do [ -e "$s" ] && [ ! -d "$s" ] || continue; i=${s##*/}
+    $CLI -p "$CTRL" -i "$i" all_sta 2>/dev/null | awk -v i="$i" '/^[0-9a-f][0-9a-f]:/{m=$1} /^flags=.*\[AUTHORIZED\]/{print m, i}'; done; }
+peer() { [ -n "${AP_FT_PEER_CMD:-}" ] && sh -c "$AP_FT_PEER_CMD" 2>/dev/null | grep -oiE '([0-9a-f]{2}:){5}[0-9a-f]{2}' | tr 'A-F' 'a-f'; }
+ft_of() { ( . "$ENV" 2>/dev/null; eval "echo \${FT_$1:-0}" ); }
+set_ft() { # ID 0|1: drop every FT_<ID>= token (values never contain blanks), every other byte of the file kept; then append
+  t=$ENV.ft.$$; sed -E "s/(^|[[:space:]])FT_$1=[^[:space:]]*//g" "$ENV" > "$t" || return 1
+  [ "$2" = 1 ] && echo "FT_$1=1" >> "$t"
+  chmod 600 "$t"; mv "$t" "$ENV"; }
+# lines of file A not in file B (sorted unique lists; busybox may lack comm)
+only_in() { awk 'NR == FNR { b[$0] = 1; next } !($0 in b)' "$2" "$1"; }
+case "${1:-}" in
+status)
+  . "$ENV" 2>/dev/null
+  for s in $AP_SSIDS; do eval "echo \"network $s (\$SSID_$s): fast roaming \$( [ \"\${FT_$s:-0}\" = 1 ] && echo on || echo off)\""; done
+  [ -f "$ST/last" ] && { echo "last enable:"; sed 's/^/  /' "$ST/last"; }
+  exit 0;;
+disable)
+  valid_id "${2:-}" || { echo "usage: ap-ft disable ID" >&2; exit 2; }
+  [ "$(ft_of "$2")" = 1 ] || { say "network $2: fast roaming already off"; exit 0; }
+  set_ft "$2" 0 && say "network $2: fast roaming off, restarting the radios" && sh -c "$RESTART"; exit $?;;
+enable) ;;
+*) echo "usage: ap-ft status | enable ID | disable ID" >&2; exit 2;;
+esac
+id=${2:-}; valid_id "$id" || { echo "usage: ap-ft enable ID" >&2; exit 2; }
+. "$ENV" 2>/dev/null
+case " $AP_SSIDS " in *" $id "*) ;; *) say "no network $id in AP_SSIDS"; exit 2;; esac
+eval "sec=\${SEC_$id:-wpa2}"; [ "$sec" = wpa3 ] && { say "network $id is WPA3-only: fast roaming needs WPA2 or WPA2/WPA3"; exit 2; }
+[ "$(ft_of "$id")" = 1 ] && { say "network $id: fast roaming already on"; exit 0; }
+mkdir -p "$ST"; chmod 700 "$ST"
+stations | awk '{print $1}' | sort -u > "$ST/census-local"
+peer | sort -u > "$ST/census-peer"
+sort -u "$ST/census-local" "$ST/census-peer" > "$ST/census"
+n=$(wc -l < "$ST/census"); say "network $id: census of $n associated devices ($(wc -l < "$ST/census-local") here, $(wc -l < "$ST/census-peer") on peers)"
+cp -p "$ENV" "$ST/ap.env.before"
+mark=$(wc -l < "$LOG" 2>/dev/null || echo 0); t0=$(cut -d. -f1 /proc/uptime)
+set_ft "$id" 1 || { say "could not write $ENV"; exit 1; }
+say "network $id: fast roaming ON, restarting the radios"
+sh -c "$RESTART" > "$ST/restart.log" 2>&1
+fail=; missing=
+while :; do
+  now=$(cut -d. -f1 /proc/uptime); el=$((now - t0))
+  stations | awk '{print $1}' | sort -u > "$ST/assoc-local"; peer | sort -u > "$ST/assoc-peer"
+  sort -u "$ST/assoc-local" "$ST/assoc-peer" > "$ST/assoc"
+  # devices that authenticated here since the change: first-auth time (uptime) per MAC, from the log lines after the mark
+  [ "$(wc -l < "$LOG" 2>/dev/null || echo 0)" -lt "$mark" ] && mark=0   # the log was rotated
+  tail -n +$((mark + 1)) "$LOG" 2>/dev/null | grep -oE 'STA ([0-9a-f]{2}:){5}[0-9a-f]{2} IEEE 802.11: authenticated' | awk '{print $2}' | sort -u > "$ST/authed"
+  while read -r m; do [ -n "$m" ] || continue
+    grep -qx "$m" "$ST/first" 2>/dev/null || echo "$m $el" >> "$ST/first.t"
+    grep -qx "$m" "$ST/first" 2>/dev/null || echo "$m" >> "$ST/first"
+  done < "$ST/authed"
+  fail=$(awk -v el="$el" -v g="$GRACE" 'NR == FNR { a[$1] = 1; next } !($1 in a) && el - $2 >= g { print $1 }' "$ST/assoc" "$ST/first.t" 2>/dev/null)
+  [ -n "$fail" ] && break
+  missing=$(only_in "$ST/census" "$ST/assoc")
+  [ -z "$missing" ] && break
+  [ $el -ge "$WAIT" ] && break
+  sleep "$POLL"
+done
+rm -f "$ST/first" "$ST/first.t"
+nm() { ( . "$ENV" 2>/dev/null; echo " $AP_NAMES " | tr ' ' '\n' | sed -n "s/^$1=//p" | head -1 ); }
+desc() { for m in $1; do printf "%s%s " "$m" "$(n=$(nm "$m"); [ -n "$n" ] && echo " ($n)")"; done; }
+if [ -z "$fail" ] && { [ -z "$missing" ] || [ -z "${AP_FT_PEER_CMD:-}" ]; }; then
+  {
+    echo "network $id: fast roaming ON (kept) $(date -u +%FT%TZ), census $n, back $(( n - $(only_in "$ST/census" "$ST/assoc" | wc -l) ))"
+    [ -n "$missing" ] && echo "not seen on this unit (may be on another unit; no AP_FT_PEER_CMD): $(desc "$missing")"
+  } > "$ST/last"
+  say "$(cat "$ST/last" | tr '\n' ' ')"; exit 0
+fi
+cp -p "$ST/ap.env.before" "$ENV"
+sh -c "$RESTART" >> "$ST/restart.log" 2>&1
+{
+  echo "network $id: fast roaming REVERTED $(date -u +%FT%TZ)"
+  [ -n "$fail" ] && echo "tried to join and did not complete within ${GRACE}s: $(desc "$fail")"
+  [ -n "$missing" ] && [ -z "$fail" ] && echo "not back within ${WAIT}s: $(desc "$missing")"
+  echo "hostapd cannot keep FT for some devices only (the RSN element is per network): serve them on a network without FT"
+} > "$ST/last"
+say "$(cat "$ST/last" | tr '\n' ' ')"
+exit 1

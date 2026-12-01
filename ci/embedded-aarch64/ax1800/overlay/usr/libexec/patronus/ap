@@ -2,8 +2,9 @@
 # ap render|start|stop|txpower|acl: hostapd for the GL-AX1800's two radios from /etc/patronus/ap.env (board.sh sources it).
 #   one hostapd per radio (phy), one BSS per entry of AP_SSIDS, all bridged into br-lan:
 #   2 SSIDs -> 2 BSS on 2.4 GHz + 2 BSS on 5 GHz. Config files: /run/hostapd/<band>.conf (0600, they hold the keys).
-# 802.11r (fast transition) is NEVER written unless ap.env sets AP_FT=1: on this board's ath11k stock-firmware lineage it
-# is what crashes the Wi-Fi firmware (and then the kernel in ath11k_core_ssr_notifier_cb).
+# 802.11r (fast transition, FT-PSK over the air) is per network and off by default: FT_<id>=1 in ap.env (docs 12.6). The
+# IPQ6018 firmware asserts when one MAC is a peer on two BSSes of a radio, which FT (it authenticates with the target
+# while still associated) would cause on a second BSS of the same radio; the image's hostapd removes the old peer first.
 # BSSIDs are always explicit (as OpenWrt writes them): the first BSS of a radio uses the radio's own MAC, every further
 # BSS a locally administered variant of it, unique across both radios. hostapd's automatic addressing fails here: it
 # needs an even start address (this board's 5 GHz phy MAC is odd: "Invalid BSSID mask"), and its +1 address for a second
@@ -47,10 +48,13 @@ find_phys() {
   done
 }
 sec_lines() { # SEC KEY
+  # 802.11r (FT_<id>=1, set by render_band in $FTON, docs 12.6): FT-PSK is advertised NEXT TO WPA-PSK (clients without
+  # 802.11r join as before); WPA3-only (SAE) BSSes get no fast transition (FT-SAE is untested on this firmware)
+  ft=; [ "${FTON:-0}" = 1 ] && ft=" FT-PSK"
   case "$1" in
     wpa3)   echo "wpa=2"; echo "wpa_key_mgmt=SAE"; echo "ieee80211w=2"; echo "sae_password=$2"; echo "sae_require_mfp=1" ;;
-    wpa2+3) echo "wpa=2"; echo "wpa_key_mgmt=WPA-PSK SAE"; echo "ieee80211w=1"; echo "wpa_passphrase=$2"; echo "sae_password=$2" ;;
-    *)      echo "wpa=2"; echo "wpa_key_mgmt=WPA-PSK"; echo "ieee80211w=0"; echo "wpa_passphrase=$2" ;;
+    wpa2+3) echo "wpa=2"; echo "wpa_key_mgmt=WPA-PSK$ft SAE"; echo "ieee80211w=1"; echo "wpa_passphrase=$2"; echo "sae_password=$2" ;;
+    *)      echo "wpa=2"; echo "wpa_key_mgmt=WPA-PSK$ft"; echo "ieee80211w=0"; echo "wpa_passphrase=$2" ;;
   esac
   echo "rsn_pairwise=CCMP"; }
 # every BSSID handed out so far, plus both radios' own MACs (a variant must never equal another radio's MAC)
@@ -157,7 +161,7 @@ bss_lines() { # settings every BSS gets (OpenWrt's wifi-iface defaults)
   echo "uapsd_advertisement_enabled=1"; echo "disassoc_low_ack=1"; echo "skip_inactivity_poll=0"
   echo "bss_load_update_period=60"; echo "chan_util_avg_period=600"
   # 802.11v/k (ap-steer, docs 12.18): stations can be ASKED to move (BSS transition management) and asked what they
-  # hear (beacon reports); neighbor reports list the other units. 802.11r is never written (IPQ6018 firmware assert).
+  # hear (beacon reports); neighbor reports list the other units. 802.11r: FT_<id> per network (render_band).
   if on "${AP_BSS_TRANSITION:-1}"; then echo "bss_transition=1"; fi
   if on "${AP_WNM_SLEEP:-0}"; then echo "wnm_sleep_mode=1"; fi
   if on "${AP_RRM:-1}"; then echo "rrm_neighbor_report=1"; echo "rrm_beacon_report=1"; fi; }
@@ -231,7 +235,8 @@ render_band() { # 24|5 phy
     [ "$ch" = 0 ] || valid5 "$ch" || { echo "ap: AP_CHAN5=$ch is not a 5 GHz channel: using auto" >&2; ch=0; }
   fi
   for s in $AP_SSIDS; do
-    eval "ssid=\$SSID_$s key=\$KEY_$s sec=\${SEC_$s:-wpa2} hide=\${HIDE_$s:-0} only=\${BANDS_$s:-both} iso=\${ISOLATE_$s:-0} guest=\${GUEST_$s:-0}"
+    eval "ssid=\$SSID_$s key=\$KEY_$s sec=\${SEC_$s:-wpa2} hide=\${HIDE_$s:-0} only=\${BANDS_$s:-both} iso=\${ISOLATE_$s:-0} guest=\${GUEST_$s:-0} ftv=\${FT_$s:-0}"
+    FTON=0; on "$ftv" && [ "$sec" != wpa3 ] && FTON=1
     [ "$guest" = 1 ] && iso=1
     [ "$only" = both ] || [ "$only" = $b ] || continue
     [ -n "$ssid" ] && [ -n "$key" ] || { echo "ap: SSID_$s / KEY_$s missing" >&2; continue; }
@@ -262,7 +267,12 @@ render_band() { # 24|5 phy
     deny_file "$ifn" "$s"
     { echo "ssid=$ssid"; echo "ignore_broadcast_ssid=$hide"; echo "ap_isolate=$iso"; sec_lines "$sec" "$key"; bss_lines
       echo "macaddr_acl=0"; echo "deny_mac_file=$OUTD/deny-$ifn"
-      if [ "${AP_FT:-0}" = 1 ]; then echo "ieee80211r=1"; echo "mobility_domain=${AP_MDID:-4f57}"; echo "ft_psk_generate_local=1"; echo "nas_identifier=ax1800-$b"; fi
+      # 802.11r (docs 12.6): the FT-PSK AKM (sec_lines) turns it on; hostapd has NO `ieee80211r` key (that is OpenWrt UCI:
+      # hostapd refuses a config carrying it). FT over the air only (ft_over_ds=0, as OpenWrt), the PMK-R0/R1 derived from
+      # the PSK on each unit (ft_psk_generate_local: no key holder lists, nothing exchanged between units), one mobility
+      # domain for the whole network (AP_MDID, same on every unit), R0KH-ID = this BSS' own BSSID (unique per unit and BSS)
+      if [ $FTON = 1 ]; then echo "mobility_domain=${AP_MDID:-4f57}"
+        echo "ft_psk_generate_local=1"; echo "ft_over_ds=0"; echo "nas_identifier=$(echo "$bssid" | tr -d :)"; fi
     } >> $f
   done
   [ $n -gt 0 ] && echo "$f $phy $n"; }
