@@ -36,7 +36,13 @@ pub fn is_unicast(m: &Mac) -> bool {
 }
 
 /// Ethernet + ARP reply: `gw_ip` is at `gw_mac`, told to `station` (`station_ip`, 0.0.0.0 when unknown).
-pub fn arp_reply(src: Mac, station: Mac, station_ip: Ipv4Addr, gw_ip: Ipv4Addr, gw_mac: Mac) -> Vec<u8> {
+pub fn arp_reply(
+    src: Mac,
+    station: Mac,
+    station_ip: Ipv4Addr,
+    gw_ip: Ipv4Addr,
+    gw_mac: Mac,
+) -> Vec<u8> {
     let mut f = Vec::with_capacity(60);
     f.extend_from_slice(&station);
     f.extend_from_slice(&src);
@@ -164,7 +170,11 @@ pub fn run(
         if !is_unicast(&gm) || ip.is_unspecified() || ip.is_multicast() || ip.is_loopback() {
             bail!("refusing a gateway of {ip} / {mac}");
         }
-        send_raw(iface, st, &arp_reply(src, st, station_ip.unwrap_or(Ipv4Addr::UNSPECIFIED), ip, gm))?;
+        send_raw(
+            iface,
+            st,
+            &arp_reply(src, st, station_ip.unwrap_or(Ipv4Addr::UNSPECIFIED), ip, gm),
+        )?;
         sent += 1;
     }
     if let Some((ip, mac)) = router6 {
@@ -192,7 +202,13 @@ mod tests {
 
     #[test]
     fn arp_reply_layout() {
-        let f = arp_reply(BR, ST, Ipv4Addr::new(192, 168, 77, 50), Ipv4Addr::new(192, 168, 77, 1), GW);
+        let f = arp_reply(
+            BR,
+            ST,
+            Ipv4Addr::new(192, 168, 77, 50),
+            Ipv4Addr::new(192, 168, 77, 1),
+            GW,
+        );
         assert_eq!(f.len(), 60);
         assert_eq!(&f[0..6], &ST); // only the station
         assert_eq!(&f[6..12], &BR); // the bridge's own MAC, never the gateway's
