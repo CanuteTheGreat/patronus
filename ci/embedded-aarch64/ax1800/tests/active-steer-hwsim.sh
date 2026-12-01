@@ -80,7 +80,7 @@ $DOCKER run --rm --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
 echo "--- radios $PHYS moved into $C"
 set -- $PHYS
 rc=0
-$DOCKER exec -e PHYA=$1 -e PHYB=$2 -e PHYSTA=$3 -e WATCH="${WATCH:-180}" -e HOLD2WATCH="${HOLD2WATCH:-100}" -e HOLDCTRL="${HOLDCTRL:-1}" -e LEGACY="${LEGACY:-1}" -e NC_SHIM="${NC_SHIM:-1}" -e NUDGE="${NUDGE:-1}" -e VARIANTS="${VARIANTS:-}" -e CAP="${CAP:-0}" "$C" bash /w/inner.sh || rc=$?
+$DOCKER exec -e PHYA=$1 -e PHYB=$2 -e PHYSTA=$3 -e WATCH="${WATCH:-180}" -e HOLD2WATCH="${HOLD2WATCH:-100}" -e HOLDCTRL="${HOLDCTRL:-1}" -e LEGACY="${LEGACY:-1}" -e NC_SHIM="${NC_SHIM:-1}" -e NUDGE="${NUDGE:-1}" -e FT="${FT:-0}" -e VARIANTS="${VARIANTS:-}" -e CAP="${CAP:-0}" "$C" bash /w/inner.sh || rc=$?
 $DOCKER cp "$C:/w/out/result.json" "$WD/result.json" 2>/dev/null && echo "RESULT_JSON $(cat "$WD/result.json")"
 exit $rc
 
@@ -89,7 +89,8 @@ exit $rc
 # runs inside the container as root. Env: PHYA PHYB PHYSTA WATCH HOLD2WATCH HOLDCTRL
 set -u
 O=/w/ov/overlay; W=/w; R=$W/r; L=$W/log; OUT=$W/out; mkdir -p "$R" "$L" "$OUT"
-SSID="Home Net"; PSK=examplekey123; SRV=192.168.77.1; STAIP=192.168.77.50; IPA=192.168.77.11; IPB=192.168.77.12
+SSID="Home Net"; STAKM=WPA-PSK; [ "${FT:-0}" = 1 ] && STAKM="FT-PSK WPA-PSK"   # FT=1: 802.11r (needs an `ap` with FT_<id>, branch ap-ft-11r)
+PSK=examplekey123; SRV=192.168.77.1; STAIP=192.168.77.50; IPA=192.168.77.11; IPB=192.168.77.12
 AAFTER=15; AESC=25; ABLOCK=20; GAPMAX=3000
 EVLOG=$L/hostapd-events.log; WPALOG=$L/wpa.log
 say() { echo "[$(date +%H:%M:%S)] $*"; }
@@ -141,7 +142,7 @@ else ln -sf "$(command -v busybox)" /usr/local/bin/nc; fi
 mkdir -p $R/sys/phy0 $R/sys/phy1
 render() { # NAME MAC24 CHANNEL
   echo 02:00:00:00:09:00 > $R/sys/phy0/macaddress; echo "$2" > $R/sys/phy1/macaddress
-  printf '. %s\nAP_COUNTRY=US AP_CHAN24=%s AP_CHAN5=36 AP_HE=0 AP_HTCAPS24="[SHORT-GI-20]"\nAP_SSIDS=m\nSSID_m="%s" KEY_m=%s SEC_m=wpa2\n' $O/etc/patronus/board.sh "$3" "$SSID" "$PSK" > $R/board-$1.sh
+  printf '. %s\nAP_COUNTRY=US AP_CHAN24=%s AP_CHAN5=36 AP_HE=0 AP_HTCAPS24="[SHORT-GI-20]"\nAP_SSIDS=m\nSSID_m="%s" KEY_m=%s SEC_m=wpa2 FT_m=%s\n' $O/etc/patronus/board.sh "$3" "$SSID" "$PSK" "${FT:-0}" > $R/board-$1.sh
   rm -rf $R/$1; AP_BOARD=$R/board-$1.sh AP_RENDER_OUT=$R/$1 AP_SYSFS=$R/sys AP_PHY5=phy0 AP_PHY24=phy1 sh $O/usr/libexec/patronus/ap render > $R/$1.render 2>&1; }
 render A "$BSSA" 1; render B "$BSSB" 6
 for x in A B; do f=$R/$x/ap24.conf; [ -s $f ] || { cat $R/$x.render; bad "ap render wrote no ap24.conf"; exit 1; }
@@ -188,7 +189,7 @@ update_config=0
 network={
   ssid="$SSID"
   psk="$PSK"
-  key_mgmt=WPA-PSK
+  key_mgmt=$STAKM
 }
 X
 ns sta wpa_supplicant -B -t -i $STAIF -c $L/sta.conf -f $WPALOG -P $L/wpa.pid || bad "wpa_supplicant"
