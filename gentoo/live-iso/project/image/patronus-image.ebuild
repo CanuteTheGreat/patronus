@@ -32,7 +32,7 @@ KEYWORDS="amd64 arm64 riscv"
 
 # Prebuilt, already stripped; there is nothing to fetch.
 RESTRICT="strip mirror"
-QA_PREBUILT="usr/bin/patronus-cli usr/bin/patronus-web usr/bin/patronus-install"
+QA_PREBUILT="usr/bin/patronus-cli usr/bin/patronus-web usr/bin/patronus-install usr/bin/horcrux-guest-agent"
 
 RDEPEND="
 	acct-user/patronus
@@ -63,6 +63,17 @@ src_install() {
 
 	dobin bin/patronus-cli bin/patronus-web bin/patronus-install
 	dosym patronus-cli /usr/bin/patronus
+
+	# Horcrux guest agent (x86_64 images; staged by the application stage): the host asks it about hibernate readiness and runs
+	# it through the QEMU agent channel, so the binary is what matters; the service (both inits) serves Horcrux Console.
+	# The package never enables it: patronus-qga-enable does, inside a Horcrux/QEMU guest only.
+	if [[ -x guest-agent/horcrux-guest-agent ]]; then
+		dobin guest-agent/horcrux-guest-agent
+		newinitd guest-agent/horcrux-guest-agent.initd horcrux-guest-agent
+		systemd_dounit guest-agent/horcrux-guest-agent.service
+		insinto /etc/horcrux
+		newins guest-agent/guest-tools.conf guest-tools.conf
+	fi
 
 	for f in files/*.service files/*.timer; do
 		[[ -e ${f} ]] || continue

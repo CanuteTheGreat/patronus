@@ -1,28 +1,45 @@
 #!/bin/sh
 # Enable + start qemu-guest-agent, but only inside a KVM/QEMU guest that exposes the agent's virtio port
-# (org.qemu.guest_agent.0). Bare metal and other hypervisors: does nothing. Idempotent; OpenRC and systemd.
+# (org.qemu.guest_agent.0); likewise the Horcrux guest agent when the host offers org.horcrux.console.0. Bare metal and other hypervisors: does nothing. Idempotent; OpenRC and systemd.
 # Called at boot by /etc/local.d/60-patronus-qga.start (OpenRC) and patronus-qga.service (systemd).
-# Test hooks: PATRONUS_SYSFS, PATRONUS_DEVDIR, PATRONUS_INIT=openrc|systemd, PATRONUS_DRYRUN=1 (print instead of run).
+# Test hooks: PATRONUS_HXAGENT (path of the Horcrux agent binary), PATRONUS_SYSFS, PATRONUS_DEVDIR, PATRONUS_INIT=openrc|systemd, PATRONUS_DRYRUN=1 (print instead of run).
 SYS=${PATRONUS_SYSFS:-/sys}
 DEV=${PATRONUS_DEVDIR:-/dev}
 PORT=org.qemu.guest_agent.0
-found=no
-[ -e "$DEV/virtio-ports/$PORT" ] && found=yes
-for n in "$SYS"/class/virtio-ports/*/name; do
-	[ -r "$n" ] || continue
-	[ "$(cat "$n")" = "$PORT" ] && found=yes
-done
-[ "$found" = yes ] || exit 0
+HXPORT=org.horcrux.console.0
+# has_port NAME: the guest sees a virtio port of that name
+has_port() {
+	[ -e "$DEV/virtio-ports/$1" ] && return 0
+	for n in "$SYS"/class/virtio-ports/*/name; do
+		[ -r "$n" ] || continue
+		[ "$(cat "$n")" = "$1" ] && return 0
+	done
+	return 1
+}
+qga=no; hx=no
+has_port "$PORT" && qga=yes
+has_port "$HXPORT" && hx=yes
+[ "$qga" = yes ] || [ "$hx" = yes ] || exit 0
 init=${PATRONUS_INIT:-}
 if [ -z "$init" ]; then
 	if [ -d /run/systemd/system ]; then init=systemd; else init=openrc; fi
 fi
 run() { if [ -n "$PATRONUS_DRYRUN" ]; then echo "$*"; else "$@"; fi; }
+# the Horcrux guest agent too, where the host offers its channel and the agent is installed (x86_64 images)
+hxagent=no
+[ "$hx" = yes ] && [ -x "${PATRONUS_HXAGENT:-/usr/bin/horcrux-guest-agent}" ] && hxagent=yes
 case "$init" in
 systemd)
-	run systemctl enable --now qemu-guest-agent.service ;;
+	[ "$qga" = yes ] && run systemctl enable --now qemu-guest-agent.service
+	[ "$hxagent" = yes ] && run systemctl enable --now horcrux-guest-agent.service ;;
 *)
-	run rc-update add qemu-guest-agent default
-	run rc-service qemu-guest-agent start ;;
+	if [ "$qga" = yes ]; then
+		run rc-update add qemu-guest-agent default
+		run rc-service qemu-guest-agent start
+	fi
+	if [ "$hxagent" = yes ]; then
+		run rc-update add horcrux-guest-agent default
+		run rc-service horcrux-guest-agent start
+	fi ;;
 esac
 exit 0
