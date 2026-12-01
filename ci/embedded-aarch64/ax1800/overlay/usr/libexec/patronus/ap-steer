@@ -562,6 +562,9 @@ act_station() { # one live station of the current act_round line: $m $sig $bytes
       elif [ "$kt" -gt 0 ] && [ $((t - kt)) -lt "$AKICK" ]; then why="disconnected once $((t - kt)) s ago: not again within $AKICK s"
       else why="no 802.11v and no proof of a clearly better unit (needs below $APOOR dBm and a report $ALEGMARGIN dB better): left alone"; fi
     elif [ "$sig" -gt $((thr - 5)) ]; then why="poor, but nothing known about the other units and not yet 5 dB below the threshold: no blind request"
+    elif [ -f "$SD/pseen-$m" ] && read -r pt pb psg < "$SD/pseen-$m" && [ $((t - pt)) -lt 86400 ] && [ "$psg" -lt $((sig + 6)) ]; then
+      why="last heard on the other unit $((t - pt)) s ago at $psg dBm, not 6 dB better than $sig dBm here: no blind request"
+    elif [ ! -f "$SD/pseen-$m" ] && [ "$sig" -gt "$APOOR" ]; then why="never heard on the other unit and above $APOOR dBm: no blind request"
     elif { [ "$a_mob" = 1 ] || [ "$a_act" = 1 ]; } && { [ "$a_bcn" = 0 ] || [ -f "$SD/norep-$m" ] || [ $((t - $(cat "$SD/areq-$m" 2>/dev/null || echo 0))) -ge 15 ]; }; then
       # nothing known about the other units: ask (soft): it measures them itself
       wt=$ABTMEVERY; i=1; while [ "$i" -lt "$bn" ] && [ "$wt" -lt "$ABTMMAX" ]; do wt=$((wt * 2)); i=$((i + 1)); done; [ "$wt" -le "$ABTMMAX" ] || wt=$ABTMMAX
@@ -621,11 +624,15 @@ act_round() {
       ifn=$(grep "^$m " "$SD/anow.prev" 2>/dev/null | cut -d' ' -f6); ifn=${ifn:--}
       adec departed "left this unit (or went quiet) $((t - bt)) s after the move request (was $s0 dBm here)"
     elif [ $((t - tp)) -ge 900 ]; then rm -f "$f" "$SD/areq-$m" "$SD/areqn-$m"; fi; done
+  find "$SD" -maxdepth 1 -name 'pseen-*' -mmin +1440 -exec rm -f {} + 2>/dev/null
   [ -f "$SD/landed" ] && tail -n 200 "$SD/landed" > "$SD/landed.new" && mv "$SD/landed.new" "$SD/landed"
   [ -f "$SD/moved" ] && tail -n 200 "$SD/moved" > "$SD/moved.new" && mv "$SD/moved.new" "$SD/moved"
   peer_out; cp "$SD/anow" "$SD/anow.prev"; true; }
 peer_in() { # what the other unit told this one (ap-coord peerlink): who it just sent here (held), where our moved stations landed
   [ -s "$OUTD/peer-sta" ] || return 0; read -r rk rt rkey < "$OUTD/peer-sta"; [ "$rk" = R ] && [ $((t - rt)) -le 60 ] || return 0
+  # S mac band signal: what the other unit measures of its own stations. Remembered per station: where it was last heard
+  # there (and how loudly) is the only AP-side knowledge of the other unit this one can have (the firmware hides probe requests)
+  awk '$1 == "S" { print $2, $3, $4 }' "$OUTD/peer-sta" | while read -r sm sb ss; do echo "$rt $sb $ss" > "$SD/pseen-$sm"; done
   # M mac time signal_before returns: the other unit moved it away; if it is here now it must not be sent straight back
   awk '$1 == "M" && $3 + 0 >= '"$((t - 900))"' { print $2, $3, $4, $5 }' "$OUTD/peer-sta" | while read -r pm pt psg prc; do
     grep -q "^$pm " "$SD/anow" || continue

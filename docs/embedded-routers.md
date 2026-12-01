@@ -1678,7 +1678,9 @@ Changes (`libexec/patronus/ap-steer`, `act_round`/`act_station`; the header comm
   naming that unit's BSS first (no disconnect); ignored or accepted-but-still-here after `AP_STEER_ACTIVE_ESCALATE` s
   (25): once more with "disassociation imminent" in 10 s, and this unit refuses the station for 20 s after it; a
   station that answered "no suitable candidate" is never forced; (2) no report and the station is moving (lost 4 dB
-  lately) or in use, and 5 dB below the poor level: a plain request to every other BSS of the SSID (the station measures), repeated after 45 s,
+  lately) or in use, and 5 dB below the poor level: a plain request, only with knowledge of the other unit: the other unit last heard the
+  station (its station lists, ap-coord peerlink) at least 6 dB louder than here, or it was never heard there and is
+  below -78 dBm. Found on the house units: asked blind, some devices accepted a move into -84 dBm to every other BSS of the SSID (the station measures), repeated after 45 s,
   doubling per decline to 900 s; a report showing nowhere better stops asking for 5 minutes; (3) no 802.11v: only
   below -78 dBm and when its own report shows another unit 15 dB better and at -75 dBm or better there: one disconnect
   (refused here 20 s), once per 5 minutes. Never into nothing.

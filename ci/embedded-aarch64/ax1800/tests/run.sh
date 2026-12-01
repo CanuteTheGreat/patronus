@@ -888,10 +888,10 @@ grep -q centr_freq "$A/two/ap24.conf" && no "ap: 2.4 GHz config got a 5 GHz cent
 # other unit is not clearly better, 15 = no 802.11k but moving, 16 = poor but idle and still, 17-19 = no 802.11v (17: proof of a
 # much better unit, 18: not much better, 19: the other unit hears it too weakly), 1a = exempt, 1b = strong, 1c = sent here
 # by the other unit.
-AS=$ST; rm -rf "$AS/state" "$AS/db"; : > "$AS/cli.log"; : > "$AS/out"; rm -f "$AS/run/peer-sta"
+AS=$ST; rm -rf "$AS/state" "$AS/db"; : > "$AS/cli.log"; : > "$AS/out"; printf 'R 5000 83:c4:12:83:d7\nS aa:00:00:00:00:23 5 -60\nS aa:00:00:00:00:24 5 -82\n' > "$AS/run/peer-sta"
 M1=aa:00:00:00:00; ASLAST=0
 printf '%s\n%s\n' "$BTM" "$BCN" > "$AS/sta/$M1:11"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:12"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:13"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:14"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:1c"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:1d"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:20"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:21"; cp "$AS/sta/$M1:11" "$AS/sta/$M1:22"
-echo "$BTM" > "$AS/sta/$M1:15"; echo "$BTM" > "$AS/sta/$M1:1e"; echo "$BTM" > "$AS/sta/$M1:16"; echo "$BTM" > "$AS/sta/$M1:1a"; echo "$BTM" > "$AS/sta/$M1:1b"
+echo "$BTM" > "$AS/sta/$M1:15"; echo "$BTM" > "$AS/sta/$M1:23"; echo "$BTM" > "$AS/sta/$M1:24"; echo "$BTM" > "$AS/sta/$M1:1e"; echo "$BTM" > "$AS/sta/$M1:16"; echo "$BTM" > "$AS/sta/$M1:1a"; echo "$BTM" > "$AS/sta/$M1:1b"
 echo "$BCN" > "$AS/sta/$M1:17"; cp "$AS/sta/$M1:17" "$AS/sta/$M1:18"; cp "$AS/sta/$M1:17" "$AS/sta/$M1:19"
 walk() { # N: the walk away: strong, then falling past -70 at 5015, poor and worse
   case $1 in [0-9]*) n=$1;; esac
@@ -913,9 +913,10 @@ actrace() { # FROM TO [extras]: the whole scene
     if [ "$n" -lt 5040 ]; then stsay wl5-m $M1:11 $w $((n * 100000)) 700; elif [ "$n" -ge 5100 ] && [ "$n" -lt 5200 ]; then stsay wl5-m $M1:11 -75 $((n * 100000)) $((n - 5090)); fi
     stsay wl5-m $M1:12 $w $((n * 100000)) 700; stsay wl5-m $M1:13 $w $((n * 100000)) 700; stsay wl5-m $M1:14 $w $((n * 100000)) 700
     if [ "$n" -lt 5010 ]; then stsay wl24-m $M1:15 -50 $((n * 100000)) 700; elif [ "$n" -lt 5030 ]; then stsay wl24-m $M1:15 -$((50 + (n - 5005) * 2)) $((n * 100000)) 700; else stsay wl24-m $M1:15 -79 $((n * 100000)) 700; fi
+    for k in 23 24 25; do if [ "$n" -lt 5010 ]; then stsay wl24-m $M1:$k -50 $((n * 100000)) 700; elif [ "$n" -lt 5030 ]; then stsay wl24-m $M1:$k -$((50 + (n - 5005) * 2)) $((n * 100000)) 700; else stsay wl24-m $M1:$k -79 $((n * 100000)) 700; fi; done
     stsay wl5-m $M1:16 -76 5000 700; stsay wl5-m $M1:1a -80 $((n * 100000)) 700; stsay wl5-m $M1:1b -55 $((n * 100000)) 700
     for k in 17 18 19; do stsay wl5-m $M1:$k -82 $((n * 100000)) 700; done
-    if [ $(( (n - 5000) / 20 % 2 )) = 0 ]; then stsay wl5-m $M1:1e -77 $((n * 100000)) 700; else stsay wl5-m $M1:1e -62 $((n * 100000)) 700; fi   # hovers around the threshold
+    if [ $(( (n - 5000) / 20 % 2 )) = 0 ]; then stsay wl5-m $M1:1e -80 $((n * 100000)) 700; else stsay wl5-m $M1:1e -62 $((n * 100000)) 700; fi   # hovers around the threshold
     [ "$n" -ge 5100 ] && { stsay wl5-m $M1:1c -75 $((n * 100000)) 700; stsay wl5-m $M1:1d -82 $((n * 100000)) 700; }
     asr $n "${3:-}"; done; }
 rep() { # TIME MAC OTHER_DBM OWN_DBM: the beacon report a station sends
@@ -976,6 +977,8 @@ al $M1:21 req_beacon | grep ' 7324' >/dev/null && ! al $M1:21 bss_tm_req | grep 
 l22=$(al $M1:22 bss_tm_req | awk '$1 >= 5110' | head -1)
 case "$l22" in "") no "active steering: no request in the second poor spell of 22";; *disassoc*) no "active steering: forced at the start of a new poor spell (stale request of the last one): $l22";;
   *) ok "active steering: a new poor spell starts with a plain request, never with a forced one built on the last spell's request";; esac
+al $M1:23 bss_tm_req | grep . >/dev/null && ! al $M1:24 bss_tm_req | grep . >/dev/null && ! al $M1:25 bss_tm_req | grep . >/dev/null \
+  && ok "active steering: a blind request needs knowledge of the other unit: last heard there 20 dB better -> asked; last heard there 3 dB worse, or never heard there and not below -78 dBm -> not asked" || { no "active steering: blind requests 23=$(al $M1:23 bss_tm_req | wc -l) 24=$(al $M1:24 bss_tm_req | wc -l) 25=$(al $M1:25 bss_tm_req | wc -l)"; grep ':2[345]"' "$AS/db/decisions" | tail -3; }
 bad=$(grep '^ap-steer:' "$AS/out" | head -1); [ -z "$bad" ] && grep -q '^1970-01-01 [0-9:]* ap-steer: aa:00:00:00:00:11 btm' "$AS/out" && ok "ap-steer: every log line starts with its date and time" || { no "ap-steer: untimestamped log line: $bad"; tail -3 "$AS/out"; }
 python3 - "$AS/db/decisions" <<'PY' && ok "active steering: the decision records are valid JSON with signal, evidence, other unit's signal, action and reason" || no "active steering: decisions file is not valid JSON"
 import json,sys
