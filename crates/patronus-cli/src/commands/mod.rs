@@ -20,6 +20,8 @@ pub mod import_uci;
 pub mod init;
 pub mod ipdb;
 pub mod keaddns;
+#[cfg(feature = "wifi-ap")]
+pub mod l2nudge;
 pub mod metrics;
 pub mod nic_identity;
 #[cfg(feature = "plugins")]

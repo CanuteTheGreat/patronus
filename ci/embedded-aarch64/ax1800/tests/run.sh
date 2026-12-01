@@ -878,6 +878,25 @@ EOF
   APEV_LOG=$E/log AP_CTRL=$E/ctrl AP_CLI=$E/bin/hostapd_cli AP_SYSNET=$E/net sh "$O/usr/libexec/patronus/ap-event" wl5-m AP-STA-DISCONNECTED 02:11:22:33:44:55
   [ ! -s "$E/log" ] && ok "ap-event: other events change nothing" || { no "ap-event: acted on AP-STA-DISCONNECTED"; cat "$E/log"; }
 else sk "ap-event (no python3 to create the control sockets)"; fi
+# ap-event: the post-roam nudge (docs 12.18c): the station is told where the gateway is, and only that station, from this unit's own tables
+N=$W/nudge; mkdir -p "$N"
+cat > "$N/ip" <<'EOF'
+#!/bin/sh
+case "$*" in
+  "route show default") echo "default via 192.168.77.1 dev br-lan";;
+  "neigh show 192.168.77.1 dev br-lan") echo "${GWNEIGH:-192.168.77.1 lladdr 94:00:00:00:00:01 STALE}";;
+  "-6 neigh show dev br-lan") echo "${R6NEIGH:-fe80::9400:ff:fe00:1 lladdr 94:00:00:00:00:01 router REACHABLE}"; echo "fe80::1234 lladdr 02:99:99:99:99:99 STALE";;
+  "-4 neigh show dev br-lan") echo "192.168.77.50 lladdr 02:11:22:33:44:55 REACHABLE";;
+esac
+EOF
+printf '#!/bin/sh\necho "$@" >> %s/calls\n' "$N" > "$N/bin"; chmod +x "$N/ip" "$N/bin"
+nudge() { : > "$N/calls"; env AP_IP=$N/ip AP_L2_NUDGE_BIN=$N/bin AP_CTRL=$N/none AP_CLI=true AP_SYSNET=$N/none "$@" sh "$O/usr/libexec/patronus/ap-event" wl5-m AP-STA-CONNECTED 02:11:22:33:44:55; sleep 1; }
+nudge
+[ "$(wc -l < "$N/calls")" = 3 ] && ! awk '!/^l2-nudge --iface br-lan --station 02:11:22:33:44:55 --gw-ip 192.168.77.1 --gw-mac 94:00:00:00:00:01 --router6 fe80::9400:ff:fe00:1 --router6-mac 94:00:00:00:00:01 --station-ip 192.168.77.50$/' "$N/calls" | grep . >/dev/null \
+  && ok "ap-event: a roam is followed (0, 100, 300 ms) by an l2-nudge to THAT station only, with the gateway and router taken from this unit's own default route and neighbour table" || { no "ap-event nudge arguments"; cat "$N/calls"; }
+nudge AP_L2_NUDGE=0; [ ! -s "$N/calls" ] && ok "ap-event: AP_L2_NUDGE=0 switches the nudge off" || no "ap-event: nudge although AP_L2_NUDGE=0"
+nudge GWNEIGH="192.168.77.1 FAILED" R6NEIGH="fe80::1 lladdr 94:00:00:00:00:01 REACHABLE"; [ ! -s "$N/calls" ] && ok "ap-event: no known gateway (neighbour FAILED, router entry without the router flag) = no frame" || { no "ap-event: nudged without gateway data"; cat "$N/calls"; }
+nudge GWNEIGH="192.168.77.1 FAILED"; if grep -e '--gw-ip' "$N/calls" >/dev/null; then no "ap-event: gave a failed gateway neighbour"; else grep -e '--router6 fe80::9400:ff:fe00:1' "$N/calls" >/dev/null && ok "ap-event: only the data this unit really has is sent (router known, IPv4 gateway failed: IPv6 only)" || no "ap-event: v6-only nudge missing"; fi
 grep -q 'hostapd_cli -B .* -a /usr/libexec/patronus/ap-event' "$O/usr/libexec/patronus/ap" && [ -x "$O/usr/libexec/patronus/ap-event" ] \
   && ok "ap: start runs ap-event for every BSS (executable)" || no "ap: ap-event not wired into start, or not executable"
 grep -q centr_freq "$A/two/ap24.conf" && no "ap: 2.4 GHz config got a 5 GHz centre channel" || ok "ap: 2.4 GHz config has no VHT/HE centre channel"

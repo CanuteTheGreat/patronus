@@ -100,6 +100,31 @@ enum Commands {
         keyid: String,
     },
 
+    /// Called by `ap-event` when a station is authorised on this access point: tells it where the gateway is (a unicast
+    /// ARP reply / neighbour advertisement, to that station only) so a roam does not stall on its 1 s ARP retry
+    #[cfg(feature = "wifi-ap")]
+    #[command(name = "l2-nudge", hide = true)]
+    L2Nudge {
+        /// bridge the station is behind (br-lan)
+        #[arg(long)]
+        iface: String,
+        /// the station's MAC
+        #[arg(long)]
+        station: String,
+        /// the station's IPv4 address, when known
+        #[arg(long)]
+        station_ip: Option<std::net::Ipv4Addr>,
+        #[arg(long)]
+        gw_ip: Option<std::net::Ipv4Addr>,
+        #[arg(long)]
+        gw_mac: Option<String>,
+        /// the router's link-local IPv6 address
+        #[arg(long)]
+        router6: Option<std::net::Ipv6Addr>,
+        #[arg(long)]
+        router6_mac: Option<String>,
+    },
+
     /// Automatic Wi-Fi channel choice (USE=wifi-ap): the per-network service, a manual
     /// re-check, and the channel of every network with the reason
     #[cfg(feature = "wifi-ap")]
@@ -955,6 +980,21 @@ async fn main() -> anyhow::Result<()> {
             }
             WifiChanCommands::Status => commands::wifi::chan_status(cli.db).await?,
         },
+
+        #[cfg(feature = "wifi-ap")]
+        Commands::L2Nudge {
+            iface,
+            station,
+            station_ip,
+            gw_ip,
+            gw_mac,
+            router6,
+            router6_mac,
+        } => {
+            let gw = gw_ip.zip(gw_mac.as_deref());
+            let r6 = router6.zip(router6_mac.as_deref());
+            commands::l2nudge::run(&iface, &station, station_ip, gw, r6)?;
+        }
 
         #[cfg(feature = "wifi-ap")]
         Commands::WifiEvent { iface, mac, keyid } => {

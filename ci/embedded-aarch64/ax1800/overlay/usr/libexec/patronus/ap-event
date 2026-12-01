@@ -8,7 +8,8 @@
 # from its other BSSes of the radio, in the driver and synchronously, before it adds it on the new one. This script runs
 # only after the association, far too late for that: the IPQ6018 firmware asserts (ar_wal_peer.c "is_graceful_to_handle")
 # the moment one MAC is a peer on two BSSes of one radio (docs 12.6d).
-# Test hooks: AP_CTRL (control socket directory), AP_CLI (hostapd_cli command), AP_SYSNET (instead of /sys/class/net).
+# Test hooks: AP_CTRL (control socket directory), AP_CLI (hostapd_cli command), AP_SYSNET (instead of /sys/class/net),
+#   AP_IP (ip command), AP_L2_NUDGE_BIN (the patronus-cli that sends the nudge), AP_L2_NUDGE_IF (br-lan).
 CTRL=${AP_CTRL:-/run/hostapd}
 CLI=${AP_CLI:-hostapd_cli}
 NET=${AP_SYSNET:-/sys/class/net}
@@ -21,6 +22,25 @@ case "$ev" in BSS-TM-RESP|BEACON-RESP-RX)
   exit 0;; esac
 [ "$ev" = AP-STA-CONNECTED ] || exit 0
 case "$mac" in ??:??:??:??:??:??) ;; *) exit 0;; esac
+# docs 12.18c: a station that roamed here sent its ARP for the gateway in the ~10 ms before this unit let its frames through (it is
+# authorised only now); that ARP was dropped and it retries after its 1 s timer: a call stalls for ~1.1 s. Tell it, now, where the gateway
+# is: a unicast ARP reply (and an unsolicited neighbour advertisement) to THAT station only, from this unit's own default route and
+# neighbour table (nothing is invented: no gateway known, no frame), repeated twice in the next 400 ms. AP_L2_NUDGE=0 switches it off.
+nudge() { # MAC
+  case "${AP_L2_NUDGE:-1}" in 0|no|off|false) return 0;; esac
+  sm=$1; bin=${AP_L2_NUDGE_BIN:-/usr/bin/patronus-cli}; [ -x "$bin" ] || return 0
+  br=${AP_L2_NUDGE_IF:-br-lan}; IP=${AP_IP:-ip}; args=
+  gw=$($IP route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
+  if [ -n "$gw" ]; then gm=$($IP neigh show "$gw" dev "$br" 2>/dev/null | awk '/FAILED|INCOMPLETE/ { next } { for (i = 1; i < NF; i++) if ($i == "lladdr") { print $(i + 1); exit } }')
+    [ -n "$gm" ] && args="--gw-ip $gw --gw-mac $gm"; fi
+  r6=$($IP -6 neigh show dev "$br" 2>/dev/null | awk '/FAILED|INCOMPLETE/ { next } /^fe80:/ && /router/ { for (i = 1; i < NF; i++) if ($i == "lladdr") { print $1, $(i + 1); exit } }')
+  [ -n "$r6" ] && { set -- $r6; args="$args --router6 $1 --router6-mac $2"; }
+  [ -n "$args" ] || return 0
+  sip=$($IP -4 neigh show dev "$br" 2>/dev/null | awk -v m="$sm" '$0 ~ m && !/FAILED|INCOMPLETE/ { print $1; exit }')
+  [ -n "$sip" ] && args="$args --station-ip $sip"
+  ( for d in 0 100000 300000; do usleep $d 2>/dev/null; "$bin" l2-nudge --iface "$br" --station "$sm" $args >/dev/null 2>&1; done ) >/dev/null 2>&1 &
+  return 0; }
+case "$mac" in ??:??:??:??:??:??) nudge "$mac";; esac
 phy() { cat "$NET/$1/phy80211/name" 2>/dev/null; }
 mine=$(phy "$ifn")
 [ -n "$mine" ] || exit 0
