@@ -28,10 +28,13 @@
 #  5. HOLD   equal tx power (B WOULD send it back: A is not worse for the station), hold 150 s on B: for HOLD2WATCH s (100)
 #            B sends no request ("held for N s more") and the station stays; HOLDCTRL=1 repeats it with hold 0 on B and
 #            expects B to ask the station back (what the hold is for).
+#  6. CALL   a Wi-Fi call (ping -i 0.02 -s 100: ~50 packets/s each way, ~110 kbit/s, near AP_STEER_IDLE) while poor on A with B
+#            clearly better: for CALLWATCH s (90) no request, no beacon request, no disconnect, A's decisions say "live
+#            real-time traffic"; when the call stops the station is steered (after AP_STEER_RT_HOLD, 60 s).
 # Peer link: the real `ap-coord peerlink run`. Its listener is `nc -lk`, which busybox 1.37 rejects (no -k): reported as a
 # FINDING and worked around with NC_SHIM=1 (default; -lk -> -ll in a wrapper), NC_SHIM=0 runs the product as it is.
 # Takes about 15 min (WATCH, HOLD2WATCH, HOLDCTRL=0, LEGACY=0 shorten it).
-# Env: WATCH (180), HOLD2WATCH (100), HOLDCTRL=1|0, LEGACY=1|0, NC_SHIM=1|0, KEEP=1 (leave container + module), IMAGE (debian:trixie).
+# Env: CALLWATCH (90), WATCH (180), HOLD2WATCH (100), HOLDCTRL=1|0, LEGACY=1|0, NC_SHIM=1|0, KEEP=1 (leave container + module), IMAGE (debian:trixie).
 # One JSON object (RESULT_JSON ...) and a table at the end; non-zero exit on any failed check. Logs of the run are copied to
 # the agent-workdir named at the end.
 # Run ON a KVM/hwsim build host (rw-man-02/06), never on a workstation:  bash ci/embedded-aarch64/ax1800/tests/active-steer-hwsim.sh
@@ -223,7 +226,7 @@ nlog() { grep -c . "$1" 2>/dev/null || echo 0; }
 reset_to() { # A|B [nobtm]: steering off, forget the station, associate it afresh at that unit (hostapd keeps the capabilities
   # of the association, so a changed disable_btm only counts for the next one), quiet
   local t o; t=$(to_bss $1); [ "$1" = A ] && o=$BSSB || o=$BSSA; board A 0; board B 0; sleep 7
-  for x in A B; do cd $W/st-$x; rm -f act-* rep-* rep5-* btm-* areq-* areqn-* norep-* no7-* stay-* pheld-* cap-* moved landed pblock blocked; cd - >/dev/null; rm -f $R/$x/peer-sta; hcli $x deny_acl DEL_MAC $STAMAC >/dev/null 2>&1; done
+  for x in A B; do cd $W/st-$x; rm -f act-* rtp-* areqo-* pseen-* rep-* rep5-* btm-* areq-* areqn-* norep-* no7-* stay-* pheld-* cap-* moved landed pblock blocked; cd - >/dev/null; rm -f $R/$x/peer-sta; hcli $x deny_acl DEL_MAC $STAMAC >/dev/null 2>&1; done
   wcli set disable_btm $([ "${2:-}" = nobtm ] && echo 1 || echo 0) >/dev/null 2>&1
   waitfor "station associated" 60 sh -c "ip netns exec sta wpa_cli -p /run/wpa-sta -i $STAIF status | grep wpa_state=COMPLETED" >/dev/null
   if on_bss $t; then wcli bssid_ignore clear >/dev/null; wcli roam $o >/dev/null; for i in $(seq 20); do on_bss $o && break; sleep 0.5; done; sleep 1; fi
@@ -340,6 +343,27 @@ if [ "${HOLDCTRL:-1}" = 1 ]; then
   chk hold-control-B-asks-back $([ "${HREQ:-0}" -ge 1 ] && echo 1 || echo 0) "move requests from B within 60 s without the hold: ${HREQ:-?} (proves the hold is what stops it)"
   json_add cases "{\"case\":\"hold-control\",\"requests_from_B\":${HREQ:-null},\"connect_events\":${HEV:-null}}"
 fi
+
+# ================= case 6: CALL (Wi-Fi calling: small packets both ways, under AP_STEER_IDLE; never touched while it lasts)
+call_start() { CALLF=$L/call-$1.log; ip netns exec sta ping -i 0.02 -s 100 -q -W 1 $SRV > $CALLF 2>&1 & CALLP=$!; sleep 2; }
+call_stop() { kill -INT $CALLP 2>/dev/null; wait $CALLP 2>/dev/null; }
+say "=== case 6: a call (ping -i 0.02 -s 100: ~50 packets/s of ~150 bytes each way) while poor on A, watching ${CALLWATCH:-90} s"
+reset_to A; pw A 5; pw B 30; sleep 2
+call_start call; t0=$(tnow); steering_on "" ""
+sleep "${CALLWATCH:-90}"; te=$(tnow)
+T0=${t0%.*}; TE=${te%.*}
+cacts=$(decs A $T0 $TE | awk '$2 == "btm" || $2 == "btm-imminent" || $2 == "kick" || $2 == "measure"' | wc -l)
+cdis=$(wpa_ev "CTRL-EVENT-DISCONNECTED" "$t0" "$te"); cprot=$(decs A $T0 $TE | grep -c 'live real-time traffic')
+creq=$(hap_ev "BSS-TM-RESP|BEACON-RESP-RX" "$t0" "$te")
+say "call decisions A: $(acts A $T0 $TE)"; decs A $T0 $TE | head -3 | cut -c1-230
+call_stop
+chk call-never-touched $([ "$cacts" = 0 ] && [ "$cdis" = 0 ] && [ "$creq" = 0 ] && on_bss $BSSA && echo 1 || echo 0) "poor on A for ${CALLWATCH:-90} s during a call: requests/measurements/kicks=$cacts, disconnects=$cdis, hostapd answers=$creq, still on A: $(on_bss $BSSA && echo yes || echo no)"
+chk call-decision-says-why $([ "$cprot" -ge 1 ] && echo 1 || echo 0) "'live real-time traffic' decisions on A: $cprot"
+ping_start aftercall; t5=$(tnow)
+got=$(wait_on B $t5 130)
+if [ -z "$got" ]; then chk call-steered-after-it-ends 0 "not on B within 130 s of the call ending"; else rt=$(awk -v a="$got" -v b="$t5" 'BEGIN { printf "%.1f", a - b }'); chk call-steered-after-it-ends $(awk -v r="$rt" 'BEGIN { print (r >= 45 && r <= 125) ? 1 : 0 }') "on B ${rt}s after the call ended (RT_HOLD 60 s + AFTER, window 45-125 s)"; fi
+ping_stop
+json_add cases "{\"case\":\"call\",\"watch_s\":${CALLWATCH:-90},\"actions_during_call\":$cacts,\"disconnects\":$cdis,\"steered_after_s\":\"${rt:--}\"}"
 
 # ---------- report
 board A 0; board B 0
