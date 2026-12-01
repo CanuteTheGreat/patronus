@@ -1687,6 +1687,14 @@ Changes (`libexec/patronus/ap-steer`, `act_round`/`act_station`; the header comm
 - No ping-pong: a station that joined less than 60 s ago, one the other unit just sent here, and one that came back
   after this unit moved it away are held 600 s (doubling per return or landing weaker, up to 6 h); the hold never keeps a station below
   -78 dBm where it is (walking back the way you came is not ping-pong).
+- A station in a call (Wi-Fi calling over IPsec NAT-T, VoIP, video: at least 8 packets/s each way with packets under 500
+  bytes, seen in the station dump's packet counters; a call runs at 40-100 kbit/s, near the old idle line, so the byte rate
+  is not used) is handled by its own rules (`call_step`). It is never asked what it hears (a beacon request takes the
+  phone off-channel for ~50 ms), never forced, never disconnected, and the 12.18a idle path counts it as busy. It is handed
+  to the nearer unit like a mesh does: uplink (average ack signal) at or below -72 dBm for 5 s and another unit known to
+  be 8 dB better (the other unit's own last reading of the station, from the peer link, newer than 2 h; or a report the
+  station already gave) -> a plain 802.11v request; no knowledge: only below -78 dBm. A decline retries after 20 s, doubling
+  to 300 s; the client decides. Settings `AP_STEER_RT_*`.
 - `ap-coord peerlink` (TCP 47281, LAN, busybox nc, one text message every 5 s, strictly parsed): each unit sends the
   other its live stations (band, signal) and the stations it moved away. Used for the hold and to log where a moved
   station landed (signal before and after). The other unit is `AP_STEER_PEERS` or found from the neighbour table.
