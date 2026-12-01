@@ -62,7 +62,10 @@ hwsim_reclaim_leaked "$IMAGE" $SUDO rmmod mac80211_hwsim
 if grep -q '^mac80211_hwsim ' /proc/modules; then echo "mac80211_hwsim is already loaded (another user?): pick another host"; exit 1; fi
 echo "--- container $C ($IMAGE), packages"
 $DOCKER run -d --name "$C" --privileged --security-opt apparmor=unconfined "$IMAGE" sleep infinity >/dev/null
-$DOCKER exec "$C" sh -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hostapd wpasupplicant iw iproute2 bridge-utils python3-minimal iputils-ping procps busybox >/dev/null 2>&1; hostapd -v 2>&1 | head -1; wpa_supplicant -v | head -1; busybox | head -1'
+$DOCKER exec "$C" sh -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hostapd wpasupplicant iw iproute2 bridge-utils python3-minimal iputils-ping iputils-arping tcpdump libssl3t64 procps busybox >/dev/null 2>&1; hostapd -v 2>&1 | head -1; wpa_supplicant -v | head -1; busybox | head -1'
+# patronus-cli (l2-nudge, called by ap-event) is built on a build host (glibc build from the CI image; trixie is compatible, only
+# libssl3t64 is added above): PATRONUS_CLI=/path/to/patronus-cli. Without it ap-event finds no binary and does nothing (AP_L2_NUDGE moot).
+[ -z "${PATRONUS_CLI:-}" ] || { $DOCKER cp "$PATRONUS_CLI" "$C:/usr/bin/patronus-cli" && $DOCKER exec "$C" chmod 755 /usr/bin/patronus-cli; }
 # the files under test (ap-coord for the peer link)
 tar -cf "$WD/ov.tar" overlay/usr/libexec/patronus/ap overlay/usr/libexec/patronus/ap-steer overlay/usr/libexec/patronus/ap-event overlay/usr/libexec/patronus/ap-coord overlay/etc/patronus/board.sh
 $DOCKER exec "$C" mkdir -p /w/ov && $DOCKER exec -i "$C" tar -xf - -C /w/ov < "$WD/ov.tar"
@@ -77,7 +80,7 @@ $DOCKER run --rm --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
 echo "--- radios $PHYS moved into $C"
 set -- $PHYS
 rc=0
-$DOCKER exec -e PHYA=$1 -e PHYB=$2 -e PHYSTA=$3 -e WATCH="${WATCH:-180}" -e HOLD2WATCH="${HOLD2WATCH:-100}" -e HOLDCTRL="${HOLDCTRL:-1}" -e LEGACY="${LEGACY:-1}" -e NC_SHIM="${NC_SHIM:-1}" "$C" bash /w/inner.sh || rc=$?
+$DOCKER exec -e PHYA=$1 -e PHYB=$2 -e PHYSTA=$3 -e WATCH="${WATCH:-180}" -e HOLD2WATCH="${HOLD2WATCH:-100}" -e HOLDCTRL="${HOLDCTRL:-1}" -e LEGACY="${LEGACY:-1}" -e NC_SHIM="${NC_SHIM:-1}" -e NUDGE="${NUDGE:-1}" -e VARIANTS="${VARIANTS:-}" -e CAP="${CAP:-0}" "$C" bash /w/inner.sh || rc=$?
 $DOCKER cp "$C:/w/out/result.json" "$WD/result.json" 2>/dev/null && echo "RESULT_JSON $(cat "$WD/result.json")"
 exit $rc
 
@@ -111,6 +114,10 @@ for x in A B; do
   ns ap$x ip link add br-lan type bridge; ns ap$x ip link set br-lan up; ns ap$x ip link set vp$x master br-lan up; ns ap$x ip link set lo up
 done
 ns apA ip addr add $IPA/24 dev br-lan; ns apB ip addr add $IPB/24 dev br-lan
+# like the real units: the LAN gateway is the default route, learned through ARP (ap-event's l2-nudge reads both)
+for x in A B; do ns ap$x ip route add default via $SRV dev br-lan; done
+for x in A B; do ns ap$x ping -c 1 -W 2 $SRV >/dev/null 2>&1 || true; done
+ln -sf "$(command -v busybox)" /usr/local/bin/usleep   # the unit's busybox has usleep, ap-event's nudge spacing uses it
 ns sta ip link set lo up; ns sta ip addr add $STAIP/24 dev $STAIF
 BSSA=$(bssid_of A); BSSB=$(bssid_of B); STAMAC=$(ns sta cat /sys/class/net/$STAIF/address)
 say "A=$BSSA B=$BSSB station=$STAMAC"
@@ -153,7 +160,7 @@ start_ap() { local x=$1
   for i in $(seq 40); do hcli $x status 2>/dev/null | grep state=ENABLED >/dev/null && break; sleep 0.5; done
   hcli $x status | grep state=ENABLED >/dev/null || { bad "hostapd $x not enabled"; tail -5 $L/hostapd-$x.log; }
   mkdir -p $W/st-$x $W/db-$x
-  ns ap$x env AP_STEER_STATE=$W/st-$x AP_CTRL=/run/hostapd-$x AP_RENDER_OUT=$R/$x hostapd_cli -B -P $L/cli1-$x.pid -p /run/hostapd-$x -i wl$x -a $O/usr/libexec/patronus/ap-event
+  ns ap$x env AP_L2_NUDGE=${NUDGE:-1} AP_STEER_STATE=$W/st-$x AP_CTRL=/run/hostapd-$x AP_RENDER_OUT=$R/$x hostapd_cli -B -P $L/cli1-$x.pid -p /run/hostapd-$x -i wl$x -a $O/usr/libexec/patronus/ap-event
   ns ap$x hostapd_cli -B -P $L/cli2-$x.pid -p /run/hostapd-$x -i wl$x -a $L/hlog.sh; }
 stop_ap() { kill $(cat $L/cli1-$1.pid $L/cli2-$1.pid $L/hostapd-$1.pid 2>/dev/null) 2>/dev/null; sleep 1; }
 # the unit a station should leave runs without 802.11n (est. 54 Mbit/s against 65), see steer-hwsim.sh
@@ -244,6 +251,59 @@ logfmt() { # steer log files: every line carries a date and time
 steering_on() { board A 1 "$1"; board B 1 "$2"; }
 wait_on() { # BSS-NAME T0 MAXSECONDS -> epoch of the connect (or empty)
   local got= i; for i in $(seq $(($3 * 2))); do got=$(wpa_first "CTRL-EVENT-CONNECTED - Connection to $(to_bss $1)" "$2"); [ -n "$got" ] && break; sleep 0.5; done; echo "$got"; }
+
+# ================= VARIANTS="label:joinwait:hook:nudge ...": measure the case 6 call flow only, no checks (ARP stall analysis, l2-nudge proof)
+# hooks: none | ipknown (the AP learns the station's IP before the roam, so the nudge carries it) | perm (permanent ARP entry on the
+# station: what the stall is made of) | arpfast (station ARP retransmit 100 ms) | slow (5 pps flow) | settled (after the move, nudge the settled
+# station by hand 3 times: its entry and the flow must not notice). CAP=1 keeps tcpdump -e on every interface, 100 ms FDB / neighbour polls.
+set_nudge() { NUDGE=$1; local x
+  for x in A B; do kill $(cat $L/cli1-$x.pid) 2>/dev/null; sleep 0.3
+    ns ap$x env AP_L2_NUDGE=$NUDGE AP_STEER_STATE=$W/st-$x AP_CTRL=/run/hostapd-$x AP_RENDER_OUT=$R/$x hostapd_cli -B -P $L/cli1-$x.pid -p /run/hostapd-$x -i wl$x -a $O/usr/libexec/patronus/ap-event; done; }
+cap_start() { local d=$L/x-$1 spec n i; mkdir -p $d; CAPD=$d; CAPP=
+  [ "${CAP:-0}" = 1 ] || return 0
+  for spec in apA:wlA apA:br-lan apB:wlB apB:br-lan apB:vpB lan:vlA lan:vlB lan:srvb sta:wsta; do n=${spec%%:*}; i=${spec##*:}
+    ns $n tcpdump -l -n -e -tt -i $i -s 120 "not stp and not icmp" > $d/cap-$n-$i.txt 2>/dev/null & CAPP="$CAPP $!"; done
+  ( while :; do t=$(date +%s.%N)
+      for spec in apA:br-lan apB:br-lan lan:brL; do n=${spec%%:*}; b=${spec##*:}
+        echo "$t $n $(ns $n bridge fdb show br $b 2>/dev/null | grep -v permanent | tr '\n' ';')"; done >> $d/fdb.txt
+      echo "$t sta bssid=$(cur_bss) neigh=$(ns sta ip neigh show dev $STAIF | tr '\n' ';')" >> $d/sta.txt
+      sleep 0.1; done ) & CAPP="$CAPP $!"; sleep 2; }
+cap_stop() { [ -n "${CAPP:-}" ] && { kill $CAPP 2>/dev/null; sleep 1; }; CAPP=; }
+run_call() { # LABEL JOINWAIT HOOK NUDGE
+  local lab=$1 jw=$2 hook=${3:-none} nd=${4:-1} PI=0.02 x
+  say "=== variant $lab: joined A ~$jw s before the call, hook=$hook, AP_L2_NUDGE=$nd"
+  set_nudge $nd; reset_to B; steering_on "$NOPOOR" "$NOPOOR"; sleep 14
+  wcli bssid_ignore clear >/dev/null; wcli roam $BSSA >/dev/null; for i in $(seq 20); do on_bss $BSSA && break; sleep 0.5; done
+  on_bss $BSSA || bad "$lab: station not on A"
+  for x in A B; do ns ap$x ip neigh del $STAIP dev br-lan 2>/dev/null; done
+  ns sta ip neigh del $SRV dev $STAIF 2>/dev/null; ns sta sysctl -qw net.ipv4.neigh.$STAIF.retrans_time_ms=1000 >/dev/null
+  TJOIN=$(tnow); sleep $jw; pw A 5; pw B 30; sleep 1
+  case $hook in
+    ipknown) ns apB ping -c 1 -W 1 $STAIP >/dev/null 2>&1; say "AP B's table: $(ns apB ip neigh show $STAIP dev br-lan | tr '\n' ' ')";;
+    perm) ns sta ip neigh replace $SRV lladdr $(ns lan cat /sys/class/net/srvh/address) nud permanent dev $STAIF;;
+    arpfast) ns sta sysctl -qw net.ipv4.neigh.$STAIF.retrans_time_ms=100;;
+    slow) PI=0.2;;
+  esac
+  cap_start $lab
+  CALLF=$L/call-$lab.log; ip netns exec sta ping -D -i $PI -s 100 -W 1 $SRV > $CALLF 2>&1 & CALLP=$!; sleep 2
+  t0=$(tnow); steering_on "$RT" "$RT"
+  got=$(wait_on B $t0 60); sleep 8; tm=$(tnow)
+  if [ "$hook" = settled ] && [ -n "$got" ]; then
+    gwm=$(ns lan cat /sys/class/net/srvh/address); say "settled: neigh before: $(ns sta ip neigh show $SRV dev $STAIF | tr '\n' ' ') fdb before: $(ns lan bridge fdb show br brL | grep -v permanent | grep -E "$gwm|$STAMAC" | tr '\n' ';')"
+    for k in 1 2 3; do ns apB patronus-cli l2-nudge --iface br-lan --station $STAMAC --gw-ip $SRV --gw-mac $gwm --station-ip $STAIP; sleep 0.3; done; sleep 4
+    say "settled: neigh after: $(ns sta ip neigh show $SRV dev $STAIF | tr '\n' ' ') fdb after: $(ns lan bridge fdb show br brL | grep -v permanent | grep -E "$gwm|$STAMAC" | tr '\n' ';')"; tm2=$(tnow)
+    set -- $(pingstat $CALLF "$tm" "$tm2"); say "settled: flow during the by-hand nudges (5 s window): replies=$1 lost=$2 max_gap_ms=$3"; fi
+  kill -INT $CALLP 2>/dev/null; wait $CALLP 2>/dev/null; cap_stop
+  set -- $(pingstat $CALLF "$t0" "$(tnow)"); local r=$1 l=$2 g=$3 dis
+  dis=$(wpa_ev "CTRL-EVENT-DISCONNECTED" "$t0" "$(tnow)")
+  say "VARIANT $lab hook=$hook nudge=$nd: moved after $(awk -v a="${got:-0}" -v b=$t0 'BEGIN{printf "%.1f", a-b}') s, replies=$r lost=$l max_gap_ms=$g disconnects=$dis"
+  echo "VARIANT $lab $hook $nd $r $l $g" >> $OUT/variants.txt; board A 0; board B 0; }
+if [ -n "${VARIANTS:-}" ]; then
+  NOPOOR="AP_STEER_ACTIVE_SIGNAL5=-95 AP_STEER_ACTIVE_SIGNAL24=-95"; RT="AP_STEER_RT_SIGNAL=-10 AP_STEER_RT_MARGIN=0"
+  phase A
+  for v in $VARIANTS; do IFS=: read -r lab jw hook nd <<< "$v"; run_call "$lab" "$jw" "$hook" "$nd"; done
+  say "variants done: $(tr '\n' '|' < $OUT/variants.txt)"; mkdir -p $OUT; echo '{"cases":[],"checks":[],"findings":"variants","ok":true}' > $OUT/result.json; exit 0
+fi
 
 # ================= case 1 + 2: MOVE, STAY
 say "=== case 1: in use + poor on A -> request -> B (HOLD 60, B hears A 25 dB weaker)"
