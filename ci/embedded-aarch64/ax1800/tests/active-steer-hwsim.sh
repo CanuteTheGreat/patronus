@@ -119,7 +119,7 @@ for x in A B; do ns ap$x ip route add default via $SRV dev br-lan; done
 for x in A B; do ns ap$x ping -c 1 -W 2 $SRV >/dev/null 2>&1 || true; done
 # a real unit talks to its gateway all the time (DNS, NTP, ETPhoneHome, the web UI), which keeps the gateway's neighbour entry alive; a
 # 2 s ping does the same here (without it the entry is garbage-collected within a minute and ap-event has nothing to tell a station)
-gwkeep() { local x; for x in A B; do [ -d /proc/$(cat $L/gwkeep-$x.pid 2>/dev/null || echo 0) ] || { ns ap$x ping -i 2 -q $SRV >/dev/null 2>&1 & echo $! > $L/gwkeep-$x.pid; }; done; }
+gwkeep() { local x; for x in A B; do [ -d /proc/$(cat $L/gwkeep-$x.pid 2>/dev/null || echo 0) ] || { ip netns exec ap$x ping -i 2 -q $SRV >/dev/null 2>&1 & echo $! > $L/gwkeep-$x.pid; }; done; }
 gwkeep
 ln -sf "$(command -v busybox)" /usr/local/bin/usleep   # the unit's busybox has usleep, ap-event's nudge spacing uses it
 ns sta ip link set lo up; ns sta ip addr add $STAIP/24 dev $STAIF
