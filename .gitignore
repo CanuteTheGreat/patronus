@@ -106,3 +106,7 @@ THIRD-PARTY-LICENSES.txt.gz
 
 # vendored Horcrux test fixture (fake PSK); part of the common/ TREE.sha256
 !gentoo/live-iso/common/tests/fixtures/profiles/generic-desktop/secrets/
+# vendored live-installer common/ (TREE.sha256 covers these; public cert + fake test key)
+!gentoo/live-iso/common/boot/secureboot/signing.crt
+!gentoo/live-iso/common/tests/fixtures/**/secrets/
+!gentoo/live-iso/common/tests/fixtures/**/secrets/*
