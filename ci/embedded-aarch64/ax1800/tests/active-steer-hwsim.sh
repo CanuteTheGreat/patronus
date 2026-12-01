@@ -43,6 +43,8 @@ set -euo pipefail
 SELF=$(readlink -f "$0"); cd "$(dirname "$SELF")/.."
 IMAGE=${IMAGE:-debian:trixie}
 SUDO=; [ "$(id -u)" = 0 ] || SUDO=sudo
+if [ -z "${PATRONUS_CLI:-}" ] || [ ! -x "${PATRONUS_CLI:-}" ]; then
+  echo "FAIL: PATRONUS_CLI must name the patronus-cli binary the units' ap-event runs (l2-nudge); got '${PATRONUS_CLI:-}'. Build it with ci/embedded-aarch64/ax1800/tests/build-patronus-cli.sh"; exit 1; fi
 DOCKER="${DOCKER:-$SUDO docker}"
 HWSIM_DOCKER=$DOCKER; . ../../hwsim-lock.sh
 C=active-steer-hwsim-$$
@@ -62,15 +64,16 @@ hwsim_reclaim_leaked "$IMAGE" $SUDO rmmod mac80211_hwsim
 if grep -q '^mac80211_hwsim ' /proc/modules; then echo "mac80211_hwsim is already loaded (another user?): pick another host"; exit 1; fi
 echo "--- container $C ($IMAGE), packages"
 $DOCKER run -d --name "$C" --privileged --security-opt apparmor=unconfined "$IMAGE" sleep infinity >/dev/null
-$DOCKER exec "$C" sh -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hostapd wpasupplicant iw iproute2 bridge-utils python3-minimal iputils-ping iputils-arping tcpdump libssl3t64 procps busybox >/dev/null 2>&1; hostapd -v 2>&1 | head -1; wpa_supplicant -v | head -1; busybox | head -1'
+$DOCKER exec "$C" sh -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hostapd wpasupplicant iw iproute2 bridge-utils python3-minimal iputils-ping iputils-arping radvd tcpdump libssl3t64 procps busybox >/dev/null 2>&1; hostapd -v 2>&1 | head -1; wpa_supplicant -v | head -1; busybox | head -1'
 # patronus-cli (l2-nudge, called by ap-event) is built on a build host (glibc build from the CI image; trixie is compatible, only
-# libssl3t64 is added above): PATRONUS_CLI=/path/to/patronus-cli. Without it ap-event finds no binary and does nothing (AP_L2_NUDGE moot).
-[ -z "${PATRONUS_CLI:-}" ] || { $DOCKER cp "$PATRONUS_CLI" "$C:/usr/bin/patronus-cli" && $DOCKER exec "$C" chmod 755 /usr/bin/patronus-cli; }
+# libssl3t64 is added above): PATRONUS_CLI=/path/to/patronus-cli (built by tests/build-patronus-cli.sh). It is REQUIRED: without the binary
+# ap-event sends no nudge and case 6 could only fail for a reason that has nothing to do with ap-steer, so this fails here, clearly.
+$DOCKER cp "$PATRONUS_CLI" "$C:/usr/bin/patronus-cli" && $DOCKER exec "$C" chmod 755 /usr/bin/patronus-cli
 # the files under test (ap-coord for the peer link)
 tar -cf "$WD/ov.tar" overlay/usr/libexec/patronus/ap overlay/usr/libexec/patronus/ap-steer overlay/usr/libexec/patronus/ap-event overlay/usr/libexec/patronus/ap-coord overlay/etc/patronus/board.sh
 $DOCKER exec "$C" mkdir -p /w/ov && $DOCKER exec -i "$C" tar -xf - -C /w/ov < "$WD/ov.tar"
 sed -n '/^#--INNER-BEGIN/,/^#--INNER-END/p' "$SELF" > "$WD/inner.sh"; $DOCKER cp "$WD/inner.sh" "$C:/w/inner.sh"
-$SUDO modprobe mac80211_hwsim radios=3 || { echo "SKIP: no mac80211_hwsim on this kernel"; exit 0; }
+$SUDO modprobe mac80211_hwsim radios=3 || { if [ "${HWSIM_REQUIRED:-0}" = 1 ]; then echo "FAIL: no mac80211_hwsim on this kernel (HWSIM_REQUIRED=1)"; exit 1; fi; echo "SKIP: no mac80211_hwsim on this kernel"; exit 0; }
 LOADED=1
 PHYS=$(ls /sys/class/ieee80211 | sort -V | tail -n 3); [ "$(echo $PHYS | wc -w)" = 3 ] || { echo "expected 3 hwsim radios, got: $PHYS"; exit 1; }
 PID=$($DOCKER inspect -f '{{.State.Pid}}' "$C")
@@ -80,7 +83,7 @@ $DOCKER run --rm --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
 echo "--- radios $PHYS moved into $C"
 set -- $PHYS
 rc=0
-$DOCKER exec -e PHYA=$1 -e PHYB=$2 -e PHYSTA=$3 -e WATCH="${WATCH:-180}" -e HOLD2WATCH="${HOLD2WATCH:-100}" -e HOLDCTRL="${HOLDCTRL:-1}" -e LEGACY="${LEGACY:-1}" -e NC_SHIM="${NC_SHIM:-1}" -e NUDGE="${NUDGE:-1}" -e FT="${FT:-0}" -e VARIANTS="${VARIANTS:-}" -e CAP="${CAP:-0}" "$C" bash /w/inner.sh || rc=$?
+$DOCKER exec -e PHYA=$1 -e PHYB=$2 -e PHYSTA=$3 -e WATCH="${WATCH:-180}" -e HOLD2WATCH="${HOLD2WATCH:-100}" -e HOLDCTRL="${HOLDCTRL:-1}" -e LEGACY="${LEGACY:-1}" -e NC_SHIM="${NC_SHIM:-1}" -e NUDGE="${NUDGE:-1}" -e FT="${FT:-0}" -e RA="${RA:-0}" -e VARIANTS="${VARIANTS:-}" -e CAP="${CAP:-0}" "$C" bash /w/inner.sh || rc=$?
 $DOCKER cp "$C:/w/out/result.json" "$WD/result.json" 2>/dev/null && echo "RESULT_JSON $(cat "$WD/result.json")"
 exit $rc
 
@@ -117,11 +120,7 @@ done
 ns apA ip addr add $IPA/24 dev br-lan; ns apB ip addr add $IPB/24 dev br-lan
 # like the real units: the LAN gateway is the default route, learned through ARP (ap-event's l2-nudge reads both)
 for x in A B; do ns ap$x ip route add default via $SRV dev br-lan; done
-for x in A B; do ns ap$x ping -c 1 -W 2 $SRV >/dev/null 2>&1 || true; done
-# a real unit talks to its gateway all the time (DNS, NTP, ETPhoneHome, the web UI), which keeps the gateway's neighbour entry alive; a
-# 2 s ping does the same here (without it the entry is garbage-collected within a minute and ap-event has nothing to tell a station)
-gwkeep() { local x; for x in A B; do [ -d /proc/$(cat $L/gwkeep-$x.pid 2>/dev/null || echo 0) ] || { ip netns exec ap$x ping -i 2 -q $SRV >/dev/null 2>&1 & echo $! > $L/gwkeep-$x.pid; }; done; }
-gwkeep
+# the gateway's neighbour entry is NOT pre-warmed: ap-steer's gwcache (docs 12.18c) pings the gateway every round and resolves a missing entry at once
 ln -sf "$(command -v busybox)" /usr/local/bin/usleep   # the unit's busybox has usleep, ap-event's nudge spacing uses it
 ns sta ip link set lo up; ns sta ip addr add $STAIP/24 dev $STAIF
 BSSA=$(bssid_of A); BSSB=$(bssid_of B); STAMAC=$(ns sta cat /sys/class/net/$STAIF/address)
@@ -154,6 +153,12 @@ done
 grep -h '^bss_transition\|^rrm_' $R/A/ap24.conf | tr '\n' ' '; echo "(from ap render)"
 printf '%s 2437 -40 wpa2 20 6 Home_Net\n' "$BSSB" > $R/A/peers-24; printf '%s 2412 -40 wpa2 20 1 Home_Net\n' "$BSSA" > $R/B/peers-24
 
+# RA=1: a router advertisement source on the server side (radvd in the lan namespace): the units' br-lan and the station learn the server's
+# link-local as a router (the `router` flag ap-event's v6 nudge looks for)
+if [ "${RA:-0}" = 1 ]; then
+  ip netns exec lan sysctl -qw net.ipv6.conf.all.forwarding=1
+  printf 'interface srvh {\n AdvSendAdvert on;\n MinRtrAdvInterval 3;\n MaxRtrAdvInterval 4;\n AdvDefaultLifetime 1800;\n prefix fd77:77:77:77::/64 { AdvOnLink on; AdvAutonomous on; };\n};\n' > $L/radvd.conf
+  ip netns exec lan radvd -C $L/radvd.conf -p $L/radvd.pid -m logfile -l $L/radvd.log; sleep 1; pgrep radvd >/dev/null && say "radvd running in lan" || bad "radvd did not start: $(tail -3 $L/radvd.log)"; fi
 # ---------- hostapd + hooks, A first; B appears after the station joined A
 cat > $L/hlog.sh <<'X'
 #!/bin/sh
@@ -177,7 +182,7 @@ phase() { # LEGACY_UNIT: that unit runs without 802.11n, the other with
 # board X ACTIVE(1|0) [extra assignments]
 board() { local x=$1 on=$2 peer; shift 2; [ "$x" = A ] && peer=$IPB || peer=$IPA
   printf '. %s\nAP_STEER=1 AP_STEER_INTERVAL=10 AP_STEER_CLOCK=14:00 AP_STEER_ACTIVE=%s AP_STEER_ACTIVE_SIGNAL5=-10 AP_STEER_ACTIVE_SIGNAL24=-10 AP_STEER_ACTIVE_MARGIN=0 AP_STEER_ACTIVE_AFTER=%s AP_STEER_ACTIVE_SETTLE=0 AP_STEER_ACTIVE_INTERVAL=5 AP_STEER_ACTIVE_HOLD=60 AP_STEER_ACTIVE_ESCALATE=%s AP_STEER_ACTIVE_BLOCK=%s AP_STEER_PEERS=%s AP_PEERLINK_EVERY=5\n%s\n' \
-    $O/etc/patronus/board.sh "$on" $AAFTER $AESC $ABLOCK "$peer" "$*" > $W/board-$x.sh.new; mv $W/board-$x.sh.new $W/board-$x.sh; }
+    $O/etc/patronus/board.sh "$on" $AAFTER $AESC $ABLOCK "$peer" "AP_L2_NUDGE=${NUDGE:-1} $*" > $W/board-$x.sh.new; mv $W/board-$x.sh.new $W/board-$x.sh; }
 unit_env() { echo "AP_BOARD=$W/board-$1.sh AP_RENDER_OUT=$R/$1 AP_STEER_STATE=$W/st-$1 AP_STEER_DB=$W/db-$1 AP_CTRL=/run/hostapd-$1"; }
 start_steer() { local x=$1
   ns ap$x env $(unit_env $x) AP_STEER_PID=$L/steer-$x.pid sh $O/usr/libexec/patronus/ap-steer run >> $L/steer-$x.log 2>&1 &
@@ -258,7 +263,7 @@ wait_on() { # BSS-NAME T0 MAXSECONDS -> epoch of the connect (or empty)
   local got= i; for i in $(seq $(($3 * 2))); do got=$(wpa_first "CTRL-EVENT-CONNECTED - Connection to $(to_bss $1)" "$2"); [ -n "$got" ] && break; sleep 0.5; done; echo "$got"; }
 
 # ================= VARIANTS="label:joinwait:hook:nudge ...": measure the case 6 call flow only, no checks (ARP stall analysis, l2-nudge proof)
-# hooks: none | nogw (AP B has no neighbour entry for the gateway: the nudge cannot know it) | ipknown (the AP learns the station's IP before the roam, so the nudge carries it) | perm (permanent ARP entry on the
+# hooks: none | gwflush (both units' gateway neighbour entries flushed one ap-steer round before the roam: gwcache must have resolved it again) | v6hand (after the move: a station's INCOMPLETE IPv6 router entry is resolved by a by-hand NA nudge) | ipknown (the AP learns the station's IP before the roam, so the nudge carries it) | perm (permanent ARP entry on the
 # station: what the stall is made of) | arpfast (station ARP retransmit 100 ms) | slow (5 pps flow) | settled (after the move, nudge the settled
 # station by hand 3 times: its entry and the flow must not notice). CAP=1 keeps tcpdump -e on every interface, 100 ms FDB / neighbour polls.
 set_nudge() { NUDGE=$1; local x
@@ -271,13 +276,26 @@ cap_start() { local d=$L/x-$1 spec n i; mkdir -p $d; CAPD=$d; CAPP=
   ( while :; do t=$(date +%s.%N)
       for spec in apA:br-lan apB:br-lan lan:brL; do n=${spec%%:*}; b=${spec##*:}
         echo "$t $n $(ns $n bridge fdb show br $b 2>/dev/null | grep -v permanent | tr '\n' ';')"; done >> $d/fdb.txt
-      echo "$t sta bssid=$(cur_bss) neigh=$(ns sta ip neigh show dev $STAIF | tr '\n' ';')" >> $d/sta.txt
+      echo "$t sta bssid=$(cur_bss) neigh=$(ns sta ip neigh show dev $STAIF | tr '\n' ';') v6=$(ns sta ip -6 neigh show dev $STAIF | tr '\n' ';')" >> $d/sta.txt
       sleep 0.1; done ) & CAPP="$CAPP $!"; sleep 2; }
 cap_stop() { [ -n "${CAPP:-}" ] && { kill $CAPP 2>/dev/null; sleep 1; }; CAPP=; }
+snmp6() { ns sta awk '$1 ~ /^Icmp6In(Errors|CsumErrors|NeighborAdvertisements|NeighborSolicits)$/ { printf "%s=%s ", $1, $2 }' /proc/net/snmp6; }
+v6hand() { # the NA path, by hand: an INCOMPLETE v6 neighbour entry of the station for the router link-local, resolved by `l2-nudge --router6`
+  local r6 r6m c0 c1 st
+  r6=$(ns lan ip -6 addr show dev srvh scope link | awk '/inet6 fe80/ { sub(/\/.*/, "", $2); print $2; exit }'); r6m=$(ns lan cat /sys/class/net/srvh/address)
+  ns lan bridge link set dev srvb mcast_flood off   # the station's NS (solicited-node multicast) no longer reaches the server: the entry stays INCOMPLETE
+  ns sta ip -6 neigh flush dev $STAIF; c0=$(snmp6)
+  ns sta ping -6 -c 1 -W 4 $r6%$STAIF >/dev/null 2>&1 & local pp=$!; sleep 0.5
+  say "v6hand: router $r6 ($r6m); station's entry before the nudge: [$(ns sta ip -6 neigh show $r6 dev $STAIF | tr '\n' ' ')]"
+  ns apB patronus-cli l2-nudge --iface br-lan --station $STAMAC --router6 $r6 --router6-mac $r6m; sleep 0.4
+  st=$(ns sta ip -6 neigh show $r6 dev $STAIF | tr '\n' ' '); c1=$(snmp6)
+  say "v6hand: station's entry after the nudge: [$st]; ICMPv6 counters before: $c0 after: $c1"
+  wait $pp 2>/dev/null; ns lan bridge link set dev srvb mcast_flood on
+  case "$st" in *"lladdr $r6m"*) say "v6hand: PASS resolved with the right lladdr";; *) say "v6hand: FAIL not resolved with $r6m";; esac; }
 run_call() { # LABEL JOINWAIT HOOK NUDGE
   local lab=$1 jw=$2 hook=${3:-none} nd=${4:-1} PI=0.02 x
   say "=== variant $lab: joined A ~$jw s before the call, hook=$hook, AP_L2_NUDGE=$nd"
-  gwkeep; set_nudge $nd; reset_to B; steering_on "$NOPOOR" "$NOPOOR"; sleep 14
+  set_nudge $nd; reset_to B; steering_on "$NOPOOR" "$NOPOOR"; sleep 14
   wcli bssid_ignore clear >/dev/null; wcli roam $BSSA >/dev/null; for i in $(seq 20); do on_bss $BSSA && break; sleep 0.5; done
   on_bss $BSSA || bad "$lab: station not on A"
   for x in A B; do ns ap$x ip neigh del $STAIP dev br-lan 2>/dev/null; done
@@ -288,12 +306,15 @@ run_call() { # LABEL JOINWAIT HOOK NUDGE
     perm) ns sta ip neigh replace $SRV lladdr $(ns lan cat /sys/class/net/srvh/address) nud permanent dev $STAIF;;
     arpfast) ns sta sysctl -qw net.ipv4.neigh.$STAIF.retrans_time_ms=100;;
     slow) PI=0.2;;
-    nogw) kill $(cat $L/gwkeep-B.pid) 2>/dev/null; ns apB ip neigh del $SRV dev br-lan; say "AP B's gateway entry: [$(ns apB ip neigh show $SRV dev br-lan)] (gone: ap-event has nothing to send)";;
+    gwflush) for x in A B; do ns ap$x ip neigh flush dev br-lan; done; say "gateway entries flushed: A=[$(ns apA ip neigh show $SRV dev br-lan)] B=[$(ns apB ip neigh show $SRV dev br-lan)]"
+      sleep 12; say "one ap-steer round later (AP_STEER_INTERVAL=10): A=[$(ns apA ip neigh show $SRV dev br-lan | tr '\n' ' ')] B=[$(ns apB ip neigh show $SRV dev br-lan | tr '\n' ' ')] gw-cache B: $(cat $R/B/gw-cache 2>/dev/null)";;
+    v6hand) :;;
   esac
   cap_start $lab
   CALLF=$L/call-$lab.log; ip netns exec sta ping -D -i $PI -s 100 -W 1 $SRV > $CALLF 2>&1 & CALLP=$!; sleep 2
   t0=$(tnow); steering_on "$RT" "$RT"
   got=$(wait_on B $t0 60); sleep 8; tm=$(tnow)
+  if [ "$hook" = v6hand ] && [ -n "$got" ]; then v6hand; fi
   if [ "$hook" = settled ] && [ -n "$got" ]; then
     gwm=$(ns lan cat /sys/class/net/srvh/address); say "settled: neigh before: $(ns sta ip neigh show $SRV dev $STAIF | tr '\n' ' ') fdb before: $(ns lan bridge fdb show br brL | grep -v permanent | grep -E "$gwm|$STAMAC" | tr '\n' ';')"
     for k in 1 2 3; do ns apB patronus-cli l2-nudge --iface br-lan --station $STAMAC --gw-ip $SRV --gw-mac $gwm --station-ip $STAIP; sleep 0.3; done; sleep 4
@@ -302,13 +323,23 @@ run_call() { # LABEL JOINWAIT HOOK NUDGE
   kill -INT $CALLP 2>/dev/null; wait $CALLP 2>/dev/null; cap_stop
   set -- $(pingstat $CALLF "$t0" "$(tnow)"); local r=$1 l=$2 g=$3 dis
   dis=$(wpa_ev "CTRL-EVENT-DISCONNECTED" "$t0" "$(tnow)")
+  latev=-; latxid=-; if [ "${CAP:-0}" = 1 ] && [ -f $CAPD/cap-apB-wlB.txt ]; then
+    ev=$(awk -v a="$t0" '$2 == "wlB" && $3 == "AP-STA-CONNECTED" && $1 + 0 >= a { print $1; exit }' $EVLOG)
+    xid=$(awk -v a="$t0" -v m="$STAMAC" '$1 + 0 >= a && $2 == m && /xid/ { print $1; exit }' $CAPD/cap-apB-wlB.txt)
+    nf=$(awk -v a="${xid:-$t0}" -v m="$STAMAC" '$1 + 0 >= a && $4 == m"," && /ARP/ && /Reply/ { print $1; exit }' $CAPD/cap-apB-wlB.txt)
+    [ -n "$ev" ] && [ -n "$nf" ] && latev=$(awk -v a="$nf" -v b="$ev" 'BEGIN { printf "%.0f", (a - b) * 1000 }')
+    [ -n "$xid" ] && [ -n "$nf" ] && latxid=$(awk -v a="$nf" -v b="$xid" 'BEGIN { printf "%.0f", (a - b) * 1000 }')
+    say "nudge latency: AP-STA-CONNECTED event (hostapd_cli) -> first nudge ARP frame on wlB $latev ms; hostapd's L2 update (XID) -> first nudge frame $latxid ms"; fi
   say "VARIANT $lab hook=$hook nudge=$nd: moved after $(awk -v a="${got:-0}" -v b=$t0 'BEGIN{printf "%.1f", a-b}') s, replies=$r lost=$l max_gap_ms=$g disconnects=$dis"
-  echo "VARIANT $lab $hook $nd $r $l $g" >> $OUT/variants.txt; board A 0; board B 0; }
+  echo "VARIANT $lab $hook $nd $r $l $g $latev $latxid" >> $OUT/variants.txt; board A 0; board B 0; }
 if [ -n "${VARIANTS:-}" ]; then
   NOPOOR="AP_STEER_ACTIVE_SIGNAL5=-95 AP_STEER_ACTIVE_SIGNAL24=-95"; RT="AP_STEER_RT_SIGNAL=-10 AP_STEER_RT_MARGIN=0"
   phase A
   for v in $VARIANTS; do IFS=: read -r lab jw hook nd <<< "$v"; run_call "$lab" "$jw" "$hook" "$nd"; done
-  say "variants done: $(tr '\n' '|' < $OUT/variants.txt)"; mkdir -p $OUT; echo '{"cases":[],"checks":[],"findings":"variants","ok":true}' > $OUT/result.json; exit 0
+  say "variants done: $(tr '\n' '|' < $OUT/variants.txt)"
+  for col in 7:gap_ms 8:event_to_nudge_ms 9:xid_to_nudge_ms; do awk -v c=${col%%:*} -v n=${col##*:} '$4 == 1 && $c ~ /^[0-9]+$/ { v[++k] = $c + 0 } END { if (!k) exit; for (i = 1; i <= k; i++) for (j = i + 1; j <= k; j++) if (v[j] < v[i]) { t = v[i]; v[i] = v[j]; v[j] = t }
+      printf "STATS %s (nudge-on variants, n=%d): median=%d p90=%d max=%d\n", n, k, v[int((k + 1) / 2)], v[int(0.9 * k + 0.999)], v[k] }' $OUT/variants.txt; done
+ mkdir -p $OUT; echo '{"cases":[],"checks":[],"findings":"variants","ok":true}' > $OUT/result.json; exit 0
 fi
 
 # ================= case 1 + 2: MOVE, STAY

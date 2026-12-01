@@ -78,6 +78,24 @@ jobs:
       - name: Dual-band station moved to 5 GHz (no disconnect), held after a return; 2.4-only station stays
         run: CYCLES=2 HWSIM_REQUIRED=1 bash ci/embedded-aarch64/ax1800/tests/bandsteer-hwsim.sh
 
+  active-steer-hwsim:
+    name: active AP steering of a station in use, a Wi-Fi call, and the roam stall fix (mac80211_hwsim, hostapd + wpa_supplicant, l2-nudge)
+    # ap-steer's active pass (docs 12.18c) on two units: a station in use and poor is asked over 802.11v and moves without a disconnect, a
+    # held station stays, a station that ignores 802.11v is forced, a legacy one is kicked once, and a Wi-Fi call is handed over with a plain
+    # request and a flow gap under 300 ms (ap-event's l2-nudge, built here from this tree). ~15 min. Same lane and lock as xbss-hwsim and
+    # bandsteer-hwsim; FAILS, never skips, without the module or without the patronus-cli binary.
+    runs-on: hwsim-x86_64
+    timeout-minutes: 120
+    container:
+      image: catthehacker/ubuntu:act-latest
+      options: --memory 1g --memory-swap 1g --cpus 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build patronus-cli (the embedded image's router feature set) in the CI base image
+        run: bash ci/embedded-aarch64/ax1800/tests/build-patronus-cli.sh "$PWD/patronus-cli.bin"
+      - name: Active steering, hold, force, legacy kick, call + nudge
+        run: PATRONUS_CLI="$PWD/patronus-cli.bin" HWSIM_REQUIRED=1 bash ci/embedded-aarch64/ax1800/tests/active-steer-hwsim.sh
+
   image:
     name: GL-AX1800 ${{ matrix.init }} image (build, NAND budget, QEMU gate)
     runs-on: arm64
