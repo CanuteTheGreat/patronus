@@ -352,6 +352,11 @@ ZFS uses lz4/zstd compression, `ashift=12`, autotrim.
 `gentoo-kernel-bin` update rebuilds the module in the same Portage transaction and before the new initramfs is generated. The kernel build tree
 (`/usr/src/linux-<version>`, `/lib/modules/<version>/build`), headers and the compiler toolchain are kept on the installed system for that rebuild.
 
+The image uses the stable OpenZFS series below the mask in `gentoo/live-iso/project/portage/package.mask/zfs` (2.4 and newer are masked: zfs and zfs-kmod stay a
+matching pair). A module that supports an older kernel than the one Gentoo ships would make Portage hold the kernel back on a router, so CI watches it: the daily job
+`zfs-lag` of `.forgejo/workflows/kernel-track.yml` (`gentoo/live-iso/project/zfs-kernel-lag.py`) is red when the newest kernel.org LTS line is beyond `Linux-Maximum`
+of the newest OpenZFS release the image may use, and says whether lifting the mask would fix it. The installer's XFS default under 8 GB or without a module is unchanged.
+
 **Disk encryption: never a passphrase at boot.** A firewall must come up with nobody at the console, so Patronus decides by itself:
 
 * a **working TPM 2.0** (the installer seals and unseals a throw-away value as a self-test, so a TPM that is present but broken does not count) and ZFS ->

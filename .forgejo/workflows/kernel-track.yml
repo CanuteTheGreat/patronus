@@ -1,4 +1,4 @@
-name: Embedded kernel tracks its LTS line
+name: Router kernels track their LTS line (embedded pin + root-on-ZFS)
 
 # The embedded tier boots OpenWrt's kernel rebuilt at the newest patch of the pinned LTS line (ci/embedded-openwrt/kernel.pin).
 # This job is the lag alarm: it is red when kernel.org has a newer patch release of the line than the pin for more than
@@ -6,6 +6,8 @@ name: Embedded kernel tracks its LTS line
 # scheduled agent task described in ci/embedded-openwrt/README.md "Chain": --bump on a branch, build, gates, ff-merge, then
 # prompt one-at-a-time AP flashes (no fixed time window: kernel bumps are security fixes). Nothing depends on Hermes.
 # Also runs the host tests of the tracker (feeds it local release data).
+# Job zfs-lag: the standard/full tiers default to root-on-ZFS with USE=dist-kernel, so a kernel newer than the OpenZFS module supports is held back
+# by Portage. The alarm is red when the newest kernel.org LTS line is beyond `Linux-Maximum` of the newest OpenZFS the image may use (gentoo/live-iso/project/zfs-kernel-lag.py).
 on:
   schedule:
     - cron: '23 9 * * *'
@@ -13,6 +15,8 @@ on:
     paths:
       - 'ci/embedded-openwrt/**'
       - '.forgejo/workflows/kernel-track.yml'
+      - 'gentoo/live-iso/project/zfs-kernel-lag.py'
+      - 'gentoo/live-iso/project/portage/package.mask/zfs'
   workflow_dispatch:
 
 jobs:
@@ -29,3 +33,17 @@ jobs:
         run: sh ci/embedded-openwrt/tests/run.sh
       - name: Lag alarm
         run: sh ci/embedded-openwrt/kernel-track.sh --check
+
+  zfs-lag:
+    name: OpenZFS vs kernel.org LTS (root-on-ZFS lag alarm + tests)
+    runs-on: linux-any
+    timeout-minutes: 10
+    container:
+      image: catthehacker/ubuntu:act-latest
+      options: --memory 512m --memory-swap 512m --cpus 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Alarm tests
+        run: cd gentoo/live-iso/project/tests && python3 -m unittest test_zfs_kernel_lag
+      - name: Lag alarm
+        run: python3 -I gentoo/live-iso/project/zfs-kernel-lag.py
