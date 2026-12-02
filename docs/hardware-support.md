@@ -19,6 +19,19 @@ it does not meet.
 | standard | >= 512 MB | >= 4 GB disk/eMMC/SD | arm, arm64, x86_64 | glibc, Gentoo binhost, full web UI | emerge | Design target (not yet measured on a small device) |
 | full | >= 4 GB | >= 32 GB | arm64, x86_64 | glibc, Gentoo binhost, everything incl. eBPF, HA, VPN, containers | emerge | Design target; ZFS default needs >= 8 GB RAM (installer storage rules), XFS below |
 
+**ETPhoneHome is baked into every tier** (owner standing rule: the router client that uses a phone as the uplink, package-managed and enabled):
+
+| Tier / image | How | Check |
+|---|---|---|
+| standard, full (live ISO, x86_64 + aarch64, OpenRC + systemd) | `net-misc/etphonehome-bin` (`gentoo/net-misc/etphonehome-bin`, upstream's signed static router build), installed through Portage from the image-local repository by `project-image-packages`, `etphonehome` in the profile's `services` (enabled on the installed system) | `gentoo/live-iso/project/tests/test_patronus_etph.py`; the image build fails when the package is not the owner of `/usr/sbin/etphonehome` |
+| embedded: GL-AX1800 (OpenRC + systemd) | baked into the squashfs root (`ci/embedded-aarch64/ax1800/etph.pin`) | `check-rootfs.sh` fails when it is missing |
+| embedded: GL-AR750S, all variants but one | baked in (`ci/embedded-mips/slate/etph.pin`) | `check-rootfs.sh` |
+
+**Explicit exceptions (never silent):**
+
+* **GL-AR750S, systemd root on the 16 MiB NOR layout:** ETPhoneHome does not fit (root 12736 KiB, 768 KiB over the 16000 KiB firmware partition; the OpenRC NOR root and both NAND roots fit it). The recorded overage is `systemd_known_free_kib` in `profiles/hw/ath79-gl-ar750s.toml`; `nor-ci.sh` tolerates exactly that and fails if it grows. That variant ships without the client until the root shrinks; the OpenRC NOR variant is the one for a 16 MiB NOR unit.
+* **riscv64 live ISO:** upstream ETPhoneHome publishes no riscv64 build; the image drops the `etphonehome` service from its profile at build time (`project-image-packages` prints it).
+
 64 MB RAM devices are not in any tier: the measured embedded footprint leaves too little headroom with the web UI. A CLI-only
 profile for them is possible later; it needs its own measurement first.
 

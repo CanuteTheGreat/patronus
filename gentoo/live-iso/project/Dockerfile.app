@@ -19,6 +19,7 @@ RUN --mount=type=cache,target=/cache/target --mount=type=cache,target=/usr/local
     ver=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1); [ -n "$ver" ]; \
     cp -a gentoo/net-firewall/patronus/files/. $P/payload/files/; \
     cp -a gentoo/acct-group gentoo/acct-user gentoo/sec-keys $P/repo/; \
+    cp -a gentoo/net-misc $P/repo/; \
     cp gentoo/live-iso/project/image/patronus-image.ebuild $P/repo/net-firewall/patronus/patronus-${ver}_p${IMAGE_BUILD:-$(date -u +%Y%m%d)}.ebuild
 # The application stage only STAGES the product (binaries + the real ebuild's files/ directory + an image-local Portage repository).
 # common/setup-rootfs.sh runs /usr/libexec/project-image-packages (project/overlay) while the Portage tree is still present, and that

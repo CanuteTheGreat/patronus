@@ -39,6 +39,22 @@ mv "$WORLD.new" "$WORLD"
 grep -q -x 'net-firewall/patronus' "$WORLD" || { echo "project-image-packages: net-firewall/patronus is not in world"; exit 1; }
 if grep -q '^net-firewall/patronus::' "$WORLD"; then echo "project-image-packages: world still pins net-firewall/patronus to a repository"; exit 1; fi
 
+# ETPhoneHome (owner standing rule: baked into every Patronus image, package-managed). net-misc/etphonehome-bin (upstream's signed static router
+# build, the same client the embedded images carry) comes from the same image-local repository; its distfile is fetched and checked by the
+# Manifest at build time. x86_64 and aarch64 only: upstream publishes no riscv64 build, so that image drops the service from the profile instead.
+case "$(uname -m)" in
+  x86_64|aarch64)
+    for e in "$REPO"/net-misc/etphonehome-bin/*.ebuild; do ebuild "$e" manifest >/dev/null; done
+    emerge --oneshot --usepkg=n --getbinpkg=n --with-bdeps=n "net-misc/etphonehome-bin::patronus-image"
+    grep -v -x -e 'net-misc/etphonehome-bin' -e 'net-misc/etphonehome-bin::[A-Za-z0-9_-]*' "$WORLD" > "$WORLD.new" || true
+    echo net-misc/etphonehome-bin >> "$WORLD.new"
+    mv "$WORLD.new" "$WORLD"
+    [ "$(qfile -Cq /usr/sbin/etphonehome || true)" = "net-misc/etphonehome-bin" ] || { echo "project-image-packages: /usr/sbin/etphonehome is not owned by net-misc/etphonehome-bin"; exit 1; }
+    [ -e /etc/init.d/etphonehome ] && [ -e /usr/lib/systemd/system/etphonehome.service ] || { echo "project-image-packages: ETPhoneHome init script or unit missing"; exit 1; } ;;
+  *) sed -i 's/"etphonehome", *//; s/, *"etphonehome"//' /etc/live-installer/profile.toml
+     echo "project-image-packages: no ETPhoneHome build for $(uname -m); service dropped from the profile" ;;
+esac
+
 # the product must now be owned by that package, init scripts and templates included (the wizard once failed on a missing one)
 for f in /usr/bin/patronus-web /usr/bin/patronus-cli /etc/init.d/patronus-web /etc/init.d/patronus-dhcpc \
          /usr/lib/systemd/system/patronus-dhcpc@.service /etc/patronus/patronus.toml /etc/pam.d/patronus \
