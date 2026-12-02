@@ -1963,10 +1963,17 @@ kernels with known security fixes missing. Now the kernel is rebuilt from the pi
 GL-AX1800 image takes that build's sysupgrade kernel, its kmod apks, and the Wi-Fi modules rebuilt in the same tree (`build-kmods.sh TREE=...`,
 same AQL/ATF patches). The line is configuration (`KERNEL_LINE` in `kernel.pin`), never code.
 
-- `kernel-track.sh --check` (CI `kernel-track.yml`, daily) is red when the pin lags kernel.org by more than `MAX_LAG_DAYS` (3); `--bump` moves the two pin lines.
-- the project agent host's cron `kernel-track` runs `--bump` daily and, on a newer patch, queues ONE job: build per board (`build-owrt.sh ax1800|virt|slate`), upload the
-  artefacts as Forgejo generic packages (`publish-pins.py` also moves `stock.pin`, `kmods.pin`, `sdk.pin`, `wifi-kmods.pin`), run the gates, ff-merge, build the per-unit AP
-  images and queue the house-AP window flash (`flash-queue/`, started by cron `ap-window-flash-gate` at 00:55 America/Los_Angeles, flashes only 01:00-05:00, .10 first).
+- `kernel-track.sh --check` (CI `kernel-track.yml`, daily) is red when the pin lags kernel.org by more than `MAX_LAG_DAYS` (3) or when a recent OpenWrt release carries
+  a newer LTS line than `KERNEL_LINE` (LINE-BEHIND); `--bump` moves the two pin lines.
+- **What "current" means (2026-12-01):** the newest kernel.org LTS line whose patch set a published OpenWrt release carries, at that line's newest patch release.
+  kernel.org's newest LTS line is 6.18, but OpenWrt 25.12.x carries only 6.12; 6.18 exists only on OpenWrt `main`, a moving snapshot (surveyed against 6.18.66:
+  18 of 596 armsr and 18 of 629 ath79 patches no longer apply) while every board package, kmod and the Wi-Fi SDK pin is built from the release tag. So 6.12.x at the
+  newest patch IS current today, and the daily check prints `LINE-GAP` until an OpenWrt release carries 6.18 and `LINE-BEHIND` (red) from that day on. The same rule
+  is written in `kernel.pin`. Moving to an OpenWrt `main` snapshot for 6.18 earlier is an owner decision (unreleased userland on the routers), not made here.
+- the daily scheduled agent task (it replaced the Hermes `kernel-track` cron; nothing depends on Hermes) runs `--bump` and, on a newer patch, does the whole chain: build per
+  board (`build-owrt.sh ax1800|virt|slate`), upload the artefacts as Forgejo generic packages (`publish-pins.py` also moves `stock.pin`, `kmods.pin`, `sdk.pin`,
+  `wifi-kmods.pin`), run the gates, ff-merge, build the per-unit AP images and flash the house APs promptly, one at a time (.10 first, the other AP serving, rollback armed).
+  There is no fixed night window: kernel bumps carry security fixes and ship when proven (`ci/embedded-openwrt/README.md` "Chain").
 - 6.12.118 needed (stable moved contexts OpenWrt's tag did not know; `patches/6.12.118/`): `623-v6.18-pppoe-remove-rwlock-usage` refreshed (stable's
   `__delete_item()`/`delete_item()` take the socket); dropped because stable already has the change: `732-...mt76-wed...`, `788-...qmi_wwan-Quectel-EG120K-EA`,
   `210-wireless_netns_local_backport` (stable renamed `netns_local` to `netns_immutable`, the package patch mapped it back and broke mac80211); dropped because the

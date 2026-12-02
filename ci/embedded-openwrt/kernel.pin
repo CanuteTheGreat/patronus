@@ -4,6 +4,17 @@
 # the pinned OpenWrt release tag with ONLY the kernel version + tarball hash changed (OpenWrt's own patch set,
 # config and kmods stay). ci/embedded-openwrt/kernel-track.sh moves KERNEL_PATCH/KERNEL_SHA256 to the newest patch
 # of KERNEL_LINE automatically; the line itself is configuration (change it here, nowhere in the code).
+#
+# What "current" means (owner rule: router kernels must not lag):
+#   1. KERNEL_PATCH is always the newest patch release of KERNEL_LINE on kernel.org (alarm: MAX_LAG_DAYS, default 3).
+#   2. KERNEL_LINE is the newest kernel.org LTS line whose OpenWrt patch set a published OpenWrt RELEASE tag carries
+#      (target/linux/generic/kernel-<line> at the tag). Today kernel.org's newest LTS line is 6.18, but OpenWrt's releases (25.12.x)
+#      carry only 6.12; the 6.18 patch set exists only on OpenWrt `main` (a moving snapshot: surveyed against 6.18.66 on 2026-12-01,
+#      18 of the 596 (armsr) and 629 (ath79) patches no longer applied), and the board packages, kmods and Wi-Fi SDK pins are all built from the release tag.
+#      So 6.12 IS current for the embedded tier until an OpenWrt release carries a newer LTS line.
+#   3. `kernel-track.sh --check` (CI, daily) goes RED (LINE-BEHIND) the day a recent OpenWrt release tag carries a newer LTS line
+#      than KERNEL_LINE: then move OWRT_TAG + KERNEL_LINE (and rebuild the pins, README.md chain). While no release carries it
+#      it prints LINE-GAP (green, visible in the job log) so the gap is tracked, not forgotten.
 OWRT_TAG=v25.12.6
 OWRT_GIT=https://github.com/openwrt/openwrt.git
 KERNEL_LINE=6.12
