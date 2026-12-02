@@ -22,13 +22,13 @@ Detection is the CI workflow `.forgejo/workflows/kernel-track.yml` (daily 09:23 
 The remedy is a **scheduled agent task** (a Claude Code scheduled task on the project agent host, daily; it replaced the Hermes `kernel-track` cron). Each run:
 1. `kernel-track.sh --bump` on a fresh clone; no output = current = stop. Otherwise branch `kernel-bump-<ver>`.
 2. `tests/prep-check.sh ax1800 virt slate` in a debian:trixie container on an rw-man x86_64 host (minutes; shows every OpenWrt kernel patch that no longer
-   applies), then `build-owrt.sh` for the three targets (one container per target, rw-man hosts, never crystalcave).
+   applies), then `build-owrt.sh` for the three targets (one container per target, rw-man hosts, never on the agent host itself).
 3. Wi-Fi kmods in the ax1800 build tree (`wifi-kmods/build-kmods.sh`), `publish-pins.py --version <kver>-1 ...` (Forgejo generic packages + all pins), trial assemble.
 4. Push the branch, Forgejo CI green (embedded-aarch64 + embedded-tier gates: QEMU virt, rollback, nandsim), `ff-merge-when-green.sh`, delete the branch. No PR.
 5. Per-unit signed AP images from the merged sha, then **flash promptly, no fixed time window**: every kernel bump is a security update (owner: "they likely have
    security fixes"), so it is not parked for a night window. One AP at a time, the other AP keeps serving, the rollback armed (`patronus-flash`, the guard reverts by itself),
    a full post-flash check (DHCP/gateway/DNS on every BSS and both bands, a real power-save phone, no firmware assert, again after an AP restart) before the next unit.
-   Order: the 10.66.69.10 AP first, .11 only after .10 has been clean for 30 minutes. (The Slate is separate, see below.)
+   Order: the lower-addressed AP (.10) first, .11 only after .10 has been clean for 30 minutes. (The Slate is separate, see below.)
 kingscross (the house router VM) installs and boots its own kernel through its own kernel job; it needs nothing from this chain.
 
 ## When a patch no longer applies
