@@ -14,6 +14,7 @@ mkdir -p $P/payload/bin $P/payload/files $P/repo/net-firewall/patronus
 for b in patronus-cli patronus-web patronus-install; do printf '#!/bin/sh\nexit 0\n' > $P/payload/bin/$b; chmod 755 $P/payload/bin/$b; done
 cp -a $SRC/gentoo/net-firewall/patronus/files/. $P/payload/files/
 cp -a $SRC/gentoo/acct-group $SRC/gentoo/acct-user $SRC/gentoo/sec-keys $P/repo/
+cp -a $SRC/gentoo/net-misc $P/repo/      # ETPhoneHome (net-misc/etphonehome-bin), staged like Dockerfile.app does
 cp $SRC/gentoo/live-iso/project/image/patronus-image.ebuild $P/repo/net-firewall/patronus/patronus-0.9.0_p20260101.ebuild
 
 sh "$HOOK" || fail "the image hook failed"
