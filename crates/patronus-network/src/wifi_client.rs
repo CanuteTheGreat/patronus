@@ -30,7 +30,10 @@ fn invalid(m: impl std::fmt::Display) -> Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Security {
     Open,
+    /// WPA2-PSK with management-frame protection OPTIONAL (`ieee80211w=1`): the default; PMF is used whenever the access point offers it.
     Wpa2,
+    /// WPA2-PSK with PMF switched off (`ieee80211w=0`): only for an access point that cannot associate with PMF (some old firmware). An explicit opt-out.
+    Wpa2NoPmf,
     Wpa3,
     Wpa2Wpa3,
 }
@@ -40,10 +43,11 @@ impl Security {
         match s.trim() {
             "open" => Ok(Self::Open),
             "" | "wpa2" => Ok(Self::Wpa2),
+            "wpa2-nopmf" => Ok(Self::Wpa2NoPmf),
             "wpa3" => Ok(Self::Wpa3),
             "wpa2-wpa3" => Ok(Self::Wpa2Wpa3),
             o => Err(invalid(format!(
-                "security {o:?} (open, wpa2, wpa3 or wpa2-wpa3)"
+                "security {o:?} (open, wpa2, wpa2-nopmf, wpa3 or wpa2-wpa3)"
             ))),
         }
     }
@@ -51,8 +55,9 @@ impl Security {
         match self {
             Self::Open => "open",
             Self::Wpa2 => "wpa2",
-            Self::Wpa3 => "wpa3",
             Self::Wpa2Wpa3 => "wpa2-wpa3",
+            Self::Wpa2NoPmf => "wpa2-nopmf",
+            Self::Wpa3 => "wpa3",
         }
     }
 }
@@ -282,7 +287,13 @@ pub fn render_wpa_supplicant(c: &WifiClient, ctrl_dir: &Path) -> Result<String> 
     };
     match c.security {
         Security::Open => o.push_str("\tkey_mgmt=NONE\n"),
+        // PMF optional by default: protected management frames whenever the AP offers them, no refusal when it does not
         Security::Wpa2 => {
+            o.push_str("\tkey_mgmt=WPA-PSK\n\tproto=RSN\n\tieee80211w=1\n");
+            key(&mut o)?;
+        }
+        // explicit opt-out ("wpa2-nopmf"): the only way to get ieee80211w=0
+        Security::Wpa2NoPmf => {
             o.push_str("\tkey_mgmt=WPA-PSK\n\tproto=RSN\n\tieee80211w=0\n");
             key(&mut o)?;
         }
@@ -946,6 +957,21 @@ mod tests {
         assert!(t.contains("key_mgmt=WPA-PSK\n"));
         assert!(t.contains("psk=\"correct horse\"\n"));
         assert!(!t.contains("bssid="));
+    }
+
+    #[test]
+    fn wpa2_defaults_to_optional_pmf_and_zero_only_by_explicit_opt_out() {
+        let c = input("wlan0").validated(None).unwrap();
+        assert_eq!(c.security, Security::Wpa2);
+        let t = render_wpa_supplicant(&c, Path::new("/r")).unwrap();
+        assert!(t.contains("ieee80211w=1\n") && !t.contains("ieee80211w=0"));
+        let mut i = input("wlan0");
+        i.security = Some("wpa2-nopmf".into());
+        let c = i.validated(None).unwrap();
+        assert_eq!(c.security.as_str(), "wpa2-nopmf");
+        let t = render_wpa_supplicant(&c, Path::new("/r")).unwrap();
+        assert!(t.contains("key_mgmt=WPA-PSK\n") && t.contains("ieee80211w=0\n"));
+        assert_eq!(Security::parse("wpa2-nopmf").unwrap(), Security::Wpa2NoPmf);
     }
 
     #[test]

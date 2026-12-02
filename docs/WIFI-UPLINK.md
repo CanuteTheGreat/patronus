@@ -32,8 +32,11 @@ Everything else is the normal uplink machinery, with no Wi-Fi special case:
   wrong passphrase", "no access point named ... in range", "the wireless device
   is down or blocked (rfkill)", "wpa_supplicant is not installed").
 - `PUT /api/wifi/uplinks/<device>` (admins): `{"ssid", "security":
-  "wpa2|wpa3|wpa2-wpa3|open", "psk", "bssid", "enabled", "description"}`. An
-  empty `psk` keeps the stored one. The change is snapshotted in the config
+  "wpa2|wpa2-nopmf|wpa3|wpa2-wpa3|open", "psk", "bssid", "enabled", "description"}`. An
+  empty `psk` keeps the stored one. `wpa2` (the default) renders `ieee80211w=1`
+  (management-frame protection optional: used whenever the access point offers
+  it); `wpa2-nopmf` is the explicit opt-out (`ieee80211w=0`) for an access point
+  that cannot associate with PMF. The change is snapshotted in the config
   history, applied at once, and undone if the apply fails.
 - `DELETE /api/wifi/uplinks/<device>` (admins): wpa_supplicant stops and its
   config (which holds the passphrase) is removed.

@@ -45,6 +45,9 @@
 <div class="card">
     <div class="card-header"><h2 class="card-title">Radios</h2></div>
     <div class="wifi-grid" id="wifi-radios"></div>
+    <div id="wifi-country-banner" role="alert" class="wifi-note" style="display:none;border-left:4px solid var(--warning, #c77d00);padding:8px 12px;margin:8px 0;font-size:.95em;color:inherit">
+        <strong>Wi-Fi country is not set.</strong> The radios run on the world regulatory domain (<code>00</code>): fewer channels, reduced transmit power and no DFS channels.
+        Enter the two-letter country this router operates in below (for example DE or US) and save.</div>
     <form class="lan-form" id="wifi-radio-form" onsubmit="return false">
         <label>Country (regulatory domain) <input name="country" maxlength="2" size="3"></label>
         <label>2.4 GHz channel <select name="chan24"></select></label>
@@ -445,7 +448,8 @@ async function loadWifi() {
     document.getElementById('wifi-main').style.display = '';
     CFG = d.config;
     const f = document.getElementById('wifi-radio-form');
-    f.country.value = CFG.country; f.width5.value = String(CFG.width5); f.wifi6.checked = CFG.wifi6;
+    document.getElementById('wifi-country-banner').style.display = CFG.country_unset ? '' : 'none';
+    f.country.value = CFG.country_unset ? '' : CFG.country; f.country.placeholder = 'set me'; f.width5.value = String(CFG.width5); f.wifi6.checked = CFG.wifi6;
     f.width24.value = String(CFG.width24 || 20); f.dfs.checked = !!CFG.dfs; f.unii4.checked = !!CFG.unii4; f.acs_scans.value = String(CFG.acs_scans || 5);
     f.chanlist24.value = (CFG.chanlist24 || []).join(' '); f.chanlist5.value = (CFG.chanlist5 || []).join(' ');
     f.coord5.checked = CFG.coord5 !== false; f.coord24.checked = CFG.coord24 !== false; f.coord_peers.value = (CFG.coord_peers || []).join(' ');
@@ -497,7 +501,7 @@ async function saveWifi() {
     const chans = v => v.split(/[\s,]+/).filter(x => x).map(Number);
     const bad = [...chans(f.chanlist24.value), ...chans(f.chanlist5.value)].filter(x => !Number.isInteger(x));
     if (bad.length) { msg('Automatic channel lists take channel numbers separated by spaces.', true); return; }
-    const body = {country: f.country.value, chan24: f.chan24.value, chan5: f.chan5.value, width5: Number(f.width5.value),
+    const body = {country: f.country.value.trim() || undefined, chan24: f.chan24.value, chan5: f.chan5.value, width5: Number(f.width5.value),
         width24: Number(f.width24.value), dfs: f.dfs.checked, unii4: f.unii4.checked, chanlist24: chans(f.chanlist24.value), chanlist5: chans(f.chanlist5.value),
         acs_scans: Number(f.acs_scans.value) || 5,
         coord5: f.coord5.checked, coord24: f.coord24.checked, coord_peers: f.coord_peers.value.split(/[\s,]+/).filter(x => x),

@@ -348,7 +348,12 @@ pub struct Network {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WifiConfig {
+    /// two-letter regulatory domain, or `00` (the world domain) while none has been chosen
     pub country: String,
+    /// true while the country is `00`/empty: the radios run on the restrictive world regulatory domain (fewer channels, lower power,
+    /// no DFS), and the Wi-Fi page shows a banner until the owner sets the real country. Never guessed, never defaulted to a country.
+    #[serde(default)]
+    pub country_unset: bool,
     /// "auto" or a 2.4 GHz channel number
     pub chan24: String,
     /// "auto" or a 5 GHz channel number
@@ -1320,8 +1325,10 @@ pub fn view(f: &EnvFile) -> WifiConfig {
         "" | "auto" => "auto".to_string(),
         c => c.to_string(),
     };
+    let country = f.get("AP_COUNTRY").unwrap_or("00").trim().to_string();
     WifiConfig {
-        country: f.get("AP_COUNTRY").unwrap_or("00").to_string(),
+        country_unset: country.is_empty() || country == "00",
+        country,
         chan24: chan("AP_CHAN24"),
         chan5: chan("AP_CHAN5"),
         width5: f.get("AP_HT5").and_then(|w| w.parse().ok()).unwrap_or(80),
@@ -3424,6 +3431,16 @@ mod tests {
 
     fn sample() -> EnvFile {
         parse("# Unit header\nAP_COUNTRY=US\nAP_CHAN24=auto\nAP_CHAN5=149\nAP_HT5=80\nAP_SSIDS=\"p hs\"\nSSID_p='Plat 9' KEY_p=secretpw1 SEC_p=wpa2\nSSID_hs='Hogs' KEY_hs=secretpw2 SEC_hs=wpa2\nAP_ADDR=\nSSID_old=Old KEY_old=oldpass12\n")
+    }
+
+    #[test]
+    fn country_unset_until_the_owner_chooses_one() {
+        assert!(!view(&sample()).country_unset, "US is set");
+        for env in ["AP_COUNTRY=00\n", "AP_COUNTRY=\n", "AP_CHAN24=auto\n"] {
+            let c = view(&parse(env));
+            assert!(c.country_unset, "{env:?} must show the banner");
+            assert!(c.country == "00" || c.country.is_empty());
+        }
     }
 
     #[test]

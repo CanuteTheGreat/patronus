@@ -105,6 +105,7 @@
         <div id="fr-closed" class="error-message show">{{ closed_reason }}</div>
         {% else %}
         <p id="fr-window" style="font-size:.9rem;color:var(--ink-2)">To prove this router is yours, enter its <strong>setup code</strong>. It is printed on the router's console, and over ssh as root it is in <code>/run/patronus/first-run-code</code>. On a router moved over from OpenWrt or the vendor firmware, its root password works too. This page accepts a code for another {{ minutes_left }} min.</p>
+        <p style="font-size:.9rem;color:var(--ink-2)">After signing in, set the <strong>Wi-Fi country</strong> on the Wi-Fi page: until you do, the radios stay on the restrictive world regulatory domain and the page shows a warning.</p>
         <div id="error-message" class="error-message"></div>
         <form id="fr-form">
             <div class="form-group"><label for="setup_code">Setup code</label>

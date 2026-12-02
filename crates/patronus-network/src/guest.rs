@@ -139,7 +139,8 @@ static FIELDS: [Field; 36] = [
         .help("empty: the first access-point capable radio"),
     Field::new("wifi_band", "Wi-Fi band", Kind::Select(BANDS)).def("2g"),
     Field::new("wifi_channel", "Wi-Fi channel", Kind::Int(1, 177)).def("6"),
-    Field::new("wifi_country", "Wi-Fi country code", Kind::Token).def("US"),
+    Field::new("wifi_country", "Wi-Fi country code", Kind::Token)
+        .help("two letters, e.g. DE or US; no default: the regulatory domain is the owner's to choose (it sets the allowed channels and power)"),
     Field::new("description", "Note", Kind::Text),
     Field::new("lan_overlap_check", "Refuse overlapping subnets", Kind::Bool)
         .def("1")
@@ -484,6 +485,11 @@ impl Cfg {
             }
             if psk.bytes().any(|b| matches!(b, b'|' | b',' | b' ')) {
                 return Err(invalid("Wi-Fi password (no | , or spaces)"));
+            }
+            if country.is_empty() {
+                return Err(invalid(
+                    "Wi-Fi country code (not set: enter the two-letter country this router operates in, e.g. DE or US)",
+                ));
             }
             if country.len() != 2 || !country.bytes().all(|b| b.is_ascii_uppercase()) {
                 return Err(invalid("Wi-Fi country code (two letters)"));
@@ -2028,7 +2034,13 @@ mod tests {
             ("wifi_channel", "6")
         ]));
         assert!(bad(&[("dns_servers", "2001:db8::1")]));
-        assert!(!bad(&[("wifi", "1"), ("wifi_psk", "longenough1")]));
+        // the country is never guessed: guest Wi-Fi without one is refused, with one it passes
+        assert!(bad(&[("wifi", "1"), ("wifi_psk", "longenough1")]));
+        assert!(!bad(&[
+            ("wifi", "1"),
+            ("wifi_psk", "longenough1"),
+            ("wifi_country", "DE")
+        ]));
     }
 
     #[test]
@@ -2209,6 +2221,7 @@ mod tests {
         let c = cfg(&[
             ("wifi", "1"),
             ("wifi_psk", "sharedpass1"),
+            ("wifi_country", "DE"),
             ("ssid", "Guest Wi-Fi"),
         ]);
         let h = render_hostapd(&c, "wlan0", Path::new("/s/psk"), Path::new("/r")).unwrap();
@@ -2229,6 +2242,7 @@ mod tests {
         let open = cfg(&[
             ("wifi", "1"),
             ("wifi_psk", "sharedpass1"),
+            ("wifi_country", "DE"),
             ("isolate_clients", "0"),
             ("wifi_security", "wpa2"),
         ]);
@@ -2419,7 +2433,10 @@ mod tests {
         assert_eq!(v["settings"]["address"], json!("10.40.0.1/24"));
         // the password is stored but never returned
         GuestSvc
-            .put(&store, &json!({"wifi": true, "wifi_psk": "sharedpass1"}))
+            .put(
+                &store,
+                &json!({"wifi": true, "wifi_psk": "sharedpass1", "wifi_country": "DE"}),
+            )
             .await
             .unwrap();
         let v = GuestSvc.get(&store).await.unwrap();

@@ -200,7 +200,7 @@
             <div class="grid">
                 <div><label>Wireless device<input name="device" placeholder="wlan0" maxlength="15" required></label></div>
                 <div><label>Network name (SSID)<input name="ssid" maxlength="32" required></label></div>
-                <div><label>Security<select name="security"><option value="wpa2">WPA2</option><option value="wpa2-wpa3">WPA2/WPA3</option>
+                <div><label>Security<select name="security"><option value="wpa2">WPA2 (PMF optional)</option><option value="wpa2-wpa3">WPA2/WPA3</option><option value="wpa2-nopmf">WPA2, PMF off (old access points only)</option>
                     <option value="wpa3">WPA3</option><option value="open">Open</option></select></label></div>
                 <div><label>Passphrase (empty = keep the stored one)<input name="psk" type="password" autocomplete="new-password"></label></div>
                 <div><label>Only this access point (BSSID, optional)<input name="bssid" placeholder="aa:bb:cc:dd:ee:ff"></label></div>
