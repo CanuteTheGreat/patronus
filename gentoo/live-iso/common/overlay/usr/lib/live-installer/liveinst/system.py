@@ -587,6 +587,10 @@ def config_from_answers(profile, path):
                         ("email", "email")):
         if g.get(k_in):
             c[k_out] = g[k_in]
+    wc = str(g.get("wifi_country", "")).strip().upper()
+    if wc and not (len(wc) == 2 and wc.isascii() and wc.isalpha()):
+        raise InstallError(f"answer file: wifi_country {wc!r} must be a two-letter country code (for example DE or US)")
+    c["wifi_country"] = wc          # written to the profile's country_file (Patronus: /etc/patronus/country); empty = unset, the web UI warns
     c["root_hash"] = g.get("root_password_hash", "")
     keys = g.get("ssh_keys", g.get("ssh_key", []))
     c["ssh_keys"] = [keys] if isinstance(keys, str) else list(keys)
@@ -1140,6 +1144,8 @@ class Installer:
     def cfg_locale(self):
         c, T = self.c, self.target
         self.write("/etc/timezone", c["timezone"] + "\n")
+        if c.get("wifi_country") and self.p.get("country_file"):
+            self.write(self.p["country_file"], c["wifi_country"] + "\n")
         if os.path.exists(f"{T}/usr/share/zoneinfo/{c['timezone']}"):
             lt = f"{T}/etc/localtime"
             if os.path.lexists(lt):

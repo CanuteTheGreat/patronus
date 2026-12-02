@@ -45,7 +45,7 @@ networks and UniFi/Firewalla guest networks work. Package flag `USE=guest` (carg
 | `down_kbit`, `up_kbit` | 0 (no cap) | cap of the whole guest network (kbit/s) |
 | `client_down_kbit`, `client_up_kbit` | 0 (no cap) | cap per guest address |
 | `access`, `schedule_from`, `schedule_to`, `schedule_days`, `open_until` | `always`, `07:00`, `23:00`, all days, 0 | always / daily window / timed (closed until opened) |
-| `wifi`, `ssid`, `wifi_psk`, `wifi_security`, `wifi_iface`, `wifi_band`, `wifi_channel`, `wifi_country` | off, `Guest`, none, `wpa2_wpa3`, first AP-capable radio, `2g`, `6`, none (the country is required when the guest Wi-Fi is on; never guessed) | the guest SSID |
+| `wifi`, `ssid`, `wifi_psk`, `wifi_security`, `wifi_iface`, `wifi_band`, `wifi_channel`, `wifi_country` | off, `Guest`, none, `wpa2_wpa3`, first AP-capable radio, `2g`, `6`, none (the router's country from `/etc/patronus/country` when empty; required when the guest Wi-Fi is on, never guessed) | the guest SSID; `wifi_security`: `wpa2` = PMF optional (`ieee80211w=1`), `wpa2_wpa3`, or `wpa2_nopmf` = explicit opt-out (`ieee80211w=0`) |
 | `lan_overlap_check` | on | refuse a subnet that overlaps another network |
 
 Vouchers (`vouchers` collection): name, a WPA2 password and minutes of validity (0 = never), counted from when the voucher was saved.

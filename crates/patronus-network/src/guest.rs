@@ -58,7 +58,8 @@ pub const DNSMASQ_INSTANCE: &str = "guest-dnsmasq";
 pub const HOSTAPD_INSTANCE: &str = "guest-hostapd";
 
 const ACCESS: &[&str] = &["always", "schedule", "timed"];
-const SECURITIES: &[&str] = &["wpa2", "wpa2_wpa3"];
+/// `wpa2` = WPA2-PSK with PMF optional (ieee80211w=1); `wpa2_nopmf` is the explicit opt-out (ieee80211w=0) for clients that cannot associate with PMF.
+const SECURITIES: &[&str] = &["wpa2", "wpa2_nopmf", "wpa2_wpa3"];
 const BANDS: &[&str] = &["2g", "5g"];
 
 static FIELDS: [Field; 36] = [
@@ -469,7 +470,11 @@ impl Cfg {
         let security = s.s("wifi_security");
         let band = s.s("wifi_band");
         let channel = s.n("wifi_channel") as u32;
-        let country = s.s("wifi_country").to_ascii_uppercase();
+        // no country on the guest network itself: the router's chosen country (first-run form / answer file), never a guess
+        let country = match s.s("wifi_country").to_ascii_uppercase() {
+            c if c.is_empty() => crate::apwifi::read_country().unwrap_or_default(),
+            c => c,
+        };
         let iface = s.s("wifi_iface");
         if wifi_on {
             if ssid.is_empty()
@@ -946,7 +951,7 @@ pub fn render_hostapd(c: &Cfg, iface: &str, psk_path: &Path, ctrl_dir: &Path) ->
     o.push_str(&format!(
         "wpa=2\nwpa_key_mgmt=WPA-PSK{}\nrsn_pairwise=CCMP\nauth_algs=1\nieee80211w={}\n",
         if sae { " SAE" } else { "" },
-        if sae { 1 } else { 0 }
+        if w.security == "wpa2_nopmf" { 0 } else { 1 }
     ));
     if sae {
         o.push_str("sae_pwe=2\n");
@@ -2247,7 +2252,21 @@ mod tests {
             ("wifi_security", "wpa2"),
         ]);
         let h = render_hostapd(&open, "wlan0", Path::new("/s/psk"), Path::new("/r")).unwrap();
-        assert!(h.contains("ap_isolate=0") && !h.contains("SAE") && h.contains("ieee80211w=0"));
+        assert!(
+            h.contains("ap_isolate=0") && !h.contains("SAE") && h.contains("ieee80211w=1"),
+            "wpa2: PMF optional"
+        );
+        let nopmf = cfg(&[
+            ("wifi", "1"),
+            ("wifi_psk", "sharedpass1"),
+            ("wifi_country", "DE"),
+            ("wifi_security", "wpa2_nopmf"),
+        ]);
+        let h = render_hostapd(&nopmf, "wlan0", Path::new("/s/psk"), Path::new("/r")).unwrap();
+        assert!(
+            !h.contains("SAE") && h.contains("ieee80211w=0"),
+            "explicit opt-out"
+        );
     }
 
     #[test]

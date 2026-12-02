@@ -54,6 +54,89 @@ impl Default for Paths {
     }
 }
 
+/// The router's regulatory country, one two-letter code: written by the first-run form (or the installer's answer file, `[global] wifi_country`),
+/// read wherever a radio needs a country and none is configured on the radio itself (ap.env `AP_COUNTRY=00`, the guest Wi-Fi without its own).
+pub const COUNTRY_FILE: &str = "/etc/patronus/country";
+
+fn country_path() -> PathBuf {
+    PathBuf::from(std::env::var("PATRONUS_COUNTRY_FILE").unwrap_or_else(|_| COUNTRY_FILE.into()))
+}
+
+/// `DE`, `US`: two ASCII capitals (the world domain `00` is not a country).
+pub fn valid_country(c: &str) -> bool {
+    c.len() == 2 && c.bytes().all(|b| b.is_ascii_uppercase())
+}
+
+/// The country chosen for this router, None while none was set.
+pub fn read_country() -> Option<String> {
+    read_country_at(&country_path())
+}
+
+pub fn read_country_at(path: &Path) -> Option<String> {
+    let t = std::fs::read_to_string(path).ok()?;
+    let c = t.trim().to_ascii_uppercase();
+    valid_country(&c).then_some(c)
+}
+
+/// Store the country (atomically, world-readable: it is not a secret).
+pub fn write_country_at(path: &Path, country: &str) -> Result<()> {
+    let c = country.trim().to_ascii_uppercase();
+    if !valid_country(&c) {
+        return Err(invalid("country is a two-letter code (e.g. US, DE)"));
+    }
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d).map_err(|e| invalid(format!("{}: {e}", d.display())))?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, format!("{c}\n"))
+        .map_err(|e| invalid(format!("{}: {e}", tmp.display())))?;
+    std::fs::rename(&tmp, path).map_err(|e| invalid(format!("{}: {e}", path.display())))?;
+    Ok(())
+}
+
+pub fn write_country(country: &str) -> Result<()> {
+    write_country_at(&country_path(), country)
+}
+
+/// The time zone configured on this system (`/etc/timezone`, else the target of `/etc/localtime`), None when there is none.
+pub fn configured_timezone(etc: &Path) -> Option<String> {
+    if let Ok(t) = std::fs::read_to_string(etc.join("timezone")) {
+        let t = t.trim();
+        if !t.is_empty() {
+            return Some(t.to_string());
+        }
+    }
+    let l = std::fs::read_link(etc.join("localtime")).ok()?;
+    let l = l.to_string_lossy();
+    l.split("zoneinfo/").nth(1).map(str::to_string)
+}
+
+/// Country of a time zone from the system's own `zone.tab` (`CC<TAB>coordinates<TAB>Zone/Name`): nothing is hard-coded here.
+/// A zone listed under several countries is not guessed (None); the form leaves the field empty then.
+pub fn tz_country(tz: &str, zone_tab: &Path) -> Option<String> {
+    let t = std::fs::read_to_string(zone_tab).ok()?;
+    let mut found: Option<String> = None;
+    for l in t.lines().filter(|l| !l.starts_with('#')) {
+        let mut f = l.split('\t');
+        let (cc, _, zone) = (f.next()?, f.next(), f.next());
+        if zone == Some(tz) && valid_country(cc) {
+            if found.as_deref().is_some_and(|x| x != cc) {
+                return None;
+            }
+            found = Some(cc.to_string());
+        }
+    }
+    found
+}
+
+/// The country a form should suggest: the one already chosen, else the one of the configured time zone.
+pub fn suggested_country() -> Option<String> {
+    read_country().or_else(|| {
+        let tz = configured_timezone(Path::new("/etc"))?;
+        tz_country(&tz, Path::new("/usr/share/zoneinfo/zone.tab"))
+    })
+}
+
 impl Paths {
     /// This unit's Wi-Fi is the `ap` backend (router-tier access point).
     pub fn present(&self) -> bool {
@@ -1325,7 +1408,13 @@ pub fn view(f: &EnvFile) -> WifiConfig {
         "" | "auto" => "auto".to_string(),
         c => c.to_string(),
     };
-    let country = f.get("AP_COUNTRY").unwrap_or("00").trim().to_string();
+    let mut country = f.get("AP_COUNTRY").unwrap_or("00").trim().to_string();
+    if country.is_empty() || country == "00" {
+        // the radio has none of its own: the router's chosen country (first-run form / installer answer file) applies
+        if let Some(c) = read_country() {
+            country = c;
+        }
+    }
     WifiConfig {
         country_unset: country.is_empty() || country == "00",
         country,
@@ -3431,6 +3520,33 @@ mod tests {
 
     fn sample() -> EnvFile {
         parse("# Unit header\nAP_COUNTRY=US\nAP_CHAN24=auto\nAP_CHAN5=149\nAP_HT5=80\nAP_SSIDS=\"p hs\"\nSSID_p='Plat 9' KEY_p=secretpw1 SEC_p=wpa2\nSSID_hs='Hogs' KEY_hs=secretpw2 SEC_hs=wpa2\nAP_ADDR=\nSSID_old=Old KEY_old=oldpass12\n")
+    }
+
+    #[test]
+    fn country_file_and_time_zone_suggestion() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("country");
+        assert_eq!(read_country_at(&p), None);
+        assert!(write_country_at(&p, "de").is_ok());
+        assert_eq!(read_country_at(&p).as_deref(), Some("DE"));
+        for bad in ["", "D", "DEU", "00", "1A"] {
+            assert!(write_country_at(&p, bad).is_err(), "{bad}");
+        }
+        let zt = d.path().join("zone.tab");
+        std::fs::write(&zt, "# c\nDE\t+5230+01322\tEurope/Berlin\nUS\t+404251-0740023\tAmerica/New_York\nXX\t+0+0\tShared/Zone\nYY\t+0+0\tShared/Zone\n").unwrap();
+        assert_eq!(tz_country("Europe/Berlin", &zt).as_deref(), Some("DE"));
+        assert_eq!(tz_country("America/New_York", &zt).as_deref(), Some("US"));
+        assert_eq!(
+            tz_country("Shared/Zone", &zt),
+            None,
+            "ambiguous: never guessed"
+        );
+        assert_eq!(tz_country("UTC", &zt), None);
+        std::fs::write(d.path().join("timezone"), "Europe/Berlin\n").unwrap();
+        assert_eq!(
+            configured_timezone(d.path()).as_deref(),
+            Some("Europe/Berlin")
+        );
     }
 
     #[test]

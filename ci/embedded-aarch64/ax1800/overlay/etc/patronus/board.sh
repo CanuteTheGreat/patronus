@@ -51,4 +51,8 @@ AP_SSIDS= AP_ADDR= AP_GW= AP_DNS=
 # time zone of every hour/window setting above (POSIX TZ string; no zoneinfo on the image): ap.env sets the unit's own
 AP_TZ=UTC0
 [ -f /etc/patronus/ap.env ] && . /etc/patronus/ap.env
+# no country on the unit's own ap.env: the router's chosen country (first-run form), else the world domain 00
+if [ "${AP_COUNTRY:-00}" = 00 ] && [ -s /etc/patronus/country ]; then
+  c=$(head -c 2 /etc/patronus/country | tr a-z A-Z); case $c in [A-Z][A-Z]) AP_COUNTRY=$c;; esac
+fi
 export TZ="${AP_TZ:-UTC0}"

@@ -227,6 +227,7 @@ either the installer refuses, because the system would be unreachable. Make a ha
 [global]
 keyboard = "us"
 timezone = "Europe/Berlin"
+wifi_country = "DE"                       # optional two-letter Wi-Fi regulatory country, stored in /etc/patronus/country; omit it and the Wi-Fi page warns until it is set
 hostname = "patronus-1.example.com"
 email = "ops@example.com"
 root_password_hash = "$6$....."          # console login; omit if you only want key login
