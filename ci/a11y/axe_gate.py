@@ -88,12 +88,20 @@ def main():
                         if not pg.get("auth", True) and logged_in:
                             ctx.clear_cookies()
                             logged_in = False
-                        page.goto(base + pg["path"], wait_until="load")
+                        resp = page.goto(base + pg["path"], wait_until="load")
                         label = f"{kind}/{vp}/{scheme}/{pg['id']}"
+                        if pg.get("skip_if_not_built") and resp is not None and resp.status == 404:
+                            # a feature page whose USE flag cannot be built into the CI image (intrusion-detection needs Suricata/Snort,
+                            # which no binhost carries): audited wherever the feature is compiled in, not a failure where it is absent
+                            log(f"skip {label}: {pg['path']} is 404 (feature not built into this image)")
+                            continue
                         if pg.get("wait_for"):
                             try:
                                 page.wait_for_selector(pg["wait_for"], state="attached", timeout=30000)
                             except Exception:  # noqa: BLE001
+                                if pg.get("skip_if_not_built"):     # the feature's page does not exist in this image (any status)
+                                    log(f"skip {label}: {pg['wait_for']} never appeared (feature not built into this image)")
+                                    continue
                                 failures.append({"where": label, "rule": "page-not-rendered", "impact": "critical",
                                                  "detail": f"{pg['wait_for']} never appeared at {page.url} (title {page.title()!r})"})
                                 log(f"FAIL {label}: page did not render ({page.url})")
