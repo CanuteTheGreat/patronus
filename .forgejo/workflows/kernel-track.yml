@@ -3,7 +3,7 @@ name: Router kernels track their LTS line (embedded pin + root-on-ZFS)
 # The embedded tier boots OpenWrt's kernel rebuilt at the newest patch of the pinned LTS line (ci/embedded-openwrt/kernel.pin).
 # This job is the lag alarm: it is red when kernel.org has a newer patch release of the line than the pin for more than
 # MAX_LAG_DAYS, or when a recent OpenWrt release carries a newer LTS line than the pin (LINE-BEHIND). The remedy is the daily
-# scheduled agent task described in ci/embedded-openwrt/README.md "Chain": --bump on a branch, build, gates, ff-merge, then
+# project's `kernel-track` job (a daily ctg-job on the agent host that queues the work item) described in ci/embedded-openwrt/README.md "Chain": --bump on a branch, build, gates, ff-merge, then
 # prompt one-at-a-time AP flashes (no fixed time window: kernel bumps are security fixes). Nothing depends on Hermes.
 # Also runs the host tests of the tracker (feeds it local release data).
 # Job zfs-lag: the standard/full tiers default to root-on-ZFS with USE=dist-kernel, so a kernel newer than the OpenZFS module supports is held back

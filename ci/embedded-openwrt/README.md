@@ -19,7 +19,7 @@ Detection is the CI workflow `.forgejo/workflows/kernel-track.yml` (daily 09:23 
 `kernel-track.sh --check`, red = the pin lags kernel.org by more than 3 days (**LAG**) or a recent OpenWrt release carries a newer LTS line (**LINE-BEHIND**;
 `LINE-GAP` is the green "no OpenWrt release carries it yet" state, see `kernel.pin` "What current means").
 
-The remedy is a **scheduled agent task** (a Claude Code scheduled task on the project agent host, daily; it replaced the Hermes `kernel-track` cron). Each run:
+The remedy is the project's **`kernel-track` job**: a daily ctg-job on the agent host (`ctg-job@kernel-track`, it replaced the Hermes `kernel-track` cron) that runs `kernel-track.sh --bump` and, when kernel.org has a newer patch, queues one work item for the agent work queue. The work item does:
 1. `kernel-track.sh --bump` on a fresh clone; no output = current = stop. Otherwise branch `kernel-bump-<ver>`.
 2. `tests/prep-check.sh ax1800 virt slate` in a debian:trixie container on an rw-man x86_64 host (minutes; shows every OpenWrt kernel patch that no longer
    applies), then `build-owrt.sh` for the three targets (one container per target, rw-man hosts, never on the agent host itself).

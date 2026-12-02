@@ -1970,7 +1970,7 @@ same AQL/ATF patches). The line is configuration (`KERNEL_LINE` in `kernel.pin`)
   18 of 596 armsr and 18 of 629 ath79 patches no longer apply) while every board package, kmod and the Wi-Fi SDK pin is built from the release tag. So 6.12.x at the
   newest patch IS current today, and the daily check prints `LINE-GAP` until an OpenWrt release carries 6.18 and `LINE-BEHIND` (red) from that day on. The same rule
   is written in `kernel.pin`. Moving to an OpenWrt `main` snapshot for 6.18 earlier is an owner decision (unreleased userland on the routers), not made here.
-- the daily scheduled agent task (it replaced the Hermes `kernel-track` cron; nothing depends on Hermes) runs `--bump` and, on a newer patch, does the whole chain: build per
+- the project's daily `kernel-track` job (`ctg-job@kernel-track` on the agent host; it replaced the Hermes cron, nothing depends on Hermes) runs `--bump` and, on a newer patch, queues one work item that does the whole chain: build per
   board (`build-owrt.sh ax1800|virt|slate`), upload the artefacts as Forgejo generic packages (`publish-pins.py` also moves `stock.pin`, `kmods.pin`, `sdk.pin`,
   `wifi-kmods.pin`), run the gates, ff-merge, build the per-unit AP images and flash the house APs promptly, one at a time (.10 first, the other AP serving, rollback armed).
   There is no fixed night window: kernel bumps carry security fixes and ship when proven (`ci/embedded-openwrt/README.md` "Chain").
