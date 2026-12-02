@@ -38,7 +38,7 @@ jobs:
           REGISTRY_CACHE_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
         run: |
           rw_docker_build() { # shared BuildKit registry cache (rw-build-cache hub); plain docker build when unavailable
-            if curl -fsS -m 5 http://10.1.10.103:8088/ci/docker-build.sh -o /tmp/rw-docker-build.sh 2>/dev/null; then sh /tmp/rw-docker-build.sh "$@"; else shift; docker build "$@"; fi
+            if [ -n '${{ vars.RW_CACHE_PIN }}' ] && [ -n '${{ vars.RW_CACHE_HUB_HTTPS }}' ] && curl -fsS -m 10 -k --pinnedpubkey '${{ vars.RW_CACHE_PIN }}' 'https://${{ vars.RW_CACHE_HUB_HTTPS }}/ci/docker-build.sh' -o /tmp/rw-docker-build.sh 2>/dev/null; then sh /tmp/rw-docker-build.sh "$@"; else shift; docker build "$@"; fi
           }
           attempt=1
           until rw_docker_build patronus-ci-base -f Dockerfile.ci-base -t git.canutethegreat.com/canutethegreat/patronus-ci-base:latest .; do
