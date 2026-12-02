@@ -225,7 +225,7 @@ async fn guest_page_and_api_validate_apply_undo_and_keep_secrets() {
             &c,
             Method::PUT,
             "/api/svc/guest",
-            Some(json!({"vlan_id": 40, "address": "10.40.0.1/24", "client_down_kbit": 5000, "wifi": true, "wifi_psk": "hunter2-hunter2"})),
+            Some(json!({"vlan_id": 40, "address": "10.40.0.1/24", "client_down_kbit": 5000, "wifi": true, "wifi_psk": "hunter2-hunter2", "wifi_country": "DE"})),
         )
         .await;
     assert_eq!(s, StatusCode::OK, "{b}");
