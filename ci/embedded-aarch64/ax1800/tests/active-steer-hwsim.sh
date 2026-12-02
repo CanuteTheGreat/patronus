@@ -364,7 +364,8 @@ chk move-reached-B-in-time $okt "on B after ${rt}s (AAFTER=$AAFTER, allowed $((A
 chk move-no-disconnect $([ "$dis" = 0 ] && echo 1 || echo 0) "CTRL-EVENT-DISCONNECTED events: $dis"
 chk move-ping-gap $([ "$gap" -le $GAPMAX ] && echo 1 || echo 0) "lost=$lost max_gap_ms=$gap (limit $GAPMAX), replies=$rcv"
 chk move-bss-tm-resp-0 $([ "$tmr" -ge 1 ] && echo 1 || echo 0) "hostapd BSS-TM-RESP status_code=0 events: $tmr"
-tb=$(first_t btm A $T0 $T1); td=$(first_t departed A $T0 $T1); tl=; for i in $(seq 25); do tl=$(first_t landed A $T0 $((T1 + 60))); [ -n "$tl" ] && break; sleep 1; done  # B's peer-link share of its stations arrives up to ~10 s after the move
+tb=$(first_t btm A $T0 $T1); td=; for i in $(seq 25); do td=$(first_t departed A $T0 $((T1 + 60))); [ -n "$td" ] && break; sleep 1; done  # A records the departure when its own station list drops the client: on a loaded runner that is after the 8 s settle window (run 6000/6005: btm recorded, departed@-)
+tl=; for i in $(seq 25); do tl=$(first_t landed A $T0 $((T1 + 60))); [ -n "$tl" ] && break; sleep 1; done  # B's peer-link share of its stations arrives up to ~10 s after the move
 ord=0; [ -n "$tb" ] && [ -n "$td" ] && [ "$tb" -le "$td" ] && ord=1
 chk move-decisions-btm-then-departed $ord "A decisions btm@${tb:--} departed@${td:--}; history btm-answer accepted: $(grep -c '"event":"btm-answer".*accepted' $W/db-A/history 2>/dev/null)"
 ld=0; [ -n "$td" ] && [ -n "$tl" ] && [ "$td" -le "$tl" ] && ld=1
