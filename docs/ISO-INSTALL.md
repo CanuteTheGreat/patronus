@@ -360,11 +360,19 @@ of the newest OpenZFS release the image may use, and says whether lifting the ma
 **Disk encryption: never a passphrase at boot.** A firewall must come up with nobody at the console, so Patronus decides by itself:
 
 * a **working TPM 2.0** (the installer seals and unseals a throw-away value as a self-test, so a TPM that is present but broken does not count) and ZFS ->
-  the pool is **natively encrypted** (AES-256-GCM); its random 256-bit key is **sealed to the TPM** (policy: PCR 7 = Secure Boot state; the blobs
+  **and Secure Boot enabled, in user mode and measured** (PCR 7 non-zero) -> the pool is **natively encrypted** (AES-256-GCM); its random 256-bit key is **sealed to the TPM** (policy: PCR 7 = Secure Boot state; the blobs
   are `/etc/tpm-unlock/key.{pub,priv}` and are also inside the initramfs). The initramfs (dracut module `tpm-unlock`) unseals it and loads it:
   the system boots unattended. The installer prints a **recovery key** (the same key as 64 hex digits) once on the last page and in the
   installer log; it is stored nowhere. If the TPM ever refuses (board replaced, firmware change that alters PCR 7, disk moved to another machine) the
   boot stops at the standard ZFS key prompt on the console and accepts the recovery key.
+* **a working TPM but Secure Boot off, in setup mode, not measured, or BIOS boot** -> the disk is **not encrypted** and the installer says why. With Secure Boot
+  off PCR 7 is the same constant on every boot, so a key sealed to it is released to ANY operating system started from a USB stick on that machine: it would only
+  look like encryption. Enable Secure Boot (user mode, keys enrolled) in the firmware and install again. An administrator who accepts the weaker guarantee (a
+  stolen *disk* stays unreadable, a stolen *machine* does not) sets `[disk] encryption = "tpm-no-secureboot"` in the answer file; the installer then reports
+  `encrypted (disk-theft protection ONLY ...)` (never plain "encrypted"), and `/etc/tpm-unlock/state` records `"secureboot_bound": false` for the installed system.
+  Extra PCRs are a profile choice (`tpm_pcrs = "7,11"`, for example 11 on a unified kernel image that measures kernel, initrd and command line there); PCRs that
+  change with every firmware or boot-loader update (0, 2, 4) are refused, because a failed unseal means a prompt on a firewall. A signed-policy seal (PolicyAuthorize
+  over a signed PCR 11 prediction) needs a unified kernel image boot path and is not implemented yet.
 * **no TPM, a broken TPM, or the XFS fallback** -> the disk is **not encrypted** and nothing is asked at boot. The installer says so on the disk page,
   in the plan and in its log (`Disk encryption: NOT encrypted: <reason>`).
 * Not offered for Patronus: passphrase-encrypted ZFS and XFS-in-LUKS (both need a typed passphrase at every boot). An answer file with a `passphrase` is rejected.

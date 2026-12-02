@@ -1,6 +1,7 @@
 # Patronus QEMU matrix additions (sourced by common/ci-run.sh after the shared matrix; owner rules 2026-10-29 / 2026-11-03):
 #   ZFS is the default root file system from 8 GB RAM; below that (or without a ZFS module) plain XFS; ext4 only by hand.
-#   Encryption: only with a working TPM 2.0 (swtpm), unlocked by the initramfs with nobody at the console; without a TPM: not encrypted, no prompt.
+#   Encryption: only with a working TPM 2.0 (swtpm) AND a measured Secure Boot chain (or the answer file's explicit "tpm-no-secureboot", which the TPM runs
+#   below use because QEMU has no Secure Boot), unlocked by the initramfs with nobody at the console; otherwise: not encrypted, no prompt.
 if [ "$ARCH" = x86_64 ]; then
   # 2026-11-08: guests are 5120 MB + explicit --fs zfs, not --mem 8192: rw-man-01's kvm-x86_64 job cap is 6g (shared host budget, unchanged), and qemu with an
   # 8 GB guest + the unsquashfs/ZFS page cache got the guest OOM-killed mid-extract (runs 811..851, 'installer-finished timeout' at 'Copying the system').
@@ -15,6 +16,9 @@ if [ "$ARCH" = x86_64 ]; then
     # (/workspace/CanuteTheGreat/patronus/iso-out/evidence/) the old name 'uefi-usb-auto-xfs-fallback-lowram-tpm' made that path 108 bytes, so the installed
     # boot never got a serial socket (runs 851, 855: "QEMU never created its serial socket in 3 tries"). Keep entry names <= 36 characters.
     "uefi-usb-auto-xfs-lowram-tpm|--mode uefi --media usb --flow auto --mem 4096 --tpm swtpm --restarts 1"
+    # the guest has no Secure Boot: without the answer file's explicit "tpm-no-secureboot" the installer must REFUSE to seal the TPM key (a key sealed to a
+    # constant PCR 7 would be released to any OS started on the machine): NOT encrypted, no prompt, boots unattended (owner rule: no insecure auto-unlock)
+    "uefi-usb-auto-zfs-tpm-needs-sb|--mode uefi --media usb --flow auto --fs zfs --zfs-raid single --mem 5120 --tpm swtpm --tpm-sb-required"
     # ZFS mirror, two disks, guided installer on the serial line
     "uefi-usb-auto-zfs-mirror|--mode uefi --media usb --flow auto --fs zfs --zfs-raid mirror --mem 5120 --tpm swtpm"
     # ext4 stays reachable as a manual choice, never the default

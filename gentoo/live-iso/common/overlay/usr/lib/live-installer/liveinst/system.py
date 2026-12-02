@@ -526,9 +526,11 @@ def default_config(profile):
     return c
 
 
-def apply_encryption_policy(profile, c, tpm_ok=None):
+def apply_encryption_policy(profile, c, tpm_ok=None, sb=None):
     """profile encryption = \"tpm-or-none\" (appliances): ZFS is encrypted only when a working TPM 2.0 can unlock it unattended, otherwise NOT
-    encrypted. No passphrase prompt at boot, ever. Sets zfs_encrypt / zfs_keymode / enc_why (shown on the disk page)."""
+    encrypted. No passphrase prompt at boot, ever. The TPM key is sealed only to a measured Secure Boot chain; with Secure Boot off the disk is NOT encrypted
+    unless the answer file accepts TPM-only binding (encryption = "tpm-no-secureboot"). Sets zfs_encrypt / zfs_keymode / enc_why (shown on the disk page)
+    and tpm_weak (sealed without Secure Boot: written to /etc/tpm-unlock/state)."""
     if profile.get("encryption") != "tpm-or-none":
         return
     c["zfs_keymode"], c["zfs_passphrase"] = "tpm", ""
@@ -539,8 +541,9 @@ def apply_encryption_policy(profile, c, tpm_ok=None):
     if want == "none":
         c["zfs_encrypt"], c["enc_why"] = False, "NOT encrypted: switched off in the answer file"
         return
-    ok, why = tpmunlock.decide(profile, tpm_ok)
+    ok, why, weak, weak_why = tpmunlock.evaluate(profile, tpm_ok, sb, want == tpmunlock.OPT_IN)
     c["zfs_encrypt"], c["enc_why"] = ok, why
+    c["tpm_weak"], c["tpm_weak_reason"] = weak, weak_why
 
 
 def _default_config(profile, fs, fs_why):
@@ -622,7 +625,7 @@ def config_from_answers(profile, path):
     enc = d.get("encryption", d.get("encrypt", False))
     if profile.get("encryption") == "tpm-or-none":
         # appliance: encryption is decided by the machine (TPM present and working -> encrypted + unattended, else none); "auto" | "none" only
-        c["enc_request"] = enc if enc in ("auto", "none") else ("none" if enc is False and "encryption" in d else "auto")
+        c["enc_request"] = enc if enc in ("auto", "none", tpmunlock.OPT_IN) else ("none" if enc is False and "encryption" in d else "auto")
         if d.get("passphrase"):
             c["enc_passphrase_given"] = True
         apply_encryption_policy(profile, c)

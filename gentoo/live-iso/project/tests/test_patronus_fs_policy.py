@@ -36,9 +36,14 @@ class PatronusFs(unittest.TestCase):
 
     def test_encryption_decision(self):
         c = {"fs": "zfs"}
-        system.apply_encryption_policy(PROFILE, c, (True, "tpm ok"))
+        sb_ok = {"efi": True, "enabled": True, "user_mode": True, "measured": True, "ok": True, "why": ""}
+        sb_off = dict(sb_ok, enabled=False, ok=False, why="Secure Boot is OFF in the firmware")
+        system.apply_encryption_policy(PROFILE, c, (True, "tpm ok"), sb_ok)
         self.assertEqual((c["zfs_encrypt"], c["zfs_keymode"], c["zfs_passphrase"]), (True, "tpm", ""))
-        system.apply_encryption_policy(PROFILE, c, (False, "no TPM 2.0 device"))
+        c = {"fs": "zfs"}
+        system.apply_encryption_policy(PROFILE, c, (True, "tpm ok"), sb_off)     # no insecure auto-unlock: Secure Boot off = not encrypted
+        self.assertFalse(c["zfs_encrypt"]); self.assertIn("Secure Boot", c["enc_why"])
+        system.apply_encryption_policy(PROFILE, c, (False, "no TPM 2.0 device"), sb_ok)
         self.assertFalse(c["zfs_encrypt"])
         self.assertIn("NOT encrypted", c["enc_why"])
 
