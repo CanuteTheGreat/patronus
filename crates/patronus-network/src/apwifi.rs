@@ -3290,6 +3290,23 @@ pub fn parse_station_dump(ifname: &str, text: &str) -> Vec<Value> {
                     m.insert("tx_bytes".into(), json!(n));
                 }
             }
+            // Link-quality counters for monitoring collectors (Rustinion wireless monitoring):
+            // frames retried / dropped after all retries, packets, the averaged signal.
+            "tx packets" | "rx packets" | "tx retries" | "tx failed" | "rx drop misc" => {
+                if let Some(n) = num(v) {
+                    m.insert(k.trim().replace( , "_"), json!(n));
+                }
+            }
+            "signal avg" => {
+                if let Some(n) = num(v) {
+                    m.insert("signal_avg_dbm".into(), json!(n));
+                }
+            }
+            "expected throughput" => {
+                if let Some(f) = v.trim_end_matches("Mbps").trim().parse::<f64>().ok() {
+                    m.insert("expected_throughput_mbps".into(), json!(f));
+                }
+            }
             _ => {}
         }
     }
@@ -4970,6 +4987,20 @@ mod tests {
         assert_eq!(v[0]["band"], "5 GHz");
         assert!(v[0]["tx_rate"].as_str().unwrap().starts_with("1200.9"));
         assert_eq!(v[1]["signal_dbm"], -70);
+        assert!(v[1].get("tx_failed").is_none(), "absent counters are not invented");
+    }
+
+    #[test]
+    fn station_dump_link_counters() {
+        let t = "Station 28:18:78:00:00:01 (on wl5-p)\n\trx packets:\t8051\n\ttx packets:\t6476\n\ttx retries:\t3\n\ttx failed:\t6\n\trx drop misc:\t2\n\tsignal:  \t-34 dBm\n\tsignal avg:\t-36 dBm\n\texpected throughput:\t5.242Mbps\n";
+        let v = parse_station_dump("wl5-p", t);
+        assert_eq!(v[0]["tx_packets"], 6476);
+        assert_eq!(v[0]["rx_packets"], 8051);
+        assert_eq!(v[0]["tx_retries"], 3);
+        assert_eq!(v[0]["tx_failed"], 6);
+        assert_eq!(v[0]["rx_drop_misc"], 2);
+        assert_eq!(v[0]["signal_avg_dbm"], -36);
+        assert_eq!(v[0]["expected_throughput_mbps"], 5.242);
     }
 
     #[test]
