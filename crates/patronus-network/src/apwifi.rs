@@ -4987,7 +4987,10 @@ mod tests {
         assert_eq!(v[0]["band"], "5 GHz");
         assert!(v[0]["tx_rate"].as_str().unwrap().starts_with("1200.9"));
         assert_eq!(v[1]["signal_dbm"], -70);
-        assert!(v[1].get("tx_failed").is_none(), "absent counters are not invented");
+        assert!(
+            v[1].get("tx_failed").is_none(),
+            "absent counters are not invented"
+        );
     }
 
     #[test]
