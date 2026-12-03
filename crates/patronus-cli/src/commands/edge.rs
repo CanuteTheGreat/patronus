@@ -112,6 +112,11 @@ pub mod agent {
         }
     }
 
+    /// Whether the agent re-pins the configured endpoint before probing.
+    pub fn should_reassert(st: &PeerSteer) -> bool {
+        !st.confirmed || st.bad_rounds > 0
+    }
+
     /// Next steering decision for one peer given what we observe.
     /// `hs` = unix time of the latest handshake (0 = never), `n` = number of
     /// endpoints. Returns true when the endpoint index changed.
@@ -518,9 +523,12 @@ pub mod agent {
         for p in &peers {
             if let (Some(site), Some(ip)) = (p["site_id"].as_str(), p["overlay_ip"].as_str()) {
                 // Authenticated packets from the old path may roam WireGuard
-                // back after a switch. Reassert only unconfirmed multi-path
-                // trials; confirmed peers retain normal WireGuard roaming.
-                if let Some(s) = st.steer.get(site).filter(|s| !s.confirmed) {
+                // back after a switch. Reassert unconfirmed multi-path trials
+                // and confirmed peers whose last round got no ping answer (a
+                // roam onto the dead uplink would otherwise wait for the dead
+                // rounds or the failback trial); a confirmed peer that still
+                // answers keeps normal WireGuard roaming.
+                if let Some(s) = st.steer.get(site).filter(|s| should_reassert(s)) {
                     if let Some(eps) = p["endpoints"].as_array().filter(|v| v.len() > 1) {
                         if let (Some(key), Some(ep)) = (
                             p["public_key"].as_str(),
@@ -722,6 +730,29 @@ pub mod agent {
                 ..Default::default()
             };
             assert!(!steer(&mut one, 1, 0, 9999, false));
+        }
+
+        #[test]
+        fn a_confirmed_peer_that_stopped_answering_gets_its_endpoint_reasserted() {
+            let ok = PeerSteer {
+                idx: 1,
+                confirmed: true,
+                ..Default::default()
+            };
+            assert!(
+                !should_reassert(&ok),
+                "an answering peer keeps WireGuard roaming"
+            );
+            let quiet = PeerSteer {
+                bad_rounds: 1,
+                ..ok.clone()
+            };
+            assert!(should_reassert(&quiet));
+            let trial = PeerSteer {
+                confirmed: false,
+                ..ok
+            };
+            assert!(should_reassert(&trial));
         }
 
         #[test]
