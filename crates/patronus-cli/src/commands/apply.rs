@@ -64,11 +64,44 @@ pub struct ApplyOptions {
 /// store the boot unit created.
 pub async fn open_store(db: Option<&Path>) -> anyhow::Result<ConfigStore> {
     let path = db.map(PathBuf::from).unwrap_or_else(store::default_db_path);
+    // Hand the file to the service user BEFORE the first (migrating) open, not after it: patronus-web
+    // starts while applyd/the boot apply is still migrating, and a root-owned database (SQLite also
+    // gives its journal the owner of the database file) makes the web's first write fail with
+    // "attempt to write a readonly database" and the web UI exits (live-iso server-openrc runs
+    // 5598..6018: the live session's web UI never answered). An empty file is a valid new database.
+    precreate_for_dir_owner(&path);
     let s = ConfigStore::open(&path)
         .await
         .map_err(|e| anyhow::anyhow!("config store {}: {e}", path.display()))?;
     hand_to_dir_owner(&path);
     Ok(s)
+}
+
+/// Root, store directory owned by the service user, no database yet: create the empty file and
+/// give it to that user, so every later writer (root migrating, the web as the service user) can write it.
+fn precreate_for_dir_owner(path: &Path) {
+    let Ok(me) = std::fs::metadata("/proc/self") else {
+        return;
+    };
+    if me.uid() != 0 || path.exists() {
+        hand_to_dir_owner(path);
+        return;
+    }
+    let Some(dir) = path.parent() else { return };
+    let Ok(d) = std::fs::metadata(dir) else {
+        return;
+    };
+    if d.uid() == 0 {
+        return;
+    }
+    if std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .is_ok()
+    {
+        hand_to_dir_owner(path);
+    }
 }
 
 fn hand_to_dir_owner(path: &Path) {

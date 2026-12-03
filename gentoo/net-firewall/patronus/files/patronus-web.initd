@@ -35,6 +35,18 @@ start_pre() {
 		/var/lib/patronus
 	checkpath --directory --owner ${command_user} --mode 0700 \
 		/etc/patronus/tls
+	# patronus-applyd (root) creates, migrates and hands over the config store, and binds its socket
+	# only after that. `use patronus-applyd` orders just the daemon's LAUNCH: a web UI that opens the
+	# store meanwhile gets a read-only connection (SQLite falls back to read-only when the file is not
+	# writable for it at open time) and dies with "attempt to write a readonly database" while seeding
+	# (live ISO "Try it live", daily live-iso server-openrc runs 5598..6018: the web UI never answered).
+	# Wait (bounded) for the socket while applyd is starting.
+	local n=0
+	while [ "${n}" -lt 180 ] && [ ! -S "${PATRONUS_APPLYD_SOCKET:-/run/patronus/applyd.sock}" ] \
+		&& { service_started patronus-applyd || service_starting patronus-applyd; }; do
+		sleep 1
+		n=$((n + 1))
+	done
 	# a store created by root (boot apply) would make the first write fail with "readonly database"
 	for f in /var/lib/patronus/config.db /var/lib/patronus/config.db-wal /var/lib/patronus/config.db-shm; do
 		[ -e "$f" ] && chown ${command_user} "$f"
