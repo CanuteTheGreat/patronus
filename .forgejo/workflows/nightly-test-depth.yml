@@ -177,7 +177,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
     container:
       image: catthehacker/ubuntu:act-latest
-      options: --memory 6g --memory-swap 6g --cpus 3
+      options: --memory 3g --memory-swap 3g --cpus 3
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
