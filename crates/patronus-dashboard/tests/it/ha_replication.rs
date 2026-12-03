@@ -64,8 +64,10 @@ async fn start_cluster(n: usize) -> Vec<Node> {
                 id.clone(),
                 addrs[i].parse().unwrap(),
                 peers,
-                Duration::from_millis(400),
-                Duration::from_millis(100),
+                // The whole `it` binary (52 tests) shares one loaded CI core
+                // set; 400/100 ms flapped leadership for >15 s there (run 6203).
+                Duration::from_millis(1500),
+                Duration::from_millis(250),
             )
             .with_advertise_addr(addrs[i].clone())
             .with_replication(
@@ -92,7 +94,7 @@ async fn start_cluster(n: usize) -> Vec<Node> {
 }
 
 async fn wait_leader(nodes: &[&Node]) -> usize {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(45);
     loop {
         let leaders: Vec<usize> = nodes
             .iter()
@@ -161,7 +163,7 @@ async fn wait_sites(n: &Node, want: &BTreeSet<String>) {
 
 /// Replicate through `n`, retrying while leadership is changing. The server
 /// answers 503 "leadership changed before the write committed; retry" when a
-/// heartbeat is late (400 ms election timeout on a loaded CI runner); that is
+/// heartbeat is late (election timeout on a loaded CI runner); that is
 /// the documented contract, so a client retries instead of failing.
 async fn replicate_retry(n: &Node, op: ReplicatedOp) {
     let deadline = Instant::now() + Duration::from_secs(15);
