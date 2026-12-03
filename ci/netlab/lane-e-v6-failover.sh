@@ -299,7 +299,10 @@ scenario() { # BACKEND: failover, withdrawn prefix, failback
   nl_api GET /svc/v6follow >/dev/null
   grep -q '"withdrawn"' "$NL_OUT" || fail "[${be}] the page does not list the lost prefix as withdrawn: $(cat "$NL_OUT")"
   # the client's own address of the lost prefix is deprecated now, so it stays unused
-  C ip -6 -o addr show dev lan0 scope global | grep "inet6 $P1:" | grep deprecated >/dev/null || fail "[${be}] the client still prefers the lost prefix"
+  # the kernel flags the address "deprecated" from its own timer, so a one-shot read right after the RA can see preferred_lft 0sec without the
+  # flag yet (run 6076 dnsmasq): accept either, and give the flag a few seconds
+  client_p1_deprecated() { C ip -6 -o addr show dev lan0 scope global | grep "inet6 $P1:" | grep -Eq 'deprecated|preferred_lft 0sec'; }
+  wait_for "[${be}] the client's address of the lost prefix is deprecated (stays unused)" 10 client_p1_deprecated
   # settled: more connections never carry the wrong source into the backup's provider filter
   d1=$(bcp38_drops nl-isp2); d1=${d1:-0}
   for _ in 1 2 3 4 5 6; do client_uses "$P2" || fail "[${be}] connection through the backup failed"; done
