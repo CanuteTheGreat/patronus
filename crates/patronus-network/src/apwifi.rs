@@ -3294,7 +3294,7 @@ pub fn parse_station_dump(ifname: &str, text: &str) -> Vec<Value> {
             // frames retried / dropped after all retries, packets, the averaged signal.
             "tx packets" | "rx packets" | "tx retries" | "tx failed" | "rx drop misc" => {
                 if let Some(n) = num(v) {
-                    m.insert(k.trim().replace( , "_"), json!(n));
+                    m.insert(k.trim().replace(' ', "_"), json!(n));
                 }
             }
             "signal avg" => {
@@ -3303,7 +3303,7 @@ pub fn parse_station_dump(ifname: &str, text: &str) -> Vec<Value> {
                 }
             }
             "expected throughput" => {
-                if let Some(f) = v.trim_end_matches("Mbps").trim().parse::<f64>().ok() {
+                if let Ok(f) = v.trim_end_matches("Mbps").trim().parse::<f64>() {
                     m.insert("expected_throughput_mbps".into(), json!(f));
                 }
             }
