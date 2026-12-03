@@ -17,7 +17,7 @@
 # the following steps of a job that builds in its own job container.
 
 ci_rust_env() {
-  local arch tools mold_v=3.0.0 sccache_v=0.18.0 mold_sha sccache_sha
+  local arch tools mold_v=3.0.0 sccache_v=0.18.0 mold_sha sccache_sha mold_flags smoke smoke_rc
   arch=$(uname -m)
   case "$arch" in
     x86_64)
@@ -44,8 +44,22 @@ ci_rust_env() {
   }
   if fetch "https://github.com/rui314/mold/releases/download/v$mold_v/mold-$mold_v-$arch-linux.tar.gz" "$mold_sha" "$tools/mold-$mold_v"; then
     export PATH="$tools/mold-$mold_v/bin:$PATH"
-    export RUSTFLAGS="${CI_RUSTFLAGS:-} -C link-arg=-fuse-ld=mold"
-    echo "ci-rust-env: linker mold $mold_v"
+    # -B names the dir holding ld.mold, so gcc finds the linker even when a later step's PATH
+    # lacks it (run 6155, 2026-12-03, rw-man-00b: "collect2: fatal error: cannot find 'ld'"
+    # on the build scripts of proc-macro2/quote/libc although the image's /usr/bin/ld is fine).
+    mold_flags="-C link-arg=-fuse-ld=mold -C link-arg=-B$tools/mold-$mold_v/bin"
+    # Smoke-link once with exactly these flags: a mold that cannot link here is a speed aid
+    # that failed, never a reason to fail the build -> fall back to the default linker.
+    smoke=$(mktemp -d) && printf 'int main(void){return 0;}\n' > "$smoke/t.c" &&
+      cc -fuse-ld=mold -B"$tools/mold-$mold_v/bin" "$smoke/t.c" -o "$smoke/t" 2>/dev/null && "$smoke/t"; smoke_rc=$?
+    rm -rf "$smoke"
+    if [ "$smoke_rc" = 0 ]; then
+      export RUSTFLAGS="${CI_RUSTFLAGS:-} $mold_flags"
+      echo "ci-rust-env: linker mold $mold_v"
+    else
+      export RUSTFLAGS="${CI_RUSTFLAGS:-}"
+      echo "::warning::ci-rust-env: mold $mold_v cannot link on this host, using the default linker"
+    fi
   else
     export RUSTFLAGS="${CI_RUSTFLAGS:-}"
     echo "::warning::ci-rust-env: mold download failed, using the default linker"
