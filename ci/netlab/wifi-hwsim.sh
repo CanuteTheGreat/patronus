@@ -66,7 +66,7 @@ if [ -z "$C" ]; then
     `# refuses, and /dev/rfkill (misc major 10; the lane creates the node)` \
     --security-opt seccomp=unconfined --device-cgroup-rule 'c 10:* rmw' \
     --memory 2g --cpus 2 "$IMAGE" sleep infinity >/dev/null
-  docker exec "$C" bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq hostapd wpasupplicant iw nftables iproute2 curl python3 dnsmasq-base conntrack sqlite3 iputils-ping udhcpc iwd dbus-daemon >/dev/null'
+  docker exec "$C" bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq hostapd wpasupplicant iw nftables iproute2 curl python3 dnsmasq-base conntrack sqlite3 iputils-ping udhcpc iwd dbus-daemon strongswan-swanctl charon-systemd >/dev/null'
   docker exec "$C" mkdir -p /t
   docker cp "$BIN/patronus-cli" "$C:/t/patronus"; docker cp "$BIN/patronus-web" "$C:/t/patronus-web"
   docker cp ci/netlab/lib.sh "$C:/t/"; for s in $SCENARIOS; do docker cp "ci/netlab/$s" "$C:/t/"; done
