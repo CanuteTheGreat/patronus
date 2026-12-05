@@ -1072,7 +1072,10 @@ mod tests {
     #[test]
     fn wide_content_never_widens_the_page() {
         let fw = include_str!("../templates/firewall.html");
-        assert!(fw.contains(".fw-page .tab { display: none; overflow-x: auto; }"), "firewall tabs scroll their own table");
+        assert!(
+            fw.contains(".fw-page .tab { display: none; overflow-x: auto; }"),
+            "firewall tabs scroll their own table"
+        );
         let base = include_str!("../templates/base.html");
         assert!(
             base.contains(".content textarea, .content input, .content select {\n            max-width: 100%;"),
