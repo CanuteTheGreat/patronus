@@ -137,7 +137,7 @@ cat >"$NL_T/radvd-shim" <<'SH'
 #!/bin/sh
 PIDF=/run/radvd-netlab.pid
 alive() { [ -f $PIDF ] && kill -0 "$(cat $PIDF)" 2>/dev/null; }
-run() { ip netns exec nl-rtr /usr/sbin/radvd -C /etc/radvd.conf -p $PIDF; }
+run() { ip netns exec nl-rtr /usr/sbin/radvd -m stderr -C /etc/radvd.conf -p $PIDF; }
 case "$1" in
   start) alive || run ;;
   stop) alive && kill "$(cat $PIDF)"; rm -f $PIDF ;;
