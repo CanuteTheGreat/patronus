@@ -15,7 +15,7 @@ from liveinst import stages as ST  # noqa: E402
 from liveinst import useflags as UF  # noqa: E402
 
 PROFILE = {"name": "horcrux", "title": "Horcrux", "filesystems": ["ext4", "xfs", "zfs"], "swap_mb": 0, "network_mode": "management",
-           "services": [], "web_scheme": "https", "web_port": 8006, "default_hostname": "h.localdomain"}
+           "services": [], "web_scheme": "https", "web_port": 443, "default_hostname": "h.localdomain"}
 FW = dict(PROFILE, name="patronus", title="Patronus", filesystems=["xfs", "ext4"], network_mode="wan-lan")
 GOOD_PW = "Kx9!mQv2-tle-77Zp"
 HASH = "$6$salt$" + "a" * 86
@@ -557,10 +557,13 @@ class ConsoleMenuFlows(unittest.TestCase):
             CM.shutil.which = lambda n: "/usr/sbin/" + n
             self.prof["web_auth"] = "pam"
             c = self.console(["pxadmin", GOOD_PW, GOOD_PW, "y"])
+            restarted = []
+            c.restart_services = lambda svcs: restarted.append(tuple(svcs))
             c.reset_password()
             flat = [x if isinstance(x, str) else " ".join(x) for x in calls]
             self.assertTrue(any("chpasswd" in x and "pxadmin" in x for x in flat), flat)
             self.assertIn("faillock --user pxadmin --reset", flat)
+            self.assertEqual(restarted, [(c.web,)], "the web service's in-memory login throttle must be cleared by a restart")
             self.assertIn("faillock --user root --reset", flat)
             self.assertLess(next(i for i, x in enumerate(flat) if "chpasswd" in x), flat.index("faillock --user pxadmin --reset"))
             # no faillock tool (PAM-less tier): the reset still works and runs nothing else
@@ -622,7 +625,7 @@ def tiny_meta():
 
 class Stages(unittest.TestCase):
     def test_stage_ids_and_orders(self):
-        self.assertEqual(ST.UI_ORDER, ["keymap", "hostname", "disk", "extract", "rootpass", "desktop", "t2", "gnome", "netconfig", "netadv", "services", "hardening", "use_flags", "machine", "finish"])
+        self.assertEqual(ST.UI_ORDER, ["keymap", "hostname", "disk", "extract", "rootpass", "desktop", "t2", "gnome", "netconfig", "netadv", "services", "hardening", "kernel", "use_flags", "machine", "finish"])
         self.assertEqual(sorted(ST.APPLY_ORDER), sorted(ST.UI_ORDER))
         self.assertEqual(ST.APPLY_ORDER[:2], ["disk", "extract"], "disks first, then the image, then everything that writes into it")
 

@@ -13,6 +13,7 @@ Profile (schema 1), every key optional except schema and machine.hostname:
     [machine]   hostname = "box"  edition = "server"|"gnome-light"|"gnome"|"xfce"  timezone = "UTC"  locale = "en_US.UTF-8"  keymap = "us"
     [disk]      (used by the installer only: disks, filesystem, raid, encryption, swap)
     [[users]]   name = "alice"  fullname = ""  admin = true  groups = ["docker"]  ssh_keys = ["ssh-ed25519 ..."]  password_hash = "$6$..."
+    [unlock]    ssh = true  ssh_keys = ["ssh-ed25519 ..."]  net_wait_s = 30   (opt-in remote ssh unlock of an encrypted install; docs/ISO-INSTALL.md)
     [hardware]  layers = "auto" | ["apple-t2", ...]   t2_firmware = "auto"|"none"|"bundle:firmware/firmware.tar"
     [[repos]]   name = "x"  sync_uri = "..."  sync_type = "git"  priority = 50  snapshot = "bundle:repos/x"  deploy_key = "bundle:keys/x"  source_ok = true
     [[binrepos]] name = "x"  uri = "https://..."  priority = 10
@@ -448,6 +449,14 @@ def source_builds(pretend_out):
     return out
 
 
+def source_build_detail(pretend_out, bad):
+    """the emerge -p lines of the packages that would be compiled (the reason is in them: a USE change `R`, a missing binary `N`, the USE flags),
+    appended to the refusal so a log shows why a binary package was not used"""
+    cps = {re.sub(r"-[0-9][^/]*$", "", b.split("::")[0]) for b in bad}
+    lines = [l.strip()[:300] for l in pretend_out.splitlines() if l.startswith("[ebuild") and any(f" {cp}-" in l for cp in cps)]
+    return ("\n" + "\n".join(lines[:8])) if lines else ""
+
+
 def forbidden_source_builds(builds, mp):
     ok_repos = set(DEFAULT_SOURCE_OK_REPOS) | {r["name"] for r in mp.get("repos", []) if r.get("source_ok")}
     allow = mp.get("software", {}).get("allow_source", [])
@@ -570,20 +579,16 @@ def service(sy, name, enable=True):
 
 
 def wifi_files(w, psk):
-    """(iwd known-network text, NetworkManager keyfile text) for one network; psk may be '' for an open network"""
+    """(wpa_supplicant.conf network block, NetworkManager keyfile text) for one network; psk may be '' for an open network"""
     import uuid
     ssid = w["ssid"]
     auto = "true" if w.get("autoconnect", True) else "false"
-    iwd = ("[Security]\nPassphrase=%s\n" % psk if psk else "") + "[Settings]\nAutoConnect=%s\n" % auto
+    q = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    wpa = ("\nnetwork={\n\tssid=%s\n\tpsk=%s\n\tkey_mgmt=WPA-PSK SAE\n\tieee80211w=1\n" % (q(ssid), q(psk)) if psk else "\nnetwork={\n\tssid=%s\n\tkey_mgmt=NONE\n" % q(ssid))
+    wpa += "\tdisabled=%d\n}\n" % (0 if auto == "true" else 1)
     nm = ("[connection]\nid=%s\nuuid=%s\ntype=wifi\nautoconnect=%s\n\n[wifi]\nmode=infrastructure\nssid=%s\n\n" % (ssid, uuid.uuid5(uuid.NAMESPACE_DNS, "wifi:" + ssid), auto, ssid)
           + ("[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n" % psk if psk else "") + "[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n")
-    return iwd, nm
-
-
-def iwd_name(ssid, open_net):
-    ok = re.fullmatch(r"[A-Za-z0-9 _-]+", ssid)
-    base = ssid if ok else "=" + ssid.encode().hex()
-    return base + (".open" if open_net else ".psk")
+    return wpa, nm
 
 
 # ------------------------------------------------------------------------------------------------ apply
@@ -688,14 +693,14 @@ DRACUT_KERNEL_TXN = "/etc/dracut.conf.d/00-horcrux-profile-kernel-install.conf"
 def kernel_transaction(sy, cmd, reinstall=(), mods="/lib/modules", pkg_args=("--usepkgonly", "--getbinpkg"), env=None):
     """emerge a transaction that brings a new dist-kernel (a hardware layer's kernel binhost) together with its ZFS module.
 
-    The kernel's postinst builds an initramfs through installkernel/dracut BEFORE zfs-kmod for that kernel is merged (zfs-kmod depends on
+    The kernel's postinst builds an initramfs through installkernel/dracut BEFORE the zfs module package (sys-fs/zfs, USE=modules) for that kernel is merged (zfs-kmod depends on
     the kernel), and dracut's `zfs` module (forced by the live image's dracut config, and by encrypted-ZFS installs) dies with
     "Failed to find module 'zfs'" on the new kernel, which fails the kernel's postinst and with it the whole transaction. So the zfs
     module is omitted for the duration of the transaction, and every kernel that appeared in /lib/modules is then given its real initramfs
     (all dracut config again, zfs included, now that zfs.ko exists for it); a missing module is a hard error, never a silent
     initramfs without it.
 
-    `reinstall` = the layer's [kernel] reinstall list: module packages (sys-fs/zfs-kmod) that must be merged again from the kernel lane once the
+    `reinstall` = the layer's [kernel] reinstall list: module packages (sys-fs/zfs) that must be merged again from the kernel lane once the
     kernel is in. A kernel of the SAME version as the one already installed (the stock kernel-bin vs the layer's patched gentoo-kernel) does not
     trigger Portage's slot-operator rebuild, so the old zfs.ko stays under the old kernel and the new kernel has none. Binary-only: the lane
     publishes the module built against exactly that kernel, a source build here would be a bug."""
@@ -706,7 +711,7 @@ def kernel_transaction(sy, cmd, reinstall=(), mods="/lib/modules", pkg_args=("--
     try:
         sy.run(cmd, env={"PORTAGE_NICENESS": "10", **(env or {})})
         newk = [] if sy.dry else sorted(set(os.listdir(mods)) - before if os.path.isdir(mods) else ())
-        # zfs-kmod's postinst reinstalls the kernel through /usr/src/linux (dist-kernel_reinstall_initramfs): while that symlink still
+        # the zfs module package's postinst reinstalls the kernel through /usr/src/linux (dist-kernel_reinstall_initramfs): while that symlink still
         # names the stock kernel (the kernel's own postinst leaves it as-is when it points elsewhere) /boot/vmlinuz-<new release>,
         # System.map and config are overwritten with the STOCK kernel's files and the machine boots the unpatched kernel
         # against the new kernel's initramfs. Point it at the new kernel first.
@@ -834,7 +839,7 @@ def apply(mp, layers, sy, install=False, sync=True, emerge_args=(), offline=None
         bad = forbidden_source_builds(source_builds(pre or ""), mp)
         if bad:
             raise RuntimeError("these would be compiled on this machine (no binary package on the binhosts): " + ", ".join(bad)
-                               + " - publish them on the binhost or list them in software.allow_source")
+                               + " - publish them on the binhost or list them in software.allow_source" + source_build_detail(pre or "", bad))
         sy.run(base + pre_atoms, env={"PORTAGE_NICENESS": "10", **pkg_env})
     if atoms:
         pre = sy.run(base + ["--pretend", "--verbose", "--color=n", *atoms], check=False, capture=True, env=pkg_env)
@@ -850,7 +855,7 @@ def apply(mp, layers, sy, install=False, sync=True, emerge_args=(), offline=None
         bad = forbidden_source_builds(source_builds(pre or ""), mp)
         if bad:
             raise RuntimeError("these would be compiled on this machine (no binary package on the binhosts): " + ", ".join(bad)
-                               + " - publish them on the binhost or list them in software.allow_source")
+                               + " - publish them on the binhost or list them in software.allow_source" + source_build_detail(pre or "", bad))
         kernel_layers = [lay for lay in layers if lay.get("kernel", {}).get("packages")]
         if kernel_layers:
             kernel_transaction(sy, base + atoms, sorted({a for lay in kernel_layers for a in lay["kernel"].get("reinstall", [])}),
@@ -866,15 +871,19 @@ def apply(mp, layers, sy, install=False, sync=True, emerge_args=(), offline=None
                 sy.run(["emerge", "--unmerge", u], check=False)
     if not install:      # at install time the installer creates the users after this stage, then runs `apply --accounts-only`
         apply_accounts(mp, sy)
-    # 5. Wi-Fi (iwd known networks when iwd is the backend, NetworkManager keyfiles otherwise), files, services
+    # 5. Wi-Fi (a NetworkManager keyfile; without NetworkManager a wpa_supplicant.conf block), files, services
     for w in mp.get("wifi", []):
         psk = w.get("psk", "")
         if w.get("psk_file"):
             psk = open(bundle_path(sy.bundle, w["psk_file"])).read().strip()
-        iwd, nm = wifi_files(w, psk)
-        if os.path.isdir("/etc/iwd") or shutil.which("iwd") or os.path.exists("/usr/libexec/iwd"):
-            sy.write(f"/var/lib/iwd/{iwd_name(w['ssid'], not psk)}", iwd, 0o600)
-        sy.write(f"/etc/NetworkManager/system-connections/{re.sub(r'[^A-Za-z0-9_.-]', '_', w['ssid'])}.nmconnection", nm, 0o600)
+        wpa, nm = wifi_files(w, psk)
+        if os.path.isdir("/etc/NetworkManager") or shutil.which("NetworkManager"):
+            sy.write(f"/etc/NetworkManager/system-connections/{re.sub(r'[^A-Za-z0-9_.-]', '_', w['ssid'])}.nmconnection", nm, 0o600)
+        else:
+            conf = "/etc/wpa_supplicant/wpa_supplicant.conf"
+            cur = open(conf).read() if os.path.exists(conf) else "ctrl_interface=DIR=/run/wpa_supplicant GROUP=wheel\nupdate_config=1\n"
+            if 'ssid="%s"' % w["ssid"] not in cur:
+                sy.write(conf, cur.rstrip("\n") + "\n" + wpa, 0o600)
         sy.log(f"wifi {w['ssid']}: written")
     for f in mp.get("files", []):
         mode = int(str(f.get("mode", "0644")), 8)

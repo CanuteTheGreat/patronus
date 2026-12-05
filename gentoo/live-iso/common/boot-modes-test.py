@@ -280,8 +280,10 @@ class Tests:
             vm = self.boot(f"mode-{name}")
             try:
                 if not self.menu_ready(vm):
-                    self.step(f"mode-{name}", False, "no menu")
-                self.pick(vm, key)
+                    self.step(f"mode-{name}", False, "no menu" + qt.serial_tail(vm))
+                picked = self.pick(vm, key)
+                # a red mode said nothing about WHERE it stopped (run 38459: mode-forensic uefi, mode-gui bios, no output): name it
+                why = lambda: ("" if picked else " | GRUB never printed 'Booting' for the entry") + qt.serial_tail(vm)
                 if pat is None:                                 # graphical install: the UART is a root shell, the GUI runs on tty1
                     ok = self.shell(vm)
                     end = time.time() + T(180)
@@ -291,13 +293,15 @@ class Tests:
                         if re.search(r"CAGE=\d+", out):
                             break
                         time.sleep(3)
-                    self.step(f"mode-{name}", ok and re.search(r"MODE=gui\b", out) and re.search(r"CAGE=\d+", out), what)
+                    gui_ok = bool(ok and re.search(r"MODE=gui\b", out) and re.search(r"CAGE=\d+", out))
+                    flat = re.sub(r"\s+", " ", out)[-120:]
+                    self.step(f"mode-{name}", gui_ok, what + ("" if gui_ok else f" | shell={ok} {flat}" + why()))
                     if ok:
                         rc, osr = self.run(vm, "grep ^PRETTY_NAME= /etc/os-release")
                         self.step(f"live-os-release-says-live-{name}", bool(re.search(r"PRETTY_NAME=.*Live", osr)), osr.strip()[:100])
                 else:
                     ok = vm.expect_raw(pat, T(300))
-                    self.step(f"mode-{name}", ok, what)
+                    self.step(f"mode-{name}", ok, what + ("" if ok else why()))
             finally:
                 self.finish(vm, False)
         if not self.a.no_memtest:
@@ -350,8 +354,19 @@ class Tests:
             self.step("nothing-auto-mounted", nums and nums[0] == "0", f"disk mounts at session start: {nums[0] if nums else '?'} {detail}")
             self.step("swap-never-enabled", len(nums) > 1 and nums[1] == "1", "/proc/swaps has only its header line")
             self.step("block-layer-read-only", bool(ro), "blockdev --getro: 1 1 1 for the whole disk and its partitions")
-            rc, o = self.run(vm, "dd if=/dev/zero of=/dev/vda4 bs=512 count=8 conv=notrunc 2>&1; echo; mount -o rw /dev/vda4 /mnt 2>&1; touch /mnt/x 2>&1")
-            self.step("write-attempts-fail", ("Operation not permitted" in o or "Permission denied" in o) and "write-protected" in o and "Read-only file system" in o, "dd to the device refused; mount -o rw falls back to read-only (write-protected); touch fails")
+            rc, o = self.run(vm, "dd if=/dev/zero of=/dev/vda4 bs=512 count=8 conv=notrunc 2>&1; echo DD-DONE; mount -o rw /dev/vda4 /mnt 2>&1; echo MOUNT-RC=$?; touch /mnt/x 2>&1; echo TOUCH-RC=$?; echo \"MNT=$(grep ' /mnt ' /proc/mounts)\"")
+            # the guarantee is that nothing can be written: the device refuses the raw write, and the file system is either
+            # not mounted at all (a dirty journal cannot be replayed on a read-only device, so the mount is refused) or is
+            # mounted read-only and the touch fails. A read-write mount, or a touch that works, is the only failure.
+            # the serial console echoes the typed command ("MNT=$(grep ...)"), so match only the real result lines
+            tm = re.search(r"^TOUCH-RC=(\d+)", o, re.M)
+            mnt = re.search(r"^MNT=(?!\$\()(.*)", o, re.M)
+            mounted_rw = bool(mnt and re.search(r"[ ,]rw[ ,]", mnt.group(1) + " "))
+            dd_refused = "Operation not permitted" in o or "Permission denied" in o
+            touch_failed = bool(tm and tm.group(1) != "0")  # only meaningful when /mnt is the device (else it is the live tmpfs)
+            mounted = bool(mnt and mnt.group(1).strip())
+            self.step("write-attempts-fail", dd_refused and not mounted_rw and (touch_failed or not mounted),
+                      "dd to the device refused; the file system is not mounted read-write (refused, or read-only with touch failing): " + re.sub(r"\s+", " ", o)[-300:])
             self.run(vm, "umount /mnt 2>/dev/null")
             vm.send("live-rescue forensic\r")
             vm.expect_raw(r"Enter an option", T(60))

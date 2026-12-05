@@ -24,7 +24,7 @@ add() { rc-update add "$1" "$2" >/dev/null 2>&1 || echo "warn: rc-update add $1 
 for s in devfs dmesg udev; do add $s sysinit; done
 for s in modules hostname bootmisc sysctl urandom procfs termencoding root localmount swclock; do add $s boot; done
 # sshd is deliberately NOT enabled on the live image (the installer enables it on the installed system)
-for s in sysklogd cronie dhcpcd iwd local; do add $s default; done
+for s in sysklogd cronie dhcpcd local; do add $s default; done   # no iwd: Wi-Fi is wpa_supplicant (started by dhcpcd's hook), iwd is an opt-in package
 add live-serial default
 add live-installer default
 # boot-menu modes: forensic rescue (sysinit, before udev), persistence (boot), try-it-live product (default)
@@ -35,10 +35,10 @@ add live-product default
 rm -f /usr/lib/systemd/system/live-*.service /usr/lib/systemd/system/zram-swap.service; rm -rf /etc/systemd/system/getty@tty1.service.d/00-live.conf
 rmdir /etc/systemd/system/getty@tty1.service.d /etc/systemd/system 2>/dev/null || true
 else
-# --- systemd: same services, same order, as units (journald replaces sysklogd; dhcpcd + iwd stay the network stack on both inits, so the
+# --- systemd: same services, same order, as units (journald replaces sysklogd; dhcpcd + wpa_supplicant (started by the dhcpcd hook, no unit of its own) stay the network stack on both inits, so the
 # installer's network configuration is identical). sshd is deliberately NOT enabled on the live image.
 systemctl set-default multi-user.target
-systemctl enable getty@tty1.service cronie.service dhcpcd.service iwd.service \
+systemctl enable getty@tty1.service cronie.service dhcpcd.service \
     live-serial.service live-installer.service live-forensic.service live-persist.service live-product.service
 # one getty per UART: live-serial owns the console= UART (the systemd-getty-generator would add serial-getty@<console> as well, which
 # steals input and prints stray login prompts: the OpenRC image deletes the stage3's s0:/f0: inittab lines for the same reason)
@@ -92,10 +92,10 @@ printf '# live image default (the installer rewrites this file)\nPermitRootLogin
 grep -q '^Include "\?/etc/ssh/sshd_config.d/\*.conf' /etc/ssh/sshd_config || { echo "stock sshd_config lost its sshd_config.d Include" >&2; exit 1; }
 mkdir -p /etc/sudoers.d && echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/wheel && chmod 440 /etc/sudoers.d/wheel
 for t in ttyS0 ttyS1 ttyAMA0 hvc0; do grep -qx $t /etc/securetty 2>/dev/null || echo $t >> /etc/securetty 2>/dev/null || true; done
-# Wi-Fi is handled by iwd (it also does DHCP for wlan), wired NICs by dhcpcd
-mkdir -p /etc/iwd && printf '[General]\nEnableNetworkConfiguration=true\n' > /etc/iwd/main.conf
-grep -q '^denyinterfaces' /etc/dhcpcd.conf 2>/dev/null || printf '\ndenyinterfaces wlan* wlp*\n' >> /etc/dhcpcd.conf
-# dhcpcd manages physical wired NICs only: container/VM plumbing (docker0, br-*, veth*, virbr*, vmbr*, tap*) is owned by Docker/libvirt/Horcrux, and dhcpcd
+# Wi-Fi is handled by wpa_supplicant + dhcpcd (NOT iwd: its roam aborts became full disconnects on real APs): dhcpcd's wpa_supplicant hook starts wpa_supplicant
+# on a Wi-Fi interface from this config and does the DHCP, on OpenRC and systemd alike (no wpa_supplicant service to enable). wpa_cli edits it (update_config=1).
+mkdir -p /etc/wpa_supplicant && printf 'ctrl_interface=DIR=/run/wpa_supplicant GROUP=wheel\nupdate_config=1\n' > /etc/wpa_supplicant/wpa_supplicant.conf && chmod 600 /etc/wpa_supplicant/wpa_supplicant.conf
+# dhcpcd manages physical NICs (wired and Wi-Fi) only: container/VM plumbing (docker0, br-*, veth*, virbr*, vmbr*, tap*) is owned by Docker/libvirt/Horcrux, and dhcpcd
 # on it adds IPv4LL addresses + 169.254/16 routes and reacts to every link event of every container (observed on a veth: carrier flaps, a 169.254 address)
 grep -q '^denyinterfaces .*veth' /etc/dhcpcd.conf 2>/dev/null || printf 'denyinterfaces veth* docker* br-* virbr* vmbr* tap*\n' >> /etc/dhcpcd.conf
 
@@ -111,14 +111,14 @@ chmod 0644 /etc/dhcpcd.exit-hook /etc/dhcpcd.enter-hook 2>/dev/null || true
 # --- kernel + live initramfs ------------------------------------------------------
 kver=$(ls /lib/modules | sort -V | tail -1)
 echo "kernel: $kver"
-# diagnostics + self-heal (daily failed 2026-11-03: a cached layer had built zfs-kmod for the previous kernel while a newer gentoo-kernel-bin was installed on top,
-# `dracut: Failed to find module zfs`): every kernel in /lib/modules that will be booted must have its zfs module, else rebuild zfs-kmod for the newest one
+# diagnostics + self-heal (daily failed 2026-11-03: a cached layer had built the zfs module for the previous kernel while a newer gentoo-kernel-bin was installed on top,
+# `dracut: Failed to find module zfs`): every kernel in /lib/modules that will be booted must have its zfs module, else rebuild sys-fs/zfs (USE=modules: the module is part of it since 2.4) for the newest one
 echo "== kernels: $(ls /lib/modules | tr '\n' ' ') | zfs.ko: $(find /lib/modules -name zfs.ko | tr '\n' ' ') | /usr/src: $(ls /usr/src | tr '\n' ' ')"
-qlist -Iv sys-kernel/gentoo-kernel-bin sys-fs/zfs-kmod sys-fs/zfs sys-kernel/linux-headers || true
+qlist -Iv sys-kernel/gentoo-kernel-bin sys-fs/zfs sys-kernel/linux-headers || true
 if [ -d /usr/lib/dracut/modules.d/90zfs ] && [ ! -f "/lib/modules/$kver/extra/zfs.ko" ] && [ -z "$(find "/lib/modules/$kver" -name zfs.ko)" ]; then
-  echo "== zfs module missing for $kver: rebuilding sys-fs/zfs-kmod against it"
+  echo "== zfs module missing for $kver: rebuilding sys-fs/zfs (module included) against it"
   ln -sfn "/usr/src/linux-$kver" /usr/src/linux
-  FEATURES="-ccache" emerge --oneshot --usepkg=n --getbinpkg=n sys-fs/zfs-kmod
+  FEATURES="-ccache" emerge --oneshot --usepkg=n --getbinpkg=n sys-fs/zfs
   find "/lib/modules/$kver" -name zfs.ko | grep -q .
 fi
 mkdir -p /etc/dracut.conf.d
@@ -198,7 +198,7 @@ rm -rf /var/db/repos/live-local /etc/portage/repos.conf/live-local.conf
 # --- slim the image -----------------------------------------------------------------
 emerge --quiet --unmerge dev-util/ccache >/dev/null 2>&1 || true
 rm -rf /var/db/repos/gentoo/* /var/cache/distfiles/* /var/cache/binhost \
-       /usr/share/doc /usr/share/gtk-doc /var/tmp/portage /var/log/emerge* 2>/dev/null || true   # /usr/src/linux-<ver> stays: it is the kernel build tree zfs-kmod (and every module) is built against, ~170 MB
+       /usr/share/doc /usr/share/gtk-doc /var/tmp/portage /var/log/emerge* 2>/dev/null || true   # /usr/src/linux-<ver> stays: it is the kernel build tree the zfs module (and every module) is built against, ~170 MB
 find / -xdev -name '*.pyc' -path '*/__pycache__/*' -delete 2>/dev/null || true
 # Portage's records must match the image: the strip above removed docs/pyc on purpose, so drop exactly those CONTENTS entries (reviewed list in
 # vdb-prune.py, group `core`); every other missing file stays visible and fails the `package-contents-complete` QEMU gate

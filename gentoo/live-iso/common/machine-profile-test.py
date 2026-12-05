@@ -284,7 +284,7 @@ class PRun(ZE.ZRun):
 
     def t2_kernel_checks(self):
         """--real-t2-kernel: the T2 kernel came from the binhost lane and this boot is on it (no t2_kernel = skip anywhere)"""
-        rc, o = self.sh("uname -r; echo MODS $(ls /lib/modules); echo PKGS $(qlist -ICv sys-kernel/gentoo-kernel sys-kernel/gentoo-kernel-bin sys-fs/zfs-kmod); "
+        rc, o = self.sh("uname -r; echo MODS $(ls /lib/modules); echo PKGS $(qlist -ICv sys-kernel/gentoo-kernel sys-kernel/gentoo-kernel-bin sys-fs/zfs); "
                         "kr=$(uname -r); echo BOOT $(ls /boot | grep -F $kr); "
                         "echo ZFSKO $(find /lib/modules/$kr -name 'zfs.ko*' | head -1); echo T2KO $(find /lib/modules/$kr -name 't2bce_core.ko*' | head -1); "
                         "echo INITRD $(lsinitrd /boot/initramfs-$kr.img 2>/dev/null | grep -cE 't2bce_core|t2bce_dma|t2bce_vhci|hid[-_]apple'); "
@@ -296,7 +296,7 @@ class PRun(ZE.ZRun):
         self.step("t2-kernel-booted-is-the-binhost-t2-kernel", "-t2" in kr, flat[:300])
         self.step("t2-use-flag-written-by-the-layer-matches-the-lane", "gentoo-kernel -debug" in o, flat[:300])
         self.step("t2-kernel-and-zfs-module-installed-from-the-binhost-stock-kernel-bin-gone",
-                  "sys-kernel/gentoo-kernel-" in flat and "sys-fs/zfs-kmod-" in flat and "sys-kernel/gentoo-kernel-bin" not in flat, flat[:300])
+                  "sys-kernel/gentoo-kernel-" in flat and re.search(r"sys-fs/zfs-\d", flat) is not None and "sys-kernel/gentoo-kernel-bin" not in flat, flat[:300])
         self.step("t2-kernel-has-zfs-ko-and-apple-bce-modules", "ZFSKO /lib/modules" in o and "T2KO /lib/modules" in o, flat[:300])
         m = re.search(r"(?m)^INITRD (\d+)$", o)
         self.step("t2-initramfs-lists-apple-bce-and-hid-apple", bool(m) and int(m.group(1)) >= 4, flat[:300])
@@ -307,12 +307,18 @@ class PRun(ZE.ZRun):
         end = time.time() + qt.T(240)
         o = ""
         while time.time() < end:
-            rc, o = self.sh("pgrep -x gdm >/dev/null && echo GDM; pgrep -x gnome-shell >/dev/null && echo SHELL")
+            if self.de == "xfce":
+                rc, o = self.sh("pgrep -x lightdm >/dev/null && echo GDM; pgrep -f lightdm-gtk-greeter >/dev/null && echo SHELL")
+            else:
+                rc, o = self.sh("pgrep -x gdm >/dev/null && echo GDM; pgrep -x gnome-shell >/dev/null && echo SHELL")
             if "GDM" in o and "SHELL" in o:
                 break
             time.sleep(6)
-        self.step("desktop-gdm-greeter-running", "GDM" in o and "SHELL" in o, o.strip().replace("\n", " | "))
-        qt.greeter_no_session_gate(self.sh, self.step, u, "gdm", wait=60)
+        dm = "lightdm" if self.de == "xfce" else "gdm"
+        self.step(f"desktop-{dm}-greeter-running", "GDM" in o and "SHELL" in o, o.strip().replace("\n", " | "))
+        if not ("GDM" in o and "SHELL" in o):
+            qt.dm_diag(self.sh, dm)
+        qt.greeter_no_session_gate(self.sh, self.step, u, dm, wait=60)
         # a real PAM login of the profile's administrator with the password typed at install (login(1) on a pty)
         rc, o = self.sh(f"(sleep 2; printf '%s\\n' '{ZE.USER_PW}'; sleep 4; printf 'id -nG\\nexit\\n') | "
                         f"script -qec 'login {u}' /dev/null | tr -d '\\r' | tail -5", timeout=60)
@@ -323,9 +329,13 @@ class PRun(ZE.ZRun):
         p = "/var/lib/horcrux/profile/bundle/profile.toml"
         rc, o = self.sh(f"cp {p} /root/profile.orig && python3 - <<'EOF'\nimport re\ns=open('{p}').read()\nif re.search(r'(?m)^packages = \\[', s):\n"
                         f"    s=re.sub(r'(?m)^packages = \\[', 'packages = [\"{EDIT_PKG}\", ', s, count=1)\nelse:\n    s += '\\n[software]\\npackages = [\"{EDIT_PKG}\"]\\n'\n"
-                        f"open('{p}','w').write(s)\nEOF\nhorcrux-profile plan | grep '{EDIT_PKG}'; horcrux-profile apply > /root/apply2.log 2>&1; echo RC=$?; tail -3 /root/apply2.log; "
+                        f"open('{p}','w').write(s)\nEOF\nhorcrux-profile plan | grep '{EDIT_PKG}'; horcrux-profile apply > /root/apply2.log 2>&1; echo RC=$?; tail -3 /root/apply2.log; echo @@APPLY2; tail -n 40 /root/apply2.log | cut -c1-400; echo @@END; "
                         f"qlist -IC {EDIT_PKG}; grep -x {EDIT_PKG} /var/lib/portage/world; horcrux-profile generations | tail -2", timeout=1500)
-        self.step("profile-edit-apply-adds-package-as-generation-2", "RC=0" in o and o.count(EDIT_PKG) >= 3 and re.search(r"(?m)^\s+2\s", o) is not None, re.sub(r"\s+", " ", o)[-400:])
+        ok2 = "RC=0" in o and o.count(EDIT_PKG) >= 3 and re.search(r"(?m)^\s+2\s", o) is not None
+        if not ok2:
+            print("[DIAG] horcrux-profile apply (edit) log tail:\n" + o.split("@@APPLY2")[-1].split("@@END")[0], flush=True)
+        o = o.replace(o[o.find("@@APPLY2"):o.find("@@END") + 5], "") if "@@APPLY2" in o and "@@END" in o else o
+        self.step("profile-edit-apply-adds-package-as-generation-2", ok2, re.sub(r"\s+", " ", o)[-400:])
         rc, o = self.sh(f"cp /root/profile.orig {p}; horcrux-profile apply --no-sync > /root/apply3.log 2>&1; echo RC=$?; grep -cx {EDIT_PKG} /var/lib/portage/world; "
                         "horcrux-profile generations | tail -1", timeout=900)
         self.step("profile-revert-deselects-package-as-generation-3", "RC=0" in o and re.search(r"(?m)^0$", o) is not None and re.search(r"(?m)^\s+3\s", o) is not None, re.sub(r"\s+", " ", o)[-300:])

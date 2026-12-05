@@ -253,7 +253,7 @@ class Console:
                 ip = S.nic_ip(n["name"]).split("/")[0]
                 if ip:
                     break
-        return f"{self.p['web_scheme']}://{ip or '<no address yet>'}:{self.p['web_port']}/"
+        return S.web_url(self.p, ip or '<no address yet>')
 
     def roles(self):
         if self.p["network_mode"] != "wan-lan":
@@ -490,7 +490,7 @@ class Console:
         return rc, o
 
     def port_listening(self):
-        port = self.p.get("web_port", 8443)
+        port = self.p.get("web_port", 443)
         return S.sh(f"ss -ltn 2>/dev/null | grep -q ':{port} '")[0] == 0
 
     def wait_listening(self, timeout, interval=2, clock=time.monotonic, nap=time.sleep):
@@ -645,7 +645,7 @@ class Console:
         pf = self.p.get("admin_password_file")
         if not pf:
             return
-        port = self.p.get("web_port", 8443)
+        port = self.p.get("web_port", 443)
         script = (f"n=0; while [ $n -lt 300 ]; do if ss -ltn 2>/dev/null | grep -q ':{port} '; then sleep 5; rm -f {pf}; exit 0; fi; "
                   f"sleep 2; n=$((n+2)); done")
         subprocess.Popen(["sh", "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -668,6 +668,12 @@ class Console:
         if rc == 0:
             self.clear_login_lock(name)
         self.say(f"Password of {name} changed." if rc == 0 else "could not change it: " + o)
+        if rc == 0:
+            # The web service keeps its own in-memory per-client login throttle (5 failures -> 429 for 15 min, even for the right
+            # password). Failed probes before the reset (the old password, a typo) leave the client locked out of the NEW password too
+            # (lab patronus-vm console-menu-reset-password "new password -> 429"). Restarting the web service clears it, as the
+            # non-PAM reset path already does.
+            self.restart_services((self.web,))
         if rc == 0 and self.yes("Use the same password for the root console login?", False):
             rc, o = S.sh(f"printf 'root:%s\\n' {S.shquote(pw)} | chpasswd")
             if rc == 0:
