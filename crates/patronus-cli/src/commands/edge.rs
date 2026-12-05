@@ -551,14 +551,6 @@ pub mod agent {
         let hs = parse_handshakes(
             &run_cmd("wg", &["show", WG_IF, "latest-handshakes"]).unwrap_or_default(),
         );
-        let live_endpoints: BTreeMap<String, String> = run_cmd("wg", &["show", WG_IF, "endpoints"])
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| {
-                let (key, endpoint) = line.split_once(char::is_whitespace)?;
-                Some((key.to_string(), endpoint.trim().to_string()))
-            })
-            .collect();
         let t = now();
         for p in &peers {
             let site = p["site_id"].as_str().unwrap_or("").to_string();
@@ -574,14 +566,18 @@ pub mod agent {
             let hts = hs.get(key).copied().unwrap_or(0);
             let (loss, rtt) = pings.get(&site).copied().unwrap_or((100.0, None));
             if let Some(s) = st.steer.get_mut(&site) {
+                // For an unconfirmed multi-endpoint trial we re-pinned eps[idx]
+                // (probe_armed) just before the probe below, so the probe's
+                // first packet used that endpoint. A reply (loss < 100) then
+                // proves the trialed endpoint delivers, even though WireGuard
+                // has since roamed the live endpoint to the source of that
+                // reply - the very roaming we are recovering from. An earlier
+                // version also required the live wg endpoint to still equal the
+                // trial, which the remote's reply from the old uplink made
+                // impossible, so recovery raced the patience timer and flaked
+                // (CI run 33517). The re-pin is the proof the probe used it.
                 let trial_matches = if !s.confirmed && eps.len() > 1 {
-                    let desired = eps
-                        .get(s.idx)
-                        .and_then(|v| v.parse::<std::net::SocketAddr>().ok());
-                    let actual = live_endpoints
-                        .get(key)
-                        .and_then(|v| v.parse::<std::net::SocketAddr>().ok());
-                    probe_armed.contains(&site) && desired.is_some() && desired == actual
+                    probe_armed.contains(&site) && eps.get(s.idx).is_some()
                 } else {
                     true
                 };
