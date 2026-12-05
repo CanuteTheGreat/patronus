@@ -36,6 +36,8 @@ def vkey(v):
 def mask_bound(path=MASK):
     """the lowest masked 'X.Y' of sys-fs/zfs (`>=sys-fs/zfs-2.4` -> (2, 4)), or None when nothing is masked"""
     b = None
+    if not os.path.exists(path):   # OpenZFS 2.4+ is unmasked (the pair mask was retired with sys-fs/zfs-kmod)
+        return None
     for l in open(path):
         m = re.match(r"\s*>=sys-fs/zfs(?:-kmod)?-(\d+(?:\.\d+)*)\s*$", l)
         if m and (b is None or vkey(m.group(1)) < b):
