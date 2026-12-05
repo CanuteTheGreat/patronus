@@ -15,6 +15,8 @@
 //! an empty list (see tests/no_fixtures.rs).
 
 pub mod activity;
+#[cfg(test)]
+mod alert_delivery_tests;
 #[cfg(feature = "dns")]
 pub mod dnsfilter;
 pub mod firewall;
@@ -37,8 +39,6 @@ pub mod speedtest;
 pub mod stats;
 pub mod system;
 pub mod telemetry;
-#[cfg(test)]
-mod alert_delivery_tests;
 pub mod tunnels;
 pub mod uplink;
 pub mod vpn;
