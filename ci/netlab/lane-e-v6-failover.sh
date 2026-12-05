@@ -141,7 +141,11 @@ run() { ip netns exec nl-rtr /usr/sbin/radvd -m stderr -C /etc/radvd.conf -p $PI
 case "$1" in
   start) alive || run ;;
   stop) alive && kill "$(cat $PIDF)"; rm -f $PIDF ;;
-  restart|reload) alive && kill "$(cat $PIDF)"; sleep 0.3; rm -f $PIDF; run ;;
+  restart|reload)
+    # wait for the old daemon to be really gone: a fixed 0.3 s sleep raced a slow runner (the new radvd then
+    # refused to start next to the dying one and the restart reported failure with no output)
+    if alive; then p=$(cat $PIDF); kill "$p"; n=0; while kill -0 "$p" 2>/dev/null && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done; fi
+    rm -f $PIDF; run ;;
   status) alive ;;
 esac
 SH
