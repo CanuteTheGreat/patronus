@@ -96,5 +96,15 @@ printf '#!/bin/sh\nexit 143\n' > "$W/bin/iw"
 ( export HEALTH_WIFI=auto HD="$W/hd" HR="$W/hr" HEALTH_WIFI_FAILS=2 HEALTH_RESTARTS=1; rounds 3 )
 grep -q 'check nl80211 failing' "$W/state/events.log" && ok "a hung nl80211 (iw timeout) counts as failure" || no "hung iw not detected"
 
+# the watchdog is held by the trial-boot guard at start: run keeps going without it, then takes it over once released
+rm -f "$W/bin/iw" "$W/state/events.log" "$W/state/running"; rm -rf "$W/run/"* "$W/wdt"; mkdir "$W/wdt"; : > "$W/ssh-up"
+( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=1 HEALTH_WDT_TIMEOUT=30; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" )
+sleep 3
+grep -q 'busy or not available' "$W/state/events.log" && ok "busy watchdog: supervisor starts without it" || no "busy watchdog not reported"
+rmdir "$W/wdt"; : > "$W/wdt"
+sleep 4
+kill "$(cat "$W/daemon.pid")" 2>/dev/null
+grep -q 'after the boot guard released it' "$W/state/events.log" && ok "watchdog taken over once the guard lets go" || no "watchdog never taken over"
+
 echo "health tests: $pass passed, $failn failed"
 [ "$failn" = 0 ]

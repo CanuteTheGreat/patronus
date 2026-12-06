@@ -41,7 +41,7 @@ event() {
 }
 
 # ---- watchdog -------------------------------------------------------------------------------------------------
-WDT_OK=0
+WDT_OK=0; WDT_WANT=0
 wdt_open() {
   [ -e "$HEALTH_WDT" ] || return 1
   # not held by someone else (the trial-boot guard)? open + magic close in a subshell: a failed open must not kill us
@@ -190,6 +190,8 @@ do_reboot() { # REASON
 # ---- one round ------------------------------------------------------------------------------------------------
 round() {
   [ -f "$HEALTH_RUN/rebooting" ] && return 0
+  # the trial-boot guard holds /dev/watchdog until it confirms the new image: take over as soon as it lets go
+  if [ "$WDT_OK" = 0 ] && [ "$WDT_WANT" = 1 ] && wdt_open; then event "hardware watchdog armed (${HEALTH_WDT_TIMEOUT}s), fed by this supervisor (after the boot guard released it)"; fi
   feed
   if [ "$(up)" -lt "$HEALTH_MIN_UPTIME" ] && [ -z "${HEALTH_NO_GRACE:-}" ]; then echo "$(up) grace" > "$HEALTH_RUN/beat"; return 0; fi
   if [ -f "$HEALTH_RUN/unclean" ]; then
@@ -233,8 +235,9 @@ case "${1:-}" in
     fi
     [ -f "$HEALTH_STATE/running" ] && : > "$HEALTH_RUN/unclean"
     persist && date '+%Y-%m-%d %H:%M:%S' > "$HEALTH_STATE/running"
+    WDT_WANT=1
     if wdt_open; then event "hardware watchdog armed (${HEALTH_WDT_TIMEOUT}s), fed by this supervisor"
-    else event "hardware watchdog not available or busy (${HEALTH_WDT}); software recovery only"; fi
+    else event "hardware watchdog busy or not available (${HEALTH_WDT}); software recovery only, retried every round"; fi
     # a clean stop disarms the watchdog and clears the unclean-boot marker; during our own reboot the watchdog stays armed
     trap '[ -f "$HEALTH_RUN/rebooting" ] || { wdt_close; rm -f "$HEALTH_STATE/running"; }; exit 0' TERM INT
     while :; do round; "$HEALTH_SLEEP" "$HEALTH_INTERVAL" & wait $!; done ;;
