@@ -60,7 +60,7 @@ bounded() { # SECONDS cmd...
   i=0
   while kill -0 "$bp" 2>/dev/null; do
     [ "$i" -ge "$lim" ] && { kill -9 "$bp" 2>/dev/null; wait "$bp" 2>/dev/null; return 124; }
-    feed; "$HEALTH_SLEEP" 1; i=$((i + 1))
+    feed; sleep 1; i=$((i + 1))
   done
   wait "$bp"
 }
@@ -140,6 +140,14 @@ snapshot() { # REASON
   } 2>&1 | head -c 98304 > "$out"
   sync -f "$out" 2>/dev/null; mv -f "$out" "$d/snapshot.0" && sync -f "$d" 2>/dev/null
   up > "$HEALTH_RUN/lastsnap"
+  ship "$d/snapshot.0" snapshot 60
+}
+
+# ship: copy the interesting part of evidence into syslog so the Rustinion agent (which tails /var/log/messages) and any
+# remote syslog carry it off the device. Bounded: 60 lines, once per snapshot / once per unclean boot.
+ship() { # FILE LABEL LINES
+  [ -s "$1" ] || return 0
+  head -n "${3:-60}" "$1" | cut -c1-300 | while IFS= read -r l; do logger -p daemon.warn -t patronus-evidence "$2: $l" 2>/dev/null; done
 }
 
 # ---- reboot policy --------------------------------------------------------------------------------------------
@@ -179,6 +187,13 @@ round() {
   [ -f "$HEALTH_RUN/rebooting" ] && return 0
   feed
   if [ "$(up)" -lt "$HEALTH_MIN_UPTIME" ] && [ -z "${HEALTH_NO_GRACE:-}" ]; then echo "$(up) grace" > "$HEALTH_RUN/beat"; return 0; fi
+  if [ -f "$HEALTH_RUN/unclean" ]; then
+    # the previous boot died without a clean stop: put its saved log tail and the last snapshot into syslog (off-device copy)
+    rm -f "$HEALTH_RUN/unclean"
+    tail -n 60 "$HEALTH_STATE/../patronus-boot-logs/previous.log" 2>/dev/null > "$HEALTH_RUN/prev.tail"
+    ship "$HEALTH_RUN/prev.tail" previous-boot 60
+    ship "$HEALTH_STATE/snapshot.0" last-snapshot 40
+  fi
   summary=ok; needreboot=
   for c in $(checks); do
     feed
@@ -211,6 +226,7 @@ case "${1:-}" in
     if persist && [ -f "$HEALTH_STATE/running" ]; then
       event "previous boot ended without a clean stop (power cut, hardware watchdog reset or kernel hang); watchdog bootstatus=$(cat /sys/class/watchdog/watchdog0/bootstatus 2>/dev/null) last-start=$(cat "$HEALTH_STATE/running" 2>/dev/null)"
     fi
+    [ -f "$HEALTH_STATE/running" ] && : > "$HEALTH_RUN/unclean"
     persist && date '+%Y-%m-%d %H:%M:%S' > "$HEALTH_STATE/running"
     if wdt_open; then event "hardware watchdog armed (${HEALTH_WDT_TIMEOUT}s), fed by this supervisor"
     else event "hardware watchdog not available or busy (${HEALTH_WDT}); software recovery only"; fi

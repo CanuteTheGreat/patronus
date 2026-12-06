@@ -1999,3 +1999,30 @@ messages written after the last successful checkpoint.
 Run `patronus logs --previous-boot` on the device, or use **Previous boot log**
 on the **System log** page while signed in as an administrator. An embedded
 factory reset clears the checkpoints with the device settings.
+
+### Health supervisor and hardware watchdog
+
+`patronus-health` (`/usr/libexec/patronus/health`) runs on the AX1800 and Slate images. A box can answer ping while
+every TCP port is closed and its radios serve nobody; a process-exit supervisor (OpenRC `supervise-daemon`) never sees that.
+Every 10 s it checks the SSH banner, the web port, whether `iw dev` still answers (a wedged ath11k blocks it) and that every
+hostapd BSS reports `state=ENABLED`. After 3 failed rounds (6 for the radios) it restarts the owner (`rc-service` or
+`ap restart-band`), waits, and rechecks. When two restarts did not help, or the check cannot be fixed by a restart, it saves
+a snapshot and reboots. Reboots back off (5, 10, 20 min) and stop after 3 in 6 hours (loop breaker: it keeps restarting
+services and records `loop breaker` in the event log). The supervisor feeds `/dev/watchdog` (30 s) only while its own loop
+runs, so a hung userspace or fork failure resets the box in hardware; after it calls `reboot` it stops feeding, so a hung
+shutdown resets too. A clean stop disarms the watchdog. The trial-boot guard keeps priority: if it holds the watchdog the
+supervisor runs with software recovery only.
+
+Evidence, all on `/data/patronus-health` (flash-wear-safe: written on state changes and before recovery actions, capped):
+`events.log` (32 KiB), `snapshot.0..2` (96 KiB each: load, memory, slabs, processes, fd counts, sockets, `iw dev`, hostapd
+state, OOM and ath11k lines, dmesg and syslog tails), `reboots`. A boot that follows a power cut, hardware watchdog reset or
+kernel hang is recognised (the `running` marker was left behind) and logged with the watchdog `bootstatus`; the saved
+previous-boot log tail and the last snapshot are then copied into syslog (`patronus-evidence`), where the Rustinion agent
+collects them off the device. `health status` prints the last round, counters and events.
+
+### Rustinion agent
+
+The 10 MB agent does not fit the full read-only root. `patronus-rustinion` fetches the pinned release
+(`/usr/share/patronus/rustinion.pin`, sha256 per CPU) into `/data/rustinion` on first start, enrolls when an
+`enroll.token` (0600) is present, then runs `rustinion daemon`; the agent updates itself afterwards. Credentials and the binary
+survive image upgrades. It tails `/var/log/messages`, so the supervisor's events and evidence reach the server.

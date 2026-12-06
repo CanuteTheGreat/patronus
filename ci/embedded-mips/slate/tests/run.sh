@@ -49,6 +49,7 @@ t "wifi-follow carries the management-address failover (typed keys in board.sh)"
 # 1c. package-managed accounts (shared with the AX1800 tier)
 t "accounts-sync (package-managed accounts)" sh "$D/../../embedded-common/tests/accounts-sync.sh"
 t "health supervisor (restart, snapshot, reboot backoff, loop breaker)" sh "$D/../../embedded-common/tests/health-test.sh"
+t "rustinion agent bootstrap (pinned fetch, token enrollment)" sh "$D/../../embedded-common/tests/rustinion-agent-test.sh"
 
 # 2. check-rootfs.sh
 mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/usr/share/zoneinfo/Europe"; echo tz > "$r/usr/share/zoneinfo/Europe/Berlin"; mkdir -p "$r/etc/wpa_supplicant" "$r/bin" "$r/sbin" "$r/root/.ssh" "$r/var/lib/misc" "$r/usr/sbin" "$r/usr/share/patronus-recovery" "$r/etc/init.d" "$r/usr/libexec/patronus" "$r/etc/pam.d" "$r/lib/security"
@@ -70,6 +71,7 @@ mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/usr/share/zoneinfo/Europe"; e
   cp "$D/overlay/usr/libexec/patronus/fwcheck.sh" "$r/usr/libexec/patronus/"; for b in xxd base64 sha256sum tar; do ln -sf /bin/busybox "$r/bin/$b"; done
   sh "$D/../../embedded-common/install-boot-logs" "$r" openrc
   sh "$D/../../embedded-common/install-health" "$r" openrc
+  sh "$D/../../embedded-common/install-rustinion" "$r" openrc
   printf 'hsqs....' > "$r/usr/share/patronus-recovery/openwrt-root.squashfs"; echo "$r"; }
 t "check-rootfs: good root" "$D/check-rootfs.sh" "$(mkroot good)"
 r=$(mkroot logsoff); rm "$r/etc/runlevels/default/patronus-boot-logs"
@@ -135,6 +137,8 @@ r=$(mkroot etphsd); rm -rf "$r/etc/runlevels"; echo INIT=systemd > "$r/etc/patro
 : > "$r/usr/lib/systemd/systemd"; chmod +x "$r/usr/lib/systemd/systemd"; for u in patronus-network patronus-apply patronus-applyd patronus-web patronus-dropbear patronus-etph; do : > "$r/etc/systemd/system/$u.service"; done
 ln -s ../patronus-etph.service "$r/etc/systemd/system/multi-user.target.wants/patronus-etph.service"
 sh "$D/../../embedded-common/install-boot-logs" "$r" systemd
+sh "$D/../../embedded-common/install-health" "$r" systemd
+sh "$D/../../embedded-common/install-rustinion" "$r" systemd
 t "check-rootfs: systemd root with ETPhoneHome enabled (wants link)" "$D/check-rootfs.sh" "$r"
 rm "$r/etc/systemd/system/multi-user.target.wants/patronus-etph.service"
 tn "check-rootfs: rejects a systemd image where ETPhoneHome is not enabled" "$D/check-rootfs.sh" "$r"

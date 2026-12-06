@@ -140,4 +140,10 @@ case "${INIT:-}" in
   openrc) [ "$(readlink "$R/etc/runlevels/default/patronus-health")" = /etc/init.d/patronus-health ] || fail "health supervisor is not enabled in OpenRC" ;;
   systemd) [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-health.service")" = ../patronus-health.service ] || fail "health supervisor is not enabled in systemd" ;;
 esac
+# Rustinion monitoring agent (fetched to /data on first start: the read-only root has no room for it).
+[ -x "$R/usr/libexec/patronus/rustinion-agent" ] && [ -f "$R/usr/share/patronus/rustinion.pin" ] || fail "Rustinion agent bootstrap missing"
+case "${INIT:-}" in
+  openrc) [ "$(readlink "$R/etc/runlevels/default/patronus-rustinion")" = /etc/init.d/patronus-rustinion ] || fail "Rustinion agent is not enabled in OpenRC" ;;
+  systemd) [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-rustinion.service")" = ../patronus-rustinion.service ] || fail "Rustinion agent is not enabled in systemd" ;;
+esac
 exit $bad

@@ -1,0 +1,9 @@
+# Rustinion monitoring agent for embedded Patronus targets (APs, Slate). The binary is NOT in the (full) read-only root:
+# patronus-rustinion fetches it once into /data/rustinion (UBI data volume, survives upgrades) and checks it against
+# these sha256 pins; after that the agent updates itself (it replaces /data/rustinion/rustinion, signed releases).
+# Bump = change these lines. Source: https://rustinion.com/downloads/rustinion-linux-<arch>-<version>
+RUSTINION_VERSION=0.1.386
+RUSTINION_SHA256_arm64=a3e4b0d848bc6214ffee6e16a43361d367c1450d23cbdf640d7ffc3b9f608b0b
+RUSTINION_SHA256_mips=9789ed658ab291b1a8a3e9f7eeb44fd904a5a09694f30eef318b108c8ff66f58
+RUSTINION_SHA256_mipsel=4a0e47203221b40d107953c2947f5350e7020c3aee22931b8f3bb2f15d42cd55
+RUSTINION_BASE_URL=https://rustinion.com/downloads
