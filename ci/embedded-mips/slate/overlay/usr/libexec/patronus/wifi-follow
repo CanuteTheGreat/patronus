@@ -84,7 +84,7 @@ MGMT_GARP_EVERY=${MGMT_GARP_EVERY:-5}
 MGMT_STATE=${MGMT_STATE:-/data/wifi-follow}
 
 now() { if [ -n "$NOW" ]; then $NOW; else cut -d. -f1 /proc/uptime; fi; }
-log() { echo "wifi-follow: $*"; logger -t wifi-follow "$*" 2>/dev/null; }
+log() { logger -t wifi-follow "$*" 2>/dev/null || :; }
 
 freq_to_chan() { # MHz -> channel number
   f=${1%%.*}

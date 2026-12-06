@@ -98,7 +98,7 @@ fr_no_code() { c=$(fr_post ''); [ "$c" = 403 ] || { echo "no code: HTTP $c $(cat
   c=$(fr_post 'AAAA-BBBB-CCCC'); [ "$c" = 403 ] || { echo "wrong code: HTTP $c"; return 1; }; }
 fr_claim() { code=$(R 'cat /run/patronus/first-run-code') || return 1; c=$(fr_post "$code")
   [ "$c" = 200 ] || { echo "with code: HTTP $c $(cat "$W/fr-post.json")"; return 1; }; R '! test -e /run/patronus/first-run-code'; }
-setup_ap() { R 'grep -q "setup recorded as complete (role ap)" /var/log/messages' || { echo "no provisioned line in web.log"; return 1; }
+setup_ap() { R 'grep -q "setup recorded as complete (role ap)" /var/log/messages' || { echo "no provisioned line in syslog"; return 1; }
   rm -f "$W/jar"; c=$(curl -sk -c "$W/jar" -o /dev/null -w '%{http_code}' -m 60 -H 'content-type: application/json' \
     -d "{\"username\":\"cigate\",\"password\":\"$FRPW\"}" https://127.0.0.1:$WEBP/api/auth/login); [ "$c" = 200 ] || { echo "login HTTP $c"; return 1; }
   s=$(curl -sk -b "$W/jar" -m 60 https://127.0.0.1:$WEBP/api/setup/status); case "$s" in *'"completed":true'*'"role":"ap"'*'"wizard":false'*) ;; *) echo "status: $s"; return 1;; esac
@@ -567,10 +567,10 @@ etph_log_bound() {
       exit 1'
 }
 log_filesystem_full() {
-  R 'dd if=/dev/zero of=/var/log/proof-fill bs=1024 count=8192 2>/dev/null || :
-      df -Pk /var/log | awk '"'"'NR == 2 && $4 == 0 { ok=1 } END { exit !ok }'"'"'' || return 1
+  R 'dd if=/dev/zero of=/var/log/proof-fill bs=1024 count=8192 2>/dev/null || :'
   local result=0
-  web && R 'pgrep -x patronus-web >/dev/null && pgrep -x etphonehome >/dev/null' || result=1
+  R 'df -Pk /var/log | awk '"'"'NR == 2 && $4 == 0 { ok=1 } END { exit !ok }'"'"'' &&
+    web && R 'pgrep -x patronus-web >/dev/null && pgrep -x etphonehome >/dev/null' || result=1
   R 'rm -f /var/log/proof-fill' || return 1
   return "$result"
 }
