@@ -26,8 +26,8 @@ fetch() {
   mkdir -p "$RUSTINION_CONFIG_DIR" || return 1
   tmp=$BIN.fetch
   rm -f "$tmp"
-  wget -q -T 60 -O "$tmp" "$RUSTINION_BASE_URL/rustinion-linux-$a-$RUSTINION_VERSION" || { rm -f "$tmp"; return 1; }
-  have=$(sha256sum "$tmp" | cut -d' ' -f1)
+  nice -n 19 wget -q -T 60 -O "$tmp" "$RUSTINION_BASE_URL/rustinion-linux-$a-$RUSTINION_VERSION" || { rm -f "$tmp"; return 1; }
+  have=$(nice -n 19 sha256sum "$tmp" | cut -d' ' -f1)
   if [ "$have" != "$want" ]; then say "downloaded agent has the wrong sha256: discarded"; rm -f "$tmp"; return 1; fi
   chmod 700 "$tmp"; mv -f "$tmp" "$BIN" && sync -f "$RUSTINION_CONFIG_DIR" 2>/dev/null
   say "installed agent $RUSTINION_VERSION"
@@ -35,13 +35,16 @@ fetch() {
 enrolled() { [ -s "$RUSTINION_CONFIG_DIR/device.json" ]; }
 case "${1:-}" in
   run)
+    tok=$RUSTINION_CONFIG_DIR/enroll.token
+    # Nothing to do (and nothing worth 10 MB of flash writes and CPU) until the unit is enrolled or has a token:
+    # a token file is how a unit is provisioned (see docs). The gate's emulated CPU also starves without this.
+    until enrolled || [ -s "$tok" ]; do sleep 60; done
     i=0
     while [ ! -x "$BIN" ]; do
       fetch && break
       # wait for the network / the download host, backing off to 10 min; the supervisor must not spin
       i=$((i + 1)); d=$((i * 30)); [ "$d" -gt 600 ] && d=600; sleep "$d"
     done
-    tok=$RUSTINION_CONFIG_DIR/enroll.token
     if ! enrolled && [ -s "$tok" ]; then
       if "$BIN" enroll --token "$(cat "$tok")" >/dev/null 2>&1; then rm -f "$tok"; say "enrolled"
       else say "enrollment failed (token used, expired or no network); will retry"; sleep 120; exit 1; fi

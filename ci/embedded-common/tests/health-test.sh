@@ -81,5 +81,20 @@ rm -f "$W/run/"*; $H once 2>/dev/null; FORCE_SNAP=1 $H snapshot x 2>/dev/null; F
 [ "$(ls "$W/state"/snapshot.[0-9] | wc -l)" -le 3 ] && ok "at most 3 snapshots kept" || no "snapshot rotation"
 [ "$(wc -c < "$W/state/events.log")" -le 40000 ] && ok "event log capped" || no "event log cap: $(wc -c < "$W/state/events.log")"
 
+# 8 Wi-Fi checks: no hostapd pidfile = Wi-Fi off/absent: nothing checked, no reboot (the QEMU gate has no radio and `iw` fails)
+mkdir -p "$W/hr" "$W/hd"; printf '#!/bin/sh\nexit 1\n' > "$W/bin/iw"; chmod +x "$W/bin/iw"
+: > "$W/ssh-up"; rm -f "$W/run/"* "$W/reboots-called" "$W/state/reboots"
+( export HEALTH_WIFI=auto HD="$W/hd" HR="$W/hr"; rounds 8 )
+[ ! -f "$W/reboots-called" ] && [ ! -f "$W/run/nl80211.fails" ] && ok "no hostapd pidfile: radio checks idle, a failing iw is not a hang" || no "radio checks fired without hostapd"
+# a hostapd that died (pidfile left behind) is a failure: restart-band is tried (stub), then reboot
+echo 999999 > "$W/hr/hostapd-ap24.pid"; touch "$W/hd/ap24.conf"
+( export HEALTH_WIFI=auto HD="$W/hd" HR="$W/hr" HEALTH_WIFI_FAILS=2 HEALTH_RESTARTS=1; rounds 8 )
+grep -q 'check band24 failing' "$W/state/events.log" && ok "dead hostapd (stale pidfile) detected" || no "dead hostapd not detected"
+# a hanging iw (timeout) is a failure
+rm -f "$W/hr/hostapd-ap24.pid" "$W/run/"*; echo 999999 > "$W/hr/hostapd-ap5.pid"
+printf '#!/bin/sh\nexit 143\n' > "$W/bin/iw"
+( export HEALTH_WIFI=auto HD="$W/hd" HR="$W/hr" HEALTH_WIFI_FAILS=2 HEALTH_RESTARTS=1; rounds 3 )
+grep -q 'check nl80211 failing' "$W/state/events.log" && ok "a hung nl80211 (iw timeout) counts as failure" || no "hung iw not detected"
+
 echo "health tests: $pass passed, $failn failed"
 [ "$failn" = 0 ]

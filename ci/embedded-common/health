@@ -21,6 +21,7 @@ umask 027
 : "${HEALTH_TCP:=22:dropbear 443:patronus-web}" "${HEALTH_WDT_TIMEOUT:=30}" "${HEALTH_MAX_REBOOTS:=3}"
 : "${HEALTH_BACKOFF:=300}" "${HEALTH_REBOOT:=reboot}" "${HEALTH_SLEEP:=sleep}" "${HEALTH_WIFI:=auto}"
 : "${HEALTH_MIN_UPTIME:=120}"        # s after boot before any check can fail (services and radios are still starting)
+: "${HD:=/run/hostapd}" "${HR:=/run}"
 mkdir -p "$HEALTH_RUN" 2>/dev/null
 
 up() { cut -d. -f1 /proc/uptime; }
@@ -72,24 +73,27 @@ chk_tcp() { # PORT: SSH banner on 22, else a completed connect within a few seco
     b=$(timeout 5 nc -w 3 127.0.0.1 22 </dev/null 2>/dev/null | head -c 4); [ "$b" = SSH- ]
   else timeout 5 nc -w 3 127.0.0.1 "$1" </dev/null >/dev/null 2>&1; fi
 }
-chk_nl80211() { # a wedged ath11k/rtnl makes every `iw` call block
+chk_nl80211() { # a wedged ath11k/rtnl makes every `iw` call block: only a TIMEOUT counts (no radio / no nl80211 = not our problem)
   command -v iw >/dev/null 2>&1 || return 0
-  timeout 6 iw dev >/dev/null 2>&1
+  timeout 8 iw dev >/dev/null 2>&1; rc=$?
+  case $rc in 124|137|143) return 1 ;; *) return 0 ;; esac
 }
 wifi_busy() { pgrep -f 'libexec/patronus/ap (start|stop|restart-band)' >/dev/null 2>&1; }
-band_ifaces() { for s in /run/hostapd/wl"$1"-*; do [ -S "$s" ] && echo "${s##*/}"; done; }
+band_ifaces() { for s in $HD/wl"$1"-*; do [ -S "$s" ] && echo "${s##*/}"; done; }
 chk_band() { # 24|5: hostapd alive and every BSS of the band ENABLED
-  [ -f "/run/hostapd/ap$1.conf" ] || return 0        # band not configured (or Wi-Fi off / safe mode)
+  # `ap stop` (Wi-Fi switched off by the admin, safe mode) removes the pidfile; a crashed or killed hostapd leaves it behind
+  [ -f "$HR/hostapd-ap$1.pid" ] || return 0
   wifi_busy && return 0
-  p=$(cat "/run/hostapd-ap$1.pid" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null || return 1
+  p=$(cat "$HR/hostapd-ap$1.pid" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null || return 1
   for i in $(band_ifaces "$1"); do
-    st=$(timeout 5 hostapd_cli -p /run/hostapd -i "$i" status 2>/dev/null)
+    st=$(timeout 5 hostapd_cli -p "$HD" -i "$i" status 2>/dev/null)
     case "$st" in *state=ENABLED*) ;; *) return 1 ;; esac
   done
 }
 checks() {
   for t in $HEALTH_TCP; do echo "tcp${t%%:*}"; done
-  case "$HEALTH_WIFI" in 0) ;; *) [ -d /run/hostapd ] && echo "nl80211 band24 band5";; esac
+  # radio checks only where hostapd was started (a unit without Wi-Fi, or with it switched off, has no pidfile)
+  case "$HEALTH_WIFI" in 0) ;; *) for f in $HR/hostapd-ap24.pid $HR/hostapd-ap5.pid; do [ -f "$f" ] && { echo "nl80211 band24 band5"; break; }; done;; esac
 }
 run_check() { # NAME
   case $1 in
