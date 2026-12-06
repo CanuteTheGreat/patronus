@@ -210,9 +210,35 @@ async fn put_settings(
     }
 }
 
+async fn previous_boot(_me: AdminUser) -> Response {
+    match patronus_core::boot_logs::previous_boot() {
+        Ok(log) => (
+            [
+                (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-store"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            log,
+        )
+            .into_response(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            (StatusCode::NOT_FOUND, "No previous boot log is available.").into_response()
+        }
+        Err(error) => {
+            tracing::warn!("Cannot read previous boot log: {error}");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The boot log could not be read.",
+            )
+                .into_response()
+        }
+    }
+}
+
 pub fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/logs/system", get(system_log))
+        .route("/logs/system/previous-boot", get(previous_boot))
         .route("/logs/system/stream", get(stream))
         .route("/logs/system/download", get(download))
         .route("/logs/system/settings", get(get_settings).put(put_settings))
@@ -223,12 +249,14 @@ pub fn router() -> axum::Router<AppState> {
 struct SystemLogTemplate {
     page: &'static str,
     is_admin: bool,
+    has_boot_archive: bool,
 }
 
 async fn page(me: AuthUser) -> Response {
     match (SystemLogTemplate {
         page: "logs",
         is_admin: me.session.role.is_admin(),
+        has_boot_archive: std::path::Path::new("/usr/libexec/patronus/boot-logs").is_file(),
     })
     .render()
     {

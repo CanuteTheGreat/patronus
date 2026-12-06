@@ -102,4 +102,18 @@ fi
 [ -r "$R/usr/libexec/patronus/fwcheck.sh" ] || fail "missing /usr/libexec/patronus/fwcheck.sh (the release checks of patronus-flash)"
 for b in xxd base64 sha256sum tar; do
   for d in bin sbin usr/bin usr/sbin; do [ -e "$R/$d/$b" ] || [ -L "$R/$d/$b" ] && continue 2; done; fail "patronus-flash's image check needs $b"; done
+# Build-time backstop for the runtime persistence proof.
+if [ -f "$R/etc/patronus-release" ]; then
+  [ -x "$R/usr/libexec/patronus/boot-logs" ] || fail "persistent boot log checkpoint helper missing"
+  case "${INIT:-}" in
+    openrc)
+      [ -x "$R/etc/init.d/patronus-boot-logs" ] &&
+      [ "$(readlink "$R/etc/runlevels/default/patronus-boot-logs")" = /etc/init.d/patronus-boot-logs ] ||
+        fail "persistent boot logs are not enabled in OpenRC" ;;
+    systemd)
+      [ -f "$R/etc/systemd/system/patronus-boot-logs.service" ] &&
+      [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-boot-logs.service")" = ../patronus-boot-logs.service ] ||
+        fail "persistent boot logs are not enabled in systemd" ;;
+  esac
+fi
 exit $bad

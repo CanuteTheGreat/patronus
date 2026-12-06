@@ -62,6 +62,7 @@ fi
 [ -e "$R/lib/$HW_ARCH_MUSL_LDSO" ] || ln -sf ../usr/lib/libc.so "$R/lib/$HW_ARCH_MUSL_LDSO"
 mkdir -p "$R"/{proc,sys,dev,tmp,run,data,mnt,root/.ssh,var/log,var/lib/patronus,var/lib/misc,var/lib/dhcpcd,etc/dropbear,usr/lib/openwrt,usr/share/patronus-recovery,etc/patronus/tls,etc/hostapd,etc/wpa_supplicant}
 install -m755 "$B/patronus-cli" "$R/usr/bin/patronus-cli"
+ln -sf patronus-cli "$R/usr/bin/patronus"
 # multi-call build (default): patronus-web is the same binary under another name; a separate build is still accepted
 if [ -f "$B/patronus-web" ]; then install -m755 "$B/patronus-web" "$R/usr/bin/patronus-web"; else ln -sf patronus-cli "$R/usr/bin/patronus-web"; fi
 install -m644 "$B/libatomic.so.1" "$R/usr/lib/libatomic.so.1"
@@ -186,6 +187,8 @@ else
   : > "$R/etc/fstab"
   echo "INIT=openrc" > "$R/etc/patronus-init"
 fi
+LOG_INIT=openrc; [ -z "${SYSTEMD_TREE:-}" ] || LOG_INIT=systemd
+sh "$HERE/../../embedded-common/install-boot-logs" "$R" "$LOG_INIT"
 # busybox applet links for every applet the image has no real tool for (ash runs what PATH finds:
 # the busybox build has FEATURE_PREFER_APPLETS off, see busybox.portage-env)
 while read -r a; do

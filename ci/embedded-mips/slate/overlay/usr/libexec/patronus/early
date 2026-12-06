@@ -32,7 +32,7 @@ else
   DD=$(sed -n 's/.*patronus\.data=\([^ ]*\).*/\1/p' /proc/cmdline)
   { [ -n "$DD" ] && mount -t ext4 "$DD" /data; } || { mark NO-DATA; mount -t tmpfs -o size=8m tmpfs /data; }
 fi
-[ -f /data/.factory-reset ] && { rm -rf /data/overlay /data/tls /data/.factory-reset; mark factory-reset-done; }
+[ -f /data/.factory-reset ] && { rm -rf /data/overlay /data/tls /data/patronus-boot-logs /data/.factory-reset; mark factory-reset-done; }
 for d in etc var/lib root; do n=$(echo $d | tr / -); mkdir -p /data/overlay/$n /data/overlay/.work-$n
   mount -t overlay overlay -o lowerdir=/$d,upperdir=/data/overlay/$n,workdir=/data/overlay/.work-$n /$d || mark "NO-OVERLAY $d"; done
 mkdir -p /var/lib/patronus /var/lib/misc /data/tls

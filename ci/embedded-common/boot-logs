@@ -1,0 +1,83 @@
+#!/bin/sh
+# Take bounded checkpoints of volatile logs on the embedded data filesystem.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 027
+
+archive=/data/patronus-boot-logs
+runtime=/run/patronus
+boot_id=$(cat /proc/sys/kernel/random/boot_id)
+
+checkpoint() (
+    # A degraded boot can mount a RAM fallback at /data. Report the loss and
+    # leave the live syslog working until the real data filesystem is restored.
+    awk '$2 == "/data" && ($3 == "ubifs" || $3 == "ext4") { ok=1 } END { exit !ok }' /proc/mounts || return 1
+    mkdir -p "$runtime" || return 1
+    exec 9>"$runtime/boot-logs.lock" || return 1
+    flock -x 9 || return 1
+    mkdir -p "$archive" || return 1
+    chgrp patronus "$archive" || return 1
+    chmod 0750 "$archive" || return 1
+
+    [ -r /var/log/messages ] || return 1
+    current=$archive/current.log
+    previous=$archive/previous.log
+    pending=$archive/.pending
+    {
+        printf 'Boot ID %s\n\nSystem log\n' "$boot_id"
+        for file in /var/log/messages.0 /var/log/messages; do
+            [ ! -f "$file" ] || tail -c 16384 "$file"
+        done | tail -c 16384
+        for file in /var/log/apply.log /var/log/applyd.log /var/log/web.log /var/log/etph.log /tmp/boot-times; do
+            [ -f "$file" ] || continue
+            printf '\n%s\n' "$file"
+            tail -c 2048 "$file"
+        done
+        printf '\nKernel log\n'
+        dmesg | tail -c 8192
+        for file in /sys/fs/pstore/dmesg-* /sys/fs/pstore/console-*; do
+            [ -f "$file" ] || continue
+            printf '\n%s\n' "${file##*/}"
+            tail -c 8192 "$file"
+        done | tail -c 8192
+    } > "$pending" || return 1
+    if cmp -s "$current" "$pending"; then
+        rm -f "$pending"
+        return 0
+    fi
+    chgrp patronus "$pending" || return 1
+    chmod 0640 "$pending" || return 1
+    # BusyBox sync -f syncs the backing filesystem. Persist the content before
+    # publishing it and the directory entries after rotation.
+    sync -f "$pending" || return 1
+    if [ -s "$current" ] && ! head -n 1 "$current" | grep -Fxq "Boot ID $boot_id"; then
+        mv -f "$current" "$previous" || return 1
+    fi
+    mv -f "$pending" "$current" || return 1
+    sync -f "$archive"
+)
+
+case "${1:-}" in
+    flush) checkpoint ;;
+    run)
+        if [ -d /sys/fs/pstore ]; then
+            mount -t pstore pstore /sys/fs/pstore 2>/dev/null || :
+        fi
+        stop() { kill "$sleeper" 2>/dev/null || :; exit 0; }
+        sleeper=
+        trap stop TERM INT
+        reported=0
+        while :; do
+            if checkpoint; then
+                reported=0
+            elif [ "$reported" = 0 ]; then
+                logger -p daemon.err -t patronus-boot-logs 'Persistent boot log checkpoint failed; check the data filesystem'
+                reported=1
+            fi
+            sleep 120 &
+            sleeper=$!
+            wait "$sleeper" || :
+        done
+        ;;
+    *) exit 2 ;;
+esac

@@ -272,7 +272,7 @@ def stats(tag):
 
 
 # ------------------------------------------------------------------ checks
-SERVICES = ("dropbear" if INIT == "openrc" else "patronus-dropbear", "patronus-web", "patronus-applyd", "patronus-etph", "dnsmasq")
+SERVICES = ("dropbear" if INIT == "openrc" else "patronus-dropbear", "patronus-web", "patronus-applyd", "patronus-etph", "patronus-boot-logs", "dnsmasq")
 
 
 def init_checks(tag):
@@ -549,7 +549,7 @@ def main():
     check("boot 1: system settings (host name, domain, time zone) saved through the web API and applied", general_set)
     check("boot 1: system log page API on the real busybox syslogd: logger -p daemon.err appears, min_priority filter, wildcard, boot separator, bad setting 400, RSS within budget", syslog_view)
     time.sleep(30); stats("boot1")
-    Rok("sync")
+    Rok("logger -t boot-log-proof slate-clean-reboot")
     c, t, _ = web("POST", "/api/system/reboot", {})
     check("boot 1: restart from the web UI (POST /api/system/reboot) accepted", lambda: need(c == 202, f"{c} {t[:100]}"))
     try: QP.wait(timeout=300)
@@ -560,6 +560,7 @@ def main():
     if not boot(2, data): return finish()
     LANC.connect()
     check("boot 2: boot markers, settings disk mounted", times)
+    check("boot 2: previous boot log survived restart", lambda: Rok("patronus logs --previous-boot | grep -F slate-clean-reboot"))
     check(f"boot 2: init system {INIT}: PID 1, every service up, 0 crashed/failed", lambda: init_checks("boot2"))
 
     def p1():

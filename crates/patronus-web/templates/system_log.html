@@ -59,6 +59,7 @@
         <button class="btn" type="button" id="sl-pause" onclick="slPause()" aria-pressed="false">Pause</button>
         <a class="btn" id="sl-dl" href="/api/logs/system/download" download>Download</a>
         <a class="btn" id="sl-dlj" href="/api/logs/system/download?format=json" download>Download JSON</a>
+        {% if is_admin && has_boot_archive %}<a class="btn" href="/api/logs/system/previous-boot">Previous boot log</a>{% endif %}
     </form>
     <div class="sl-status" aria-live="polite">
         <span id="sl-st">Loading...</span><span id="sl-src"></span><span id="sl-live-st"></span>

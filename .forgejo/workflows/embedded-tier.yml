@@ -11,6 +11,7 @@ on:
       - 'ci/hw-profile/**'
       - 'profiles/**'
       - 'crates/patronus-cli/**'
+      - 'crates/patronus-core/src/boot_logs.rs'
       - 'crates/patronus-web/**'
       - 'crates/patronus-network/src/sysauth.rs'
       - 'crates/patronus-network/src/dhcp_client.rs'
