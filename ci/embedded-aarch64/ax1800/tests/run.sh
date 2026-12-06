@@ -1538,7 +1538,7 @@ if out=$(sh "$D/../../embedded-common/tests/accounts-sync.sh" 2>&1); then ok "ac
 # 5. health supervisor (shared with the Slate)
 if out=$(sh "$D/../../embedded-common/tests/health-test.sh" 2>&1); then ok "health supervisor: $(echo "$out" | tail -1)"; else no "health supervisor tests"; echo "$out" | grep FAIL | sed 's/^/    /'; fi
 
-if out=$(sh "$D/../../embedded-common/tests/rustinion-agent-test.sh" 2>&1); then ok "rustinion agent bootstrap: $(echo "$out" | tail -1)"; else no "rustinion agent bootstrap tests"; echo "$out" | grep FAIL | sed 's/^/    /'; fi
+if out=$(bash "$D/../../embedded-common/tests/rustinion-agent-test.sh" 2>&1); then ok "rustinion agent bootstrap: $(echo "$out" | tail -1)"; else no "rustinion agent bootstrap tests"; echo "$out" | grep FAIL | sed 's/^/    /'; fi
 
 echo "ax1800 tooling tests: $pass passed, $failn failed, $skip skipped"
 [ "$failn" = 0 ]

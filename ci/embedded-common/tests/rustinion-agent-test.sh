@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Host test for embedded-common/rustinion-agent: pinned fetch (wrong sha discarded), enrollment from a token file (token removed), status.
 set -u
 D=$(cd "$(dirname "$0")/.." && pwd)
@@ -35,8 +35,8 @@ echo secret-token-value > "$W/cfg/enroll.token"
 out=$(sh "$D/rustinion-agent" run 2>&1)
 [ -x "$W/cfg/rustinion" ] && ok "pinned binary fetched and installed" || no "binary not installed"
 [ -s "$W/cfg/device.json" ] && [ ! -e "$W/cfg/enroll.token" ] && ok "enrolled from the token file, token removed" || no "enrollment/token cleanup"
-echo "$out" | grep -q daemon-started && ok "daemon started" || no "daemon not started"
-echo "$out" | grep -q secret-token-value && no "token leaked into output" || ok "token never printed"
+grep -q daemon-started <<<"$out" && ok "daemon started" || no "daemon not started"
+grep -q secret-token-value <<<"$out" && no "token leaked into output" || ok "token never printed"
 rm -rf "$W/cfg"; mkdir "$W/cfg"; echo evil > "$W/payload"
 ( timeout 5 sh "$D/rustinion-agent" run >"$W/o2" 2>&1 ); [ ! -e "$W/cfg/rustinion" ] && grep -q 'wrong sha256' "$W/o2" && ok "wrong sha256 discarded" || no "bad download accepted"
 echo "rustinion-agent tests: $pass passed, $failn failed"

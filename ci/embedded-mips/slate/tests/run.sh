@@ -49,7 +49,7 @@ t "wifi-follow carries the management-address failover (typed keys in board.sh)"
 # 1c. package-managed accounts (shared with the AX1800 tier)
 t "accounts-sync (package-managed accounts)" sh "$D/../../embedded-common/tests/accounts-sync.sh"
 t "health supervisor (restart, snapshot, reboot backoff, loop breaker)" sh "$D/../../embedded-common/tests/health-test.sh"
-t "rustinion agent bootstrap (pinned fetch, token enrollment)" sh "$D/../../embedded-common/tests/rustinion-agent-test.sh"
+t "rustinion agent bootstrap (pinned fetch, token enrollment)" bash "$D/../../embedded-common/tests/rustinion-agent-test.sh"
 
 # 2. check-rootfs.sh
 mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/usr/share/zoneinfo/Europe"; echo tz > "$r/usr/share/zoneinfo/Europe/Berlin"; mkdir -p "$r/etc/wpa_supplicant" "$r/bin" "$r/sbin" "$r/root/.ssh" "$r/var/lib/misc" "$r/usr/sbin" "$r/usr/share/patronus-recovery" "$r/etc/init.d" "$r/usr/libexec/patronus" "$r/etc/pam.d" "$r/lib/security"

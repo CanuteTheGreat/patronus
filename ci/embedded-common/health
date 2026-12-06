@@ -83,7 +83,8 @@ chk_band() { # 24|5: hostapd alive and every BSS of the band ENABLED
   wifi_busy && return 0
   p=$(cat "/run/hostapd-ap$1.pid" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null || return 1
   for i in $(band_ifaces "$1"); do
-    timeout 5 hostapd_cli -p /run/hostapd -i "$i" status 2>/dev/null | grep -q '^state=ENABLED' || return 1
+    st=$(timeout 5 hostapd_cli -p /run/hostapd -i "$i" status 2>/dev/null)
+    case "$st" in *state=ENABLED*) ;; *) return 1 ;; esac
   done
 }
 checks() {
