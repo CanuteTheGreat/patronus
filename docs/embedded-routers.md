@@ -2027,8 +2027,8 @@ at once. `bootstatus` stays 0 after a reset (the status register is lost), so a 
 the `running` marker is left behind and no `PATRONUS-RESET self-reboot` / guard event explains it.
 
 Armed from the first second: the bootloader script (v2) arms the watchdog on **every** boot, not only trial boots
-(`pat_idle`: `watchdog.open_timeout=120` on the kernel line, `GUARD_WATCHDOG_ALWAYS=1`), and the kernel pings it until
-`patronus-health` opens `/dev/watchdog` (about 20 s into the boot) or 120 s pass. Before this a stalled boot (OpenRC stuck before
+(`pat_idle`: `watchdog.open_timeout=240` on the kernel line, `GUARD_WATCHDOG_ALWAYS=1`), and the kernel pings it until
+`patronus-health` opens `/dev/watchdog` (about 20 s into the boot) or 240 s pass. Before this a stalled boot (OpenRC stuck before
 the supervisor starts: network up, no listeners) had no watchdog at all and stayed hung until someone cut the power.
 
 Limits: (1) a stall inside U-Boot itself before `pat_boot` runs is not covered; (2) the 30 s bootloader window and the 15 s
