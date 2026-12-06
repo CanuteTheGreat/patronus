@@ -72,7 +72,15 @@ bounded() { # SECONDS cmd...
 # Each check returns 0 when healthy. Names double as state-file names.
 chk_tcp() { # PORT: SSH banner on 22, else a completed connect within a few seconds
   if [ "$1" = 22 ]; then
-    b=$(timeout 5 nc -w 3 127.0.0.1 22 </dev/null 2>/dev/null | head -c 4); [ "$b" = SSH- ]
+    # stdin stays open for a moment: BusyBox nc given an immediately-closed stdin (</dev/null) can quit before the banner arrives
+    # on a loaded box (boot-time Wi-Fi bring-up), a false "sshd dead" that restarted a healthy dropbear and then rebooted the AP
+    # (.10, 2026-12-06 12:57 PT, while ssh logins from the ops host succeeded). Two tries, longer limits, and the reason is kept.
+    for try in 1 2; do
+      b=$( ("$HEALTH_SLEEP" 3) | timeout 10 nc -w 8 127.0.0.1 22 2>/dev/null | head -c 4 )
+      [ "$b" = SSH- ] && return 0
+    done
+    echo "try=$try banner=${b:-none} load=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)" > "$HEALTH_RUN/tcp22.why" 2>/dev/null
+    return 1
   else timeout 5 nc -w 3 127.0.0.1 "$1" </dev/null >/dev/null 2>&1; fi
 }
 chk_nl80211() { # a wedged ath11k/rtnl makes every `iw` call block: only a TIMEOUT counts (no radio / no nl80211 = not our problem)
@@ -216,7 +224,7 @@ round() {
     fi
     n=$(( $(cat "$HEALTH_RUN/$c.fails" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$HEALTH_RUN/$c.fails"
     summary="fail:$c"
-    [ "$n" = 1 ] && event "check $c failing"
+    [ "$n" = 1 ] && event "check $c failing $(cat "$HEALTH_RUN/$c.why" 2>/dev/null)"
     [ "$n" -lt "$lim" ] && continue
     r=$(cat "$HEALTH_RUN/$c.restarts" 2>/dev/null || echo 0)
     if [ "$r" -ge "$HEALTH_RESTARTS" ]; then needreboot="$c still failing after $r restarts"; break; fi

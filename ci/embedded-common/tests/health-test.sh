@@ -53,6 +53,7 @@ rm -f "$W/ssh-up"; : > "$W/fix-on-restart"; rounds 3
 [ -s "$W/state/snapshot.0" ] && grep -q 'Patronus health snapshot' "$W/state/snapshot.0" && ok "pre-restart snapshot saved" || no "snapshot missing"
 rounds 2; [ ! -f "$W/reboots-called" ] && ok "fixed by restart: no reboot" || no "rebooted although restart fixed it"
 grep -q 'check tcp22 recovered' "$W/state/events.log" && ok "recovery recorded in events" || no "recovery event missing"
+grep -q 'check tcp22 failing try=2 banner=none' "$W/state/events.log" && ok "failure event says why (tries, banner, load)" || no "failure reason missing"
 
 # 3 unfixable: restarts exhausted -> reboot with snapshot
 rm -f "$W/ssh-up" "$W/fix-on-restart" "$W/restarts" "$W/run/"*; rounds 12
