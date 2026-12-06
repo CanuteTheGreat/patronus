@@ -2043,7 +2043,7 @@ supervisor's checks; enabling them is a kernel rebuild (`ci/embedded-openwrt/pat
 
 Log lines for alerting (syslog tag `patronus-health` / `patronus-guard`, shipped by the Rustinion agent): `PATRONUS-RESET
 unclean-boot` (previous boot ended without a clean stop: watchdog bite, kernel hang or power cut), `PATRONUS-RESET self-reboot: <why>`
-(the supervisor rebooted), `PATRONUS-RESET hard-reboot` (a shutdown hung and was ended by sysrq b), `PATRONUS-REVERT trial of <build>
+(the supervisor rebooted), `PATRONUS-RESET hard-reboot` (a shutdown hung and was ended by sysrq b), `PATRONUS-REVERT reverted: trial of <build>
 failed ...` (the bootloader restored the previous image).
 
 Evidence, all on `/data/patronus-health` (flash-wear-safe: written on state changes and before recovery actions, capped):

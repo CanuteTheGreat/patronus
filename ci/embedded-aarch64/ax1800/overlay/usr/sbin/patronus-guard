@@ -101,7 +101,8 @@ event() { # kind detail...: append to the event log the web UI turns into audit 
   # also into the kernel log: on the serial console and in the system log even when /data is lost
   [ -w /dev/kmsg ] && echo "patronus-guard: $k: $*" > /dev/kmsg 2>/dev/null
   t=$(wc -l < "$GD/events"); [ "$t" -gt "$GUARD_EVENTS_KEEP" ] && { tail -n "$GUARD_EVENTS_KEEP" "$GD/events" > "$GD/events.new"; mv "$GD/events.new" "$GD/events"; }
-  sync; log "$k: $*"
+  # the syslog copy of a revert carries a fixed prefix the monitoring side can match (the stored event text stays as it was)
+  sync; case "$k" in reverted) log "PATRONUS-REVERT $k: $*";; *) log "$k: $*";; esac
 }
 
 # --- bootloader environment (u-boot-tools fw_printenv/fw_setenv) ---
@@ -346,7 +347,7 @@ boot)
               # the failure report of THIS trial image (written by its own guard before it restarted), if it got that far
               case "$(cat "$GD/last-failure" 2>/dev/null)" in "$nb: "*) cause=$(cat "$GD/last-failure");; esac
               [ -n "$cause" ] || cause="no report from $nb: it never reached its health checks (kernel panic, hang, crash or unbootable kernel)"
-              event reverted "PATRONUS-REVERT trial of $nb failed after $(genv pat_boots) boot(s); the bootloader restored $(genv pat_prev). Cause: $cause"
+              event reverted "trial of $nb failed after $(genv pat_boots) boot(s); the bootloader restored $(genv pat_prev). Cause: $cause"
               rm -f "$GD/last-failure"; senv "pat_state idle" "pat_left" ;;
     revert|revert-failed)
               # reported once per armed trial; `patronus-guard ok` (patronus-flash confirm) clears it
