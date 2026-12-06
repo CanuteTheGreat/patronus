@@ -2030,3 +2030,39 @@ The 10 MB agent does not fit the full read-only root. `patronus-rustinion` fetch
 (`/usr/share/patronus/rustinion.pin`, sha256 per CPU) into `/data/rustinion` on first start, enrolls when an
 `enroll.token` (0600) is present, then runs `rustinion daemon`; the agent updates itself afterwards. Credentials and the binary
 survive image upgrades. It tails `/var/log/messages`, so the supervisor's events and evidence reach the server.
+
+### 12.22 One sshd on every tier: OpenSSH replaces dropbear on the access points (2026-12-06, branch `pat-sshd/`)
+
+Why: dropbear takes ONE static key in `authorized_keys`, so an AP could not honour the owner's SSH CA design (one key per device + CA
+certificates, `TrustedUserCAKeys`), had no `sshd_config.d`, `Banner`, `Match`, and the full tier ran a second SSH implementation.
+
+What ships (GL-AX1800 / `ci/embedded-aarch64/ax1800/`):
+
+- `stage-sshd.sh` + `sshd.pin`: OpenSSH 10.3p1 built from the sha256-pinned release tarball in the (Alpine, aarch64 musl) builder. The userland of
+  this image is Alpine apks, not Gentoo, so the Gentoo `net-misc/openssh` USE trim is expressed as configure switches:
+  `-pam -kerberos -X -ldns -libedit -sctp -hpn -audit -selinux -security-key -zlib`, no lastlog/utmp/wtmp, seccomp sandbox kept, `-Os --gc-sections`.
+  Programs: `sshd`, `sshd-session`, `sshd-auth` (the server is three binaries since 10.0), `ssh-keygen` (host keys), `sftp-server` + `scp` (modern
+  scp is SFTP; legacy `scp -O` needs the remote scp). No `ssh` client, agent, keysign, pkcs11. Only extra library: `libcrypto.so.3`, already in the image.
+- `/etc/ssh/sshd_config` = `Include /etc/ssh/sshd_config.d/*.conf`; `10-patronus-embedded.conf` (key-only root, `PasswordAuthentication no`,
+  `UsePAM no`, `Banner /etc/issue.net`, host keys in `/etc/ssh`); `30-ctg-user-ca.conf` + `/etc/ctg-ssh-ca/user_ca.pub` are the SAME files the full
+  tier gets from the `ctg-ssh-ca-fleet` package. `assemble.sh` takes them from `FLEET_SSH_DIR`; `embedded-common/fleet-ssh-from-overlay.sh
+  <ctg-infrastructure checkout> <dir>` produces that dir with `git archive` of the private overlay (never hand-copied). A build without a CA is
+  refused (`NO_SSH_CA=1` to build one on purpose). The Patronus ssh applier (`50-patronus.conf`) can manage the same sshd later.
+- `/usr/libexec/patronus/sshd-run` (both inits: OpenRC `/etc/init.d/sshd`, systemd `patronus-sshd.service`): creates `/run/sshd`, creates or
+  MIGRATES host keys into `/etc/ssh` (an overlay on `/data`, so they survive image upgrades), checks `sshd -t` and starts
+  `sshd_config.safe` (key-only root, nothing else) when the configuration is invalid, so a bad drop-in never costs the remote login.
+- Host key identity: a missing OpenSSH key is converted from the unit's dropbear key of the same type (`dropbearconvert`, kept in the image for
+  that, 0.2 MB). Same key, same fingerprint, so no client sees a changed host key and no known_hosts change is needed. Only a unit with no
+  dropbear key gets a freshly generated ed25519/ecdsa key (a new identity: announce it through the fleet's known_hosts merge job). The dropbear
+  keys stay in `/etc/dropbear` so a rollback to an older image keeps the same identity too.
+- Health/boot guard: `etc/patronus/health.conf` sets `HEALTH_TCP="22:sshd 443:patronus-web"` (banner probe `SSH-`, restart `rc-service sshd`); the
+  bootloader guard only asks that something listens on tcp/22. No dropbear fallback port: the revert path is the recovery.
+- Gotcha: OpenSSH without PAM refuses an account whose shadow password field starts with `!` (locked), even for key login. Root keeps a real hash
+  (or `*`); `assemble.sh` and `check-rootfs.sh` refuse a locked root.
+- Gaps: no host certificate on APs yet (the fleet's `@cert-authority` line cannot vouch for them); the key revocation list
+  (`/var/lib/ctg-ssh-ca/krl`) starts empty and is not refreshed by the ctg-ssh-ca timer (APs run no ctg-ssh-ca); both are follow-ups.
+
+Proof: host tests (`tests/run.sh`: check-rootfs refuses dropbear, a missing CA, password root, locked root, a lost Include, a health supervisor
+watching a missing service) and the QEMU gate on both inits (CA-signed key not in authorized_keys logs in; an unsigned key and passwords are
+refused; a key listed in authorized_keys works and stops working once removed; the banner shows before login; host key fingerprints equal the
+dropbear keys and persist across reboot; health probe; bad drop-in -> safe config; sizes/RSS recorded in `sshd-numbers.txt`).
