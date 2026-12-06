@@ -222,7 +222,16 @@ async fn previous_boot(_me: AdminUser) -> Response {
         )
             .into_response(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            (StatusCode::NOT_FOUND, "No previous boot log is available.").into_response()
+            // A link on the System log page must always answer with a page: an empty archive is a normal state
+            // (first boot after an upgrade or a factory reset), not a missing route.
+            (
+                [
+                    (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                "No previous boot log is available yet.\n",
+            )
+                .into_response()
         }
         Err(error) => {
             tracing::warn!("Cannot read previous boot log: {error}");
