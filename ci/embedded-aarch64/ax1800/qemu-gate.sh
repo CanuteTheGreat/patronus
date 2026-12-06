@@ -672,24 +672,40 @@ check "persistence marker written (/etc overlay, /root)" R 'echo ci-$$ > /etc/pa
 # an older image's /etc/passwd in the overlay (no chrony user): the next boot must add the image's system account
 check "an account missing from the persisted /etc/passwd (as an older image left it)" R "sed -i '/^chrony:/d' /etc/passwd && ! grep -q '^chrony:' /etc/passwd && sync"
 R 'free -k; cat /tmp/boot-times; ps -o rss,comm | sort -n | tail -8' > "$RES/boot1-stats.txt" 2>&1
-log_previous() {
+count_log_markers() {
   local label=$1
+  printf "awk '/boot-log-proof: %s-[1-5]\$/{seen[\$NF]=1} END {for (m in seen) n++; exit n != 5}'" "$label"
+}
+log_previous() {
+  local match
+  match=$(count_log_markers "$1")
   for _ in {1..20}; do
-    R "patronus logs --previous-boot | awk '/boot-log-proof: $label-[1-5]\$/ { n++ } END { exit n != 5 }'" && return 0
+    R "patronus logs --previous-boot | $match" && return 0
     sleep 2
   done
   return 1
 }
 mark_logs() {
-  local label=$1
-  R "for n in 1 2 3 4 5; do logger -t boot-log-proof '$label'-\$n; done"
-}
-log_checkpointed() {
-  local label=$1
-  for _ in {1..70}; do
-    R "grep -F '$label-5' /data/patronus-boot-logs/current.log >/dev/null" && return 0
+  local label=$1 match
+  match=$(count_log_markers "$label")
+  for _ in {1..20}; do
+    # During boot the Patronus apply can restart syslogd to enable its
+    # persisted remote collectors. Confirm the real RAM log got the lines.
+    R "test -S /dev/log && for n in 1 2 3 4 5; do logger -t boot-log-proof '$label'-\$n; done" || :
+    sleep 1
+    R "$match /var/log/messages" && return 0
     sleep 2
   done
+  return 1
+}
+log_checkpointed() {
+  local match
+  match=$(count_log_markers "$1")
+  for _ in {1..100}; do
+    R "$match /data/patronus-boot-logs/current.log" && return 0
+    sleep 2
+  done
+  R 'for f in /var/log/messages /data/patronus-boot-logs/current.log; do stat -c "%n %s %y" "$f"; done' || :
   return 1
 }
 wait_reset() {
