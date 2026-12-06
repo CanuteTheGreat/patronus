@@ -124,7 +124,10 @@ install -m644 "$REPO/keys/release-signing.asc" "$R/usr/share/openpgp-keys/errant
 gpg --batch --quiet --dearmor < "$REPO/keys/release-signing.asc" > "$R/usr/share/openpgp-keys/errantsolutions.gpg"; chmod 644 "$R/usr/share/openpgp-keys/errantsolutions.gpg"
 # NOR tier: gpgv (1.4 MiB static, +576 KiB of the 16 MiB NOR root, measured in docs 6i) does not fit the budget: the root ships without it and
 # patronus-flash refuses every image there (fwcheck.sh: "gpgv is missing"). The keyring and the checker stay (12 KiB) for the day a smaller verifier lands.
-if [ -n "${NOR_PROFILE:-}" ]; then rm -f "$R/usr/bin/gpgv" "$R/bin/gpgv"; fi
+if [ -n "${NOR_PROFILE:-}" ]; then
+  rm -f "$R/usr/bin/gpgv" "$R/bin/gpgv"
+  : > "$R/etc/patronus/nor-only"
+fi
 # ETPhoneHome router client (every variant, NAND and NOR): the pinned release package (etph.pin), sha256-verified, only the
 # client binary is taken (the OpenWrt netifd/uci/hotplug glue of the .ipk does not apply here: patronus-etph + etph-run replace it).
 # Config/enrolment: /etc/etph on the patronus_data overlay. ETPH_IPK= overrides the download (offline builds; still verified).

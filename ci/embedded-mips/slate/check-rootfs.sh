@@ -102,6 +102,10 @@ fi
 [ -r "$R/usr/libexec/patronus/fwcheck.sh" ] || fail "missing /usr/libexec/patronus/fwcheck.sh (the release checks of patronus-flash)"
 for b in xxd base64 sha256sum tar; do
   for d in bin sbin usr/bin usr/sbin; do [ -e "$R/$d/$b" ] || [ -L "$R/$d/$b" ] && continue 2; done; fail "patronus-flash's image check needs $b"; done
+if [ -n "${NOR_PROFILE:-}" ]; then
+  [ -f "$R/etc/patronus/nor-only" ] && [ -x "$R/usr/libexec/patronus/mount-nor-data" ] ||
+    fail "NOR image has no persistent settings and boot log mount"
+fi
 # Build-time backstop for the runtime persistence proof.
 [ -x "$R/usr/libexec/patronus/boot-logs" ] || fail "persistent boot log checkpoint helper missing"
 case "${INIT:-}" in

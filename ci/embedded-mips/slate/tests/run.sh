@@ -82,6 +82,8 @@ tn "check-rootfs: rejects root:! with a missing /bin/bash (p2)" "$D/check-rootfs
 r=$(mkroot nogpgv); rm "$r/usr/bin/gpgv"
 tn_msg "check-rootfs: rejects an image without gpgv (no release signature check)" "gpgv missing" "$D/check-rootfs.sh" "$r"
 r=$(mkroot norgpgv); rm "$r/usr/bin/gpgv"
+mkdir -p "$r/etc/patronus"; : > "$r/etc/patronus/nor-only"
+cp "$D/overlay/usr/libexec/patronus/mount-nor-data" "$r/usr/libexec/patronus/"
 t "check-rootfs: the NOR tier (NOR_PROFILE=1) is accepted without gpgv (it does not fit the 16 MiB budget; patronus-flash refuses there, fail closed)" env NOR_PROFILE=1 "$D/check-rootfs.sh" "$r"
 r=$(mkroot nokeyring); rm "$r/usr/share/openpgp-keys/errantsolutions.gpg"
 tn_msg "check-rootfs: rejects an image without the release keyring" "release keyring" "$D/check-rootfs.sh" "$r"

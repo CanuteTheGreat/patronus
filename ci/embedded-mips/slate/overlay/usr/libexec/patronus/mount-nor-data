@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+partition=$(awk '$4 == "\"rootfs_data\"" { sub(/^mtd/, "", $1); sub(/:$/, "", $1); print $1 }' /proc/mtd)
+case "$partition" in ''|*[!0-9]*) exit 1;; esac
+device=/dev/mtdblock$partition
+[ -b "$device" ]
+exec mount -t jffs2 -o noatime "$device" /data

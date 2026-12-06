@@ -11,7 +11,7 @@ boot_id=$(cat /proc/sys/kernel/random/boot_id)
 checkpoint() (
     # A degraded boot can mount a RAM fallback at /data. Report the loss and
     # leave the live syslog working until the real data filesystem is restored.
-    awk '$2 == "/data" && ($3 == "ubifs" || $3 == "ext4") { ok=1 } END { exit !ok }' /proc/mounts || return 1
+    awk '$2 == "/data" && ($3 == "ubifs" || $3 == "ext4" || $3 == "jffs2") { ok=1 } END { exit !ok }' /proc/mounts || return 1
     mkdir -p "$runtime" || return 1
     exec 9>"$runtime/boot-logs.lock" || return 1
     flock -x 9 || return 1
