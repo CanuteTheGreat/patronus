@@ -1478,6 +1478,17 @@ if command -v mkenvimage >/dev/null && command -v fw_printenv >/dev/null; then
   t "arm: trial with 3 boots, sizes in hex, previous build recorded" sh -c "env $GE sh '$G' arm host-new && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_state)\" = trial ] && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_left)\" = 3 ] && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_rsz)\" = 0x1036000 ] && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_prev)\" = host-old ]"
   tn_msg "can-arm refuses while a trial runs" "still running" env $GE sh "$G" can-arm /dev/null /dev/null
   t "ok: confirm clears the trial and logs the event" sh -c "env $GE sh '$G' ok >/dev/null 2>&1; [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_state)\" = ok ] && grep -q '|confirmed|' $W/gdata/boot-guard/events"
+  # Rustinion check (poll_ok based: the first check-in of a boot is stamped before the NTP clock step)
+  RD=$W/rustd; mkdir -p $RD; cp /bin/sleep $RD/rustinion; ( $RD/rustinion 300 & echo $! > $W/rust.pid ) >/dev/null 2>&1; : > $RD/heartbeat.json
+  rc() { env $GE GUARD_RUSTINION_DIR=$RD GUARD_CHECKS=rustinion sh "$G" check "$@"; }
+  now=$(date +%s)
+  printf '{"alive":%s,"checkin_ok":%s,"poll_ok":%s}' $now $((now - 4000)) $((now - 20)) > $RD/heartbeat.json
+  t "rustinion check: a recent poll_ok passes even when checkin_ok is old (clock-step false negative)" rc
+  printf '{"alive":%s,"checkin_ok":%s,"poll_ok":%s}' $now $now $((now - 4000)) > $RD/heartbeat.json
+  tn_msg "rustinion check: a stale poll_ok fails" "not reached the server" rc
+  kill "$(cat $W/rust.pid)" 2>/dev/null; sleep 0.2
+  if pgrep -x rustinion >/dev/null 2>&1; then sk "rustinion check: agent not running (a real rustinion process runs on this host)"; else tn_msg "rustinion check: agent not running fails" "not running" rc; fi
+  printf 'GUARD_RUSTINION=off\n' >> $GC/boot-guard.conf; t "rustinion check can be switched off" rc; sed -i '/GUARD_RUSTINION=off/d' $GC/boot-guard.conf
   t "status --json is valid JSON" sh -c "env $GE sh '$G' status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d[\"state\"]==\"ok\" and d[\"installed\"] and d[\"settings\"][\"attempts\"]==3, d'"
   t "env-remove restores the stock bootcmd and drops every pat_ variable" sh -c "env $GE sh '$G' env-remove && [ \"\$(fw_printenv -c $GR/fw_env.config -n bootcmd)\" = 'bootipq; ping 192.168.1.2; run lfq; bootipq; httpd 192.168.1.1; reset' ] && ! fw_printenv -c $GR/fw_env.config | grep '^pat_' >/dev/null"
   head -c 262144 /dev/zero > $W/env.img; cp $W/env.img $W/env.before

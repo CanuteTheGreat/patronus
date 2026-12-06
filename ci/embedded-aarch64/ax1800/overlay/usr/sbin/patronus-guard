@@ -45,7 +45,8 @@ CD=${GUARD_CONF_DIR:-/etc/patronus}
 : "${GUARD_INTERVAL:=5}"           # s between check rounds (also the watchdog feed interval)
 : "${GUARD_PASS_ROUNDS:=2}"        # consecutive passing rounds needed to confirm
 : "${GUARD_CHECKS:=network ssh web hostapd rustinion}"
-: "${GUARD_RUSTINION:=auto}"        # auto: a Rustinion check-in since this boot is required only on a unit that has checked in before; require / off
+: "${GUARD_RUSTINION:=auto}"        # auto: a recent successful Rustinion poll is required only on a unit that has the agent installed; require / off
+: "${GUARD_RUSTINION_AGE:=300}"     # s: how old the last successful poll may be
 : "${GUARD_NET_PING:=gateway}"     # network check pings this: gateway (the default route's), none, or an address
 : "${GUARD_PING_TIMEOUT:=2}"
 : "${GUARD_SSH_PORT:=22}"
@@ -288,15 +289,18 @@ c_hostapd() {
   fi
 }
 RUSTD=${GUARD_RUSTINION_DIR:-/data/rustinion}
-c_rustinion() { # the monitoring agent checked in since this boot (only a unit that checked in before is held to it: a fresh unit may not be enrolled yet)
+c_rustinion() { # the monitoring agent runs and has reached the server lately (only a unit that was enrolled before is held to it)
+  # poll_ok is refreshed every few seconds while the agent talks to the server. checkin_ok is NOT usable here: the agent's first check-in
+  # is stamped with the clock the box had before the first NTP step (the clock then jumps by a minute or more), so "checkin_ok since
+  # boot" is a false negative on a healthy unit (seen live on .10, 2026-12-06).
   [ "$GUARD_RUSTINION" = off ] && return 0
   hb=$RUSTD/heartbeat.json
   if [ "$GUARD_RUSTINION" = auto ]; then [ -x "$RUSTD/rustinion" ] && [ -s "$hb" ] || return 0; fi
   running rustinion || { echo "the Rustinion agent is not running"; return 1; }
-  ok=$(sed -n 's/.*"checkin_ok":\([0-9]*\).*/\1/p' "$hb" 2>/dev/null | head -1); up=$(uptime_s); n=$(date +%s)
-  # a clock that is not set yet (before the first NTP step) cannot be compared with the check-in time: wait for it
-  [ "$n" -gt 1700000000 ] || { echo "clock not set yet"; return 1; }
-  [ -n "$ok" ] && [ "$ok" -ge $((n - ${up:-0})) ] || { echo "no Rustinion check-in since this boot"; return 1; }
+  n=$(date +%s); [ "$n" -gt 1700000000 ] || { echo "clock not set yet"; return 1; }
+  ok=$(sed -n 's/.*"poll_ok":\([0-9]*\).*/\1/p' "$hb" 2>/dev/null | head -1)
+  [ -n "$ok" ] || ok=$(sed -n 's/.*"checkin_ok":\([0-9]*\).*/\1/p' "$hb" 2>/dev/null | head -1)
+  [ -n "$ok" ] && [ "$ok" -ge $((n - GUARD_RUSTINION_AGE)) ] && [ "$ok" -le $((n + 120)) ] || { echo "the Rustinion agent has not reached the server in the last ${GUARD_RUSTINION_AGE}s"; return 1; }
 }
 checks() { # prints one line per check; exit 0 when all pass
   r=0; for c in $GUARD_CHECKS; do
