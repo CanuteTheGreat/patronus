@@ -1,0 +1,49 @@
+#!/bin/sh
+set -eu
+
+# Plain persistence is available during boot. The path unit retries after
+# an encrypted partition is unlocked or a partition is created.
+state=/run/live-installer/persist-state
+[ -r "$state" ] && [ "$(cat "$state")" = active ] || exit 0
+mountpoint -q /run/live-persist
+[ "$(findmnt -rno TARGET,FSTYPE -T /var/log)" = '/var/log overlay' ]
+upper=$(findmnt -rno OPTIONS -T /var/log)
+case ",$upper," in
+    *,upperdir=/run/live-persist/overlays/var_log/upper,*) ;;
+    *) exit 1 ;;
+esac
+
+journal=/var/log/journal
+read -r machine_id < /etc/machine-id
+case "$machine_id" in ''|*[!0-9a-f]*) exit 1;; esac
+[ "${#machine_id}" = 32 ]
+dropins=/run/systemd/journald.conf.d
+override=$dropins/90-patronus-live-persistence.conf
+[ ! -f "$override" ] || exit 0
+mkdir -p "$dropins" "$journal/$machine_id"
+printf '[Journal]\nStorage=persistent\nSystemMaxUse=32M\nSystemMaxFileSize=4M\nSyncIntervalSec=2min\n' > "$override"
+
+# A live session initially uses the runtime journal. Reopen it with the
+# persistent destination available and flush the early boot records.
+if ! systemctl restart systemd-journald.service || ! journalctl --flush; then
+    rm -f "$override"
+    exit 1
+fi
+
+# A live boot can have a new machine ID. Cap our old journal directories
+# as well as the files journald rotates for this boot. Leave other users'
+# journal directories alone.
+marker=.patronus-live-journal
+: > "$journal/$machine_id/$marker"
+find "$journal" -mindepth 2 -maxdepth 2 -type f -name "$marker" -printf '%T@ %h\n' |
+    sort -nr | while read -r _ directory; do
+        id=${directory##*/}
+        case "$id" in ''|*[!0-9a-f]*|"$machine_id") continue;; esac
+        [ "${#id}" = 32 ] || continue
+        if [ "${kept:-0}" = 0 ]; then
+            kept=1
+            continue
+        fi
+        rm -f -- "$directory"/*.journal "$directory"/*.journal~ "$directory/$marker"
+        rmdir -- "$directory" 2>/dev/null || :
+    done

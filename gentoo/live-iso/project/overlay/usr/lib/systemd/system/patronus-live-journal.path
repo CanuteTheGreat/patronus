@@ -1,0 +1,11 @@
+[Unit]
+Description=Enable live journal persistence after an interactive unlock
+After=live-persist.service
+ConditionKernelCommandLine=rd.live.image
+ConditionKernelCommandLine=patronus.persist=1
+
+[Path]
+PathChanged=/run/live-installer/persist-state
+
+[Install]
+WantedBy=multi-user.target

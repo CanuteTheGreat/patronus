@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep the Patronus live journal on the active persistence volume
+After=live-persist.service systemd-journal-flush.service
+Before=live-product.service
+ConditionKernelCommandLine=rd.live.image
+ConditionKernelCommandLine=patronus.persist=1
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/patronus-live-journal
+
+[Install]
+WantedBy=multi-user.target

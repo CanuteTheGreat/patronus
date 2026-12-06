@@ -14,6 +14,9 @@ getent passwd patronus >/dev/null || { echo "user patronus missing (acct-user/pa
 bad=0; for b in /usr/bin/patronus-cli /usr/bin/patronus-web /usr/bin/patronus-install; do
   if ldd $b | grep -q 'not found'; then echo "MISSING LIBS for $b:"; ldd $b | grep 'not found'; bad=1; fi; done
 [ $bad = 0 ]
+if [ "${INIT:-openrc}" = systemd ]; then
+  systemctl enable patronus-live-journal.service patronus-live-journal.path
+fi
 # the web UI login runs through PAM service 'patronus' (sysauth auto backend); a missing service file silently selects the shadow-file
 # backend, which fails closed on yescrypt hashes (chpasswd / the console menu password reset): fail the build instead
 [ -s /etc/pam.d/patronus ] && [ -e /etc/pam.d/system-auth ] || { echo "/etc/pam.d/patronus or system-auth missing: web login would fall back to the shadow backend"; exit 1; }
