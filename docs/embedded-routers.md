@@ -1984,3 +1984,18 @@ same AQL/ATF patches). The line is configuration (`KERNEL_LINE` in `kernel.pin`)
 - Slate (GL-AR750S): the kernel lives in NOR, the Patronus root in UBI on NAND, and `patronus-guard` rolls back only the root, so a kernel change is not atomic and an
   old/new mismatch strands the unit (no network, guard cannot revert the kernel). Since 6e the root carries the modules of both kernels and the kernel goes through
   `patronus-flash kernel-rehearse` / `kernel <kver>`: a U-Boot trial with automatic fallback, commit after a confirmed boot, the previous kernel kept (proof and limits in 6e).
+
+### Persistent system and kernel logs
+
+The AX1800 and Slate keep the live system log in RAM and checkpoint it to
+`/data/patronus-boot-logs` every two minutes and during a clean shutdown.
+The service keeps one bounded checkpoint for the running boot and one for the
+previous boot. It skips unchanged data and reports a checkpoint failure to
+syslog if the persistent data filesystem is unavailable. The checkpoint
+contains the most recent system log, service and early boot output, kernel log,
+and any pstore panic records the kernel exposes. A sudden reset can lose
+messages written after the last successful checkpoint.
+
+Run `patronus logs --previous-boot` on the device, or use **Previous boot log**
+on the **System log** page while signed in as an administrator. An embedded
+factory reset clears the checkpoints with the device settings.

@@ -67,8 +67,11 @@ mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/usr/share/zoneinfo/Europe"; e
   # release signature tooling: gpgv, the keyring, the checker and the applets it needs
   mkdir -p "$r/usr/share/openpgp-keys" "$r/usr/bin"; : > "$r/usr/bin/gpgv"; chmod +x "$r/usr/bin/gpgv"; echo key > "$r/usr/share/openpgp-keys/errantsolutions.gpg"
   cp "$D/overlay/usr/libexec/patronus/fwcheck.sh" "$r/usr/libexec/patronus/"; for b in xxd base64 sha256sum tar; do ln -sf /bin/busybox "$r/bin/$b"; done
+  sh "$D/../../embedded-common/install-boot-logs" "$r" openrc
   printf 'hsqs....' > "$r/usr/share/patronus-recovery/openwrt-root.squashfs"; echo "$r"; }
 t "check-rootfs: good root" "$D/check-rootfs.sh" "$(mkroot good)"
+r=$(mkroot logsoff); rm "$r/etc/runlevels/default/patronus-boot-logs"
+tn_msg "check-rootfs: rejects volatile-only system logs" "persistent boot logs are not enabled" "$D/check-rootfs.sh" "$r"
 r=$(mkroot nozi); rm -rf "$r/usr/share/zoneinfo"
 tn_msg "check-rootfs: rejects a root without the zoneinfo database (the time zone setting would be refused)" "zoneinfo" "$D/check-rootfs.sh" "$r"
 t "check-rootfs: a root without zoneinfo is accepted with ZONEINFO=0" env ZONEINFO=0 "$D/check-rootfs.sh" "$r"
@@ -125,6 +128,7 @@ tn "check-rootfs: rejects an OpenRC image where ETPhoneHome is not enabled on bo
 r=$(mkroot etphsd); rm -rf "$r/etc/runlevels"; echo INIT=systemd > "$r/etc/patronus-init"; mkdir -p "$r/usr/lib/systemd" "$r/etc/systemd/system/multi-user.target.wants"
 : > "$r/usr/lib/systemd/systemd"; chmod +x "$r/usr/lib/systemd/systemd"; for u in patronus-network patronus-apply patronus-applyd patronus-web patronus-dropbear patronus-etph; do : > "$r/etc/systemd/system/$u.service"; done
 ln -s ../patronus-etph.service "$r/etc/systemd/system/multi-user.target.wants/patronus-etph.service"
+sh "$D/../../embedded-common/install-boot-logs" "$r" systemd
 t "check-rootfs: systemd root with ETPhoneHome enabled (wants link)" "$D/check-rootfs.sh" "$r"
 rm "$r/etc/systemd/system/multi-user.target.wants/patronus-etph.service"
 tn "check-rootfs: rejects a systemd image where ETPhoneHome is not enabled" "$D/check-rootfs.sh" "$r"
