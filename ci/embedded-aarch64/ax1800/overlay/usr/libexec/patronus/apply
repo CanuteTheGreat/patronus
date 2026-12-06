@@ -8,11 +8,11 @@ case "${1:-start}" in
 start)
   s=$(cut -d' ' -f1 /proc/uptime)
   if [ "$ROLE" = ap ]; then
-    echo "apply: ROLE=ap, nothing applied at boot" > /var/log/apply.log
+    logger -t patronus-apply "ROLE=ap, nothing applied at boot"
   else
-    patronus-cli apply > /var/log/apply.log 2>&1
+    /usr/libexec/patronus/service-log patronus-apply patronus-cli apply
   fi
-  echo "apply rc=$? ${s}->$(cut -d' ' -f1 /proc/uptime)" >> /var/log/apply.log
+  logger -t patronus-apply "apply rc=$? ${s}->$(cut -d' ' -f1 /proc/uptime)"
   ;;
 esac
 exit 0

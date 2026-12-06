@@ -28,7 +28,7 @@ checkpoint() (
         for file in /var/log/messages.0 /var/log/messages; do
             [ ! -f "$file" ] || tail -c 16384 "$file"
         done | tail -c 16384
-        for file in /var/log/apply.log /var/log/applyd.log /var/log/web.log /var/log/etph.log /tmp/boot-times; do
+        for file in /tmp/boot-times; do
             [ -f "$file" ] || continue
             printf '\n%s\n' "$file"
             tail -c 2048 "$file"
@@ -57,6 +57,10 @@ checkpoint() (
     sync -f "$archive"
 )
 
+log_pressure() {
+    df -Pk /var/log | awk 'NR == 2 { exit !($5 + 0 >= 70) } END { if (NR < 2) exit 1 }'
+}
+
 case "${1:-}" in
     flush) checkpoint ;;
     run)
@@ -67,12 +71,24 @@ case "${1:-}" in
         sleeper=
         trap stop TERM INT
         reported=0
+        pressure_reported=0
         while :; do
             if checkpoint; then
                 reported=0
             elif [ "$reported" = 0 ]; then
                 logger -p daemon.err -t patronus-boot-logs 'Persistent boot log checkpoint failed; check the data filesystem'
                 reported=1
+            fi
+            if log_pressure; then
+                # Keep the current log open for syslogd. The rotated file
+                # has already been included in the checkpoint above.
+                rm -f /var/log/messages.0 || :
+                if [ "$pressure_reported" = 0 ]; then
+                    logger -p daemon.warning -t patronus-boot-logs 'Live log filesystem reached 70% usage' || :
+                    pressure_reported=1
+                fi
+            else
+                pressure_reported=0
             fi
             sleep 120 &
             sleeper=$!

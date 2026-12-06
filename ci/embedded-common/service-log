@@ -1,0 +1,52 @@
+#!/bin/sh
+# Keep service stdout/stderr off the log filesystem. The FIFO carries data
+# only while the service runs, and syslog owns the on-device size limit.
+set -eu
+tag=$1
+shift
+
+log_etph() {
+    awk '
+        /no phone on the USB port/ {
+            if (absent) next
+            absent = 1
+        }
+        /Reconnecting in / && absent { next }
+        /Connection failed:|Connection closed:|Connected to / {
+            if ($0 !~ /no phone on the USB port/) absent = 0
+        }
+        {
+            now = systime()
+            if (now >= start + 60 || now < start) {
+                start = now
+                lines = 0
+            }
+            if (lines < 20) {
+                print substr($0, 1, 1024)
+                fflush()
+                lines++
+            }
+        }
+    ' | { logger -t "$tag" || :; cat >/dev/null; }
+}
+
+if ! fifo_dir=$(mktemp -d /run/patronus-log.XXXXXX); then
+    exec "$@" >/dev/null 2>&1
+fi
+fifo=$fifo_dir/output
+if ! mkfifo -m 600 "$fifo"; then
+    rmdir "$fifo_dir" || :
+    exec "$@" >/dev/null 2>&1
+fi
+(
+    exec 3< "$fifo"
+    rm -f "$fifo"
+    rmdir "$fifo_dir"
+    if [ "$tag" = etph ]; then
+        log_etph <&3
+    else
+        logger -t "$tag" <&3 || :
+        cat <&3 >/dev/null
+    fi
+) &
+exec "$@" > "$fifo" 2>&1

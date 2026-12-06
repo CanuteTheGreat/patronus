@@ -3,6 +3,7 @@ set -eu
 common=$(dirname "$0")
 root=${1:?image root}
 install -m755 "$common/boot-logs" "$root/usr/libexec/patronus/boot-logs"
+install -m755 "$common/service-log" "$root/usr/libexec/patronus/service-log"
 if [ "${2:?init}" = systemd ]; then
     units=$root/etc/systemd/system
     install -m644 "$common/boot-logs.service" "$units/patronus-boot-logs.service"

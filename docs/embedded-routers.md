@@ -1021,7 +1021,7 @@ Since then:
   back-off: 5 failures in 10 minutes pause that name for 60 s, also for the right password and for names that do not
   exist) and "... from this address; try again in N minutes." (per-address lockout: 5 failures, 15 minutes), never
   "Invalid username or password";
-- every sign-in, failure (with its reason) and refusal is written to the web log (`/var/log/web.log` on the router,
+- every sign-in, failure (with its reason) and refusal is written to the web log (tag `patronus-web` in `/var/log/messages` on the router,
   tracing target `patronus::audit`, logged whatever `RUST_LOG` says) as well as the store's audit log.
 
 Fixed in 3c1a84d4 (CI run 18032 green, including the browser test). Proof: `ci/stale-origin-login-e2e.sh` (CI, image as built: Firefox and Chromium over HTTP/2 with the GL.iNet and LuCI

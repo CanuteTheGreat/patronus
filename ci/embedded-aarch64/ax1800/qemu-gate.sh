@@ -98,7 +98,7 @@ fr_no_code() { c=$(fr_post ''); [ "$c" = 403 ] || { echo "no code: HTTP $c $(cat
   c=$(fr_post 'AAAA-BBBB-CCCC'); [ "$c" = 403 ] || { echo "wrong code: HTTP $c"; return 1; }; }
 fr_claim() { code=$(R 'cat /run/patronus/first-run-code') || return 1; c=$(fr_post "$code")
   [ "$c" = 200 ] || { echo "with code: HTTP $c $(cat "$W/fr-post.json")"; return 1; }; R '! test -e /run/patronus/first-run-code'; }
-setup_ap() { R 'grep -q "setup recorded as complete (role ap)" /var/log/web.log' || { echo "no provisioned line in web.log"; return 1; }
+setup_ap() { R 'grep -q "setup recorded as complete (role ap)" /var/log/messages' || { echo "no provisioned line in web.log"; return 1; }
   rm -f "$W/jar"; c=$(curl -sk -c "$W/jar" -o /dev/null -w '%{http_code}' -m 60 -H 'content-type: application/json' \
     -d "{\"username\":\"cigate\",\"password\":\"$FRPW\"}" https://127.0.0.1:$WEBP/api/auth/login); [ "$c" = 200 ] || { echo "login HTTP $c"; return 1; }
   s=$(curl -sk -b "$W/jar" -m 60 https://127.0.0.1:$WEBP/api/setup/status); case "$s" in *'"completed":true'*'"role":"ap"'*'"wizard":false'*) ;; *) echo "status: $s"; return 1;; esac
@@ -547,6 +547,35 @@ check "all services up ($INIT)" services_up
 check "ETPhoneHome baked in and running" etph
 check "web UI: HTTPS answers, first-run page served" web
 check "system log (/var/log/messages) written" syslog
+etph_log_bound() {
+  R 'test ! -e /var/log/etph.log
+      /usr/libexec/patronus/service-log etph sh -c '"'"'
+        for n in 1 2 3; do
+          echo "gate: Connection failed: no phone on the USB port"
+          echo "gate: Reconnecting in 60s"
+        done
+        echo "gate: Connected to phone"
+      '"'"'
+      for try in 1 2 3 4 5; do
+        if grep -q "gate: Connected to phone" /var/log/messages; then
+          test "$(grep -c "gate: Connection failed: no phone on the USB port" /var/log/messages)" = 1 &&
+            ! grep -q "gate: Reconnecting in" /var/log/messages
+          exit $?
+        fi
+        sleep 1
+      done
+      exit 1'
+}
+log_filesystem_full() {
+  R 'dd if=/dev/zero of=/var/log/proof-fill bs=1024 count=8192 2>/dev/null || :
+      df -Pk /var/log | awk '"'"'NR == 2 && $4 == 0 { ok=1 } END { exit !ok }'"'"'' || return 1
+  local result=0
+  web && R 'pgrep -x patronus-web >/dev/null && pgrep -x etphonehome >/dev/null' || result=1
+  R 'rm -f /var/log/proof-fill' || return 1
+  return "$result"
+}
+check "ETPhoneHome logs one missing-phone transition and uses bounded syslog" etph_log_bound
+check "a filled log filesystem leaves SSH, HTTPS and ETPhoneHome running" log_filesystem_full
 check "off-board: Wi-Fi calibration skipped, netfilter kmods (virt build of the pinned set) loaded without errors" offboard
 check "firewall applied by patronus-web (nftables tables present)" firewall
 check "patronus-release: board + init" release
@@ -739,7 +768,7 @@ check "boot 2: ETPhoneHome running" etph
 check "boot 2: web UI answers" web_claimed
 check "boot 2: Wi-Fi settings from the web UI persisted" wifi_persisted
 check "boot 2: transmit power and block list persisted, no address trial pending, address from DHCP" R 'grep -q "^AP_TXPOWER5=17" /etc/patronus/ap.env && grep -q " DENY_cigateio=" /etc/patronus/ap.env && ! test -e /etc/patronus/ap.env.addr-pending && ip -4 -o addr show dev br-lan | grep 10.0.2.15/24 >/dev/null'
-check "boot 2: setup not recorded again (once only), no first-run code" R '! grep -q "setup recorded as complete" /var/log/web.log && ! test -e /run/patronus/first-run-code'
+check "boot 2: setup not recorded again (once only), no first-run code" R '! grep -q "setup recorded as complete" /var/log/messages && ! test -e /run/patronus/first-run-code'
 check "boot 2: the image's system account (chrony) was added back to the persisted /etc/passwd" R 'grep -q "account-added passwd chrony" /tmp/boot-times && grep -q "^chrony:x:980:" /etc/passwd'
 check "boot 2: chronyd runs as user chrony" ntp_client
 if has_feature vpn-wireguard; then
