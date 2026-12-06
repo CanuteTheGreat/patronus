@@ -2,6 +2,8 @@
 net-firewall/nftables
 net-firewall/conntrack-tools
 net-dns/dnsmasq
+# UPnP / NAT-PMP daemon of the `upnp` service page: shipped but OFF by default (Services > UPnP; allow-listed clients + ports only)
+net-misc/miniupnpd
 net-dns/unbound
 net-misc/chrony
 net-vpn/wireguard-tools

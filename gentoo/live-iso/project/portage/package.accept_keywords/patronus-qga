@@ -1,2 +1,4 @@
 # qemu-guest-agent has no stable arm64 keyword in ::gentoo (live-iso aarch64 build failed: masked by ~arm64 keyword)
 app-emulation/qemu-guest-agent ~arm64
+# miniupnpd is ~arch only in ::gentoo (the `upnp` service page needs it)
+net-misc/miniupnpd ~amd64 ~arm64

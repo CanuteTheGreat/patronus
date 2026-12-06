@@ -45,6 +45,30 @@ fn on(m: &BTreeMap<String, String>, k: &str) -> bool {
         .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"))
 }
 
+/// The UPnP `clients` list as nft-safe (IPv4 or IPv4/prefix entries, lowercase MACs); anything
+/// else is dropped (the service page refuses it when it is saved).
+fn upnp_clients(s: &str) -> (Vec<String>, Vec<String>) {
+    let (mut ips, mut macs) = (Vec::new(), Vec::new());
+    for t in s.split([',', ' ', '\n', ';']).map(str::trim).filter(|t| !t.is_empty()) {
+        let mac = t.split([':', '-']).collect::<Vec<_>>();
+        if mac.len() == 6 && mac.iter().all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit())) {
+            let m = mac.join(":").to_ascii_lowercase();
+            if !macs.contains(&m) {
+                macs.push(m);
+            }
+            continue;
+        }
+        let (a, p) = t.split_once('/').unwrap_or((t, "32"));
+        if a.parse::<std::net::Ipv4Addr>().is_ok() && p.parse::<u8>().is_ok_and(|p| p <= 32) {
+            let e = if p == "32" { a.to_string() } else { format!("{a}/{p}") };
+            if !ips.contains(&e) {
+                ips.push(e);
+            }
+        }
+    }
+    (ips, macs)
+}
+
 fn safe_dev(d: &str) -> bool {
     !d.is_empty()
         && d.len() <= 15
@@ -305,13 +329,25 @@ pub async fn svc_rules(store: &ConfigStore) -> Result<VpnRules> {
             u.get("ext_interface").map(String::as_str).unwrap_or("@wan"),
         )
         .await;
+        // Only the listed clients may talk to the daemon (fail closed: an empty list opens
+        // nothing). IPv4 entries match the source address, MAC entries the Ethernet source.
+        let (ips, macs) = upnp_clients(u.get("clients").map(String::as_str).unwrap_or(""));
+        let mut who: Vec<String> = Vec::new();
+        if !ips.is_empty() {
+            who.push(format!("ip saddr {{ {} }}", ips.join(", ")));
+        }
+        if !macs.is_empty() {
+            who.push(format!("ether saddr {{ {} }}", macs.join(", ")));
+        }
         for d in &lan_devs {
-            out.filter.push(format!(
-                "add rule {t} input iifname \"{d}\" udp dport {{ 1900, 5351 }} accept comment \"UPnP/NAT-PMP\""
-            ));
-            out.filter.push(format!(
-                "add rule {t} input iifname \"{d}\" tcp dport 5000 accept comment \"UPnP control\""
-            ));
+            for w in &who {
+                out.filter.push(format!(
+                    "add rule {t} input iifname \"{d}\" {w} udp dport {{ 1900, 5351 }} accept comment \"UPnP/NAT-PMP\""
+                ));
+                out.filter.push(format!(
+                    "add rule {t} input iifname \"{d}\" {w} tcp dport 5000 accept comment \"UPnP control\""
+                ));
+            }
             for w in &wan_devs {
                 out.filter.push(format!(
                     "add rule {t} forward iifname \"{w}\" oifname \"{d}\" ct status dnat accept comment \"UPnP mapped ports\""
@@ -574,6 +610,24 @@ mod tests {
         .execute(s.pool().unwrap())
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn upnp_is_opened_for_the_listed_clients_on_the_lan_side_only() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        s.set_interface_role("eth0", Some("wan")).await.unwrap();
+        s.set_interface_role("eth1", Some("lan")).await.unwrap();
+        put(&s, "upnp.enabled", "1").await;
+        // on, but nobody listed: no input rule at all
+        let r = svc_rules(&s).await.unwrap();
+        assert!(!r.filter.iter().any(|l| l.contains("dport 5000") || l.contains("1900")), "{r:?}");
+        put(&s, "upnp.clients", "10.66.69.234, 68:6C:E6:29:49:B4,10.66.69.0/24, junk; drop table").await;
+        let r = svc_rules(&s).await.unwrap();
+        let up: Vec<&String> = r.filter.iter().filter(|l| l.contains("UPnP")).collect();
+        assert!(up.iter().any(|l| l.contains("iifname \"eth1\" ip saddr { 10.66.69.234, 10.66.69.0/24 } udp dport { 1900, 5351 } accept")), "{up:?}");
+        assert!(up.iter().any(|l| l.contains("iifname \"eth1\" ether saddr { 68:6c:e6:29:49:b4 } tcp dport 5000 accept")), "{up:?}");
+        assert!(!up.iter().any(|l| l.contains("eth0\" ip saddr") || l.contains("junk") || l.contains("drop table")), "never on the WAN, never raw text: {up:?}");
+        assert!(up.iter().any(|l| l.contains("forward iifname \"eth0\" oifname \"eth1\" ct status dnat accept")));
     }
 
     #[tokio::test]
