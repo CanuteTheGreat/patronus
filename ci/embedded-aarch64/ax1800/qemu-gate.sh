@@ -703,6 +703,9 @@ log_checkpointed() {
   match=$(count_log_markers "$1")
   for _ in {1..100}; do
     R "$match /data/patronus-boot-logs/current.log" && return 0
+    # The checkpoint keeps the newest 16 KiB of the log and this polling logs two sshd lines per probe: say the
+    # marker again so it is among the last lines whenever the next checkpoint fires (run 6391: it scrolled out).
+    R "for n in 1 2 3 4 5; do logger -t boot-log-proof '$1'-\$n; done" || :
     sleep 2
   done
   R 'for f in /var/log/messages /data/patronus-boot-logs/current.log; do stat -c "%n %s %y" "$f"; done' || :
