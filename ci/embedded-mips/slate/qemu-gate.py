@@ -272,7 +272,7 @@ def stats(tag):
 
 
 # ------------------------------------------------------------------ checks
-SERVICES = ("dropbear" if INIT == "openrc" else "patronus-dropbear", "patronus-web", "patronus-applyd", "patronus-etph", "patronus-boot-logs", "dnsmasq")
+SERVICES = ("dropbear" if INIT == "openrc" else "patronus-dropbear", "patronus-web", "patronus-applyd", "patronus-etph", "patronus-boot-logs", "patronus-health", "dnsmasq")
 
 
 def init_checks(tag):

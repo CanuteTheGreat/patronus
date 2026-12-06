@@ -110,6 +110,7 @@ else
 fi
 LOG_INIT=openrc; [ -z "${SYSTEMD_TREE:-}" ] || LOG_INIT=systemd
 sh "$HERE/../../embedded-common/install-boot-logs" "$R" "$LOG_INIT"
+sh "$HERE/../../embedded-common/install-health" "$R" "$LOG_INIT"
 # busybox applet links for every applet the image has no real tool for
 while read -r a; do
   [ -n "$a" ] || continue

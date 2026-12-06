@@ -48,6 +48,7 @@ t "wifi-follow carries the management-address failover (typed keys in board.sh)"
 
 # 1c. package-managed accounts (shared with the AX1800 tier)
 t "accounts-sync (package-managed accounts)" sh "$D/../../embedded-common/tests/accounts-sync.sh"
+t "health supervisor (restart, snapshot, reboot backoff, loop breaker)" sh "$D/../../embedded-common/tests/health-test.sh"
 
 # 2. check-rootfs.sh
 mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/usr/share/zoneinfo/Europe"; echo tz > "$r/usr/share/zoneinfo/Europe/Berlin"; mkdir -p "$r/etc/wpa_supplicant" "$r/bin" "$r/sbin" "$r/root/.ssh" "$r/var/lib/misc" "$r/usr/sbin" "$r/usr/share/patronus-recovery" "$r/etc/init.d" "$r/usr/libexec/patronus" "$r/etc/pam.d" "$r/lib/security"
@@ -68,10 +69,13 @@ mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/usr/share/zoneinfo/Europe"; e
   mkdir -p "$r/usr/share/openpgp-keys" "$r/usr/bin"; : > "$r/usr/bin/gpgv"; chmod +x "$r/usr/bin/gpgv"; echo key > "$r/usr/share/openpgp-keys/errantsolutions.gpg"
   cp "$D/overlay/usr/libexec/patronus/fwcheck.sh" "$r/usr/libexec/patronus/"; for b in xxd base64 sha256sum tar; do ln -sf /bin/busybox "$r/bin/$b"; done
   sh "$D/../../embedded-common/install-boot-logs" "$r" openrc
+  sh "$D/../../embedded-common/install-health" "$r" openrc
   printf 'hsqs....' > "$r/usr/share/patronus-recovery/openwrt-root.squashfs"; echo "$r"; }
 t "check-rootfs: good root" "$D/check-rootfs.sh" "$(mkroot good)"
 r=$(mkroot logsoff); rm "$r/etc/runlevels/default/patronus-boot-logs"
 tn_msg "check-rootfs: rejects volatile-only system logs" "persistent boot logs are not enabled" "$D/check-rootfs.sh" "$r"
+r=$(mkroot nohealth); rm "$r/etc/runlevels/default/patronus-health"
+tn_msg "check-rootfs: rejects an image without the health supervisor" "health supervisor is not enabled" "$D/check-rootfs.sh" "$r"
 r=$(mkroot nozi); rm -rf "$r/usr/share/zoneinfo"
 tn_msg "check-rootfs: rejects a root without the zoneinfo database (the time zone setting would be refused)" "zoneinfo" "$D/check-rootfs.sh" "$r"
 t "check-rootfs: a root without zoneinfo is accepted with ZONEINFO=0" env ZONEINFO=0 "$D/check-rootfs.sh" "$r"

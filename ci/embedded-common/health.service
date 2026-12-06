@@ -1,0 +1,12 @@
+[Unit]
+Description=Patronus health supervisor
+After=network.target
+
+[Service]
+ExecStart=/usr/libexec/patronus/health run
+ExecStopPost=/usr/libexec/patronus/health clean-stop
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

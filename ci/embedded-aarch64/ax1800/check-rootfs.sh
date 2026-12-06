@@ -134,4 +134,10 @@ case "${INIT:-}" in
     [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-boot-logs.service")" = ../patronus-boot-logs.service ] ||
       fail "persistent boot logs are not enabled in systemd" ;;
 esac
+# Health supervisor (self-recovery for a box that is up but not serving): helper, service, hardware watchdog use.
+[ -x "$R/usr/libexec/patronus/health" ] || fail "health supervisor missing"
+case "${INIT:-}" in
+  openrc) [ "$(readlink "$R/etc/runlevels/default/patronus-health")" = /etc/init.d/patronus-health ] || fail "health supervisor is not enabled in OpenRC" ;;
+  systemd) [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-health.service")" = ../patronus-health.service ] || fail "health supervisor is not enabled in systemd" ;;
+esac
 exit $bad

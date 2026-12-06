@@ -68,8 +68,8 @@ boot() { # n
 }
 poweroff_vm() { R sync 2>/dev/null; sleep 2; kill $QP 2>/dev/null; wait $QP 2>/dev/null; QP=; }
 
-SERVICES_OPENRC="patronus-boot-logs patronus-syslogd patronus-klogd patronus-board patronus-etph dropbear chronyd patronus-apply patronus-applyd patronus-web"
-SERVICES_SYSTEMD="patronus-boot-logs patronus-syslogd patronus-klogd patronus-network patronus-etph patronus-dropbear chronyd patronus-apply patronus-applyd patronus-web"
+SERVICES_OPENRC="patronus-boot-logs patronus-health patronus-syslogd patronus-klogd patronus-board patronus-etph dropbear chronyd patronus-apply patronus-applyd patronus-web"
+SERVICES_SYSTEMD="patronus-boot-logs patronus-health patronus-syslogd patronus-klogd patronus-network patronus-etph patronus-dropbear chronyd patronus-apply patronus-applyd patronus-web"
 services_up() {
   if [ "$INIT" = openrc ]; then
     for s in $SERVICES_OPENRC; do st=$(R "rc-service $s status" 2>&1); case "$st" in *started*) ;; *) echo "$s: $st"; return 1;; esac; done
