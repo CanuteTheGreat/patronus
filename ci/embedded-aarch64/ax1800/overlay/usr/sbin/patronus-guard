@@ -56,7 +56,7 @@ CD=${GUARD_CONF_DIR:-/etc/patronus}
 : "${GUARD_WATCHDOG_TIMEOUT:=30}"  # s of a SPINNING cpu (U-Boot, early kernel); the APCS counter runs ~7x slower with all CPUs idle (measured 2026-12-06)
 : "${GUARD_WATCHDOG_ALWAYS:=1}"    # 1: the bootloader arms the watchdog on EVERY boot, not only trial boots (a boot that stalls before patronus-health
                                    #    starts, or a hang in the bootloader's own hand-off, then ends in a reset instead of staying hung)
-: "${GUARD_IDLE_KARGS:=watchdog.open_timeout=120}"   # kernel args of a non-trial boot: the kernel pings the armed watchdog until userspace opens it, at most this long
+: "${GUARD_IDLE_KARGS:=watchdog.open_timeout=240}"   # kernel args of a non-trial boot: the kernel pings the armed watchdog until userspace opens it, at most this long
 : "${GUARD_REBOOT_GRACE:=90}"      # s for a clean restart after a failed trial before a forced one
 : "${GUARD_EVENTS_KEEP:=50}"
 # --- board (boot-guard.board) ---

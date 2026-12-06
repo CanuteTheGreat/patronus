@@ -1353,6 +1353,7 @@ else sk "caldata read-only case (running as root)"; fi
 chmod 755 "$CD/ro"
 
 # 4. patronus-flash / upgrade-install guards against synthetic images and a fake UBI
+t "upgrade-install feeds the hardware watchdog for the whole install (the bootloader arms it on every boot, a reset mid-write would corrupt the image)" sh -c "grep -q 'watchdog -t 5 -T 60 /dev/watchdog' $O/usr/libexec/patronus/upgrade-install"
 if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
   F=$W/flash; mkdir -p "$F/bin" "$F/data"; LIB=$O/usr/libexec/patronus
   cat > "$F/bin/ubinfo" <<'EOF'
@@ -1538,7 +1539,7 @@ if command -v mkenvimage >/dev/null && command -v fw_printenv >/dev/null; then
   t "copy primitives are U-Boot ubi read/write of the prev/live volumes" sh -c "[ \"\$(fw_printenv -c $GR/fw_env.config -n pat_rd_r)\" = 'ubi read \${pat_ra} rootfs_prev \${pat_rsz}' ] && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_wr_k)\" = 'ubi write \${pat_ka} kernel \${pat_ksz}' ]"
   t "a revert that fails in the bootloader is marked revert-failed (both callers), never retried in a reset loop" sh -c "fw_printenv -c $GR/fw_env.config -n pat_boot | grep 'then run pat_revert; run pat_idle; elif' >/dev/null && fw_printenv -c $GR/fw_env.config -n pat_trial | grep 'else setenv pat_state revert; run pat_save; run pat_revert; fi' >/dev/null && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_failed)\" = 'if test \"\${pat_state}\" = trial; then reset; fi' ]"
   t "watchdog: 30 s x 32768 Hz ticks, APCS WDT registers" sh -c "[ \"\$(fw_printenv -c $GR/fw_env.config -n pat_wdt_ticks)\" = 0xf0000 ] && fw_printenv -c $GR/fw_env.config -n pat_wdt | grep 'mw.l 0xb017008 1' >/dev/null"
-  t "watchdog on EVERY boot: a non-trial boot arms it in the bootloader and the kernel keeps pinging until userspace opens it (bounded)" sh -c "fw_printenv -c $GR/fw_env.config -n pat_boot | grep 'else run pat_idle; fi' >/dev/null && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_idle)\" = 'setenv bootargs \${bootargs} watchdog.open_timeout=120; run pat_wdt' ]"
+  t "watchdog on EVERY boot: a non-trial boot arms it in the bootloader and the kernel keeps pinging until userspace opens it (bounded)" sh -c "fw_printenv -c $GR/fw_env.config -n pat_boot | grep 'else run pat_idle; fi' >/dev/null && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_idle)\" = 'setenv bootargs \${bootargs} watchdog.open_timeout=240; run pat_wdt' ]"
   t "the bootloader script is version 2 (a v1 unit rewrites it at the first boot of the new image)" sh -c "[ \"\$(fw_printenv -c $GR/fw_env.config -n pat_ver)\" = 2 ]"
   cp $W/env.img $W/env.before; t "env-install again: nothing written (NAND wear)" env $GE sh "$G" env-install
   t "env-install is idempotent" cmp -s $W/env.img $W/env.before

@@ -63,6 +63,10 @@ verify)
   log "staged upgrade failed verification: not installed (see $DATA/upgrade.log)"; rm -rf "$DATA/.upgrade-rejected"; mv "$S" "$DATA/.upgrade-rejected"; exit 1 ;;
 
 install)
+  # the bootloader arms the hardware watchdog on every boot and the kernel pings it only for GUARD_IDLE_KARGS' open_timeout: the copy,
+  # the signature checks and the NAND writes below can take longer, and a reset in the middle of the write would leave a half-written
+  # image. Take the device over now and keep feeding it until the box restarts (the daemon keeps its descriptor across pivot_root).
+  command -v watchdog >/dev/null 2>&1 && [ -c /dev/watchdog ] && watchdog -t 5 -T 60 /dev/watchdog >/dev/null 2>&1
   fail() { log "install aborted before writing anything: $*"; rm -rf /data/.upgrade-failed; mv "$S" /data/.upgrade-failed 2>/dev/null; umount /mnt 2>/dev/null; restart_now; }
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin
   mount -t tmpfs -o size=160m,mode=0755 upgrade-ram /mnt || fail "no tmpfs"

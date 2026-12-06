@@ -172,7 +172,7 @@ stop; CUR=good2; CURK=$K
 #     watchdog, so the stand-in `echo PAT_WDT_ARMED` shows that the bootloader ran the arming step on this boot.
 boot
 if wait_ssh; then
-  R 'grep -q "watchdog.open_timeout=120" /proc/cmdline && ! grep -q "patronus.trial=" /proc/cmdline' && pass "idle boot: kernel got watchdog.open_timeout=120 and no trial flag" || fail "idle boot command line: $(R cat /proc/cmdline)"
+  R 'grep -q "watchdog.open_timeout=240" /proc/cmdline && ! grep -q "patronus.trial=" /proc/cmdline' && pass "idle boot: kernel got watchdog.open_timeout=240 and no trial flag" || fail "idle boot command line: $(R cat /proc/cmdline)"
   grep -q PAT_WDT_ARMED "$SER" && pass "idle boot: the bootloader armed the watchdog (pat_idle ran)" || fail "idle boot: no watchdog arming step in the bootloader log"
 else fail "idle boot after confirm"; tail -20 "$SER"; fi
 stop
