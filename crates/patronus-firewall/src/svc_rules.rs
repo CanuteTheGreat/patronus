@@ -49,9 +49,17 @@ fn on(m: &BTreeMap<String, String>, k: &str) -> bool {
 /// else is dropped (the service page refuses it when it is saved).
 fn upnp_clients(s: &str) -> (Vec<String>, Vec<String>) {
     let (mut ips, mut macs) = (Vec::new(), Vec::new());
-    for t in s.split([',', ' ', '\n', ';']).map(str::trim).filter(|t| !t.is_empty()) {
+    for t in s
+        .split([',', ' ', '\n', ';'])
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
         let mac = t.split([':', '-']).collect::<Vec<_>>();
-        if mac.len() == 6 && mac.iter().all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit())) {
+        if mac.len() == 6
+            && mac
+                .iter()
+                .all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
             let m = mac.join(":").to_ascii_lowercase();
             if !macs.contains(&m) {
                 macs.push(m);
@@ -60,7 +68,11 @@ fn upnp_clients(s: &str) -> (Vec<String>, Vec<String>) {
         }
         let (a, p) = t.split_once('/').unwrap_or((t, "32"));
         if a.parse::<std::net::Ipv4Addr>().is_ok() && p.parse::<u8>().is_ok_and(|p| p <= 32) {
-            let e = if p == "32" { a.to_string() } else { format!("{a}/{p}") };
+            let e = if p == "32" {
+                a.to_string()
+            } else {
+                format!("{a}/{p}")
+            };
             if !ips.contains(&e) {
                 ips.push(e);
             }
@@ -620,14 +632,38 @@ mod tests {
         put(&s, "upnp.enabled", "1").await;
         // on, but nobody listed: no input rule at all
         let r = svc_rules(&s).await.unwrap();
-        assert!(!r.filter.iter().any(|l| l.contains("dport 5000") || l.contains("1900")), "{r:?}");
-        put(&s, "upnp.clients", "10.66.69.234, 68:6C:E6:29:49:B4,10.66.69.0/24, junk; drop table").await;
+        assert!(
+            !r.filter
+                .iter()
+                .any(|l| l.contains("dport 5000") || l.contains("1900")),
+            "{r:?}"
+        );
+        put(
+            &s,
+            "upnp.clients",
+            "10.0.0.5, 02:00:00:00:00:01,10.0.1.0/24, junk; drop table",
+        )
+        .await;
         let r = svc_rules(&s).await.unwrap();
         let up: Vec<&String> = r.filter.iter().filter(|l| l.contains("UPnP")).collect();
-        assert!(up.iter().any(|l| l.contains("iifname \"eth1\" ip saddr { 10.66.69.234, 10.66.69.0/24 } udp dport { 1900, 5351 } accept")), "{up:?}");
-        assert!(up.iter().any(|l| l.contains("iifname \"eth1\" ether saddr { 68:6c:e6:29:49:b4 } tcp dport 5000 accept")), "{up:?}");
-        assert!(!up.iter().any(|l| l.contains("eth0\" ip saddr") || l.contains("junk") || l.contains("drop table")), "never on the WAN, never raw text: {up:?}");
-        assert!(up.iter().any(|l| l.contains("forward iifname \"eth0\" oifname \"eth1\" ct status dnat accept")));
+        assert!(up.iter().any(|l| l.contains("iifname \"eth1\" ip saddr { 10.0.0.5, 10.0.1.0/24 } udp dport { 1900, 5351 } accept")), "{up:?}");
+        assert!(
+            up.iter().any(|l| l.contains(
+                "iifname \"eth1\" ether saddr { 02:00:00:00:00:01 } tcp dport 5000 accept"
+            )),
+            "{up:?}"
+        );
+        assert!(
+            !up.iter().any(|l| l.contains("eth0\" ip saddr")
+                || l.contains("junk")
+                || l.contains("drop table")),
+            "never on the WAN, never raw text: {up:?}"
+        );
+        assert!(
+            up.iter()
+                .any(|l| l
+                    .contains("forward iifname \"eth0\" oifname \"eth1\" ct status dnat accept"))
+        );
     }
 
     #[tokio::test]

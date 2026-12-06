@@ -155,19 +155,26 @@ pub enum Client {
 /// an IPv4/prefix or a MAC is an error: the list ends up in a daemon config and nft rules.
 pub fn parse_clients(s: &str) -> Result<Vec<Client>> {
     let mut out = Vec::new();
-    for t in s.split([',', ' ', '\n', ';']).map(str::trim).filter(|t| !t.is_empty()) {
-        let c = if t.contains(':') || t.contains('-') {
-            Client::Mac(lan::check_mac(t)?)
-        } else {
-            let (a, p) = match t.split_once('/') {
-                Some((a, p)) => (a, p.parse::<u8>().ok().filter(|p| *p <= 32)),
-                None => (t, Some(32)),
+    for t in s
+        .split([',', ' ', '\n', ';'])
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        let c =
+            if t.contains(':') || t.contains('-') {
+                Client::Mac(lan::check_mac(t)?)
+            } else {
+                let (a, p) = match t.split_once('/') {
+                    Some((a, p)) => (a, p.parse::<u8>().ok().filter(|p| *p <= 32)),
+                    None => (t, Some(32)),
+                };
+                match (a.parse::<std::net::Ipv4Addr>(), p) {
+                    (Ok(ip), Some(p)) => Client::Net(ip, p),
+                    _ => return Err(lan::invalid(format!(
+                        "UPnP clients: {t:?} is not an IPv4 address, IPv4/prefix or MAC address"
+                    ))),
+                }
             };
-            match (a.parse::<std::net::Ipv4Addr>(), p) {
-                (Ok(ip), Some(p)) => Client::Net(ip, p),
-                _ => return Err(lan::invalid(format!("UPnP clients: {t:?} is not an IPv4 address, IPv4/prefix or MAC address"))),
-            }
-        };
         if !out.contains(&c) {
             out.push(c);
         }
@@ -196,13 +203,17 @@ pub fn client_nets(clients: &[Client], leases: &str, neigh: &str) -> (Vec<String
                 let mut ips: Vec<String> = Vec::new();
                 for l in leases.lines() {
                     let f: Vec<&str> = l.split_whitespace().collect();
-                    if f.len() >= 3 && f[1].eq_ignore_ascii_case(m) && f[2].parse::<std::net::Ipv4Addr>().is_ok() {
+                    if f.len() >= 3
+                        && f[1].eq_ignore_ascii_case(m)
+                        && f[2].parse::<std::net::Ipv4Addr>().is_ok()
+                    {
                         ips.push(f[2].to_string());
                     }
                 }
                 for l in neigh.lines() {
                     let f: Vec<&str> = l.split_whitespace().collect();
-                    if let (Some(ip), Some(i)) = (f.first(), f.iter().position(|x| *x == "lladdr")) {
+                    if let (Some(ip), Some(i)) = (f.first(), f.iter().position(|x| *x == "lladdr"))
+                    {
                         if f.get(i + 1).is_some_and(|x| x.eq_ignore_ascii_case(m))
                             && ip.parse::<std::net::Ipv4Addr>().is_ok()
                             && !f.contains(&"FAILED")
@@ -440,12 +451,19 @@ mod tests {
             ("port_min", "2000"),
             ("port_max", "3000"),
         ]);
-        let nets = vec!["10.66.69.234/32".to_string()];
-        let c = render_conf(&s, &["eth1".into()], "eth0", Some("10.0.0.2"), "/x/leases", &nets);
+        let nets = vec!["10.0.0.5/32".to_string()];
+        let c = render_conf(
+            &s,
+            &["eth1".into()],
+            "eth0",
+            Some("10.0.0.2"),
+            "/x/leases",
+            &nets,
+        );
         assert!(c.contains("ext_ifname=eth0\nlistening_ip=eth1\n"));
         assert!(c.contains("enable_natpmp=yes\n") && c.contains("enable_upnp=no\n"));
         assert!(c.contains("secure_mode=yes\n") && c.contains("ext_ip=10.0.0.2\n"));
-        assert!(c.contains("allow 2000-3000 10.66.69.234/32 2000-3000\ndeny 0-65535"));
+        assert!(c.contains("allow 2000-3000 10.0.0.5/32 2000-3000\ndeny 0-65535"));
         assert!(!c.contains("allow 2000-3000 0.0.0.0/0"));
         assert!(c.contains("upnp_table_name=patronus_upnp\nupnp_nat_table_name=patronus_upnp\n"));
         assert!(c.contains("upnp_nat_chain=prerouting_miniupnpd\n"));
@@ -472,8 +490,15 @@ mod tests {
 
     #[test]
     fn port_list_beats_the_range_and_every_client_gets_every_port() {
-        let s = settings(&[("ports", "3074,3544,9000-9999"), ("port_min", "1024"), ("port_max", "65535")]);
-        assert_eq!(mappable_ports(&s), vec![(3074, 3074), (3544, 3544), (9000, 9999)]);
+        let s = settings(&[
+            ("ports", "3074,3544,9000-9999"),
+            ("port_min", "1024"),
+            ("port_max", "65535"),
+        ]);
+        assert_eq!(
+            mappable_ports(&s),
+            vec![(3074, 3074), (3544, 3544), (9000, 9999)]
+        );
         let nets = vec!["10.0.0.5/32".to_string(), "10.0.0.6/32".to_string()];
         let c = render_conf(&s, &["eth1".into()], "eth0", None, "l", &nets);
         assert_eq!(c.matches("\nallow ").count(), 6);
@@ -485,34 +510,62 @@ mod tests {
 
     #[test]
     fn clients_are_parsed_strictly() {
-        let c = parse_clients("10.66.69.234, 68:6C:E6:29:49:B4 10.66.69.0/24;e8-a7-2f-0b-3f-75").unwrap();
+        let c = parse_clients("10.0.0.5, 02:00:00:00:00:01 10.0.1.0/24;02-00-00-00-00-02").unwrap();
         assert_eq!(c.len(), 4);
-        assert_eq!(c[1], Client::Mac("68:6c:e6:29:49:b4".into()));
-        assert_eq!(c[3], Client::Mac("e8:a7:2f:0b:3f:75".into()));
+        assert_eq!(c[1], Client::Mac("02:00:00:00:00:01".into()));
+        assert_eq!(c[3], Client::Mac("02:00:00:00:00:02".into()));
         assert!(parse_clients("").unwrap().is_empty());
-        for bad in ["10.0.0.1/33", "10.0.0.256", "evil\nallow 1-2 0.0.0.0/0", "10.0.0.1/8x", "zz:zz:zz:zz:zz:zz", "fe80::1", "host.example"] {
+        for bad in [
+            "10.0.0.1/33",
+            "10.0.0.256",
+            "evil\nallow 1-2 0.0.0.0/0",
+            "10.0.0.1/8x",
+            "zz:zz:zz:zz:zz:zz",
+            "fe80::1",
+            "host.example",
+        ] {
             assert!(parse_clients(bad).is_err(), "{bad}");
         }
-        let many = (1..=17).map(|i| format!("10.0.0.{i}")).collect::<Vec<_>>().join(",");
+        let many = (1..=17)
+            .map(|i| format!("10.0.0.{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
         assert!(parse_clients(&many).is_err());
     }
 
     #[test]
     fn a_mac_resolves_through_leases_then_neighbours_and_unknown_ones_are_reported() {
-        let leases = "1796637796 68:6c:e6:29:49:b4 10.66.69.234 XBOX 01:68:6c:e6:29:49:b4\n1796637785 e8:a7:2f:0b:3f:75 10.66.69.155 * 01:e8\n";
-        let neigh = "10.66.69.77 dev ens18 lladdr aa:bb:cc:dd:ee:ff STALE\n10.66.69.78 dev ens18 lladdr 11:22:33:44:55:66 FAILED\nfe80::1 dev ens18 lladdr aa:bb:cc:dd:ee:ff STALE\n";
-        let c = parse_clients("68:6c:e6:29:49:b4,e8:a7:2f:0b:3f:75,aa:bb:cc:dd:ee:ff,11:22:33:44:55:66,192.168.1.0/24").unwrap();
+        let leases = "1796637796 02:00:00:00:00:01 10.0.0.5 XBOX 01:02:00:00:00:00:01\n1796637785 02:00:00:00:00:02 10.0.0.6 * 01:e8\n";
+        let neigh = "10.0.0.77 dev ens18 lladdr aa:bb:cc:dd:ee:ff STALE\n10.0.0.78 dev ens18 lladdr 11:22:33:44:55:66 FAILED\nfe80::1 dev ens18 lladdr aa:bb:cc:dd:ee:ff STALE\n";
+        let c = parse_clients("02:00:00:00:00:01,02:00:00:00:00:02,aa:bb:cc:dd:ee:ff,11:22:33:44:55:66,192.168.1.0/24").unwrap();
         let (nets, missing) = client_nets(&c, leases, neigh);
-        assert_eq!(nets, vec!["10.66.69.234/32", "10.66.69.155/32", "10.66.69.77/32", "192.168.1.0/24"]);
+        assert_eq!(
+            nets,
+            vec![
+                "10.0.0.5/32",
+                "10.0.0.6/32",
+                "10.0.0.77/32",
+                "192.168.1.0/24"
+            ]
+        );
         assert_eq!(missing, vec!["11:22:33:44:55:66"]);
     }
 
     #[tokio::test]
     async fn put_refuses_a_bad_client_list_and_a_backwards_range() {
         let st = ConfigStore::open_in_memory().await.unwrap();
-        assert!(UpnpSvc.put(&st, &json!({"clients": "10.0.0.1, nonsense"})).await.is_err());
+        assert!(UpnpSvc
+            .put(&st, &json!({"clients": "10.0.0.1, nonsense"}))
+            .await
+            .is_err());
         assert!(UpnpSvc.put(&st, &json!({"ports": "3074,0"})).await.is_err());
-        UpnpSvc.put(&st, &json!({"clients": "10.0.0.1,68:6c:e6:29:49:b4", "ports": "3074,9000-9999"})).await.unwrap();
+        UpnpSvc
+            .put(
+                &st,
+                &json!({"clients": "10.0.0.1,02:00:00:00:00:01", "ports": "3074,9000-9999"}),
+            )
+            .await
+            .unwrap();
         let s = Settings::load(&st, &SPEC).await.unwrap();
         assert_eq!(s.s("ports"), "3074,9000-9999");
         assert!(!s.b("enabled"), "off by default");
