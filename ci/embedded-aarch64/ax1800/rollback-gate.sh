@@ -206,6 +206,8 @@ for sc in $SCEN; do
     case "$sc:$d" in panic:*kernel\ panic*|badkernel:*kernel\ panic*|nonet:*network\ FAIL*|webdead:*web\ FAIL*|hostapddead:*hostapd\ FAIL*) pass "$sc: revert reason recorded";;
       *) fail "$sc: revert reason: $d";; esac
     [ "$st" = idle ] && pass "$sc: bootloader state back to idle" || fail "$sc: state $st"
+    # the reverted boot is an ordinary boot again: the bootloader must have armed the watchdog for it too (real hardware 2026-12-06: it had not)
+    R 'grep -q "watchdog.open_timeout=240" /proc/cmdline' && pass "$sc: the reverted boot got the idle watchdog arguments" || fail "$sc: reverted boot without watchdog.open_timeout: $(R cat /proc/cmdline)"
     sv=$(R 'if [ -d /run/systemd/system ]; then systemctl --failed --no-legend --plain; else rc-status -c 2>/dev/null; fi'); [ -z "$sv" ] && pass "$sc: no failed services after revert" || fail "$sc: failed services: $sv"
   else fail "$sc: did not come back on good2 (state $st, boots $bo)"; note "$s"; tail -25 "$SER" | sed 's/^/    /'
     # put good2 back by hand so the next scenario starts from a known state (no cascade)
