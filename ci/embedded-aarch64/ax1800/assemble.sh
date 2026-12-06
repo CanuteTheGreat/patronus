@@ -36,7 +36,7 @@ tar xf "$B/rootfs.tar" -C "$R" --exclude='./dev/*' 2>/dev/null || tar xf "$B/roo
 chmod -R u+rwX "$R"
 rm -rf "$R"/usr/include "$R"/usr/share/{man,doc,info,locale,apk} "$R"/var/cache "$R"/usr/lib/pkgconfig "$R"/etc/apk "$R"/lib/apk
 find "$R" -name '*.a' -delete
-mkdir -p "$R"/{proc,sys,dev,tmp,run,data,mnt,root/.ssh,var/log,var/lib/patronus,var/lib/misc,etc/dropbear,etc/patronus/tls}
+mkdir -p "$R"/{proc,sys,dev,tmp,run,data,mnt,root/.ssh,var/log,var/lib/patronus,var/lib/misc,etc/dropbear,etc/ssh/sshd_config.d,etc/patronus/tls}
 install -m755 "$B/patronus-cli" "$R/usr/bin/patronus-cli"
 ln -sf patronus-cli "$R/usr/bin/patronus"
 ln -sf patronus-cli "$R/usr/bin/patronus-web"          # multi-call build
@@ -101,7 +101,7 @@ else
   GENTOO_FILES="$HERE/../../../gentoo/net-firewall/patronus/files"
   for t in "$GENTOO_FILES"/*@.service; do n=$(basename "$t" @.service); [ -f "$GENTOO_FILES/$n.initd" ] && install -m755 "$GENTOO_FILES/$n.initd" "$R/etc/init.d/$n"; done
   mkdir -p "$R"/etc/runlevels/{sysinit,boot,default,shutdown}
-  for s in patronus-syslogd patronus-klogd patronus-board patronus-etph dropbear chronyd patronus-apply patronus-applyd patronus-web; do
+  for s in patronus-syslogd patronus-klogd patronus-board patronus-etph sshd chronyd patronus-apply patronus-applyd patronus-web; do
     [ -x "$R/etc/init.d/$s" ] || { echo "missing OpenRC service $s"; exit 1; }; ln -sf /etc/init.d/$s "$R/etc/runlevels/default/$s"; done
   : > "$R/etc/fstab"
   # reboot/halt/poweroff go through openrc-shutdown (busybox's would signal openrc-init to HALT instead)
@@ -120,8 +120,8 @@ while read -r a; do
 # accounts + per-unit secrets
 grep -q '^root:' "$R/etc/passwd" 2>/dev/null || echo 'root:x:0:0:root:/root:/bin/sh' >> "$R/etc/passwd"
 sed -i 's#^root:[^:]*:0:0:.*#root:x:0:0:root:/root:/bin/sh#' "$R/etc/passwd"
-for u in 'nobody:x:65534:65534:nobody:/:/bin/false' 'chrony:x:980:980:chrony:/var/lib/chrony:/bin/false'; do grep -q "^${u%%:*}:" "$R/etc/passwd" || echo "$u" >> "$R/etc/passwd"; done
-for g in 'root:x:0:' 'nobody:x:65534:' 'patronus:x:900:' 'shadow:x:42:' 'chrony:x:980:'; do grep -q "^${g%%:*}:" "$R/etc/group" 2>/dev/null || echo "$g" >> "$R/etc/group"; done
+for u in 'nobody:x:65534:65534:nobody:/:/bin/false' 'chrony:x:980:980:chrony:/var/lib/chrony:/bin/false' 'sshd:x:22:22:sshd privilege separation:/run/sshd:/bin/false'; do grep -q "^${u%%:*}:" "$R/etc/passwd" || echo "$u" >> "$R/etc/passwd"; done
+for g in 'root:x:0:' 'nobody:x:65534:' 'patronus:x:900:' 'shadow:x:42:' 'chrony:x:980:' 'sshd:x:22:'; do grep -q "^${g%%:*}:" "$R/etc/group" 2>/dev/null || echo "$g" >> "$R/etc/group"; done
 U=$UNIT_DIR
 { cat "$U/shadow-root"; grep -v '^root:' "$R/etc/shadow" 2>/dev/null || true; } > "$R/etc/shadow.new"; mv "$R/etc/shadow.new" "$R/etc/shadow"; chmod 600 "$R/etc/shadow"
 install -m600 "$U/authorized_keys" "$R/root/.ssh/authorized_keys"; chmod 700 "$R/root/.ssh"
@@ -132,7 +132,20 @@ if [ -n "${ACCOUNTS_DIR:-}" ]; then
   mkdir -p "$R/usr/share/patronus"; chmod 700 "$R/usr/share/patronus"; rm -rf "$R/usr/share/patronus/accounts.d"; cp -a "$ACCOUNTS_DIR" "$R/usr/share/patronus/accounts.d"
   chmod -R go-rwx "$R/usr/share/patronus/accounts.d"; chmod 755 "$R/usr/share/patronus"
 fi
+# the unit's dropbear host keys are NOT used by the image any more: they are the migration source of the OpenSSH host keys (sshd-run converts
+# them with dropbearconvert on first start, same key identity), then /etc/ssh/ssh_host_* on the /data overlay is authoritative
 install -m600 "$U"/dropbear_*_host_key "$R/etc/dropbear/"
+# the owner's SSH CA trust, the SAME files the full tier gets from the ctg-ssh-ca-fleet package (etc/ctg-ssh-ca/user_ca.pub + etc/ssh/sshd_config.d/30-ctg-user-ca.conf:
+# TrustedUserCAKeys + RevokedKeys). FLEET_SSH_DIR is a tree of that package's files (embedded-common/fleet-ssh-from-overlay.sh extracts it from the private
+# overlay, never hand-copied; CI uses a throwaway CA). Without it the image cannot honour CA certificates: refuse, unless the build says so (NO_SSH_CA=1).
+if [ -n "${FLEET_SSH_DIR:-}" ]; then
+  for f in etc/ctg-ssh-ca/user_ca.pub etc/ssh/sshd_config.d/30-ctg-user-ca.conf; do [ -s "$FLEET_SSH_DIR/$f" ] || { echo "assemble.sh: FLEET_SSH_DIR lacks $f"; exit 2; }; done
+  mkdir -p "$R/etc/ctg-ssh-ca" "$R/etc/ssh/sshd_config.d"
+  install -m644 "$FLEET_SSH_DIR/etc/ctg-ssh-ca/user_ca.pub" "$R/etc/ctg-ssh-ca/user_ca.pub"
+  install -m644 "$FLEET_SSH_DIR/etc/ssh/sshd_config.d/30-ctg-user-ca.conf" "$R/etc/ssh/sshd_config.d/30-ctg-user-ca.conf"
+elif [ "${NO_SSH_CA:-}" != 1 ]; then echo "assemble.sh: FLEET_SSH_DIR is not set: this image would not honour the owner's SSH CA (NO_SSH_CA=1 builds one on purpose)"; exit 2; fi
+# OpenSSH without PAM refuses an account whose password field starts with '!' (locked), even for key logins: root must keep a real hash or '*'
+if grep -E '^root:!' "$U/shadow-root" >/dev/null; then echo "assemble.sh: root's shadow entry is locked ('!'): OpenSSH (UsePAM no) would refuse root's key login; use '*' or a hash"; exit 2; fi
 if [ -f "$U/ap.env" ]; then install -m600 "$U/ap.env" "$R/etc/patronus/ap.env"; fi
 echo "$HW_DEVICE_HOSTNAME" > "$R/etc/hostname"; printf '127.0.0.1 localhost\n' > "$R/etc/hosts"
 ln -sf /tmp/resolv.conf.auto "$R/etc/resolv.conf"

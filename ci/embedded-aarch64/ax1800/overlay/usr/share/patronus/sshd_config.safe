@@ -1,0 +1,13 @@
+# Used by sshd-run ONLY when the normal configuration does not pass `sshd -t` (a bad drop-in must never cost the remote login).
+# Key-only root on port 22, nothing else: no drop-ins, no CA, no banner.
+Port 22
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+HostKey /etc/ssh/ssh_host_rsa_key
+PidFile /run/sshd.pid
+Subsystem sftp /usr/lib/ssh/sftp-server

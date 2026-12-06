@@ -68,8 +68,8 @@ boot() { # n
 }
 poweroff_vm() { R sync 2>/dev/null; sleep 2; kill $QP 2>/dev/null; wait $QP 2>/dev/null; QP=; }
 
-SERVICES_OPENRC="patronus-boot-logs patronus-health patronus-syslogd patronus-klogd patronus-board patronus-etph dropbear chronyd patronus-apply patronus-applyd patronus-web"
-SERVICES_SYSTEMD="patronus-boot-logs patronus-health patronus-syslogd patronus-klogd patronus-network patronus-etph patronus-dropbear chronyd patronus-apply patronus-applyd patronus-web"
+SERVICES_OPENRC="patronus-boot-logs patronus-health patronus-syslogd patronus-klogd patronus-board patronus-etph sshd chronyd patronus-apply patronus-applyd patronus-web"
+SERVICES_SYSTEMD="patronus-boot-logs patronus-health patronus-syslogd patronus-klogd patronus-network patronus-etph patronus-sshd chronyd patronus-apply patronus-applyd patronus-web"
 services_up() {
   if [ "$INIT" = openrc ]; then
     for s in $SERVICES_OPENRC; do st=$(R "rc-service $s status" 2>&1); case "$st" in *started*) ;; *) echo "$s: $st"; return 1;; esac; done
@@ -616,6 +616,65 @@ if has_feature syslog; then
   check "Syslog page: the test message arrives at the collector" syslog_test_msg
   check "Syslog page: a TCP collector is refused (busybox forwards over UDP only), nothing written" syslog_tcp_refused
 else echo "SKIP: Syslog (not in FEATURES=$FEATURES)" | tee -a "$RES/results.txt"; fi
+
+# ---- SSH: the same OpenSSH sshd as the full tier (not dropbear) ------------------------------------------------------------------
+# CA-signed key works without being in authorized_keys; a plain unsigned key and passwords are refused; the pre-login banner is shown;
+# the host keys are the unit's old dropbear keys (same identity) and live on the /data overlay; the health supervisor's ssh check
+# (SSH- banner on 22) passes; a bad drop-in falls back to the safe config instead of leaving the unit without ssh.
+UNITD=$(dirname "$KEY"); SSHBASE=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15)
+case "$INIT" in openrc) SSHD_RESTART='rc-service sshd restart';; *) SSHD_RESTART='systemctl restart patronus-sshd.service';; esac
+sshd_is_openssh() { R 'test ! -e /usr/sbin/dropbear && pgrep -x sshd >/dev/null && ! pgrep -x dropbear >/dev/null' || { echo "sshd not running / dropbear still present"; return 1; }
+  b=$( (sleep 2) | nc -w 5 127.0.0.1 $SSHP 2>/dev/null | head -c 12 ); case "$b" in SSH-2.0-OpenSSH*) ;; *) echo "banner: $b"; return 1;; esac
+  c=$(R 'cat /run/sshd.config'); [ "$c" = /etc/ssh/sshd_config ] || { echo "sshd runs with $c (safe fallback?)"; return 1; }; }
+sshd_policy() { t=$(R '/usr/sbin/sshd -T -f /etc/ssh/sshd_config 2>&1'); for w in 'permitrootlogin without-password' 'passwordauthentication no' 'usepam no' 'banner /etc/issue.net' 'trustedusercakeys /etc/ctg-ssh-ca/user_ca.pub' 'port 22'; do
+    case "$t" in *"$w"*) ;; *) echo "sshd -T lacks '$w'"; echo "$t" | grep -E '^(permitroot|password|usepam|banner|trusted|port)' ; return 1;; esac; done; }
+ssh_ca_cert() { # key NOT in authorized_keys, only a certificate signed by the CA the image trusts
+  k=$(R 'cat /root/.ssh/authorized_keys'); case "$k" in *"$(cut -d' ' -f2 "$UNITD/ci_cert_ed25519.pub")"*) echo "the cert test key is in authorized_keys: test proves nothing"; return 1;; esac
+  o=$(ssh "${SSHBASE[@]}" -i "$UNITD/ci_cert_ed25519" -o CertificateFile="$UNITD/ci_cert_ed25519-cert.pub" -p $RP root@127.0.0.1 'echo cert-login-ok' 2>&1); case "$o" in *cert-login-ok*) ;; *) echo "$o"; return 1;; esac
+  l=$(R 'grep -E "sshd.*Accepted publickey for root.*ED25519-CERT" /var/log/messages | tail -1'); [ -n "$l" ] || { echo "no 'ED25519-CERT' accept line in syslog"; return 1; }; }
+ssh_plain_rejected() {
+  o=$(ssh "${SSHBASE[@]}" -i "$UNITD/ci_nocert_ed25519" -p $RP root@127.0.0.1 true 2>&1); case "$o" in *"Permission denied"*) ;; *) echo "unsigned key not refused: $o"; return 1;; esac
+  o=$(ssh "${SSHBASE[@]}" -o PreferredAuthentications=password -o PubkeyAuthentication=no -p $RP root@127.0.0.1 true 2>&1); case "$o" in *"Permission denied"*) ;; *) echo "password login not refused: $o"; return 1;; esac
+  # the unsigned key is accepted once it IS in authorized_keys (policy = authorized_keys OR a CA cert), and again refused after removal
+  pub=$(cat "$UNITD/ci_nocert_ed25519.pub"); R "cp /root/.ssh/authorized_keys /tmp/ak.bak && echo '$pub' >> /root/.ssh/authorized_keys"
+  o=$(ssh "${SSHBASE[@]}" -i "$UNITD/ci_nocert_ed25519" -p $RP root@127.0.0.1 echo listed-ok 2>&1); R 'cp /tmp/ak.bak /root/.ssh/authorized_keys'
+  case "$o" in *listed-ok*) ;; *) echo "key listed in authorized_keys refused: $o"; return 1;; esac
+  o=$(ssh "${SSHBASE[@]}" -i "$UNITD/ci_nocert_ed25519" -p $RP root@127.0.0.1 true 2>&1); case "$o" in *"Permission denied"*) ;; *) echo "after removal still accepted: $o"; return 1;; esac; }
+ssh_banner() { want=$(R 'cat /etc/issue.net'); [ -n "$want" ] || { echo "/etc/issue.net empty"; return 1; }
+  o=$(ssh "${SSHBASE[@]}" -o LogLevel=INFO -i "$KEY" -p $RP root@127.0.0.1 true 2>&1); case "$o" in *"$want"*) ;; *) echo "banner not shown before login: $o"; return 1;; esac; }
+dropbear_fp() { dropbearkey -y -f "$UNITD/dropbear_$1_host_key" 2>/dev/null | sed -n 's/^Fingerprint: //p'; }
+live_fp() { ssh-keyscan -p $RP -t $1 127.0.0.1 2>/dev/null | ssh-keygen -lf - 2>/dev/null | awk '{print $2}'; }
+hostkey_identity() { for t in ed25519 ecdsa rsa; do a=$(dropbear_fp $t); b=$(live_fp $t); [ -n "$a" ] && [ "$a" = "$b" ] || { echo "$t: dropbear key $a, sshd serves $b"; return 1; }; done
+  R 'test -s /data/patronus/etc/ssh/ssh_host_ed25519_key && ls -l /data/patronus/etc/ssh/ssh_host_ed25519_key' || { echo "host key not on the /data overlay"; return 1; }
+  R 'grep "host key ed25519 migrated from dropbear" /var/log/messages >/dev/null' || { echo "no migration line in syslog"; return 1; }; live_fp ed25519 > "$W/hostfp"; }
+hostkey_persisted() { b=$(live_fp ed25519); [ -n "$b" ] && [ "$b" = "$(cat "$W/hostfp")" ] || { echo "host key changed across the reboot: $(cat "$W/hostfp") -> $b"; return 1; }
+  R '! grep "host key .* generated" /var/log/messages >/dev/null && ! grep "host key .* migrated" /var/log/messages >/dev/null' || { echo "boot 2 touched the host keys"; return 1; }; }
+sshd_health() { h=$(R 'cat /etc/patronus/health.conf'); case "$h" in *22:sshd*) ;; *) echo "$h"; return 1;; esac
+  R 'ls /run/patronus/health/tcp22.fails 2>/dev/null' | grep . >/dev/null && { echo "health supervisor counts failures on 22"; return 1; }
+  b=$( (sleep 3) | R 'timeout 10 nc -w 8 127.0.0.1 22 | head -c 4' ); [ "$b" = SSH- ] || { echo "health-style probe got '$b'"; return 1; }; }
+sshd_numbers() { # measured, recorded in results: binary sizes, RSS of the listener and of one session, time to sshd-up
+  sz=$(R 'ls -l /usr/sbin/sshd /usr/lib/ssh/sshd-session /usr/lib/ssh/sshd-auth /usr/bin/ssh-keygen /usr/lib/ssh/sftp-server /usr/bin/scp | awk "{print \$5, \$9}"')
+  idle=$(R 'for p in $(pidof sshd); do echo "listener pid $p $(grep VmRSS /proc/$p/status | tr -s " \t" " ")"; done')
+  ssh "${SSHO[@]}" -p $RP root@127.0.0.1 'sleep 25' & sp=$!; sleep 8
+  one=$(R 'for p in $(pidof sshd-session); do echo "session pid $p $(grep VmRSS /proc/$p/status | tr -s " \t" " ") $(tr "\0" " " < /proc/$p/cmdline | cut -c1-60)"; done')
+  free=$(R 'grep -E "^(MemTotal|MemAvailable)" /proc/meminfo | tr -s " " | tr "\n" " "'); wait $sp 2>/dev/null
+  up=$(R 'grep -E "sshd-up|dropbear-up" /tmp/boot-times'); { echo "MEASURED sshd binaries (bytes):"; echo "$sz"; echo "MEASURED RSS idle:"; echo "$idle"; echo "MEASURED RSS with one session (2 processes: monitor + unprivileged child):"; echo "$one"; echo "MEASURED sshd-up at uptime: $up; $free"; } | tee -a "$RES/sshd-numbers.txt"; [ -n "$one" ]; }
+ssh_bad_dropin() { # a broken drop-in must not cost the remote login: the safe config starts instead, loudly; removing it restores the normal one
+  R "echo 'BogusOptionThatDoesNotExist yes' > /etc/ssh/sshd_config.d/99-ci-bad.conf; (sleep 1; $SSHD_RESTART) >/dev/null 2>&1 &" ; sleep 3
+  ok=; for i in $(seq 1 30); do c=$(R 'cat /run/sshd.config 2>/dev/null') && [ "$c" = /usr/share/patronus/sshd_config.safe ] && { ok=1; break; }; sleep 2; done
+  [ -n "$ok" ] || { R 'rm -f /etc/ssh/sshd_config.d/99-ci-bad.conf'; echo "no ssh on the safe config"; return 1; }
+  R 'grep "CONFIGURATION INVALID" /var/log/messages >/dev/null' || echo "(no loud log line)"
+  R "rm -f /etc/ssh/sshd_config.d/99-ci-bad.conf; (sleep 1; $SSHD_RESTART) >/dev/null 2>&1 &"; sleep 3
+  ok=; for i in $(seq 1 30); do c=$(R 'cat /run/sshd.config 2>/dev/null') && [ "$c" = /etc/ssh/sshd_config ] && { ok=1; break; }; sleep 2; done; [ -n "$ok" ] || { echo "normal config not restored"; return 1; }; }
+check "ssh: OpenSSH sshd runs, dropbear is gone, normal configuration in use" sshd_is_openssh
+check "ssh: effective policy (key-only root, no passwords, no PAM, Banner, TrustedUserCAKeys, port 22)" sshd_policy
+check "ssh: a CA-signed key (NOT in authorized_keys) logs in" ssh_ca_cert
+check "ssh: an unsigned key and passwords are refused; authorized_keys still works as policy" ssh_plain_rejected
+check "ssh: the pre-login banner (/etc/issue.net) is shown" ssh_banner
+check "ssh: host keys are the old dropbear keys (same fingerprints) and live on the /data overlay" hostkey_identity
+check "ssh: health supervisor watches sshd and its banner probe passes" sshd_health
+check "ssh: sizes, RSS per connection, time to sshd-up (recorded in sshd-numbers.txt)" sshd_numbers
+check "ssh: a bad sshd_config.d drop-in falls back to the safe configuration and ssh keeps working" ssh_bad_dropin
 check "features: role ap, Wi-Fi backend, \"not available\" list with reasons" features_ap
 check "system log page API on the real busybox syslogd: priority read from the line, min_priority filter, wildcard, boot separator, live stream, RSS within budget" syslog_view
 check "AP role: router-only pages explain the main router, their APIs refuse changes (409); Wi-Fi page served" ap_pages
@@ -771,6 +830,9 @@ check "boot 2: transmit power and block list persisted, no address trial pending
 check "boot 2: setup not recorded again (once only), no first-run code" R '! grep -q "setup recorded as complete" /var/log/messages && ! test -e /run/patronus/first-run-code'
 check "boot 2: the image's system account (chrony) was added back to the persisted /etc/passwd" R 'grep -q "account-added passwd chrony" /tmp/boot-times && grep -q "^chrony:x:980:" /etc/passwd'
 check "boot 2: chronyd runs as user chrony" ntp_client
+check "boot 2: sshd serves the same host keys as before the reboot (no regeneration)" hostkey_persisted
+check "boot 2: OpenSSH up, CA cert login still works" ssh_ca_cert
+check "boot 2: sshd account added back to the persisted /etc/passwd" R 'grep "^sshd:x:22:" /etc/passwd >/dev/null'
 if has_feature vpn-wireguard; then
   check "boot 2: WireGuard module loaded" wg_module
   check "boot 2: both tunnels re-created from the store at boot (listen ports, peers, address, route)" wg_kernel

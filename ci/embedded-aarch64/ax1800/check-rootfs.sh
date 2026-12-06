@@ -18,7 +18,8 @@ grep -q '^nobody:' "$R/etc/passwd" || fail "no nobody user"
 for f in usr/sbin/patronus-flash usr/libexec/patronus/fwcheck.sh usr/libexec/patronus/upgrade-install usr/libexec/patronus/ubi-data usr/sbin/patronus-init usr/libexec/patronus/early usr/libexec/patronus/ath11k-caldata usr/libexec/patronus/ap \
          usr/libexec/patronus/ap-guest usr/libexec/patronus/ap-coord usr/libexec/patronus/ap-steer usr/libexec/patronus/ap-chan usr/libexec/patronus/ap-addr usr/libexec/patronus/leds usr/libexec/patronus/restart-schedule \
          usr/libexec/patronus/scheduled-restart usr/libexec/patronus/board-network etc/patronus/board.sh etc/patronus-init etc/pam.d/patronus \
-         usr/sbin/hostapd usr/sbin/dropbear usr/bin/patronus-cli usr/bin/patronus-web \
+         usr/sbin/hostapd usr/sbin/sshd usr/lib/ssh/sshd-session usr/lib/ssh/sshd-auth usr/lib/ssh/sftp-server usr/bin/ssh-keygen usr/libexec/patronus/sshd-run \
+         etc/ssh/sshd_config etc/ssh/sshd_config.d/10-patronus-embedded.conf usr/share/patronus/sshd_config.safe usr/bin/dropbearconvert usr/bin/patronus-cli usr/bin/patronus-web \
          usr/sbin/patronus-guard usr/bin/fw_printenv usr/bin/fw_setenv etc/patronus/boot-guard.board etc/patronus/boot-guard.conf usr/sbin/ubimkvol \
          lib/firmware/ath11k/IPQ6018/hw1.0/board-2.bin lib/firmware/IPQ6018/q6_fw.mdt lib/firmware/IPQ6018/m3_fw.mdt lib/firmware/regulatory.db; do
   [ -e "$R/$f" ] || [ -L "$R/$f" ] || fail "missing /$f"; done
@@ -72,13 +73,24 @@ grep -q 'driftfile /var/lib/chrony/drift' "$R/etc/chrony/chrony.conf" 2>/dev/nul
 . "$R/etc/patronus-init" 2>/dev/null
 case "${INIT:-}" in
   openrc)  [ -x "$R/sbin/openrc-init" ] && [ -x "$R/sbin/openrc-run" ] && [ -x "$R/sbin/supervise-daemon" ] || fail "OpenRC variant without openrc-init/openrc-run/supervise-daemon"
-           for s in patronus-board patronus-apply patronus-applyd patronus-web dropbear patronus-etph chronyd patronus-crond; do [ -x "$R/etc/init.d/$s" ] || fail "OpenRC variant: no /etc/init.d/$s"; done
+           for s in patronus-board patronus-apply patronus-applyd patronus-web sshd patronus-etph chronyd patronus-crond; do [ -x "$R/etc/init.d/$s" ] || fail "OpenRC variant: no /etc/init.d/$s"; done
            [ -x "$R/sbin/reboot" ] && grep -q openrc-shutdown "$R/sbin/reboot" || fail "OpenRC variant: /sbin/reboot must be openrc's (busybox reboot signals openrc-init to HALT)" ;;
   systemd) [ -x "$R/usr/lib/systemd/systemd" ] || fail "systemd variant without /usr/lib/systemd/systemd"
            [ -e "$R/usr/lib/libmount.so.1" ] || [ -e "$R/lib/libmount.so.1" ] || fail "systemd variant without libmount.so.1 (dlopen()ed by PID 1: it freezes without it)"
-           for u in patronus-network patronus-apply patronus-applyd patronus-web patronus-dropbear patronus-etph chronyd patronus-restart; do [ -f "$R/etc/systemd/system/$u.service" ] || fail "systemd variant: no $u.service"; done ;;
+           for u in patronus-network patronus-apply patronus-applyd patronus-web patronus-sshd patronus-etph chronyd patronus-restart; do [ -f "$R/etc/systemd/system/$u.service" ] || fail "systemd variant: no $u.service"; done ;;
   *) fail "/etc/patronus-init must say INIT=openrc or INIT=systemd (got '${INIT:-}')" ;;
 esac
+# SSH: one sshd for every tier (OpenSSH, not dropbear): the owner's CA trust, key-only root, a banner, the health supervisor watching it
+[ -e "$R/usr/sbin/dropbear" ] && fail "dropbear is still in the image: every tier runs OpenSSH (sshd_config.d, TrustedUserCAKeys, Banner, Match)"
+[ -x "$R/usr/sbin/sshd" ] && head -c4 "$R/usr/sbin/sshd" | grep ELF >/dev/null || fail "sshd is not an ELF binary"
+grep -E '^TrustedUserCAKeys[[:space:]]' "$R"/etc/ssh/sshd_config.d/*.conf >/dev/null || [ "${NO_SSH_CA:-}" = 1 ] || fail "no TrustedUserCAKeys in /etc/ssh/sshd_config.d: the image cannot honour the owner's SSH CA certificates"
+for c in $(sed -n 's/^TrustedUserCAKeys[[:space:]]*//p' "$R"/etc/ssh/sshd_config.d/*.conf 2>/dev/null); do [ -s "$R$c" ] || fail "TrustedUserCAKeys $c is not in the image"; done
+grep -E '^PermitRootLogin[[:space:]]+prohibit-password' "$R/etc/ssh/sshd_config.d/10-patronus-embedded.conf" >/dev/null || fail "root ssh must be key-only (PermitRootLogin prohibit-password)"
+grep -E '^PasswordAuthentication[[:space:]]+no' "$R/etc/ssh/sshd_config.d/10-patronus-embedded.conf" >/dev/null || fail "ssh password authentication must be off"
+grep -E '^Include[[:space:]]+/etc/ssh/sshd_config.d/\*\.conf' "$R/etc/ssh/sshd_config" >/dev/null || fail "sshd_config lost its sshd_config.d Include"
+grep -E '^HEALTH_TCP=.*22:sshd' "$R/etc/patronus/health.conf" >/dev/null || fail "the health supervisor must watch port 22 as the sshd service (etc/patronus/health.conf)"
+grep '^sshd:' "$R/etc/passwd" >/dev/null || fail "no sshd privilege-separation user"
+if grep -E '^root:!' "$R/etc/shadow" >/dev/null; then fail "root's password field is locked ('!'): sshd without PAM refuses key logins for it"; fi
 [ "$(readlink "$R/sbin/init")" = /usr/sbin/patronus-init ] || fail "/sbin/init must be /usr/sbin/patronus-init"
 # Wi-Fi bring-up: calibration goes to a writable tmpfs before the kmods load; never unload ath11k (it crashes the board)
 grep -q 'CALDATA_OUT:-/run/' "$R/usr/libexec/patronus/ath11k-caldata" 2>/dev/null || fail "ath11k-caldata must write to /run (the root is read-only)"

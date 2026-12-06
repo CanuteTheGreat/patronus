@@ -1,0 +1,4 @@
+# Patronus embedded tier: the same layout as the full tier (Gentoo/Alpine openssh): drop-ins first, so they win.
+# Edit nothing here: policy lives in /etc/ssh/sshd_config.d/*.conf (10-patronus-embedded.conf is the image's, 30-ctg-user-ca.conf
+# comes from the owner's ctg-ssh-ca-fleet package, 50-patronus.conf is written by the Patronus ssh applier when it manages sshd).
+Include /etc/ssh/sshd_config.d/*.conf

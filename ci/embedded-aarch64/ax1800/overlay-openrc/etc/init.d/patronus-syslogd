@@ -7,5 +7,5 @@ supervisor=supervise-daemon
 respawn_delay=2
 depend() {
 	provide logger
-	before patronus-board dropbear chronyd patronus-apply patronus-applyd patronus-web dnsmasq hostapd
+	before patronus-board sshd chronyd patronus-apply patronus-applyd patronus-web dnsmasq hostapd
 }

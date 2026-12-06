@@ -8,7 +8,7 @@ respawn_max=0
 
 depend() {
     need patronus-syslogd
-    after patronus-boot-logs dropbear patronus-web
+    after patronus-boot-logs dropbear sshd patronus-web
 }
 
 stop_post() {

@@ -28,7 +28,7 @@ done
 for f in "$D"/*.py; do t "py_compile ${f#$D/}" python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$f"; done
 for f in "$D"/overlay-openrc/etc/init.d/*; do t "openrc-run shebang ${f#$D/}" grep -q '^#!/sbin/openrc-run' "$f"; done
 for p in patronus-board:patronus-network patronus-etph:patronus-etph patronus-apply:patronus-apply patronus-applyd:patronus-applyd \
-         patronus-web:patronus-web dropbear:patronus-dropbear chronyd:chronyd patronus-syslogd:patronus-syslogd patronus-klogd:patronus-klogd; do
+         patronus-web:patronus-web sshd:patronus-sshd chronyd:chronyd patronus-syslogd:patronus-syslogd patronus-klogd:patronus-klogd; do
   t "parity ${p%%:*} (OpenRC) = ${p#*:}.service (systemd)" sh -c "[ -x '$D/overlay-openrc/etc/init.d/${p%%:*}' ] && [ -L '$D/overlay-systemd/etc/systemd/system/multi-user.target.wants/${p#*:}.service' ] && [ -f '$D/overlay-systemd/etc/systemd/system/${p#*:}.service' ]"
 done
 n=$(ls "$D/overlay-systemd/etc/systemd/system" | grep -c 'udev\|hwdb')
@@ -48,13 +48,13 @@ for c in od tail head tr cut mktemp sha256sum wc cmp date logger mknod pivot_roo
 
 # 2. check-rootfs.sh
 mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/bin" "$r/sbin" "$r/usr/bin" "$r/usr/sbin" "$r/root/.ssh" "$r/etc/init.d" "$r/etc/runlevels/default" \
-    "$r/usr/libexec/patronus" "$r/etc/pam.d" "$r/lib/security" "$r/etc/patronus" "$r/lib/firmware/ath11k/IPQ6018/hw1.0" "$r/lib/firmware/IPQ6018" "$r/lib/modules/6.12.112"
-  printf 'root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\nchrony:x:980:980:chrony:/var/lib/chrony:/bin/false\n' > "$r/etc/passwd"; echo 'chrony:x:980:' > "$r/etc/group"; echo 'root:!:1::::::' > "$r/etc/shadow"
+    "$r/usr/libexec/patronus" "$r/usr/lib/ssh" "$r/etc/pam.d" "$r/lib/security" "$r/etc/patronus" "$r/lib/firmware/ath11k/IPQ6018/hw1.0" "$r/lib/firmware/IPQ6018" "$r/lib/modules/6.12.112"
+  printf 'root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\nchrony:x:980:980:chrony:/var/lib/chrony:/bin/false\n' > "$r/etc/passwd"; echo 'chrony:x:980:' > "$r/etc/group"; echo 'root:*:1::::::' > "$r/etc/shadow"; echo 'sshd:x:22:22:sshd:/run/sshd:/bin/false' >> "$r/etc/passwd"
   echo "ssh-ed25519 AAAA test" > "$r/root/.ssh/authorized_keys"; echo "http 80/tcp" > "$r/etc/services"
   : > "$r/bin/busybox"; chmod +x "$r/bin/busybox"; ln -s busybox "$r/bin/sh"
   for f in usr/sbin/patronus-flash usr/libexec/patronus/fwcheck.sh usr/libexec/patronus/upgrade-install usr/libexec/patronus/ubi-data usr/sbin/patronus-init usr/libexec/patronus/early \
            usr/libexec/patronus/ath11k-caldata usr/libexec/patronus/ap usr/libexec/patronus/board-network etc/pam.d/patronus lib/security/pam_unix.so \
-           usr/sbin/hostapd usr/sbin/dropbear usr/bin/patronus-cli lib/firmware/ath11k/IPQ6018/hw1.0/board-2.bin lib/firmware/IPQ6018/q6_fw.mdt \
+           usr/sbin/hostapd usr/sbin/sshd usr/lib/ssh/sshd-session usr/lib/ssh/sshd-auth usr/lib/ssh/sftp-server usr/bin/ssh-keygen usr/bin/dropbearconvert usr/bin/patronus-cli lib/firmware/ath11k/IPQ6018/hw1.0/board-2.bin lib/firmware/IPQ6018/q6_fw.mdt \
            lib/firmware/IPQ6018/m3_fw.mdt lib/firmware/regulatory.db usr/libexec/patronus/etph-run usr/libexec/patronus/ap-guest usr/libexec/patronus/ap-coord usr/libexec/patronus/ap-steer usr/libexec/patronus/ap-chan usr/libexec/patronus/ap-event usr/libexec/patronus/wifi-guard usr/libexec/patronus/ap-addr \
            usr/libexec/patronus/leds usr/libexec/patronus/restart-schedule usr/libexec/patronus/scheduled-restart usr/bin/gpgv usr/bin/ssl_client usr/libexec/patronus/accounts-sync \
            usr/sbin/patronus-guard usr/bin/fw_printenv etc/patronus/boot-guard.board etc/patronus/boot-guard.conf; do : > "$r/$f"; chmod +x "$r/$f"; done
@@ -67,13 +67,18 @@ mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/bin" "$r/sbin" "$r/usr/bin" "
   printf 'x\nPending Tx MSDUs:\n' > "$r/lib/modules/6.12.112/ath11k.ko"; mkdir -p "$r/usr/share/patronus"; echo TAG=test > "$r/usr/share/patronus/wifi-kmods.manifest"
   printf "patronus-xbss\npatronus_authfail_max\n" > "$r/usr/sbin/hostapd"
   printf '\177ELF' > "$r/usr/sbin/etphonehome"; chmod +x "$r/usr/sbin/etphonehome"
+  # SSH: the image's real config files + a fleet CA drop-in (what assemble.sh installs from FLEET_SSH_DIR) + an ELF sshd
+  mkdir -p "$r/etc/ssh/sshd_config.d" "$r/etc/ctg-ssh-ca" "$r/usr/share/patronus"; cp "$O/etc/ssh/sshd_config" "$r/etc/ssh/"; cp "$O/etc/ssh/sshd_config.d/10-patronus-embedded.conf" "$r/etc/ssh/sshd_config.d/"
+  cp "$O/etc/patronus/health.conf" "$r/etc/patronus/"; cp "$O/usr/share/patronus/sshd_config.safe" "$r/usr/share/patronus/"; cp "$O/usr/libexec/patronus/sshd-run" "$r/usr/libexec/patronus/"
+  printf 'TrustedUserCAKeys /etc/ctg-ssh-ca/user_ca.pub\n' > "$r/etc/ssh/sshd_config.d/30-ctg-user-ca.conf"; echo "ssh-ed25519 AAAA ca" > "$r/etc/ctg-ssh-ca/user_ca.pub"
+  printf '\177ELF' > "$r/usr/sbin/sshd"
   echo INIT=openrc > "$r/etc/patronus-init"; echo FEATURES=nftables,cli,wifi-ap,web-multicall,vpn-wireguard,ntp-server,syslog > "$r/etc/patronus-release"
   : > "$r/lib/modules/6.12.112/wireguard.ko"; : > "$r/lib/modules/6.12.112/nft_meta_bridge.ko"; : > "$r/lib/modules/6.12.112/nf_conntrack_bridge.ko"; mkdir -p "$r/etc/modules.d" "$r/etc/chrony"; echo wireguard > "$r/etc/modules.d/wireguard"
   for b in usr/bin/wg usr/sbin/chronyd usr/libexec/patronus/syslogd; do : > "$r/$b"; chmod +x "$r/$b"; done; cp "$O/etc/chrony/chrony.conf" "$r/etc/chrony/"; ln -s /usr/sbin/patronus-init "$r/sbin/init"
   mkdir -p "$r/usr/share/openpgp-keys"; echo k > "$r/usr/share/openpgp-keys/errantsolutions.gpg"; : > "$r/usr/bin/gpgv"; chmod +x "$r/usr/bin/gpgv"
   for b in openrc-init openrc-run supervise-daemon; do : > "$r/sbin/$b"; chmod +x "$r/sbin/$b"; done
   printf '#!/bin/sh\nexec /sbin/openrc-shutdown -r now "$@"\n' > "$r/sbin/reboot"; chmod +x "$r/sbin/reboot"
-  for s in patronus-board patronus-apply patronus-applyd patronus-web dropbear patronus-etph chronyd patronus-crond; do : > "$r/etc/init.d/$s"; chmod +x "$r/etc/init.d/$s"; done
+  for s in patronus-board patronus-apply patronus-applyd patronus-web sshd patronus-etph chronyd patronus-crond; do : > "$r/etc/init.d/$s"; chmod +x "$r/etc/init.d/$s"; done
   cp "$D/overlay-openrc/etc/init.d/patronus-syslogd" "$r/etc/init.d/"; cp "$O/etc/mdev.conf" "$r/etc/"
   sh "$D/../../embedded-common/install-boot-logs" "$r" openrc
   sh "$D/../../embedded-common/install-health" "$r" openrc
@@ -86,6 +91,14 @@ tn_msg "check-rootfs: rejects volatile-only system logs" "persistent boot logs a
 r=$(mkroot nohealth); rm "$r/etc/runlevels/default/patronus-health"
 tn_msg "check-rootfs: rejects an image without the health supervisor" "health supervisor is not enabled" $CR "$r"
 r=$(mkroot bbinit); echo INIT=busybox > "$r/etc/patronus-init"; tn "check-rootfs: rejects busybox init (not a variant)" $CR "$r"
+r=$(mkroot dropb); : > "$r/usr/sbin/dropbear"; tn_msg "check-rootfs: rejects dropbear in the image (every tier runs OpenSSH)" 'dropbear is still in the image' $CR "$r"
+r=$(mkroot noca); rm "$r/etc/ssh/sshd_config.d/30-ctg-user-ca.conf"; tn_msg "check-rootfs: rejects an image that cannot honour the SSH CA" 'TrustedUserCAKeys' $CR "$r"
+NO_SSH_CA=1 t "check-rootfs: NO_SSH_CA=1 builds one without the CA on purpose" $CR "$r"
+r=$(mkroot cafile); rm "$r/etc/ctg-ssh-ca/user_ca.pub"; tn_msg "check-rootfs: rejects a CA drop-in whose key file is missing" 'is not in the image' $CR "$r"
+r=$(mkroot rootpw); sed -i 's/PermitRootLogin prohibit-password/PermitRootLogin yes/' "$r/etc/ssh/sshd_config.d/10-patronus-embedded.conf"; tn_msg "check-rootfs: rejects password root ssh" 'key-only' $CR "$r"
+r=$(mkroot lockedroot); echo 'root:!:1::::::' > "$r/etc/shadow"; tn_msg "check-rootfs: rejects a locked root (sshd without PAM refuses it)" 'locked' $CR "$r"
+r=$(mkroot nosshhealth); echo 'HEALTH_TCP="22:dropbear"' > "$r/etc/patronus/health.conf"; tn_msg "check-rootfs: rejects a health supervisor that watches a service the image lacks" 'health supervisor must watch' $CR "$r"
+r=$(mkroot noinc); sed -i '/^Include/d' "$r/etc/ssh/sshd_config"; tn_msg "check-rootfs: rejects sshd_config without the drop-in Include" 'Include' $CR "$r"
 r=$(mkroot noetph); rm "$r/etc/runlevels/default/patronus-etph"; tn "check-rootfs: rejects ETPhoneHome not enabled" $CR "$r"
 r=$(mkroot noetphbin); rm "$r/usr/sbin/etphonehome"; tn "check-rootfs: rejects a missing ETPhoneHome binary" $CR "$r"
 r=$(mkroot ft); printf 'AP_SSIDS=m\nSSID_m=x KEY_m=yyyyyyyy\nFT_m=1\n' > "$r/etc/patronus/ap.env"; t "check-rootfs: a unit's ap.env may opt in to 802.11r per network (Patronus hostapd)" $CR "$r"
