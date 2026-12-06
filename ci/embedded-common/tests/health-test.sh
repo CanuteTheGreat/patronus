@@ -36,7 +36,7 @@ for s in iw hostapd_cli; do :; done
 mkdir -p "$W/init.d"; chmod +x "$W"/bin/*
 export W PATH="$W/bin:$PATH"
 export HEALTH_STATE="$W/state" HEALTH_RUN="$W/run" HEALTH_TCP="22:sshd" HEALTH_WIFI=0 HEALTH_NO_GRACE=1 \
-  HEALTH_FORCE_PERSIST=1 HEALTH_SLEEP=true HEALTH_REBOOT="$W/bin/reboot" HEALTH_CONF=/nonexistent HEALTH_WDT=/nonexistent
+  HEALTH_FORCE_PERSIST=1 HEALTH_SLEEP=true HEALTH_REBOOT="$W/bin/reboot" HEALTH_CONF=/nonexistent HEALTH_WDT=/nonexistent HEALTH_SYSRQ="$W/sysrq" HEALTH_HARD_REBOOT_AFTER=0
 H="sh $D/health"
 # the restart shim needs an executable /etc/init.d/sshd: run the supervisor with that path rewritten for the test
 sed "s#/etc/init.d/#$W/init.d/#" "$D/health" > "$W/health"; H="sh $W/health"; : > "$W/init.d/sshd"; chmod +x "$W/init.d/sshd"
@@ -57,6 +57,7 @@ grep -q 'check tcp22 recovered' "$W/state/events.log" && ok "recovery recorded i
 # 3 unfixable: restarts exhausted -> reboot with snapshot
 rm -f "$W/ssh-up" "$W/fix-on-restart" "$W/restarts" "$W/run/"*; rounds 12
 [ -f "$W/reboots-called" ] && ok "unfixable failure ends in a reboot" || no "no reboot"
+sleep 1; [ "$(cat "$W/sysrq" 2>/dev/null)" = b ] && ok "a reboot that does not finish is ended by sysrq b" || no "no sysrq hard reboot"
 grep -q 'reboot: tcp22' "$W/state/snapshot.0" && ok "snapshot taken before the reboot" || no "pre-reboot snapshot missing"
 [ "$(wc -l < "$W/state/reboots")" = 1 ] && ok "reboot recorded" || no "reboot history"
 

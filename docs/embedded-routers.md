@@ -2008,10 +2008,14 @@ Every 10 s it checks the SSH banner, the web port, whether `iw dev` still answer
 hostapd BSS reports `state=ENABLED`. After 3 failed rounds (6 for the radios) it restarts the owner (`rc-service` or
 `ap restart-band`), waits, and rechecks. When two restarts did not help, or the check cannot be fixed by a restart, it saves
 a snapshot and reboots. Reboots back off (5, 10, 20 min) and stop after 3 in 6 hours (loop breaker: it keeps restarting
-services and records `loop breaker` in the event log). The supervisor feeds `/dev/watchdog` (30 s) only while its own loop
-runs, so a hung userspace or fork failure resets the box in hardware; after it calls `reboot` it stops feeding, so a hung
-shutdown resets too. A clean stop disarms the watchdog. The trial-boot guard keeps priority: if it holds the watchdog the
-supervisor runs with software recovery only.
+services and records `loop breaker` in the event log). The supervisor also arms and feeds `/dev/watchdog` (30 s) while its
+loop runs, and the trial-boot guard keeps priority (the supervisor takes the device over once the guard releases it).
+**Measured on a live GL-AX1800 (2026-12-06, kernel 6.12.120): the Linux `qcom_wdt` does not reset the box.** With the device
+open and unfed for 150 s at 30 s, and again for 60 s at 6 s, nothing happened (no `wdt_bark` interrupt, no reset), so
+recovery does not depend on it. A `reboot` that does not finish within 90 s is ended by `sysrq b` (after a bounded `sync`),
+the kernel reboots 1 s after a panic or oops (`kernel.panic=1`, `panic_on_oops=1`), and the supervisor's children never
+inherit the watchdog descriptor (a leaked descriptor kept the device busy for the next supervisor). A kernel that is hung
+without panicking can still only be recovered by power; the hardware path needs a board-level fix first.
 
 Evidence, all on `/data/patronus-health` (flash-wear-safe: written on state changes and before recovery actions, capped):
 `events.log` (32 KiB), `snapshot.0..2` (96 KiB each: load, memory, slabs, processes, fd counts, sockets, `iw dev`, hostapd
