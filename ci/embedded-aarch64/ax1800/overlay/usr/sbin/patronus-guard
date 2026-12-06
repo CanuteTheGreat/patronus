@@ -100,7 +100,9 @@ event() { # kind detail...: append to the event log the web UI turns into audit 
   k=$1; shift; mkdir -p "$GD"; n=$(( $(tail -n1 "$GD/events" 2>/dev/null | cut -d'|' -f1 || echo 0) + 1 ))
   printf '%s|%s|%s|%s\n' "$n" "$(now)" "$k" "$*" | tr -d '"\\' >> "$GD/events"
   # also into the kernel log: on the serial console and in the system log even when /data is lost
-  [ -w /dev/kmsg ] && echo "patronus-guard: $k: $*" > /dev/kmsg 2>/dev/null
+  # (a revert is reported from the early boot, before any syslog daemon: the kernel-log line is the one the log shipper sees)
+  pfx=; [ "$k" = reverted ] && pfx="PATRONUS-REVERT "
+  [ -w /dev/kmsg ] && echo "patronus-guard: ${pfx}$k: $*" > /dev/kmsg 2>/dev/null
   t=$(wc -l < "$GD/events"); [ "$t" -gt "$GUARD_EVENTS_KEEP" ] && { tail -n "$GUARD_EVENTS_KEEP" "$GD/events" > "$GD/events.new"; mv "$GD/events.new" "$GD/events"; }
   # the syslog copy of a revert carries a fixed prefix the monitoring side can match (the stored event text stays as it was)
   sync; case "$k" in reverted) log "PATRONUS-REVERT $k: $*";; *) log "$k: $*";; esac
@@ -154,7 +156,9 @@ env_script() { # file: writes the "name value" lines
   echo "pat_orig_bootcmd $orig"
   echo "bootcmd run pat_boot; $GUARD_UB_BOOT; run pat_failed; $rest"
   idle=true; [ "$GUARD_WATCHDOG" = 1 ] && [ "$GUARD_WATCHDOG_ALWAYS" = 1 ] && [ -n "$GUARD_UB_WDT" ] && idle="setenv $B \${$B} $GUARD_IDLE_KARGS; run pat_wdt"
-  echo "pat_boot if test \"\${pat_state}\" = revert; then run pat_revert; run pat_idle; elif test \"\${pat_state}\" = trial; then run pat_trial; else run pat_idle; fi"
+  # three independent statements: what a revert (or a trial that ran out of boots and reverted) leaves behind is judged afterwards,
+  # because the first real-hardware revert (.10, 2026-12-06) showed that a command after `run pat_revert` inside the same if-block did not run
+  echo "pat_boot if test \"\${pat_state}\" = revert; then run pat_revert; fi; if test \"\${pat_state}\" = trial; then run pat_trial; fi; if test \"\${pat_state}\" != trial; then run pat_idle; fi"
   echo "pat_idle $idle"
   echo "pat_trial if itest \${pat_left} -gt 0; then setexpr pat_left \${pat_left} - 1; setexpr pat_boots \${pat_boots} + 1; run pat_save; setenv $B \${$B} patronus.trial=\${pat_boots}$ka; run pat_wdt; else setenv pat_state revert; run pat_save; run pat_revert; fi"
   echo "pat_revert echo patronus: restoring the previous image; run pat_vol && run pat_rd_r && run pat_rd_k && run pat_wr_r && run pat_wr_k && setenv pat_state reverted; if test \"\${pat_state}\" = revert; then setenv pat_state revert-failed; fi; run pat_save"
