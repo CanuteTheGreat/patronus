@@ -570,7 +570,7 @@ log_filesystem_full() {
   R 'dd if=/dev/zero of=/var/log/proof-fill bs=1024 count=8192 2>/dev/null || :'
   local result=0
   R 'df -Pk /var/log | awk '"'"'NR == 2 && $4 == 0 { ok=1 } END { exit !ok }'"'"'' &&
-    web && R 'pgrep -x patronus-web >/dev/null && pgrep -x etphonehome >/dev/null' || result=1
+    web && R 'pidof patronus-web >/dev/null && pidof etphonehome >/dev/null' || result=1
   R 'rm -f /var/log/proof-fill' || return 1
   return "$result"
 }
