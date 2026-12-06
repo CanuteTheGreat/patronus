@@ -38,6 +38,7 @@ rm -rf "$R"/usr/include "$R"/usr/share/{man,doc,info,locale,apk} "$R"/var/cache 
 find "$R" -name '*.a' -delete
 mkdir -p "$R"/{proc,sys,dev,tmp,run,data,mnt,root/.ssh,var/log,var/lib/patronus,var/lib/misc,etc/dropbear,etc/patronus/tls}
 install -m755 "$B/patronus-cli" "$R/usr/bin/patronus-cli"
+ln -sf patronus-cli "$R/usr/bin/patronus"
 ln -sf patronus-cli "$R/usr/bin/patronus-web"          # multi-call build
 # OpenWrt pieces for this exact kernel: kmods, their load order, Wi-Fi firmware (+ board data, regdb)
 S=$STOCK_ROOT; KV=$(ls "$S/lib/modules")
@@ -107,6 +108,8 @@ else
   for c in reboot:-r halt:-H poweroff:-p; do printf '#!/bin/sh\nexec /sbin/openrc-shutdown %s now "$@"\n' "${c#*:}" > "$R/sbin/${c%%:*}"; chmod 755 "$R/sbin/${c%%:*}"; done
   echo "INIT=openrc" > "$R/etc/patronus-init"
 fi
+LOG_INIT=openrc; [ -z "${SYSTEMD_TREE:-}" ] || LOG_INIT=systemd
+sh "$HERE/../../embedded-common/install-boot-logs" "$R" "$LOG_INIT"
 # busybox applet links for every applet the image has no real tool for
 while read -r a; do
   [ -n "$a" ] || continue

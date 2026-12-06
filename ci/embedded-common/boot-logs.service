@@ -1,0 +1,13 @@
+[Unit]
+Description=Checkpoint boot logs to the persistent data filesystem
+Wants=patronus-syslogd.service patronus-klogd.service
+After=patronus-syslogd.service patronus-klogd.service
+
+[Service]
+ExecStart=/usr/libexec/patronus/boot-logs run
+ExecStopPost=/usr/libexec/patronus/boot-logs flush
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

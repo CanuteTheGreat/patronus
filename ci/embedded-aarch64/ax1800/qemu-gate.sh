@@ -54,7 +54,7 @@ boot() { # n
     -drive file="$W/root.img",if=virtio,format=raw,readonly=on -drive file="$W/data.img",if=virtio,format=raw \
     -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$SSHP-:22,hostfwd=tcp:$BIND:$WEBP-:443,hostfwd=udp:127.0.0.1:$NTPP-:123,hostfwd=tcp:127.0.0.1:$SSHP2-10.0.2.78:22,hostfwd=tcp:127.0.0.1:$WEBP2-10.0.2.78:443 -device virtio-net-pci,netdev=n0 \
     -netdev socket,id=n1,listen=127.0.0.1:$INJP -device virtio-net-pci,netdev=n1,mac=02:c1:9a:7e:00:fe \
-    -display none -monitor none -serial file:"$RES/serial-boot$n.txt" -no-reboot &
+    -display none -monitor unix:"$W/monitor",server=on,wait=off -serial file:"$RES/serial-boot$n.txt" -no-reboot &
   QP=$!
   until R true 2>/dev/null; do
     kill -0 $QP 2>/dev/null || { fail "boot $n: QEMU exited"; return 1; }
@@ -68,8 +68,8 @@ boot() { # n
 }
 poweroff_vm() { R sync 2>/dev/null; sleep 2; kill $QP 2>/dev/null; wait $QP 2>/dev/null; QP=; }
 
-SERVICES_OPENRC="patronus-syslogd patronus-klogd patronus-board patronus-etph dropbear chronyd patronus-apply patronus-applyd patronus-web"
-SERVICES_SYSTEMD="patronus-syslogd patronus-klogd patronus-network patronus-etph patronus-dropbear chronyd patronus-apply patronus-applyd patronus-web"
+SERVICES_OPENRC="patronus-boot-logs patronus-syslogd patronus-klogd patronus-board patronus-etph dropbear chronyd patronus-apply patronus-applyd patronus-web"
+SERVICES_SYSTEMD="patronus-boot-logs patronus-syslogd patronus-klogd patronus-network patronus-etph patronus-dropbear chronyd patronus-apply patronus-applyd patronus-web"
 services_up() {
   if [ "$INIT" = openrc ]; then
     for s in $SERVICES_OPENRC; do st=$(R "rc-service $s status" 2>&1); case "$st" in *started*) ;; *) echo "$s: $st"; return 1;; esac; done
@@ -672,12 +672,50 @@ check "persistence marker written (/etc overlay, /root)" R 'echo ci-$$ > /etc/pa
 # an older image's /etc/passwd in the overlay (no chrony user): the next boot must add the image's system account
 check "an account missing from the persisted /etc/passwd (as an older image left it)" R "sed -i '/^chrony:/d' /etc/passwd && ! grep -q '^chrony:' /etc/passwd && sync"
 R 'free -k; cat /tmp/boot-times; ps -o rss,comm | sort -n | tail -8' > "$RES/boot1-stats.txt" 2>&1
-poweroff_vm
+log_previous() {
+  local label=$1
+  for _ in {1..20}; do
+    R "patronus logs --previous-boot | grep -F '$label' >/dev/null" && return 0
+    sleep 2
+  done
+  return 1
+}
+mark_logs() {
+  local label=$1
+  R "for n in 1 2 3 4 5; do logger -t boot-log-proof '$label'-\$n; done"
+}
+log_checkpointed() {
+  local label=$1
+  for _ in {1..70}; do
+    R "grep -F '$label-5' /data/patronus-boot-logs/current.log >/dev/null" && return 0
+    sleep 2
+  done
+  return 1
+}
+wait_reset() {
+  for _ in {1..30}; do
+    if ! kill -0 "$QP" 2>/dev/null; then wait "$QP"; QP=; return 0; fi
+    sleep 2
+  done
+  return 1
+}
+check "write five final log lines before clean reboot" mark_logs clean-reboot
+R reboot >/dev/null 2>&1 || :
+check "guest completed a clean reboot" wait_reset
+[ -z "$QP" ] || poweroff_vm
 boot 2 || { echo "FAILED: ${fails[*]}"; exit 1; }
 check "boot 2: the staged upgrade was rejected at boot (wrong board) and the box came up" R 'test -d /data/.upgrade-rejected && ! test -e /data/.upgrade && grep -q upgrade-rejected /tmp/boot-times'
 check "boot 2: settings persisted (/etc overlay, /root)" R 'test -s /etc/patronus/ci-marker && test -s /root/ci-marker'
 check "boot 2: PID 1 is $INIT" pid1
 check "boot 2: all services up" services_up
+check "boot 2: last log line survived a clean reboot" log_previous clean-reboot-5
+previous_log_web() {
+  login || return 1
+  local status
+  status=$(wapi "https://127.0.0.1:$WEBP/api/logs/system/previous-boot")
+  [ "$status" = 200 ] && grep -F clean-reboot-5 "$W/api.json" >/dev/null
+}
+check "boot 2: previous boot log served via authenticated web API" previous_log_web
 check "boot 2: ETPhoneHome running" etph
 check "boot 2: web UI answers" web_claimed
 check "boot 2: Wi-Fi settings from the web UI persisted" wifi_persisted
@@ -702,6 +740,30 @@ if [ -n "${GATE_HOLD:-}" ]; then echo "HOLD: unit up for ${GATE_HOLD}s (web on $
   t=0; while [ $t -lt "$GATE_HOLD" ] && [ ! -e "$RES/release" ]; do sleep 5; t=$((t + 5)); done; rm -f "$RES/holding"; fi
 R 'free -k; cat /tmp/boot-times; ps -o rss,comm | sort -n | tail -8; df -k /data; for p in $(pidof patronus-web patronus-cli chronyd syslogd); do echo "rss $(sed -n "s/^Name:[[:space:]]*//p" /proc/$p/status) $(sed -n "s/^VmRSS:[[:space:]]*//p" /proc/$p/status)"; done' > "$RES/boot2-stats.txt" 2>&1
 { echo "init=$INIT accel=$ACCEL"; grep -E '^Mem:' "$RES/boot2-stats.txt"; grep -E 'exec-|patronus-started|network-up|^rss ' "$RES/boot2-stats.txt"; } >> "$RES/summary.txt"
+check "write five final log lines before forced reset" mark_logs forced-reset
+check "regular checkpoint captures the final log line" log_checkpointed forced-reset
+reset_vm() {
+  python3 - "$W/monitor" <<'PYTHON'
+import socket
+import sys
+
+with socket.socket(socket.AF_UNIX) as monitor:
+    monitor.connect(sys.argv[1])
+    monitor.sendall(b"system_reset\n")
+PYTHON
+}
+check "inject a virtual hardware reset without shutdown hooks" reset_vm
+check "guest completed a forced reset without shutdown hooks" wait_reset
+[ -z "$QP" ] || poweroff_vm
+boot 3 || exit 1
+check "boot 3: last log line survived a forced reset" log_previous forced-reset-5
+check "write five final log lines before simulated power cut" mark_logs power-cut
+check "regular checkpoint captures the final log line" log_checkpointed power-cut
+kill -KILL "$QP"
+wait "$QP" 2>/dev/null
+QP=
+boot 4 || exit 1
+check "boot 4: last log line survived a simulated power cut" log_previous power-cut-5
 poweroff_vm
 cat "$RES/summary.txt"
 if [ ${#fails[@]} = 0 ]; then echo "FAILED: none" | tee -a "$RES/results.txt"; exit 0; fi

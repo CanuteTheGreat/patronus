@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+common=$(dirname "$0")
+root=${1:?image root}
+install -m755 "$common/boot-logs" "$root/usr/libexec/patronus/boot-logs"
+if [ "${2:?init}" = systemd ]; then
+    units=$root/etc/systemd/system
+    install -m644 "$common/boot-logs.service" "$units/patronus-boot-logs.service"
+    ln -s ../patronus-boot-logs.service "$units/multi-user.target.wants/patronus-boot-logs.service"
+else
+    install -m755 "$common/boot-logs.initd" "$root/etc/init.d/patronus-boot-logs"
+    ln -s /etc/init.d/patronus-boot-logs "$root/etc/runlevels/default/patronus-boot-logs"
+fi

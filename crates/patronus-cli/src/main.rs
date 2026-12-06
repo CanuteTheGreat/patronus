@@ -35,6 +35,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Read the previous boot's embedded system, service, and kernel log checkpoint.
+    Logs {
+        /// Read the previous boot instead of the live log.
+        #[arg(long, required = true)]
+        previous_boot: bool,
+    },
+
     /// Apply the whole stored configuration to the system, in dependency
     /// order: sysctl -> interfaces/VLANs -> routes -> firewall/NAT ->
     /// services. Seeds the safe default ruleset on first boot. This is what
@@ -887,6 +894,13 @@ async fn main() -> anyhow::Result<()> {
     }
 
     match cli.command {
+        Commands::Logs { previous_boot: _ } => {
+            use std::io::Write;
+            let archive = patronus_core::boot_logs::previous_boot()
+                .map_err(|error| anyhow::anyhow!("Previous boot log unavailable: {error}"))?;
+            std::io::stdout().lock().write_all(&archive)?;
+        }
+
         Commands::Init { name, org } => {
             println!("{}", "Initializing Patronus SD-WAN...".bright_blue().bold());
             init::handle_init(name, org, cli.config).await?;
