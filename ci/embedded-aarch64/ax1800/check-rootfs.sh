@@ -123,17 +123,15 @@ if command -v readelf >/dev/null 2>&1; then
   [ -z "$miss" ] || fail "shared libraries needed but not in the image: $(echo $miss)"
 fi
 # Build-time backstop for the runtime persistence proof.
-if [ -f "$R/etc/patronus-release" ]; then
-  [ -x "$R/usr/libexec/patronus/boot-logs" ] || fail "persistent boot log checkpoint helper missing"
-  case "${INIT:-}" in
-    openrc)
-      [ -x "$R/etc/init.d/patronus-boot-logs" ] &&
-      [ "$(readlink "$R/etc/runlevels/default/patronus-boot-logs")" = /etc/init.d/patronus-boot-logs ] ||
-        fail "persistent boot logs are not enabled in OpenRC" ;;
-    systemd)
-      [ -f "$R/etc/systemd/system/patronus-boot-logs.service" ] &&
-      [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-boot-logs.service")" = ../patronus-boot-logs.service ] ||
-        fail "persistent boot logs are not enabled in systemd" ;;
-  esac
-fi
+[ -x "$R/usr/libexec/patronus/boot-logs" ] || fail "persistent boot log checkpoint helper missing"
+case "${INIT:-}" in
+  openrc)
+    [ -x "$R/etc/init.d/patronus-boot-logs" ] &&
+    [ "$(readlink "$R/etc/runlevels/default/patronus-boot-logs")" = /etc/init.d/patronus-boot-logs ] ||
+      fail "persistent boot logs are not enabled in OpenRC" ;;
+  systemd)
+    [ -f "$R/etc/systemd/system/patronus-boot-logs.service" ] &&
+    [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-boot-logs.service")" = ../patronus-boot-logs.service ] ||
+      fail "persistent boot logs are not enabled in systemd" ;;
+esac
 exit $bad

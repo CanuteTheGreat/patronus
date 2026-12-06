@@ -675,7 +675,7 @@ R 'free -k; cat /tmp/boot-times; ps -o rss,comm | sort -n | tail -8' > "$RES/boo
 log_previous() {
   local label=$1
   for _ in {1..20}; do
-    R "patronus logs --previous-boot | grep -F '$label' >/dev/null" && return 0
+    R "patronus logs --previous-boot | awk '/boot-log-proof: $label-[1-5]\$/ { n++ } END { exit n != 5 }'" && return 0
     sleep 2
   done
   return 1
@@ -708,7 +708,7 @@ check "boot 2: the staged upgrade was rejected at boot (wrong board) and the box
 check "boot 2: settings persisted (/etc overlay, /root)" R 'test -s /etc/patronus/ci-marker && test -s /root/ci-marker'
 check "boot 2: PID 1 is $INIT" pid1
 check "boot 2: all services up" services_up
-check "boot 2: last log line survived a clean reboot" log_previous clean-reboot-5
+check "boot 2: last log line survived a clean reboot" log_previous clean-reboot
 previous_log_web() {
   login || return 1
   local status
@@ -756,14 +756,14 @@ check "inject a virtual hardware reset without shutdown hooks" reset_vm
 check "guest completed a forced reset without shutdown hooks" wait_reset
 [ -z "$QP" ] || poweroff_vm
 boot 3 || exit 1
-check "boot 3: last log line survived a forced reset" log_previous forced-reset-5
+check "boot 3: last log line survived a forced reset" log_previous forced-reset
 check "write five final log lines before simulated power cut" mark_logs power-cut
 check "regular checkpoint captures the final log line" log_checkpointed power-cut
 kill -KILL "$QP"
 wait "$QP" 2>/dev/null
 QP=
 boot 4 || exit 1
-check "boot 4: last log line survived a simulated power cut" log_previous power-cut-5
+check "boot 4: last log line survived a simulated power cut" log_previous power-cut
 poweroff_vm
 cat "$RES/summary.txt"
 if [ ${#fails[@]} = 0 ]; then echo "FAILED: none" | tee -a "$RES/results.txt"; exit 0; fi
