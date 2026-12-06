@@ -61,7 +61,7 @@ GUARD_UB_RD_KERNEL='virtio dev 4 && setexpr pat_n \${pat_ksz} + 0x1ff && setexpr
 GUARD_UB_WR_ROOT='virtio dev 0 && setexpr pat_n \${pat_rsz} / 0x200 && virtio write \${pat_ra} 0 \${pat_n}'
 GUARD_UB_WR_KERNEL='virtio dev 3 && setexpr pat_n \${pat_ksz} + 0x1ff && setexpr pat_n \${pat_n} / 0x200 && virtio write \${pat_ka} 0 \${pat_n}'
 GUARD_UB_SAVE='virtio dev 2 && env export -c -s 0x40000 \${pat_ea} && virtio write \${pat_ea} 0 0x200'
-GUARD_UB_WDT=
+GUARD_UB_WDT='echo PAT_WDT_ARMED'
 GUARD_UB_KARGS=
 GUARD_ATTEMPTS=$ATT
 GUARD_WINDOW=$WIN
@@ -165,6 +165,16 @@ if wait_ssh && s=$(wait_guard '"state":"ok"'); then
   web_ok && pass "good2 web UI up" || fail "good2 web"
 else fail "good image did not confirm"; note "$s"; fi
 stop; CUR=good2; CURK=$K
+
+# 2b. watchdog on EVERY boot (ap-wdog): an ordinary boot of the confirmed image also arms the bootloader watchdog and tells the kernel
+#     to keep pinging it for a bounded time (watchdog.open_timeout) until userspace (patronus-health) opens it. QEMU virt has no
+#     watchdog, so the stand-in `echo PAT_WDT_ARMED` shows that the bootloader ran the arming step on this boot.
+boot
+if wait_ssh; then
+  R 'grep -q "watchdog.open_timeout=120" /proc/cmdline && ! grep -q "patronus.trial=" /proc/cmdline' && pass "idle boot: kernel got watchdog.open_timeout=120 and no trial flag" || fail "idle boot command line: $(R cat /proc/cmdline)"
+  grep -q PAT_WDT_ARMED "$SER" && pass "idle boot: the bootloader armed the watchdog (pat_idle ran)" || fail "idle boot: no watchdog arming step in the bootloader log"
+else fail "idle boot after confirm"; tail -20 "$SER"; fi
+stop
 
 # 3. bad images: each must revert to good2 by itself
 for sc in $SCEN; do

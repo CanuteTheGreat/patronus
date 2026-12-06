@@ -68,9 +68,13 @@ rounds 12
 [ ! -f "$W/reboots-called" ] && grep -q 'reboot wanted .* but not done: backoff' "$W/state/events.log" && ok "backoff suppresses a quick second reboot" || { no "backoff"; tail -3 "$W/state/events.log"; }
 
 # 5 loop breaker: history full
-now=$(date +%s); printf '%s\n%s\n%s\n' $((now-20000)) $((now-15000)) $((now-9000)) > "$W/state/reboots"
+now=$(date +%s); printf '%s\n%s\n%s\n' $((now-20000)) $((now-15000)) $((now-600)) > "$W/state/reboots"
 rm -f "$W/reboots-called" "$W/run/"*; rounds 12
 [ ! -f "$W/reboots-called" ] && grep -q 'loop breaker' "$W/state/events.log" && ok "loop breaker stops reboot loops" || no "loop breaker"
+# ... but a box that never recovers still retries once per HEALTH_LOOP_GAP (never stays broken for good)
+printf '%s\n%s\n%s\n' $((now-20000)) $((now-15000)) $((now-5000)) > "$W/state/reboots"
+rm -f "$W/reboots-called" "$W/run/"*; rounds 12
+[ -f "$W/reboots-called" ] && grep -q 'PATRONUS-RESET self-reboot' "$W/state/events.log" && ok "loop breaker lets one reboot through per hour (recovery is never given up)" || no "loop breaker hourly retry"
 
 # 6 grace after boot: no failure counted while services start
 rm -f "$W/run/"*; ( unset HEALTH_NO_GRACE; HEALTH_MIN_UPTIME=999999999 $H once 2>/dev/null )
@@ -106,6 +110,19 @@ rmdir "$W/wdt"; : > "$W/wdt"
 sleep 4
 kill "$(cat "$W/daemon.pid")" 2>/dev/null
 grep -q 'after the boot guard released it' "$W/state/events.log" && ok "watchdog taken over once the guard lets go" || no "watchdog never taken over"
+
+# 9 memory pressure: MemAvailable under the floor for HEALTH_MEM_FAILS rounds ends in a reboot; healthy memory does not
+printf 'MemTotal: 100000 kB\nMemAvailable: 1000 kB\n' > "$W/meminfo"; : > "$W/ssh-up"
+rm -f "$W/reboots-called" "$W/state/reboots" "$W/run/"*; ( export HEALTH_MEMINFO="$W/meminfo" HEALTH_MEM_FAILS=3; rounds 8 )
+[ -f "$W/reboots-called" ] && grep -q 'mem failing and not recoverable' "$W/state/events.log" && ok "memory exhaustion ends in a reboot with evidence" || no "memory pressure ignored"
+printf 'MemTotal: 100000 kB\nMemAvailable: 90000 kB\n' > "$W/meminfo"; rm -f "$W/reboots-called" "$W/run/"*
+( export HEALTH_MEMINFO="$W/meminfo" HEALTH_MEM_FAILS=1; rounds 5 ); [ ! -f "$W/reboots-called" ] && ok "healthy memory: no action" || no "memory false positive"
+
+# 10 the feeder runs every HEALTH_FEED s, not once per round: with a 1 s round and 1 s feed the watchdog file gets many writes
+rm -f "$W/state/events.log" "$W/state/running"; rm -rf "$W/run/"* "$W/wdt"; : > "$W/wdt"; : > "$W/ssh-up"
+( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=6 HEALTH_FEED=1 HEALTH_WDT_TIMEOUT=15; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" )
+sleep 8; kill "$(cat "$W/daemon.pid")" 2>/dev/null
+[ "$(wc -c < "$W/wdt")" -ge 6 ] && ok "watchdog fed every HEALTH_FEED seconds between rounds ($(wc -c < "$W/wdt") feeds in 8 s)" || no "feeder too slow ($(wc -c < "$W/wdt") bytes)"
 
 echo "health tests: $pass passed, $failn failed"
 [ "$failn" = 0 ]

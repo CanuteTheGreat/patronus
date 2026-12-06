@@ -2008,14 +2008,39 @@ Every 10 s it checks the SSH banner, the web port, whether `iw dev` still answer
 hostapd BSS reports `state=ENABLED`. After 3 failed rounds (6 for the radios) it restarts the owner (`rc-service` or
 `ap restart-band`), waits, and rechecks. When two restarts did not help, or the check cannot be fixed by a restart, it saves
 a snapshot and reboots. Reboots back off (5, 10, 20 min) and stop after 3 in 6 hours (loop breaker: it keeps restarting
-services and records `loop breaker` in the event log). The supervisor also arms and feeds `/dev/watchdog` (30 s) while its
-loop runs, and the trial-boot guard keeps priority (the supervisor takes the device over once the guard releases it).
-**Measured on a live GL-AX1800 (2026-12-06, kernel 6.12.120): the Linux `qcom_wdt` does not reset the box.** With the device
-open and unfed for 150 s at 30 s, and again for 60 s at 6 s, nothing happened (no `wdt_bark` interrupt, no reset), so
-recovery does not depend on it. A `reboot` that does not finish within 90 s is ended by `sysrq b` (after a bounded `sync`),
-the kernel reboots 1 s after a panic or oops (`kernel.panic=1`, `panic_on_oops=1`), and the supervisor's children never
-inherit the watchdog descriptor (a leaked descriptor kept the device busy for the next supervisor). A kernel that is hung
-without panicking can still only be recovered by power; the hardware path needs a board-level fix first.
+services and records `loop breaker` in the event log). The supervisor also arms and feeds `/dev/watchdog` (15 s timeout, fed every
+3 s, also between rounds and while it waits for a restart), and the trial-boot guard keeps priority (the supervisor takes the
+device over once the guard releases it). After 3 reboots in 6 h it still retries, once per hour (`HEALTH_LOOP_GAP`), so a box that
+never recovers is not left broken for good. Besides the SSH/web/radio checks it reboots on sustained memory exhaustion
+(`MemAvailable` under `HEALTH_MEM_MIN_KB` for `HEALTH_MEM_FAILS` rounds).
+
+**The hardware watchdog works (measured on a live GL-AX1800, 2026-12-06, kernel 6.12.120), with one trap.** Earlier text here said
+`qcom_wdt` does not reset the box; that came from tests that were too short. Starving the feeder resets the board and it boots
+again by itself in ~30 s (three runs). The APCS counter (`qcom,kpss-wdt` at 0xb017000, reads through a small module because the
+kernel has no `/dev/mem`) runs at about 32 kHz while a CPU is busy but only at ~4.5 kHz when every CPU is idle (counter values
+sampled with the feeder stopped: 3.6-4.5 k/s idle, the full rate under a 4-CPU load). A timeout of T s therefore bites after
+~T s for a spinning kernel (U-Boot, a panic loop, a spinlock) and after up to ~7 x T s for an idle deadlock. The `bark`
+interrupt never fires (`/proc/interrupts` stays 0); only the bite resets. Results on the board with the 15 s timeout: kernel
+spinning in panic with `panic=0`: reset 15 s after the last feed, back in 45 s total; supervisor frozen with an idle kernel:
+reset after 104 s (about 2 min including the 30 s boot); the immediate-bite programming (what `qcom_wdt_restart` does) resets
+at once. `bootstatus` stays 0 after a reset (the status register is lost), so a watchdog reset is recognised by elimination:
+the `running` marker is left behind and no `PATRONUS-RESET self-reboot` / guard event explains it.
+
+Armed from the first second: the bootloader script (v2) arms the watchdog on **every** boot, not only trial boots
+(`pat_idle`: `watchdog.open_timeout=120` on the kernel line, `GUARD_WATCHDOG_ALWAYS=1`), and the kernel pings it until
+`patronus-health` opens `/dev/watchdog` (about 20 s into the boot) or 120 s pass. Before this a stalled boot (OpenRC stuck before
+the supervisor starts: network up, no listeners) had no watchdog at all and stayed hung until someone cut the power.
+
+Limits: (1) a stall inside U-Boot itself before `pat_boot` runs is not covered; (2) the 30 s bootloader window and the 15 s
+runtime window are spinning-CPU times, the idle worst case is ~7x; (3) the stock kernel has no soft-lockup/hung-task detector
+(`CONFIG_SOFTLOCKUP_DETECTOR`, `DETECT_HUNG_TASK`, `PSTORE` are off), so a task hang with a running scheduler is judged only by the
+supervisor's checks; enabling them is a kernel rebuild (`ci/embedded-openwrt/patches/<kver>/config-ax1800`), not done here;
+(4) there is no pstore, so the cause of a reset is not in RAM: the `/data` checkpoint plus the event lines below are the record.
+
+Log lines for alerting (syslog tag `patronus-health` / `patronus-guard`, shipped by the Rustinion agent): `PATRONUS-RESET
+unclean-boot` (previous boot ended without a clean stop: watchdog bite, kernel hang or power cut), `PATRONUS-RESET self-reboot: <why>`
+(the supervisor rebooted), `PATRONUS-RESET hard-reboot` (a shutdown hung and was ended by sysrq b), `PATRONUS-REVERT trial of <build>
+failed ...` (the bootloader restored the previous image).
 
 Evidence, all on `/data/patronus-health` (flash-wear-safe: written on state changes and before recovery actions, capped):
 `events.log` (32 KiB), `snapshot.0..2` (96 KiB each: load, memory, slabs, processes, fd counts, sockets, `iw dev`, hostapd
