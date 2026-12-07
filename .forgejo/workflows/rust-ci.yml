@@ -984,7 +984,7 @@ jobs:
                 echo "ok $u -> $bin"
               done
             done
-            use=$(cat /var/db/pkg/net-firewall/patronus-*/USE)
+            use=$(cat /var/db/pkg/net-firewall/patronus-[0-9]*/USE)
             echo "installed USE: $use"
             for u in dashboard dhcp dns wireguard openvpn ipsec vlan qos multiwan captive-portal; do
               echo " $use " | grep " $u " >/dev/null || fail "USE=$u missing"
