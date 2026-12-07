@@ -32,7 +32,8 @@ pub fn spawn_filter_task(store: Arc<ConfigStore>, lan: Arc<LanManager>) {
         // one remembered error per log file: a shared slot was cleared by the other file's success every tick, so a
         // permanently unreadable file logged the same error every 5 s (116,000 lines on the house router)
         let (mut last_prune, mut last_due) = (0i64, 0i64);
-        let mut last_err: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+        let mut last_err: std::collections::HashMap<&str, String> =
+            std::collections::HashMap::new();
         loop {
             t.tick().await;
             if !f::wants_tail(&store).await {

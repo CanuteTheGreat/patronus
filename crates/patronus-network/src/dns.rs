@@ -1231,7 +1231,10 @@ impl DnsApplier {
         };
         let log = std::path::Path::new(crate::dnsfilter::DNSMASQ_LOG);
         if !log.exists() {
-            let _ = std::fs::OpenOptions::new().create(true).append(true).open(log);
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log);
         }
         let _ = nix::unistd::chown(log, None, Some(g.gid));
         use std::os::unix::fs::PermissionsExt;

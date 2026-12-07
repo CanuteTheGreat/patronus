@@ -79,7 +79,11 @@ pub async fn handle_status(detailed: bool, db: Option<PathBuf>) -> anyhow::Resul
             core_down.push("nftables table inet patronus");
             println!("  {:<22} {}", "Firewall table:", "NOT loaded".red());
         }
-        None => println!("  {:<22} {}", "Firewall table:", "cannot read (run as root)".yellow()),
+        None => println!(
+            "  {:<22} {}",
+            "Firewall table:",
+            "cannot read (run as root)".yellow()
+        ),
     }
     let dbp = db
         .or_else(|| std::env::var_os("PATRONUS_DB").map(PathBuf::from))
