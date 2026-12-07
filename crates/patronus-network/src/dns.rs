@@ -1213,6 +1213,31 @@ impl DnsApplier {
         }
     }
 
+    /// dnsmasq creates its query log as `dnsmasq:root` 0660. The web process (user `patronus`) could neither read nor
+    /// empty it, so the DNS filter counters stayed at zero, the "emptied when it passes 8 MB" promise was never kept
+    /// (325 MB in a week on the house router) and the web log filled with "Permission denied". Give the file to
+    /// group `patronus`.
+    fn share_dnsmasq_log(&self) {
+        if !self.env.check_configs {
+            return;
+        }
+        let conf = std::fs::read_to_string(lan::DNSMASQ_CONF).unwrap_or_default();
+        let want = format!("log-facility={}", crate::dnsfilter::DNSMASQ_LOG);
+        if !conf.lines().any(|l| l.trim() == want) {
+            return;
+        }
+        let Ok(Some(g)) = nix::unistd::Group::from_name("patronus") else {
+            return;
+        };
+        let log = std::path::Path::new(crate::dnsfilter::DNSMASQ_LOG);
+        if !log.exists() {
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open(log);
+        }
+        let _ = nix::unistd::chown(log, None, Some(g.gid));
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(log, std::fs::Permissions::from_mode(0o660));
+    }
+
     pub async fn status_value(&self, store: &ConfigStore) -> Result<Value> {
         let s = settings(store).await?;
         Ok(json!({
@@ -1272,6 +1297,7 @@ impl Applier for DnsApplier {
             self.filter_log_side_effects(store).await;
             // dnsmasq (DHCP) must give up port 53 before unbound binds it
             lan::sync_dnsmasq(store, env, &mut rep).await?;
+            self.share_dnsmasq_log();
             // a refreshed list changes a zone file, not the config: reload then too
             lan::reconcile(
                 env,
@@ -1318,6 +1344,7 @@ impl Applier for DnsApplier {
                 .await?;
             }
             lan::sync_dnsmasq(store, env, &mut rep).await?;
+            self.share_dnsmasq_log();
         }
         rep.applied(format!("DNS mode: {mode}"));
         Ok(rep)

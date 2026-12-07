@@ -29,7 +29,10 @@ pub fn spawn_filter_task(store: Arc<ConfigStore>, lan: Arc<LanManager>) {
             .unwrap_or(300);
         let env = LanEnv::system();
         let mut attr = f::Attributor::default();
-        let (mut last_prune, mut last_due, mut last_err) = (0i64, 0i64, String::new());
+        // one remembered error per log file: a shared slot was cleared by the other file's success every tick, so a
+        // permanently unreadable file logged the same error every 5 s (116,000 lines on the house router)
+        let (mut last_prune, mut last_due) = (0i64, 0i64);
+        let mut last_err: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
         loop {
             t.tick().await;
             if !f::wants_tail(&store).await {
@@ -40,7 +43,7 @@ pub fn spawn_filter_task(store: Arc<ConfigStore>, lan: Arc<LanManager>) {
                 let path = std::path::Path::new(p);
                 match f::ingest(&store, path, &attr).await {
                     Ok(st) => {
-                        last_err.clear();
+                        last_err.remove(p);
                         if st.lines > 0 {
                             if let Ok(mut g) = LAST_INGEST.lock() {
                                 *g = Some((chrono::Utc::now().timestamp(), st));
@@ -49,9 +52,9 @@ pub fn spawn_filter_task(store: Arc<ConfigStore>, lan: Arc<LanManager>) {
                         f::truncate_if_big(path, TRUNCATE_AT);
                     }
                     Err(e) => {
-                        if last_err != e.to_string() {
+                        if last_err.get(p).map(String::as_str) != Some(e.to_string().as_str()) {
                             tracing::error!("DNS filter log: {e}");
-                            last_err = e.to_string();
+                            last_err.insert(p, e.to_string());
                         }
                     }
                 }

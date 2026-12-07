@@ -14,7 +14,7 @@ use commands::{
 
 #[derive(Parser)]
 #[command(name = "patronus")]
-#[command(about = "Patronus SD-WAN - Next-generation Software-Defined Wide Area Network", long_about = None)]
+#[command(about = "Patronus - firewall and router (full, embedded and container tiers)", long_about = None)]
 #[command(version = env!("CARGO_PKG_VERSION"))]
 struct Cli {
     /// Configuration file path
@@ -1165,7 +1165,7 @@ async fn main() -> anyhow::Result<()> {
         },
 
         Commands::Status { detailed } => {
-            status::handle_status(detailed, cli.config).await?;
+            status::handle_status(detailed, cli.db).await?;
         }
 
         Commands::Daemon { bind } => {

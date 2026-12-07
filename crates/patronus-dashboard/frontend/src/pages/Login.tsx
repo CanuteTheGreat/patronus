@@ -114,10 +114,6 @@ export default function Login() {
           </div>
         </form>
 
-        <p className="text-center text-sm text-gray-500 dark:text-gray-400">
-          <span className="sr-only">Demo credentials: </span>
-          Use <code className="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-1 py-0.5 rounded">admin@patronus.local</code> / <code className="font-mono text-xs bg-gray-100 dark:bg-gray-700 px-1 py-0.5 rounded">admin123</code> for demo
-        </p>
       </div>
     </div>
   )

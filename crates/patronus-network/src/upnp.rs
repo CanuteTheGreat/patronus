@@ -112,6 +112,9 @@ pub fn render_conf(
         c.push_str(&format!("ext_ip={ip}\n"));
     }
     c.push_str("friendly_name=Patronus\n");
+    // The allow list below is IPv4 only. IGDv2 IPv6 pinholes are not checked against it, so any LAN host could open
+    // an inbound IPv6 hole to itself (found live: two hosts that were on no list had TCP 8333 open from the WAN).
+    c.push_str("ipv6_disable=yes\n");
     // miniupnpd's nftables backend writes into chains that must already
     // exist; it never creates them. They live in a table of Patronus' own.
     c.push_str(&format!(
@@ -467,6 +470,8 @@ mod tests {
         assert!(c.contains("secure_mode=yes\n") && c.contains("ext_ip=10.0.0.2\n"));
         assert!(c.contains("allow 2000-3000 10.0.0.5/32 1-65535\ndeny 0-65535"));
         assert!(!c.contains("allow 2000-3000 0.0.0.0/0"));
+        // IPv6 pinholes bypass the IPv4 allow list, so they are always off
+        assert!(c.contains("ipv6_disable=yes\n"));
         assert!(c.contains("upnp_table_name=patronus_upnp\nupnp_nat_table_name=patronus_upnp\n"));
         assert!(c.contains("upnp_nat_chain=prerouting_miniupnpd\n"));
         for chain in [
