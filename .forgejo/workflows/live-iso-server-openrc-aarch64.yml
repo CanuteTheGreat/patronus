@@ -23,18 +23,12 @@
 name: Live ISO (server-openrc-aarch64)
 
 on:
-  # Event-driven (2026-11-06): build + test + publish the daily when main changes anything the image is built from
-  # (app source, gentoo/); docs/site-only pushes do not build. v* tags still build the stable ISO.
+  # ISO builds run ONCE A DAY for all variants in live-iso-nightly.yml (Ron 2026-12-07). This file is the RELEASE path: a v* tag builds
+  # + tests + attaches the stable ISO of this variant (refused while the last nightly of any image was red: ci/iso-nightly-gate.sh release;
+  # put [allow-red-iso] in the tagged commit message to override), and workflow_dispatch builds this one variant by hand
+  # (mode=daily publishes to the rolling pre-release, dry = build + test only). Pushes, branches, PRs and the clock start nothing here.
   push:
-    branches: [main]
     tags: ['v*']
-    paths:
-      - 'gentoo/**'
-      - '.forgejo/workflows/live-iso-server-openrc-aarch64.yml'
-  # Safety net for app-only changes: crates/frontend pushes do not trigger this image (per-push cost), so without a daily slot a merged UI or
-  # service fix never reached a published ISO until the next gentoo/ push. Skipped when the published daily already is main's HEAD.
-  schedule:
-    - cron: '53 19 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -80,7 +74,7 @@ jobs:
           esac
           if [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ] && [ "${{ github.event.inputs.mode }}" != daily ]; then
             # dry run: no token => nothing is published
-            FORGEJO_TOKEN= bash gentoo/live-iso/common/ci-run.sh "$mode"
+            FORGEJO_TOKEN= bash ci/iso-stall-guard.sh --watch "$PWD/iso-out-*" -- bash gentoo/live-iso/common/ci-run.sh "$mode"
           else
-            bash gentoo/live-iso/common/ci-run.sh "$mode"
+            bash ci/iso-stall-guard.sh --watch "$PWD/iso-out-*" -- bash gentoo/live-iso/common/ci-run.sh "$mode"
           fi

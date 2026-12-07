@@ -25,10 +25,10 @@
 name: Live ISO (server-systemd-x86_64)
 
 on:
-  # systemd twin (init-parity phase 3): a nightly slot staggered against the other images, not every main push (one ISO at a time on the
-  # scarce KVM runners); skipped when the published systemd daily already is the current main commit. v* tags build the stable ISO.
-  schedule:
-    - cron: '17 13 * * *'
+  # ISO builds run ONCE A DAY for all variants in live-iso-nightly.yml (Ron 2026-12-07). This file is the RELEASE path: a v* tag builds
+  # + tests + attaches the stable ISO of this variant (refused while the last nightly of any image was red: ci/iso-nightly-gate.sh release;
+  # put [allow-red-iso] in the tagged commit message to override), and workflow_dispatch builds this one variant by hand
+  # (mode=daily publishes to the rolling pre-release, dry = build + test only). Pushes, branches, PRs and the clock start nothing here.
   push:
     tags: ['v*']
   workflow_dispatch:
@@ -77,7 +77,7 @@ jobs:
           esac
           if [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ] && [ "${{ github.event.inputs.mode }}" != daily ]; then
             # dry run: no token => nothing is published
-            FORGEJO_TOKEN= bash gentoo/live-iso/common/ci-run.sh "$mode"
+            FORGEJO_TOKEN= bash ci/iso-stall-guard.sh --watch "$PWD/iso-out-*" -- bash gentoo/live-iso/common/ci-run.sh "$mode"
           else
-            bash gentoo/live-iso/common/ci-run.sh "$mode"
+            bash ci/iso-stall-guard.sh --watch "$PWD/iso-out-*" -- bash gentoo/live-iso/common/ci-run.sh "$mode"
           fi
