@@ -40,4 +40,34 @@ nl_web_stop
 nl_boot "$DB"
 R ip -4 addr show rtr-lan | grep 'inet 192.168.50.1/24' >/dev/null || nl_fail "LAN address lost after reboot"
 nl_expect_ping $NL_WWW
+echo "=== a router configured without the wizard is set up (config import / HA sync / upgrade)"
+# 2026-12-07: kingscross-alpha showed 'This router has not been set up yet' while routing the house: its configuration
+# arrived by `patronus config import`, which replaces every table (lan_settings with the wizard marker) and so dropped it.
+nl_web_stop
+R "$P" --db "$DB" config export -o /t/wiz-export.json 2>"$NL_OUT" || { cat "$NL_OUT"; nl_fail "export"; }
+python3 - /t/wiz-export.json <<'PY'
+import json, sys
+f = sys.argv[1]; d = json.load(open(f))
+t = d["tables"]["lan_settings"]
+d["tables"]["lan_settings"] = [r for r in t if r.get("key") != "setup.completed"]
+assert len(d["tables"]["lan_settings"]) < len(t), "export did not carry the wizard marker"
+assert any(i.get("role") == "wan" for i in d["tables"]["interfaces"]) and any(i.get("role") == "lan" for i in d["tables"]["interfaces"])
+json.dump(d, open(f, "w"))
+PY
+DB3=/t/wizard-imported.db
+rm -f "$DB3"
+nl_up
+nl_apply "$DB3" || { cat "$NL_OUT"; nl_fail "second box first boot"; }
+nl_web_start "$DB3"; nl_login
+nl_api GET /setup/status
+[ "$(jget 'd["completed"]')" = False ] || nl_fail "a fresh install must still show the wizard: $(cat "$NL_OUT")"
+nl_ok "a fresh install still reports not completed"
+nl_web_stop
+R "$P" --db "$DB3" config import /t/wiz-export.json >"$NL_OUT" 2>&1 || { cat "$NL_OUT"; nl_fail "import without the wizard marker"; }
+nl_web_start "$DB3"; nl_login
+nl_api GET /setup/status
+[ "$(jget 'd["completed"]')" = True ] || nl_fail "imported configuration must count as set up: $(cat "$NL_OUT")"
+nl_web GET /
+nl_ok "an imported configuration (no wizard marker) is set up: no banner"
+nl_web_stop
 echo "PASS lane-n-wizard"
