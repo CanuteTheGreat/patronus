@@ -18,7 +18,7 @@
 OWRT_TAG=v25.12.6
 OWRT_GIT=https://github.com/openwrt/openwrt.git
 KERNEL_LINE=6.12
-KERNEL_PATCH=120
-KERNEL_SHA256=00cef364529fbbb19aa0b69b28292af615d60d395caff411c76c753e3292ac24
+KERNEL_PATCH=121
+KERNEL_SHA256=7b2d2012e6ec4014dd5c4762100e110bc48ee03852ca687afde8a21e85d62608
 # sha256 of the OpenWrt files the tag ships with (what a bump replaces), checked by the build so a retagged release is noticed
 OWRT_STOCK_PATCH=112
