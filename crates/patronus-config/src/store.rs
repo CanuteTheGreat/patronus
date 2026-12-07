@@ -1090,27 +1090,18 @@ impl ConfigStore {
         Ok(())
     }
 
-    /// Does the store hold a real router configuration? True when a WAN port and a LAN
-    /// port are both defined, or there is any DHCP pool, static lease or firewall rule.
-    /// A freshly installed store has none of these. This is the truth behind the
-    /// "not set up yet" banner; the wizard marker is only a cache of it.
+    /// Does the store hold configuration somebody made, beyond what a fresh install seeds?
+    /// First boot already writes the WAN/LAN roles, an address, a first DHCP pool and the
+    /// default ruleset (origin `default`/`system`), so none of those say the router was set
+    /// up. A firewall rule made by a user or the GitOps engine, or any static DHCP lease,
+    /// does. This is the truth behind the "not set up yet" banner; the wizard marker is only
+    /// a cache of it.
     pub async fn is_configured(&self) -> Result<bool> {
         let pool = self.pool()?;
-        let both_roles: i64 = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM interfaces WHERE role = 'wan' AND enabled = 1)
-                AND EXISTS(SELECT 1 FROM interfaces WHERE role = 'lan' AND enabled = 1)",
-        )
-        .fetch_one(pool)
-        .await
-        .map_err(db_err("read setup state"))?;
-        if both_roles != 0 {
-            return Ok(true);
-        }
         // a table only exists in builds that ship the feature: a missing one counts as empty
         for sql in [
-            "SELECT EXISTS(SELECT 1 FROM dhcp_pools)",
+            "SELECT EXISTS(SELECT 1 FROM firewall_rules WHERE origin IN ('user', 'gitops'))",
             "SELECT EXISTS(SELECT 1 FROM dhcp_static_mappings)",
-            "SELECT EXISTS(SELECT 1 FROM firewall_rules)",
         ] {
             if sqlx::query_scalar::<_, i64>(sql)
                 .fetch_one(pool)
@@ -1756,16 +1747,33 @@ mod tests {
         let p = s.pool().unwrap();
         assert!(!s.is_configured().await.unwrap(), "fresh store");
         assert!(!s.mark_setup_complete_if_configured().await.unwrap());
-        // only a WAN port: not enough
-        sqlx::query("INSERT INTO interfaces (name, role, updated_at) VALUES ('w', 'wan', 0)")
+        // what first boot seeds is not a configuration: roles, default and system rules
+        for (n, r) in [("w", "wan"), ("l", "lan")] {
+            sqlx::query("INSERT INTO interfaces (name, role, updated_at) VALUES (?, ?, 0)")
+                .bind(n)
+                .bind(r)
+                .execute(p)
+                .await
+                .unwrap();
+        }
+        for o in ["default", "system"] {
+            sqlx::query(
+                "INSERT INTO firewall_rules (name, chain, action, created_at, updated_at, origin)
+                 VALUES ('seed', 'input', 'accept', 0, 0, ?)",
+            )
+            .bind(o)
             .execute(p)
             .await
             .unwrap();
-        assert!(!s.is_configured().await.unwrap());
-        sqlx::query("INSERT INTO interfaces (name, role, updated_at) VALUES ('l', 'lan', 0)")
-            .execute(p)
-            .await
-            .unwrap();
+        }
+        assert!(!s.is_configured().await.unwrap(), "seeded defaults only");
+        sqlx::query(
+            "INSERT INTO firewall_rules (name, chain, action, created_at, updated_at, origin)
+             VALUES ('mine', 'forward', 'drop', 0, 0, 'user')",
+        )
+        .execute(p)
+        .await
+        .unwrap();
         assert!(s.is_configured().await.unwrap());
         assert!(s.mark_setup_complete_if_configured().await.unwrap());
         assert!(
@@ -1778,14 +1786,13 @@ mod tests {
     async fn an_import_without_the_wizard_marker_keeps_a_configured_router_set_up() {
         let s = ConfigStore::open_in_memory().await.unwrap();
         let p = s.pool().unwrap();
-        for (n, r) in [("w", "wan"), ("l", "lan")] {
-            sqlx::query("INSERT INTO interfaces (name, role, updated_at) VALUES (?, ?, 0)")
-                .bind(n)
-                .bind(r)
-                .execute(p)
-                .await
-                .unwrap();
-        }
+        sqlx::query(
+            "INSERT INTO firewall_rules (name, chain, action, created_at, updated_at, origin)
+             VALUES ('mine', 'forward', 'drop', 0, 0, 'user')",
+        )
+        .execute(p)
+        .await
+        .unwrap();
         // a document exported by a router that never ran the wizard: no setup.completed
         let doc = s.export_json().await.unwrap();
         s.import_json(&doc).await.unwrap();

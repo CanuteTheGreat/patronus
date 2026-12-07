@@ -43,6 +43,9 @@ nl_expect_ping $NL_WWW
 echo "=== a router configured without the wizard is set up (config import / HA sync / upgrade)"
 # 2026-12-07: kingscross-alpha showed 'This router has not been set up yet' while routing the house: its configuration
 # arrived by `patronus config import`, which replaces every table (lan_settings with the wizard marker) and so dropped it.
+nl_web_start "$DB"; nl_login
+nl_api POST /firewall/rules '{"name":"wiz-block","chain":"forward","action":"drop","interface":"@lan","protocol":"tcp","source":"any","destination":"198.51.100.20","port":"80","description":"wiz-block","enabled":true}'
+[ "$NL_CODE" = 201 ] || nl_fail "add rule: $NL_CODE $(cat "$NL_OUT")"
 nl_web_stop
 R "$P" --db "$DB" config export -o /t/wiz-export.json 2>"$NL_OUT" || { cat "$NL_OUT"; nl_fail "export"; }
 python3 - /t/wiz-export.json <<'PY'
@@ -51,7 +54,7 @@ f = sys.argv[1]; d = json.load(open(f))
 t = d["tables"]["lan_settings"]
 d["tables"]["lan_settings"] = [r for r in t if r.get("key") != "setup.completed"]
 assert len(d["tables"]["lan_settings"]) < len(t), "export did not carry the wizard marker"
-assert any(i.get("role") == "wan" for i in d["tables"]["interfaces"]) and any(i.get("role") == "lan" for i in d["tables"]["interfaces"])
+assert any(r.get("origin") == "user" for r in d["tables"]["firewall_rules"])
 json.dump(d, open(f, "w"))
 PY
 DB3=/t/wizard-imported.db

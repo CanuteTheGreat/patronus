@@ -163,7 +163,7 @@ async fn abort(
 }
 
 /// Setup counts as done when the wizard marker says so, or when the store holds a real
-/// router configuration (WAN + LAN ports, a DHCP pool, leases or firewall rules): a router
+/// configuration beyond the first-boot defaults (a user firewall rule or a static lease): a router
 /// configured by `config import`, HA sync or an upgrade never ran the wizard. The marker is
 /// then repaired (once), so every reader agrees.
 async fn completed(state: &AppState) -> bool {
