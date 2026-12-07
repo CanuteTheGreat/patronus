@@ -160,21 +160,22 @@ pub fn parse_clients(s: &str) -> Result<Vec<Client>> {
         .map(str::trim)
         .filter(|t| !t.is_empty())
     {
-        let c =
-            if t.contains(':') || t.contains('-') {
-                Client::Mac(lan::check_mac(t)?)
-            } else {
-                let (a, p) = match t.split_once('/') {
-                    Some((a, p)) => (a, p.parse::<u8>().ok().filter(|p| *p <= 32)),
-                    None => (t, Some(32)),
-                };
-                match (a.parse::<std::net::Ipv4Addr>(), p) {
-                    (Ok(ip), Some(p)) => Client::Net(ip, p),
-                    _ => return Err(lan::invalid(format!(
-                        "UPnP clients: {t:?} is not an IPv4 address, IPv4/prefix or MAC address"
-                    ))),
-                }
+        let c = if t.contains(':') || t.contains('-') {
+            Client::Mac(lan::check_mac(t)?)
+        } else {
+            let (a, p) = match t.split_once('/') {
+                Some((a, p)) => (a, p.parse::<u8>().ok().filter(|p| *p <= 32)),
+                None => (t, Some(32)),
             };
+            match (a.parse::<std::net::Ipv4Addr>(), p) {
+                (Ok(ip), Some(p)) => Client::Net(ip, p),
+                _ => {
+                    return Err(lan::invalid(format!(
+                        "UPnP clients: {t:?} is not an IPv4 address, IPv4/prefix or MAC address"
+                    )))
+                }
+            }
+        };
         if !out.contains(&c) {
             out.push(c);
         }
