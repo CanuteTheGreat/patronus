@@ -22,7 +22,7 @@ toolchain = "stable"
 
 use         = ["-ebpf", "-nls", "-doc", "-python", "nftables", "hostapd", "pam"]
 # The stock OpenWrt FIT (kernel + this board's device tree) is reused byte for byte; its kmods and the IPQ6018 firmware too.
-kernel      = { source = "openwrt-tag-rebuilt-fit", version = "6.12.120", dts = "ipq6000-gl-ax1800" }
+kernel      = { source = "openwrt-tag-rebuilt-fit", version = "6.12.121", dts = "ipq6000-gl-ax1800" }
 
 [web]
 mode            = "on"
@@ -52,9 +52,9 @@ release        = "25.12.6"
 target         = "qualcommax"
 subtarget      = "ipq60xx"
 arch_packages  = "aarch64_cortex-a53"
-kernel         = "6.12.120"
+kernel         = "6.12.121"
 # sha256 of the stock sysupgrade image (its FIT kernel, kmods and firmware are reused unchanged); from OpenWrt's sha256sums
-stock_sha256   = "906f904df66563f900be1286f6a1986f5a51e91836d6f9fcc9f38b0510f57394"
+stock_sha256   = "ebf0225840c826dba3a1f07493c8a1456a303c76401bd35a67a5231a98912ba1"
 
 # NAND/UBI layout, verified against OpenWrt's factory.ubi (ci/embedded-aarch64/ax1800/ubi-layout.py, docs section 7)
 [nand]
