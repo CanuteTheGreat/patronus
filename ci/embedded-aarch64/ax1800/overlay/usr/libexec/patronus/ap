@@ -159,6 +159,10 @@ he_lines() { # PHY-MAC: 802.11ax radio settings (OpenWrt 25.12 parity, see the h
     echo "he_mu_edca_ac_$1_ecwmax=$5"; echo "he_mu_edca_ac_$1_timer=255"; done; }
 bss_lines() { # settings every BSS gets (OpenWrt's wifi-iface defaults)
   echo "uapsd_advertisement_enabled=1"; echo "disassoc_low_ack=1"; echo "skip_inactivity_poll=0"
+  # hostapd's default ap_max_inactivity is 300 s: a phone that sits idle ~5 min (Wi-Fi power-save, no ACK to the poll) is disassociated
+  # and has to re-associate (4-way handshake + ARP/ND re-learn) on first use = "Slack/X lag after idle" (phone-idle-lag-1206: 64 idle kicks
+  # in 6.5 h on the two house APs). AP_MAX_INACTIVITY (60..86400 s, default 3600) lifts it; AP_MAX_INACTIVITY=300 restores hostapd's default.
+  case "${AP_MAX_INACTIVITY:-3600}" in ''|*[!0-9]*) ;; *) [ "${AP_MAX_INACTIVITY:-3600}" -ge 60 ] && [ "${AP_MAX_INACTIVITY:-3600}" -le 86400 ] && echo "ap_max_inactivity=${AP_MAX_INACTIVITY:-3600}";; esac
   echo "bss_load_update_period=60"; echo "chan_util_avg_period=600"
   # 802.11v/k (ap-steer, docs 12.18): stations can be ASKED to move (BSS transition management) and asked what they
   # hear (beacon reports); neighbor reports list the other units. 802.11r: FT_<id> per network (render_band).
