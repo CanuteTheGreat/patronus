@@ -162,7 +162,14 @@ pub(crate) fn link_state(operstate: &str, flags: &str) -> String {
         return oper;
     }
     let f = u64::from_str_radix(flags.trim().trim_start_matches("0x"), 16).unwrap_or(0);
-    if f & 0x1 != 0 && f & 0x40 != 0 { "up" } else if f & 0x1 == 0 { "down" } else { "unknown" }.to_string()
+    if f & 0x1 != 0 && f & 0x40 != 0 {
+        "up"
+    } else if f & 0x1 == 0 {
+        "down"
+    } else {
+        "unknown"
+    }
+    .to_string()
 }
 
 fn read_conntrack() -> Result<String, String> {

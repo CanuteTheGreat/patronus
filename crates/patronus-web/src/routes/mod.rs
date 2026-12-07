@@ -150,9 +150,9 @@ pub(crate) async fn fill_version(res: axum::response::Response) -> axum::respons
         ));
     };
     let out = match std::str::from_utf8(&bytes) {
-        Ok(t) if t.contains("@PATRONUS_VERSION@") => {
-            t.replace("@PATRONUS_VERSION@", env!("CARGO_PKG_VERSION")).into_bytes()
-        }
+        Ok(t) if t.contains("@PATRONUS_VERSION@") => t
+            .replace("@PATRONUS_VERSION@", env!("CARGO_PKG_VERSION"))
+            .into_bytes(),
         _ => bytes.to_vec(),
     };
     parts.headers.remove(header::CONTENT_LENGTH);
@@ -759,9 +759,15 @@ mod fill_version_tests {
     #[tokio::test]
     async fn every_html_page_shows_the_real_version_never_the_marker() {
         let r = fill_version(Html("<a>Patronus @PATRONUS_VERSION@</a>").into_response()).await;
-        assert_eq!(body(r).await, format!("<a>Patronus {}</a>", env!("CARGO_PKG_VERSION")));
+        assert_eq!(
+            body(r).await,
+            format!("<a>Patronus {}</a>", env!("CARGO_PKG_VERSION"))
+        );
         // other content types are left alone
-        let r = fill_version(axum::Json(serde_json::json!({"v": "@PATRONUS_VERSION@"})).into_response()).await;
+        let r = fill_version(
+            axum::Json(serde_json::json!({"v": "@PATRONUS_VERSION@"})).into_response(),
+        )
+        .await;
         assert!(body(r).await.contains("@PATRONUS_VERSION@"));
     }
 }

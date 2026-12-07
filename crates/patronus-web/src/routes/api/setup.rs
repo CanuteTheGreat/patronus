@@ -180,7 +180,13 @@ async fn completed(state: &AppState) -> bool {
             if wrote {
                 let _ = state
                     .config_store
-                    .audit("system", "derived", "setup-wizard", None, &json!({"reason": "router already configured"}))
+                    .audit(
+                        "system",
+                        "derived",
+                        "setup-wizard",
+                        None,
+                        &json!({"reason": "router already configured"}),
+                    )
                     .await;
             }
             state.config_store.is_configured().await.unwrap_or(false)

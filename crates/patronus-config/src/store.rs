@@ -1112,7 +1112,12 @@ impl ConfigStore {
             "SELECT EXISTS(SELECT 1 FROM dhcp_static_mappings)",
             "SELECT EXISTS(SELECT 1 FROM firewall_rules)",
         ] {
-            if sqlx::query_scalar::<_, i64>(sql).fetch_one(pool).await.unwrap_or(0) != 0 {
+            if sqlx::query_scalar::<_, i64>(sql)
+                .fetch_one(pool)
+                .await
+                .unwrap_or(0)
+                != 0
+            {
                 return Ok(true);
             }
         }
@@ -1763,7 +1768,10 @@ mod tests {
             .unwrap();
         assert!(s.is_configured().await.unwrap());
         assert!(s.mark_setup_complete_if_configured().await.unwrap());
-        assert!(!s.mark_setup_complete_if_configured().await.unwrap(), "once");
+        assert!(
+            !s.mark_setup_complete_if_configured().await.unwrap(),
+            "once"
+        );
     }
 
     #[tokio::test]
