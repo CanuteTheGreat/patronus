@@ -117,11 +117,12 @@ pub fn render_conf(
     c.push_str(&format!(
         "upnp_table_name={NFT_TABLE}\nupnp_nat_table_name={NFT_TABLE}\nupnp_forward_chain=forward_miniupnpd\nupnp_nat_chain=prerouting_miniupnpd\nupnp_nat_postrouting_chain=postrouting_miniupnpd\n"
     ));
-    // only the listed clients (fail closed: none listed = nothing allowed) and only the
-    // configured ports; everything else denied (miniupnpd takes the first matching rule)
+    // only the listed clients (fail closed: none listed = nothing allowed) and only the configured EXTERNAL ports; the
+    // internal port is free (a console whose 3074 is taken asks for another external port and keeps 3074 inside).
+    // Everything else is denied (miniupnpd takes the first matching rule).
     for net in client_nets {
         for (lo, hi) in mappable_ports(s) {
-            c.push_str(&format!("allow {lo}-{hi} {net} {lo}-{hi}\n"));
+            c.push_str(&format!("allow {lo}-{hi} {net} 1-65535\n"));
         }
     }
     c.push_str("deny 0-65535 0.0.0.0/0 0-65535\n");
@@ -464,7 +465,7 @@ mod tests {
         assert!(c.contains("ext_ifname=eth0\nlistening_ip=eth1\n"));
         assert!(c.contains("enable_natpmp=yes\n") && c.contains("enable_upnp=no\n"));
         assert!(c.contains("secure_mode=yes\n") && c.contains("ext_ip=10.0.0.2\n"));
-        assert!(c.contains("allow 2000-3000 10.0.0.5/32 2000-3000\ndeny 0-65535"));
+        assert!(c.contains("allow 2000-3000 10.0.0.5/32 1-65535\ndeny 0-65535"));
         assert!(!c.contains("allow 2000-3000 0.0.0.0/0"));
         assert!(c.contains("upnp_table_name=patronus_upnp\nupnp_nat_table_name=patronus_upnp\n"));
         assert!(c.contains("upnp_nat_chain=prerouting_miniupnpd\n"));
@@ -503,7 +504,7 @@ mod tests {
         let nets = vec!["10.0.0.5/32".to_string(), "10.0.0.6/32".to_string()];
         let c = render_conf(&s, &["eth1".into()], "eth0", None, "l", &nets);
         assert_eq!(c.matches("\nallow ").count(), 6);
-        assert!(c.contains("allow 9000-9999 10.0.0.6/32 9000-9999\n"));
+        assert!(c.contains("allow 9000-9999 10.0.0.6/32 1-65535\n"));
         // no list: the range (clamped to unprivileged ports)
         let s = settings(&[("port_min", "10"), ("port_max", "70000")]);
         assert_eq!(mappable_ports(&s), vec![(1024, 65535)]);
