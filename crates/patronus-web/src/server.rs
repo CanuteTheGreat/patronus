@@ -77,6 +77,16 @@ pub async fn run() -> Result<()> {
         Err(e) => error!("recording provisioned setup: {e}"),
     }
 
+    // Routers configured without the wizard (config import, HA sync, upgrades from older
+    // versions, installs that carry a config): record setup as complete from the real state.
+    if role.wizard_applies() {
+        match state.config_store.mark_setup_complete_if_configured().await {
+            Ok(true) => info!("setup recorded as complete: the router is already configured"),
+            Ok(false) => {}
+            Err(e) => error!("recording configured setup: {e}"),
+        }
+    }
+
     // Router images ship with no account at all: PATRONUS_FIRST_RUN_SETUP=1
     // makes the UI serve only /first-run (create the first administrator, a
     // system user in the first admin group) until such a user exists. The

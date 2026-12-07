@@ -162,12 +162,31 @@ async fn abort(
         .into_response()
 }
 
+/// Setup counts as done when the wizard marker says so, or when the store holds a real
+/// router configuration (WAN + LAN ports, a DHCP pool, leases or firewall rules): a router
+/// configured by `config import`, HA sync or an upgrade never ran the wizard. The marker is
+/// then repaired (once), so every reader agrees.
 async fn completed(state: &AppState) -> bool {
-    patronus_network::lan::get_setting(&state.config_store, DONE_KEY)
+    let marked = patronus_network::lan::get_setting(&state.config_store, DONE_KEY)
         .await
         .ok()
         .flatten()
-        .is_some_and(|v| v == "1")
+        .is_some_and(|v| v == "1");
+    if marked {
+        return true;
+    }
+    match state.config_store.mark_setup_complete_if_configured().await {
+        Ok(wrote) => {
+            if wrote {
+                let _ = state
+                    .config_store
+                    .audit("system", "derived", "setup-wizard", None, &json!({"reason": "router already configured"}))
+                    .await;
+            }
+            state.config_store.is_configured().await.unwrap_or(false)
+        }
+        Err(_) => false,
+    }
 }
 
 /// Wizard defaults from what the box already has. An installed image's LAN port carries the installer's address (for

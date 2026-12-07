@@ -1083,7 +1083,64 @@ impl ConfigStore {
             }
         }
         tx.commit().await.map_err(db_err("commit import"))?;
+        // An import replaces every table, `lan_settings` with them: a document written
+        // without the wizard marker (`config import`, HA sync, an older export) would
+        // otherwise turn a configured router back into "not set up yet".
+        self.mark_setup_complete_if_configured().await?;
         Ok(())
+    }
+
+    /// Does the store hold a real router configuration? True when a WAN port and a LAN
+    /// port are both defined, or there is any DHCP pool, static lease or firewall rule.
+    /// A freshly installed store has none of these. This is the truth behind the
+    /// "not set up yet" banner; the wizard marker is only a cache of it.
+    pub async fn is_configured(&self) -> Result<bool> {
+        let pool = self.pool()?;
+        let both_roles: i64 = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM interfaces WHERE role = 'wan' AND enabled = 1)
+                AND EXISTS(SELECT 1 FROM interfaces WHERE role = 'lan' AND enabled = 1)",
+        )
+        .fetch_one(pool)
+        .await
+        .map_err(db_err("read setup state"))?;
+        if both_roles != 0 {
+            return Ok(true);
+        }
+        // a table only exists in builds that ship the feature: a missing one counts as empty
+        for sql in [
+            "SELECT EXISTS(SELECT 1 FROM dhcp_pools)",
+            "SELECT EXISTS(SELECT 1 FROM dhcp_static_mappings)",
+            "SELECT EXISTS(SELECT 1 FROM firewall_rules)",
+        ] {
+            if sqlx::query_scalar::<_, i64>(sql).fetch_one(pool).await.unwrap_or(0) != 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Record `setup.completed = 1` when the store is configured and the marker is
+    /// missing: the migration for routers configured by a path that skipped the wizard,
+    /// and the repair after every import. Returns whether it wrote the marker now.
+    pub async fn mark_setup_complete_if_configured(&self) -> Result<bool> {
+        let pool = self.pool()?;
+        let have: Option<String> =
+            sqlx::query_scalar("SELECT value FROM lan_settings WHERE key = 'setup.completed'")
+                .fetch_optional(pool)
+                .await
+                .map_err(db_err("read setup marker"))?;
+        if have.as_deref() == Some("1") || !self.is_configured().await? {
+            return Ok(false);
+        }
+        sqlx::query(
+            "INSERT INTO lan_settings (key, value, updated_at) VALUES ('setup.completed', '1', ?)
+             ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at",
+        )
+        .bind(chrono::Utc::now().timestamp())
+        .execute(pool)
+        .await
+        .map_err(db_err("write setup marker"))?;
+        Ok(true)
     }
 
     /// Record the current configuration as a revision (call before a
@@ -1686,6 +1743,55 @@ mod tests {
         assert_eq!(keys, vec!["firewall_rules", "nat_rules"]);
         assert_eq!(t["firewall_rules"], full["tables"]["firewall_rules"]);
         assert_eq!(t["nat_rules"], full["tables"]["nat_rules"]);
+    }
+
+    #[tokio::test]
+    async fn a_configured_store_counts_as_set_up_and_a_fresh_one_does_not() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        let p = s.pool().unwrap();
+        assert!(!s.is_configured().await.unwrap(), "fresh store");
+        assert!(!s.mark_setup_complete_if_configured().await.unwrap());
+        // only a WAN port: not enough
+        sqlx::query("INSERT INTO interfaces (name, role, updated_at) VALUES ('w', 'wan', 0)")
+            .execute(p)
+            .await
+            .unwrap();
+        assert!(!s.is_configured().await.unwrap());
+        sqlx::query("INSERT INTO interfaces (name, role, updated_at) VALUES ('l', 'lan', 0)")
+            .execute(p)
+            .await
+            .unwrap();
+        assert!(s.is_configured().await.unwrap());
+        assert!(s.mark_setup_complete_if_configured().await.unwrap());
+        assert!(!s.mark_setup_complete_if_configured().await.unwrap(), "once");
+    }
+
+    #[tokio::test]
+    async fn an_import_without_the_wizard_marker_keeps_a_configured_router_set_up() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        let p = s.pool().unwrap();
+        for (n, r) in [("w", "wan"), ("l", "lan")] {
+            sqlx::query("INSERT INTO interfaces (name, role, updated_at) VALUES (?, ?, 0)")
+                .bind(n)
+                .bind(r)
+                .execute(p)
+                .await
+                .unwrap();
+        }
+        // a document exported by a router that never ran the wizard: no setup.completed
+        let doc = s.export_json().await.unwrap();
+        s.import_json(&doc).await.unwrap();
+        let v: Option<String> =
+            sqlx::query_scalar("SELECT value FROM lan_settings WHERE key = 'setup.completed'")
+                .fetch_optional(p)
+                .await
+                .unwrap();
+        assert_eq!(v.as_deref(), Some("1"));
+        // an empty document leaves a fresh install fresh
+        let f = ConfigStore::open_in_memory().await.unwrap();
+        let fdoc = f.export_json().await.unwrap();
+        f.import_json(&fdoc).await.unwrap();
+        assert!(!f.is_configured().await.unwrap());
     }
 
     #[tokio::test]
