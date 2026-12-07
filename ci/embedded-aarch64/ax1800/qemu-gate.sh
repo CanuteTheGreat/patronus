@@ -623,10 +623,12 @@ else echo "SKIP: Syslog (not in FEATURES=$FEATURES)" | tee -a "$RES/results.txt"
 # (SSH- banner on 22) passes; a bad drop-in falls back to the safe config instead of leaving the unit without ssh.
 UNITD=$(dirname "$KEY"); SSHBASE=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15)
 case "$INIT" in openrc) SSHD_RESTART='rc-service sshd restart';; *) SSHD_RESTART='systemctl restart patronus-sshd.service';; esac
-sshd_is_openssh() { R 'test ! -e /usr/sbin/dropbear && pgrep -x sshd >/dev/null && ! pgrep -x dropbear >/dev/null' || { echo "sshd not running / dropbear still present"; return 1; }
+sshd_is_openssh() { R 'test ! -e /usr/sbin/dropbear' || { echo "/usr/sbin/dropbear is still in the image"; return 1; }
+  R 'pgrep -x dropbear >/dev/null' && { echo "dropbear is running"; return 1; }
+  R 'ps w | grep "[s]shd"' >"$W/sshd-ps" 2>&1 || { echo "no sshd process: $(R 'ps w | head -30')"; return 1; }
   b=$( (sleep 2) | nc -w 5 127.0.0.1 $SSHP 2>/dev/null | head -c 12 ); case "$b" in SSH-2.0-OpenSSH*) ;; *) echo "banner: $b"; return 1;; esac
   c=$(R 'cat /run/sshd.config'); [ "$c" = /etc/ssh/sshd_config ] || { echo "sshd runs with $c (safe fallback?)"; return 1; }; }
-sshd_policy() { t=$(R '/usr/sbin/sshd -T -f /etc/ssh/sshd_config 2>&1'); for w in 'permitrootlogin without-password' 'passwordauthentication no' 'usepam no' 'banner /etc/issue.net' 'trustedusercakeys /etc/ctg-ssh-ca/user_ca.pub' 'port 22'; do
+sshd_policy() { t=$(R '/usr/sbin/sshd -T -f /etc/ssh/sshd_config 2>&1'); for w in 'permitrootlogin prohibit-password' 'passwordauthentication no' 'usepam no' 'banner /etc/issue.net' 'trustedusercakeys /etc/ctg-ssh-ca/user_ca.pub' 'port 22'; do
     case "$t" in *"$w"*) ;; *) echo "sshd -T lacks '$w'"; echo "$t" | grep -E '^(permitroot|password|usepam|banner|trusted|port)' ; return 1;; esac; done; }
 ssh_ca_cert() { # key NOT in authorized_keys, only a certificate signed by the CA the image trusts
   k=$(R 'cat /root/.ssh/authorized_keys'); case "$k" in *"$(cut -d' ' -f2 "$UNITD/ci_cert_ed25519.pub")"*) echo "the cert test key is in authorized_keys: test proves nothing"; return 1;; esac
@@ -640,8 +642,11 @@ ssh_plain_rejected() {
   o=$(ssh "${SSHBASE[@]}" -i "$UNITD/ci_nocert_ed25519" -p $RP root@127.0.0.1 echo listed-ok 2>&1); R 'cp /tmp/ak.bak /root/.ssh/authorized_keys'
   case "$o" in *listed-ok*) ;; *) echo "key listed in authorized_keys refused: $o"; return 1;; esac
   o=$(ssh "${SSHBASE[@]}" -i "$UNITD/ci_nocert_ed25519" -p $RP root@127.0.0.1 true 2>&1); case "$o" in *"Permission denied"*) ;; *) echo "after removal still accepted: $o"; return 1;; esac; }
-ssh_banner() { want=$(R 'cat /etc/issue.net'); [ -n "$want" ] || { echo "/etc/issue.net empty"; return 1; }
-  o=$(ssh "${SSHBASE[@]}" -o LogLevel=INFO -i "$KEY" -p $RP root@127.0.0.1 true 2>&1); case "$o" in *"$want"*) ;; *) echo "banner not shown before login: $o"; return 1;; esac; }
+ssh_banner() { # /etc/issue.net holds the banner text (written by the motd/banner job); when this image has none yet, a test text is planted
+  had=$(R 'test -s /etc/issue.net && echo y'); [ -n "$had" ] || R 'echo "CI banner: authorized use only" > /etc/issue.net'
+  want=$(R 'cat /etc/issue.net'); o=$(ssh "${SSHBASE[@]}" -o LogLevel=INFO -i "$KEY" -p $RP root@127.0.0.1 true 2>&1)
+  [ -n "$had" ] || R 'rm -f /etc/issue.net'
+  case "$o" in *"$want"*) ;; *) echo "banner not shown before login: $o"; return 1;; esac; }
 dropbear_fp() { dropbearkey -y -f "$UNITD/dropbear_$1_host_key" 2>/dev/null | sed -n 's/^Fingerprint: //p'; }
 live_fp() { ssh-keyscan -p $RP -t $1 127.0.0.1 2>/dev/null | ssh-keygen -lf - 2>/dev/null | awk '{print $2}'; }
 hostkey_identity() { for t in ed25519 ecdsa rsa; do a=$(dropbear_fp $t); b=$(live_fp $t); [ -n "$a" ] && [ "$a" = "$b" ] || { echo "$t: dropbear key $a, sshd serves $b"; return 1; }; done
@@ -658,7 +663,7 @@ sshd_numbers() { # measured, recorded in results: binary sizes, RSS of the liste
   ssh "${SSHO[@]}" -p $RP root@127.0.0.1 'sleep 25' & sp=$!; sleep 8
   one=$(R 'for p in $(pidof sshd-session); do echo "session pid $p $(grep VmRSS /proc/$p/status | tr -s " \t" " ") $(tr "\0" " " < /proc/$p/cmdline | cut -c1-60)"; done')
   free=$(R 'grep -E "^(MemTotal|MemAvailable)" /proc/meminfo | tr -s " " | tr "\n" " "'); wait $sp 2>/dev/null
-  up=$(R 'grep -E "sshd-up|dropbear-up" /tmp/boot-times'); { echo "MEASURED sshd binaries (bytes):"; echo "$sz"; echo "MEASURED RSS idle:"; echo "$idle"; echo "MEASURED RSS with one session (2 processes: monitor + unprivileged child):"; echo "$one"; echo "MEASURED sshd-up at uptime: $up; $free"; } | tee -a "$RES/sshd-numbers.txt"; [ -n "$one" ]; }
+  up=$(R 'grep -E "sshd-up|dropbear-up" /tmp/boot-times'); { echo "MEASURED sshd binaries (bytes):"; echo "$sz"; echo "MEASURED RSS idle:"; echo "$idle"; echo "MEASURED RSS with one session (2 processes: monitor + unprivileged child):"; echo "$one"; echo "MEASURED sshd-up at uptime: $up; $free"; } | tee -a "$RES/sshd-numbers.txt" "$RES/results.txt"; [ -n "$one" ]; }
 ssh_bad_dropin() { # a broken drop-in must not cost the remote login: the safe config starts instead, loudly; removing it restores the normal one
   R "echo 'BogusOptionThatDoesNotExist yes' > /etc/ssh/sshd_config.d/99-ci-bad.conf; (sleep 1; $SSHD_RESTART) >/dev/null 2>&1 &" ; sleep 3
   ok=; for i in $(seq 1 30); do c=$(R 'cat /run/sshd.config 2>/dev/null') && [ "$c" = /usr/share/patronus/sshd_config.safe ] && { ok=1; break; }; sleep 2; done
