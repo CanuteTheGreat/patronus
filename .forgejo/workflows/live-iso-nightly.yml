@@ -61,6 +61,14 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Release gate (the last nightly of every image must be green)
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "$(git log -1 --format=%B)" in *'[allow-red-iso]'*) export ISO_RELEASE_OVERRIDE=1 ;; esac
+          bash ci/iso-nightly-gate.sh release --all
+
       - name: Build, test, publish
         env:
           FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -97,6 +105,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
+
+      - name: Release gate (the last nightly of every image must be green)
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "$(git log -1 --format=%B)" in *'[allow-red-iso]'*) export ISO_RELEASE_OVERRIDE=1 ;; esac
+          bash ci/iso-nightly-gate.sh release --all
 
       - name: Build, test, publish
         env:
@@ -136,6 +152,14 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Release gate (the last nightly of every image must be green)
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "$(git log -1 --format=%B)" in *'[allow-red-iso]'*) export ISO_RELEASE_OVERRIDE=1 ;; esac
+          bash ci/iso-nightly-gate.sh release --all
+
       - name: Build, test, publish
         env:
           FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -172,6 +196,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
+
+      - name: Release gate (the last nightly of every image must be green)
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "$(git log -1 --format=%B)" in *'[allow-red-iso]'*) export ISO_RELEASE_OVERRIDE=1 ;; esac
+          bash ci/iso-nightly-gate.sh release --all
 
       - name: Build, test, publish
         env:
