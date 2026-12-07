@@ -10,7 +10,7 @@ Env: GATE_SSHP/GATE_WEBP/GATE_HTTPP/GATE_INJP (host ports, defaults 23222/28443/
 GATE_QEMU (default qemu-system-mips), GATE_LAN (router LAN address, default 10.0.66.1), GATE_HOLD (s: keep the unit up after the checks).
 stdlib only (python3.9+); needs qemu-system-mips, ssh, mke2fs. Prints PASS:/FAIL: per check and GATEMETRIC lines, ends with "FAILED: none" (exit 0) or
 "FAILED: <names>" (exit 1)."""
-import http.client, json, os, re, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time
+import http.client, json, shlex, os, re, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time
 
 INIT = sys.argv[1]; B = os.path.abspath(sys.argv[2])
 SSHP = int(os.environ.get("GATE_SSHP", 23222)); WEBP = int(os.environ.get("GATE_WEBP", 28443)); HTTPP = int(os.environ.get("GATE_HTTPP", 28080))
@@ -480,6 +480,30 @@ def boot_guard():
     Rok("patronus-guard ok"); o = R("patronus-guard status")[1]; need(re.search(r"\bok\b", o), "guard not confirmed: " + o)
 
 
+BANNER = "Authorized use only. Activity on this system is logged and monitored."
+
+
+def motd_banner():
+    """login message + pre-login banner (embedded-common/patronus-motd): banner file, dropbear started with it, the banner a client
+    sees BEFORE authenticating, the live message of an interactive login (nothing baked), /etc/issue written at boot"""
+    need(Rok("cat /etc/issue.net").strip() == BANNER, "/etc/issue.net is not the banner text")
+    args = Rok('for p in /proc/[0-9]*; do [ -r $p/cmdline ] || continue; c=$(tr "\\000" " " < $p/cmdline); case "$c" in *dropbear*) echo "$c";; esac; done')
+    need("-b /etc/issue.net" in args, f"dropbear runs without -b /etc/issue.net: [{args}]")
+    p = subprocess.run(["ssh", "-o", "LogLevel=INFO", "-o", "BatchMode=yes", "-o", "PreferredAuthentications=none", "-o", "StrictHostKeyChecking=no",
+                        "-o", "UserKnownHostsFile=/dev/null", "-o", "KexAlgorithms=curve25519-sha256", "-p", str(SSHP), "root@127.0.0.1", "true"],
+                       capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    need(BANNER in p.stdout + p.stderr, "no banner before login: " + (p.stdout + p.stderr)[-300:])
+    # stdin stays open while the (emulated, slow) login shell reads /etc/profile: an immediate EOF closes the session before the message is printed
+    ssh = " ".join(["ssh", "-tt"] + [shlex.quote(a) for a in SSHO] + ["-p", str(SSHP), "root@127.0.0.1"])
+    p = subprocess.run(["sh", "-c", "{ sleep 40; echo exit; } | " + ssh + " 2>&1"], capture_output=True, text=True, timeout=180)
+    li = (p.stdout + p.stderr).replace("\r", "")
+    for want in ("Patronus embedded tier", "Version : build ", "Role    :", "Web UI  : https://", BANNER):
+        need(want in li, f"login message lacks {want!r}: {li[-400:]}")
+    for bad in ("<this-ip>", "installed 20", ":8443"):
+        need(bad not in li, f"login message carries a baked/placeholder fact {bad!r}: {li[-400:]}")
+    Rok("test -L /etc/issue && grep -q '^Patronus embedded tier' /etc/issue && ! test -s /etc/motd")
+
+
 def etph():
     Rok("pgrep etphonehome >/dev/null"); Rok("test -x /usr/sbin/etphonehome")
 
@@ -530,6 +554,7 @@ def main():
     check("boot 1: boot markers (settings disk mounted, patronus started)", times)
     check(f"boot 1: init system {INIT}: PID 1, every service up, 0 crashed/failed", lambda: init_checks("boot1"))
     check("boot 1: ETPhoneHome router client running (baked into every Slate image)", etph)
+    check("boot 1: login message is live and the pre-login banner is shown", motd_banner)
     check("boot 1: release signature: a release-signed upgrade image passes patronus-flash check (gpgv + keyring of the image, on MIPS)", fw_good)
     for name, msg in (("unsigned", "not signed"), ("tampered", "signature check FAILED"), ("foreign", "signature check FAILED"),
                       ("rootswap", "does not match the signed"), ("wrongboard", "does not list"), ("extra", "unexpected tar member")):
@@ -560,6 +585,7 @@ def main():
     if not boot(2, data): return finish()
     LANC.connect()
     check("boot 2: boot markers, settings disk mounted", times)
+    check("boot 2: login message and pre-login banner", motd_banner)
     check("boot 2: previous boot log survived restart", lambda: Rok("patronus logs --previous-boot | grep -F slate-clean-reboot"))
     check(f"boot 2: init system {INIT}: PID 1, every service up, 0 crashed/failed", lambda: init_checks("boot2"))
 

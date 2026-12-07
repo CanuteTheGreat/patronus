@@ -88,6 +88,24 @@ firewall() { t=$(R 'nft list tables') && [ -n "$t" ] && echo "$t"; }
 release() { R "grep -qx BOARD=glinet,gl-ax1800 /etc/patronus-release && grep -qx INIT=$INIT /etc/patronus-release && cat /etc/patronus-release"; }
 no_dhcp_server() { R '! pgrep -x dnsmasq >/dev/null && ! pgrep -x udhcpd >/dev/null'; }
 no_ft() { R '! grep -rqsE "^(ieee80211r=|mobility_domain=|wpa_key_mgmt=.*FT-)" /run/hostapd /etc/hostapd'; }
+# login message + pre-login banner (embedded-common/patronus-motd): the banner file, sshd configured with it, the banner a client sees
+# BEFORE authenticating (ssh at LogLevel INFO prints it even though the attempt then fails), the live message of an interactive login
+# (facts read at login, nothing baked: no <this-ip>, no install date, no 8443 guess), /etc/issue written at boot
+BANNER='Authorized use only. Activity on this system is logged and monitored.'
+motd_banner() {
+  [ "$(R 'cat /etc/issue.net')" = "$BANNER" ] || { echo "/etc/issue.net: $(R 'cat /etc/issue.net')"; return 1; }
+  sd=$(R '/usr/sbin/sshd -T -f /etc/ssh/sshd_config 2>&1' | tr 'A-Z' 'a-z')
+  case "$sd" in *"banner /etc/issue.net"*) ;; *) echo "sshd -T has no 'banner /etc/issue.net'"; return 1;; esac
+  pre=$(ssh -o LogLevel=INFO -o BatchMode=yes -o PreferredAuthentications=none -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p $RP root@127.0.0.1 true 2>&1 </dev/null)
+  case "$pre" in *"$BANNER"*) ;; *) echo "no banner before login: $pre"; return 1;; esac
+  # stdin stays open while the (TCG-slow) login shell reads /etc/profile: an immediate EOF closes the session before the message is printed
+  li=$( { sleep 25; echo exit; } | ssh -tt "${SSHO[@]}" -p $RP root@127.0.0.1 2>&1 | tr -d '\r')
+  for want in "Patronus embedded tier" "Version : build " "Role    :" "Web UI  : https://" "$BANNER"; do
+    case "$li" in *"$want"*) ;; *) echo "login message lacks '$want': [$li]"; echo "diag: $(R 'sh -lic exit 2>&1 | head -5; ls -l /etc/profile /etc/profile.d /usr/libexec/patronus/motd 2>&1; /usr/libexec/patronus/motd motd 2>&1 | head -4' 2>&1)"; return 1;; esac
+  done
+  case "$li" in *"<this-ip>"*|*"installed 20"*|*":8443"*) echo "login message carries a baked/placeholder fact: $li"; return 1;; esac
+  R 'test -L /etc/issue && grep -q "^Patronus embedded tier" /etc/issue && ! test -s /etc/motd' || { echo "issue/motd: $(R 'ls -l /etc/issue /etc/motd; cat /etc/issue')"; return 1; }
+}
 # first run: the setup code is root-only, nobody claims the unit without it, the owner does with it; an AP records
 # setup as complete at its first start (no "not set up yet" banner, no router wizard)
 FRPW='Ci-Gate-Passw0rd-2026'
@@ -545,6 +563,7 @@ boot 1 || { echo "FAILED: ${fails[*]}"; exit 1; }
 check "PID 1 is $INIT (not busybox init)" pid1
 check "all services up ($INIT)" services_up
 check "ETPhoneHome baked in and running" etph
+check "login message is live and the pre-login banner is shown" motd_banner
 check "web UI: HTTPS answers, first-run page served" web
 check "system log (/var/log/messages) written" syslog
 etph_log_bound() {
@@ -829,6 +848,7 @@ previous_log_web() {
 }
 check "boot 2: previous boot log served via authenticated web API" previous_log_web
 check "boot 2: ETPhoneHome running" etph
+check "boot 2: login message and pre-login banner" motd_banner
 check "boot 2: web UI answers" web_claimed
 check "boot 2: Wi-Fi settings from the web UI persisted" wifi_persisted
 check "boot 2: transmit power and block list persisted, no address trial pending, address from DHCP" R 'grep -q "^AP_TXPOWER5=17" /etc/patronus/ap.env && grep -q " DENY_cigateio=" /etc/patronus/ap.env && ! test -e /etc/patronus/ap.env.addr-pending && ip -4 -o addr show dev br-lan | grep 10.0.2.15/24 >/dev/null'

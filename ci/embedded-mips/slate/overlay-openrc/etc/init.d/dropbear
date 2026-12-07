@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 description="Dropbear SSH server"
 command=/usr/sbin/dropbear
-command_args="-F -R -p 22 -K 300"
+command_args="-F -R -p 22 -K 300 -b /etc/issue.net"
 supervisor=supervise-daemon
 respawn_delay=2
 depend() { need net; }

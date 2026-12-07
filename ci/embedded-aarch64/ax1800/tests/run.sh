@@ -82,6 +82,7 @@ mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/bin" "$r/sbin" "$r/usr/bin" "
   cp "$D/overlay-openrc/etc/init.d/patronus-syslogd" "$r/etc/init.d/"; cp "$O/etc/mdev.conf" "$r/etc/"
   sh "$D/../../embedded-common/install-boot-logs" "$r" openrc
   sh "$D/../../embedded-common/install-health" "$r" openrc
+  sh "$D/../../embedded-common/install-motd" "$r" openrc
   sh "$D/../../embedded-common/install-rustinion" "$r" openrc
   ln -s /etc/init.d/patronus-etph "$r/etc/runlevels/default/patronus-etph"; echo "$r"; }
 CR="env PATH=/usr/bin:/bin:/usr/sbin:/sbin sh $D/check-rootfs.sh"   # readelf check runs only where binutils exist; fake roots have no ELFs
@@ -1550,6 +1551,7 @@ if out=$(sh "$D/../../embedded-common/tests/accounts-sync.sh" 2>&1); then ok "ac
 
 # 5. health supervisor (shared with the Slate)
 if out=$(sh "$D/../../embedded-common/tests/health-test.sh" 2>&1); then ok "health supervisor: $(echo "$out" | tail -1)"; else no "health supervisor tests"; echo "$out" | grep FAIL | sed 's/^/    /'; fi
+if out=$(sh "$D/../../embedded-common/tests/motd-test.sh" 2>&1); then ok "login message: $(echo "$out" | tail -1)"; else no "login message tests"; echo "$out" | grep -v ^PASS | sed "s/^/    /"; fi
 
 if out=$(bash "$D/../../embedded-common/tests/rustinion-agent-test.sh" 2>&1); then ok "rustinion agent bootstrap: $(echo "$out" | tail -1)"; else no "rustinion agent bootstrap tests"; echo "$out" | grep FAIL | sed 's/^/    /'; fi
 

@@ -1,0 +1,11 @@
+[Unit]
+Description=Patronus console issue (/etc/issue from live facts)
+Before=getty.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/patronus/motd boot
+
+[Install]
+WantedBy=multi-user.target

@@ -20,6 +20,7 @@ RUN --mount=type=cache,target=/cache/target --mount=type=cache,target=/usr/local
     cp -a gentoo/net-firewall/patronus/files/. $P/payload/files/; \
     cp -a gentoo/acct-group gentoo/acct-user gentoo/sec-keys $P/repo/; \
     cp -a gentoo/net-misc $P/repo/; \
+    cp -a gentoo/net-firewall/patronus-motd $P/repo/net-firewall/; \
     cp gentoo/live-iso/project/image/patronus-image.ebuild $P/repo/net-firewall/patronus/patronus-${ver}_p${IMAGE_BUILD:-$(date -u +%Y%m%d)}.ebuild
 # Horcrux guest agent (static musl, x86_64 only): lets a Horcrux host see the router's hibernate readiness and ask it to hibernate (or,
 # when it cannot, shut down cleanly through the same channel) at host shutdown. Pinned to a Horcrux commit; staged under

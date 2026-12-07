@@ -55,6 +55,16 @@ case "$(uname -m)" in
      echo "project-image-packages: no ETPhoneHome build for $(uname -m); service dropped from the profile" ;;
 esac
 
+# Login message + pre-login notice (net-firewall/patronus-motd, from the same image-local repository): live facts at login, /etc/issue.net
+# for sshd's Banner. Owned by a package like the rest of the product.
+for e in "$REPO"/net-firewall/patronus-motd/*.ebuild; do ebuild "$e" manifest >/dev/null; done
+emerge --oneshot --usepkg=n --getbinpkg=n --with-bdeps=n "net-firewall/patronus-motd::patronus-image"
+grep -v -x -e 'net-firewall/patronus-motd' -e 'net-firewall/patronus-motd::[A-Za-z0-9_-]*' "$WORLD" > "$WORLD.new" || true
+echo net-firewall/patronus-motd >> "$WORLD.new"
+mv "$WORLD.new" "$WORLD"
+[ "$(qfile -Cq /usr/libexec/patronus/motd || true)" = "net-firewall/patronus-motd" ] || { echo "project-image-packages: the login message generator is not owned by net-firewall/patronus-motd"; exit 1; }
+[ "$(cat /etc/issue.net)" = "Authorized use only. Activity on this system is logged and monitored." ] || { echo "project-image-packages: /etc/issue.net is not the notice"; exit 1; }
+
 # the product must now be owned by that package, init scripts and templates included (the wizard once failed on a missing one)
 for f in /usr/bin/patronus-web /usr/bin/patronus-cli /etc/init.d/patronus-web /etc/init.d/patronus-dhcpc \
          /usr/lib/systemd/system/patronus-dhcpc@.service /etc/patronus/patronus.toml /etc/pam.d/patronus \

@@ -1,0 +1,150 @@
+#!/bin/sh
+# patronus-motd: the login message and console issue of every Patronus tier (full/Gentoo and embedded), built from facts read NOW.
+#   patronus-motd motd    print the message for an interactive login (what /etc/profile.d/patronus-motd.sh shows)
+#   patronus-motd issue   print the console /etc/issue text (agetty fills in \n and \l; version/tier are read now)
+#   patronus-motd boot    boot-time: write /etc/issue (embedded: /run/patronus/issue behind the image's symlink), empty a stale static /etc/motd
+# Nothing here is baked at install time (no install date, no <this-ip> placeholder, no port guess): the address list is the set
+# of addresses the web UI is LISTENING on, the version/build comes from the running package or image, the HA state from
+# `ha-sync status`. No secrets are read or printed (no keys, pins, peer tokens). POSIX sh + busybox applets only.
+# Test hooks: PATRONUS_MOTD_ROOT (prefix for /etc /proc /run), PATRONUS_MOTD_IP (file with `ip -o -4 addr` output).
+PATH=${PATH:-/usr/bin:/bin}:/usr/sbin:/sbin:/usr/local/sbin:/usr/local/bin; export PATH
+R=${PATRONUS_MOTD_ROOT:-}
+# the same sentence as /etc/issue.net (the pre-login banner); tests assert both stay equal
+NOTICE='Authorized use only. Activity on this system is logged and monitored.'
+
+# keyvalue FILE KEY -> value of KEY=value (last one wins, quotes stripped); nothing if absent
+keyvalue() { [ -r "$1" ] || return 0; sed -n "s/^$2=//p" "$1" | tail -n 1 | tr -d "\"'"; }
+
+# listeners PORT -> one local IPv4 address per line a TCP socket in LISTEN state on PORT is bound to (0.0.0.0 stays 0.0.0.0)
+listeners() {
+  hex=$(printf '%04X' "$1")
+  awk -v h="$hex" 'NR>1 && $4=="0A" { n=split($2,a,":"); if (n==2 && a[n]==h) print a[1] }' "$R/proc/net/tcp" 2>/dev/null |
+  while read -r s; do
+    printf '%d.%d.%d.%d\n' "0x$(echo "$s" | cut -c7-8)" "0x$(echo "$s" | cut -c5-6)" "0x$(echo "$s" | cut -c3-4)" "0x$(echo "$s" | cut -c1-2)"
+  done
+}
+
+# host IPv4 addresses that are up with global scope: "ifname addr"
+host_addrs() {
+  if [ -n "${PATRONUS_MOTD_IP:-}" ]; then cat "$PATRONUS_MOTD_IP"; else ip -o -4 addr show scope global up 2>/dev/null; fi |
+    awk '{ for (i=1;i<=NF;i++) if ($i=="inet") { split($(i+1),a,"/"); print $2, a[1] } }'
+}
+
+# urls SCHEME PORT -> the URLs a client can use right now ("" when nothing listens on PORT)
+urls() {
+  scheme=$1 port=$2 def=$3
+  addrs=$(listeners "$port")
+  [ -n "$addrs" ] || return 0
+  sfx=; [ "$port" = "$def" ] || sfx=":$port"
+  if echo "$addrs" | grep -qx '0.0.0.0'; then
+    # a router's uplink (the interface holding the default route) is not a management address: leave it out when the unit has others
+    # (an access point's only address sits on the same interface as its default route, so it stays)
+    dd=${PATRONUS_MOTD_DEFDEV-$(ip -o -4 route show default 2>/dev/null | awk '{ for (i=1;i<=NF;i++) if ($i=="dev") print $(i+1) }')}
+    all=$(host_addrs)
+    rest=$(echo "$all" | awk -v dd="$dd" 'BEGIN { n=split(dd,a,/[ \n]+/); for (i=1;i<=n;i++) skip[a[i]]=1 } !($1 in skip) { print }')
+    [ -n "$rest" ] || rest=$all
+    echo "$rest" | while read -r _ a; do [ -n "$a" ] && echo "$scheme://$a$sfx"; done
+  else
+    echo "$addrs" | grep -v '^127\.' | while read -r a; do echo "$scheme://$a$sfx"; done
+  fi
+}
+
+tier() { v=$(keyvalue "$R/etc/patronus-release" PATRONUS_TIER); echo "${v:-full}"; }
+
+version_line() {
+  rel=$R/etc/patronus-release
+  if [ -r "$rel" ]; then
+    b=$(keyvalue "$rel" BUILD); d=$(keyvalue "$rel" BUILD_DATE); s=$(keyvalue "$rel" SOURCE); bd=$(keyvalue "$rel" BOARD)
+    echo "build ${b:-unknown}${d:+ ($d)}${s:+, $s}${bd:+, board $bd}"
+  else
+    v=
+    for c in patronus patronus-cli; do
+      command -v "$c" >/dev/null 2>&1 || continue
+      v=$(timeout 3 "$c" --version 2>/dev/null | head -n 1); [ -n "$v" ] && break
+    done
+    echo "package ${v:-unknown}"
+  fi
+}
+
+role_line() {
+  role=router
+  if [ -r "$R/etc/patronus/board.sh" ]; then
+    # shellcheck disable=SC1091
+    r=$( . "$R/etc/patronus/board.sh" >/dev/null 2>&1; echo "${ROLE:-}" )
+    case "$r" in ap) role="wired access point";; "") ;; *) role=$r;; esac
+  fi
+  echo "$role"
+}
+
+# ha_line: the HA configuration-sync state of this unit (only where the build has ha-sync; needs root to read the store)
+ha_line() {
+  for c in patronus patronus-cli; do
+    command -v "$c" >/dev/null 2>&1 && break; c=
+  done
+  [ -n "$c" ] || return 0
+  [ "$(id -u 2>/dev/null)" = 0 ] || return 0
+  out=$(timeout 4 "$c" ha-sync status 2>/dev/null) || return 0
+  standby=$(echo "$out" | sed -n 's/^standby: *//p' | head -n 1)
+  push=$(echo "$out" | sed -n 's/^push (source): *//p' | head -n 1)
+  accept=$(echo "$out" | sed -n 's/^accept (target): *//p' | head -n 1)
+  peer=$(echo "$out" | sed -n 's/^peer url: *//p' | head -n 1 | sed 's#^[a-z]*://##; s#[/:].*##')
+  [ -n "$standby$push$accept" ] || return 0
+  if [ "$standby" = passive ]; then echo "passive standby (receives the primary's configuration, serves nothing)"
+  elif [ "$push" = on ]; then echo "primary, pushes configuration to ${peer:-its standby}"
+  elif [ "$accept" = on ]; then echo "accepts configuration pushed by a peer"
+  else echo "not configured (standalone)"
+  fi
+}
+
+web_ports() { # 443 plus whatever the configuration names, de-duplicated
+  p=$(sed -n '/^\[web\]/,/^\[/{s/^listen_port *= *//p}' "$R/etc/patronus/patronus.toml" 2>/dev/null | head -n 1 | tr -d ' "')
+  e=$(keyvalue "$R/etc/patronus/embedded.env" PATRONUS_HTTPS_PORT)
+  echo "443 $p $e" | tr ' ' '\n' | grep -E '^[0-9]+$' | awk '!s[$0]++'
+}
+
+ssh_ports() {
+  c=$(cat "$R"/etc/ssh/sshd_config "$R"/etc/ssh/sshd_config.d/*.conf 2>/dev/null | sed -n 's/^Port[[:space:]]\{1,\}//p' | tr -d '\r')
+  echo "22 $c" | tr ' ' '\n' | grep -E '^[0-9]+$' | awk '!s[$0]++'
+}
+
+render_motd() {
+  host=$(hostname 2>/dev/null); [ -n "$host" ] || host=$(cat "$R/proc/sys/kernel/hostname" 2>/dev/null)
+  printf '\n  Patronus %s tier - %s\n' "$(tier)" "${host:-unknown-host}"
+  printf '  Version : %s\n' "$(version_line)"
+  printf '  Role    : %s\n' "$(role_line)"
+  h=$(ha_line); [ -z "$h" ] || printf '  HA      : %s\n' "$h"
+  w=
+  for p in $(web_ports); do
+    u=$(urls https "$p" 443 | sort -u | tr '\n' ' ')
+    [ -n "$u" ] && w="$w $u"
+  done
+  if [ -n "$w" ]; then printf '  Web UI  :%s\n' "$w"; else printf '  Web UI  : not listening right now\n'; fi
+  s=
+  for p in $(ssh_ports); do
+    a=$(listeners "$p" | sort -u | tr '\n' ' ')
+    [ -n "$a" ] && s="$s port $p"
+  done
+  printf '  SSH     :%s\n' "${s:- not listening right now}"
+  printf '\n  %s\n  (read from this unit at %s)\n\n' "$NOTICE" "$(date '+%F %H:%M %Z' 2>/dev/null)"
+}
+
+render_issue() {
+  printf '\nPatronus %s tier (%s)\n\\n  \\l\n\n%s\n\n' "$(tier)" "$(version_line)" "$NOTICE"
+}
+
+case "${1:-motd}" in
+  motd) render_motd ;;
+  issue) render_issue ;;
+  boot)
+    # Embedded: /etc/issue is a symlink (read-only root) to the runtime copy. Full tier: /etc/issue (baselayout's file) is rewritten in
+    # place. A static /etc/motd (the installer's, or a stale one) is emptied: the login message is live, printed from /etc/profile.d.
+    mkdir -p "$R/run/patronus" 2>/dev/null
+    if [ -L "$R/etc/issue" ] || [ ! -w "$R/etc" ]; then dst=$R/run/patronus/issue; else dst=$R/etc/issue; fi
+    render_issue > "$dst.new" && mv -f "$dst.new" "$dst"
+    if [ -w "$R/etc" ]; then
+      [ -L "$R/etc/motd" ] && rm -f "$R/etc/motd"
+      [ ! -s "$R/etc/motd" ] || : > "$R/etc/motd"
+    fi
+    ;;
+  *) echo "usage: patronus-motd motd|issue|boot" >&2; exit 2 ;;
+esac

@@ -124,6 +124,17 @@ case "${INIT:-}" in
   openrc) [ "$(readlink "$R/etc/runlevels/default/patronus-health")" = /etc/init.d/patronus-health ] || fail "health supervisor is not enabled in OpenRC" ;;
   systemd) [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-health.service")" = ../patronus-health.service ] || fail "health supervisor is not enabled in systemd" ;;
 esac
+# Login message + pre-login banner: generator, banner text, profile hook, /etc/issue pointer, boot writer, dropbear started with -b.
+[ -x "$R/usr/libexec/patronus/motd" ] || fail "login message generator missing"
+[ "$(cat "$R/etc/issue.net" 2>/dev/null)" = "Authorized use only. Activity on this system is logged and monitored." ] || fail "pre-login banner text (/etc/issue.net) missing or wrong"
+[ -f "$R/etc/profile.d/patronus-motd.sh" ] && grep -q 'profile\.d' "$R/etc/profile" || fail "login message hook missing from /etc/profile(.d)"
+[ "$(readlink "$R/etc/issue")" = /run/patronus/issue ] && [ ! -s "$R/etc/motd" ] || fail "/etc/issue must point at /run/patronus/issue and /etc/motd must be empty (nothing baked)"
+case "${INIT:-}" in
+  openrc) [ "$(readlink "$R/etc/runlevels/default/patronus-motd")" = /etc/init.d/patronus-motd ] || fail "console issue writer is not enabled in OpenRC"
+          grep -q -- '-b /etc/issue.net' "$R/etc/init.d/dropbear" || fail "dropbear is not started with -b /etc/issue.net (OpenRC)" ;;
+  systemd) [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-motd.service")" = ../patronus-motd.service ] || fail "console issue writer is not enabled in systemd"
+           grep -q -- '-b /etc/issue.net' "$R/etc/systemd/system/patronus-dropbear.service" || fail "dropbear is not started with -b /etc/issue.net (systemd)" ;;
+esac
 # Rustinion monitoring agent (fetched to /data on first start: the read-only root has no room for it).
 [ -x "$R/usr/libexec/patronus/rustinion-agent" ] && [ -f "$R/usr/share/patronus/rustinion.pin" ] || fail "Rustinion agent bootstrap missing"
 case "${INIT:-}" in
