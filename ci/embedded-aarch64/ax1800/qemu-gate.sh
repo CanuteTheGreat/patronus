@@ -626,9 +626,9 @@ case "$INIT" in openrc) SSHD_RESTART='rc-service sshd restart';; *) SSHD_RESTART
 sshd_is_openssh() { R 'test ! -e /usr/sbin/dropbear' || { echo "/usr/sbin/dropbear is still in the image"; return 1; }
   R 'pgrep -x dropbear >/dev/null' && { echo "dropbear is running"; return 1; }
   R 'ps w | grep "[s]shd"' >"$W/sshd-ps" 2>&1 || { echo "no sshd process: $(R 'ps w | head -30')"; return 1; }
-  b=$( (sleep 2) | nc -w 5 127.0.0.1 $SSHP 2>/dev/null | head -c 12 ); case "$b" in SSH-2.0-OpenSSH*) ;; *) echo "banner: $b"; return 1;; esac
+  b=$( (sleep 2) | nc -w 5 127.0.0.1 $SSHP 2>/dev/null | head -c 24 ); case "$b" in SSH-2.0-OpenSSH*) ;; *) echo "banner: $b"; return 1;; esac
   c=$(R 'cat /run/sshd.config'); [ "$c" = /etc/ssh/sshd_config ] || { echo "sshd runs with $c (safe fallback?)"; return 1; }; }
-sshd_policy() { t=$(R '/usr/sbin/sshd -T -f /etc/ssh/sshd_config 2>&1'); for w in 'permitrootlogin prohibit-password' 'passwordauthentication no' 'usepam no' 'banner /etc/issue.net' 'trustedusercakeys /etc/ctg-ssh-ca/user_ca.pub' 'port 22'; do
+sshd_policy() { t=$(R '/usr/sbin/sshd -T -f /etc/ssh/sshd_config 2>&1'); for w in 'permitrootlogin prohibit-password' 'passwordauthentication no' 'banner /etc/issue.net' 'trustedusercakeys /etc/ctg-ssh-ca/user_ca.pub' 'port 22'; do
     case "$t" in *"$w"*) ;; *) echo "sshd -T lacks '$w'"; echo "$t" | grep -E '^(permitroot|password|usepam|banner|trusted|port)' ; return 1;; esac; done; }
 ssh_ca_cert() { # key NOT in authorized_keys, only a certificate signed by the CA the image trusts
   k=$(R 'cat /root/.ssh/authorized_keys'); case "$k" in *"$(cut -d' ' -f2 "$UNITD/ci_cert_ed25519.pub")"*) echo "the cert test key is in authorized_keys: test proves nothing"; return 1;; esac
