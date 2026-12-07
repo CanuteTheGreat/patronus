@@ -303,8 +303,8 @@ async function call(method, url, body) {
 
 function forcePending() { if (pending) { const p = pending; pending = null; call(p.method, p.url, p.body); } }
 
-function modeSummary(c) {
-    if (!c) return '<span class="muted">not configured</span>';
+function modeSummary(c, tunnel) {
+    if (!c) return '<span class="muted">' + (tunnel ? 'managed on the VPN page' : 'not configured') + '</span>';
     const p = [];
     if (!c.enabled) p.push('<span class="badge down">disabled</span>');
     if (c.ipv4_mode !== 'unmanaged') p.push('IPv4 ' + esc(c.ipv4_mode) + (c.ipv4.length ? ' ' + c.ipv4.map(esc).join(', ') : '') + (c.gateway4 ? ' gw ' + esc(c.gateway4) : ''));
@@ -325,12 +325,12 @@ function render() {
     devs.forEach(d => {
         const c = d.config;
         const role = c && c.role ? '<span class="badge role">' + esc(c.role.toUpperCase()) + '</span>' : '';
-        const st = '<span class="badge ' + (d.up ? 'up' : 'down') + '">' + (d.up ? 'up' : 'down') + '</span><br><span class="muted">' + esc(d.operstate) + '</span>';
+        const st = '<span class="badge ' + (d.up ? 'up' : 'down') + '">' + (d.up ? 'up' : 'down') + '</span>' + (String(d.operstate).toLowerCase() === 'unknown' ? '' : '<br><span class="muted">' + esc(d.operstate) + '</span>');
         const addrs = d.addresses.map(a => '<span class="mono">' + esc(a.address) + '</span>' + (a.dynamic ? ' <span class="badge dyn">dynamic</span>' : '')).join('<br>') || '<span class="muted">none</span>';
         const kind = esc(d.kind) + (d.patronus_created ? ' <span class="badge grey">patronus</span>' : '') + (d.master ? '<br><span class="muted">member of ' + esc(d.master) + '</span>' : '');
         const tr = document.createElement('tr');
         tr.innerHTML = '<td><b>' + esc(d.name) + '</b><br><span class="muted">' + kind + '</span></td><td>' + role + '</td><td>' + st + '</td><td>' + addrs +
-            '</td><td>' + modeSummary(c) + '</td><td class="mono">' + esc(d.mac || '-') + '<br>' + d.mtu + '</td><td>&darr; ' + fmtBytes(d.rx_bytes) + '<br>&uarr; ' + fmtBytes(d.tx_bytes) + '</td>' +
+            '</td><td>' + modeSummary(c, ['wireguard','gre','gretap','ip6gre','ipip','sit','vti','tun'].includes(d.kind)) + '</td><td class="mono">' + esc(d.mac || '-') + '<br>' + d.mtu + '</td><td>&darr; ' + fmtBytes(d.rx_bytes) + '<br>&uarr; ' + fmtBytes(d.tx_bytes) + '</td>' +
             '<td><button class="btn btn-primary" data-edit="' + esc(d.name) + '">Edit</button> <button class="btn" data-toggle="' + esc(d.name) + '" data-up="' + (c ? c.enabled : d.up) + '">' + ((c ? c.enabled : d.up) ? 'Disable' : 'Enable') + '</button></td>';
         tb.appendChild(tr);
     });

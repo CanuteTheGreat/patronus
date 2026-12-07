@@ -122,8 +122,41 @@ pub fn build_router(
             app_state,
             crate::auth::session_middleware,
         ))
+        // Every HTML page gets the real version in the sidebar, whichever handler drew it.
+        .layer(axum::middleware::map_response(fill_version))
         // Outermost, so 401s, login redirects and errors get them too.
         .layer(axum::middleware::map_response(security_headers))
+}
+
+/// Put the build's version where the templates carry the `@PATRONUS_VERSION@` marker (the
+/// sidebar). Only some page handlers did the substitution themselves, so on the others
+/// (DHCP, DNS, NTP, Interfaces, Routing, most /svc pages) the literal marker was shown.
+/// Doing it once, for every HTML response, means a new page cannot forget it.
+pub(crate) async fn fill_version(res: axum::response::Response) -> axum::response::Response {
+    use axum::http::header;
+    let is_html = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"));
+    if !is_html {
+        return res;
+    }
+    let (mut parts, body) = res.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 16 * 1024 * 1024).await else {
+        return axum::response::IntoResponse::into_response((
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to render page",
+        ));
+    };
+    let out = match std::str::from_utf8(&bytes) {
+        Ok(t) if t.contains("@PATRONUS_VERSION@") => {
+            t.replace("@PATRONUS_VERSION@", env!("CARGO_PKG_VERSION")).into_bytes()
+        }
+        _ => bytes.to_vec(),
+    };
+    parts.headers.remove(header::CONTENT_LENGTH);
+    axum::response::Response::from_parts(parts, axum::body::Body::from(out))
 }
 
 /// Browser hardening headers on every response (the SD-WAN dashboard,
@@ -712,6 +745,26 @@ mod guest_tests;
 
 #[cfg(all(test, feature = "intrusion-detection"))]
 mod ids_tests;
+
+#[cfg(test)]
+mod fill_version_tests {
+    use super::fill_version;
+    use axum::response::{Html, IntoResponse};
+
+    async fn body(r: axum::response::Response) -> String {
+        let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        String::from_utf8(b.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn every_html_page_shows_the_real_version_never_the_marker() {
+        let r = fill_version(Html("<a>Patronus @PATRONUS_VERSION@</a>").into_response()).await;
+        assert_eq!(body(r).await, format!("<a>Patronus {}</a>", env!("CARGO_PKG_VERSION")));
+        // other content types are left alone
+        let r = fill_version(axum::Json(serde_json::json!({"v": "@PATRONUS_VERSION@"})).into_response()).await;
+        assert!(body(r).await.contains("@PATRONUS_VERSION@"));
+    }
+}
 
 #[cfg(test)]
 mod auth_gate_tests {

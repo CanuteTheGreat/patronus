@@ -140,10 +140,9 @@ fn interface_counters() -> Vec<Value> {
                     .ok()
                     .and_then(|s| s.trim().parse::<u64>().ok())
             };
-            let state = std::fs::read_to_string(e.path().join("operstate"))
-                .unwrap_or_default()
-                .trim()
-                .to_string();
+            let oper = std::fs::read_to_string(e.path().join("operstate")).unwrap_or_default();
+            let flags = std::fs::read_to_string(e.path().join("flags")).unwrap_or_default();
+            let state = link_state(&oper, &flags);
             Some((n, rd("rx_bytes")?, rd("tx_bytes")?, state))
         })
         .collect();
@@ -151,6 +150,19 @@ fn interface_counters() -> Vec<Value> {
     v.into_iter()
         .map(|(n, rx, tx, st)| json!({"name": n, "rx_bytes": rx, "tx_bytes": tx, "state": st}))
         .collect()
+}
+
+/// The link state to show. Tunnels (WireGuard, relay, tun) have no carrier detection, so the
+/// kernel reports operstate "unknown" for a link that is administratively up and running; the
+/// dashboard says "up" for the same device, and so must this table. `flags` is the sysfs
+/// hex bitmask (IFF_UP 0x1, IFF_RUNNING 0x40).
+pub(crate) fn link_state(operstate: &str, flags: &str) -> String {
+    let oper = operstate.trim().to_ascii_lowercase();
+    if oper != "unknown" {
+        return oper;
+    }
+    let f = u64::from_str_radix(flags.trim().trim_start_matches("0x"), 16).unwrap_or(0);
+    if f & 0x1 != 0 && f & 0x40 != 0 { "up" } else if f & 0x1 == 0 { "down" } else { "unknown" }.to_string()
 }
 
 fn read_conntrack() -> Result<String, String> {
@@ -255,5 +267,19 @@ ipv4     2 tcp      6 100 ESTABLISHED src=192.168.50.20 dst=198.51.100.10 sport=
         assert_eq!(a["flows"], 1);
         assert_eq!(a["top_services"][0]["name"], "ssh");
         assert!(parse_flows("").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod link_state_tests {
+    use super::link_state;
+
+    #[test]
+    fn a_tunnel_that_is_up_is_not_unknown() {
+        assert_eq!(link_state("unknown\n", "0x10d1\n"), "up"); // UP|RUNNING|NOARP
+        assert_eq!(link_state("unknown", "0x80"), "down");
+        assert_eq!(link_state("up", "0x1003"), "up");
+        assert_eq!(link_state("down\n", "0x1002"), "down");
+        assert_eq!(link_state("unknown", ""), "down");
     }
 }
