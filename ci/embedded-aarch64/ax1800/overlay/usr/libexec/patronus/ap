@@ -1,5 +1,5 @@
 #!/bin/sh
-# ap render|start|stop|txpower|acl: hostapd for the GL-AX1800's two radios from /etc/patronus/ap.env (board.sh sources it).
+# ap render|start|stop|txpower|acl|reject: hostapd for the GL-AX1800's two radios from /etc/patronus/ap.env (board.sh sources it).
 #   one hostapd per radio (phy), one BSS per entry of AP_SSIDS, all bridged into br-lan:
 #   2 SSIDs -> 2 BSS on 2.4 GHz + 2 BSS on 5 GHz. Config files: /run/hostapd/<band>.conf (0600, they hold the keys).
 # 802.11r (fast transition, FT-PSK over the air) is per network and off by default: FT_<id>=1 in ap.env (docs 12.6). The
@@ -173,10 +173,22 @@ bss_lines() { # settings every BSS gets (OpenWrt's wifi-iface defaults)
   # AP_REJECT_RSSI5 / AP_REJECT_RSSI24 (dBm, 0 = off) refuse authentication below it, for AP_REJECT_TIMEOUT s the station
   # is not even answered again; a station already connected is never touched by this. (rssi_ignore_probe_request is not
   # offered: the IPQ6018 firmware answers probe requests itself, hostapd never sees them.)
-  eval "rj=\${AP_REJECT_RSSI$b:-0}"
-  case "$rj" in -[0-9]*) case "${rj#-}" in *[!0-9]*) rj=0;; *) [ "${rj#-}" -ge 60 ] && [ "${rj#-}" -le 100 ] || { echo "ap: AP_REJECT_RSSI$b=$rj is outside -60..-100: off" >&2; rj=0; };; esac;; *) rj=0;; esac
+  rj=$(reject_of $b)
   if [ "$rj" -lt 0 ]; then echo "rssi_reject_assoc_rssi=$rj"; echo "rssi_reject_assoc_timeout=$(num_or "${AP_REJECT_TIMEOUT:-}" 30)"; fi; }
 num_or() { case "$1" in ''|*[!0-9]*) echo "$2";; *) echo "$1";; esac; }
+reject_of() { # BAND -> AP_REJECT_RSSI<band> as hostapd's rssi_reject_assoc_rssi (dBm, -60..-100), 0 = off
+  eval "rj=\${AP_REJECT_RSSI$1:-0}"
+  case "$rj" in -[0-9]*) case "${rj#-}" in *[!0-9]*) rj=0;; *) [ "${rj#-}" -ge 60 ] && [ "${rj#-}" -le 100 ] || { echo "ap: AP_REJECT_RSSI$1=$rj is outside -60..-100: off" >&2; rj=0; };; esac;; *) rj=0;; esac
+  echo "$rj"; }
+reject() { # AP_REJECT_RSSI5 / AP_REJECT_RSSI24 into the running hostapds (live, nobody is disconnected; docs 12.18c).
+  # Without it a changed value only took effect at the next radio restart (`ap-wifi apply` does not restart for it).
+  for b in 5 24; do f=$OUTD/ap$b.conf; [ -f "$f" ] || continue; rj=$(reject_of $b); to=$(num_or "${AP_REJECT_TIMEOUT:-}" 30)
+    for i in $(sed -n 's/^interface=//p; s/^bss=//p' "$f"); do
+      hostapd_cli -p /run/hostapd -i "$i" set rssi_reject_assoc_rssi "$rj" > /dev/null 2>&1
+      hostapd_cli -p /run/hostapd -i "$i" set rssi_reject_assoc_timeout "$to" > /dev/null 2>&1
+      [ "$rj" -lt 0 ] && echo "reject $i: joins below $rj dBm refused" || echo "reject $i: off"
+    done
+  done; }
 # the image's hostapd limits for misbehaving stations, per radio (hostapd/patronus-xbss.diff, docs 12.6d + 12.18):
 # AP_XBSS_MAX hops between this radio's SSIDs within AP_XBSS_WINDOW s -> refused on the new SSID for AP_XBSS_HOLD s;
 # more than AP_AUTHFAIL_MAX unacknowledged authentication responses within AP_AUTHFAIL_WINDOW s -> the station is ignored
@@ -372,6 +384,7 @@ txpower) mkdir -p $OUTD; txpower ;;
 airtime) airtime ;;
 candidates) l=$(acs_candidates "${2:-5}" 2>/dev/null); [ -n "$l" ] || [ "${2:-5}" = 5 ] || l="1 2 3 4 5 6 7 8 9 10 11 12 13"; echo "$l" ;;
 acl) mkdir -p $OUTD; acl ;;
+reject) mkdir -p $OUTD; reject ;;
 stop) p=$(cat /run/patronus-ap-peerlink.pid 2>/dev/null); [ -n "$p" ] && { pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; }; rm -f /run/patronus-ap-peerlink.pid
       for pf in /run/patronus-ap-coord.pid /run/patronus-ap-steer.pid; do p=$(cat $pf 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null; rm -f $pf; done
   stop_all ;;

@@ -1745,6 +1745,10 @@ Changes (`libexec/patronus/ap-steer`, `act_round`/`act_station`; the header comm
   `AP_STEER_DRYRUN=on` records the decisions, asks stations what they hear (a measurement) and moves nobody. `AP_STEER_ACTIVE=off` turns it off.
 - `AP_REJECT_RSSI5` / `AP_REJECT_RSSI24` (-85 / -90 dBm, 0 = off): hostapd `rssi_reject_assoc_rssi`, a station weaker
   than that is not let in (30 s per refusal) so it tries the other unit or band; connected stations are untouched.
+  A change is applied to the running radios (`ap reject`, run by `ap-wifi apply` / the Wi-Fi page without a radio
+  restart). With two or more units, -75 on 5 GHz keeps a phone from joining the far unit at a signal it hears but
+  cannot answer (measured on the house units 2026-12-08: joins at -78..-86 dBm were followed by "excessive missing
+  ACKs" disconnects within minutes); with a single unit leave the default.
 - Proof: host tests with recorded traces (the walk away: asked 15 s after -70 dBm, accept, landed; ignore -> forced;
   decline -> never forced; no better unit; legacy with and without proof; holds, returns, dry run, peerlink parsing,
   rssi_reject rendering) in `tests/run.sh`; the real unit's decision log is the day-one evidence.

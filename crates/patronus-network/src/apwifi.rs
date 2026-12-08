@@ -371,6 +371,9 @@ const LIVE_VARS: &[&str] = &[
     "AP_STEER_EXEMPT",
 ];
 const LIVE_PREFIXES: &[&str] = &["DENY_"];
+/// `ap` subcommands run after a change that needs no radio restart (each applies its settings to the running radios).
+/// `reject` pushes AP_REJECT_RSSI* into hostapd: before it, a changed join floor waited for the next radio restart.
+const LIVE_SCRIPTS: [&str; 4] = ["txpower", "acl", "airtime", "reject"];
 /// The channel-choice switches (docs 12.19) and the airtime switches (queue limit, fairness: docs 12.20); with
 /// [`TUNING`] they are managed and live (`ap airtime` applies the airtime ones to the running radios).
 const CHAN_SWITCHES: &[&str] = &[
@@ -2786,9 +2789,9 @@ fn commit(p: &Paths, old_text: &str, new: &EnvFile, text: &str) -> Result<Value>
         }));
     }
     if !restart_needed(&old, new) {
-        // transmit power, block lists, client names: applied to the running radios, nobody is disconnected
+        // transmit power, block lists, join floors, client names: applied to the running radios, nobody is disconnected
         let mut out = String::new();
-        for a in ["txpower", "acl", "airtime"] {
+        for a in LIVE_SCRIPTS {
             out.push_str(&run_script(p, a)?);
         }
         return Ok(
@@ -5060,6 +5063,22 @@ mod tests {
         assert_ne!(bad, saved);
         assert!(restore_text(&p, &bad).is_err());
         assert_eq!(std::fs::read_to_string(&env).unwrap(), orig);
+    }
+
+    #[test]
+    fn live_scripts_are_subcommands_of_the_shipped_ap_script() {
+        // every live hook `apply` runs must exist in the image's `ap` (a missing one fails the apply after ap.env is
+        // written); `reject` keeps a changed join floor from waiting for the next radio restart
+        let ap = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ci/embedded-aarch64/ax1800/overlay/usr/libexec/patronus/ap");
+        let text = std::fs::read_to_string(&ap).unwrap();
+        assert!(LIVE_SCRIPTS.contains(&"reject"));
+        for a in LIVE_SCRIPTS {
+            assert!(
+                text.lines().any(|l| l.starts_with(&format!("{a})"))),
+                "ap has no `{a})` subcommand"
+            );
+        }
     }
 
     #[test]

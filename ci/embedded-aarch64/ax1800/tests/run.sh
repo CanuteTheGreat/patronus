@@ -1109,6 +1109,16 @@ AP_REJECT_RSSI5=0 AP_REJECT_RSSI24=-75 AP_REJECT_TIMEOUT=5"
 aprender rj3 "$TWO
 AP_REJECT_RSSI5=-20 AP_REJECT_RSSI24=x"
 { ! grep -q rssi_reject "$A/rj3/ap5.conf" "$A/rj3/ap24.conf"; } && grep -q 'AP_REJECT_RSSI5=-20 is outside -60..-100' "$A/rj3.out" && ok "ap: a minimum signal outside -60..-100 dBm (or not a number) is refused (off, with a message), so no setting can lock every station out" || { no "ap: rssi_reject validation"; cat "$A/rj3.out"; }
+# `ap reject`: the join floor into the RUNNING hostapds (live, no restart; `ap-wifi apply` runs it after a change that
+# needs no restart: before, a changed floor only took effect at the next radio restart, seen live 2026-12-08)
+RJ=$A/rjlive; mkdir -p "$RJ/bin"; printf '#!/bin/sh\necho "$@" >> %s/cli.log\n' "$RJ" > "$RJ/bin/hostapd_cli"; chmod +x "$RJ/bin/hostapd_cli"
+printf '. %s\n%s\nAP_REJECT_RSSI5=-75 AP_REJECT_RSSI24=-30\n' "$O/etc/patronus/board.sh" "$TWO" > "$RJ/board.sh"; : > "$RJ/cli.log"
+PATH="$RJ/bin:$PATH" AP_BOARD=$RJ/board.sh AP_RENDER_OUT=$A/rj2 sh "$O/usr/libexec/patronus/ap" reject > "$RJ/out" 2>&1
+n5=$(grep -c ' -i wl5-[a-z]* set rssi_reject_assoc_rssi -75$' "$RJ/cli.log"); n24=$(grep -c ' -i wl24-[a-z]* set rssi_reject_assoc_rssi 0$' "$RJ/cli.log")
+{ [ "$n5" = 2 ] && [ "$n24" -ge 1 ] && [ "$(grep -c 'set rssi_reject_assoc_timeout 30$' "$RJ/cli.log")" -ge 3 ] && ! grep -q 'rssi_reject_assoc_rssi -30' "$RJ/cli.log" \
+  && grep -q 'AP_REJECT_RSSI24=-30 is outside' "$RJ/out" && grep -q 'reject wl5-m: joins below -75 dBm refused' "$RJ/out"; } \
+  && ok "ap reject: sets the 5 GHz floor on every running 5 GHz BSS, an invalid 2.4 GHz value turns that floor off (never applied), no restart" \
+  || { no "ap reject live: 5=$n5 24=$n24"; cat "$RJ/out" "$RJ/cli.log" | sed 's/^/    /'; }
 
 # the old idle path (12.18a) must not touch a call either: a weak 'idle' 802.11v station with the act pass' mark of a live call
 rm -rf "$ST/state" "$ST/db"; fdbhead; : > "$ST/cli.log"
