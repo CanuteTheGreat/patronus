@@ -1,0 +1,41 @@
+name: Patronus Full update and rollback
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_url:
+        description: HTTPS URL of a previous published amd64 OpenRC nightly ISO
+        required: true
+      baseline_sha256:
+        description: SHA256 published with that nightly ISO
+        required: true
+
+concurrency:
+  group: patronus-full-upgrade
+  cancel-in-progress: false
+
+jobs:
+  world-update:
+    name: CHECK Patronus Full world update and rollback
+    runs-on: kvm-x86_64
+    container: catthehacker/ubuntu:act-latest
+    timeout-minutes: 175
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Install VM test dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq qemu-system-x86 qemu-utils ovmf xorriso python3 openssh-client mtools dosfstools curl
+      - name: Install previous nightly and update with Portage
+        env:
+          BASELINE_URL: ${{ inputs.baseline_url }}
+          BASELINE_SHA256: ${{ inputs.baseline_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE_URL" == https://* && "$BASELINE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 5 -o "$work/baseline.iso" "$BASELINE_URL"
+          printf '%s  %s\n' "$BASELINE_SHA256" "$work/baseline.iso" | sha256sum -c
+          bash ci/upgrade-path/run-upgrade-audit.sh "$work/baseline.iso" "$work/proof"

@@ -1,16 +1,15 @@
 # Updating an installed Patronus system (no new image)
 
-An ISO is only for a fresh install. A system installed from ANY image, old or new, stays current with the normal Gentoo workflow:
+Use the normal Gentoo workflow on a Patronus Full installation with the Patronus overlay and signed binhost configured.
 
-```
-emerge --sync                                  # Gentoo tree + the Patronus overlay (git), signed
-emerge -avuUND --with-bdeps=y @world           # everything: product, services, kernel
-etc-update          # or dispatch-conf: merge the new default config files (nothing is overwritten silently)
+```bash
+emerge --sync
+emerge --update --deep --newuse --with-bdeps=y --getbinpkg @world
+etc-update
 ```
 
-Binary packages come first (signed, fast): the project binhost (`/etc/portage/binrepos.conf/ctg-binhost.conf`, signature verified) and the
-official Gentoo binhost. A package that is not there yet is built from source. `emerge -avuUND @world` alone (no sync) updates from the
-binhosts only; that is enough for security updates and for the product.
+Review pending protected configuration changes with `etc-update` or `dispatch-conf`. Check the intended package and kernel
+versions first by adding `--pretend --verbose` to the world update.
 
 ## What gets updated
 
@@ -25,7 +24,9 @@ binhosts only; that is enough for security updates and for the product.
 ## Rollback
 
 * Product: `pkg_preinst` keeps a binary package of the version it replaces. `emerge --usepkgonly --oneshot =net-firewall/patronus-<previous>`.
-* Kernel: choose the previous entry in the GRUB menu (a failed boot never removes it). On a ZFS install take `zfs snapshot -r <pool>/ROOT@pre-update` first.
+* Kernel only: choose the previous kernel entry in GRUB.
+* ZFS boot environment: run `horcrux-be snapshot pre-update` before emerging. To restore the prior root filesystem and its
+  matching kernel, run `horcrux-be list`, then `horcrux-be rollback <environment>@pre-update` and reboot.
 * Everything else: `emerge --usepkgonly --oneshot =<cat/pkg-version>` from `/var/cache/binpkgs` (`FEATURES=buildpkg` keeps what you built or installed).
 
 ## An HA pair
@@ -41,5 +42,17 @@ package-level update can and cannot do per board, and `patronus-flash` for the t
 
 ## Checking it works
 
-`ci/` runs this exact path nightly in QEMU: install an image, `emerge --sync`, `emerge -avuUND @world`, reboot, check the new version and services
-(`.forgejo/workflows/upgrade-path-nightly.yml`). Locally: `emerge -pvuUND --with-bdeps=y @world` prints what would change without changing anything.
+Run the **CHECK Patronus Full world update and rollback** Forgejo workflow with the URL and published SHA256 of a previous
+amd64 OpenRC nightly. The source nightly must predate both a published Patronus binpkg and an available Gentoo distribution
+kernel. The rolling `daily` URL can change. Verify the checksum and retain the ISO before running a repeatable proof.
+
+The check uses the installer CI harness to install to a fresh ZFS disk. It verifies the Portage update plan selects binaries for
+both Patronus and the kernel, runs the real world update, checks initramfs and GRUB entries, and reboots. It then boots a cloned
+pre-update environment and verifies the old package and kernel. Both boots must start the OpenRC firewall, apply daemon and web
+services, serve the login endpoint, and match the original IPv4 routing and nftables state.
+
+On an amd64 KVM test host, the same check takes an ISO whose checksum you have verified and a fresh work directory.
+
+```bash
+bash ci/upgrade-path/run-upgrade-audit.sh /path/to/previous-nightly.iso /path/to/workdir
+```
