@@ -1,0 +1,102 @@
+name: Payload nightly (updates for installed systems)
+
+# Ron 2026-12-07: "all Gentoo based projects must update via normal emerge, never need a new image". The product net-firewall/patronus is an
+# ordinary ebuild; this workflow publishes what that ebuild installs for UPDATES of installed systems (images are only for fresh installs):
+#   1. gate: nothing is built unless main changed the shipped product since the last published version (ci/payload-publish.sh gate)
+#   2. build the payload natively per architecture with the image's own application stage (Dockerfile.app: the same binaries/files as the ISO)
+#   3. publish: immutable release assets patronus-payload-<ver>_p<stamp>-<arch>.tar.zst on the `daily` release + the matching
+#      net-firewall/patronus-<ver>_p<stamp>.ebuild and Manifest in the patronus-overlay repository (fast-forward only). The binhost then
+#      builds the signed binary package from that overlay, so an installed system updates with `emerge --sync && emerge -avuUND @world`.
+# Once per day at most (no change = nothing runs), never on push. Manual: workflow_dispatch (force=yes ignores the gate).
+
+on:
+  schedule:
+    - cron: '50 11 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'yes = publish even when the product did not change since the last version'
+        required: false
+        default: 'no'
+
+concurrency:
+  group: "payload-nightly-${{ github.ref }}"
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Did the product change?
+    runs-on: linux-any
+    container: catthehacker/ubuntu:act-latest
+    timeout-minutes: 15
+    outputs:
+      go: ${{ steps.g.outputs.go }}
+      sha: ${{ steps.g.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - id: g
+        run: |
+          set -eu
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"   # every job of this run builds/publishes THIS commit, whatever lands meanwhile
+          if [ "${{ github.event.inputs.force }}" = yes ]; then echo "go=yes" >> "$GITHUB_OUTPUT"; echo "forced"; exit 0; fi
+          bash ci/payload-publish.sh gate
+
+  build-x86_64:
+    name: Payload x86_64
+    needs: [gate]
+    if: ${{ needs.gate.outputs.go == 'yes' }}
+    runs-on: linux-any
+    container: catthehacker/ubuntu:act-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          fetch-depth: 0
+      - name: Build and stage
+        env:
+          GH_RELEASE_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+        run: |
+          set -eu
+          command -v zstd >/dev/null || { apt-get update -qq && apt-get install -y -qq zstd; }
+          bash ci/payload-publish.sh build x86_64 /tmp/payload-out
+
+  build-aarch64:
+    name: Payload aarch64
+    needs: [gate]
+    if: ${{ needs.gate.outputs.go == 'yes' }}
+    runs-on: nightly-arm64
+    container: catthehacker/ubuntu:act-latest
+    timeout-minutes: 600
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          fetch-depth: 0
+      - name: Build and stage
+        env:
+          GH_RELEASE_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+        run: |
+          set -eu
+          command -v zstd >/dev/null || { apt-get update -qq && apt-get install -y -qq zstd; }
+          bash ci/payload-publish.sh build aarch64 /tmp/payload-out
+
+  publish:
+    name: Publish payload + overlay version
+    needs: [gate, build-x86_64, build-aarch64]
+    runs-on: arm64-light
+    container: catthehacker/ubuntu:act-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          fetch-depth: 0
+      - name: Publish
+        env:
+          GH_RELEASE_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+          OVERLAY_DEPLOY_KEY: ${{ secrets.OVERLAY_DEPLOY_KEY }}
+        run: bash ci/payload-publish.sh publish /tmp/payload-work

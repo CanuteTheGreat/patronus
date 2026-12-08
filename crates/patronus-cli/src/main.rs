@@ -780,6 +780,8 @@ enum UpdateCommands {
         #[arg(long)]
         binhost: Option<String>,
     },
+    /// (Re)write Portage's update configuration from the current settings (repos.conf etc.); changes nothing else
+    Configure,
     /// Sync the overlay and list pending updates (background job)
     Check {
         /// Do not sync the trees first
@@ -1198,6 +1200,7 @@ async fn main() -> anyhow::Result<()> {
                 mirror,
                 binhost,
             } => commands::update::channel(cli.db.as_deref(), set, mirror, binhost).await?,
+            UpdateCommands::Configure => commands::update::configure(cli.db.as_deref()).await?,
             UpdateCommands::Check { no_sync } => {
                 commands::update::job(cli.db.as_deref(), "update_check", !no_sync, "world").await?
             }

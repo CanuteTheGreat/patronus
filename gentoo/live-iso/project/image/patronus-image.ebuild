@@ -14,8 +14,15 @@
 # The init scripts and units are installed by GLOB over files/, never by a hand-kept list, so a service file added to the
 # real ebuild's files/ directory lands on the image without touching this file (ci/check-image-ebuild-parity.sh).
 #
-# This file is a template: the application stage copies it to net-firewall/patronus/patronus-<version>_p<build>.ebuild in
-# the image-local repository; the live ebuild in the overlay (patronus-9999 / 0.x) is what builds from source.
+# This file is a template with TWO uses, one source (so the image and the published updates cannot drift):
+#  1. Image build: the application stage copies it to net-firewall/patronus/patronus-<version>_p<build>.ebuild in the image-local
+#     repository and the payload comes from /usr/share/patronus-image/payload (no distfile, no network).
+#  2. Updates for INSTALLED systems: ci/payload-publish.sh (nightly, .forgejo/workflows/payload-nightly.yml) publishes the same payload as
+#     patronus-payload-<PV>-<arch>.tar.zst, fills in the two checksum lines below and commits the result as
+#     net-firewall/patronus/patronus-<version>_p<YYYYMMDDHHMM>.ebuild (+ Manifest DIST lines) to the patronus-overlay repository.
+#     `emerge --sync` (or the signed binpkg from the project binhost) then makes `emerge -avuUND @world` upgrade the product like any
+#     other package. A 12-digit stamp is always newer than the 8-digit image stamps, so every installed image can reach it.
+# The live ebuild in the overlay (patronus-9999 / 0.x) is what builds from source.
 
 EAPI=8
 
@@ -27,6 +34,18 @@ HOMEPAGE="https://patronus.errant.solutions/"
 LICENSE="GPL-3+"
 SLOT="0"
 KEYWORDS="amd64 arm64 riscv"
+# Set to 1 by ci/payload-publish.sh when it cuts a published version (empty in the image template). A published version fetches its
+# payload, verified against the Manifest, for amd64 and arm64; riscv64 only exists as image builds with a local payload.
+PATRONUS_PAYLOAD_PUBLISHED=""
+PATRONUS_PAYLOAD_BASE="https://github.com/CanuteTheGreat/patronus/releases/download/daily"
+if [[ -n ${PATRONUS_PAYLOAD_PUBLISHED} ]]; then
+	KEYWORDS="amd64 arm64"
+	SRC_URI="
+		amd64? ( ${PATRONUS_PAYLOAD_BASE}/patronus-payload-${PV}-x86_64.tar.zst )
+		arm64? ( ${PATRONUS_PAYLOAD_BASE}/patronus-payload-${PV}-aarch64.tar.zst )
+	"
+	BDEPEND="app-arch/zstd"
+fi
 # No init USE flags: the image ships BOTH init systems' files (the one it does not run is inert), whatever the profile's USE says. The
 # image is built once per init variant from the same payload, and an installed system keeps both so a later switch needs no re-merge.
 
@@ -35,6 +54,7 @@ RESTRICT="strip mirror"
 QA_PREBUILT="usr/bin/patronus-cli usr/bin/patronus-web usr/bin/patronus-install usr/bin/horcrux-guest-agent"
 
 RDEPEND="
+	dev-vcs/git
 	acct-user/patronus
 	acct-group/patronus
 	sec-keys/openpgp-keys-errantsolutions
@@ -43,6 +63,7 @@ RDEPEND="
 	sys-apps/iproute2
 	net-firewall/nftables
 "
+# dev-vcs/git: the overlay (repos.conf, written by `patronus update configure`) is a git repository: without git `emerge --sync` cannot reach it.
 # src_install chowns to patronus:patronus, so the account must exist while it runs (the real ebuild does the same)
 DEPEND="${RDEPEND}"
 
@@ -52,10 +73,16 @@ PATRONUS_IMAGE_PAYLOAD="${PATRONUS_IMAGE_PAYLOAD:-/usr/share/patronus-image/payl
 S="${WORKDIR}/payload"
 
 src_unpack() {
-	[[ -d ${PATRONUS_IMAGE_PAYLOAD}/files && -x ${PATRONUS_IMAGE_PAYLOAD}/bin/patronus-cli ]] \
-		|| die "no Patronus payload in ${PATRONUS_IMAGE_PAYLOAD}: this ebuild only installs what the live-ISO build staged (bin/ and files/)"
 	mkdir -p "${S}" || die
-	cp -a "${PATRONUS_IMAGE_PAYLOAD}/." "${S}/" || die
+	if [[ -n ${PATRONUS_PAYLOAD_PUBLISHED} ]]; then
+		local f="patronus-payload-${PV}-$(usex amd64 x86_64 aarch64).tar.zst"
+		tar -xaf "${DISTDIR}/${f}" -C "${S}" || die "cannot unpack ${f}"
+	else
+		[[ -d ${PATRONUS_IMAGE_PAYLOAD}/files && -x ${PATRONUS_IMAGE_PAYLOAD}/bin/patronus-cli ]] \
+			|| die "no Patronus payload in ${PATRONUS_IMAGE_PAYLOAD}: this ebuild only installs what the live-ISO build staged (bin/ and files/)"
+		cp -a "${PATRONUS_IMAGE_PAYLOAD}/." "${S}/" || die
+	fi
+	[[ -d ${S}/files && -x ${S}/bin/patronus-cli ]] || die "the Patronus payload has no bin/ and files/"
 }
 
 src_install() {
@@ -119,4 +146,28 @@ src_install() {
 	fperms 0750 /etc/patronus /etc/patronus/openvpn /etc/patronus/ipsec
 	fperms 0640 /etc/patronus/patronus.toml /etc/patronus/web-auth.toml
 	fperms 0700 /etc/patronus/certificates /etc/patronus/tls
+}
+
+# After an upgrade of a running system: restart what runs the replaced binaries (the web service and the apply daemon; the nftables rules
+# live in the kernel and the dataplane services are not restarted: they pick the new binary at their next start/apply, so an update never
+# drops the firewall or leases). Nothing is touched in an image build, a chroot or when the service is not running. Both inits.
+# Also (re)writes Portage's own configuration for the update channel (repos.conf for the overlay etc.): every installed system, whichever
+# image it came from, then syncs/updates with plain `emerge`.
+pkg_postinst() {
+	if [[ -z ${ROOT} || ${ROOT} == / ]]; then
+		if [[ -x ${EPREFIX}/usr/bin/patronus-cli ]]; then
+			"${EPREFIX}"/usr/bin/patronus-cli update configure \
+				|| ewarn "could not write Portage's update-channel configuration: run 'patronus update configure' as root"
+		fi
+		local svc
+		for svc in patronus-web patronus-applyd; do
+			if [[ -d /run/systemd/system ]]; then
+				systemctl try-restart "${svc}.service" >/dev/null 2>&1 || true
+			elif [[ -x ${EPREFIX}/etc/init.d/${svc} ]]; then
+				"${EPREFIX}/etc/init.d/${svc}" --ifstarted restart >/dev/null 2>&1 || true
+			fi
+		done
+	fi
+	elog "Patronus ${PVR} installed. Update later with the normal Gentoo workflow:"
+	elog "  emerge --sync && emerge -avuUND --with-bdeps=y @world     (docs/UPDATING.md)"
 }
