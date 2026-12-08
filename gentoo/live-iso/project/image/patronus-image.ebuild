@@ -148,6 +148,22 @@ src_install() {
 	fperms 0700 /etc/patronus/certificates /etc/patronus/tls
 }
 
+# Rollback path of an upgrade: keep a binary package of the version that is about to be replaced (the image-built one has none), so
+#   emerge --usepkgonly --oneshot =net-firewall/patronus-<previous>      puts it back (dispatch-conf keeps the previous config revisions)
+# Best effort: a failure here never blocks the update.
+pkg_preinst() {
+	[[ -n ${REPLACING_VERSIONS} ]] || return 0
+	[[ -z ${ROOT} || ${ROOT} == / ]] || return 0
+	type -P quickpkg >/dev/null || return 0
+	local v pkgdir
+	pkgdir=$(portageq pkgdir 2>/dev/null) || pkgdir=/var/cache/binpkgs
+	for v in ${REPLACING_VERSIONS}; do
+		compgen -G "${pkgdir}/${CATEGORY}/${PN}/${PN}-${v}*" >/dev/null && continue
+		quickpkg --include-config=y "=${CATEGORY}/${PN}-${v}" >/dev/null 2>&1 \
+			|| ewarn "could not keep a rollback binary package of ${PN}-${v}"
+	done
+}
+
 # After an upgrade of a running system: restart what runs the replaced binaries (the web service and the apply daemon; the nftables rules
 # live in the kernel and the dataplane services are not restarted: they pick the new binary at their next start/apply, so an update never
 # drops the firewall or leases). Nothing is touched in an image build, a chroot or when the service is not running. Both inits.

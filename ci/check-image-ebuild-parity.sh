@@ -28,6 +28,7 @@ grep -q 'pamd_mimic_system patronus auth account' "$E" || bad "$E does not insta
 grep -q '^PATRONUS_PAYLOAD_PUBLISHED=""' "$E" || bad "$E lost the PATRONUS_PAYLOAD_PUBLISHED marker (ci/payload-publish.sh fills it in)"
 grep -q 'patronus-cli update configure' "$E" || bad "$E does not write the update-channel Portage configuration in pkg_postinst"
 grep -q 'dev-vcs/git' "$E" || bad "$E does not depend on dev-vcs/git (the overlay sync of an installed system needs it)"
+grep -q "quickpkg" "$E" || bad "$E keeps no rollback binary package of the replaced version"
 grep -q 'try-restart' "$E" && grep -q -e '--ifstarted restart' "$E" || bad "$E does not restart the web service and apply daemon after an upgrade (both inits)"
 [ -x ci/payload-publish.sh ] && [ -f .forgejo/workflows/payload-nightly.yml ] || bad "ci/payload-publish.sh or .forgejo/workflows/payload-nightly.yml is missing"
 
