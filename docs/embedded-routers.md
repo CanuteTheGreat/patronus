@@ -2130,10 +2130,15 @@ the two embedded units, measured read-only on the live units on 2026-12-07 (no w
   no gpgv (docs 6i: it does not fit the 16 MiB part), so `patronus-pkg` refuses everything there (fail closed); it gets layers with the same
   in-binary Ed25519 verifier that `patronus-flash` is waiting for.
 - **What was NOT done.** No live AP or Slate was written to, flashed or restarted (read-only `df`, `free`, `ls`, `cat` of non-secret files only).
-  The AX1800's own QEMU gate does not exercise layers yet; the Slate QEMU gate does (below). The early-boot hook ships in the next image: until a unit runs an
+  The AX1800's own QEMU gate does not exercise layers yet (host tests only); the Slate QEMU gate does (next bullet). The early-boot hook ships in the next image: until a unit runs an
   image that contains `patronus-pkg`, layers cannot be used on it, so the first adoption is one normal guarded image flash in the maintenance window.
   No automatic fetch yet: `patronus-pkg install <file>` takes a layer pushed to the box (or streamed on stdin); a pull from a binhost URL
   (signature checked after download exactly as above) and a web Firmware-page "Package layer" upload are follow-ups, as is the Slate NOR verifier.
+- **QEMU malta proof (real MIPS root, `qemu-gate.py`, OpenRC; boot 1 + restart + boot 2).** Foreign-key, unsigned, tampered and other-board layers are refused with
+  their reasons and change nothing; a layer signed by a throwaway gate key (its public key appended to the TEST root's keyring only) goes live in 12 s
+  (stop `patronus-web`, bind mount over the helper script, start, health), `status` ok, `verify` ok; after the guest restart the early boot has mounted it
+  from the data volume; `rollback --now` restores the image's file and the web UI keeps answering. 39 PASS, `FAILED: none`. The gate is run by hand
+  (bundle built by `qemu-bundle.sh` on rw-man-07 in ~6 min); no workflow runs it yet.
 - **Proof.** `ci/embedded-common/tests/pkg-test.sh` (59 checks, run by both tier suites, real throwaway gpg keys, real signed layers, busybox ash
   verified): good layer, unsigned / foreign key / modified manifest / tampered file / wrong board / boot-chain path / `/etc` / file not in the image /
   symlink member / extra member / oversize / no space / drift all refused with the reason and nothing staged; trial counting and drop after two
