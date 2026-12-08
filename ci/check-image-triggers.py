@@ -35,6 +35,7 @@ else:
     for j in ("ax1800-openrc", "ax1800-systemd", "slate-nor"):
         if j not in jobs: bad.append(f"image nightly: job {j} missing")
         elif f"'{j}'" not in str(jobs[j].get("if", "")): bad.append(f"image nightly: job {j} has no `only` filter in its job-level if")
+        elif "event_name == 'schedule'" not in str(jobs[j].get("if", "")): bad.append(f"image nightly: job {j}: the job-level if must say event_name == 'schedule' || ... (github.event.inputs is null on a scheduled run)")
         if "matrix" in str((jobs.get(j) or {}).get("strategy", "")): bad.append(f"image nightly: job {j} must not use a matrix")
     for m in re.finditer(r"run:\s*(bash ci/embedded-aarch64/ax1800/ci-docker\.sh (build|qemu|rollback)|bash /tmp/src/ci/embedded-mips/slate/nor-ci\.sh)", t):
         bad.append(f"image nightly: build step not wrapped by iso-stall-guard.sh: {m.group(1)}")

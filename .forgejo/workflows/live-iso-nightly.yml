@@ -51,7 +51,7 @@ jobs:
   iso_server_openrc_aarch64:
     name: Nightly ISO (server-openrc-aarch64)
     needs: [gate]
-    if: ${{ !cancelled() && needs.gate.outputs.go == 'yes' && (github.event.inputs.only == '' || contains(github.event.inputs.only, 'server-openrc-aarch64')) }}
+    if: ${{ !cancelled() && needs.gate.outputs.go == 'yes' && (github.event_name == 'schedule' || github.event.inputs.only == '' || contains(github.event.inputs.only, 'server-openrc-aarch64')) }}
     runs-on: nightly-arm64   # heavy on-demand lane: 8 h runner timeout (TCG matrix 4+ h; per-push arm64 runners cancel at 3 h)
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 1440   # no wall-clock cap of our own (the runner's platform limit still applies): a stalled build is killed by ci/iso-stall-guard.sh on lack of progress
@@ -96,7 +96,7 @@ jobs:
   iso_server_systemd_aarch64:
     name: Nightly ISO (server-systemd-aarch64)
     needs: [gate, iso_server_openrc_aarch64]
-    if: ${{ !cancelled() && needs.gate.outputs.go == 'yes' && (github.event.inputs.only == '' || contains(github.event.inputs.only, 'server-systemd-aarch64')) }}
+    if: ${{ !cancelled() && needs.gate.outputs.go == 'yes' && (github.event_name == 'schedule' || github.event.inputs.only == '' || contains(github.event.inputs.only, 'server-systemd-aarch64')) }}
     runs-on: nightly-arm64   # heavy on-demand lane: 8 h runner timeout (TCG matrix 4+ h; per-push arm64 runners cancel at 3 h)
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 1440   # no wall-clock cap of our own (the runner's platform limit still applies): a stalled build is killed by ci/iso-stall-guard.sh on lack of progress
@@ -142,7 +142,7 @@ jobs:
   iso_server_openrc_x86_64:
     name: Nightly ISO (server-openrc-x86_64)
     needs: [gate]
-    if: ${{ !cancelled() && needs.gate.outputs.go == 'yes' && (github.event.inputs.only == '' || contains(github.event.inputs.only, 'server-openrc-x86_64')) }}
+    if: ${{ !cancelled() && needs.gate.outputs.go == 'yes' && (github.event_name == 'schedule' || github.event.inputs.only == '' || contains(github.event.inputs.only, 'server-openrc-x86_64')) }}
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 1440   # no wall-clock cap of our own (the runner's platform limit still applies): a stalled build is killed by ci/iso-stall-guard.sh on lack of progress
@@ -187,7 +187,7 @@ jobs:
   iso_server_systemd_x86_64:
     name: Nightly ISO (server-systemd-x86_64)
     needs: [gate]
-    if: ${{ !cancelled() && needs.gate.outputs.go == 'yes' && (github.event.inputs.only == '' || contains(github.event.inputs.only, 'server-systemd-x86_64')) }}
+    if: ${{ !cancelled() && needs.gate.outputs.go == 'yes' && (github.event_name == 'schedule' || github.event.inputs.only == '' || contains(github.event.inputs.only, 'server-systemd-x86_64')) }}
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 1440   # no wall-clock cap of our own (the runner's platform limit still applies): a stalled build is killed by ci/iso-stall-guard.sh on lack of progress

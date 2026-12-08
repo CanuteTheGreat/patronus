@@ -71,7 +71,7 @@ def render():
             out.append(f"""  {jid}:
     name: Nightly ISO ({img})
     needs: [{", ".join(needs)}]
-    if: ${{{{ !cancelled() && needs.gate.outputs.go == 'yes' && (github.event.inputs.only == '' || contains(github.event.inputs.only, '{img}')) }}}}
+    if: ${{{{ !cancelled() && needs.gate.outputs.go == 'yes' && (github.event_name == 'schedule' || github.event.inputs.only == '' || contains(github.event.inputs.only, '{img}')) }}}}
 {body}
     timeout-minutes: 1440   # no wall-clock cap of our own (the runner's platform limit still applies): a stalled build is killed by ci/iso-stall-guard.sh on lack of progress
     steps:

@@ -32,7 +32,7 @@ concurrency:
 jobs:
   ax1800-openrc:
     name: GL-AX1800 openrc image (build, NAND budget, QEMU gate)
-    if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, 'ax1800-openrc') }}
+    if: ${{ github.event_name == 'schedule' || github.event.inputs.only == '' || contains(github.event.inputs.only, 'ax1800-openrc') }}
     runs-on: arm64
     timeout-minutes: 1440   # no wall-clock cap of our own (the runner's platform limit still applies); the stall guard kills a stuck step
     container:
@@ -63,7 +63,7 @@ jobs:
 
   ax1800-systemd:
     name: GL-AX1800 systemd image (build, NAND budget, QEMU gate)
-    if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, 'ax1800-systemd') }}
+    if: ${{ github.event_name == 'schedule' || github.event.inputs.only == '' || contains(github.event.inputs.only, 'ax1800-systemd') }}
     runs-on: arm64
     timeout-minutes: 1440   # no wall-clock cap of our own (the runner's platform limit still applies); the stall guard kills a stuck step
     container:
@@ -94,7 +94,7 @@ jobs:
 
   slate-nor:
     name: NOR tier size budget (16 MiB NOR-only routers, OpenRC and systemd variants)
-    if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, 'slate-nor') }}
+    if: ${{ github.event_name == 'schedule' || github.event.inputs.only == '' || contains(github.event.inputs.only, 'slate-nor') }}
     # embedded-mips-arm64 = the burst runner on the arm64 build host, whose label maps to the builder image
     # git.canutethegreat.com/canutethegreat/pembed-slate-img:ci (kept in the Forgejo registry so a docker prune cannot lose
     # it; rebuilt reproducibly by ci/embedded-mips/slate/build-nor-image.sh) (crossdev mips-unknown-linux-musl, router rootfs, OpenRC, cross-built systemd, stock OpenWrt
