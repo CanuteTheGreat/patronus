@@ -18,6 +18,8 @@ grep -q '^nobody:' "$R/etc/passwd" || fail "no nobody user (dnsmasq)"
 [ -s "$R/etc/services" ] || fail "no /etc/services (busybox wget/nc: bad port 'http', p4)"
 [ "${ZONEINFO:-1}" = 0 ] || [ -s "$R/usr/share/zoneinfo/Europe/Berlin" ] || fail "no /usr/share/zoneinfo (System > General time zone is refused without it; ZONEINFO=0 builds without)"
 [ -x "$R/usr/libexec/patronus/accounts-sync" ] || fail "missing /usr/libexec/patronus/accounts-sync (package-managed accounts)"
+[ -x "$R/usr/sbin/patronus-pkg" ] || fail "missing /usr/sbin/patronus-pkg (signed package layers)"
+grep "patronus-pkg mount" "$R/usr/libexec/patronus/early" >/dev/null || fail "early boot never mounts the package layer (patronus-pkg mount)"
 if [ -d "$R/usr/share/patronus/accounts.d" ]; then
   grep accounts-sync "$R/usr/libexec/patronus/early" >/dev/null || fail "early boot never runs accounts-sync"
   for a in "$R"/usr/share/patronus/accounts.d/*/; do [ -s "$a/passwd" ] || fail "account ${a%/}: no passwd line"; done

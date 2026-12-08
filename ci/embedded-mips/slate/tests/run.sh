@@ -47,6 +47,7 @@ t "sh -n tests/netns-mgmt-failover.sh (the netns proof runs as root in CI: embed
 t "wifi-follow carries the management-address failover (typed keys in board.sh)" sh -c "grep -q '^mgmt_failover()' '$D/overlay/usr/libexec/patronus/wifi-follow' && grep -q '^MGMT_FAILOVER=' '$D/overlay/etc/patronus/board.sh'"
 
 # 1c. package-managed accounts (shared with the AX1800 tier)
+t "patronus-pkg (signed package layers: signature, policy, trial, drift, rollback)" sh "$D/../../embedded-common/tests/pkg-test.sh"
 t "accounts-sync (package-managed accounts)" sh "$D/../../embedded-common/tests/accounts-sync.sh"
 t "health supervisor (restart, snapshot, reboot backoff, loop breaker)" sh "$D/../../embedded-common/tests/health-test.sh"
 t "login message / issue generator (live facts, nothing baked, banner text)" sh "$D/../../embedded-common/tests/motd-test.sh"
@@ -57,7 +58,7 @@ mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/usr/share/zoneinfo/Europe"; e
   printf 'network={\n ssid="x"\n psk="y"\n}\n' > "$r/etc/wpa_supplicant/wpa_supplicant.conf"
   printf 'root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n' > "$r/etc/passwd"
   echo 'root:$6$salt$hash:1::::::' > "$r/etc/shadow"; ln -s busybox "$r/bin/sh"; : > "$r/bin/busybox"; chmod +x "$r/bin/busybox"
-  : > "$r/usr/sbin/patronus-guard"; : > "$r/usr/sbin/patronus-flash"; : > "$r/usr/sbin/patronus-init"; : > "$r/usr/libexec/patronus/early"
+  : > "$r/usr/sbin/patronus-guard"; : > "$r/usr/sbin/patronus-flash"; : > "$r/usr/sbin/patronus-init"; echo "patronus-pkg mount" > "$r/usr/libexec/patronus/early"; : > "$r/usr/sbin/patronus-pkg"; chmod +x "$r/usr/sbin/patronus-pkg"
   : > "$r/etc/pam.d/patronus"; : > "$r/lib/security/pam_unix.so"; : > "$r/usr/libexec/patronus/accounts-sync"; chmod +x "$r/usr/libexec/patronus/accounts-sync"; ln -s /usr/sbin/patronus-init "$r/sbin/init"; echo INIT=openrc > "$r/etc/patronus-init"
   for b in openrc-init openrc-run supervise-daemon; do : > "$r/sbin/$b"; chmod +x "$r/sbin/$b"; done; printf '#!/bin/sh\nexec /sbin/openrc-shutdown -r now\n' > "$r/sbin/reboot"; chmod +x "$r/sbin/reboot"
   for s in patronus-board patronus-apply patronus-applyd patronus-web dropbear dnsmasq patronus-dhcpc; do : > "$r/etc/init.d/$s"; chmod +x "$r/etc/init.d/$s"; done

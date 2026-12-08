@@ -1,0 +1,354 @@
+#!/bin/sh
+# patronus-pkg: signed package LAYERS for the embedded tier (GL-AX1800 and the Slate), busybox sh. Docs: embedded-routers.md
+# "Updating without a new image".
+#
+# The root of these units is a read-only squashfs and 100% full (measured 2026-12-07: 18.3M of 18.3M AX1800, 19.5M of 19.5M
+# Slate), there is no package manager and no package database on the box (the AX1800 build deletes /lib/apk, /etc/apk; the
+# Slate has no portage). What a unit does have is the persistent data volume. A LAYER is a signed set of replacement files
+# for userspace paths of the image (the patronus-cli multi-call binary, the /usr/libexec/patronus helpers, hostapd, shared
+# data), kept on the data volume and bind-mounted over the image's files early in every boot. Kernel, kernel modules,
+# firmware, the bootloader pieces (patronus-init/early/guard/flash, the keyring, gpgv) and /etc are never layered: those need a
+# new image through patronus-flash and its trial/boot-guard path.
+#
+#   patronus-pkg install <layer.tar[.xz]|-> [--activate] [--now] [--replace-current]
+#   patronus-pkg activate <id> [--now]       make a staged layer current (boot trial; --now = live, only for the web services)
+#   patronus-pkg confirm | rollback [--now] | drop-all [--now]
+#   patronus-pkg mount | confirm-boot        boot hooks (patronus early boot / its background confirm)
+#   patronus-pkg status [--json] | verify | list | prune
+#
+# Layer = tar (xz): `manifest`, `manifest.sig` (detached gpg signature of the manifest by the release key), `files/<abs path>`.
+# manifest lines: patronus-layer 1 | id <id> | name <n> | version <v> | board <glinet,gl-ax1800|any> | init <openrc|systemd|any> |
+#   restart <svc...|reboot> | need <sha256> <abs path of an image file the layer was linked against> |
+#   file <octal mode> <sha256> <size> <abs path>
+# Safety: signature (fail closed, same key and checks as patronus-flash) -> board/init match -> every path allowed and
+# already present in the image (a bind mount replaces, it cannot add) -> every hash and size -> drift check of the image files
+# the layer was built against -> space -> atomic rename into place. A new layer is a TRIAL: the early boot counts boots, a
+# background check confirms it after the web UI has answered for a while, and PKG_MAX_TRIALS unconfirmed boots (a hang, a
+# watchdog reset, a dead web UI) drop it, so the image's own files are back. The image itself is always the way back.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+PKG_DIR=${PKG_DIR:-/data/pkg}
+ROOT=${PKG_ROOT:-}                       # tests: prefix of every layered path
+REL=${PKG_RELEASE:-/etc/patronus-release}
+KEYRING=${PKG_KEYRING:-/usr/share/openpgp-keys/errantsolutions.gpg}
+MAX_MB=${PKG_MAX_MB:-40}                 # largest unpacked layer
+RESERVE_KB=${PKG_RESERVE_KB:-4096}       # always left free on the data volume
+MAX_TRIALS=${PKG_MAX_TRIALS:-2}
+CONFIRM_DELAY=${PKG_CONFIRM_DELAY:-120}
+HEALTH_ROUNDS=${PKG_HEALTH_ROUNDS:-3}
+HEALTH_GAP=${PKG_HEALTH_GAP:-5}
+LIVE_SVCS=${PKG_LIVE_SVCS:-patronus-web patronus-applyd}
+MNT=${PKG_MOUNTED:-/run/patronus-pkg.mounted}
+# paths a layer may replace (prefix match); DENY wins. The boot/flash/guard chain, the keyring and gpgv stay image-only.
+ALLOW="/usr/bin/ /usr/sbin/hostapd /usr/sbin/hostapd_cli /usr/libexec/patronus/ /usr/share/patronus/ /usr/lib/"
+DENY="/usr/libexec/patronus/early /usr/libexec/patronus/upgrade-install /usr/libexec/patronus/fwcheck.sh /usr/libexec/patronus/ubi-data /usr/libexec/patronus/mount-nor-data /usr/libexec/patronus/nor-kernel /usr/libexec/patronus/accounts-sync /usr/bin/gpgv /usr/share/patronus/accounts.d /usr/share/openpgp-keys /usr/sbin/patronus-pkg /usr/sbin/patronus-flash /usr/sbin/patronus-guard /usr/sbin/patronus-init /usr/bin/busybox /usr/lib/modules"
+
+say() { echo "patronus-pkg: $*"; }
+err() { echo "patronus-pkg: REFUSED: $*" >&2; }
+ev() { echo "$(date +%s 2>/dev/null) $*" >> "$PKG_DIR/events" 2>/dev/null; logger -t patronus-pkg "PATRONUS-PKG $*" 2>/dev/null; return 0; }
+sha() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+rel() { sed -n "s/^$1=//p" "$REL" 2>/dev/null | head -n1; }
+# atomic small-file write
+put() { printf '%s\n' "$2" > "$1.tmp" && sync && mv -f "$1.tmp" "$1"; }
+getk() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n1; }
+setstate() { # status trials reason
+  printf 'status=%s\ntrials=%s\nreason=%s\n' "$1" "$2" "$3" > "$PKG_DIR/state.tmp" && sync && mv -f "$PKG_DIR/state.tmp" "$PKG_DIR/state"; }
+cur() { cat "$PKG_DIR/current" 2>/dev/null; }
+prev() { cat "$PKG_DIR/previous" 2>/dev/null; }
+lay() { echo "$PKG_DIR/layers/$1"; }
+
+path_ok() { # absolute path allowed?
+  local p d a; p=$1
+  case "$p" in /*) ;; *) return 1;; esac
+  case "$p" in *[!A-Za-z0-9._/+-]*|*//*|*/../*|*/./*|*/..|*/.) return 1;; esac
+  for d in $DENY; do case "$p" in "$d"|"$d"/*) return 1;; esac; done
+  for a in $ALLOW; do case "$p" in "$a"*) return 0;; esac; done
+  return 1
+}
+
+# gpg signature of a manifest by the release key (the checks of patronus-flash: fail closed, revoked key refused)
+sig_ok() { # dir containing manifest + manifest.sig
+  local d g st; d=$1
+  [ -s "$d/manifest.sig" ] || { err "the layer is not signed: unsigned layers are never installed"; return 1; }
+  [ -s "$KEYRING" ] || { err "no release signing key on this box ($KEYRING)"; return 1; }
+  command -v gpgv >/dev/null 2>&1 || { err "gpgv is missing: cannot check the release signature"; return 1; }
+  g=$d/.gnupg; rm -rf "$g"; mkdir -p "$g" && chmod 700 "$g"
+  st=$(GNUPGHOME=$g gpgv --ignore-time-conflict --status-fd 1 --keyring "$KEYRING" "$d/manifest.sig" "$d/manifest" 2>/dev/null); rm -rf "$g"
+  case "$st" in *"[GNUPG:] REVKEYSIG "*) err "the layer is signed by a REVOKED release key"; return 1;; esac
+  case "$st" in *"[GNUPG:] VALIDSIG "*) return 0;; esac
+  err "release signature check FAILED: the layer was modified or is not signed by the Patronus release key"; return 1
+}
+
+# mf_check <manifest> <filesdir|""> : policy checks; with a files dir also hashes + sizes + no extra files
+mf_check() {
+  local m fd nf total id b mine i myi kw a b2 c d2 rest f n h s
+  m=$1; fd=$2; nf=0; total=0
+  [ "$(head -n1 "$m")" = "patronus-layer 1" ] || { err "not a patronus-layer 1 manifest"; return 1; }
+  id=$(sed -n 's/^id //p' "$m" | head -n1)
+  case "$id" in ''|*[!A-Za-z0-9._-]*) err "bad layer id"; return 1;; esac
+  b=$(sed -n 's/^board //p' "$m" | head -n1); mine=$(rel BOARD)
+  [ -n "$b" ] || { err "manifest names no board"; return 1; }
+  [ "$b" = any ] || [ "$b" = "$mine" ] || { err "layer is for board '$b', this unit is '$mine'"; return 1; }
+  i=$(sed -n 's/^init //p' "$m" | head -n1); myi=$(rel INIT)
+  case "$i" in ''|any) ;; *) [ "$i" = "$myi" ] || [ -z "$myi" ] || { err "layer is for init '$i', this unit runs '$myi'"; return 1; };; esac
+  while read -r kw a b2 c d2 rest; do
+    case "$kw" in
+      file)
+        path_ok "$d2" || { err "path not allowed for a layer: $d2"; return 1; }
+        case "$a" in [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;; *) err "bad mode for $d2"; return 1;; esac
+        [ -e "$ROOT$d2" ] || { err "$d2 is not in the image: a layer replaces files, it cannot add them"; return 1; }
+        [ -f "$ROOT$d2" ] || [ -L "$ROOT$d2" ] || { err "$d2 is not a file"; return 1; }
+        if [ -n "$fd" ]; then
+          f=$fd/files$d2
+          [ -f "$f" ] && [ ! -L "$f" ] || { err "member missing: $d2"; return 1; }
+          [ "$(sha "$f")" = "$b2" ] || { err "sha256 mismatch: $d2"; return 1; }
+          [ "$(wc -c < "$f")" = "$c" ] || { err "size mismatch: $d2"; return 1; }
+        fi
+        nf=$((nf+1)); total=$((total+c));;
+      need)
+        case "$b2" in /*) ;; *) err "bad need line"; return 1;; esac
+        h=$(sha "$ROOT$b2"); [ "$h" = "$a" ] || { err "DRIFT: the image file $b2 is not the one this layer was built against"; return 1; };;
+      restart) for s in $a $b2 $c $d2 $rest; do
+          case "$s" in reboot) ;; *[!a-z0-9-]*|'') err "bad restart name"; return 1;; esac; done;;
+      patronus-layer|id|name|version|board|init|'') ;;
+      *) err "unknown manifest line '$kw'"; return 1;;
+    esac
+  done < "$m"
+  [ $nf -gt 0 ] || { err "layer carries no files"; return 1; }
+  if [ -n "$fd" ]; then
+    n=$(cd "$fd/files" && find . -type f | wc -l)
+    [ "$n" = "$nf" ] || { err "layer has $n files but its manifest lists $nf"; return 1; }
+  fi
+  LAYER_BYTES=$total
+  return 0
+}
+
+avail_kb() { df -k "$1" 2>/dev/null | tail -n1 | awk '{print $(NF-2)}'; }
+
+# ---- bind mounts -----------------------------------------------------------------------------------------------------
+mounted_here() { case "$(cat /proc/mounts 2>/dev/null)" in *" $1 "*) return 0;; esac; return 1; }
+do_mount() { # layer-id
+  local l kw a b c d rest; l=$(lay "$1"); : > "$MNT.tmp"
+  while read -r kw a b c d rest; do [ "$kw" = file ] || continue
+    if [ -n "${PKG_FAKE_MOUNT:-}" ]; then echo "$d" >> "$MNT.tmp"; continue; fi
+    mount --bind "$l/files$d" "$ROOT$d" 2>/dev/null || { say "bind mount of $d failed"; rm -f "$MNT.tmp"; do_umount_list "$l"; return 1; }
+    echo "$d" >> "$MNT.tmp"
+  done < "$l/manifest"
+  cat "$MNT.tmp" >> "$MNT" 2>/dev/null; rm -f "$MNT.tmp"; return 0
+}
+do_umount_all() { # drop every bind mount this tool made (as many times as stacked)
+  local rc p n; [ -s "$MNT" ] || return 0
+  [ -z "${PKG_FAKE_MOUNT:-}" ] || { : > "$MNT"; return 0; }
+  rc=0
+  sort -r "$MNT" | while read -r p; do
+    n=0; while mounted_here "$ROOT$p" && [ $n -lt 8 ]; do umount "$ROOT$p" 2>/dev/null || { echo "busy: $p" >&2; break; }; n=$((n+1)); done; done
+  # anything still mounted keeps its entry
+  : > "$MNT.new"; while read -r p; do mounted_here "$ROOT$p" && echo "$p" >> "$MNT.new"; done < "$MNT"
+  mv -f "$MNT.new" "$MNT"; [ -s "$MNT" ] && rc=1; return $rc
+}
+do_umount_list() { local kw a b c d rest; while read -r kw a b c d rest; do [ "$kw" = file ] && umount "$ROOT$d" 2>/dev/null; done < "$1/manifest"; }
+
+svc() { # stop|start <name>
+  [ -z "${PKG_FAKE_SVC:-}" ] || { echo "$1 $2" >> "$PKG_FAKE_SVC"; return 0; }
+  if command -v rc-service >/dev/null 2>&1; then rc-service "$2" "$1" >/dev/null 2>&1
+  elif command -v systemctl >/dev/null 2>&1; then systemctl "$1" "$2.service" >/dev/null 2>&1; fi
+}
+layer_svcs() { sed -n 's/^restart //p' "$(lay "$1")/manifest" | tr ' ' '\n' | sed '/^$/d'; }
+live_ok() { # may layer $1 be applied without a reboot?
+  local s a ok
+  for s in $(layer_svcs "$1"); do
+    ok=; for a in $LIVE_SVCS; do [ "$a" = "$s" ] && ok=1; done
+    [ -n "$ok" ] || return 1; done
+  [ -n "$(layer_svcs "$1")" ] || return 1
+  return 0
+}
+
+health() { # one pass; PKG_HEALTH_CMD overrides, /etc/patronus/pkg-health is optional site policy
+  if [ -n "${PKG_HEALTH_CMD:-}" ]; then sh -c "$PKG_HEALTH_CMD"; return; fi
+  [ -x /etc/patronus/pkg-health ] && { /etc/patronus/pkg-health; return; }
+  pidof patronus-web >/dev/null 2>&1 || return 1
+  nc -w 3 127.0.0.1 443 </dev/null >/dev/null 2>&1
+}
+health_rounds() { local n; n=0; while [ $n -lt "$HEALTH_ROUNDS" ]; do health || return 1; n=$((n+1)); [ $n -lt "$HEALTH_ROUNDS" ] && sleep "$HEALTH_GAP"; done; return 0; }
+
+# ---- commands --------------------------------------------------------------------------------------------------------
+cmd_install() {
+  src=; act=; now=; repl=
+  for a in "$@"; do case "$a" in --activate) act=1;; --now) now=--now; act=1;; --replace-current) repl=1;; *) src=$a;; esac; done
+  [ -n "$src" ] || { err "usage: install <layer.tar[.xz]|-> [--activate] [--now] [--replace-current]"; return 2; }
+  mkdir -p "$PKG_DIR/layers"
+  rm -rf "$PKG_DIR"/.stage.*; S=$PKG_DIR/.stage.$$; mkdir -p "$S/x" || return 1
+  trap 'rm -rf "$S"' EXIT
+  # spool (bounded) on the data volume, not the 32 MB tmpfs; then look at the member list BEFORE anything is extracted
+  lim=$((MAX_MB*1024*1024))
+  if [ "$src" = - ]; then head -c $((lim+1)) > "$S/in"; else head -c $((lim+1)) < "$src" > "$S/in"; fi
+  [ "$(wc -c < "$S/in")" -le "$lim" ] || { err "layer larger than ${MAX_MB} MB"; return 1; }
+  # xz when it decodes as xz (a bounded decode: a bomb stops at the size limit), else a plain tar
+  if xz -dc < "$S/in" 2>/dev/null | head -c $((lim+1)) > "$S/in.tar" && [ -s "$S/in.tar" ]; then
+    [ "$(wc -c < "$S/in.tar")" -le "$lim" ] || { err "layer unpacks larger than ${MAX_MB} MB"; return 1; }
+  else mv "$S/in" "$S/in.tar"; fi
+  rm -f "$S/in"
+  tar -tvf "$S/in.tar" > "$S/list" 2>/dev/null || { err "not a tar archive"; return 1; }
+  bad=$(awk '$1 !~ /^[-d]/ {print "special member: " $NF} $NF ~ /(^|\/)\.\.(\/|$)/ || $NF ~ /^\// {print "unsafe name: " $NF}' "$S/list" | head -n1)
+  [ -z "$bad" ] || { err "$bad"; return 1; }
+  tar -xf "$S/in.tar" -C "$S/x" 2>/dev/null || { err "cannot unpack the layer"; return 1; }
+  rm -f "$S/in.tar"
+  [ -f "$S/x/manifest" ] || { err "no manifest"; return 1; }
+  sig_ok "$S/x" || return 1
+  mf_check "$S/x/manifest" "$S/x" || return 1
+  id=$(sed -n 's/^id //p' "$S/x/manifest" | head -n1)
+  if [ -d "$(lay "$id")" ]; then say "layer $id is already staged"; if [ -n "$act" ]; then cmd_activate "$id" $now; return $?; fi; return 0; fi
+  # space: everything but the current layer is released first (the image is the way back); the current one is only
+  # released with --replace-current, which goes back to the image files, installs, and activates the new one
+  need_kb=$(( (LAYER_BYTES + 1023) / 1024 + RESERVE_KB ))
+  av=$(avail_kb "$PKG_DIR"); [ -n "${PKG_FREE_KB:-}" ] && av=$PKG_FREE_KB
+  c=$(cur); p=$(prev)
+  if [ "${av:-0}" -lt "$need_kb" ]; then
+    for old in "$PKG_DIR"/layers/*; do [ -d "$old" ] || continue; o=${old##*/}; [ "$o" = "$c" ] && continue
+      rm -rf "$old"; done; [ -n "$p" ] && [ "$p" != "$c" ] && rm -f "$PKG_DIR/previous"
+    av=$(avail_kb "$PKG_DIR"); [ -n "${PKG_FREE_KB:-}" ] && av=$PKG_FREE_KB
+  fi
+  if [ "${av:-0}" -lt "$need_kb" ] && [ -n "$c" ] && [ -n "$repl" ]; then
+    say "replacing the current layer $c: back to the image files first"
+    cmd_rollback --now >/dev/null 2>&1; rm -rf "$(lay "$c")"; rm -f "$PKG_DIR/previous"
+    av=$(avail_kb "$PKG_DIR"); [ -n "${PKG_FREE_KB:-}" ] && av=$PKG_FREE_KB
+  fi
+  if [ "${av:-0}" -lt "$need_kb" ]; then
+    err "not enough space on the data volume: need ${need_kb} KiB (layer $(( (LAYER_BYTES+1023)/1024 )) KiB + ${RESERVE_KB} KiB reserve), have ${av:-?} KiB${c:+; the current layer $c holds space: --replace-current drops it first}"; return 1; fi
+  mv "$S/x" "$(lay "$id")" || return 1; sync
+  ev "staged $id ($(( (LAYER_BYTES+1023)/1024 )) KiB)"
+  say "staged $id"
+  if [ -n "$act" ]; then cmd_activate "$id" $now; return $?; fi
+  return 0
+}
+
+cmd_activate() {
+  id=$1; now=; [ "${2:-}" = --now ] && now=1
+  [ -d "$(lay "$id")" ] || { err "no staged layer $id"; return 1; }
+  l=$(lay "$id")
+  sig_ok "$l" || return 1
+  mf_check "$l/manifest" "$l" || return 1
+  if [ -n "$now" ] && ! live_ok "$id"; then
+    err "layer $id restarts $(layer_svcs "$id" | tr '\n' ' ')which cannot be restarted on a live unit (only: $LIVE_SVCS): activating it at the next boot instead"; now=; fi
+  c=$(cur)
+  [ "$c" = "$id" ] || { [ -n "$c" ] && put "$PKG_DIR/previous" "$c"; }
+  put "$PKG_DIR/current" "$id"; setstate trial 0 ""
+  ev "activated $id (trial)"
+  if [ -z "$now" ]; then say "layer $id is current and starts with the next boot (trial: unconfirmed after $MAX_TRIALS boots drops it)"; return 0; fi
+  for s in $(layer_svcs "$id"); do svc stop "$s"; done
+  do_umount_all
+  if do_mount "$id" && { for s in $(layer_svcs "$id"); do svc start "$s"; done; sleep "${PKG_SETTLE:-3}"; health_rounds; }; then
+    setstate ok 0 ""; ev "confirmed $id (live)"; say "layer $id is live and healthy"; return 0
+  fi
+  err "layer $id failed its health check: going back"
+  for s in $(layer_svcs "$id"); do svc stop "$s"; done
+  do_umount_all
+  pv=$(prev); if [ -n "$pv" ] && [ "$pv" != "$id" ] && [ -d "$(lay "$pv")" ]; then put "$PKG_DIR/current" "$pv"; setstate ok 0 ""; do_mount "$pv"; else rm -f "$PKG_DIR/current"; setstate reverted 0 "live health check failed: $id"; fi
+  for s in $(layer_svcs "$id"); do svc start "$s"; done
+  ev "revert $id: live health check failed"; return 1
+}
+
+cmd_confirm() { c=$(cur); [ -n "$c" ] || { say "no layer"; return 0; }; setstate ok 0 ""; ev "confirmed $c"; say "layer $c confirmed"; }
+
+cmd_rollback() { # previous layer, or the image itself
+  now=; [ "${1:-}" = --now ] && now=1
+  c=$(cur); [ -n "$c" ] || { say "no layer is active: the image files are in use"; return 0; }
+  pv=$(prev)
+  if [ -n "$now" ]; then
+    for s in $(layer_svcs "$c"); do svc stop "$s"; done
+    do_umount_all || say "some mounts are busy; they clear at the next boot"
+  fi
+  if [ -n "$pv" ] && [ "$pv" != "$c" ] && [ -d "$(lay "$pv")" ]; then put "$PKG_DIR/current" "$pv"; rm -f "$PKG_DIR/previous"; setstate ok 0 ""; [ -n "$now" ] && do_mount "$pv"
+  else rm -f "$PKG_DIR/current" "$PKG_DIR/previous"; setstate reverted 0 "rolled back by hand"; fi
+  [ -n "$now" ] && for s in $(layer_svcs "$c"); do svc start "$s"; done
+  ev "rollback from $c${pv:+ to $pv}"; say "rolled back from $c to ${pv:-the image files}${now:+ (live)}${now:- (takes effect at the next boot)}"
+}
+
+cmd_drop_all() { cmd_rollback "$@"; c=$(cur); [ -z "$c" ] && rm -rf "$PKG_DIR/layers" "$PKG_DIR/previous"; }
+
+cmd_mount() { # early boot: called after the data volume is up and BEFORE any service
+  c=$(cur); [ -n "$c" ] || return 0
+  : > "$MNT"
+  st=$(getk "$PKG_DIR/state" status); tr=$(getk "$PKG_DIR/state" trials); tr=${tr:-0}
+  l=$(lay "$c")
+  if [ ! -d "$l" ]; then ev "current layer $c missing: image files"; rm -f "$PKG_DIR/current"; return 0; fi
+  if [ "$st" = trial ]; then
+    tr=$((tr+1))
+    if [ "$tr" -gt "$MAX_TRIALS" ]; then
+      ev "revert $c: $((tr-1)) trial boots without confirmation"
+      pv=$(prev); rm -f "$PKG_DIR/current"
+      if [ -n "$pv" ] && [ "$pv" != "$c" ] && [ -d "$(lay "$pv")" ]; then put "$PKG_DIR/current" "$pv"; rm -f "$PKG_DIR/previous"; c=$pv; l=$(lay "$c"); setstate ok 0 ""
+      else rm -f "$PKG_DIR/previous"; setstate reverted 0 "layer $c never confirmed"; say "layer $c dropped (never confirmed): image files in use"; return 0; fi
+      st=ok
+    else setstate trial "$tr" ""; fi
+  fi
+  # drift: the board, the init and the image files it was built against must still be what the layer expects; sizes of its own files
+  if ! sig_ok "$l" >/dev/null 2>&1 || ! mf_check "$l/manifest" "" >/dev/null 2>"$PKG_DIR/.why"; then
+    why=$(head -n1 "$PKG_DIR/.why" 2>/dev/null); rm -f "$PKG_DIR/.why"
+    setstate drifted 0 "${why:-signature}"; ev "drift $c: ${why:-signature check failed}: image files in use"; say "layer $c not applied: ${why:-signature check failed}"; return 0; fi
+  rm -f "$PKG_DIR/.why"
+  bad=; while read -r kw a b sz d rest; do [ "$kw" = file ] || continue; [ "$(wc -c < "$l/files$d" 2>/dev/null)" = "$sz" ] || bad=$d; done < "$l/manifest"
+  if [ -n "$bad" ]; then setstate drifted 0 "layer file damaged: $bad"; ev "drift $c: damaged $bad"; say "layer $c not applied: damaged $bad"; return 0; fi
+  do_mount "$c" || { setstate drifted 0 "mount failed"; ev "mount failed $c"; return 0; }
+  say "layer $c mounted"
+  if [ "$st" = trial ] && [ "$CONFIRM_DELAY" != off ]; then
+    ( sleep "$CONFIRM_DELAY"; "$0" confirm-boot ) >/dev/null 2>&1 &
+  fi
+  return 0
+}
+
+cmd_confirm_boot() { # background after a trial boot: the web UI must stay healthy, else the layer is dropped and the unit restarts
+  [ "$(getk "$PKG_DIR/state" status)" = trial ] || return 0
+  c=$(cur)
+  if health_rounds; then setstate ok 0 ""; ev "confirmed $c (boot)"; return 0; fi
+  ev "revert $c: unhealthy after boot"
+  pv=$(prev); rm -f "$PKG_DIR/current"
+  if [ -n "$pv" ] && [ -d "$(lay "$pv")" ]; then put "$PKG_DIR/current" "$pv"; rm -f "$PKG_DIR/previous"; setstate ok 0 ""; else rm -f "$PKG_DIR/previous"; setstate reverted 0 "layer $c unhealthy after boot"; fi
+  [ -n "${PKG_NO_REBOOT:-}" ] || reboot
+}
+
+cmd_verify() { # full drift check of the current layer: signature, every hash, the image files it was built against
+  c=$(cur); [ -n "$c" ] || { say "no layer active (image files)"; return 0; }
+  l=$(lay "$c"); rc=0
+  sig_ok "$l" || rc=1
+  mf_check "$l/manifest" "$l" || rc=1
+  # layered files in use must be the layer's: compare through the live paths too when mounted
+  while read -r kw a h sz d rest; do [ "$kw" = file ] || continue
+    if mounted_here "$ROOT$d"; then [ "$(sha "$ROOT$d")" = "$h" ] || { echo "DRIFT: live $d differs from the layer"; rc=1; }; fi; done < "$l/manifest"
+  [ $rc = 0 ] && say "layer $c verified: signature, hashes and image files unchanged" || say "layer $c: DRIFT or damage found"
+  return $rc
+}
+
+cmd_list() { for d in "$PKG_DIR"/layers/*; do [ -d "$d" ] || continue; i=${d##*/}; m=; [ "$i" = "$(cur)" ] && m=" (current)"; [ "$i" = "$(prev)" ] && m=" (previous)"
+    echo "$i $(sed -n 's/^version //p' "$d/manifest" | head -n1) $(du -sk "$d" | cut -f1)KiB$m"; done; }
+cmd_prune() { c=$(cur); p=$(prev); for d in "$PKG_DIR"/layers/*; do [ -d "$d" ] || continue; i=${d##*/}; [ "$i" = "$c" ] || [ "$i" = "$p" ] || { rm -rf "$d"; say "pruned $i"; }; done; }
+
+cmd_status() {
+  c=$(cur); st=$(getk "$PKG_DIR/state" status); tr=$(getk "$PKG_DIR/state" trials); rs=$(getk "$PKG_DIR/state" reason)
+  av=$(avail_kb "$PKG_DIR")
+  nm=0; [ -s "$MNT" ] && nm=$(wc -l < "$MNT")
+  if [ "${1:-}" = --json ]; then
+    printf '{"layer":"%s","previous":"%s","status":"%s","trials":%s,"reason":"%s","mounted_files":%s,"data_free_kib":%s,"build":"%s"}\n' \
+      "$c" "$(prev)" "${st:-none}" "${tr:-0}" "$rs" "$nm" "${av:-0}" "$(rel BUILD)"
+  else
+    echo "image build: $(rel BUILD)"; echo "layer: ${c:-none (image files)}  status: ${st:-none}  trials: ${tr:-0}${rs:+  reason: $rs}"
+    echo "previous: $(prev)"; echo "files bind-mounted now: $nm  data free: ${av:-?} KiB"
+    [ -f "$PKG_DIR/events" ] && { echo "last events:"; tail -n 5 "$PKG_DIR/events" | sed 's/^/  /'; }
+  fi
+}
+
+[ "${1:-}" = path-ok ] && { path_ok "${2:-}"; exit $?; }   # build side (mk-layer.sh -F): the same allow/deny policy
+mkdir -p "$PKG_DIR" 2>/dev/null
+case "${1:-}" in
+  install) shift; cmd_install "$@";;
+  activate) shift; cmd_activate "$@";;
+  confirm) cmd_confirm;;
+  rollback) shift; cmd_rollback "$@";;
+  drop-all) shift; cmd_drop_all "$@";;
+  mount) cmd_mount;;
+  confirm-boot) cmd_confirm_boot;;
+  verify|drift) cmd_verify;;
+  status) shift; cmd_status "$@";;
+  list) cmd_list;;
+  prune) cmd_prune;;
+  *) sed -n '/^#   patronus-pkg/p' "$0" | sed 's/^#//'; exit 2;;
+esac

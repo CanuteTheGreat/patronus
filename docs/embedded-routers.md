@@ -2066,3 +2066,79 @@ Proof: host tests (`tests/run.sh`: check-rootfs refuses dropbear, a missing CA, 
 watching a missing service) and the QEMU gate on both inits (CA-signed key not in authorized_keys logs in; an unsigned key and passwords are
 refused; a key listed in authorized_keys works and stops working once removed; the banner shows before login; host key fingerprints equal the
 dropbear keys and persist across reboot; health probe; bad drop-in -> safe config; sizes/RSS recorded in `sshd-numbers.txt`).
+
+### 12.23 Updating without a new image (2026-12-07, `ci/embedded-common/patronus-pkg`, `mk-layer.sh`, `tests/pkg-test.sh`)
+
+Owner ask: every Gentoo-based Patronus box should update through the package manager without a new image. What that can honestly mean on
+the two embedded units, measured read-only on the live units on 2026-12-07 (no write, no restart):
+
+| | GL-AX1800 (.10 / .11) | Slate (NAND build) |
+|---|---|---|
+| root | squashfs, `/dev/root` 18.3M of 18.3M (100%) | squashfs, 19.5M of 19.5M (100%) |
+| persistent volume | `/data` ubifs 49.3M, free 35.7M (.10) / 29.9M (.11) | `/data` ubifs 20.4M, free 16.4M |
+| RAM total / available | 408 MB / 82 and 92 MB | 117 MB / 65 MB |
+| `patronus-cli` (web + CLI, one file) | 17,032,400 B (xz -6 6.2 MB, gzip 8.2 MB, lzo-class 11.3 MB) | 15,517,652 B |
+| package manager on the box | none: no `apk`, no `/etc/apk`, no `/lib/apk` (`stage-rootfs.sh` deletes them from the root) | none: no portage, no `/var/db/pkg`, no python |
+| root userland | Alpine apks + OpenWrt kernel | Gentoo crossdev (mips musl) |
+
+- **A package manager ON the box is not feasible on either unit.** Portage on the Slate needs python and portage themselves: measured in the
+  tier's own builder (`qsize`, mips-unknown-linux-musl crossdev) dev-lang/python 58 MiB + sys-apps/portage 19 MiB = 77 MiB installed (python 3.14's
+  library tree alone is 172 MB), against a 19.5 MB root that is 100% full and 16.4 MB of free settings volume. `apk` on the AX1800 would be
+  small (a few MB) but there is no package database in the root to update (the root is a build artefact, its apk metadata is deleted), and a
+  second apk root on `/data` would duplicate every shared library inside a 30-36 MB volume. So there is no on-device `emerge -K` and no
+  `apk upgrade`: the honest equivalent is a *package-level updater* that installs signed, prebuilt files from the same build, and keeps the image
+  as the way back.
+- **Layers (`patronus-pkg`).** A layer is a signed set of replacement files for userspace paths of the image: the `patronus-cli` multi-call
+  binary (web UI, CLI, applyd), the `/usr/libexec/patronus/*` helpers, `hostapd`, `/usr/share/patronus`, extra shared libraries under
+  `/usr/lib`. The layer lives on the data volume (`/data/pkg/layers/<id>`) and the early boot bind-mounts its files over the image's files
+  (`patronus-pkg mount`, right after the data volume and the overlays, before any service). It replaces files, it cannot add them (a bind mount needs an
+  existing target); that limit is checked at build and at install.
+  - Format: a tar (xz) with `manifest`, `manifest.sig` (detached signature of the manifest by the release key, the same key and the same
+    checks as `patronus-flash`: fail closed, revoked key refused, no gpgv = refused) and `files/<abs path>`. The manifest lists every file with
+    mode, sha256 and size, the board and init it is for, the services to restart, and `need` lines: sha256 of the image files (shared libraries) the
+    new binary was linked against.
+  - Built by `ci/embedded-common/mk-layer.sh` (needs the signing key; `-R` is the unpacked image root the layer is for, `-N` the `need` files).
+    The Slate's tier is Gentoo, so `mk-layer.sh -G <binpkg.gpkg.tar> -F -R <root>` turns a Gentoo binary package (`BINPKG_FORMAT=gpkg
+    BINPKG_COMPRESS=xz`, from `quickpkg` or the tier's binhost; the gpkg Manifest hash is checked) into a layer, keeping only the files the image
+    has and layers may touch (the rest is listed). The AX1800's tier is apk-built: its layers are staged from the same build output as the image.
+  - Policy (`path-ok`, shared by build and box): allowed `/usr/bin`, `/usr/sbin/hostapd`, `/usr/libexec/patronus`, `/usr/share/patronus`,
+    `/usr/lib`; never the boot/flash/guard chain (`early`, `upgrade-install`, `fwcheck.sh`, `patronus-init/flash/guard/pkg`, `gpgv`, the keyring,
+    `accounts.d`), `/etc` (a persisted overlay), `/boot`, kernel modules, firmware. Those need a new image through `patronus-flash` and its
+    boot-guard trial: this is where the kernel, modules, Wi-Fi firmware, bootloader pieces and anything that changes the guard itself stay.
+  - Install order, each step fails closed and leaves the unit as it was: spool (bounded, on the data volume, not the 32 MB `/tmp`) -> member
+    list checked before anything is unpacked (no symlinks/devices/`..`) -> signature -> board/init -> every path allowed and present in the image
+    -> sha256 and size of every file, no extra files -> `need` drift check against the running image -> space (`layer + 4 MiB reserve`;
+    older layers are released first, the current one only with `--replace-current`) -> atomic rename into `layers/<id>`.
+  - Activate: `activate <id>` is a **trial** that takes effect at the next boot; the early boot counts boots and a background check confirms
+    the layer once the web UI has answered `PKG_HEALTH_ROUNDS` times (default 120 s after boot). `PKG_MAX_TRIALS` (2) unconfirmed boots
+    (a hang, a watchdog reset, a dead web UI) drop the layer, and the previous confirmed layer (or the image's own files) is back. A health
+    failure after boot drops it and restarts the unit. `activate <id> --now` is live and only for layers that restart `patronus-web` /
+    `patronus-applyd`: stop, bind, start, health rounds, and a failing check goes back at once without a restart. Layers that need a
+    `hostapd` or reboot restart are never live: on a house AP they wait for the 01:00-05:00 window like every other radio restart.
+  - Drift: at every boot and in `patronus-pkg verify` a layer is applied only if the signature still verifies, the board and init match, the
+    `need` files of the image are still the ones it was built against and its own files are intact. A new image that changes a library under a
+    layer therefore turns the layer off (`status: drifted`, reason recorded, log line `PATRONUS-PKG drift ...`) instead of loading a binary
+    into the wrong libraries. After a full image flash the layer is dropped by that same check or is simply older than the image: `drop-all`.
+  - Events go to `/data/pkg/events` and syslog (tag `patronus-pkg`, `PATRONUS-PKG <event>`; deliberately not the `PATRONUS-RESET/REVERT`
+    lines the Rustinion detectors match).
+- **Fit, with the measured numbers.** A full `patronus-cli` layer is 17.0 MB raw on the AX1800: it fits next to the image on both units
+  (29.9 MB free on the worse one; ubifs compresses, the lzo-class estimate is 11.3 MB, and the check uses the conservative uncompressed
+  size plus 4 MiB) but a second full layer does not (17.0 + 17.0 > 29.9): a replacement goes through `install --replace-current` (back to the
+  image's files, web restarts, then the new layer), so there is never more than one full binary on the volume. The Slate NAND's 16.4 MB free does
+  NOT fit a 15.5 MB binary with the 4 MiB reserve: on that unit layers are limited to helpers, scripts, hostapd and libraries (hundreds of KB)
+  until the next image makes `patronus_data` larger; a `patronus-cli` update there still goes through the image path. The Slate NOR build has
+  no gpgv (docs 6i: it does not fit the 16 MiB part), so `patronus-pkg` refuses everything there (fail closed); it gets layers with the same
+  in-binary Ed25519 verifier that `patronus-flash` is waiting for.
+- **What was NOT done.** No live AP or Slate was written to, flashed or restarted (read-only `df`, `free`, `ls`, `cat` of non-secret files only).
+  The AX1800's own QEMU gate does not exercise layers yet; the Slate QEMU gate does (below). The early-boot hook ships in the next image: until a unit runs an
+  image that contains `patronus-pkg`, layers cannot be used on it, so the first adoption is one normal guarded image flash in the maintenance window.
+  No automatic fetch yet: `patronus-pkg install <file>` takes a layer pushed to the box (or streamed on stdin); a pull from a binhost URL
+  (signature checked after download exactly as above) and a web Firmware-page "Package layer" upload are follow-ups, as is the Slate NOR verifier.
+- **Proof.** `ci/embedded-common/tests/pkg-test.sh` (59 checks, run by both tier suites, real throwaway gpg keys, real signed layers, busybox ash
+  verified): good layer, unsigned / foreign key / modified manifest / tampered file / wrong board / boot-chain path / `/etc` / file not in the image /
+  symlink member / extra member / oversize / no space / drift all refused with the reason and nothing staged; trial counting and drop after two
+  unconfirmed boots; confirm; unhealthy-after-boot drop; layer-after-layer fallback to the previous confirmed layer; drift at boot (library
+  changed, board changed, damaged layer file); live activation with the exact stop/start sequence, failed health goes back; hostapd-class layers never
+  live; real bind mounts in a private mount namespace; Gentoo gpkg to layer. Gentoo binpkg proof in the tier's builder (rw-man-07,
+  `pembed-slate-img:ci`): `quickpkg net-wireless/hostapd` (gpkg+xz, 573,440 B) -> `mk-layer.sh -G -F -R /rootfs` (12 non-layerable `/etc` files listed and
+  skipped; layer 539,588 B signed) -> `patronus-pkg install --activate` against the real MIPS root tree -> `mount` and `verify` pass.

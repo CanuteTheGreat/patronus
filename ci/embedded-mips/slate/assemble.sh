@@ -215,6 +215,8 @@ U=$UNIT_DIR
 install -m600 "$U/authorized_keys" "$R/root/.ssh/authorized_keys"; chmod 700 "$R/root/.ssh"
 # package-managed login accounts (ACCOUNTS_DIR, e.g. the owner's from the private overlay): reconciled into the live /etc at every boot
 install -m755 "$HERE/../../embedded-common/accounts-sync" "$R/usr/libexec/patronus/accounts-sync"
+# signed package layers (userspace updates without a new image; docs "Updating without a new image")
+install -m755 "$HERE/../../embedded-common/patronus-pkg" "$R/usr/sbin/patronus-pkg"
 if [ -n "${ACCOUNTS_DIR:-}" ]; then
   [ -d "$ACCOUNTS_DIR" ] || { echo "assemble.sh: ACCOUNTS_DIR $ACCOUNTS_DIR is not a directory"; exit 2; }
   mkdir -p "$R/usr/share/patronus"; rm -rf "$R/usr/share/patronus/accounts.d"; cp -a "$ACCOUNTS_DIR" "$R/usr/share/patronus/accounts.d"

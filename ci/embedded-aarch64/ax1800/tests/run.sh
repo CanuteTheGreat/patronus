@@ -57,8 +57,8 @@ mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/bin" "$r/sbin" "$r/usr/bin" "
            usr/sbin/hostapd usr/sbin/sshd usr/lib/ssh/sshd-session usr/lib/ssh/sshd-auth usr/lib/ssh/sftp-server usr/bin/ssh-keygen usr/bin/dropbearconvert usr/bin/patronus-cli lib/firmware/ath11k/IPQ6018/hw1.0/board-2.bin lib/firmware/IPQ6018/q6_fw.mdt \
            lib/firmware/IPQ6018/m3_fw.mdt lib/firmware/regulatory.db usr/libexec/patronus/etph-run usr/libexec/patronus/ap-guest usr/libexec/patronus/ap-coord usr/libexec/patronus/ap-steer usr/libexec/patronus/ap-chan usr/libexec/patronus/ap-event usr/libexec/patronus/wifi-guard usr/libexec/patronus/ap-addr \
            usr/libexec/patronus/leds usr/libexec/patronus/restart-schedule usr/libexec/patronus/scheduled-restart usr/bin/gpgv usr/bin/ssl_client usr/libexec/patronus/accounts-sync \
-           usr/sbin/patronus-guard usr/bin/fw_printenv etc/patronus/boot-guard.board etc/patronus/boot-guard.conf; do : > "$r/$f"; chmod +x "$r/$f"; done
-  ln -s fw_printenv "$r/usr/bin/fw_setenv"
+           usr/sbin/patronus-guard usr/sbin/patronus-pkg usr/bin/fw_printenv etc/patronus/boot-guard.board etc/patronus/boot-guard.conf; do : > "$r/$f"; chmod +x "$r/$f"; done
+  ln -s fw_printenv "$r/usr/bin/fw_setenv"; echo "patronus-pkg mount" > "$r/usr/libexec/patronus/early"
   ln -s patronus-cli "$r/usr/bin/patronus-web"; cp "$O/etc/patronus/board.sh" "$O/etc/patronus/embedded.env" "$r/etc/patronus/"
   cp "$O/usr/libexec/patronus/early" "$O/usr/libexec/patronus/ath11k-caldata" "$r/usr/libexec/patronus/"
   for b in ubinfo ubimkvol ubirmvol ubirsvol ubiupdatevol ubiblock iw ip sha256sum pivot_root; do ln -s /bin/busybox "$r/usr/sbin/$b"; done
@@ -1547,6 +1547,9 @@ apft_env; printf 'SEC_h=wpa3\n' >> $F/ap.env; apft enable h > $F/out5 2>&1; [ $?
 apft_env; echo 'FT_h=1' >> $F/ap.env; : > $F/restarts; apft disable h > /dev/null 2>&1; ! grep -q FT_h $F/ap.env && [ "$(wc -l < $F/restarts)" = 1 ] && ok "ap-ft disable: FT_<id> removed, radios restarted" || no "ap-ft disable"
 
 # 4. package-managed accounts (shared with the Slate)
+if out=$(sh "$D/../../embedded-common/tests/pkg-test.sh" 2>&1); then ok "patronus-pkg (signed package layers): $(echo "$out" | tail -1)"; else no "patronus-pkg tests"; echo "$out" | grep FAIL | sed 's/^/    /'; fi
+r=$(mkroot nopkg); rm "$r/usr/sbin/patronus-pkg"; tn "check-rootfs: rejects an image without patronus-pkg" $CR "$r"
+r=$(mkroot pkgnoearly); : > "$r/usr/libexec/patronus/early"; tn "check-rootfs: rejects an image whose early boot never mounts the package layer" $CR "$r"
 if out=$(sh "$D/../../embedded-common/tests/accounts-sync.sh" 2>&1); then ok "accounts-sync: $(echo "$out" | tail -1)"; else no "accounts-sync tests"; echo "$out" | grep FAIL | sed 's/^/    /'; fi
 
 # 5. health supervisor (shared with the Slate)

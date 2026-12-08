@@ -540,6 +540,60 @@ def fw_bad(name, msg):
     Rok(f"rm -f {FWT}")
 
 
+# ------------------------------------------------------------------ signed package layers (patronus-pkg: userspace files without a new image)
+LAY = os.path.join(B, INIT, "layers")
+LAYT = "/data/layer.tar.xz"
+GATE_MARK = "patronus-pkg-gate-layer"
+
+
+def lay_push(name):
+    p = subprocess.run(["scp", "-O", "-q"] + SSHO + ["-P", str(SSHP), os.path.join(LAY, name), "root@127.0.0.1:" + LAYT], capture_output=True, text=True, timeout=300)
+    need(p.returncode == 0, f"scp {name}: {p.stderr[-300:]}")
+
+
+def lay_refused(name, msg):
+    lay_push(name + ".tar.xz")
+    rc, o = R(f"patronus-pkg install {LAYT} --activate --now", timeout=300)
+    need(rc != 0 and msg in o, f"layer {name}: rc={rc} (wanted a refusal naming '{msg}'): {o[-400:]}")
+    rc, st = R("patronus-pkg status")
+    need("layer: none" in st, f"a refused layer ({name}) changed the unit: {st[-300:]}")
+    need(R(f"grep -F {GATE_MARK} /usr/libexec/patronus/board-settings")[0] != 0, f"the image's file changed after refusing {name}")
+    Rok(f"rm -f {LAYT}")
+
+
+def layers_boot1():
+    if not os.path.isdir(LAY):
+        out("SKIP: no layers in the bundle"); return
+    lay_refused("foreign", "signature check FAILED")                      # shipped keyring = the release key only
+    lay_refused("unsigned", "not signed")
+    lay_refused("tampered", "sha256 mismatch")
+    lay_refused("wrongboard", "this unit is")
+    lay_push("good.tar.xz")
+    t = time.time()
+    rc, o = R(f"PKG_SETTLE=5 PKG_HEALTH_GAP=3 patronus-pkg install {LAYT} --activate --now", timeout=600)
+    GM("layer_live_secs", int(time.time() - t))
+    need(rc == 0 and "is live and healthy" in o, f"live activation: rc={rc}: {o[-500:]}")
+    Rok(f"grep -F {GATE_MARK} /usr/libexec/patronus/board-settings")
+    Rok("grep ' /usr/libexec/patronus/board-settings ' /proc/mounts")
+    c, t_, _ = web("GET", "/", auth=False); need(c in (200, 302, 303, 307, 308), f"web UI after the layer went live: {c}")
+    rc, st = R("patronus-pkg status"); need("status: ok" in st and "gate-1" in st, f"status after activation: {st[-300:]}")
+    rc, v = R("patronus-pkg verify"); need(rc == 0, f"verify: {v[-300:]}")
+    Rok(f"rm -f {LAYT}")
+
+
+def layers_boot2():
+    if not os.path.isdir(LAY): return
+    Rok(f"grep -F {GATE_MARK} /usr/libexec/patronus/board-settings")      # the layer came back from the data volume at boot, before any service
+    rc, st = R("patronus-pkg status"); need("gate-1" in st and "status: ok" in st, f"layer state after the restart: {st[-300:]}")
+    rc, v = R("patronus-pkg verify"); need(rc == 0, f"verify after the restart: {v[-300:]}")
+    # the way back: live rollback restores the image's own file and the web UI keeps answering
+    rc, o = R("patronus-pkg rollback --now", timeout=300); need(rc == 0, f"rollback: {o[-300:]}")
+    need(R(f"grep -F {GATE_MARK} /usr/libexec/patronus/board-settings")[0] != 0, "layer file still visible after rollback")
+    need(R("grep ' /usr/libexec/patronus/board-settings ' /proc/mounts")[0] != 0, "bind mount still there after rollback")
+    time.sleep(8); c, t_, _ = web("GET", "/", auth=False); need(c in (200, 302, 303, 307, 308), f"web UI after the rollback: {c}")
+    rc, st = R("patronus-pkg status"); need("layer: none" in st, f"status after rollback: {st[-300:]}")
+
+
 def main():
     global LANC, COOKIE
     shutil.copy(os.path.join(B, INIT, "root.img"), os.path.join(W, "root.img"))
@@ -559,6 +613,7 @@ def main():
     for name, msg in (("unsigned", "not signed"), ("tampered", "signature check FAILED"), ("foreign", "signature check FAILED"),
                       ("rootswap", "does not match the signed"), ("wrongboard", "does not list"), ("extra", "unexpected tar member")):
         check(f"boot 1: release signature: a {name} image is refused by check and by root, nothing written", lambda n=name, m=msg: fw_bad(n, m))
+    check("boot 1: package layers: foreign/unsigned/tampered/other-board layers refused; a signed layer goes live (bind mount, web restarted, health ok)", layers_boot1)
     check("boot 1: router role: first-run claim (setup code; weak, mismatch, second claim refused) and login", first_run)
     check("boot 1: web UI on 443 and the plain-http redirect on 80, both listening", web_ports)
     check("boot 1: boot guard armed, `patronus-guard ok` confirms the boot", boot_guard)
@@ -586,6 +641,7 @@ def main():
     LANC.connect()
     check("boot 2: boot markers, settings disk mounted", times)
     check("boot 2: login message and pre-login banner", motd_banner)
+    check("boot 2: package layer applied by the early boot from the data volume, then rolled back live to the image's file", layers_boot2)
     check("boot 2: previous boot log survived restart", lambda: Rok("patronus logs --previous-boot | grep -F slate-clean-reboot"))
     check(f"boot 2: init system {INIT}: PID 1, every service up, 0 crashed/failed", lambda: init_checks("boot2"))
 

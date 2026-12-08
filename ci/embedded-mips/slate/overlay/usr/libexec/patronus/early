@@ -45,6 +45,8 @@ for d in etc var/lib root; do n=$(echo $d | tr / -); mkdir -p /data/overlay/$n /
 mkdir -p /var/lib/patronus /var/lib/misc /data/tls
 # package-managed login accounts of this image (owner account, keys): reconciled into the persisted /etc
 [ -x /usr/libexec/patronus/accounts-sync ] && /usr/libexec/patronus/accounts-sync 2>&1 | while IFS= read -r l; do mark "$l"; done
+# signed package layers on the data volume (patronus-pkg: userspace files bind-mounted over the read-only image, boot trial + drop)
+[ -x /usr/sbin/patronus-pkg ] && /usr/sbin/patronus-pkg mount 2>&1 | while IFS= read -r l; do mark "$l"; done
 [ -s /etc/hostname ] && hostname "$(head -n1 /etc/hostname)"   # the image's own /etc/hostname (UNIT_HOSTNAME in unit.conf, else the hw profile), or the user's later edit
 mark data-mounted
 

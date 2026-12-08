@@ -114,6 +114,8 @@ for s in dnsmasq patronus-dhcpd patronus-dnsd; do
 [ "${ROLE:-}" = ap ] || fail "board.sh must set ROLE=ap"
 grep -qx 'PATRONUS_DEVICE_ROLE=ap' "$R/etc/patronus/embedded.env" || fail "embedded.env must set PATRONUS_DEVICE_ROLE=ap (board.sh ROLE=ap): the web UI would offer the router wizard"
 [ -x "$R/usr/libexec/patronus/accounts-sync" ] || fail "missing /usr/libexec/patronus/accounts-sync (package-managed accounts)"
+[ -x "$R/usr/sbin/patronus-pkg" ] || fail "missing /usr/sbin/patronus-pkg (signed package layers)"
+grep "patronus-pkg mount" "$R/usr/libexec/patronus/early" >/dev/null || fail "early boot never mounts the package layer (patronus-pkg mount)"
 if [ -d "$R/usr/share/patronus/accounts.d" ]; then
   grep accounts-sync "$R/usr/libexec/patronus/early" >/dev/null || fail "early boot never runs accounts-sync"
   for a in "$R"/usr/share/patronus/accounts.d/*/; do [ -s "$a/passwd" ] || fail "account ${a%/}: no passwd line"; done

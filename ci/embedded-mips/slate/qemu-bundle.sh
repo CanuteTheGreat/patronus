@@ -60,6 +60,20 @@ for init in $INITS; do
   if python3 "$H/fwmeta.py" show "$GOOD" | grep patronus_sig >/dev/null; then cp "$GOOD" "$B/$init/images/signed.tar"; else echo "qemu-bundle: $init image is UNSIGNED (no RELEASE_SIGNING_KEY): the gate cannot test the positive case"; fi
   python3 "$H/tools/sig-variants.py" "$GOOD" "$B/$init/images" --foreign "$FH" >/dev/null
   if [ ! -e "$B/$init/images/signed.tar" ]; then rm -f "$B/$init/images/"{foreign,tampered,rootswap}.tar; fi   # derived from an unsigned image they would just be "not signed" again
+  # signed package layers (embedded-common/patronus-pkg, mk-layer.sh): a layer that replaces one helper script of THIS root by a copy with a marker
+  # line, signed by a throwaway "gate" key (its public key is appended to the TEST root's keyring, like gpgv above: a release-key layer cannot be made
+  # without the secret key), plus the layers patronus-pkg must refuse: foreign key (not in the keyring), unsigned, tampered, other board
+  L=$B/$init/layers; mkdir -p "$L"; LH=$QB/layer-gnupg; rm -rf "$LH"; mkdir -m700 "$LH"
+  gpg --homedir "$LH" --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key 'qemu-gate-layer <layer@example.test>' ed25519 sign never 2>/dev/null
+  gpg --homedir "$LH" --batch --export >> "$T/r/usr/share/openpgp-keys/errantsolutions.gpg"
+  LS=$QB/layer-stage; rm -rf "$LS"; mkdir -p "$LS/usr/libexec/patronus"
+  { cat "$T/r/usr/libexec/patronus/board-settings"; echo '# patronus-pkg-gate-layer'; } > "$LS/usr/libexec/patronus/board-settings"; chmod 755 "$LS/usr/libexec/patronus/board-settings"
+  LB=$(sed -n 's/^BOARD=//p' "$T/r/etc/patronus-release")
+  mkl() { GNUPGHOME_SIGN=$1 sh "$H/../../embedded-common/mk-layer.sh" -o "$2" -n gate -v "$3" -b "$4" -i "$init" -r patronus-web -R "$T/r" "$LS" >/dev/null; }
+  mkl "$LH" "$L/good.tar.xz" 1 "$LB"; mkl "$FH" "$L/foreign.tar.xz" 1f "$LB"; mkl "$LH" "$L/wrongboard.tar.xz" 1b glinet,gl-not-this-board
+  LX=$QB/layer-x; rm -rf "$LX"; mkdir -p "$LX"; xz -dc "$L/good.tar.xz" | tar -xf - -C "$LX"
+  rm "$LX/manifest.sig"; (cd "$LX" && tar -cf - manifest files | xz > "$L/unsigned.tar.xz"); xz -dc "$L/good.tar.xz" | tar -xf - -C "$LX"
+  echo '# evil' >> "$LX/files/usr/libexec/patronus/board-settings"; (cd "$LX" && tar -cf - manifest manifest.sig files | xz > "$L/tampered.tar.xz")
   mkdir -p "$B/$init"; mksquashfs "$T/r" "$B/$init/root.img" -comp xz -b 256K -noappend -no-xattrs -all-root -quiet >/dev/null
   rm -rf "$T"
 done
