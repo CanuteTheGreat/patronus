@@ -595,6 +595,16 @@ rm -rf "$ST/state" "$ST/db"; : > "$ST/cli.log"
 for n in 3000 3100 3300 3500 3700; do stsay wl5-m aa:00:00:00:00:04 -80 100 $((n - 2300)); stround $n 14:00 "$SB AP_STEER_BTM_EVERY=60"; done
 grep -q '"event":"measure".*did not answer' "$ST/db/history" && grep -q 'bss_tm_req aa:00:00:00:00:04' "$ST/cli.log" \
   && ok "ap-steer: no beacon report answer -> asked to move anyway, the station measures itself" || { no "ap-steer: silent 802.11k station stuck"; cat "$ST/cli.log"; }
+# the same silent 802.11k station also listed on the 2.4 GHz BSS (a stale entry with an OLDER association): it is still
+# "without 802.11k" after the first unanswered request, not a new association every round (was: a beacon request on
+# both bands every AP_STEER_INTERVAL for hours, live 2026-12-07 on b2:6e:d8:..)
+rm -rf "$ST/state" "$ST/db"; : > "$ST/cli.log"
+for n in 3000 3100 3300 3500 3700 3900 4100 4300; do stsay wl5-m aa:00:00:00:00:04 -80 100 $((n - 2300)); stsay wl24-m aa:00:00:00:00:04 -85 100 $((n - 1000))
+  stround $n 14:00 "$SB AP_STEER_BTM_EVERY=60"; done
+nq=$(grep -c 'req_beacon aa:00:00:00:00:04' "$ST/cli.log"); nd=$(grep -c '"event":"measure","mac":"aa:00:00:00:00:04".*did not answer' "$ST/db/history")
+[ "$nq" -le 2 ] && [ "$nd" -le 2 ] \
+  && ok "ap-steer: a silent 802.11k station on two BSSs at once (stale entry) is not re-measured every round ($nq requests, $nd verdicts in 8 rounds)" \
+  || { no "ap-steer: silent station on two BSSs re-measured every round ($nq requests, $nd 'did not answer' in 8 rounds)"; grep ':04' "$ST/cli.log" | head; }
 # quiet hours: the last resort
 rm -rf "$ST/state" "$ST/db"; fdbhead; : > "$ST/cli.log"; NB="$SB AP_STEER_QUIET_IDLE=300"
 echo "$BTM" > "$ST/sta/aa:00:00:00:00:07"; echo "$BTM" > "$ST/sta/aa:00:00:00:00:08"; echo "$BTM" > "$ST/sta/aa:00:00:00:00:0a"

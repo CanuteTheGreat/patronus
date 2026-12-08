@@ -198,7 +198,10 @@ cand_for() { # BSS [BSSID] -> neighbor= arguments for bss_tm_req (other units' B
 
 capab() { # MAC BSS CONNECTED -> "btm bcn" (cached per association): 802.11v BSS transition (extended capabilities bit
   # 19), 802.11k beacon report passive|active|table (RRM enabled capabilities byte 0 bits 4-6)
-  a=$((t - $3)); if [ -f "$SD/cap-$1" ]; then read -r ca cb cr < "$SD/cap-$1"; d=$((ca - a)); [ ${d#-} -le 5 ] && { echo "$cb $cr"; return; }; fi
+  # The cache is per station (MAC), keyed by when its association started. Only a NEWER association (a roam back, a
+  # rejoin) is a new one: a station listed on two BSSs at once (a stale entry on the other band/SSID, with an older
+  # start) must not reset it, or every round looks like a new association, drops norep and repeats the beacon request.
+  a=$((t - $3)); if [ -f "$SD/cap-$1" ]; then read -r ca cb cr < "$SD/cap-$1"; d=$((ca - a)); [ "$d" -ge -5 ] && { echo "$cb $cr"; return; }; fi
   rm -f "$SD/norep-$1"
   s=$($CLI -p "$CTRL" -i "$2" sta "$1" 2>/dev/null); ec=$(echo "$s" | sed -n 's/^ext_capab=//p'); rr=$(echo "$s" | sed -n 's/^rrm_enabled_capab=//p')
   btm=0; x=$(echo "$ec" | cut -c5-6); case "$x" in [0-9a-fA-F][0-9a-fA-F]) [ $(( 0x$x & 8 )) -ne 0 ] && btm=1;; esac
