@@ -48,7 +48,7 @@ jobs:
     name: Payload x86_64
     needs: [gate]
     if: ${{ needs.gate.outputs.go == 'yes' }}
-    runs-on: linux-any
+    runs-on: nightly-x86_64   # linux-any includes arm64 runners; the payload is built natively (payload-publish.sh guard)
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 300
     steps:

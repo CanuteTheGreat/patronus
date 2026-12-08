@@ -80,7 +80,7 @@ build)
   mkdir -p "$out"; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   DOCKER_BUILDKIT=1 docker build -f gentoo/live-iso/project/Dockerfile.app --build-arg JOBS="${JOBS:-4}" --output "type=local,dest=$tmp" . \
     > "$out/app-build-$arch.log" 2>&1 || { tail -40 "$out/app-build-$arch.log"; echo "application build failed"; exit 1; }
-  P=$tmp/usr/share/patronus-image/payload
+  P=$tmp/out/usr/share/patronus-image/payload
   { [ -x "$P/bin/patronus-cli" ] && [ -d "$P/files" ]; } || { echo "no payload in the build output"; ls "$tmp"; exit 1; }
   python3 gentoo/live-iso/common/check-cpu-baseline.py "$P/bin/patronus-cli" "$P/bin/patronus-web" "$P/bin/patronus-install"
   n=patronus-payload-src-$(git rev-parse --short=12 HEAD)-$arch.tar.zst
