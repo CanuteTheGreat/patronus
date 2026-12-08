@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""check-image-triggers.py: the 'full router/AP firmware image builds at most once a day' policy as a test (Ron 2026-12-07, sibling of check-iso-triggers.py).
+ - embedded-images-nightly.yml exists: schedule (exactly one cron, once a day) + workflow_dispatch only, builds ax1800 (openrc+systemd) and slate-nor,
+   every build step wrapped by the stall guard, no wall-clock cap below 1440 min, scheduled runs share the concurrency group of live-iso-nightly.yml
+   (so the images start only after the ISO nightly) while a dispatch gets its own group (on-demand trial image of one sha starts at once);
+ - NO other workflow builds a full image on push/branch/PR/schedule: a workflow that runs ci-docker.sh build|qemu|rollback, nor-ci.sh, assemble.sh or
+   build-owrt.sh may only trigger on workflow_dispatch (the nightly itself excepted);
+ - the cheap per-push workflows (embedded-aarch64.yml, embedded-tier.yml) still exist and still carry their tooling jobs.
+Usage: check-image-triggers.py [workflows-dir]   exit 1 on a violation."""
+import glob, os, re, sys
+try:
+    import yaml
+except ImportError:
+    print("PyYAML missing: install python3-yaml"); sys.exit(2)
+WF = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".forgejo", "workflows")
+bad = []
+def on_of(path):
+    d = yaml.safe_load(open(path))
+    on = d.get(True, d.get("on"))
+    return d, (on if isinstance(on, dict) else {x: {} for x in ([on] if isinstance(on, str) else on)})
+NIGHTLY = os.path.join(WF, "embedded-images-nightly.yml")
+BUILD = re.compile(r"ci-docker\.sh\s+(build|qemu|rollback)|nor-ci\.sh|/assemble\.sh|\bassemble\.sh|build-owrt\.sh")
+if not os.path.exists(NIGHTLY):
+    bad.append("embedded-images-nightly.yml missing")
+else:
+    d, on = on_of(NIGHTLY); t = open(NIGHTLY).read()
+    sch = on.get("schedule") or []
+    if len(sch) != 1: bad.append(f"image nightly: needs exactly one cron, has {len(sch)}")
+    elif not re.fullmatch(r"\d+ \d+ \* \* \*", sch[0]["cron"].strip()): bad.append(f"image nightly: cron must be once a day (m h * * *), got {sch[0]['cron']}")
+    if set(on) - {"schedule", "workflow_dispatch"}: bad.append(f"image nightly: only schedule + workflow_dispatch allowed, has {sorted(on)}")
+    if "workflow_dispatch" not in on: bad.append("image nightly: no workflow_dispatch (the on-demand trial image path)")
+    jobs = d.get("jobs") or {}
+    for j in ("ax1800", "slate-nor"):
+        if j not in jobs: bad.append(f"image nightly: job {j} missing")
+    inits = (((jobs.get("ax1800") or {}).get("strategy") or {}).get("matrix") or {}).get("init")
+    if sorted(inits or []) != ["openrc", "systemd"]: bad.append(f"image nightly: ax1800 must build both init systems, has {inits}")
+    for m in re.finditer(r"run:\s*(bash ci/embedded-aarch64/ax1800/ci-docker\.sh (build|qemu|rollback)|bash /tmp/src/ci/embedded-mips/slate/nor-ci\.sh)", t):
+        bad.append(f"image nightly: build step not wrapped by iso-stall-guard.sh: {m.group(1)}")
+    if "iso-stall-guard.sh" not in t: bad.append("image nightly: no stall guard")
+    for m in re.finditer(r"timeout-minutes:\s*(\d+)", t):
+        if int(m.group(1)) < 1440: bad.append(f"image nightly: wall-clock cap timeout-minutes: {m.group(1)}")
+    cg = (d.get("concurrency") or {}).get("group", "")
+    if "patronus-nightly-heavy-" not in cg or "'sched'" not in cg or "run_id" not in cg: bad.append(f"image nightly: concurrency group must serialise scheduled runs behind the ISO nightly and give dispatches their own group, got {cg!r}")
+    iso = os.path.join(WF, "live-iso-nightly.yml")
+    if os.path.exists(iso):
+        icg = (yaml.safe_load(open(iso)).get("concurrency") or {}).get("group", "")
+        if "patronus-nightly-heavy-" not in icg or "'sched'" not in icg: bad.append(f"live-iso-nightly.yml does not share the scheduled concurrency group: {icg!r}")
+for f in glob.glob(os.path.join(WF, "*.y*ml")):
+    n = os.path.basename(f)
+    if n == "embedded-images-nightly.yml": continue
+    t = "\n".join(l for l in open(f).read().splitlines() if not l.lstrip().startswith("#"))   # comments may name the scripts
+    if BUILD.search(t):
+        d, on = on_of(f)
+        if set(on) - {"workflow_dispatch"}: bad.append(f"{n}: builds a full image outside the nightly with triggers {sorted(on)} (only workflow_dispatch allowed)")
+for n, job in (("embedded-aarch64.yml", "tooling"), ("embedded-tier.yml", "slate-tooling")):
+    p = os.path.join(WF, n)
+    if not os.path.exists(p): bad.append(f"{n} missing (the cheap per-push image guards)")
+    elif job not in (yaml.safe_load(open(p)).get("jobs") or {}): bad.append(f"{n}: cheap guard job {job} missing")
+for b in bad: print("VIOLATION:", b)
+print("image trigger policy:", "FAIL" if bad else "ok")
+sys.exit(1 if bad else 0)

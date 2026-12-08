@@ -7,9 +7,12 @@
 #            result=pass, i.e. the last nightly/daily build of that image was green. Exit 1 otherwise. ISO_RELEASE_OVERRIDE=1 (workflow_dispatch
 #            input allow_red_nightly=yes) lets a release through with a loud warning. Missing marker = block (never built = never tested).
 #   status   print the table (same data as release) and exit 0.
+#   images   RELEASE BLOCK for the router/AP firmware images (embedded-images-nightly.yml, Ron 2026-12-07): the newest FINISHED scheduled run on main must be
+#            green (success). A red/cancelled/missing nightly blocks (exit 1); ISO_RELEASE_OVERRIDE=1 releases anyway with a warning. With IMAGES_SHA=<sha> set,
+#            the gate instead requires a green run (nightly or on-demand dispatch) of that exact commit. Never called by ordinary merges.
 # Ordinary merges never call this: ff-merge-when-green.sh / main-guard gate on ci.yml / rust-ci.yml only.
 set -u
-mode=${1:?gate|release|status}; shift
+mode=${1:?gate|release|status|images}; shift
 srv=${GITHUB_SERVER_URL:-https://git.canutethegreat.com}; repo=${GITHUB_REPOSITORY:?}
 api=$srv/api/v1/repos/$repo
 H=(); [ -n "${FORGEJO_TOKEN:-}" ] && H=(-H "Authorization: token $FORGEJO_TOKEN")
@@ -75,5 +78,42 @@ except Exception:
     exit 1
   fi
   echo "all listed ISO images passed their last nightly: release allowed"; exit 0 ;;
+images)
+  res=$(python3 -I - "$api" "${IMAGES_SHA:-}" "${H[@]:-}" <<'PY'
+import json, sys, urllib.request
+api, want = sys.argv[1], sys.argv[2]
+hdr = {}
+a = sys.argv[3:]
+while len(a) >= 2 and a[0] == "-H":
+    k, v = a[1].split(": ", 1); hdr[k] = v; a = a[2:]
+WF = "embedded-images-nightly.yml"
+def get(q):
+    return json.load(urllib.request.urlopen(urllib.request.Request(f"{api}/actions/runs?{q}", headers=hdr), timeout=30)).get("workflow_runs", [])
+try:
+    if want:
+        rs = [r for r in get(f"head_sha={want}&limit=50") if r.get("workflow_id") == WF]
+        ok = [r for r in rs if r.get("status") == "success"]
+        print(("pass|run %s (%s) on %s" % (ok[0]["html_url"].rsplit("/", 1)[-1], ok[0].get("event"), want[:10])) if ok else "fail|no green %s run on %s" % (WF, want[:10]))
+    else:
+        done = []
+        for p in range(1, 8):
+            rs = [r for r in get(f"page={p}&limit=50") if r.get("workflow_id") == WF and r.get("event") == "schedule" and r.get("prettyref") == "main"
+                  and r.get("status") not in ("running", "waiting", "blocked")]
+            done += rs
+            if done: break
+        if not done: print("fail|no finished scheduled %s run on main yet" % WF)
+        else:
+            r = done[0]; print(("pass" if r["status"] == "success" else "fail") + "|run %s %s sha=%s" % (r["html_url"].rsplit("/", 1)[-1], r["status"], r.get("commit_sha", "")[:10]))
+except Exception as e:
+    print("error|%s" % e)
+PY
+)
+  st=${res%%|*}; echo "images nightly: $res"
+  case $st in
+    pass) exit 0 ;;
+    error) echo "::warning::could not read the Forgejo API, image gate not enforced: $res"; exit 0 ;;   # an API outage never blocks (same as the ISO gate)
+  esac
+  if [ "${ISO_RELEASE_OVERRIDE:-}" = 1 ]; then echo "::warning::RELEASE OVERRIDE: image nightly not green ($res); releasing anyway"; exit 0; fi
+  echo "::error::release blocked: the router/AP image nightly is not green ($res). Fix the red nightly (ci-red tracker) or dispatch with allow_red_nightly=yes."; exit 1 ;;
 *) echo "bad mode" >&2; exit 2 ;;
 esac

@@ -1,5 +1,6 @@
 name: Embedded tier (router image tooling + router feature set)
 
+# CHEAP per-push guards only: the NOR tier full image build + flash budget (nor-budget) runs once a day in embedded-images-nightly.yml (Ron 2026-12-07).
 # The device-profile tooling (profiles/hw/*.toml, ci/hw-profile) and the GL-AR750S image tooling (ci/embedded-mips/slate) and the code paths only the router build uses
 # (udhcpc WAN client, [firstboot], import-uci, all with --no-default-features). The main Rust CI
 # builds the default feature set on main only; this one also runs on branch pushes that touch the tier.
@@ -115,24 +116,3 @@ jobs:
           cargo test -p patronus-network --lib dhcp_client
           # system-account login backends (PAM / shadow files) the router's first-run account uses
           cargo test -p patronus-network --lib sysauth
-
-  nor-budget:
-    name: NOR tier size budget (16 MiB NOR-only routers, OpenRC and systemd variants)
-    # embedded-mips-arm64 = the burst runner on the arm64 build host, whose label maps to the builder image
-    # git.canutethegreat.com/canutethegreat/pembed-slate-img:ci (kept in the Forgejo registry so a docker prune cannot lose
-    # it; rebuilt reproducibly by ci/embedded-mips/slate/build-nor-image.sh) (crossdev mips-unknown-linux-musl, router rootfs, OpenRC, cross-built systemd, stock OpenWrt
-    # image; no node, so the checkout is plain git). Builds the multi-call binary from this commit, assembles the
-    # NOR-profile root for both init systems and checks the flash budget (ci/embedded-mips/slate/nor-budget.sh).
-    runs-on: embedded-mips-arm64
-    timeout-minutes: 90
-    steps:
-      - name: Checkout (git, the builder image has no node)
-        run: |
-          rm -rf /tmp/src && mkdir -p /tmp/src && cd /tmp/src
-          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
-          git -c http.extraheader="Authorization: token ${{ github.token }}" fetch -q --depth 1 origin "${{ github.sha }}"
-          git checkout -q FETCH_HEAD
-      - name: Build, assemble (OpenRC + systemd, NOR profile, release-signed) and check the budget
-        env:
-          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}   # patronus.sha256 signature in the image metadata; unset = unsigned test build (ALLOW_UNSIGNED)
-        run: bash /tmp/src/ci/embedded-mips/slate/nor-ci.sh

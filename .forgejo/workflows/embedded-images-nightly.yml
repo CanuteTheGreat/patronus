@@ -1,0 +1,93 @@
+name: Embedded images nightly (router/AP firmware + tier images)
+
+# THE nightly build of every full router/AP firmware image of this repo (Ron 2026-12-07: "Patronus should get the same once per day cycle", same rule as
+# the live ISOs in live-iso-nightly.yml). One scheduled run builds main HEAD for ALL image variants:
+#   ax1800-openrc  ax1800-systemd   GL-AX1800 (IPQ6018 aarch64) AP image: userland + assemble (release-signed) + NAND budget + QEMU gate + boot rollback gate
+#   slate-nor                        GL-AR750S / NOR tier (MIPS BE): router rootfs for OpenRC + systemd, release-signed, flash budget
+# Pushes, branches, train branches and PRs never start an image build. They get the cheap guards instead: embedded-aarch64.yml / embedded-tier.yml
+# (image tooling tests incl. check-rootfs + NAND-budget/UBI-layout arithmetic, device profiles, hwsim, router feature set) and image-guard.yml
+# (workflow/policy checks). Ordinary merges (ff-merge-when-green.sh, main-guard) wait for rust-ci.yml only; a RED NIGHTLY blocks image ROLLOUTS
+# and releases instead (ci/iso-nightly-gate.sh images / ~/.ctg/scripts/image-proof-gate.sh), and the ci-red tracker opens its entry (scheduled run on main).
+#
+# ON DEMAND (the AP rollout lanes: watchdog image, OpenSSH image, motd, kernel bumps need a signed trial image of ONE sha): dispatch THIS workflow on the
+# branch (POST /actions/workflows/embedded-images-nightly.yml/dispatches {"ref":"<branch>","inputs":{"only":"ax1800-openrc"}}); `only` = comma list of
+# ax1800-openrc,ax1800-systemd,slate-nor (empty = all). The run's head sha is the proof that sha has a green image build + QEMU gates.
+# Serialisation: scheduled runs share the concurrency group of live-iso-nightly.yml, so the images start only after the ISO nightly finished (the run
+# waits queued, holding NO runner slot); a dispatch gets its own group and starts at once. Stall guard: ci/iso-stall-guard.sh kills a step only when it makes no
+# progress (output, files, container CPU) for ISO_STALL_MIN minutes; there is no wall-clock cap of our own.
+on:
+  schedule:
+    - cron: '45 10 * * *'
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'optional comma list of images to build: ax1800-openrc,ax1800-systemd,slate-nor (empty = all)'
+        required: false
+        default: ''
+
+concurrency:
+  group: "patronus-nightly-heavy-${{ github.event_name == 'schedule' && 'sched' || github.run_id }}"
+  cancel-in-progress: false
+
+jobs:
+  ax1800:
+    name: GL-AX1800 ${{ matrix.init }} image (build, NAND budget, QEMU gate)
+    runs-on: arm64
+    timeout-minutes: 1440   # no wall-clock cap of our own (the runner's platform limit still applies); the stall guard kills a stuck step
+    container:
+      image: catthehacker/ubuntu:act-latest
+    env:
+      ISO_STALL_MIN: '90'
+      # progress also counts when the builder container burns CPU (docker exec output is quiet during a long compile / TCG boot)
+      ISO_STALL_PROBE: docker stats --no-stream --format '{{.CPUPerc}}' pax1800-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.init }} | awk '{sub(/%/,""); exit !($1+0>5)}'
+    strategy:
+      fail-fast: false
+      matrix:
+        init: [openrc, systemd]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Builder container (image cached on the host)
+        if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, format('ax1800-{0}', matrix.init)) }}
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh up ${{ matrix.init }}
+      - name: Build ${{ matrix.init }} image + NAND budget (release-signed)
+        if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, format('ax1800-{0}', matrix.init)) }}
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}   # patronus.sha256 signature in the image metadata + .asc files
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh build ${{ matrix.init }}
+      - name: QEMU aarch64 gate (${{ matrix.init }})
+        if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, format('ax1800-{0}', matrix.init)) }}
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh qemu ${{ matrix.init }}
+      - name: Boot rollback gate (${{ matrix.init }}, real U-Boot; docs 12.16)
+        if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, format('ax1800-{0}', matrix.init)) }}
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh rollback ${{ matrix.init }}
+      - name: Results (sizes, NAND budget, QEMU checks)
+        if: ${{ always() && (github.event.inputs.only == '' || contains(github.event.inputs.only, format('ax1800-{0}', matrix.init))) }}
+        run: |
+          bash ci/embedded-aarch64/ax1800/ci-docker.sh down ${{ matrix.init }}
+          cat ci-out/summary.txt 2>/dev/null || true
+          cat ci-out/qemu-*/results.txt 2>/dev/null || true
+          cat ci-out/rb-*/results.txt 2>/dev/null || true
+
+  slate-nor:
+    name: NOR tier size budget (16 MiB NOR-only routers, OpenRC and systemd variants)
+    if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, 'slate-nor') }}
+    # embedded-mips-arm64 = the burst runner on the arm64 build host, whose label maps to the builder image
+    # git.canutethegreat.com/canutethegreat/pembed-slate-img:ci (kept in the Forgejo registry so a docker prune cannot lose
+    # it; rebuilt reproducibly by ci/embedded-mips/slate/build-nor-image.sh) (crossdev mips-unknown-linux-musl, router rootfs, OpenRC, cross-built systemd, stock OpenWrt
+    # image; no node, so the checkout is plain git). Builds the multi-call binary from this commit, assembles the
+    # NOR-profile root for both init systems and checks the flash budget (ci/embedded-mips/slate/nor-budget.sh).
+    runs-on: embedded-mips-arm64
+    timeout-minutes: 1440
+    env:
+      ISO_STALL_MIN: '90'
+    steps:
+      - name: Checkout (git, the builder image has no node)
+        run: |
+          rm -rf /tmp/src && mkdir -p /tmp/src && cd /tmp/src
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          git -c http.extraheader="Authorization: token ${{ github.token }}" fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: Build, assemble (OpenRC + systemd, NOR profile, release-signed) and check the budget
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}   # patronus.sha256 signature in the image metadata; unset = unsigned test build (ALLOW_UNSIGNED)
+        run: bash /tmp/src/ci/iso-stall-guard.sh -- bash /tmp/src/ci/embedded-mips/slate/nor-ci.sh

@@ -62,6 +62,14 @@ jobs:
           # Override for a release that must not wait for the ISO fix: put [allow-red-iso] in the tagged commit message.
           case "$(git log -1 --format=%B)" in *'[allow-red-iso]'*) export ISO_RELEASE_OVERRIDE=1 ;; esac
           bash ci/iso-nightly-gate.sh release --all
+      - name: Last nightly router/AP image build is green (a red image nightly blocks releases)
+        if: ${{ github.event_name == 'push' }}
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # router/AP firmware images are built once a day in embedded-images-nightly.yml; same override as the ISO gate ([allow-red-iso] in the tagged commit)
+          case "$(git log -1 --format=%B)" in *'[allow-red-iso]'*) export ISO_RELEASE_OVERRIDE=1 ;; esac
+          bash ci/iso-nightly-gate.sh images
 
   build-release:
     needs: [verify-release]

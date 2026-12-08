@@ -26,7 +26,7 @@ on:
 
 # one nightly at a time; a newer dispatch never cancels a running build (the gate job skips it instead)
 concurrency:
-  group: "live-iso-nightly-${{ github.ref }}"
+  group: "patronus-nightly-heavy-${{ github.event_name == 'schedule' && 'sched' || github.ref }}"
   cancel-in-progress: false
 
 jobs:

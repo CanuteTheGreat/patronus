@@ -1,4 +1,4 @@
-# ISO guard: the CHEAP check for pushes that touch what an ISO is built from (Ron 2026-12-07: ISO builds run once a day in live-iso-nightly.yml,
+# ISO + image guard: the CHEAP check for pushes that touch what an ISO / router firmware image is built from (Ron 2026-12-07: ISO builds run once a day in live-iso-nightly.yml,
 # never per push). Runs on every branch push in a few minutes (syntax, shared-tree hash, generated workflows, trigger policy, installer unit
 # tests, stall-guard self-test) so breakage is caught before the nightly. NOT a gate for merges: ff-merge-when-green.sh / main-guard use rust-ci.yml.
 name: ISO guard
@@ -12,6 +12,8 @@ on:
       - 'ci/gen-*'
       - 'ci/check-iso-triggers.py'
       - '.forgejo/workflows/live-iso-*.yml'
+      - '.forgejo/workflows/embedded-*.yml'
+      - 'ci/check-image-triggers.py'
       - '.forgejo/workflows/iso-guard.yml'
       - '.forgejo/workflows/release.yml'
   workflow_dispatch:
