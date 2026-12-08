@@ -13,7 +13,7 @@ name: Embedded images nightly (router/AP firmware + tier images)
 # branch (POST /actions/workflows/embedded-images-nightly.yml/dispatches {"ref":"<branch>","inputs":{"only":"ax1800-openrc"}}); `only` = comma list of
 # ax1800-openrc,ax1800-systemd,slate-nor (empty = all). The run's head sha is the proof that sha has a green image build + QEMU gates.
 # Serialisation: scheduled runs share the concurrency group of live-iso-nightly.yml, so the images start only after the ISO nightly finished (the run
-# waits queued, holding NO runner slot); a dispatch gets its own group and starts at once. Stall guard: ci/iso-stall-guard.sh kills a step only when it makes no
+# waits queued, holding NO runner slot); a dispatch gets a per-branch group and starts at once (github.run_id is empty when the group is evaluated). Stall guard: ci/iso-stall-guard.sh kills a step only when it makes no
 # progress (output, files, container CPU) for ISO_STALL_MIN minutes; there is no wall-clock cap of our own.
 on:
   schedule:
@@ -26,7 +26,7 @@ on:
         default: ''
 
 concurrency:
-  group: "patronus-nightly-heavy-${{ github.event_name == 'schedule' && 'sched' || github.run_id }}"
+  group: "patronus-nightly-heavy-${{ github.event_name == 'schedule' && 'sched' || github.ref }}"
   cancel-in-progress: false
 
 jobs:

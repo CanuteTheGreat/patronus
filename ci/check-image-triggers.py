@@ -2,7 +2,7 @@
 """check-image-triggers.py: the 'full router/AP firmware image builds at most once a day' policy as a test (Ron 2026-12-07, sibling of check-iso-triggers.py).
  - embedded-images-nightly.yml exists: schedule (exactly one cron, once a day) + workflow_dispatch only, builds ax1800 (openrc+systemd) and slate-nor,
    every build step wrapped by the stall guard, no wall-clock cap below 1440 min, scheduled runs share the concurrency group of live-iso-nightly.yml
-   (so the images start only after the ISO nightly) while a dispatch gets its own group (on-demand trial image of one sha starts at once);
+   (so the images start only after the ISO nightly) while a dispatch gets a per-branch group (on-demand trial image of one sha starts at once);
  - NO other workflow builds a full image on push/branch/PR/schedule: a workflow that runs ci-docker.sh build|qemu|rollback, nor-ci.sh, assemble.sh or
    build-owrt.sh may only trigger on workflow_dispatch (the nightly itself excepted);
  - the cheap per-push workflows (embedded-aarch64.yml, embedded-tier.yml) still exist and still carry their tooling jobs.
@@ -42,7 +42,7 @@ else:
     for m in re.finditer(r"timeout-minutes:\s*(\d+)", t):
         if int(m.group(1)) < 1440: bad.append(f"image nightly: wall-clock cap timeout-minutes: {m.group(1)}")
     cg = (d.get("concurrency") or {}).get("group", "")
-    if "patronus-nightly-heavy-" not in cg or "'sched'" not in cg or "run_id" not in cg: bad.append(f"image nightly: concurrency group must serialise scheduled runs behind the ISO nightly and give dispatches their own group, got {cg!r}")
+    if "patronus-nightly-heavy-" not in cg or "'sched'" not in cg or "github.ref" not in cg: bad.append(f"image nightly: concurrency group must serialise scheduled runs behind the ISO nightly and give dispatches a per-branch group (not the scheduled one), got {cg!r}")
     iso = os.path.join(WF, "live-iso-nightly.yml")
     if os.path.exists(iso):
         icg = (yaml.safe_load(open(iso)).get("concurrency") or {}).get("group", "")
