@@ -605,7 +605,7 @@ Setup: one capped container each (`--cpus 3 --memory 6-8g`), Gentoo stage3 amd64
 
 Principle: the Slate stays on OpenWrt for ETPhoneHome QA until step D passes. Patronus development uses the malta QEMU twin and (phase 2) a lab-hypervisor VM. Nothing below is run without the owner.
 
-**Safety net already in place:** `backups/router-config-pull.sh` pulls `sysupgrade -b` of the Slate (by MAC, hostname-verified) into the nightly restic job whenever it is on the LAN; last good copy is `router-slate.tar.gz`. Stock OpenWrt 25.12.6 image staged at `~/.hermes/state/patronus-embedded/openwrt-25.12.6-ath79-nand-glinet_gl-ar750s-nor-nand-squashfs-sysupgrade.bin` (sha256 `3d58b599daca2a239f745cf5d739d624d6262302000df1615295ca03c594ed03`, matches the downloads.openwrt.org `sha256sums`).
+**Safety net already in place:** `backups/router-config-pull.sh` pulls `sysupgrade -b` of the Slate (by MAC, hostname-verified) into the nightly restic job whenever it is on the LAN; last good copy is `router-slate.tar.gz`. Stock OpenWrt 25.12.6 image staged at `~/.ctg/state/patronus-embedded/openwrt-25.12.6-ath79-nand-glinet_gl-ar750s-nor-nand-squashfs-sysupgrade.bin` (sha256 `3d58b599daca2a239f745cf5d739d624d6262302000df1615295ca03c594ed03`, matches the downloads.openwrt.org `sha256sums`).
 
 A. **Back up (owner, 10 minutes, Slate on the home Wi-Fi):**
  1. `ssh root@<slate> 'sysupgrade -b -' > slate-config-$(date +%F).tgz` (and compare with the staged one).
@@ -1974,7 +1974,7 @@ same AQL/ATF patches). The line is configuration (`KERNEL_LINE` in `kernel.pin`)
   18 of 596 armsr and 18 of 629 ath79 patches no longer apply) while every board package, kmod and the Wi-Fi SDK pin is built from the release tag. So 6.12.x at the
   newest patch IS current today, and the daily check prints `LINE-GAP` until an OpenWrt release carries 6.18 and `LINE-BEHIND` (red) from that day on. The same rule
   is written in `kernel.pin`. Moving to an OpenWrt `main` snapshot for 6.18 earlier is an owner decision (unreleased userland on the routers), not made here.
-- the project's daily `kernel-track` job (`ctg-job@kernel-track` on the agent host; it replaced the Hermes cron, nothing depends on Hermes) runs `--bump` and, on a newer patch, queues one work item that does the whole chain: build per
+- the project's daily `kernel-track` job (`ctg-job@kernel-track` on the agent host; it replaced the old cron) runs `--bump` and, on a newer patch, queues one work item that does the whole chain: build per
   board (`build-owrt.sh ax1800|virt|slate`), upload the artefacts as Forgejo generic packages (`publish-pins.py` also moves `stock.pin`, `kmods.pin`, `sdk.pin`,
   `wifi-kmods.pin`), run the gates, ff-merge, build the per-unit AP images and flash the house APs promptly, one at a time (.10 first, the other AP serving, rollback armed).
   There is no fixed night window: kernel bumps carry security fixes and ship when proven (`ci/embedded-openwrt/README.md` "Chain").

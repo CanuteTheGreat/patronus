@@ -30,7 +30,7 @@ the ebuild's `IUSE`/`RDEPEND`, `profile.toml`, the live boot menu, the matrix. I
   menu is mirrored on the UART - or the **Automated install** entry with an answer file. Both are gated on both architectures.
 * Dormant vendored installer code for a desktop profile (`desktop.py`, `t2.py`, Surface/T2 hardware profiles, GNOME stages, `horcrux-t2-firmware`): shared with Horcrux,
   never reachable on Patronus (`AVAILABLE_TYPES`, no hardware profile ships a desktop, no GNOME packages in the image). Left to the Horcrux core/desktop restructuring to move
-  out of the shared core (tracked in `~/.hermes/state/patronus-coord.md`).
+  out of the shared core (tracked in `~/.ctg/state/patronus-coord.md`).
 
 **Personal to the owner**
 * In the Patronus image inputs: **none found** (no Tailscale, Nextcloud, browser, Rustinion agent, SSH key, auth key; `ci/check-headless-image.sh` now fails the build on any of them).

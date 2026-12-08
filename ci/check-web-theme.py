@@ -2,7 +2,7 @@
 """Owner rule 2026-10-30: the Patronus web UI follows the device's light/dark setting by default.
 
 Static guard for crates/patronus-web/templates (the rendered, both-scheme contrast scan lives in
-the real-render proof is in the commit message and ~/.hermes/state/dark-mode-review/patronus-web):
+the real-render proof is in the commit message and ~/.ctg/state/dark-mode-review/patronus-web):
   * every full page (<!DOCTYPE html>) pulls in theme_head.html (color-scheme, theme-color per scheme,
     the tokens, the no-flash script) and nothing re-pins one scheme (no body.dark-mode, no theme-color
     without a media query other than the override the head script writes);

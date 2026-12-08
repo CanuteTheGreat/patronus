@@ -244,7 +244,7 @@ jobs:
     # --memory exceeds the runner's 6g (run 810 died in 8 s with 8g).
     env:
       CARGO_BUILD_JOBS: 2
-    # Build memory (2026-10-17, ~/.hermes/state/build-slimming/patronus.md):
+    # Build memory (2026-10-17, ~/.ctg/state/build-slimming/patronus.md):
     # debug = "line-tables-only" in .cargo/config.toml, mold, no incremental:
     # the workspace test build went from 20 GB of target/ (cgroup filled to
     # 11 GB with page cache, 2.8 GB anon) to 6.4 GB / 5.8 GB peak / 2.7 GB

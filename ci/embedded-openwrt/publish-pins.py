@@ -3,7 +3,7 @@
 
   publish-pins.py --version 6.12.118-1 --ax1800 <out>/bin/qualcommax/ipq60xx [--virt <out>/bin/armsr/armv8] [--wifi-tar FILE] [--no-upload]
 
-Packages (anonymous download, token only for upload; FORGEJO_TOKEN from the env or ~/.hermes/state/forgejo.env):
+Packages (anonymous download, token only for upload; FORGEJO_TOKEN from the env or ~/.ctg/state/forgejo.env):
   patronus-owrt-kernel-ax1800/<version>/  sysupgrade.bin, SDK tar, the kmod apks of the board closure (names `<pkg>-<kver>-r1.apk`)
   patronus-owrt-kernel-virt/<version>/    armsr kernel .bin, the kmod apks of the virt closure
   patronus-wifi-kmods/<tag>/              the rebuilt Wi-Fi modules tar (build-kmods.sh)
@@ -30,7 +30,7 @@ def token():
     t = os.environ.get("FORGEJO_TOKEN")
     if t:
         return t
-    for line in open(os.path.expanduser("~/.hermes/state/forgejo.env")):
+    for line in open(os.path.expanduser("~/.ctg/state/forgejo.env")):
         m = re.match(r"(?:export )?FORGEJO_TOKEN=['\"]?([^'\"\r\n]+)", line)
         if m:
             return m.group(1)
@@ -41,14 +41,14 @@ def upload(pkg, ver, path, name, do):
     url = "%s/%s/%s/%s" % (BASE, pkg, ver, name)
     if do:
         req = urllib.request.Request(url, data=open(path, "rb").read(), method="PUT",
-                                     headers={"Authorization": "token " + token(), "User-Agent": "hermes-scripts/1.0", "Content-Type": "application/octet-stream"})
+                                     headers={"Authorization": "token " + token(), "User-Agent": "ctg-scripts/1.0", "Content-Type": "application/octet-stream"})
         try:
             urllib.request.urlopen(req, timeout=600).read()
         except urllib.error.HTTPError as e:
             if e.code != 409:   # already there: generic packages are immutable per version
                 raise
         # prove the anonymous download is the same file
-        r = urllib.request.Request(url, headers={"User-Agent": "hermes-scripts/1.0"})
+        r = urllib.request.Request(url, headers={"User-Agent": "ctg-scripts/1.0"})
         h = hashlib.sha256()
         with urllib.request.urlopen(r, timeout=600) as resp:
             for b in iter(lambda: resp.read(1 << 20), b""):
