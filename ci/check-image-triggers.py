@@ -5,7 +5,7 @@
    (so the images start only after the ISO nightly) while a dispatch gets a per-branch group (on-demand trial image of one sha starts at once);
  - NO other workflow builds a full image on push/branch/PR/schedule: a workflow that runs ci-docker.sh build|qemu|rollback, nor-ci.sh, assemble.sh or
    build-owrt.sh may only trigger on workflow_dispatch (the nightly itself excepted);
- - the cheap per-push workflows (embedded-aarch64.yml, embedded-tier.yml) still exist and still carry their tooling jobs.
+ - the cheap per-push workflows (embedded-aarch64.yml, embedded-router-guards.yml) still exist and still carry their tooling jobs.
 Usage: check-image-triggers.py [workflows-dir]   exit 1 on a violation."""
 import glob, os, re, sys
 try:
@@ -55,7 +55,7 @@ for f in glob.glob(os.path.join(WF, "*.y*ml")):
     if BUILD.search(t):
         d, on = on_of(f)
         if set(on) - {"workflow_dispatch"}: bad.append(f"{n}: builds a full image outside the nightly with triggers {sorted(on)} (only workflow_dispatch allowed)")
-for n, job in (("embedded-aarch64.yml", "tooling"), ("embedded-tier.yml", "slate-tooling")):
+for n, job in (("embedded-aarch64.yml", "tooling"), ("embedded-router-guards.yml", "slate-tooling")):
     p = os.path.join(WF, n)
     if not os.path.exists(p): bad.append(f"{n} missing (the cheap per-push image guards)")
     elif job not in (yaml.safe_load(open(p)).get("jobs") or {}): bad.append(f"{n}: cheap guard job {job} missing")

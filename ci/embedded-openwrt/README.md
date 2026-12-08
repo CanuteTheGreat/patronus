@@ -24,7 +24,7 @@ The remedy is the project's **`kernel-track` job**: a daily ctg-job on the agent
 2. `tests/prep-check.sh ax1800 virt slate` in a debian:trixie container on an rw-man x86_64 host (minutes; shows every OpenWrt kernel patch that no longer
    applies), then `build-owrt.sh` for the three targets (one container per target, rw-man hosts, never on the agent host itself).
 3. Wi-Fi kmods in the ax1800 build tree (`wifi-kmods/build-kmods.sh`), `publish-pins.py --version <kver>-1 ...` (Forgejo generic packages + all pins), trial assemble.
-4. Push the branch, Forgejo CI green (embedded-aarch64 + embedded-tier gates: QEMU virt, rollback, nandsim), `ff-merge-when-green.sh`, delete the branch. No PR.
+4. Push the branch, Forgejo CI green (embedded-aarch64 + embedded-router-guards gates: QEMU virt, rollback, nandsim), `ff-merge-when-green.sh`, delete the branch. No PR.
 5. Per-unit signed AP images from the merged sha, then **flash promptly, no fixed time window**: every kernel bump is a security update (owner: "they likely have
    security fixes"), so it is not parked for a night window. One AP at a time, the other AP keeps serving, the rollback armed (`patronus-flash`, the guard reverts by itself),
    a full post-flash check (DHCP/gateway/DNS on every BSS and both bands, a real power-save phone, no firmware assert, again after an AP restart) before the next unit.

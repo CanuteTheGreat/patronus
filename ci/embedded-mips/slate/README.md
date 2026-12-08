@@ -19,7 +19,7 @@ kept; docs/embedded-routers.md 6e, proof `tests/nor-kernel-test.sh`).
 On the router: `patronus-guard` (reverts to the embedded stock OpenWrt root + config backup unless the boot is
 confirmed within 600 s), `patronus-flash root|openwrt|rollback|factory-reset` (A/B root, way back, settings wipe).
 
-Host tests (CI job "Slate image tooling" in `.forgejo/workflows/embedded-tier.yml`): `sh tests/run.sh`.
+Host tests (CI job "Slate image tooling" in `.forgejo/workflows/embedded-router-guards.yml`): `sh tests/run.sh`.
 
 First install from stock OpenWrt: `sysupgrade -n patronus-<tag>-glinet_gl-ar750s-nor-nand-sysupgrade.tar` (OpenWrt cannot check
 our signature: this one step trusts the file you hold; check its `.asc` against `keys/release-signing.asc` first).

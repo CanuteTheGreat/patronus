@@ -471,7 +471,7 @@ Proof: `tests/netns-mgmt-failover.sh` runs the real `wifi-follow` in network nam
 firewall with the boot rule): both up -> primary answers; primary link lost -> the address answers on the other uplink's MAC in 3-5 s
 and the other uplink's own address keeps working; primary back -> back on its MAC, alias and rule gone; the other uplink down ->
 nothing moves; only the backup returns -> carried again. `MODE=off` is the red run (stays unreachable). CI job
-`slate-mgmt-failover` (embedded-tier.yml); host tests `tests/board-settings-test.sh`.
+`slate-mgmt-failover` (embedded-router-guards.yml); host tests `tests/board-settings-test.sh`.
 
 On the test unit (UPLINK5=on, new `wifi-follow` run from /tmp beside the stock root, 2026-11-27): `wpa_cli -i wl24-sta disconnect` for
 18 s while the house pinged the unit's reserved address twice a second: 16 consecutive replies lost (8 s = `MGMT_FAILOVER_AFTER` 4 s +

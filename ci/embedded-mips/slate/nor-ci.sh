@@ -1,6 +1,6 @@
 #!/bin/bash
 # nor-ci.sh: the 16 MiB NOR tier size budget, end to end, for BOTH init variants (CI job "NOR tier size budget" in
-# .forgejo/workflows/embedded-tier.yml). Runs inside the embedded builder image (pembed-slate-img:ci on the arm64 build
+# .forgejo/workflows/embedded-router-guards.yml). Runs inside the embedded builder image (pembed-slate-img:ci on the arm64 build
 # host: crossdev mips-unknown-linux-musl sysroot, the router rootfs in /rootfs, OpenRC in /rootfs-openrc, and in
 # /opt/pembed the cross-built systemd tree + libucontext and the stock OpenWrt 25.12.6 sysupgrade image).
 #   1. build the multi-call patronus-cli from this checkout (stage-patronus.sh), pack it with the rootfs (pack.sh)

@@ -1,4 +1,4 @@
-name: Embedded tier (router image tooling + router feature set)
+name: Embedded router guards (router image tooling + router feature set)
 
 # CHEAP per-push guards only: the NOR tier full image build + flash budget (nor-budget) runs once a day in embedded-images-nightly.yml (Ron 2026-12-07).
 # The device-profile tooling (profiles/hw/*.toml, ci/hw-profile) and the GL-AR750S image tooling (ci/embedded-mips/slate) and the code paths only the router build uses
@@ -16,7 +16,7 @@ on:
       - 'crates/patronus-web/**'
       - 'crates/patronus-network/src/sysauth.rs'
       - 'crates/patronus-network/src/dhcp_client.rs'
-      - '.forgejo/workflows/embedded-tier.yml'
+      - '.forgejo/workflows/embedded-router-guards.yml'
   workflow_dispatch:
 
 env:

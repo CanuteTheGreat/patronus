@@ -4,7 +4,7 @@ name: Embedded images nightly (router/AP firmware + tier images)
 # the live ISOs in live-iso-nightly.yml). One scheduled run builds main HEAD for ALL image variants:
 #   ax1800-openrc  ax1800-systemd   GL-AX1800 (IPQ6018 aarch64) AP image: userland + assemble (release-signed) + NAND budget + QEMU gate + boot rollback gate
 #   slate-nor                        GL-AR750S / NOR tier (MIPS BE): router rootfs for OpenRC + systemd, release-signed, flash budget
-# Pushes, branches, train branches and PRs never start an image build. They get the cheap guards instead: embedded-aarch64.yml / embedded-tier.yml
+# Pushes, branches, train branches and PRs never start an image build. They get the cheap guards instead: embedded-aarch64.yml / embedded-router-guards.yml
 # (image tooling tests incl. check-rootfs + NAND-budget/UBI-layout arithmetic, device profiles, hwsim, router feature set) and image-guard.yml
 # (workflow/policy checks). Ordinary merges (ff-merge-when-green.sh, main-guard) wait for rust-ci.yml only; a RED NIGHTLY blocks image ROLLOUTS
 # and releases instead (ci/iso-nightly-gate.sh images / ~/.ctg/scripts/image-proof-gate.sh), and the ci-red tracker opens its entry (scheduled run on main).
