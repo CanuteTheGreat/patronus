@@ -74,6 +74,32 @@ pub async fn channel(
     Ok(())
 }
 
+/// `patronus update configure`: (re)write Portage's configuration for the effective update settings WITHOUT changing them. Run by the
+/// package's pkg_postinst (every install and upgrade, image build included), so any installed system, whichever image it came from,
+/// has the overlay in repos.conf and can `emerge --sync` + `emerge -avuUND @world`. Works with no config store yet (defaults + patronus.toml).
+pub async fn configure(db: Option<&Path>) -> anyhow::Result<()> {
+    let path = db
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(patronus_config::store::default_db_path);
+    let eff = if path.exists() {
+        let store = open_store(db).await?;
+        updates::resolve(Some(&store)).await
+    } else {
+        updates::resolve(None).await
+    };
+    if !patronus_network::sysops::has_portage() {
+        println!("no Portage on this system: nothing to configure");
+        return Ok(());
+    }
+    let r = patronus_network::update_channel::apply(
+        &eff,
+        &patronus_network::update_channel::PortagePaths::default(),
+    )
+    .map_err(|e| anyhow::anyhow!("writing Portage's configuration failed: {e}"))?;
+    println!("channel {}: {}", eff.channel.as_str(), r);
+    Ok(())
+}
+
 fn print_job(v: &Value) {
     let j = v.get("job").unwrap_or(v);
     println!(
