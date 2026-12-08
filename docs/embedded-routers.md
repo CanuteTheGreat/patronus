@@ -2134,10 +2134,10 @@ the two embedded units, measured read-only on the live units on 2026-12-07 (no w
   image that contains `patronus-pkg`, layers cannot be used on it, so the first adoption is one normal guarded image flash in the maintenance window.
   No automatic fetch yet: `patronus-pkg install <file>` takes a layer pushed to the box (or streamed on stdin); a pull from a binhost URL
   (signature checked after download exactly as above) and a web Firmware-page "Package layer" upload are follow-ups, as is the Slate NOR verifier.
-- **QEMU malta proof (real MIPS root, `qemu-gate.py`, OpenRC; boot 1 + restart + boot 2).** Foreign-key, unsigned, tampered and other-board layers are refused with
-  their reasons and change nothing; a layer signed by a throwaway gate key (its public key appended to the TEST root's keyring only) goes live in 12 s
+- **QEMU malta proof (real MIPS root, `qemu-gate.py`, OpenRC and systemd; boot 1 + restart + boot 2).** Foreign-key, unsigned, tampered and other-board layers are refused with
+  their reasons and change nothing; a layer signed by a throwaway gate key (its public key appended to the TEST root's keyring only) goes live in 12 s (OpenRC) / 17 s (systemd)
   (stop `patronus-web`, bind mount over the helper script, start, health), `status` ok, `verify` ok; after the guest restart the early boot has mounted it
-  from the data volume; `rollback --now` restores the image's file and the web UI keeps answering. 39 PASS, `FAILED: none`. The gate is run by hand
+  from the data volume; `rollback --now` restores the image's file and the web UI keeps answering. the two layer checks PASS on both inits (a first systemd run exposed a too-short health wait after the web restart: the safety path rolled the layer back as designed, and `PKG_HEALTH_WAIT` now waits up to 90 s for the first healthy answer). The unrelated boot-2 'login message' check was seen failing on OpenRC with the layer cases switched off as well (web slow to listen under TCG on a loaded host). The gate is run by hand
   (bundle built by `qemu-bundle.sh` on rw-man-07 in ~6 min); no workflow runs it yet.
 - **Proof.** `ci/embedded-common/tests/pkg-test.sh` (59 checks, run by both tier suites, real throwaway gpg keys, real signed layers, busybox ash
   verified): good layer, unsigned / foreign key / modified manifest / tampered file / wrong board / boot-chain path / `/etc` / file not in the image /

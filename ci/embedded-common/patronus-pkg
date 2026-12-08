@@ -165,10 +165,13 @@ live_ok() { # may layer $1 be applied without a reboot?
 health() { # one pass; PKG_HEALTH_CMD overrides, /etc/patronus/pkg-health is optional site policy
   if [ -n "${PKG_HEALTH_CMD:-}" ]; then sh -c "$PKG_HEALTH_CMD"; return; fi
   [ -x /etc/patronus/pkg-health ] && { /etc/patronus/pkg-health; return; }
-  pidof patronus-web >/dev/null 2>&1 || return 1
-  nc -w 3 127.0.0.1 443 </dev/null >/dev/null 2>&1
+  pidof patronus-web >/dev/null 2>&1 || { echo "health: patronus-web is not running" >&2; return 1; }
+  nc -w 3 127.0.0.1 443 </dev/null >/dev/null 2>&1 || { echo "health: nothing answers on 127.0.0.1:443" >&2; return 1; }
 }
-health_rounds() { local n; n=0; while [ $n -lt "$HEALTH_ROUNDS" ]; do health || return 1; n=$((n+1)); [ $n -lt "$HEALTH_ROUNDS" ] && sleep "$HEALTH_GAP"; done; return 0; }
+# a restarted web UI needs time to come up (measured: seconds on the AX1800, longer on the Slate under emulation): wait up to
+# PKG_HEALTH_WAIT s for the FIRST pass, then it must pass PKG_HEALTH_ROUNDS times in a row
+health_rounds() { local n w; w=0; while ! health >/dev/null 2>&1; do w=$((w+2)); [ $w -gt "${PKG_HEALTH_WAIT:-90}" ] && { health; return 1; }; sleep 2; done
+  n=0; while [ $n -lt "$HEALTH_ROUNDS" ]; do health || return 1; n=$((n+1)); [ $n -lt "$HEALTH_ROUNDS" ] && sleep "$HEALTH_GAP"; done; return 0; }
 
 # ---- commands --------------------------------------------------------------------------------------------------------
 cmd_install() {

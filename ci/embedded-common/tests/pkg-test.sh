@@ -17,7 +17,7 @@ mkimg
 mkkey() { g=$W/gpg-$1; mkdir -p "$g"; chmod 700 "$g"; gpg --homedir "$g" --batch --pinentry-mode loopback --passphrase '' --quick-gen-key "t $1 <$1@example.invalid>" ed25519 sign 1d >/dev/null 2>&1; }
 mkkey rel; mkkey foreign; gpg --homedir "$W/gpg-rel" --batch --export > "$W/keyring.gpg"
 P() { env PKG_DIR="$DATA/pkg" PKG_ROOT="$R" PKG_RELEASE="$R/etc/patronus-release" PKG_KEYRING="$W/keyring.gpg" PKG_MOUNTED="$W/mounted" \
-      PKG_FAKE_MOUNT=1 PKG_FAKE_SVC="$W/svc" PKG_HEALTH_CMD="${HC:-true}" PKG_HEALTH_GAP=0 PKG_SETTLE=0 PKG_CONFIRM_DELAY=off PKG_NO_REBOOT=1 "$@"; }
+      PKG_FAKE_MOUNT=1 PKG_FAKE_SVC="$W/svc" PKG_HEALTH_CMD="${HC:-true}" PKG_HEALTH_GAP=0 PKG_HEALTH_WAIT=0 PKG_SETTLE=0 PKG_CONFIRM_DELAY=off PKG_NO_REBOOT=1 "$@"; }
 PK() { P sh "$D/patronus-pkg" "$@"; }
 # mklayer OUT KEY VERSION [extra mk-layer args]: new cli + ap script, built against the image root
 mkdir -p "$W/stage/usr/bin" "$W/stage/usr/libexec/patronus"
@@ -134,7 +134,7 @@ if unshare -rm true 2>/dev/null; then
   reset; PK install "$W/l1.tar.xz" >/dev/null 2>&1
   cat > "$W/ns.sh" <<NS
 set -e
-export PKG_DIR=$DATA/pkg PKG_ROOT=$R PKG_RELEASE=$R/etc/patronus-release PKG_KEYRING=$W/keyring.gpg PKG_MOUNTED=$W/mounted-real PKG_FAKE_SVC=$W/svc PKG_HEALTH_CMD=true PKG_HEALTH_GAP=0 PKG_SETTLE=0
+export PKG_DIR=$DATA/pkg PKG_ROOT=$R PKG_RELEASE=$R/etc/patronus-release PKG_KEYRING=$W/keyring.gpg PKG_MOUNTED=$W/mounted-real PKG_FAKE_SVC=$W/svc PKG_HEALTH_CMD=true PKG_HEALTH_GAP=0 PKG_HEALTH_WAIT=0 PKG_SETTLE=0
 sh $D/patronus-pkg activate patronus-1.0 --now >/dev/null
 [ "\$(cat $R/usr/bin/patronus-cli)" = new-cli-1.0 ] && [ "\$(cat $R/usr/libexec/patronus/ap)" = new-ap-1.0 ] && echo MOUNTED
 sh $D/patronus-pkg verify >/dev/null && echo VERIFIED
