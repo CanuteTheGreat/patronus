@@ -30,10 +30,12 @@ else:
     if set(on) - {"schedule", "workflow_dispatch"}: bad.append(f"image nightly: only schedule + workflow_dispatch allowed, has {sorted(on)}")
     if "workflow_dispatch" not in on: bad.append("image nightly: no workflow_dispatch (the on-demand trial image path)")
     jobs = d.get("jobs") or {}
-    for j in ("ax1800", "slate-nor"):
+    # one job per image (no matrix): a dispatch with `only=` leaves the others SKIPPED (a matrix job would report success without building), which is what
+    # the rollout proof gate (~/.ctg/scripts/image-proof-gate.sh) relies on
+    for j in ("ax1800-openrc", "ax1800-systemd", "slate-nor"):
         if j not in jobs: bad.append(f"image nightly: job {j} missing")
-    inits = (((jobs.get("ax1800") or {}).get("strategy") or {}).get("matrix") or {}).get("init")
-    if sorted(inits or []) != ["openrc", "systemd"]: bad.append(f"image nightly: ax1800 must build both init systems, has {inits}")
+        elif f"'{j}'" not in str(jobs[j].get("if", "")): bad.append(f"image nightly: job {j} has no `only` filter in its job-level if")
+        if "matrix" in str((jobs.get(j) or {}).get("strategy", "")): bad.append(f"image nightly: job {j} must not use a matrix")
     for m in re.finditer(r"run:\s*(bash ci/embedded-aarch64/ax1800/ci-docker\.sh (build|qemu|rollback)|bash /tmp/src/ci/embedded-mips/slate/nor-ci\.sh)", t):
         bad.append(f"image nightly: build step not wrapped by iso-stall-guard.sh: {m.group(1)}")
     if "iso-stall-guard.sh" not in t: bad.append("image nightly: no stall guard")

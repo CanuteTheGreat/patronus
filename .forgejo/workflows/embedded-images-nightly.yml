@@ -30,8 +30,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ax1800:
-    name: GL-AX1800 ${{ matrix.init }} image (build, NAND budget, QEMU gate)
+  ax1800-openrc:
+    name: GL-AX1800 openrc image (build, NAND budget, QEMU gate)
+    if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, 'ax1800-openrc') }}
     runs-on: arm64
     timeout-minutes: 1440   # no wall-clock cap of our own (the runner's platform limit still applies); the stall guard kills a stuck step
     container:
@@ -39,31 +40,54 @@ jobs:
     env:
       ISO_STALL_MIN: '90'
       # progress also counts when the builder container burns CPU (docker exec output is quiet during a long compile / TCG boot)
-      ISO_STALL_PROBE: docker stats --no-stream --format '{{.CPUPerc}}' pax1800-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.init }} | awk '{sub(/%/,""); exit !($1+0>5)}'
-    strategy:
-      fail-fast: false
-      matrix:
-        init: [openrc, systemd]
+      ISO_STALL_PROBE: docker stats --no-stream --format '{{.CPUPerc}}' pax1800-${{ github.run_id }}-${{ github.run_attempt }}-openrc | awk '{sub(/%/,""); exit !($1+0>5)}'
     steps:
       - uses: actions/checkout@v4
       - name: Builder container (image cached on the host)
-        if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, format('ax1800-{0}', matrix.init)) }}
-        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh up ${{ matrix.init }}
-      - name: Build ${{ matrix.init }} image + NAND budget (release-signed)
-        if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, format('ax1800-{0}', matrix.init)) }}
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh up openrc
+      - name: Build openrc image + NAND budget (release-signed)
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}   # patronus.sha256 signature in the image metadata + .asc files
-        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh build ${{ matrix.init }}
-      - name: QEMU aarch64 gate (${{ matrix.init }})
-        if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, format('ax1800-{0}', matrix.init)) }}
-        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh qemu ${{ matrix.init }}
-      - name: Boot rollback gate (${{ matrix.init }}, real U-Boot; docs 12.16)
-        if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, format('ax1800-{0}', matrix.init)) }}
-        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh rollback ${{ matrix.init }}
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh build openrc
+      - name: QEMU aarch64 gate (openrc)
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh qemu openrc
+      - name: Boot rollback gate (openrc, real U-Boot; docs 12.16)
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh rollback openrc
       - name: Results (sizes, NAND budget, QEMU checks)
-        if: ${{ always() && (github.event.inputs.only == '' || contains(github.event.inputs.only, format('ax1800-{0}', matrix.init))) }}
+        if: always()
         run: |
-          bash ci/embedded-aarch64/ax1800/ci-docker.sh down ${{ matrix.init }}
+          bash ci/embedded-aarch64/ax1800/ci-docker.sh down openrc
+          cat ci-out/summary.txt 2>/dev/null || true
+          cat ci-out/qemu-*/results.txt 2>/dev/null || true
+          cat ci-out/rb-*/results.txt 2>/dev/null || true
+
+  ax1800-systemd:
+    name: GL-AX1800 systemd image (build, NAND budget, QEMU gate)
+    if: ${{ github.event.inputs.only == '' || contains(github.event.inputs.only, 'ax1800-systemd') }}
+    runs-on: arm64
+    timeout-minutes: 1440   # no wall-clock cap of our own (the runner's platform limit still applies); the stall guard kills a stuck step
+    container:
+      image: catthehacker/ubuntu:act-latest
+    env:
+      ISO_STALL_MIN: '90'
+      # progress also counts when the builder container burns CPU (docker exec output is quiet during a long compile / TCG boot)
+      ISO_STALL_PROBE: docker stats --no-stream --format '{{.CPUPerc}}' pax1800-${{ github.run_id }}-${{ github.run_attempt }}-systemd | awk '{sub(/%/,""); exit !($1+0>5)}'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Builder container (image cached on the host)
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh up systemd
+      - name: Build systemd image + NAND budget (release-signed)
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}   # patronus.sha256 signature in the image metadata + .asc files
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh build systemd
+      - name: QEMU aarch64 gate (systemd)
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh qemu systemd
+      - name: Boot rollback gate (systemd, real U-Boot; docs 12.16)
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh rollback systemd
+      - name: Results (sizes, NAND budget, QEMU checks)
+        if: always()
+        run: |
+          bash ci/embedded-aarch64/ax1800/ci-docker.sh down systemd
           cat ci-out/summary.txt 2>/dev/null || true
           cat ci-out/qemu-*/results.txt 2>/dev/null || true
           cat ci-out/rb-*/results.txt 2>/dev/null || true
