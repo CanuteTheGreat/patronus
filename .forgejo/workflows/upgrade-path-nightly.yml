@@ -1,0 +1,73 @@
+name: Upgrade path nightly (installed system updates with plain emerge)
+
+# Ron 2026-12-07: an installed Patronus system must stay current with `emerge --sync` + `emerge -avuUND @world`, never needing a new image.
+# This job proves it every night in QEMU/KVM: install the published daily ISO unattended, boot it, run the drift check (ci/check-update-path.sh),
+# `emerge --sync`, the real `emerge -vuUND --with-bdeps=y @world` (product, services, kernel + initramfs + grub), reboot, check the new kernel
+# boots, the previous entry is kept and the Patronus services are up. Once per day (the ISO nightly policy), after the payload nightly; never on push.
+# Runs after the payload nightly (11:50 UTC) and the ISO nightlies have finished publishing; the no-stacking gate skips it while an ISO run is going.
+
+on:
+  schedule:
+    - cron: '30 15 * * *'
+  workflow_dispatch:
+    inputs:
+      init:
+        description: 'openrc or systemd'
+        required: false
+        default: 'openrc'
+
+concurrency:
+  group: "upgrade-path-nightly-${{ github.ref }}"
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: No-stacking gate
+    runs-on: linux-any
+    container: catthehacker/ubuntu:act-latest
+    timeout-minutes: 10
+    outputs:
+      go: ${{ steps.g.outputs.go }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - id: g
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash ci/iso-nightly-gate.sh gate
+
+  upgrade:
+    name: Install daily ISO, emerge update, reboot
+    needs: [gate]
+    if: ${{ needs.gate.outputs.go == 'yes' }}
+    runs-on: kvm-x86_64
+    container: catthehacker/ubuntu:act-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Host tools
+        run: |
+          set -eu
+          need=""; for b in qemu-system-x86_64:qemu-system-x86 qemu-img:qemu-utils xorriso:xorriso python3:python3 curl:curl; do command -v "${b%%:*}" >/dev/null || need="$need ${b#*:}"; done
+          [ -e /usr/share/OVMF/OVMF_CODE_4M.fd ] || need="$need ovmf"
+          if [ -n "$need" ]; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $need; fi
+      - name: Fetch the published daily ISO
+        run: |
+          set -eu
+          init=${{ github.event.inputs.init }}; init=${init:-openrc}
+          n=patronus-server-$init-daily-x86_64.iso
+          curl -fsSL --retry 5 -o /tmp/$n https://github.com/CanuteTheGreat/patronus/releases/download/daily/$n
+          curl -fsSL --retry 5 -o /tmp/$n.sha256 https://github.com/CanuteTheGreat/patronus/releases/download/daily/$n.sha256
+          (cd /tmp && sha256sum -c $n.sha256)
+          echo "ISO=/tmp/$n" >> "$GITHUB_ENV"; echo "INIT=$init" >> "$GITHUB_ENV"
+      - name: Install, update with emerge, reboot, verify
+        run: |
+          set -eu
+          mkdir -p /tmp/upgrade-path
+          bash ci/upgrade-path/run-upgrade-audit.sh "$ISO" "$INIT" /tmp/upgrade-path
+      - name: Logs
+        if: always()
+        run: ls -la /tmp/upgrade-path 2>/dev/null | head -30; tail -n 40 /tmp/upgrade-path/audit.log 2>/dev/null || true
