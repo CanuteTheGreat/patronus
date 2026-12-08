@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+description="Rustinion monitoring agent (binary and credentials on /data)"
+command=/usr/libexec/patronus/rustinion-agent
+command_args=run
+supervisor=supervise-daemon
+respawn_delay=30
+respawn_max=0
+
+depend() {
+    need net
+    after patronus-boot-logs chronyd
+}

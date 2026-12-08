@@ -4,12 +4,13 @@ kernel of the Slate's own release) and test the router role end to end. The boar
 system, services, web UI, firewall in the kernel, DHCP/DNS to a LAN client, settings persistence across a guest restart, boot guard, memory), not the
 board drivers. The test unit is a throwaway one (qemu-bundle.sh): a fresh ssh key, never a real unit's files.
 
-Bundle layout (qemu-bundle.sh): vmlinux.elf, ci_ed25519 (the gate's ssh key), <init>/root.img (the shipped NOR root + malta kernel modules, squashfs).
+Bundle layout (qemu-bundle.sh): vmlinux.elf, ci_ed25519 (the gate's ssh key), <init>/root.img (the shipped NOR root + malta kernel modules, squashfs),
+<init>/images/*.tar (the release-signed upgrade image the same build made and the images patronus-flash must refuse: unsigned, tampered, foreign, ...).
 Env: GATE_SSHP/GATE_WEBP/GATE_HTTPP/GATE_INJP (host ports, defaults 23222/28443/28080/22224), RESULTS (dir), BOOT_TIMEOUT (s, default 2400),
 GATE_QEMU (default qemu-system-mips), GATE_LAN (router LAN address, default 10.0.66.1), GATE_HOLD (s: keep the unit up after the checks).
 stdlib only (python3.9+); needs qemu-system-mips, ssh, mke2fs. Prints PASS:/FAIL: per check and GATEMETRIC lines, ends with "FAILED: none" (exit 0) or
 "FAILED: <names>" (exit 1)."""
-import http.client, json, os, re, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time
+import http.client, json, shlex, os, re, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time
 
 INIT = sys.argv[1]; B = os.path.abspath(sys.argv[2])
 SSHP = int(os.environ.get("GATE_SSHP", 23222)); WEBP = int(os.environ.get("GATE_WEBP", 28443)); HTTPP = int(os.environ.get("GATE_HTTPP", 28080))
@@ -271,7 +272,7 @@ def stats(tag):
 
 
 # ------------------------------------------------------------------ checks
-SERVICES = ("dropbear" if INIT == "openrc" else "patronus-dropbear", "patronus-web", "patronus-applyd", "patronus-etph", "dnsmasq")
+SERVICES = ("dropbear" if INIT == "openrc" else "patronus-dropbear", "patronus-web", "patronus-applyd", "patronus-etph", "patronus-boot-logs", "patronus-health", "dnsmasq")
 
 
 def init_checks(tag):
@@ -453,13 +454,90 @@ def general_set():
     need("slate-gate2" in Rok("hostname"), "host name not applied live")
 
 
+def syslog_view():
+    # the system log page API on the image's real busybox syslogd (facility.level written into each line)
+    Rok('logger -p daemon.err -t gate-ident "gate err line"; logger -p daemon.info -t gate-ident "gate info line"'); time.sleep(2)
+    pid = Rok("pgrep -f '[p]atronus-web' | head -1").split()[0]
+    rss = lambda: int(Rok("awk '/^VmRSS:/{print $2}' /proc/%s/status" % pid))
+    r0 = rss()
+    d = jget("/api/logs/system?identifier=gate-ident&min_priority=err")
+    need(d["backend"] == "files", "backend: " + json.dumps(d)[:200])
+    msgs = [e["message"] for e in d["entries"] if e["type"] == "line"]
+    need(msgs == ["gate err line"], "min_priority=err: " + json.dumps(d)[:400])
+    need(d["entries"][0]["priority"] == 3 and d["entries"][0]["facility"] == "daemon", "priority/facility not read from the line: " + json.dumps(d["entries"][0]))
+    d = jget("/api/logs/system?identifier=gate-*")
+    need(sorted(e["priority"] for e in d["entries"]) == [3, 6], "wildcard identifier: " + json.dumps(d)[:400])
+    d = jget("/api/logs/system?limit=2000")
+    need(any(e["type"] == "boot" for e in d["entries"]), "no boot separator (boot record / kernel line): " + json.dumps(d["entries"][:3])[:300])
+    c, t, _ = web("PUT", "/api/logs/system/settings", {"settings": {"logview.max_limit": "99999"}}); need(c == 400, f"bad setting accepted: {c}")
+    c, t, _ = web("GET", "/logs"); need(c == 200 and 'id="sl-pane"' in t, f"/logs page: {c}")
+    r1 = rss(); out(f"patronus-web VmRSS before the log reads: {r0} kB, after: {r1} kB"); GM("web_rss_logs_kb", f"{r0}->{r1}")
+    need(r1 - r0 < 8192, f"patronus-web grew by {r1 - r0} kB reading the log (budget 8192)")
+
+
 def boot_guard():
     o = R("patronus-guard status")[1]; need("armed" in o, "guard not armed at boot: " + o)
     Rok("patronus-guard ok"); o = R("patronus-guard status")[1]; need(re.search(r"\bok\b", o), "guard not confirmed: " + o)
 
 
+BANNER = "Authorized use only. Activity on this system is logged and monitored."
+
+
+def motd_banner():
+    """login message + pre-login banner (embedded-common/patronus-motd): banner file, dropbear started with it, the banner a client
+    sees BEFORE authenticating, the live message of an interactive login (nothing baked), /etc/issue written at boot"""
+    need(Rok("cat /etc/issue.net").strip() == BANNER, "/etc/issue.net is not the banner text")
+    args = Rok('for p in /proc/[0-9]*; do [ -r $p/cmdline ] || continue; c=$(tr "\\000" " " < $p/cmdline); case "$c" in *dropbear*) echo "$c";; esac; done')
+    need("-b /etc/issue.net" in args, f"dropbear runs without -b /etc/issue.net: [{args}]")
+    p = subprocess.run(["ssh", "-o", "LogLevel=INFO", "-o", "BatchMode=yes", "-o", "PreferredAuthentications=none", "-o", "StrictHostKeyChecking=no",
+                        "-o", "UserKnownHostsFile=/dev/null", "-o", "KexAlgorithms=curve25519-sha256", "-p", str(SSHP), "root@127.0.0.1", "true"],
+                       capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    need(BANNER in p.stdout + p.stderr, "no banner before login: " + (p.stdout + p.stderr)[-300:])
+    # stdin stays open while the (emulated, slow) login shell reads /etc/profile: an immediate EOF closes the session before the message is printed
+    ssh = " ".join(["ssh", "-tt"] + [shlex.quote(a) for a in SSHO] + ["-p", str(SSHP), "root@127.0.0.1"])
+    p = subprocess.run(["sh", "-c", "{ sleep 40; echo exit; } | " + ssh + " 2>&1"], capture_output=True, text=True, timeout=180)
+    li = (p.stdout + p.stderr).replace("\r", "")
+    for want in ("Patronus embedded tier", "Version : build ", "Role    :", "Web UI  : https://", BANNER):
+        need(want in li, f"login message lacks {want!r}: {li[-400:]}")
+    for bad in ("<this-ip>", "installed 20", ":8443"):
+        need(bad not in li, f"login message carries a baked/placeholder fact {bad!r}: {li[-400:]}")
+    Rok("test -L /etc/issue && grep -q '^Patronus embedded tier' /etc/issue && ! test -s /etc/motd")
+
+
 def etph():
     Rok("pgrep etphonehome >/dev/null"); Rok("test -x /usr/sbin/etphonehome")
+
+
+# ------------------------------------------------------------------ release signatures of upgrade images (patronus-flash check/root, real gpgv on MIPS)
+IMG = os.path.join(B, INIT, "images")
+FWT = "/data/fwt.tar"      # the throwaway settings disk (64 MB): one image at a time, 12-15 MB each
+
+
+def fw_push(name):
+    p = subprocess.run(["scp", "-O", "-q"] + SSHO + ["-P", str(SSHP), os.path.join(IMG, name + ".tar"), "root@127.0.0.1:" + FWT], capture_output=True, text=True, timeout=900)
+    need(p.returncode == 0, f"scp {name}.tar: {p.stderr[-300:]}")
+
+
+def fw_good():
+    if not os.path.exists(os.path.join(IMG, "signed.tar")):
+        out("SKIP: no release-signed image in the bundle (built without RELEASE_SIGNING_KEY): the positive case is not covered"); return
+    fw_push("signed"); t = time.time()
+    rc, o = R(f"patronus-flash check {FWT}", timeout=1800); GM("fwcheck_secs", int(time.time() - t))
+    need(rc == 0, f"a release-signed image was refused: {o[-500:]}")
+    need("signature: good, release key" in o and "OK:" in o, "no signature verdict: " + o[-300:])
+    need(not R("ls /data/.fwcheck* /tmp/pf 2>/dev/null")[1], "check left files behind")
+    Rok(f"rm -f {FWT}")
+
+
+def fw_bad(name, msg):
+    if not os.path.exists(os.path.join(IMG, name + ".tar")):
+        need(name != "unsigned", "bundle has no unsigned.tar"); out(f"SKIP: no {name}.tar in the bundle (unsigned build: only the cases that do not need a signature are made)"); return
+    fw_push(name)
+    rc, o = R(f"patronus-flash check {FWT}", timeout=1800)
+    need(rc != 0 and msg in o, f"check of a {name} image: rc={rc} (wanted a refusal naming '{msg}'): {o[-400:]}")
+    rc, o = R(f"patronus-flash root {FWT}", timeout=1800)       # the install path refuses it too, before any volume is touched
+    need(rc != 0 and msg in o and "wrote " not in o, f"root of a {name} image: rc={rc}: {o[-400:]}")
+    Rok(f"rm -f {FWT}")
 
 
 def main():
@@ -476,6 +554,11 @@ def main():
     check("boot 1: boot markers (settings disk mounted, patronus started)", times)
     check(f"boot 1: init system {INIT}: PID 1, every service up, 0 crashed/failed", lambda: init_checks("boot1"))
     check("boot 1: ETPhoneHome router client running (baked into every Slate image)", etph)
+    check("boot 1: login message is live and the pre-login banner is shown", motd_banner)
+    check("boot 1: release signature: a release-signed upgrade image passes patronus-flash check (gpgv + keyring of the image, on MIPS)", fw_good)
+    for name, msg in (("unsigned", "not signed"), ("tampered", "signature check FAILED"), ("foreign", "signature check FAILED"),
+                      ("rootswap", "does not match the signed"), ("wrongboard", "does not list"), ("extra", "unexpected tar member")):
+        check(f"boot 1: release signature: a {name} image is refused by check and by root, nothing written", lambda n=name, m=msg: fw_bad(n, m))
     check("boot 1: router role: first-run claim (setup code; weak, mismatch, second claim refused) and login", first_run)
     check("boot 1: web UI on 443 and the plain-http redirect on 80, both listening", web_ports)
     check("boot 1: boot guard armed, `patronus-guard ok` confirms the boot", boot_guard)
@@ -489,8 +572,9 @@ def main():
     check("boot 1: DNS: the router answers a local host record to that client; an unknown name gets no address", lambda: dns_local() if lease else need(False, "no lease"))
     check("boot 1: DNS change rolled back through the revision history and undone again", lambda: dns_rollback() if lease else need(False, "no lease"))
     check("boot 1: system settings (host name, domain, time zone) saved through the web API and applied", general_set)
+    check("boot 1: system log page API on the real busybox syslogd: logger -p daemon.err appears, min_priority filter, wildcard, boot separator, bad setting 400, RSS within budget", syslog_view)
     time.sleep(30); stats("boot1")
-    Rok("sync")
+    Rok("logger -t boot-log-proof slate-clean-reboot")
     c, t, _ = web("POST", "/api/system/reboot", {})
     check("boot 1: restart from the web UI (POST /api/system/reboot) accepted", lambda: need(c == 202, f"{c} {t[:100]}"))
     try: QP.wait(timeout=300)
@@ -501,6 +585,8 @@ def main():
     if not boot(2, data): return finish()
     LANC.connect()
     check("boot 2: boot markers, settings disk mounted", times)
+    check("boot 2: login message and pre-login banner", motd_banner)
+    check("boot 2: previous boot log survived restart", lambda: Rok("patronus logs --previous-boot | grep -F slate-clean-reboot"))
     check(f"boot 2: init system {INIT}: PID 1, every service up, 0 crashed/failed", lambda: init_checks("boot2"))
 
     def p1():

@@ -673,6 +673,17 @@ pub fn render_kea4(
     ntp_on: bool,
     local_domain: Option<&str>,
 ) -> String {
+    render_kea4_ddns(pools, dns_on, ntp_on, local_domain, None)
+}
+
+/// [`render_kea4`] plus the `dhcp-ddns` block when Kea DDNS is on.
+pub fn render_kea4_ddns(
+    pools: &[Resolved4],
+    dns_on: bool,
+    ntp_on: bool,
+    local_domain: Option<&str>,
+    ddns: Option<&DdnsSide>,
+) -> String {
     let mut ifaces: Vec<&str> = pools.iter().map(|r| r.dev.as_str()).collect();
     ifaces.sort();
     ifaces.dedup();
@@ -735,13 +746,21 @@ pub fn render_kea4(
             "interfaces-config": {"interfaces": ifaces},
             "lease-database": {"type": "memfile", "persist": true, "name": KEA4_LEASES, "lfc-interval": 3600},
             "subnet4": subnets,
-            "loggers": [{"name": "kea-dhcp4", "output-options": [{"output": "stdout"}], "severity": "INFO"}],
+            "loggers": [{"name": "kea-dhcp4", "severity": "INFO"}],
         }
     });
     // kea-dhcp4 rejects an empty "client-classes" list ("unexpected ], expecting {"): the key exists only when a class does
     if !classes.is_empty() {
         doc["Dhcp4"]["client-classes"] = json!(classes);
     }
+    #[cfg(feature = "kea-ddns")]
+    if let Some(d) = ddns {
+        for (k, v) in crate::keaddns::kea_block(d) {
+            doc["Dhcp4"][k] = v;
+        }
+    }
+    #[cfg(not(feature = "kea-ddns"))]
+    let _ = ddns;
     format!(
         "{}{}\n",
         lan::header("//", "Kea DHCPv4 server"),
@@ -802,12 +821,35 @@ struct Plan {
     v4: Vec<Resolved4>,
     v6: Vec<Resolved6>,
     ras: Vec<ResolvedRa>,
+    /// LANs whose prefix follows the active uplink: their prefix-relative DHCPv6 pool hands out no
+    /// addresses (SLAAC + DHCPv6 options only), see [`crate::v6follow::lan_switches_uplinks`].
+    v6_stateless: Vec<String>,
     /// (device, local address, servers)
     relays: Vec<(String, IpAddr, Vec<IpAddr>)>,
     dns_on: bool,
     ntp_on: bool,
     /// `dns.local_domain`: default DHCP domain when a pool has none.
     local_domain: Option<String>,
+    /// Kea DDNS (USE=kea-ddns) switched on: what Kea is told about D2.
+    ddns: Option<DdnsSide>,
+}
+
+/// What the Kea DHCP servers are told about the DDNS daemon.
+#[cfg(feature = "kea-ddns")]
+pub type DdnsSide = crate::keaddns::DhcpSide;
+#[cfg(not(feature = "kea-ddns"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DdnsSide;
+
+/// `(Kea is the backend, every served subnet as CIDR)` for Kea DDNS: the
+/// reverse zones are derived from these.
+#[cfg(feature = "kea-ddns")]
+pub async fn ddns_subnets(store: &ConfigStore, env: &LanEnv) -> Result<(bool, Vec<String>)> {
+    let mut rep = ApplyReport::default();
+    let p = plan(store, env, &mut rep).await?;
+    let mut v: Vec<String> = p.v4.iter().map(|r| r.subnet.clone()).collect();
+    v.extend(p.v6.iter().map(|r| r.subnet.clone()));
+    Ok((p.backend == Backend::Kea, v))
 }
 
 async fn plan(store: &ConfigStore, env: &LanEnv, rep: &mut ApplyReport) -> Result<Plan> {
@@ -844,6 +886,24 @@ async fn plan(store: &ConfigStore, env: &LanEnv, rep: &mut ApplyReport) -> Resul
                     r.dev, r.ra.mode
                 ));
             }
+        }
+    }
+    // An address leased by DHCPv6 keeps its lifetimes until the host renews (T1 = half the lease,
+    // hours), so it cannot be deprecated when the LAN's prefix moves to another uplink: the host
+    // would keep sourcing from the dead line's prefix. A LAN that can switch uplinks therefore gets
+    // its global addresses by SLAAC only, which the advertisements deprecate at once.
+    let mut v6_stateless = Vec::new();
+    for r in v6.iter().filter(|r| r.pool.is_prefix_relative()) {
+        if !v6_stateless.contains(&r.dev)
+            && crate::v6follow::lan_switches_uplinks(store, &r.dev).await
+        {
+            rep.warn(format!(
+                "DHCPv6 pool {}-{} on {}: the LAN's IPv6 prefix follows the active uplink (IPv6 \
+                 failover prefix), and a leased address could not follow it, so the pool hands out \
+                 DNS and other options only and hosts take their addresses by SLAAC",
+                r.pool.range_start, r.pool.range_end, r.dev
+            ));
+            v6_stateless.push(r.dev.clone());
         }
     }
     let (dns_on, ntp_on) = service_flags(store, env).await?;
@@ -893,6 +953,7 @@ async fn plan(store: &ConfigStore, env: &LanEnv, rep: &mut ApplyReport) -> Resul
         v4,
         v6,
         ras,
+        v6_stateless,
         relays,
         dns_on,
         ntp_on,
@@ -901,7 +962,22 @@ async fn plan(store: &ConfigStore, env: &LanEnv, rep: &mut ApplyReport) -> Resul
             .ok()
             .map(|d| d.trim().to_string())
             .filter(|d| !d.is_empty()),
+        ddns: if backend == Backend::Kea {
+            ddns_side(store).await?
+        } else {
+            None
+        },
     })
+}
+
+#[cfg(feature = "kea-ddns")]
+async fn ddns_side(store: &ConfigStore) -> Result<Option<DdnsSide>> {
+    crate::keaddns::dhcp_side(store).await
+}
+
+#[cfg(not(feature = "kea-ddns"))]
+async fn ddns_side(_store: &ConfigStore) -> Result<Option<DdnsSide>> {
+    Ok(None)
 }
 
 /// DHCP/RA/relay lines of `/etc/dnsmasq.conf` (see [`lan::sync_dnsmasq`]).
@@ -935,7 +1011,11 @@ pub async fn dnsmasq_part(
                 .iter()
                 .find(|ra| ra.dev == r.dev)
                 .is_some_and(|ra| ra.ra.mode != "managed");
-            lines.extend(dhcp6::dnsmasq_lines(r, slaac, p.dns_on));
+            if p.v6_stateless.contains(&r.dev) {
+                lines.extend(dhcp6::dnsmasq_stateless_lines(r, p.dns_on));
+            } else {
+                lines.extend(dhcp6::dnsmasq_lines(r, slaac, p.dns_on));
+            }
         }
     }
     if p.ra_backend == RaBackend::Dnsmasq && !p.ras.is_empty() {
@@ -1130,7 +1210,13 @@ impl DhcpApplier {
                 KEA4_BIN,
                 ManagedFile {
                     path: KEA4_CONF,
-                    content: render_kea4(&p.v4, p.dns_on, p.ntp_on, p.local_domain.as_deref()),
+                    content: render_kea4_ddns(
+                        &p.v4,
+                        p.dns_on,
+                        p.ntp_on,
+                        p.local_domain.as_deref(),
+                        p.ddns.as_ref(),
+                    ),
                     mode: 0o640,
                     group: Some("dhcp"),
                     check: Some(vec![KEA4_BIN, "-t", "{}"]),
@@ -1142,7 +1228,7 @@ impl DhcpApplier {
                 dhcp6::KEA6_BIN,
                 ManagedFile {
                     path: dhcp6::KEA6_CONF,
-                    content: dhcp6::render_kea(&p.v6, p.dns_on),
+                    content: dhcp6::render_kea_ddns(&p.v6, p.dns_on, p.ddns.as_ref()),
                     mode: 0o640,
                     group: Some("dhcp"),
                     check: Some(vec![dhcp6::KEA6_BIN, "-t", "{}"]),
@@ -1173,6 +1259,24 @@ impl DhcpApplier {
             "kea-dhcp6" => dhcp6::render_kea(&[], p.dns_on),
             _ => ra::render_radvd(&[], p.dns_on),
         }
+    }
+
+    /// Re-render only radvd's configuration (the LAN prefixes of a followed LAN changed lifetimes)
+    /// and install it. Returns whether the file changed; the caller makes radvd re-read it.
+    pub async fn refresh_radvd(&self, store: &ConfigStore) -> Result<bool> {
+        let mut rep = ApplyReport::default();
+        let p = plan(store, &self.env, &mut rep).await?;
+        if p.ra_backend != RaBackend::Radvd
+            || p.ras.is_empty()
+            || !lan::is_managed(&self.env, ra::RADVD_CONF)
+            || !self.env.has_binary(ra::RADVD_BIN)
+        {
+            return Ok(false);
+        }
+        let Some((_, _, f, _)) = self.files(&p).into_iter().find(|(s, ..)| *s == "radvd") else {
+            return Ok(false);
+        };
+        lan::install(&self.env, &f)
     }
 
     /// Status for the UI: backend, daemons, leases.

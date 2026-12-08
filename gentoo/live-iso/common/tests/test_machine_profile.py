@@ -134,6 +134,14 @@ Use --autounmask-write to write changes to config files
         self.assertEqual(E.bundle_path("/b", "bundle:repos/x"), "/b/repos/x")
         self.assertIsNone(E.bundle_path("/b", "/etc/x"))
 
+    def test_hostid_and_kernel_cmdline_validated(self):
+        ok = dict(GOOD, machine=dict(GOOD["machine"], hostid="59c06e2f"), boot={"kernel_cmdline": "intel_iommu=on iommu=pt"})
+        self.assertEqual([e for e in E.problems(ok) if "bundle:" not in e], [])
+        bad = dict(GOOD, machine=dict(GOOD["machine"], hostid="xyz"), boot={"kernel_cmdline": "a\nb"})
+        errs = " | ".join(E.problems(bad))
+        self.assertIn("hostid", errs)
+        self.assertIn("kernel_cmdline", errs)
+
 
 class DesiredState(unittest.TestCase):
     def test_atoms_edition_layers_profile_order(self):
@@ -194,11 +202,12 @@ class DesiredState(unittest.TestCase):
         self.assertIn("user alice: add groups portage,docker", txt)
 
     def test_wifi_files(self):
-        iwd, nm = E.wifi_files({"ssid": "Home Net"}, "secretpass")
-        self.assertIn("Passphrase=secretpass", iwd)
+        wpa, nm = E.wifi_files({"ssid": "Home Net"}, "secretpass")
+        self.assertIn('ssid="Home Net"', wpa)
+        self.assertIn('psk="secretpass"', wpa)
         self.assertIn("key-mgmt=wpa-psk", nm)
-        self.assertEqual(E.iwd_name("Home Net", False), "Home Net.psk")
-        self.assertEqual(E.iwd_name("café", True), "=" + "café".encode().hex() + ".open")
+        self.assertIn("key_mgmt=NONE", E.wifi_files({"ssid": "Open"}, "")[0])
+        self.assertFalse(hasattr(E, "iwd_name"))
 
     def test_dry_apply_runs_binary_only_emerge(self):
         cmds = []
@@ -350,6 +359,19 @@ class InstallerSide(unittest.TestCase):
         self.assertIn("ssh-ed25519 AAAAC3Nza test", c["ssh_keys"])
         self.assertTrue(MP.to_config(GOOD, {}, "/b", iso="server"))        # a GNOME machine needs the GNOME ISO
 
+    def test_to_config_hostid_and_kernel_cmdline(self):
+        mp = dict(GOOD, machine=dict(GOOD["machine"], hostid="59c06e2f"), boot={"kernel_cmdline": "intel_iommu=on iommu=pt"})
+        c = {"ssh_keys": [], "disks": [], "fs": "xfs"}
+        errs = MP.to_config(mp, c, "/b", iso="gnome")
+        self.assertEqual(errs, [])
+        self.assertEqual(c["hostid"], "59c06e2f")
+        self.assertEqual(c["kernel_cmdline"], "intel_iommu=on iommu=pt")
+
+    def test_to_config_rejects_bad_hostid(self):
+        mp = dict(GOOD, machine=dict(GOOD["machine"], hostid="nothex"))
+        errs = MP.to_config(mp, {"ssh_keys": [], "disks": [], "fs": "xfs"}, "/b", iso="gnome")
+        self.assertTrue(any("hostid" in e for e in errs), errs)
+
     @needs_layers
     def test_installer_stage_writes_bundle_layers_engine_call(self):
         """MP.stage/MP.accounts end to end with a fake installer (no chroot): bundle copied 0600, layer copies, the engine call"""
@@ -469,7 +491,7 @@ class KernelLayerTransaction(unittest.TestCase):
     @needs_layers
     def test_layer_declares_the_module_reinstall_and_the_lane_use(self):
         lay = E.load(os.path.join(PROJECT_LAYERS, "apple-t2.toml"))
-        self.assertEqual(lay["kernel"]["reinstall"], ["sys-fs/zfs-kmod"])
+        self.assertEqual(lay["kernel"]["reinstall"], ["sys-fs/zfs"])
         self.assertEqual(lay["portage"]["use"], {"sys-kernel/gentoo-kernel": "-debug"})   # the USE the lane amd64/t2 is built with
         self.assertIn("amd64/t2", lay["kernel"]["binrepo"]["uri"])
 

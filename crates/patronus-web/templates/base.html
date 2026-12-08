@@ -183,6 +183,12 @@
             max-width: 100%;
         }
 
+        /* fields with a fixed size/cols attribute (the SSH key textareas) must never be wider than the page */
+        .content textarea, .content input, .content select {
+            max-width: 100%;
+            box-sizing: border-box;
+        }
+
         .header {
             background: var(--card-bg);
             border-bottom: 1px solid var(--border);
@@ -832,6 +838,9 @@
                     <a href="/svc/tailscale" class="nav-item {% if page == "svc-tailscale" %}active{% endif %}">
                         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
                         <span>Tailscale</span>
+                    <a href="/svc/kea-ddns" class="nav-item {% if page == "svc-kea-ddns" %}active{% endif %}">
+                        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                        <span>DHCP client DNS (Kea DDNS)</span>
                     </a>
                     <a href="/svc/nat64" class="nav-item {% if page == "svc-nat64" %}active{% endif %}">
                         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
@@ -857,6 +866,10 @@
                         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
                         <span>Wake-on-LAN</span>
                     </a>
+                    <a href="/svc/v6follow" class="nav-item {% if page == "svc-v6follow" %}active{% endif %}">
+                        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+                        <span>IPv6 failover prefix</span>
+                    </a>
                 </div>
 
                 <div class="nav-section">
@@ -872,6 +885,12 @@
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12h4l3-8 4 16 3-8h4"></path>
                         </svg>
                         <span>System activity</span>
+                    </a>
+                    <a href="/logs" class="nav-item {% if page == "logs" %}active{% endif %}">
+                        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h10M4 18h7"></path>
+                        </svg>
+                        <span>System log</span>
                     </a>
                     <a href="/insights" class="nav-item {% if page == "insights" %}active{% endif %}">
                         <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1060,6 +1079,7 @@
         const need = {'/vpn': ['wireguard', 'ipsec', 'openvpn', 'l2tp'], '/dhcp': ['dhcp'], '/dns': ['dns'], '/ntp': ['ntp'], '/ha': ['ha'], '/qos': ['qos'],
             '/segmentation': ['segmentation'], '/segmentation/time': ['segmentation'], '/segmentation/dns': ['dns'], '/packages': ['plugins'],
             '/svc/syslog': ['syslog'], '/svc/netflow': ['netflow'], '/svc/igmp': ['igmp'], '/svc/mdns': ['mdns'], '/svc/udp-relay': ['udp-relay'], '/svc/tailscale': ['tailscale'], '/svc/nat64': ['nat64'], '/svc/l2tp': ['l2tp'],
+            '/svc/syslog': ['syslog'], '/svc/netflow': ['netflow'], '/svc/igmp': ['igmp'], '/svc/mdns': ['mdns'], '/svc/udp-relay': ['udp-relay'], '/svc/kea-ddns': ['kea-ddns'], '/svc/nat64': ['nat64'], '/svc/l2tp': ['l2tp'],
             '/svc/ids': ['intrusion-detection'], '/svc/frr': ['dynamic-routing'], '/svc/guest': ['guest']};
         document.querySelectorAll('.sidebar-nav a.nav-item').forEach(a => {
             const f = need[a.getAttribute('href')];

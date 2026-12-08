@@ -59,7 +59,22 @@ patch_body() { # id body prerelease
   local b; b=$(pyj 'import json,sys;print(json.dumps({"body":sys.argv[1],"prerelease":sys.argv[2]=="true"}))' "$2" "$3")
   curl -fsS "${H[@]}" -X PATCH -H 'Content-Type: application/json' -d "$b" "$api/releases/$1" >/dev/null
 }
-assets_json() { curl -fsS "${H[@]}" "$api/releases/$1/assets?per_page=100"; }
+# ALL assets of a release as one JSON array: the daily release holds >100 assets (4 variants x 2 inits x 2 arches x 8 files + console/manager), and a single
+# per_page=100 page hid the tail, so put_asset never saw the old same-named asset, did not delete it and GitHub answered 422 already_exists (run 10576, xfce-openrc).
+assets_json() {
+  local p=1 d n; d=$(mktemp -d "$tmp/assets.XXXXXX")
+  while :; do
+    curl -fsS "${H[@]}" "$api/releases/$1/assets?per_page=100&page=$p" > "$d/$p.json" || return 1
+    n=$(pyj 'import json,sys;print(len(json.load(open(sys.argv[1]))))' "$d/$p.json") || return 1
+    [ "$n" -ge 100 ] && [ "$p" -lt 20 ] || break
+    p=$((p+1))
+  done
+  pyj 'import json,sys
+r=[]
+for f in sys.argv[1:]: r+=json.load(open(f))
+print(json.dumps(r))' "$d"/*.json
+  rm -rf "$d"
+}
 put_asset() { # id file name   (delete the same-named asset, then upload)
   local id=$1 f=$2 name=$3 size a
   size=$(stat -c %s "$f")
@@ -124,9 +139,9 @@ for x in sorted(a, key=lambda x: x["name"]):
     m = re.match(re.escape(p) + r"-((?:[a-z0-9]+-)*?[a-z0-9]+)-(openrc|systemd)-daily-(.+)\.iso$", n)
     if m:
         de = DE.get(m.group(1), m.group(1))
-        rows.append("- **%s %s - %s**: `%s` (%d MiB), SHA256 in `%s.sha256`, OpenPGP signature `%s.asc`, SBOM `%s.cdx.json`" % (de, m.group(2).replace("openrc", "OpenRC").replace("systemd", "systemd"), m.group(3), n, x["size"] >> 20, n, n, n[:-4]))
+        rows.append("- **%s %s - %s**: `%s` (%d MiB, built %s UTC), SHA256 in `%s.sha256`, OpenPGP signature `%s.asc`, SBOM `%s.cdx.json`" % (de, m.group(2).replace("openrc", "OpenRC").replace("systemd", "systemd"), m.group(3), n, x["size"] >> 20, (x.get("updated_at") or x.get("created_at") or "?")[:16].replace("T", " "), n, n, n[:-4]))
 print("Rolling **pre-release** build of the %s live/installer ISO from `main` (%s), updated %s UTC." % (p, os.environ["SHA"][:10], time.strftime("%F %T", time.gmtime())))
-print("Each architecture is replaced in place by its own daily job, only after the QEMU boot + install + reboot + web-probe tests passed on that architecture.\n")
+print("Rebuilt once a night (live-iso-nightly); the build time of each file is listed with it. Each architecture is replaced in place by its job, only after the QEMU boot + install + reboot + web-probe tests passed on that architecture.\n")
 print("\n".join(rows)); print()
 print("Last test result (%s): %s" % (os.environ["ARCH"], os.environ["SUMMARY"]))
 print("\nVerify: `gpg --verify <file>.asc <file>` with the release key https://%s.errant.solutions/signing-key.asc (fingerprint on that page)." % p)

@@ -208,6 +208,9 @@ pub struct ResolvedRa {
     pub ra: RaConfig,
     pub dev: String,
     pub router: Option<Ipv6Addr>,
+    /// Explicit prefixes with lifetimes for a LAN whose prefix follows the active uplink
+    /// ([`crate::v6follow`]); empty = the usual `::/64` (every /64 on the interface).
+    pub prefixes: Vec<crate::v6follow::RaPrefix>,
 }
 
 pub async fn resolve(
@@ -235,10 +238,18 @@ pub async fn resolve(
                     "router advertisements on {dev}: no global IPv6 address to advertise a prefix from"
                 ));
             }
+            let prefixes = if ra.prefix.is_none() {
+                crate::v6follow::lan_prefixes(store, &dev)
+                    .await
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             out.push(ResolvedRa {
                 ra: ra.clone(),
                 dev,
                 router,
+                prefixes,
             });
         }
     }
@@ -286,12 +297,26 @@ pub fn render_radvd(ras: &[ResolvedRa], dns_on: bool) -> String {
             on(m),
             on(o)
         ));
-        // `::/64` = every /64 configured on the interface
-        let prefix = r.ra.prefix.clone().unwrap_or_else(|| "::/64".into());
-        s.push_str(&format!(
-            "    prefix {prefix} {{\n        AdvOnLink on;\n        AdvAutonomous {};\n    }};\n",
-            on(a)
-        ));
+        if r.prefixes.is_empty() {
+            // `::/64` = every /64 configured on the interface
+            let prefix = r.ra.prefix.clone().unwrap_or_else(|| "::/64".into());
+            s.push_str(&format!(
+                "    prefix {prefix} {{\n        AdvOnLink on;\n        AdvAutonomous {};\n    }};\n",
+                on(a)
+            ));
+        } else {
+            // a followed LAN: one block per prefix, the lifetimes say which uplink's prefix is preferred
+            for p in &r.prefixes {
+                s.push_str(&format!(
+                    "    prefix {} {{\n        AdvOnLink on;\n        AdvAutonomous {};\n        \
+                     AdvPreferredLifetime {};\n        AdvValidLifetime {};\n    }};\n",
+                    p.prefix,
+                    on(a),
+                    p.preferred,
+                    p.valid
+                ));
+            }
+        }
         let dns = rdnss(r, dns_on);
         if !dns.is_empty() {
             s.push_str(&format!("    RDNSS {} {{\n    }};\n", dns.join(" ")));
@@ -360,6 +385,7 @@ mod tests {
             .unwrap(),
             dev: "rtr-lan".into(),
             router: Some("fd00:50::1".parse().unwrap()),
+            prefixes: Vec::new(),
         };
         let s = render_radvd(&[ra("managed")], true);
         assert!(s.contains("interface rtr-lan {"));
@@ -375,6 +401,42 @@ mod tests {
         }
         .validate()
         .is_err());
+    }
+
+    #[test]
+    fn followed_lan_gets_one_block_per_prefix_with_its_lifetimes() {
+        let ra = ResolvedRa {
+            ra: RaInput {
+                interface: "@lan".into(),
+                ..Default::default()
+            }
+            .validate()
+            .unwrap(),
+            dev: "lan".into(),
+            router: None,
+            prefixes: vec![
+                crate::v6follow::RaPrefix {
+                    prefix: "2001:db8:1000::/64".into(),
+                    preferred: 0,
+                    valid: 600,
+                },
+                crate::v6follow::RaPrefix {
+                    prefix: "2001:db8:2000::/64".into(),
+                    preferred: 900,
+                    valid: 1800,
+                },
+            ],
+        };
+        let s = render_radvd(&[ra], false);
+        assert!(!s.contains("prefix ::/64"), "{s}");
+        assert!(
+            s.contains("prefix 2001:db8:1000::/64 {") && s.contains("AdvPreferredLifetime 0;"),
+            "{s}"
+        );
+        assert!(
+            s.contains("AdvPreferredLifetime 900;") && s.contains("AdvValidLifetime 1800;"),
+            "{s}"
+        );
     }
 
     #[test]

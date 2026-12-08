@@ -1,0 +1,13 @@
+[Unit]
+Description=OpenSSH server (Patronus embedded build, same sshd as the full tier)
+After=patronus-network.service
+
+[Service]
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/libexec/patronus/sshd-run
+ExecStartPost=/bin/sh -c 'echo "$(cut -d" " -f1 /proc/uptime) sshd-up" >> /tmp/boot-times'
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

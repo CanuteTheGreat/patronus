@@ -699,6 +699,17 @@ impl FirewallApplier {
     /// open on every interface: reachable beats locked out, and nothing is
     /// forwarded either way.
     pub async fn render_lockdown(&self, store: &ConfigStore) -> String {
+        self.render_lockdown_except(store, None).await
+    }
+
+    /// [`render_lockdown`](Self::render_lockdown) that never opens anti-lockout access on the
+    /// devices in `exclude`, and never on "any interface" (NIC identity: a port carried by the
+    /// wrong NIC must not get management access, and an empty result means console only).
+    pub async fn render_lockdown_except(
+        &self,
+        store: &ConfigStore,
+        exclude: Option<&std::collections::BTreeSet<String>>,
+    ) -> String {
         let roles = load_roles(store).await.unwrap_or_default();
         let mut script = format!("add table {TABLE}\ndelete table {TABLE}\n");
         script.push_str(&base_table_script());
@@ -725,6 +736,12 @@ impl FirewallApplier {
             patronus_config::webui::follow_web_ports(&mut rule, origin, &web);
             patronus_config::mgmt::follow_upstream_ports(&mut rule, origin, ssh_port, &web);
             for i in resolve_iface(&rule.interface_in, &roles).unwrap_or_else(|| vec![None]) {
+                if let Some(ex) = exclude {
+                    match &i {
+                        Some(dev) if !ex.contains(dev) => {}
+                        _ => continue,
+                    }
+                }
                 let mut r = rule.clone();
                 r.interface_in = i;
                 r.comment = Some(r.name.clone());
@@ -743,7 +760,17 @@ impl FirewallApplier {
     /// If even that cannot be loaded, switch forwarding off and return the
     /// error: a box without any ruleset must at least not route.
     pub async fn load_lockdown(&self, store: &ConfigStore) -> Result<()> {
-        let lock = self.render_lockdown(store).await;
+        self.load_lockdown_except(store, None).await
+    }
+
+    /// [`load_lockdown`](Self::load_lockdown) with
+    /// [`render_lockdown_except`](Self::render_lockdown_except).
+    pub async fn load_lockdown_except(
+        &self,
+        store: &ConfigStore,
+        exclude: Option<&std::collections::BTreeSet<String>>,
+    ) -> Result<()> {
+        let lock = self.render_lockdown_except(store, exclude).await;
         nftables::execute_nft_script(&lock)
             .map(|_| ())
             .map_err(|e| {
@@ -1975,6 +2002,27 @@ mod tests {
     /// The lockdown ruleset must not depend on the stored rules: a damaged
     /// row used to fail the lockdown render too, leaving a booted box with
     /// no ruleset and forwarding on.
+    #[tokio::test]
+    async fn a_misassigned_port_never_gets_management_access_in_the_lockdown() {
+        let s = seeded(&["eth0"], &["eth1"]).await;
+        let ex: std::collections::BTreeSet<String> = ["eth1".to_string()].into();
+        let l = FirewallApplier.render_lockdown_except(&s, Some(&ex)).await;
+        assert!(l.contains("policy drop"), "{l}");
+        assert!(!l.contains("tcp dport"), "no anti-lockout anywhere: {l}");
+        let none: std::collections::BTreeSet<String> = Default::default();
+        let l = FirewallApplier
+            .render_lockdown_except(&s, Some(&none))
+            .await;
+        assert!(l.contains("iifname \"eth1\" tcp dport"), "{l}");
+        assert!(!l.contains("eth0\" tcp dport"), "{l}");
+        // no roles at all: the plain lockdown widens to any interface, the identity one does not
+        let bare = ConfigStore::open_in_memory().await.unwrap();
+        let l = FirewallApplier
+            .render_lockdown_except(&bare, Some(&none))
+            .await;
+        assert!(!l.contains("tcp dport"), "{l}");
+    }
+
     #[tokio::test]
     async fn lockdown_renders_even_when_stored_rules_are_unreadable() {
         let s = seeded(&["eth0"], &["eth1"]).await;

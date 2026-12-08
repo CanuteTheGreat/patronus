@@ -537,6 +537,24 @@ impl ApplyEngine {
             }
         }
 
+        // The registry's guard (NIC identity: ports carried by the wrong NIC) refuses before
+        // anything touches the system; the store goes back to what it was.
+        let refused = match &self.target {
+            Some((_, reg)) => reg.refusal(store).await,
+            None => None,
+        };
+        if let Some(why) = refused {
+            errors.push(why);
+            let restored = self.restore_store(store_revision).await;
+            return Ok(ApplyResult {
+                success: false,
+                changes_applied,
+                changes_failed: changes_failed + 1,
+                errors,
+                rollback_performed: restored.is_ok(),
+            });
+        }
+
         // Push the new store state to the system: each affected applier
         // once, in phase order. On failure restore the store and re-apply
         // the old state so the system and the store agree again.

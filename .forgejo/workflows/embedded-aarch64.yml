@@ -1,12 +1,11 @@
 name: Embedded tier aarch64 (GL-AX1800 router images)
 
-# GL.iNet GL-AX1800 (IPQ6018, aarch64 musl) Patronus images, both init systems (docs/embedded-routers.md section 7):
-#   tooling   host tests of the image scripts (check-rootfs, patronus-flash guards, UBI layout, NAND budget), profiles
-#   image     per init system: patronus-cli + userland (+ systemd) built natively on arm64, assemble.sh (sysupgrade tar,
-#             factory.ubi, factory.bin), NAND budget against the board's UBI layout, then the QEMU aarch64 gate (OpenWrt's
-#             armsr kernel + the Patronus root: services, ETPhoneHome, web UI, persistence, flash guards).
-# The image jobs run on arm64 runners whose job containers get the host docker socket: the builder image
-# (ci/embedded-aarch64/ax1800/Dockerfile.builder) and a cache volume stay on the host (ci-docker.sh).
+# GL.iNet GL-AX1800 (IPQ6018, aarch64 musl) Patronus images (docs/embedded-routers.md section 7): the CHEAP per-push guards only.
+#   tooling   host tests of the image scripts (check-rootfs, patronus-flash guards, UBI layout, NAND budget arithmetic), profiles
+#   *-hwsim   hostapd / steering behaviour on mac80211_hwsim
+# The FULL image builds (patronus-cli + userland built natively on arm64, assemble.sh, NAND budget against the UBI layout, the QEMU aarch64
+# gate, the boot rollback gate) run ONCE A DAY in embedded-images-nightly.yml (Ron 2026-12-07), never per push; dispatch that workflow on a
+# branch for a signed proof/trial image of one sha.
 on:
   push:
     paths:
@@ -18,6 +17,7 @@ on:
       - 'ci/hw-profile/**'
       - 'profiles/**'
       - 'crates/patronus-cli/**'
+      - 'crates/patronus-core/src/boot_logs.rs'
       - 'crates/patronus-web/**'
       - 'crates/patronus-network/**'
       - 'gentoo/net-firewall/patronus/files/**'
@@ -78,32 +78,20 @@ jobs:
       - name: Dual-band station moved to 5 GHz (no disconnect), held after a return; 2.4-only station stays
         run: CYCLES=2 HWSIM_REQUIRED=1 bash ci/embedded-aarch64/ax1800/tests/bandsteer-hwsim.sh
 
-  image:
-    name: GL-AX1800 ${{ matrix.init }} image (build, NAND budget, QEMU gate)
-    runs-on: arm64
-    timeout-minutes: 230
+  active-steer-hwsim:
+    name: active AP steering of a station in use, a Wi-Fi call, and the roam stall fix (mac80211_hwsim, hostapd + wpa_supplicant, l2-nudge)
+    # ap-steer's active pass (docs 12.18c) on two units: a station in use and poor is asked over 802.11v and moves without a disconnect, a
+    # held station stays, a station that ignores 802.11v is forced, a legacy one is kicked once, and a Wi-Fi call is handed over with a plain
+    # request and a flow gap under 300 ms (ap-event's l2-nudge, built here from this tree). ~15 min. Same lane and lock as xbss-hwsim and
+    # bandsteer-hwsim; FAILS, never skips, without the module or without the patronus-cli binary.
+    runs-on: hwsim-x86_64
+    timeout-minutes: 120
     container:
       image: catthehacker/ubuntu:act-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        init: [openrc, systemd]
+      options: --memory 1g --memory-swap 1g --cpus 1
     steps:
       - uses: actions/checkout@v4
-      - name: Builder container (image cached on the host)
-        run: bash ci/embedded-aarch64/ax1800/ci-docker.sh up ${{ matrix.init }}
-      - name: Build ${{ matrix.init }} image + NAND budget (release-signed)
-        env:
-          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}   # patronus.sha256 signature in the image metadata + .asc files
-        run: bash ci/embedded-aarch64/ax1800/ci-docker.sh build ${{ matrix.init }}
-      - name: QEMU aarch64 gate (${{ matrix.init }})
-        run: bash ci/embedded-aarch64/ax1800/ci-docker.sh qemu ${{ matrix.init }}
-      - name: Boot rollback gate (${{ matrix.init }}, real U-Boot; docs 12.16)
-        run: bash ci/embedded-aarch64/ax1800/ci-docker.sh rollback ${{ matrix.init }}
-      - name: Results (sizes, NAND budget, QEMU checks)
-        if: always()
-        run: |
-          bash ci/embedded-aarch64/ax1800/ci-docker.sh down ${{ matrix.init }}
-          cat ci-out/summary.txt 2>/dev/null || true
-          cat ci-out/qemu-*/results.txt 2>/dev/null || true
-          cat ci-out/rb-*/results.txt 2>/dev/null || true
+      - name: Build patronus-cli (the embedded image's router feature set) in the CI base image
+        run: bash ci/embedded-aarch64/ax1800/tests/build-patronus-cli.sh "$PWD/patronus-cli.bin"
+      - name: Active steering, hold, force, legacy kick, call + nudge
+        run: PATRONUS_CLI="$PWD/patronus-cli.bin" HWSIM_REQUIRED=1 bash ci/embedded-aarch64/ax1800/tests/active-steer-hwsim.sh

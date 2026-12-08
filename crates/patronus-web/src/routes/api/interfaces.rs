@@ -83,6 +83,56 @@ pub async fn update(
     )
 }
 
+/// GET /api/interfaces/nic-identity
+pub async fn nic_identity(State(state): State<AppState>) -> Response {
+    match state.interfaces.nic_identity_overview().await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+pub struct PinReq {
+    /// adopt the NIC on this name now although the name is pinned to another (replaced card)
+    pub replace: bool,
+}
+
+fn pin_error(e: anyhow::Error) -> Response {
+    let msg = e.to_string();
+    let status = if msg.contains("Invalid ") {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    };
+    (status, Json(serde_json::json!({"error": msg}))).into_response()
+}
+
+/// POST /api/interfaces/:name/pin `{"replace": bool}`: pin the name to the NIC on it now.
+pub async fn pin(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    body: Option<Json<PinReq>>,
+) -> Response {
+    let replace = body.map(|b| b.0.replace).unwrap_or(false);
+    match state.interfaces.pin_interface(&name, replace).await {
+        Ok(p) => Json(p).into_response(),
+        Err(e) => pin_error(e),
+    }
+}
+
+/// DELETE /api/interfaces/:name/pin
+pub async fn unpin(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    match state.interfaces.unpin_interface(&name).await {
+        Ok(()) => Json(serde_json::json!({"ok": true})).into_response(),
+        Err(e) => pin_error(e),
+    }
+}
+
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
 pub struct Force {
@@ -276,6 +326,8 @@ pub fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/interfaces", get(overview))
         .route("/interfaces/apply", post(apply))
+        .route("/interfaces/nic-identity", get(nic_identity))
+        .route("/interfaces/:name/pin", post(pin).delete(unpin))
         .route("/interfaces/dhcp-client", put(set_dhcp_client))
         .route("/interfaces/system-dhcpcd", put(set_system_dhcpcd))
         .route("/interfaces/vlans", post(add_vlan))

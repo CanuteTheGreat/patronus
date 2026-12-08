@@ -16,7 +16,7 @@ stack, skip the server sysctl lock-down and use the desktop USE preset.
 """
 import re
 
-from . import portableswap, secretcheck
+from . import portableswap, secretcheck, sshunlock, zfsroot
 from . import system as S
 
 ERASE_WORD = "ERASE"
@@ -222,16 +222,36 @@ class DiskStage(Stage):
         why = c.get("fs_why") or ""
         luks = lambda v: v.get("fs") == "xfs-luks"  # noqa: E731
         return [Field("fs", "Root file system", "choice", c["fs"], [(x, opts.get(x, x)) for x in fss],
-                      hint=("Default: " + why + ". " if why else "") + "ext4 and XFS use one disk. ZFS uses the whole disk as a pool 'rpool'."),
+                      hint=("Default: " + why + ". " if why else "") + "ext4 and XFS use one disk. ZFS uses the whole disk(s) as one pool (layout and pool name under Advanced)."),
                 Field("zfs_raid", "ZFS layout", "choice", c["zfs_raid"],
-                      [("single", "single disk"), ("mirror", "mirror (RAID1, two disks)")],
+                      [(x, zfsroot.RAID_LABELS[x]) for x in zfsroot.RAID_LEVELS],
                       visible=lambda v: v.get("fs") == "zfs", advanced=True,
-                      hint="A mirror needs two disks and survives one failing; /boot lives on the first disk only."),
+                      hint="Pick the disks on the next screen (mirror/stripe 2+, RAID-Z1 3+, RAID-Z2 4+). Every disk gets a bootable copy of /boot."),
+                Field("zfs_pool", "ZFS pool name", "text", zfsroot.pool_name(c), width=24,
+                      visible=lambda v: v.get("fs") == "zfs", advanced=True,
+                      hint="Default rpool. A letter first, then letters, digits, _ - . : (the boot environments live in <pool>/ROOT)."),
                 *self._enc_fields(c, p),
                 Field("lpw", "Disk passphrase", "password", c.get("luks_passphrase", ""), width=40, visible=luks,
                       hint="Typed at every boot (the Type Cover / a USB keyboard works). Min 12 chars. Lose it = lose the data"),
                 Field("lpw2", "Confirm passphrase", "password", c.get("luks_passphrase", ""), width=40, visible=luks),
+                *self._unlock_fields(c, p),
                 swap_field(c, p, ctx.ram_mb)]
+
+    @staticmethod
+    def _sshu_visible(v):
+        """the opt-in remote unlock only makes sense where a passphrase is typed at boot: LUKS, or ZFS with the passphrase encryption ticked"""
+        return v.get("fs") == "xfs-luks" or (v.get("fs") == "zfs" and bool(v.get("enc")))
+
+    def _unlock_fields(self, c, p):
+        if p.get("encryption") == "tpm-or-none":
+            return []
+        keys = sshunlock.effective_keys(c)
+        return [Field("sshu", "Remote (ssh) unlock", "check", c.get("unlock_ssh", False), visible=self._sshu_visible,
+                      hint="Off by default. On: the machine can wait at the boot prompt and a holder of the key below can type the disk passphrase over ssh "
+                           "(wired network). The passphrase is still required and is never stored"),
+                Field("sshk", "Public key allowed to unlock (one ssh public key line)", "text", keys[0] if keys else "", width=60,
+                      visible=lambda v: self._sshu_visible(v) and bool(v.get("sshu")),
+                      hint="e.g. ssh-ed25519 AAAA... name. More keys: answer file [unlock] ssh_keys, or `horcrux-unlock ssh-enable` later")]
 
     def _reuse(self, ctx, pw):
         """going back to this page and choosing a passphrase that an account already uses"""
@@ -244,7 +264,7 @@ class DiskStage(Stage):
         the machine itself decided: encrypted with TPM unlock, or not encrypted (never a boot-time passphrase)"""
         if p.get("encryption") == "tpm-or-none":
             from . import tpmunlock
-            ok, why = tpmunlock.decide(p)
+            ok, why = tpmunlock.decide(p, accept_no_secureboot=c.get("enc_request") == tpmunlock.OPT_IN)    # the answer file's explicit opt-in is part of the decision
             return [Field("encinfo", "Disk encryption: " + why, "label", "", visible=lambda v: v.get("fs") == "zfs"),
                     Field("encinfo2", "Disk encryption: NOT encrypted (only ZFS can be unlocked unattended by the TPM)", "label", "",
                           visible=lambda v: v.get("fs") != "zfs")]
@@ -257,21 +277,33 @@ class DiskStage(Stage):
                 Field("pp2", "Confirm passphrase", "password", c.get("zfs_passphrase", ""), width=40, visible=lambda v: v.get("fs") == "zfs" and v.get("enc"))]
 
     def validate(self, ctx, v):
+        if v.get("fs") == "zfs" and "zfs_pool" in v:
+            bad = zfsroot.pool_name_problem((v.get("zfs_pool") or "").strip())
+            if bad:
+                return bad
+        why = None
         if v.get("fs") == "xfs-luks":
             if v.get("lpw") != v.get("lpw2"):
                 return "The two passphrases do not match."
             if len(v.get("lpw") or "") < 12:
                 return "The disk passphrase needs at least 12 characters."
-            return self._reuse(ctx, v.get("lpw") or "")
-        if v.get("fs") == "zfs" and v.get("enc"):
+            why = self._reuse(ctx, v.get("lpw") or "")
+        elif v.get("fs") == "zfs" and v.get("enc"):
             if v.get("pp") != v.get("pp2"):
                 return "The two passphrases do not match."
-            from . import zfsroot
-            return zfsroot.passphrase_problem(v.get("pp") or "") or self._reuse(ctx, v.get("pp") or "")
+            why = zfsroot.passphrase_problem(v.get("pp") or "") or self._reuse(ctx, v.get("pp") or "")
+        if why:
+            return why
+        if self._sshu_visible(v) and v.get("sshu"):
+            kp = sshunlock.key_problem(v.get("sshk") or "")
+            if kp:
+                return "Remote unlock key: " + kp
         return None
 
     def commit(self, ctx, v):
         ctx.c["fs"], ctx.c["zfs_raid"] = v["fs"], v["zfs_raid"]
+        if v.get("zfs_pool"):
+            ctx.c["zfs_pool"] = v["zfs_pool"].strip()
         ctx.c["test_machine_no_encryption"] = bool(v.get("tm"))
         if ctx.c["test_machine_no_encryption"]:
             from . import testmachine
@@ -284,25 +316,39 @@ class DiskStage(Stage):
         else:
             ctx.c["zfs_encrypt"] = bool(v["fs"] == "zfs" and v.get("enc"))
             ctx.c["zfs_passphrase"] = v.get("pp", "") if ctx.c["zfs_encrypt"] else ""
+        on = bool(self._sshu_visible(dict(v, enc=ctx.c.get("zfs_encrypt")))
+                  and v.get("sshu") and not ctx.c["test_machine_no_encryption"] and ctx.p.get("encryption") != "tpm-or-none")
+        ctx.c["unlock_ssh"] = on
+        ctx.c["unlock_ssh_keys"] = [v["sshk"].strip()] if on and (v.get("sshk") or "").strip() else []
         ctx.c["swap"] = v.get("swap", "auto") if (v["fs"] != "zfs" or ctx.c["zfs_encrypt"] or ctx.c["test_machine_no_encryption"]) else "auto"
 
     def need_disks(self, c):
-        return 2 if (c["fs"] == "zfs" and c["zfs_raid"] == "mirror") else 1
+        """the FEWEST disks the layout takes (single = exactly one; the multi-disk ZFS layouts take that many or more)"""
+        return zfsroot.MIN_DISKS.get(c["zfs_raid"], 1) if c["fs"] == "zfs" else 1
+
+    def multi_disk(self, c):
+        """the disk picker lets the user tick several disks"""
+        return c["fs"] == "zfs" and c["zfs_raid"] != "single"
 
     def check_selection(self, ctx, sel):
         """Return (error, warning) for a disk selection."""
         need = self.need_disks(ctx.c)
-        if len(sel) != need:
-            return f"Select exactly {need} disk{'s' if need > 1 else ''} (selected: {len(sel)}).", None
+        if not self.multi_disk(ctx.c) and len(sel) != 1:
+            return f"Select exactly one disk (selected: {len(sel)}).", None
+        if len(sel) < need:
+            w = {2: "two", 3: "three", 4: "four"}.get(need, str(need))
+            return f"ZFS {ctx.c['zfs_raid']} needs at least {w} disks (selected: {len(sel)}).", None
         by = {d["path"]: d for d in ctx.disks}
         small = [by[x] for x in sel if x in by and by[x]["size"] < 8 * 10**9]
         if small:
             return f"{small[0]['path']} is smaller than 8 GB; the installed system needs more room.", None
         warn = None
-        if need == 2 and all(x in by for x in sel):
-            a, b = by[sel[0]]["size"], by[sel[1]]["size"]
-            if abs(a - b) > 0.1 * max(a, b):
-                warn = "The disks differ in size by more than 10%; the mirror is limited to the smaller one."
+        if len(sel) > 1 and all(x in by for x in sel):
+            sizes = [by[x]["size"] for x in sel]
+            if max(sizes) - min(sizes) > 0.1 * max(sizes):
+                warn = "The disks differ in size by more than 10%; every disk of the pool is limited to the smallest one."
+            if ctx.c.get("zfs_raid") == "stripe":
+                warn = ((warn + " ") if warn else "") + "A stripe has NO redundancy: one failed disk loses the whole pool."
         return None, warn
 
     def plan(self, ctx):
@@ -320,7 +366,7 @@ class DiskStage(Stage):
         if c["fs"] == "xfs-luks":
             out.append("Encrypt the root partition with LUKS2 (argon2id) and create XFS inside it; zram instead of swap")
         elif c["fs"] == "zfs":
-            out.append("Create ZFS pool rpool" + (" (mirror)" if c["zfs_raid"] == "mirror" else "") + " with lz4 compression"
+            out.append(f"Create ZFS pool {zfsroot.pool_name(c)}" + ("" if c["zfs_raid"] == "single" else f" ({c['zfs_raid']}, {len(c['disks'])} disks)") + " with zstd compression"
                        + ((", natively ENCRYPTED (AES-256-GCM, key sealed to the TPM 2.0: unattended boot)" if c.get("zfs_keymode") == "tpm" else ", natively ENCRYPTED (AES-256-GCM, passphrase at every boot)") if c.get("zfs_encrypt") else ""))
         if ctx.p.get("encryption") == "tpm-or-none":
             out.append("Disk encryption: " + (c.get("enc_why") or "none"))
@@ -369,7 +415,7 @@ class RootpassStage(Stage):
             return [
                 Field("user", "Administrator user name", "text", c.get("user_name", ""), width=30,
                       validate=lambda v, a: _user_problem(v),
-                      hint=f"A system account in the wheel + {ctx.p.get('web_admin_group', 'horcrux-admin')} groups: it signs in to the console and to the web UI (https, port {ctx.p.get('web_port', 8006)}). root cannot sign in to the web UI"),
+                      hint=f"A system account in the wheel + {ctx.p.get('web_admin_group', 'horcrux-admin')} groups: it signs in to the console and to the web UI (https, port {ctx.p.get('web_port', 443)}). root cannot sign in to the web UI"),
                 Field("pw", "Password", "password", c["root_password"], width=40,
                       hint="At least 12 characters, mixed. Password of this administrator (console login, sudo, web UI). root stays locked. Never the disk passphrase"),
                 Field("pw2", "Confirm password", "password", c["root_password"], width=40),
@@ -435,6 +481,8 @@ class NetconfigStage(Stage):
             w, l = c["wan"], c["lan"]
             out.append(f"WAN {w['iface'] or '-'}: " + (w["address"] if w["mode"] == "static" else "DHCP") + (" (Wi-Fi)" if c["wifi"] else ""))
             out.append(f"LAN {l['iface'] or '-'}: {l['address'] if l['iface'] else '-'}")
+            for i, o in enumerate(c.get("opt") or [], 1):
+                out.append(f"OPT{i} {o}: role only (address set later: console menu or web UI)")
         else:
             n = c["mgmt"]
             out.append(f"Management NIC {n['iface'] or '-'}: " + (f"{n['address']} gw {n['gateway']} dns {n['dns']}" if n["mode"] == "static" else "DHCP")
@@ -577,17 +625,29 @@ class ServicesStage(Stage):
                            hint="Space toggles the highlighted service (Left/Right moves)"))
         else:
             f.append(Field("none", "There are no optional services for this product.", "label"))
+        if S.updchan.enabled(p):
+            f.append(Field("update_channel", "Update channel", "choice", c.get("update_channel") or S.updchan.default(p), S.updchan.options(p),
+                           hint="Where updates come from; changeable later on the web UI (System) and the console menu"))
         return f
 
     def commit(self, ctx, v):
         if "opt" in v:
             ctx.c["services_off"] = [s for s in self.optional(ctx.p) if s not in v["opt"]]
+        if v.get("update_channel"):
+            ctx.c["update_channel"] = v["update_channel"]
+
+    def validate(self, ctx, v):
+        if "update_channel" in v:
+            return S.updchan.problem(ctx.p, v["update_channel"])
+        return None
 
     def plan(self, ctx):
         on = [s for s in ctx.p["services"] if s not in ctx.c["services_off"] and s != "sshd"]
         out = ["Enable at boot: " + ", ".join(on)]
         if ctx.c["services_off"]:
             out.append("Left disabled: " + ", ".join(ctx.c["services_off"]))
+        if S.updchan.enabled(ctx.p) and ctx.c.get("update_channel"):
+            out.append(f"Update channel: {ctx.c['update_channel']}")
         return out
 
 
@@ -631,6 +691,32 @@ class HardeningStage(Stage):
         out.append("Kernel/network sysctl hardening: " + ("on" if c["sysctl_hardening"] else "off"))
         out.append("Console menu: " + ("OPEN (no login, risk)" if c["console_open"] else "after root login"))
         return out
+
+
+class KernelStage(Stage):
+    """kernel line (backend: kernelline.py, key kernel_line): offered when the profile sets kernel_line_choice"""
+    id, title, short = "kernel", "Kernel", "Kernel"
+    intro = ("Default follows the distribution's stable kernel. Newest is an opt-in: the newest kernel the package repositories carry, "
+             "held at the newest line the installed OpenZFS module supports. The kernel switches with the first update of the installed "
+             "system; the previous kernel stays in the boot menu, and the choice can be changed later (System > Packages > Kernel line).")
+
+    def applies(self, ctx):
+        from . import kernelline
+        return kernelline.offered(ctx.p)
+
+    def fields(self, ctx):
+        from . import kernelline
+        return [Field("line", "Kernel line", "choice", ctx.c.get("kernel_line", "default"), kernelline.LINES,
+                      hint="Default is recommended; Newest gets new hardware support sooner")]
+
+    def commit(self, ctx, v):
+        ctx.c["kernel_line"] = v["line"]
+
+    def plan(self, ctx):
+        line = ctx.c.get("kernel_line", "default")
+        if line == "newest":
+            return ["Kernel line: newest (opt-in) - Portage pins written; the newest kernel OpenZFS supports arrives with the first update"]
+        return ["Kernel line: default (the distribution's stable kernel)"]
 
 
 class UseFlagsStage(Stage):
@@ -794,11 +880,11 @@ class GnomeStage(Stage):
 
 
 STAGES = [KeymapStage(), HostnameStage(), DiskStage(), ExtractStage(), RootpassStage(), DesktopStage(), T2Stage(), GnomeStage(), NetconfigStage(), NetAdvStage(),
-          ServicesStage(), HardeningStage(), UseFlagsStage(), MachineStage(), FinishStage()]
+          ServicesStage(), HardeningStage(), KernelStage(), UseFlagsStage(), MachineStage(), FinishStage()]
 BY_ID = {s.id: s for s in STAGES}
 UI_ORDER = [s.id for s in STAGES]
 # disks must exist and be extracted before anything is written into the new system
-APPLY_ORDER = ["disk", "extract", "keymap", "hostname", "rootpass", "desktop", "t2", "gnome", "netconfig", "netadv", "services", "hardening", "use_flags", "machine", "finish"]
+APPLY_ORDER = ["disk", "extract", "keymap", "hostname", "rootpass", "desktop", "t2", "gnome", "netconfig", "netadv", "services", "hardening", "kernel", "use_flags", "machine", "finish"]
 
 
 def stage_list(ctx, ui_only=False):

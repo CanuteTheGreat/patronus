@@ -53,6 +53,8 @@ RUN mkdir -p /etc/portage/repos.conf && \
 RUN echo "net-firewall/patronus ${PATRONUS_USE} -openrc" > /etc/portage/package.use/patronus-docker-build
 RUN echo "net-firewall/patronus ~amd64" > /etc/portage/package.accept_keywords/patronus && \
     echo "=net-firewall/patronus-9999 **" >> /etc/portage/package.accept_keywords/patronus
+# USE=intrusion-detection (the a11y gate opens the IDS pages) needs Suricata, which Gentoo keeps ~amd64
+RUN printf "net-analyzer/suricata ~amd64\nnet-libs/libhtp ~amd64\n" >> /etc/portage/package.accept_keywords/patronus
 
 # Install patronus's DEPENDENCIES only (Go/Rust toolchains, libs, etc.)
 # before copying any application source. Ebuild DEPEND/RDEPEND metadata

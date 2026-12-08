@@ -7,7 +7,7 @@ LAN_IF=br-lan
 PORTS="lan1 lan2 lan3 lan4 wan"      # DT labels of the QCA8075 ports (qca-nss-dp names them like this)
 OWLIB=/usr/lib/openwrt
 AP_COUNTRY=00                         # 00 = world regulatory domain until ap.env sets one
-AP_CHAN24=auto AP_CHAN5=auto AP_HT5=80 AP_FT=0 AP_HE=1   # AP_HE=0: no 802.11ax (see libexec/patronus/ap)
+AP_CHAN24=auto AP_CHAN5=auto AP_HT5=80 AP_HE=1   # AP_HE=0: no 802.11ax (see libexec/patronus/ap)
 # channel plan defaults (libexec/patronus/ap header): ACS picks among 1/6/11 on 2.4 GHz and the non-DFS 5 GHz channels
 AP_HT24=20 AP_DFS=0 AP_UNII4=0 AP_CHANLIST24="1 6 11" AP_CHANLIST5= AP_ACS_SCANS=5
 # channel coordination between this network's access points (libexec/patronus/ap-coord): ACS avoids the blocks the other units use
@@ -24,8 +24,20 @@ AP_STEER_QUIET_IDLE=1800 AP_STEER_KICK_EVERY=86400 AP_STEER_HISTORY=500
 # band steering: a station on 2.4 GHz that has shown 5 GHz is ASKED (802.11v) to move to this unit's 5 GHz BSS of its SSID,
 # never disconnected for it (ap-steer, docs 12.18b)
 AP_BANDSTEER=on AP_BANDSTEER_SIGNAL=-60 AP_BANDSTEER_MIN5=-70 AP_BANDSTEER_BUSY=0 AP_BANDSTEER_AFTER=120
-# 802.11v BSS transition + 802.11k radio measurement on every BSS (never 802.11r: AP_FT stays 0, it crashes the IPQ6018 firmware)
+# 802.11v BSS transition + 802.11k radio measurement on every BSS (802.11r is opt-in per network: FT_<id>=1 in ap.env, docs 12.6)
 AP_BSS_TRANSITION=1 AP_RRM=1 AP_WNM_SLEEP=0
+# active steering: stations in use are moved to the better unit within seconds (ap-steer, docs 12.18c); the other unit's
+# state reaches this one through ap-coord peerlink (AP_STEER_PEERS = its IP address, empty = found from the neighbour table)
+AP_STEER_ACTIVE=1 AP_STEER_ACTIVE_INTERVAL=5 AP_STEER_ACTIVE_SIGNAL5=-70 AP_STEER_ACTIVE_SIGNAL24=-72 AP_STEER_ACTIVE_POOR=-78 AP_STEER_ACTIVE_AFTER=15
+AP_STEER_ACTIVE_MARGIN=10 AP_STEER_ACTIVE_LEGACY_MARGIN=15 AP_STEER_ACTIVE_MIN_OTHER=-75 AP_STEER_ACTIVE_BTM_EVERY=45 AP_STEER_ACTIVE_BTM_MAX=900
+AP_STEER_ACTIVE_ESCALATE=25 AP_STEER_ACTIVE_TIMER=10 AP_STEER_ACTIVE_KICK_EVERY=300 AP_STEER_ACTIVE_BLOCK=20 AP_STEER_ACTIVE_SETTLE=60
+AP_STEER_ACTIVE_HOLD=600 AP_STEER_ACTIVE_REPORT_FRESH=90 AP_STEER_ACTIVE_LEGACY=1 AP_STEER_DRYRUN=0 AP_STEER_DECISION_EVERY=60 AP_STEER_DECISIONS=3000
+AP_STEER_PEERS= AP_PEERLINK_PORT=47281 AP_PEERLINK_EVERY=5
+# after a roam the station is told where the gateway is, at once (ap-event, docs 12.18c); 0 = off
+AP_L2_NUDGE=1
+# no joining a radio below this signal (hostapd rssi_reject_assoc_rssi; 0 = off): a station that weak is better served by
+# another unit or band, one that is already connected is not touched
+AP_REJECT_RSSI5=-85 AP_REJECT_RSSI24=-90 AP_REJECT_TIMEOUT=30
 # queueing and airtime sharing per radio, live (libexec/patronus/ap airtime, docs 12.20; needs the rebuilt ath11k, wifi-kmods/);
 # 2.4 GHz uses half of mac80211's 5000/12000 us (slower rates, busier channels: measured in docs 12.20)
 AP_AQL=on AP_ATF=on AP_AQL_LOW24=2500 AP_AQL_HIGH24=5000 AP_AQL_LOW5=5000 AP_AQL_HIGH5=12000
@@ -39,4 +51,8 @@ AP_SSIDS= AP_ADDR= AP_GW= AP_DNS=
 # time zone of every hour/window setting above (POSIX TZ string; no zoneinfo on the image): ap.env sets the unit's own
 AP_TZ=UTC0
 [ -f /etc/patronus/ap.env ] && . /etc/patronus/ap.env
+# no country on the unit's own ap.env: the router's chosen country (first-run form), else the world domain 00
+if [ "${AP_COUNTRY:-00}" = 00 ] && [ -s /etc/patronus/country ]; then
+  c=$(head -c 2 /etc/patronus/country | tr a-z A-Z); case $c in [A-Z][A-Z]) AP_COUNTRY=$c;; esac
+fi
 export TZ="${AP_TZ:-UTC0}"

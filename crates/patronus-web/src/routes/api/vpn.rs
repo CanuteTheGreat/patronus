@@ -18,6 +18,9 @@
 //!   if empty and returned once)
 //! - `PUT|DELETE /api/vpn/ipsec/connections/:id`
 //! - `POST /api/vpn/ipsec/apply`
+//! - `GET|PUT /api/vpn/relay`                     inbound relay settings + live status
+//!   (docs/INBOUND-RELAY.md)
+//! - `GET  /api/vpn/relay/host-config`              the relay host's wg-quick config, operators/admins
 //! - `/api/vpn/ipsec/roadwarrior/*`                 IKEv2 remote access (EAP / certificates) and
 //!   the iOS/macOS, Android and Windows setup files, see `ipsec_rw.rs`
 
@@ -517,6 +520,76 @@ async fn apply(state: AppState, k: Kind) -> Response {
     }
 }
 
+// --- inbound relay (docs/INBOUND-RELAY.md) -----------------------------------
+
+/// GET /api/vpn/relay -- settings, tunnel state, WAN addresses, what DDNS publishes.
+async fn relay_get(State(state): State<AppState>) -> Response {
+    match patronus_network::relay::status(state.tunnels.store()).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(anyhow::anyhow!("{e}")),
+    }
+}
+
+/// PUT /api/vpn/relay -- save the settings (validated; a config revision first).
+async fn relay_put(
+    State(state): State<AppState>,
+    Json(i): Json<patronus_network::relay::RelaySettings>,
+) -> Response {
+    use patronus_network::relay;
+    let store = state.tunnels.store();
+    if let Err(e) = i.validated() {
+        return err(anyhow::anyhow!("{e}"));
+    }
+    if let Err(e) = store.snapshot("web", "before inbound relay settings").await {
+        return err(anyhow::anyhow!("{e}"));
+    }
+    match relay::save(store, &i).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(anyhow::anyhow!("{e}")),
+    }
+}
+
+/// GET /api/vpn/relay/host-config -- wg-quick file for the relay host.
+async fn relay_host_config(State(state): State<AppState>, user: AuthUser) -> Response {
+    if let Some(r) = may_export(&user) {
+        return r;
+    }
+    #[cfg(feature = "wireguard")]
+    {
+        use patronus_network::relay;
+        let store = state.tunnels.store();
+        let r = async {
+            let s = relay::load(store).await?.validated()?;
+            let t = relay::tunnel_info(store, &s).await?;
+            let c = relay::render_host_config(&s, &t)?;
+            Ok::<_, patronus_core::Error>((s.host_tunnel_interface, c))
+        }
+        .await;
+        match r {
+            Ok((name, c)) => (
+                [
+                    (
+                        header::CONTENT_TYPE,
+                        "text/plain; charset=utf-8".to_string(),
+                    ),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        format!("attachment; filename=\"{name}.conf\""),
+                    ),
+                ],
+                c,
+            )
+                .into_response(),
+            Err(e) => err(anyhow::anyhow!("{e}")),
+        }
+    }
+    #[cfg(not(feature = "wireguard"))]
+    {
+        let _ = state;
+        not_built("WireGuard", "wireguard")
+    }
+}
+
 async fn wg_apply(State(state): State<AppState>) -> Response {
     apply(state, Kind::WireGuard).await
 }
@@ -540,7 +613,9 @@ pub fn router() -> axum::Router<AppState> {
         .route("/vpn/openvpn/tunnels", get(list_ovpn_tunnels))
         .route("/vpn/ipsec/tunnels", get(list_ipsec_tunnels))
         .route("/vpn/ipsec/policies", get(list_ipsec_policies))
-        .route("/vpn/ipsec/interfaces", get(list_xfrm_ifaces));
+        .route("/vpn/ipsec/interfaces", get(list_xfrm_ifaces))
+        .route("/vpn/relay", get(relay_get).put(relay_put))
+        .route("/vpn/relay/host-config", get(relay_host_config));
     #[cfg(feature = "wireguard")]
     {
         use axum::routing::put;

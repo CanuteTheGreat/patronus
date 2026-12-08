@@ -1,0 +1,2 @@
+# miniupnpd uses the nftables backend (the patronus_upnp table), not iptables
+net-misc/miniupnpd nftables

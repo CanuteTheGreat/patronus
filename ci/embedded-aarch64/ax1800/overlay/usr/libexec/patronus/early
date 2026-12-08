@@ -32,7 +32,7 @@ else
   DD=$(sed -n 's/.*patronus\.data=\([^ ]*\).*/\1/p' /proc/cmdline)
   { [ -n "$DD" ] && mount -t ext4 "$DD" /data; } || { mark NO-DATA; mount -t tmpfs -o size=8m tmpfs /data; }
 fi
-[ -f /data/.factory-reset ] && { rm -rf /data/patronus /data/tls /data/.factory-reset; mark factory-reset-done; }
+[ -f /data/.factory-reset ] && { rm -rf /data/patronus /data/tls /data/patronus-boot-logs /data/.factory-reset; mark factory-reset-done; }
 # A staged upgrade (patronus-flash sysupgrade): re-verified here; when good, the early boot stops now (no overlays, no
 # modules) and patronus-init hands PID 1 to upgrade-install, which writes it from a RAM root and restarts.
 if [ -f /data/.upgrade/ready ]; then

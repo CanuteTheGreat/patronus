@@ -240,6 +240,22 @@ echo "=== endpoint failover: cut site B's preferred endpoint"
 isp_cut_b1
 nl_wait 200 a_ep 203.0.115.2:51820 || { NS sa wg show; tail -15 /t/net-a/edge-state.json 2>/dev/null; nl_fail "site A did not move to site B's second endpoint"; }
 nl_ok "site A switched its peer for site B to the second endpoint 203.0.115.2:51820"
+# Reproduce asymmetric failure: an authenticated packet still arriving from
+# the cut uplink makes WireGuard roam the endpoint back. Freeze the agent just
+# long enough to inject this packet, then require it to recover on its own.
+a_pid=$(pgrep -f '^/t/patronus --db /t/site-a.db edge run$')
+kill -STOP "$a_pid"
+a_key=$(NS sa wg show sdwan0 public-key)
+# Reset B's cached local source address, as if its old uplink had sent a
+# queued authenticated packet after A's switch.
+NS sb wg set sdwan0 peer "$a_key" endpoint 203.0.113.1:51820
+NS sb wg set sdwan0 peer "$a_key" endpoint 203.0.113.2:51820
+NS cb ping -c 1 -W 1 192.168.50.10 >/dev/null 2>&1 || true
+if ! a_ep 203.0.114.2:51820; then
+  kill -CONT "$a_pid"
+  nl_fail "could not reproduce WireGuard roaming back to the cut endpoint"
+fi
+kill -CONT "$a_pid"
 nl_wait 60 ping_ab || {
   # run 1266 (11-15): A moved to 203.0.115.2, then no traffic for 60 s and the agent rotated back
   # to the cut endpoint; keep what is needed to tell a dead return path from a missing handshake

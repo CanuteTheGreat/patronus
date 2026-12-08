@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project"><email>patronus@errant.solutions</email><name>Patronus</name></maintainer>
+	<longdescription>Login message (live facts: version, tier, role, HA state, real web UI URLs), console issue and the pre-login "authorized use only" notice shown by sshd (Banner) for every Patronus full-tier system.</longdescription>
+</pkgmetadata>

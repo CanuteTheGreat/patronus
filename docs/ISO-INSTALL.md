@@ -59,7 +59,7 @@ Each architecture has its own job, its own assets and its own status marker (`da
 `daily-status-server-openrc-aarch64`), so a failing arch never blocks the other. Test evidence is attached per arch
 (`patronus-server-openrc-daily-<arch>-test-evidence.tgz`). Build one yourself on a native host: `ARCH=aarch64 build/live-iso/build.sh -o ./iso`
 (`ALLOW_EMULATED=1` is needed to build a foreign arch under qemu-user; not supported for the app stage).
-On arm64 machines the ISO is written to the stick exactly as on x86 (`dd`); firmware must be UEFI (Secure Boot off).
+On arm64 machines the ISO is written to the stick exactly as on x86 (`dd`); firmware must be UEFI (Secure Boot off until arm64 Secure Boot is proven: see [Secure Boot](#secure-boot)).
 Test it in QEMU: `qemu-system-aarch64 -machine virt -cpu max -m 4G -drive if=pflash,format=raw,readonly=on,file=AAVMF_CODE.fd -drive if=pflash,format=raw,file=VARS.fd -device qemu-xhci -device usb-storage,drive=iso -drive if=none,id=iso,file=patronus-server-openrc-daily-aarch64.iso,format=raw -device virtio-gpu-pci -device usb-kbd -serial stdio`.
 
 **riscv64** is not in CI: there is no RISC-V runner, the official binhost has only ~600 riscv64 packages (about 40 of the
@@ -227,6 +227,7 @@ either the installer refuses, because the system would be unreachable. Make a ha
 [global]
 keyboard = "us"
 timezone = "Europe/Berlin"
+wifi_country = "DE"                       # optional two-letter Wi-Fi regulatory country, stored in /etc/patronus/country; omit it and the Wi-Fi page warns until it is set
 hostname = "patronus-1.example.com"
 email = "ops@example.com"
 root_password_hash = "$6$....."          # console login; omit if you only want key login
@@ -348,24 +349,37 @@ boot-environment friendly: `rpool/ROOT/horcrux` is the root boot environment (th
 `emerge` run first takes an automatic snapshot, and kernels are kept per boot environment in `/boot/be/<name>/` with a static `grub.cfg`.
 ZFS uses lz4/zstd compression, `ashift=12`, autotrim.
 
-**Kernel updates and ZFS.** `sys-fs/zfs` and `sys-fs/zfs-kmod` are built with `USE=dist-kernel` (written to `/etc/portage/package.use/00-zfs`), so a
+**Kernel updates and ZFS.** `sys-fs/zfs` (OpenZFS 2.4: the kernel module is part of it, `USE=modules`; `sys-fs/zfs-kmod` is retired) is built with `USE=dist-kernel` (written to `/etc/portage/package.use/00-zfs`), so a
 `gentoo-kernel-bin` update rebuilds the module in the same Portage transaction and before the new initramfs is generated. The kernel build tree
 (`/usr/src/linux-<version>`, `/lib/modules/<version>/build`), headers and the compiler toolchain are kept on the installed system for that rebuild.
+
+The image uses the stable OpenZFS series below the mask in `gentoo/live-iso/project/portage/package.mask/zfs` (2.4 and newer are masked: zfs and zfs-kmod stay a
+matching pair). A module that supports an older kernel than the one Gentoo ships would make Portage hold the kernel back on a router, so CI watches it: the daily job
+`zfs-lag` of `.forgejo/workflows/kernel-track.yml` (`gentoo/live-iso/project/zfs-kernel-lag.py`) is red when the newest kernel.org LTS line is beyond `Linux-Maximum`
+of the newest OpenZFS release the image may use, and says whether lifting the mask would fix it. The installer's XFS default under 8 GB or without a module is unchanged.
 
 **Disk encryption: never a passphrase at boot.** A firewall must come up with nobody at the console, so Patronus decides by itself:
 
 * a **working TPM 2.0** (the installer seals and unseals a throw-away value as a self-test, so a TPM that is present but broken does not count) and ZFS ->
-  the pool is **natively encrypted** (AES-256-GCM); its random 256-bit key is **sealed to the TPM** (policy: PCR 7 = Secure Boot state; the blobs
+  **and Secure Boot enabled, in user mode and measured** (PCR 7 non-zero) -> the pool is **natively encrypted** (AES-256-GCM); its random 256-bit key is **sealed to the TPM** (policy: PCR 7 = Secure Boot state; the blobs
   are `/etc/tpm-unlock/key.{pub,priv}` and are also inside the initramfs). The initramfs (dracut module `tpm-unlock`) unseals it and loads it:
   the system boots unattended. The installer prints a **recovery key** (the same key as 64 hex digits) once on the last page and in the
   installer log; it is stored nowhere. If the TPM ever refuses (board replaced, firmware change that alters PCR 7, disk moved to another machine) the
   boot stops at the standard ZFS key prompt on the console and accepts the recovery key.
+* **a working TPM but Secure Boot off, in setup mode, not measured, or BIOS boot** -> the disk is **not encrypted** and the installer says why. With Secure Boot
+  off PCR 7 is the same constant on every boot, so a key sealed to it is released to ANY operating system started from a USB stick on that machine: it would only
+  look like encryption. Enable Secure Boot (user mode, keys enrolled) in the firmware and install again. An administrator who accepts the weaker guarantee (a
+  stolen *disk* stays unreadable, a stolen *machine* does not) sets `[disk] encryption = "tpm-no-secureboot"` in the answer file; the installer then reports
+  `encrypted (disk-theft protection ONLY ...)` (never plain "encrypted"), and `/etc/tpm-unlock/state` records `"secureboot_bound": false` for the installed system.
+  Extra PCRs are a profile choice (`tpm_pcrs = "7,11"`, for example 11 on a unified kernel image that measures kernel, initrd and command line there); PCRs that
+  change with every firmware or boot-loader update (0, 2, 4) are refused, because a failed unseal means a prompt on a firewall. A signed-policy seal (PolicyAuthorize
+  over a signed PCR 11 prediction) needs a unified kernel image boot path and is not implemented yet.
 * **no TPM, a broken TPM, or the XFS fallback** -> the disk is **not encrypted** and nothing is asked at boot. The installer says so on the disk page,
   in the plan and in its log (`Disk encryption: NOT encrypted: <reason>`).
 * Not offered for Patronus: passphrase-encrypted ZFS and XFS-in-LUKS (both need a typed passphrase at every boot). An answer file with a `passphrase` is rejected.
   `encryption = "none"` in the answer file turns the TPM encryption off.
 
-Caveat: PCR 7 changes when Secure Boot is switched on/off or its keys change; the sealed key then no longer unseals and the recovery key is needed at the console. Re-sealing an installed system to a new TPM state is not automated yet (a reinstall, or `zfs change-key` + re-running the seal by hand, is the way); Secure Boot is unsupported here anyway (see below).
+Caveat: PCR 7 changes when Secure Boot is switched on/off or its keys change; the sealed key then no longer unseals and the recovery key is needed at the console. Re-sealing an installed system to a new TPM state is not automated yet (a reinstall, or `zfs change-key` + re-running the seal by hand, is the way); with Secure Boot on, see [Secure Boot](#secure-boot) for the kernel-update case.
 The TPM unlock path is tested on x86_64 (UEFI + BIOS, software TPM); on aarch64 the encryption decision logic is unit-tested, the QEMU run is the unencrypted ZFS install.
 
 ## Security defaults
@@ -376,23 +390,33 @@ The TPM unlock path is tested on x86_64 (UEFI + BIOS, software TPM); on aarch64 
 
 ## Secure Boot
 
-**Not supported yet - turn Secure Boot OFF in the firmware setup before booting this ISO.**
-The ISO uses an unsigned GRUB and an unsigned Gentoo distribution kernel; no shim/MOK chain is
-shipped. With Secure Boot on, firmware will refuse `BOOTX64.EFI` ("Secure Boot violation" /
-"Access Denied"). Nothing else needs to change in the firmware. The installed system is also
-unsigned, so keep Secure Boot off after installing.
+**Supported on the standard-tier x86_64 ISO, with a one-time key enrollment** (free, no paid signing; arm64: same chain, not proven yet). The ISO
+boots through shim (Microsoft-signed) into our GRUB and kernel, signed with our own key. The first time you boot it with
+Secure Boot on, shim shows *"Verification failed: (0x1A) Security Violation"* and opens MokManager: press Enter, press a
+key, choose **Enroll key from disk**, pick the USB stick, then **ENROLL_THIS_KEY_IN_MOKMANAGER.cer**, **Continue**,
+**Yes**, **Reboot**. The installer then boots with Secure Boot on, and so does the installed appliance (same chain plus a
+machine key for kernel updates, enrolled once at its first reboot with the password shown at the end of the install).
+Leaving Secure Boot off also works. Details, the certificate fingerprint and the configuration options:
+[SECURE-BOOT.md](SECURE-BOOT.md).
+
+* **TPM disk encryption + Secure Boot on:** PCR 7 also records which certificate verified the boot files, so the first boot of
+  a kernel signed with the machine key (after a kernel update) no longer matches the sealed policy and the console asks for
+  the recovery key once. Automatic re-sealing is not implemented yet.
+* **Embedded tier (GL-AR750S, GL-AX1800 images):** these boards boot through U-Boot, not UEFI; UEFI Secure Boot does not apply.
+  Their images are verified by the sysupgrade checks and the release signatures; hardware-rooted verified boot depends on
+  vendor-fused keys the boards do not expose.
 
 ## Target-hardware notes
 
 **ThinkPad 21KH (i5-1335U, 16 GB, NVMe, Intel I219 wired, UEFI)** - expected to work, **not yet tested on the real laptop**:
-firmware setup (F1) -> Security -> Secure Boot -> *Disabled*; F12 for the one-time boot menu, pick the USB stick (UEFI entry).
+firmware setup (F1); Secure Boot can stay enabled (one-time key enrollment, see [Secure Boot](#secure-boot)); F12 for the one-time boot menu, pick the USB stick (UEFI entry).
 The kernel is Gentoo's generic distribution kernel with the full `linux-firmware` set (I219 uses the in-kernel `e1000e`;
 the AX211 Wi-Fi needs `iwlwifi` firmware, included; use `iwctl` (or the installer's Wi-Fi screen)). NVMe installs as `/dev/nvme0n1`.
 Hybrid graphics/touchpad/suspend were not exercised; the installer image is console-only (no desktop).
 
 **Surface Pro (gen 1, Ivy Bridge i5-3317U, 4 GB, UEFI + Secure Boot, no Ethernet)** - **not tested on the real device**:
 power off, hold *Volume Down* while pressing power to boot from USB (use a USB hub/adapter for the stick);
-to disable Secure Boot hold *Volume Up* while powering on -> Security -> Secure Boot -> Disabled.
+Secure Boot can stay on (enroll the key once, see [Secure Boot](#secure-boot)); the firmware menu is *Volume Up* while powering on.
 The ISO is built for generic x86-64 (no AVX2 requirement), so it runs on Ivy Bridge. 4 GB RAM is enough for the live
 system and installer (the live root is a RAM overlay; the 1.5 GB image is read from the stick). There is **no wired NIC**: the
 installer works offline (installs from the image), but the web UI needs the network afterwards - plug a USB Ethernet
@@ -525,7 +549,7 @@ stale copy are caught.
 
 ## Known gaps
 
-* **Secure Boot**: not supported (see above). A shim + MOK-enrolment chain (own signing key for GRUB and the kernel) is the next step.
+* **Secure Boot**: needs the one-time MokManager enrollment (see above); enrollment-free (turnkey) Secure Boot needs our own Microsoft-signed shim, see [secure-boot/shim-review.md](secure-boot/shim-review.md). riscv64 images are unsigned.
 * **Real hardware**: only QEMU/KVM (OVMF + SeaBIOS, USB-storage and CD boot) is tested automatically. The ThinkPad and Surface Pro notes above are expectations, not results. In particular untested: Wi-Fi scan/connect (needs a real adapter; the code path is exercised only by unit logic), the *Auto-detect (replug the cable)* link detection (real PHYs only), NVMe/eMMC device naming (`part_path` is unit-tested), the large console font on high-DPI panels (`setfont ter-v32n` when the framebuffer is >= 1600 px wide), touch/Type Cover input.
 * The installer is text mode (curses). A graphical installer is not provided.
 * Installer language: only the *installed system's* locale/keymap are selectable; the wizard text is English.

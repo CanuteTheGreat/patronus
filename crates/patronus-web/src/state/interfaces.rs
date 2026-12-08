@@ -13,6 +13,7 @@
 //! the kernel's devices and the stored configuration, or an honest empty
 //! state.
 
+use patronus_config::nic_identity::{NicObservation, Pin};
 use patronus_config::{Applier, ApplyReport, ConfigStore};
 use patronus_network::linkstate::{Cmd, KernelState, SystemCmd};
 use patronus_network::netconf::{
@@ -60,6 +61,10 @@ pub struct InterfaceUpdate {
     pub dhcp6_duid: Option<String>,
     /// DHCPv6 IAID for IA_NA and IA_PD (the replaced router's, to keep its prefix); null = automatic.
     pub dhcp6_iaid: Option<u32>,
+    /// Re-record the permanent MAC / bus position of this NIC from the live device (use after
+    /// replacing a card). Without it an existing pin is kept, and a first one is recorded
+    /// automatically when a role is assigned.
+    pub repin: bool,
     /// Apply even if it may cut off the current management session.
     pub force: bool,
 }
@@ -319,6 +324,8 @@ pub struct InterfacesManager {
     firewall: Arc<dyn Applier>,
     cmd: Arc<dyn Cmd>,
     edit: Mutex<()>,
+    /// The NICs present (permanent MACs): sysfs + the ethtool ioctl, replaceable in tests.
+    nics: fn() -> Vec<NicObservation>,
 }
 
 impl InterfacesManager {
@@ -334,7 +341,14 @@ impl InterfacesManager {
             firewall,
             cmd,
             edit: Mutex::new(()),
+            nics: patronus_network::nic_names::observe_live,
         }
+    }
+
+    /// Use another source of NIC observations (tests).
+    pub fn with_nic_observer(mut self, f: fn() -> Vec<NicObservation>) -> Self {
+        self.nics = f;
+        self
     }
 
     /// The shipped wiring: real `ip`, the interfaces applier (via the root
@@ -550,7 +564,20 @@ impl InterfacesManager {
             )
         })
         .collect();
-        let problems = dhcp6_problems(&cfg, &k, &patronus_network::supervise::NetPaths::default());
+        let mut problems =
+            dhcp6_problems(&cfg, &k, &patronus_network::supervise::NetPaths::default());
+        let nic = self.nic_identity_overview().await?;
+        // what is wrong with NIC identity NOW shows in the same banner as the other problems
+        // (the last boot's renames are shown separately: they are information, not a problem)
+        if let Some(ws) = nic["check"]["warnings"].as_array() {
+            for x in ws {
+                problems.push(json!({
+                    "interface": x["interface"],
+                    "message": x["message"],
+                    "kind": x["kind"],
+                }));
+            }
+        }
         let dhcp_override = self
             .store
             .load_system_config(patronus_network::dhcp_client::CLIENT_KEY)
@@ -572,7 +599,100 @@ impl InterfacesManager {
             "pppoe": cfg.pppoe.iter().map(PppoeConfig::redacted).collect::<Vec<_>>(),
             "daemons": daemons,
             "problems": problems,
+            "nic_identity": nic,
         }))
+    }
+
+    /// `GET /api/interfaces/nic-identity`: the pinned names, the NICs the kernel reports now,
+    /// what the last boot restore did (renames, recorded NICs, warnings) and the live check.
+    /// Read-only: nothing here renames a link or changes a pin.
+    pub async fn nic_identity_overview(&self) -> anyhow::Result<Value> {
+        let pins = self.store.nic_pins().await.map_err(Self::e)?;
+        let present = (self.nics)();
+        let names = patronus_network::nic_names::config_names(&self.store)
+            .await
+            .map_err(Self::e)?;
+        let check = patronus_config::nic_identity::check(&pins, &present, &names);
+        // an unreadable report must not take the Interfaces page down: say so instead
+        let boot = match self.store.nic_boot_report().await {
+            Ok(b) => json!(b),
+            Err(e) => json!({"error": e.to_string()}),
+        };
+        let lines = self
+            .store
+            .nic_boot_report()
+            .await
+            .ok()
+            .flatten()
+            .map(|b| b.lines())
+            .unwrap_or_default();
+        Ok(json!({
+            "pins": pins,
+            "present": present.iter().filter(|o| o.physical).collect::<Vec<_>>(),
+            "boot_report": boot,
+            "boot_lines": lines,
+            "check": check,
+        }))
+    }
+
+    /// `POST /api/interfaces/:name/pin`: pin `name` to the NIC that carries it now; `replace`
+    /// adopts another NIC for a name that is already pinned (a replaced card).
+    pub async fn pin_interface(&self, name: &str, replace: bool) -> anyhow::Result<Pin> {
+        if !netconf::is_valid_ifname(name) {
+            anyhow::bail!("Invalid interface name {name:?}");
+        }
+        let _g = self.edit.lock().await;
+        let p = patronus_config::nic_identity::pin_live(
+            &self.store,
+            name,
+            &(self.nics)(),
+            "manual",
+            replace,
+        )
+        .await
+        .map_err(Self::e)?;
+        let _ = self
+            .store
+            .audit("web", "pin", "nic_pins", Some(name), &json!(p))
+            .await;
+        Ok(p)
+    }
+
+    /// `DELETE /api/interfaces/:name/pin`
+    pub async fn unpin_interface(&self, name: &str) -> anyhow::Result<()> {
+        let _g = self.edit.lock().await;
+        if !self.store.remove_nic_pin(name).await.map_err(Self::e)? {
+            anyhow::bail!("Invalid request: {name} is not pinned");
+        }
+        let _ = self
+            .store
+            .audit("web", "unpin", "nic_pins", Some(name), &json!({}))
+            .await;
+        Ok(())
+    }
+
+    /// After a role is assigned: pin the NIC that carries it now, unless the name or the NIC is
+    /// pinned already (a conflicting pin stays and is reported by the check, never overwritten
+    /// silently). Virtual devices and NICs without a permanent MAC are skipped.
+    async fn pin_assigned(&self, name: &str) {
+        let nics = (self.nics)();
+        if !nics
+            .iter()
+            .any(|o| o.name == name && o.physical && o.hw_mac.is_some())
+        {
+            return;
+        }
+        match patronus_config::nic_identity::pin_live(&self.store, name, &nics, "assigned", false)
+            .await
+        {
+            Ok(p) => {
+                let _ = self
+                    .store
+                    .audit("web", "pin", "nic_pins", Some(name), &json!(p))
+                    .await;
+            }
+            Err(e) => tracing::warn!("NIC identity: {name} not pinned: {e}"),
+        }
     }
 
     /// Configured role per device (`wan`, `lan`, `opt1`, ...); devices without a role are absent.
@@ -674,56 +794,67 @@ impl InterfacesManager {
             .map(|r| r.to_ascii_lowercase())
             .filter(|r| r != "none");
         let name = name.to_string();
-        self.mutate(format!("interface {name}"), client, u.force, move |c| {
-            let i: &mut IfaceConfig = c.iface_mut(&name);
-            i.role = role;
-            if let Some(e) = u.enabled {
-                i.enabled = e;
-            }
-            i.ipv4_mode = ipv4_mode;
-            i.ipv4 = if ipv4_mode == V4Mode::Static {
-                ipv4
-            } else {
-                Vec::new()
-            };
-            i.gateway4 = if ipv4_mode == V4Mode::Static {
-                gateway4
-            } else {
-                None
-            };
-            i.ipv6_mode = ipv6_mode;
-            i.ipv6 = if ipv6_mode == V6Mode::Static {
-                ipv6
-            } else {
-                Vec::new()
-            };
-            i.gateway6 = if ipv6_mode == V6Mode::Static {
-                gateway6
-            } else {
-                None
-            };
-            i.pd_downstream = if ipv6_mode == V6Mode::Dhcp6 {
-                pd_downstream
-            } else {
-                Vec::new()
-            };
-            i.mtu = u.mtu.filter(|m| *m > 0);
-            i.metric = u.metric.filter(|m| *m > 0);
-            i.dhcp6_duid = if ipv6_mode == V6Mode::Dhcp6 {
-                dhcp6_duid
-            } else {
-                None
-            };
-            i.dhcp6_iaid = if ipv6_mode == V6Mode::Dhcp6 {
-                u.dhcp6_iaid
-            } else {
-                None
-            };
-            i.mac = mac;
-            i.description = opt(&u.description);
-            Ok(())
-        })
-        .await
+        if u.repin {
+            // the admin says the NIC on this name now is the right one (a replaced card)
+            self.pin_interface(&name, true).await?;
+        }
+        let pin_after = role.is_some();
+        let target = name.clone();
+        let rep = self
+            .mutate(format!("interface {name}"), client, u.force, move |c| {
+                let i: &mut IfaceConfig = c.iface_mut(&name);
+                i.role = role;
+                if let Some(e) = u.enabled {
+                    i.enabled = e;
+                }
+                i.ipv4_mode = ipv4_mode;
+                i.ipv4 = if ipv4_mode == V4Mode::Static {
+                    ipv4
+                } else {
+                    Vec::new()
+                };
+                i.gateway4 = if ipv4_mode == V4Mode::Static {
+                    gateway4
+                } else {
+                    None
+                };
+                i.ipv6_mode = ipv6_mode;
+                i.ipv6 = if ipv6_mode == V6Mode::Static {
+                    ipv6
+                } else {
+                    Vec::new()
+                };
+                i.gateway6 = if ipv6_mode == V6Mode::Static {
+                    gateway6
+                } else {
+                    None
+                };
+                i.pd_downstream = if ipv6_mode == V6Mode::Dhcp6 {
+                    pd_downstream
+                } else {
+                    Vec::new()
+                };
+                i.mtu = u.mtu.filter(|m| *m > 0);
+                i.metric = u.metric.filter(|m| *m > 0);
+                i.dhcp6_duid = if ipv6_mode == V6Mode::Dhcp6 {
+                    dhcp6_duid
+                } else {
+                    None
+                };
+                i.dhcp6_iaid = if ipv6_mode == V6Mode::Dhcp6 {
+                    u.dhcp6_iaid
+                } else {
+                    None
+                };
+                i.mac = mac;
+                i.description = opt(&u.description);
+                Ok(())
+            })
+            .await?;
+        if pin_after {
+            self.pin_assigned(&target).await;
+        }
+        Ok(rep)
     }
 
     /// Remember the interface configuration and the kernel addresses before
@@ -1220,6 +1351,137 @@ mod tests {
             ipv4_mode: "static".into(),
             ipv4: vec![addr.into()],
             ..Default::default()
+        }
+    }
+
+    fn two_nics() -> Vec<NicObservation> {
+        ["eth0", "eth1"]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| NicObservation {
+                name: n.to_string(),
+                ifindex: i as u32 + 2,
+                hw_mac: Some(format!("52:54:00:aa:00:0{i}")),
+                bus_hint: Some(format!("pci:0000:00:1{i}.0")),
+                physical: true,
+                up: true,
+            })
+            .collect()
+    }
+
+    /// the same two NICs, but the kernel handed out their names the other way round
+    fn two_nics_swapped() -> Vec<NicObservation> {
+        let mut v = two_nics();
+        v[0].name = "eth1".into();
+        v[1].name = "eth0".into();
+        v
+    }
+
+    #[tokio::test]
+    async fn assigning_a_role_pins_the_nic_and_conflicts_are_never_overwritten() {
+        let (m, _ifa, _fw, store) = mgr().await;
+        let m = m.with_nic_observer(two_nics);
+        m.update_interface("eth1", static_lan("192.168.1.1/24"), admin())
+            .await
+            .unwrap();
+        let pins = store.nic_pins().await.unwrap();
+        assert_eq!(pins.len(), 1, "{pins:?}");
+        assert_eq!(
+            (
+                pins[0].name.as_str(),
+                pins[0].hw_mac.as_str(),
+                pins[0].source.as_str()
+            ),
+            ("eth1", "52:54:00:aa:00:01", "assigned")
+        );
+        // pins are not configuration: the save above made a revision without them
+        let doc = store.export_json().await.unwrap();
+        assert!(doc["tables"].get("nic_pins").is_none());
+        // an absent NIC cannot be re-pinned; a pinned name on another card needs an explicit re-pin
+        let mut u = static_lan("192.168.1.1/24");
+        u.repin = true;
+        let e = m
+            .update_interface("nosuchnic9", u, admin())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("Invalid"), "{e}");
+        let m = m.with_nic_observer(two_nics_swapped);
+        let e = m
+            .pin_interface("eth1", false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("Invalid") && e.contains("re-pin"), "{e}");
+        m.update_interface("eth1", static_lan("192.168.1.1/24"), admin())
+            .await
+            .unwrap();
+        assert_eq!(
+            store.nic_pins().await.unwrap()[0].hw_mac,
+            "52:54:00:aa:00:01",
+            "kept"
+        );
+        m.unpin_interface("eth1").await.unwrap();
+        assert!(m
+            .unpin_interface("eth1")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Invalid"));
+    }
+
+    #[tokio::test]
+    async fn the_page_shows_a_cross_wired_port_and_the_last_boot_renames() {
+        let (m, _ifa, _fw, store) = mgr().await;
+        let m = m.with_nic_observer(two_nics);
+        m.pin_interface("eth0", false).await.unwrap();
+        m.pin_interface("eth1", false).await.unwrap();
+        let o = m.overview(admin()).await.unwrap();
+        assert_eq!(o["nic_identity"]["pins"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            o["nic_identity"]["check"]["verified"],
+            json!(["eth0", "eth1"])
+        );
+        assert!(
+            o["problems"].as_array().unwrap().is_empty(),
+            "{}",
+            o["problems"]
+        );
+        // the kernel swapped the names and nothing restored them: unsafe, and the page says so
+        let m = m.with_nic_observer(two_nics_swapped);
+        let o = m.overview(admin()).await.unwrap();
+        assert_eq!(
+            o["nic_identity"]["check"]["misassigned"],
+            json!(["eth0", "eth1"])
+        );
+        let p = o["problems"].as_array().unwrap();
+        assert!(
+            p.iter().any(|x| x["kind"] == "misassigned"
+                && x["message"].as_str().unwrap().contains("WAN (eth0)")),
+            "{p:?}"
+        );
+        // what the boot restore did is shown and survives page loads (nothing here rewrites it)
+        let rep = patronus_config::nic_identity::BootReport {
+            checked_at: 1,
+            boot: true,
+            renames: vec![patronus_config::nic_identity::LinkRename {
+                ifindex: 2,
+                from: "enp0s3".into(),
+                to: "eth0".into(),
+                hw_mac: Some("52:54:00:aa:00:00".into()),
+                why: patronus_config::nic_identity::RenameWhy::Restore,
+                role: Some("wan".into()),
+            }],
+            ..Default::default()
+        };
+        store.save_nic_boot_report(&rep).await.unwrap();
+        for _ in 0..2 {
+            let n = m.nic_identity_overview().await.unwrap();
+            assert_eq!(n["boot_report"]["renames"][0]["from"], "enp0s3");
+            assert!(n["boot_lines"][0]
+                .as_str()
+                .unwrap()
+                .contains("WAN port came up as enp0s3"));
         }
     }
 

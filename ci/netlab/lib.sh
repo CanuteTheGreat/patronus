@@ -400,7 +400,10 @@ run() { ip netns exec nl-rtr /usr/sbin/dnsmasq --conf-file=/etc/dnsmasq.conf --p
 case "$1" in
   start) alive || run ;;
   stop) alive && kill "$(cat $PIDF)"; rm -f $PIDF ;;
-  restart|reload) alive && kill "$(cat $PIDF)"; sleep 0.3; rm -f $PIDF; run ;;
+  restart|reload)
+    # wait until the old daemon is really gone (a fixed sleep raced a slow runner: the new one could not bind)
+    if alive; then p=$(cat $PIDF); kill "$p"; n=0; while kill -0 "$p" 2>/dev/null && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done; fi
+    rm -f $PIDF; run ;;
   status) alive ;;
 esac
 SH

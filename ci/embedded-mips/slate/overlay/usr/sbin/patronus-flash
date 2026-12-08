@@ -1,6 +1,10 @@
 #!/bin/sh
 # patronus-flash: write root images on the Slate's UBI, and NOR kernels through a bootloader trial.
-#   patronus-flash root <rootfs.squashfs>      install a new Patronus root, keep /data (settings): A/B, old root kept as rootfs_prev
+#   patronus-flash check <image.tar>           validate a Patronus sysupgrade image for this box (board, release signature, hashes), write nothing
+#   patronus-flash root <image.tar>            install the root of a RELEASE-SIGNED Patronus sysupgrade image, keep /data (settings):
+#                                              A/B, old root kept as rootfs_prev. Raw squashfs files, unsigned, foreign-signed and
+#                                              modified images are refused (fwcheck.sh): only the signed tar is ever flashed
+#   patronus-flash sysupgrade <image.tar> [--now]   the same as root (the web UI's Firmware page calls this name); --now restarts after
 #   patronus-flash openwrt [root.squashfs|sysupgrade.bin] [config.tgz]
 #                                              back to stock OpenWrt (+ its config backup restored at first boot; the NOR kernel is
 #                                              put back to the recovery root's own kernel when it differs)
@@ -11,7 +15,8 @@
 #   patronus-flash kernel-rehearse             once per unit first: proves U-Boot runs the trial script and saves its counter
 #   patronus-flash kernel-commit|kernel-abort|kernel-rollback|kernel-status   (see /usr/libexec/patronus/nor-kernel)
 # All steps keep the running root mounted: UBI renames work on a mounted volume (UBI_METAONLY open).
-# Test hooks: PATRONUS_UBI (UBI device), PATRONUS_UBI_SYS (sysfs ubi class dir), PATRONUS_FLASH_TMP, PATRONUS_RECOVERY, PATRONUS_DATA,
+# `openwrt` is the way back to stock OpenWrt (its own image, not a Patronus release): it is not release-checked.
+# Test hooks: FW_KEYRING, FW_RELEASE, PATRONUS_LIB, PATRONUS_UBI (UBI device), PATRONUS_UBI_SYS (sysfs ubi class dir), PATRONUS_FLASH_TMP, PATRONUS_RECOVERY, PATRONUS_DATA,
 #             PATRONUS_NOR_KERNEL, PATRONUS_MODULES.
 set -e
 UBI=${PATRONUS_UBI:-/dev/ubi0}
@@ -20,6 +25,16 @@ T=${PATRONUS_FLASH_TMP:-/tmp}/pf
 DATA=${PATRONUS_DATA:-/data}
 NK=${PATRONUS_NOR_KERNEL:-/usr/libexec/patronus/nor-kernel}
 MODS=${PATRONUS_MODULES:-/lib/modules}
+LIB=${PATRONUS_LIB:-/usr/libexec/patronus}
+# the release checks are loaded only by the commands that install a Patronus image: rollback, openwrt (the way back) and the rest
+# never depend on them
+load_fwcheck() { [ -r "$LIB/fwcheck.sh" ] || { echo "patronus-flash: REFUSED: $LIB/fwcheck.sh is missing: cannot check the release signature" >&2; exit 1; }; . "$LIB/fwcheck.sh"; }
+# staged_root <image.tar>: validate the signed tar and leave its root in $T/img/root (RAM); sets SRC
+staged_root() {
+  load_fwcheck; rm -rf $T; mkdir -p $T
+  fw_check_tar "$1" "$T/img" extract || { rm -rf $T; exit 1; }
+  SRC=$T/img/root; log "image OK: $(sed -n 's/^BUILD=//p' $T/img/patronus-release)"
+}
 kernels_here() { ls "$MODS" 2>/dev/null | tr '\n' ' '; }
 # the NOR kernel must have modules in the root that boots next: a root without them comes up with no network
 nk_ok() { [ -x "$NK" ] && [ -n "$("$NK" kver-of P 2>/dev/null)" ]; }
@@ -42,9 +57,15 @@ swap_in() { # make volume rootfs_new the boot root, keep the current one as root
   log "rootfs_new is now rootfs (previous root kept as rootfs_prev)"
 }
 case "$1" in
-root)
-  [ -f "$2" ] || { echo "usage: $0 root <squashfs>"; exit 2; }
-  head -c4 "$2" | grep -q hsqs || { echo "not a squashfs"; exit 2; }
+check)
+  [ -f "${2:-}" ] || { echo "usage: $0 check <image.tar>"; exit 2; }
+  load_fwcheck
+  if res=$(fw_check_tar "$2" "$T/chk" 2>&1); then rc=0; [ -z "$res" ] || echo "$res"; log "OK: $(sed -n 's/^BUILD=//p' "$T/chk/patronus-release")"; else rc=1; echo "$res" >&2; fi
+  rm -rf $T/chk; exit $rc ;;
+root|sysupgrade)
+  op=$1
+  [ -f "${2:-}" ] || { echo "usage: $0 $op <image.tar>"; exit 2; }
+  staged_root "$2"; set -- "$1" "$SRC" "${3:-}"
   # rootfs_data is OpenWrt's overlay (unused by Patronus; `openwrt` recreates it) and after an OpenWrt sysupgrade it
   # holds all free space: drop it first. rootfs_prev (the rollback target) goes only if the space is still short.
   rmvol rootfs_data; rmvol rootfs_new
@@ -53,7 +74,8 @@ root)
     rmvol rootfs_new; rmvol rootfs_prev; write_vol rootfs_new "$2"
   fi
   echo "$(kernels_here)" > $DATA/.root-prev-kernels   # the root that becomes rootfs_prev: what a rollback can boot
-  swap_in; rm -f $DATA/.init-boot-attempts; sync ;;
+  swap_in; rm -f $DATA/.init-boot-attempts; rm -rf $T; sync
+  if [ "$op" = sysupgrade ] && [ "${3:-}" = --now ]; then log "restarting to boot the new root"; exec reboot; fi ;;
 openwrt)
   SRC=${2:-$REC/openwrt-root.squashfs}; CFG=${3-$REC/sysupgrade.tgz}
   # the recovery root runs only on its own kernel (its modules): put that kernel back into the NOR kernel partition first

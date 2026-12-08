@@ -81,6 +81,11 @@ const NON_CONFIG_TABLES: &[&str] = &[
     "config_revisions",
     "audit_log",
     "config_backups",
+    // NIC identity (lane c, migration 0290): which permanent MAC carries which device name on THIS
+    // machine, and what the last boot restore did. Hardware facts: a rollback must not re-pin a
+    // replaced card, and a backup restored onto new hardware must learn that hardware's NICs.
+    "nic_pins",
+    "nic_identity_state",
     // device segmentation: logs and counters, not configuration (a revision
     // or a rollback must not rewind usage minutes or carry 200k log rows)
     "seg_dns_log",
@@ -107,6 +112,22 @@ const NON_CONFIG_TABLES: &[&str] = &[
     // IPsec connect/disconnect clicks waiting for the next apply (lane f): transient, deleted once
     // carried out (and dropped unused after an hour)
     "ipsec_requests",
+    // HA configuration sync (lane g): one row per push / receive, pruned by the sync code
+    "ha_sync_history",
+    // DNS filtering (lane d): per-list refresh status, blocked-answer counters, recent blocked
+    // names, the DNS query log and the tailer position are measured data
+    "dnsf_status",
+    "dnsf_hits",
+    "dnsf_recent",
+    "dnsf_querylog",
+    "dnsf_log_pos",
+    // IDS/IPS (lane j): the last download of each rule set, the alert history (retention by
+    // `ids.alert_retention_days` / `ids.alert_max_rows`), the eve.json read position and the
+    // "update now" request: measured or fetched data, never part of a backup or a rollback
+    "ids_source_state",
+    "ids_alerts",
+    "ids_alert_pos",
+    "ids_update_request",
 ];
 
 /// Revisions kept by [`ConfigStore::snapshot`] (older ones are pruned).

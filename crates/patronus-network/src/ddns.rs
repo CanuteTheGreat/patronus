@@ -15,6 +15,17 @@
 //! "Update now" is pressed. Results are kept in
 //! `/var/lib/patronus/ddns-status.json` (runtime state, not config).
 //!
+//! An update that fails because the provider cannot be reached (timeout,
+//! DNS, connect refused, HTTP 5xx, an unknown answer) is a WARNING of the
+//! apply, never a failure: a router that boots with a WAN lease but no
+//! working uplink must still finish its boot pass. Such a client is retried
+//! with exponential backoff (`ddns.retry_min_secs` .. `ddns.retry_max_secs`,
+//! kept in the status file as `fails`/`next_try`), every request is bounded
+//! (`ddns.connect_timeout_secs`, `ddns.max_time_secs`) and one apply run
+//! spends at most `ddns.run_budget_secs` on all clients together. Only a
+//! provider refusal of the settings themselves (see [`UpdateError::Refused`])
+//! still fails the apply.
+//!
 //! Providers: `dyndns2` (DynDNS/No-IP/Google-style `/nic/update`, `server`
 //! = API host), `duckdns` (`password` = token), `cloudflare` (`server` =
 //! zone id, `password` = API token), `custom` (`server` = http(s) URL with
@@ -40,6 +51,55 @@ pub const FAMILIES: &[&str] = &["ipv4", "ipv6", "both"];
 /// Overrides the Cloudflare API base (a fake API in tests / netlab).
 pub const CLOUDFLARE_API_ENV: &str = "PATRONUS_CLOUDFLARE_API";
 const REFRESH_SECS: i64 = 25 * 86400;
+
+/// Typed settings (`lan_settings` keys) with their defaults.
+pub const KEY_CONNECT_TIMEOUT: &str = "ddns.connect_timeout_secs";
+pub const KEY_MAX_TIME: &str = "ddns.max_time_secs";
+pub const KEY_RUN_BUDGET: &str = "ddns.run_budget_secs";
+pub const KEY_RETRY_MIN: &str = "ddns.retry_min_secs";
+pub const KEY_RETRY_MAX: &str = "ddns.retry_max_secs";
+/// Publish a private (RFC 1918 / CGNAT) address when that is all a WAN has
+/// (default 0: such an address is unreachable from the internet, so it is
+/// skipped, or replaced by the inbound relay's address when one is set up).
+pub const KEY_PUBLISH_PRIVATE: &str = "ddns.publish_private";
+pub const DEFAULT_CONNECT_TIMEOUT: u64 = 5;
+pub const DEFAULT_MAX_TIME: u64 = 15;
+pub const DEFAULT_RUN_BUDGET: u64 = 30;
+pub const DEFAULT_RETRY_MIN: i64 = 60;
+pub const DEFAULT_RETRY_MAX: i64 = 3600;
+
+/// Bounds of one HTTP request (see the `ddns.*_secs` settings).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HttpLimits {
+    pub connect_secs: u64,
+    pub max_secs: u64,
+}
+
+impl Default for HttpLimits {
+    fn default() -> Self {
+        Self {
+            connect_secs: DEFAULT_CONNECT_TIMEOUT,
+            max_secs: DEFAULT_MAX_TIME,
+        }
+    }
+}
+
+/// Seconds to wait after the `fails`-th consecutive unreachable attempt.
+fn backoff_secs(fails: u32, min: i64, max: i64) -> i64 {
+    let min = min.max(1);
+    let shift = fails.saturating_sub(1).min(20);
+    min.saturating_mul(1i64 << shift).min(max.max(min))
+}
+
+async fn secs_setting(store: &ConfigStore, key: &str, default: u64) -> Result<u64> {
+    Ok(lan::setting_or(store, key, &default.to_string())
+        .await?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|v| *v > 0)
+        .unwrap_or(default))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DdnsClient {
@@ -346,6 +406,15 @@ pub struct ClientStatus {
     /// (see [`UpdateError::Refused`]); no retry until they change.
     #[serde(default)]
     pub refused: bool,
+    /// Consecutive attempts that failed because the provider was unreachable.
+    #[serde(default)]
+    pub fails: u32,
+    /// Earliest time of the next attempt after such a failure (unix seconds).
+    #[serde(default)]
+    pub next_try: i64,
+    /// The address that last attempt tried to publish (a changed address ends the backoff).
+    #[serde(default)]
+    pub tried_ip: Option<String>,
 }
 
 /// Why a provider update failed.
@@ -468,12 +537,15 @@ pub async fn http(
     user: Option<&str>,
     headers: &[String],
     body: Option<&str>,
+    lim: HttpLimits,
 ) -> Result<String> {
     let mut cfg = format!(
-        "url = {}\nrequest = {}\nsilent\nshow-error\nfail-with-body\nmax-time = 30\n\
-         user-agent = \"Patronus-DDNS/1.0\"\n",
+        "url = {}\nrequest = {}\nsilent\nshow-error\nfail-with-body\nconnect-timeout = {}\n\
+         max-time = {}\nuser-agent = \"Patronus-DDNS/1.0\"\n",
         curl_quote(url),
-        curl_quote(method)
+        curl_quote(method),
+        lim.connect_secs.max(1),
+        lim.max_secs.max(lim.connect_secs).max(1)
     );
     if let Some(u) = user {
         cfg.push_str(&format!("user = {}\n", curl_quote(u)));
@@ -513,7 +585,11 @@ pub async fn http(
 }
 
 /// Perform the provider update; Ok(message) on success.
-pub async fn update(c: &DdnsClient, ip: IpAddr) -> std::result::Result<String, UpdateError> {
+pub async fn update(
+    c: &DdnsClient,
+    ip: IpAddr,
+    lim: HttpLimits,
+) -> std::result::Result<String, UpdateError> {
     let pass = c.password.clone().unwrap_or_default();
     match c.provider.as_str() {
         "duckdns" => {
@@ -527,7 +603,7 @@ pub async fn update(c: &DdnsClient, ip: IpAddr) -> std::result::Result<String, U
                 IpAddr::V4(_) => format!("{url}&ip={ip}"),
                 IpAddr::V6(_) => format!("{url}&ipv6={ip}"),
             };
-            duckdns_answer(&http("GET", &url, None, &[], None).await?)
+            duckdns_answer(&http("GET", &url, None, &[], None, lim).await?)
         }
         "cloudflare" => {
             let zone = c.server.clone().unwrap_or_default();
@@ -548,6 +624,7 @@ pub async fn update(c: &DdnsClient, ip: IpAddr) -> std::result::Result<String, U
                     None,
                     &auth,
                     None,
+                    lim,
                 )
                 .await?,
             )?;
@@ -555,9 +632,11 @@ pub async fn update(c: &DdnsClient, ip: IpAddr) -> std::result::Result<String, U
                 .to_string();
             let res: Value = match found["result"][0]["id"].as_str() {
                 Some(id) => serde_json::from_str(
-                    &http("PUT", &format!("{base}/{id}"), None, &auth, Some(&rec)).await?,
+                    &http("PUT", &format!("{base}/{id}"), None, &auth, Some(&rec), lim).await?,
                 )?,
-                None => serde_json::from_str(&http("POST", &base, None, &auth, Some(&rec)).await?)?,
+                None => {
+                    serde_json::from_str(&http("POST", &base, None, &auth, Some(&rec), lim).await?)?
+                }
             };
             if res["success"].as_bool() == Some(true) {
                 Ok("record updated".into())
@@ -573,7 +652,7 @@ pub async fn update(c: &DdnsClient, ip: IpAddr) -> std::result::Result<String, U
                 .replace("%h", &urlenc(&c.hostname))
                 .replace("%i", &ip.to_string());
             let auth = c.username.as_ref().map(|u| format!("{u}:{pass}"));
-            let b = http("GET", &url, auth.as_deref(), &[], None).await?;
+            let b = http("GET", &url, auth.as_deref(), &[], None, lim).await?;
             Ok(b.trim().chars().take(80).collect())
         }
         _ => {
@@ -594,16 +673,13 @@ pub async fn update(c: &DdnsClient, ip: IpAddr) -> std::result::Result<String, U
                 urlenc(&c.hostname)
             );
             let auth = format!("{}:{pass}", c.username.clone().unwrap_or_default());
-            dyndns2_answer(&http("GET", &url, Some(&auth), &[], None).await?)
+            dyndns2_answer(&http("GET", &url, Some(&auth), &[], None, lim).await?)
         }
     }
 }
 
 fn is_private(a: Ipv4Addr) -> bool {
-    a.is_private()
-        || a.is_loopback()
-        || a.is_link_local()
-        || (a.octets()[0] == 100 && (a.octets()[1] & 0xc0) == 64)
+    crate::relay::is_private_v4(a)
 }
 
 // ---------------------------------------------------------------------------
@@ -620,39 +696,65 @@ impl DdnsApplier {
         Self { env }
     }
 
-    async fn address(&self, store: &ConfigStore, c: &DdnsClient) -> Result<Option<Ipv4Addr>> {
+    /// Devices of the client's interface, the WAN that carries traffic now
+    /// first (see [`rank_devices`]).
+    async fn devices(&self, store: &ConfigStore, c: &DdnsClient) -> Result<Vec<String>> {
         let devs = lan::resolve_iface(store, &c.interface).await?;
+        let ranks = gateway_ranks(store).await;
+        Ok(rank_devices(devs, &ranks))
+    }
+
+    /// The best public IPv4 on the client's interfaces (active WAN first),
+    /// and the private one seen if there is none. An interface whose gateway
+    /// the monitor reports down does not count: its address is not reachable
+    /// now (the upstream is gone even if the address is still configured).
+    async fn address(
+        &self,
+        store: &ConfigStore,
+        c: &DdnsClient,
+    ) -> Result<(Option<Ipv4Addr>, Option<Ipv4Addr>)> {
+        let ranks = gateway_ranks(store).await;
+        let devs = rank_devices(lan::resolve_iface(store, &c.interface).await?, &ranks);
         let addrs = self.env.addrs()?;
-        let v4: Vec<Ipv4Addr> = addrs
-            .iter()
-            .filter(|a| devs.contains(&a.ifname))
-            .filter_map(|a| match a.addr {
-                IpAddr::V4(x) => Some(x),
-                _ => None,
-            })
-            .collect();
-        Ok(v4
-            .iter()
-            .copied()
-            .find(|a| !is_private(*a))
-            .or_else(|| v4.first().copied()))
+        let mut public = None;
+        let mut private = None;
+        for d in &devs {
+            let down = ranks.get(d).is_some_and(|r| *r >= RANK_DOWN);
+            for a in addrs.iter().filter(|a| &a.ifname == d) {
+                if let IpAddr::V4(x) = a.addr {
+                    if is_private(x) {
+                        private.get_or_insert(x);
+                    } else if !down {
+                        public.get_or_insert(x);
+                    }
+                }
+            }
+        }
+        Ok((public, private))
     }
 
     async fn address6(&self, store: &ConfigStore, c: &DdnsClient) -> Result<Option<Ipv6Addr>> {
-        let devs = lan::resolve_iface(store, &c.interface).await?;
-        let v6: Vec<(Ipv6Addr, u8)> = self
-            .env
-            .addrs()?
-            .iter()
-            .filter(|a| devs.contains(&a.ifname))
-            .filter_map(|a| match a.addr {
-                IpAddr::V6(x) => Some((x, a.prefix)),
-                _ => None,
-            })
-            .collect();
-        Ok(pick_v6(&v6))
+        let devs = self.devices(store, c).await?;
+        let addrs = self.env.addrs()?;
+        // per device in rank order, so the active WAN's address wins
+        for d in &devs {
+            let v6: Vec<(Ipv6Addr, u8)> = addrs
+                .iter()
+                .filter(|a| &a.ifname == d)
+                .filter_map(|a| match a.addr {
+                    IpAddr::V6(x) => Some((x, a.prefix)),
+                    _ => None,
+                })
+                .collect();
+            if let Some(a) = pick_v6(&v6) {
+                return Ok(Some(a));
+            }
+        }
+        Ok(None)
     }
 }
+
+pub use crate::relay::{gateway_ranks, rank_devices, RANK_DOWN};
 
 /// The address to publish as AAAA: global unicast, not ULA/link-local. A
 /// `/128` (what DHCPv6 IA_NA hands a WAN) wins, otherwise the first one.
@@ -697,6 +799,19 @@ impl Applier for DdnsApplier {
             .await?
             .parse()
             .unwrap_or(0);
+        let connect_secs =
+            secs_setting(store, KEY_CONNECT_TIMEOUT, DEFAULT_CONNECT_TIMEOUT).await?;
+        let max_secs = secs_setting(store, KEY_MAX_TIME, DEFAULT_MAX_TIME).await?;
+        let budget = std::time::Duration::from_secs(
+            secs_setting(store, KEY_RUN_BUDGET, DEFAULT_RUN_BUDGET).await?,
+        );
+        let retry_min = secs_setting(store, KEY_RETRY_MIN, DEFAULT_RETRY_MIN as u64).await? as i64;
+        let retry_max = secs_setting(store, KEY_RETRY_MAX, DEFAULT_RETRY_MAX as u64).await? as i64;
+        let started = std::time::Instant::now();
+        let relay = crate::relay::load(store)
+            .await?
+            .validated()
+            .unwrap_or_default();
         let mut st = load_status(&self.env);
         let t = now();
         let mut failures = Vec::new();
@@ -719,25 +834,47 @@ impl Applier for DdnsApplier {
                         }
                     }
                 } else {
-                    match self.address(store, c).await? {
-                        Some(a) => IpAddr::V4(a),
-                        None => {
+                    let (public, private) = self.address(store, c).await?;
+                    match crate::relay::choose_v4(&relay, public) {
+                        crate::relay::V4Choice::Wan(a) => IpAddr::V4(a),
+                        crate::relay::V4Choice::Relay(a) => {
                             rep.warn(format!(
-                                "DDNS {}: no IPv4 address on {}",
-                                c.hostname, c.interface
+                                "DDNS {}: publishing the relay address {a} ({})",
+                                c.hostname,
+                                if relay.always() {
+                                    "relay mode always"
+                                } else {
+                                    "no WAN has a public IPv4 now"
+                                }
                             ));
-                            continue;
+                            IpAddr::V4(a)
                         }
+                        crate::relay::V4Choice::None => match private {
+                            Some(p)
+                                if lan::flag(
+                                    &lan::setting_or(store, KEY_PUBLISH_PRIVATE, "0").await?,
+                                ) =>
+                            {
+                                IpAddr::V4(p)
+                            }
+                            Some(p) => {
+                                rep.warn(format!(
+                                        "DDNS {}: {} has only the private address {p} (behind NAT): not published; \
+                                         set up an inbound relay (docs/INBOUND-RELAY.md) or set {KEY_PUBLISH_PRIVATE}=1",
+                                        c.hostname, c.interface
+                                    ));
+                                continue;
+                            }
+                            None => {
+                                rep.warn(format!(
+                                    "DDNS {}: no IPv4 address on {}",
+                                    c.hostname, c.interface
+                                ));
+                                continue;
+                            }
+                        },
                     }
                 };
-                if let IpAddr::V4(a) = ip {
-                    if is_private(a) {
-                        rep.warn(format!(
-                            "DDNS {}: {} has only the private address {ip} (behind NAT?)",
-                            c.hostname, c.interface
-                        ));
-                    }
-                }
                 let due = !prev.ok
                     || prev.ip.as_deref() != Some(ip.to_string().as_str())
                     || t - prev.last_update > REFRESH_SECS
@@ -752,6 +889,34 @@ impl Applier for DdnsApplier {
                     ));
                     continue;
                 }
+                // unreachable last time: wait out the backoff unless the address
+                // changed or the user pressed "Update now"
+                if !prev.ok
+                    && prev.next_try > t
+                    && prev.tried_ip.as_deref() == Some(ip.to_string().as_str())
+                    && force <= prev.last_check
+                {
+                    rep.warn(format!(
+                        "DDNS {}: provider unreachable, next try in {} s ({})",
+                        c.hostname,
+                        prev.next_try - t,
+                        prev.message
+                    ));
+                    continue;
+                }
+                let spent = started.elapsed();
+                if spent >= budget {
+                    rep.warn(format!(
+                        "DDNS {}: skipped, this run's {} s budget is used up; it is tried again on the next run",
+                        c.hostname,
+                        budget.as_secs()
+                    ));
+                    continue;
+                }
+                let lim = HttpLimits {
+                    connect_secs,
+                    max_secs: max_secs.min((budget - spent).as_secs().max(1)),
+                };
                 let mut s = ClientStatus {
                     ip: prev.ip.clone(),
                     last_update: prev.last_update,
@@ -759,8 +924,11 @@ impl Applier for DdnsApplier {
                     ok: false,
                     message: String::new(),
                     refused: false,
+                    fails: 0,
+                    next_try: 0,
+                    tried_ip: Some(ip.to_string()),
                 };
-                match update(c, ip).await {
+                match update(c, ip, lim).await {
                     Ok(msg) => {
                         s.ok = true;
                         s.ip = Some(ip.to_string());
@@ -776,7 +944,18 @@ impl Applier for DdnsApplier {
                     Err(e) => {
                         s.refused = matches!(e, UpdateError::Refused(_));
                         s.message = e.to_string();
-                        failures.push(format!("{}: {e}", c.hostname));
+                        if s.refused {
+                            failures.push(format!("{}: {e}", c.hostname));
+                        } else {
+                            // provider unreachable or in trouble: a warning with its own backoff
+                            s.fails = prev.fails.saturating_add(1);
+                            s.next_try = t + backoff_secs(s.fails, retry_min, retry_max);
+                            rep.warn(format!(
+                                "DDNS {}: update failed ({e}); retrying in {} s",
+                                c.hostname,
+                                s.next_try - t
+                            ));
+                        }
                     }
                 }
                 st.insert(key, s);
@@ -945,6 +1124,24 @@ mod tests {
     }
 
     #[test]
+    fn backoff_doubles_and_is_capped() {
+        assert_eq!(backoff_secs(1, 60, 3600), 60);
+        assert_eq!(backoff_secs(2, 60, 3600), 120);
+        assert_eq!(backoff_secs(4, 60, 3600), 480);
+        assert_eq!(backoff_secs(7, 60, 3600), 3600);
+        assert_eq!(backoff_secs(500, 60, 3600), 3600);
+        // a max below the min never shortens the min
+        assert_eq!(backoff_secs(1, 60, 10), 60);
+        // old status files (no fails/next_try) still parse
+        let old: ClientStatus = serde_json::from_str(
+            r#"{"ip":null,"last_update":0,"last_check":5,"ok":false,"message":"x"}"#,
+        )
+        .unwrap();
+        assert_eq!((old.fails, old.next_try), (0, 0));
+        assert_eq!(HttpLimits::default().connect_secs, 5);
+    }
+
+    #[test]
     fn family_validation_and_server_forms() {
         let base = DdnsInput {
             provider: "dyndns2".into(),
@@ -1011,5 +1208,26 @@ mod tests {
         );
         assert_eq!(pick_v6(&[]), None);
         assert_eq!(pick_v6(&[a("::1", 128)]), None);
+    }
+
+    #[test]
+    fn devices_follow_the_active_wan() {
+        let devs = vec!["ens19".to_string(), "wlan0".to_string()];
+        let mut r = BTreeMap::new();
+        r.insert("ens19".to_string(), 0);
+        r.insert("wlan0".to_string(), 3);
+        assert_eq!(rank_devices(devs.clone(), &r), devs);
+        // primary down: the backup that carries traffic now comes first
+        r.insert("ens19".to_string(), 1000);
+        r.insert("wlan0".to_string(), 0);
+        assert_eq!(
+            rank_devices(devs.clone(), &r),
+            vec!["wlan0".to_string(), "ens19".to_string()]
+        );
+        // no monitor data: configured order
+        assert_eq!(rank_devices(devs.clone(), &BTreeMap::new()), devs);
+        assert!(is_private("100.72.3.4".parse().unwrap()));
+        assert!(is_private("192.168.1.217".parse().unwrap()));
+        assert!(!is_private("98.97.35.178".parse().unwrap()));
     }
 }

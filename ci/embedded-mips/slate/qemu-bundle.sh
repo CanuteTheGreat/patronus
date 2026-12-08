@@ -37,6 +37,7 @@ blob = s(b"ssh-ed25519") + s(seed + pub)
 open(os.path.join(d, "dropbear_ed25519_host_key"), "wb").write(blob)
 PY
 # --- build + assemble (nor-ci.sh with this unit), then the test roots
+export NOR_CI_GPGV=1   # nor-ci.sh builds gpgv into /rootfs (the NOR roots drop it: budget); the test roots below get it back so the gate can prove the signature checks on MIPS
 export NOR_CI_DIR=$QB/nor NOR_CI_UNIT=$U NOR_CI_VARIANTS="$INITS" SOURCE_REV="${SOURCE_REV:-local}"
 bash "$H/nor-ci.sh" || echo "qemu-bundle: nor-ci.sh reported an overage (informational for systemd, see its output); the roots below were still assembled"
 B=$QB/bundle; rm -rf "$B"; mkdir -p "$B/gate"
@@ -47,9 +48,18 @@ for init in $INITS; do
   T=$QB/t-$init; rm -rf "$T"; mkdir -p "$T"; unsquashfs -q -d "$T/r" "$SQ" >/dev/null
   # the shipped modules are ath79's: swap in malta's netfilter set (same release, same version string), and say so for the early boot
   rm -rf "$T/r/lib/modules" "$T/r/etc/modules.d" "$T/r/etc/modules-boot.d"; mkdir -p "$T/r/lib/modules" "$T/r/etc/modules.d"
+  install -m755 /rootfs/usr/bin/gpgv "$T/r/usr/bin/gpgv"   # not in the shipped NOR root (nor-budget.sh): added to the TEST root only
   tar -xf "$QB/cache/kmods.tar" -C "$T/r"; depmod -b "$T/r" "$KV"; : > "$T/r/etc/patronus/qemu-kmods"
   # the WAN of the test unit is the emulator's second NIC (the board's Wi-Fi uplinks do not exist there)
   sed -i 's/^wan_interfaces *=.*/wan_interfaces = ["eth1"]/' "$T/r/etc/patronus/patronus.toml"; grep -q '^wan_interfaces = \["eth1"\]' "$T/r/etc/patronus/patronus.toml"
+  # the upgrade images of this build for the signature checks: the image assemble.sh made (release-signed when RELEASE_SIGNING_KEY was set) and
+  # the ones patronus-flash must refuse, derived from it (tools/sig-variants.py; "foreign" = a valid signature by a throwaway key)
+  GOOD=$(ls "$QB"/nor/out/nor-$init/patronus-*-sysupgrade.tar 2>/dev/null | head -n 1); [ -n "$GOOD" ] || { echo "no sysupgrade tar for $init" >&2; exit 1; }
+  mkdir -p "$B/$init/images"; FH=$QB/foreign-gnupg; rm -rf "$FH"; mkdir -m700 "$FH"
+  gpg --homedir "$FH" --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key 'qemu-gate-foreign <foreign@example.test>' ed25519 sign never 2>/dev/null
+  if python3 "$H/fwmeta.py" show "$GOOD" | grep patronus_sig >/dev/null; then cp "$GOOD" "$B/$init/images/signed.tar"; else echo "qemu-bundle: $init image is UNSIGNED (no RELEASE_SIGNING_KEY): the gate cannot test the positive case"; fi
+  python3 "$H/tools/sig-variants.py" "$GOOD" "$B/$init/images" --foreign "$FH" >/dev/null
+  if [ ! -e "$B/$init/images/signed.tar" ]; then rm -f "$B/$init/images/"{foreign,tampered,rootswap}.tar; fi   # derived from an unsigned image they would just be "not signed" again
   mkdir -p "$B/$init"; mksquashfs "$T/r" "$B/$init/root.img" -comp xz -b 256K -noappend -no-xattrs -all-root -quiet >/dev/null
   rm -rf "$T"
 done

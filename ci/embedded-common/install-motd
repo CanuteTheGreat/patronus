@@ -1,0 +1,31 @@
+#!/bin/sh
+# install-motd ROOT INIT(openrc|systemd): the login message generator, the profile.d hook, the boot-time issue writer and the
+# pre-login banner text (/etc/issue.net, ~70 bytes) into an image root. dropbear itself gets `-b /etc/issue.net` from its own
+# init script/unit (overlay), OpenSSH on the full tier from a sshd_config.d drop-in (the package).
+set -eu
+common=$(dirname "$0")
+root=${1:?image root}
+init=${2:?init}
+install -d "$root/usr/libexec/patronus" "$root/etc/profile.d" "$root/run"
+install -m755 "$common/patronus-motd" "$root/usr/libexec/patronus/motd"
+install -m644 "$common/issue.net" "$root/etc/issue.net"
+install -m644 "$common/profile-motd.sh" "$root/etc/profile.d/patronus-motd.sh"
+# no static message: the profile.d hook prints the live one, /etc/issue is written at boot into /run
+: > "$root/etc/motd"
+rm -f "$root/etc/issue"; ln -s /run/patronus/issue "$root/etc/issue"
+# a login shell reads /etc/profile: make sure it runs profile.d
+if [ ! -f "$root/etc/profile" ]; then
+    printf '%s\n' 'for f in /etc/profile.d/*.sh; do [ -r "$f" ] && . "$f"; done' 'unset f' > "$root/etc/profile"
+elif ! grep -q 'profile\.d' "$root/etc/profile"; then
+    printf '%s\n' 'for f in /etc/profile.d/*.sh; do [ -r "$f" ] && . "$f"; done' 'unset f' >> "$root/etc/profile"
+fi
+if [ "$init" = systemd ]; then
+    units=$root/etc/systemd/system
+    install -d "$units/multi-user.target.wants"
+    install -m644 "$common/motd.service" "$units/patronus-motd.service"
+    ln -sf ../patronus-motd.service "$units/multi-user.target.wants/patronus-motd.service"
+else
+    install -d "$root/etc/init.d" "$root/etc/runlevels/default"
+    install -m755 "$common/motd.initd" "$root/etc/init.d/patronus-motd"
+    ln -sf /etc/init.d/patronus-motd "$root/etc/runlevels/default/patronus-motd"
+fi

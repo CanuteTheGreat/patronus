@@ -14,7 +14,7 @@ use commands::{
 
 #[derive(Parser)]
 #[command(name = "patronus")]
-#[command(about = "Patronus SD-WAN - Next-generation Software-Defined Wide Area Network", long_about = None)]
+#[command(about = "Patronus - firewall and router (full, embedded and container tiers)", long_about = None)]
 #[command(version = env!("CARGO_PKG_VERSION"))]
 struct Cli {
     /// Configuration file path
@@ -35,6 +35,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Read the previous boot's embedded system, service, and kernel log checkpoint.
+    Logs {
+        /// Read the previous boot instead of the live log.
+        #[arg(long, required = true)]
+        previous_boot: bool,
+    },
+
     /// Apply the whole stored configuration to the system, in dependency
     /// order: sysctl -> interfaces/VLANs -> routes -> firewall/NAT ->
     /// services. Seeds the safe default ruleset on first boot. This is what
@@ -52,6 +59,14 @@ enum Commands {
         /// Print what would be applied (nft script, sysctls, ...) and change nothing
         #[arg(long)]
         dry_run: bool,
+    },
+
+    /// Device names pinned to the NICs' permanent MACs: the boot-time restore that gives a
+    /// NIC on another PCI slot its name back, status, manual pin / unpin
+    #[command(name = "nic-identity")]
+    NicIdentity {
+        #[command(subcommand)]
+        action: NicIdentityCommands,
     },
 
     /// Import an OpenWrt UCI config (a `sysupgrade -b` tarball or a directory
@@ -92,6 +107,31 @@ enum Commands {
         keyid: String,
     },
 
+    /// Called by `ap-event` when a station is authorised on this access point: tells it where the gateway is (a unicast
+    /// ARP reply / neighbour advertisement, to that station only) so a roam does not stall on its 1 s ARP retry
+    #[cfg(feature = "wifi-ap")]
+    #[command(name = "l2-nudge", hide = true)]
+    L2Nudge {
+        /// bridge the station is behind (br-lan)
+        #[arg(long)]
+        iface: String,
+        /// the station's MAC
+        #[arg(long)]
+        station: String,
+        /// the station's IPv4 address, when known
+        #[arg(long)]
+        station_ip: Option<std::net::Ipv4Addr>,
+        #[arg(long)]
+        gw_ip: Option<std::net::Ipv4Addr>,
+        #[arg(long)]
+        gw_mac: Option<String>,
+        /// the router's link-local IPv6 address
+        #[arg(long)]
+        router6: Option<std::net::Ipv6Addr>,
+        #[arg(long)]
+        router6_mac: Option<String>,
+    },
+
     /// Automatic Wi-Fi channel choice (USE=wifi-ap): the per-network service, a manual
     /// re-check, and the channel of every network with the reason
     #[cfg(feature = "wifi-ap")]
@@ -126,11 +166,25 @@ enum Commands {
         group: String,
     },
 
+    /// Inbound access through a relay host when a WAN has no public address
+    /// (CGNAT backup line): settings, the relay host's config, live status
+    /// (docs/INBOUND-RELAY.md)
+    Relay {
+        #[command(subcommand)]
+        action: RelayCommands,
+    },
+
     /// DB-IP lite country + ASN databases for the traffic insight (the
     /// monthly update job runs `patronus ipdb update`)
     Ipdb {
         #[command(subcommand)]
         action: IpdbCommands,
+    },
+
+    /// Updates (standard tier, Portage): channel + mirror, check, apply
+    Update {
+        #[command(subcommand)]
+        action: UpdateCommands,
     },
 
     /// Configuration history
@@ -205,6 +259,12 @@ enum Commands {
         action: GuestCommands,
     },
 
+    /// Kea DDNS (USE=kea-ddns)
+    KeaDdns {
+        #[command(subcommand)]
+        action: KeaDdnsCommands,
+    },
+
     /// UDP broadcast relay (USE=udp-relay)
     UdpRelay {
         #[command(subcommand)]
@@ -215,6 +275,13 @@ enum Commands {
     Edge {
         #[command(subcommand)]
         action: EdgeCommands,
+    },
+
+    /// HA configuration sync and passive standby, headless (USE=ha)
+    #[cfg(all(feature = "ha", feature = "web"))]
+    HaSync {
+        #[command(subcommand)]
+        action: commands::hasync::HaSyncCommands,
     },
 
     /// BGP routing management
@@ -438,6 +505,21 @@ pub enum GuestCommands {
 }
 
 #[derive(Subcommand)]
+enum KeaDdnsCommands {
+    /// Run the RFC 2136 receiver (what the patronus-daemon@kea-ddns-sink service does)
+    Run {
+        /// Generated receiver configuration (JSON)
+        #[arg(long)]
+        conf: PathBuf,
+        /// Where to write the counters and the registered names (JSON), refreshed every few seconds
+        #[arg(long)]
+        stats: Option<PathBuf>,
+    },
+    /// Print the Kea DDNS configuration the stored settings resolve to (the secret is hidden)
+    Show,
+}
+
+#[derive(Subcommand)]
 enum UdpRelayCommands {
     /// Run the relay (what the patronus-daemon@udp-relay service does)
     Run {
@@ -488,6 +570,30 @@ enum BgpCommands {
 
     /// Show BGP routes
     Routes,
+}
+
+#[derive(Subcommand)]
+enum NicIdentityCommands {
+    /// Give every pinned NIC its pinned name back and record new NICs. `--boot` (the boot
+    /// unit, before the network is configured) may take links down to rename them
+    Restore {
+        #[arg(long)]
+        boot: bool,
+    },
+    /// Pins, NICs present, the live check and the last boot report
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pin NAME to the NIC that carries it now
+    Pin {
+        name: String,
+        /// Adopt a different NIC for a name that is already pinned (a replaced card)
+        #[arg(long)]
+        replace: bool,
+    },
+    /// Drop the pin of NAME
+    Unpin { name: String },
 }
 
 #[cfg(feature = "wifi-ap")]
@@ -618,6 +724,37 @@ enum GitopsCommands {
 }
 
 #[derive(Subcommand)]
+enum RelayCommands {
+    /// Print the relay settings
+    Show,
+    /// Change relay settings (only the given ones)
+    Set {
+        /// WireGuard interface carrying the relay tunnel (empty = relay off)
+        #[arg(long)]
+        interface: Option<String>,
+        /// The relay's public address(es) clients use (IPv4 and/or IPv6)
+        #[arg(long)]
+        public_address: Option<String>,
+        /// fallback (DDNS publishes the relay only while no WAN has a public IPv4) or always
+        #[arg(long)]
+        mode: Option<String>,
+        /// Public ports of the relay forwarded to the router, e.g. "udp/51820, tcp/443"
+        #[arg(long)]
+        forwards: Option<String>,
+        /// Relay host: its public interface (empty = any)
+        #[arg(long)]
+        host_wan_interface: Option<String>,
+        /// Relay host: name of the WireGuard interface it creates
+        #[arg(long)]
+        host_tunnel_interface: Option<String>,
+    },
+    /// Print the relay host's wg-quick configuration (no private key in it)
+    HostConfig,
+    /// Tunnel state, WAN addresses and what dynamic DNS publishes
+    Status,
+}
+
+#[derive(Subcommand)]
 enum IpdbCommands {
     /// Download the country and ASN databases when they are due
     Update {
@@ -626,6 +763,37 @@ enum IpdbCommands {
         force: bool,
     },
     /// Show the files, their age and the last result
+    Status,
+}
+
+#[derive(Subcommand)]
+enum UpdateCommands {
+    /// Show (or with options set) the update channel and mirror
+    Channel {
+        /// stable, testing or development
+        #[arg(long)]
+        set: Option<String>,
+        /// Overlay mirror (git or rsync URL; "" = the default)
+        #[arg(long)]
+        mirror: Option<String>,
+        /// Binary package host URL, or "none"
+        #[arg(long)]
+        binhost: Option<String>,
+    },
+    /// (Re)write Portage's update configuration from the current settings (repos.conf etc.); changes nothing else
+    Configure,
+    /// Sync the overlay and list pending updates (background job)
+    Check {
+        /// Do not sync the trees first
+        #[arg(long)]
+        no_sync: bool,
+    },
+    /// Update the Patronus package (or everything: --scope world)
+    Apply {
+        #[arg(long, default_value = "patronus")]
+        scope: String,
+    },
+    /// The last check and the running/last job
     Status,
 }
 
@@ -763,6 +931,13 @@ async fn main() -> anyhow::Result<()> {
     }
 
     match cli.command {
+        Commands::Logs { previous_boot: _ } => {
+            use std::io::Write;
+            let archive = patronus_core::boot_logs::previous_boot()
+                .map_err(|error| anyhow::anyhow!("Previous boot log unavailable: {error}"))?;
+            std::io::stdout().lock().write_all(&archive)?;
+        }
+
         Commands::Init { name, org } => {
             println!("{}", "Initializing Patronus SD-WAN...".bright_blue().bold());
             init::handle_init(name, org, cli.config).await?;
@@ -785,12 +960,21 @@ async fn main() -> anyhow::Result<()> {
             commands::guest::run(action, cli.db).await?;
         }
 
+        Commands::KeaDdns { action } => {
+            commands::keaddns::run(action, cli.db).await?;
+        }
+
         Commands::UdpRelay { action } => {
             commands::udprelay::run(action, cli.db).await?;
         }
 
         Commands::Edge { action } => {
             edge::handle_edge_command(action, cli.db).await?;
+        }
+
+        #[cfg(all(feature = "ha", feature = "web"))]
+        Commands::HaSync { action } => {
+            commands::hasync::run(action, cli.db).await?;
         }
 
         Commands::Bgp { action } => {
@@ -819,6 +1003,21 @@ async fn main() -> anyhow::Result<()> {
             .await?;
         }
 
+        Commands::NicIdentity { action } => match action {
+            NicIdentityCommands::Restore { boot } => {
+                commands::nic_identity::restore(cli.db, boot).await?
+            }
+            NicIdentityCommands::Status { json } => {
+                commands::nic_identity::status(cli.db, json).await?
+            }
+            NicIdentityCommands::Pin { name, replace } => {
+                commands::nic_identity::pin(cli.db, name, replace).await?
+            }
+            NicIdentityCommands::Unpin { name } => {
+                commands::nic_identity::unpin(cli.db, name).await?
+            }
+        },
+
         #[cfg(feature = "wifi-ap")]
         Commands::ApWifi { action } => match action {
             ApWifiCommands::Show => commands::apwifi::show()?,
@@ -844,6 +1043,21 @@ async fn main() -> anyhow::Result<()> {
             }
             WifiChanCommands::Status => commands::wifi::chan_status(cli.db).await?,
         },
+
+        #[cfg(feature = "wifi-ap")]
+        Commands::L2Nudge {
+            iface,
+            station,
+            station_ip,
+            gw_ip,
+            gw_mac,
+            router6,
+            router6_mac,
+        } => {
+            let gw = gw_ip.zip(gw_mac.as_deref());
+            let r6 = router6.zip(router6_mac.as_deref());
+            commands::l2nudge::run(&iface, &station, station_ip, gw, r6)?;
+        }
 
         #[cfg(feature = "wifi-ap")]
         Commands::WifiEvent { iface, mac, keyid } => {
@@ -951,9 +1165,49 @@ async fn main() -> anyhow::Result<()> {
             }
         },
 
+        Commands::Relay { action } => match action {
+            RelayCommands::Show => commands::relay::show(cli.db).await?,
+            RelayCommands::Set {
+                interface,
+                public_address,
+                mode,
+                forwards,
+                host_wan_interface,
+                host_tunnel_interface,
+            } => {
+                commands::relay::set(
+                    cli.db,
+                    interface,
+                    public_address,
+                    mode,
+                    forwards,
+                    host_wan_interface,
+                    host_tunnel_interface,
+                )
+                .await?
+            }
+            RelayCommands::HostConfig => commands::relay::host_config(cli.db).await?,
+            RelayCommands::Status => commands::relay::status(cli.db).await?,
+        },
+
         Commands::Ipdb { action } => match action {
             IpdbCommands::Update { force } => commands::ipdb::update(cli.db, force).await?,
             IpdbCommands::Status => commands::ipdb::status(cli.db).await?,
+        },
+        Commands::Update { action } => match action {
+            UpdateCommands::Channel {
+                set,
+                mirror,
+                binhost,
+            } => commands::update::channel(cli.db.as_deref(), set, mirror, binhost).await?,
+            UpdateCommands::Configure => commands::update::configure(cli.db.as_deref()).await?,
+            UpdateCommands::Check { no_sync } => {
+                commands::update::job(cli.db.as_deref(), "update_check", !no_sync, "world").await?
+            }
+            UpdateCommands::Apply { scope } => {
+                commands::update::job(cli.db.as_deref(), "update_apply", false, &scope).await?
+            }
+            UpdateCommands::Status => commands::update::status()?,
         },
 
         Commands::CaptivePortal { action } => match action {
@@ -963,7 +1217,7 @@ async fn main() -> anyhow::Result<()> {
         },
 
         Commands::Status { detailed } => {
-            status::handle_status(detailed, cli.config).await?;
+            status::handle_status(detailed, cli.db).await?;
         }
 
         Commands::Daemon { bind } => {

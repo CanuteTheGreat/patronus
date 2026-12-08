@@ -115,7 +115,9 @@ start_ap() { # BAND
   hcli wl$1-m status | grep state=ENABLED >/dev/null || { bad "hostapd $1 not enabled"; tail -15 $L/hostapd-$1.log; exit 1; }
   ns ap env AP_STEER_STATE=$W/st AP_CTRL=$CTRL AP_RENDER_OUT=$R/u hostapd_cli -B -P $L/cli-$1.pid -p $CTRL -i wl$1-m -a $O/usr/libexec/patronus/ap-event
   ns ap ip link set wl$1-m master br-lan 2>/dev/null || true; }
-board() { printf '. %s\nAP_STEER=off AP_BANDSTEER=on AP_BANDSTEER_AFTER=20 AP_STEER_INTERVAL=10 AP_STEER_REPORT=active AP_STEER_RETRY=60 AP_STEER_RETRY_MAX=60 %s\n' \
+# AP_STEER_RT_PPS=1000: the probe `ping -i 0.1` (10 small packets/s each way) would otherwise be a Wi-Fi call to ap-steer's call guard (12.18c: >= 8 pps
+# each way, never idle, never moved); the call guard has its own test (active-steer-hwsim.sh)
+board() { printf '. %s\nAP_STEER=off AP_BANDSTEER=on AP_BANDSTEER_AFTER=20 AP_STEER_INTERVAL=10 AP_STEER_REPORT=active AP_STEER_RETRY=60 AP_STEER_RETRY_MAX=60 AP_STEER_RT_PPS=1000 %s\n' \
   $R/board.sh "$*" > $W/board.new; mv $W/board.new $W/board.sh; }
 start_ap 24
 bssid_of() { hcli wl$1-m status | sed -n 's/^bssid\[0\]=//p' | tr 'A-F' 'a-f'; }

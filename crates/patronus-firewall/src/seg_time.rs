@@ -1006,10 +1006,13 @@ async fn write_state(
     now_ts: i64,
 ) -> Result<()> {
     let pool = store.pool()?;
-    sqlx::query("DELETE FROM seg_time_state")
-        .execute(pool)
-        .await
-        .map_err(db("clear time state"))?;
+    // Upsert + prune in ONE transaction, never DELETE-then-INSERT: the ticker,
+    // the API apply and `refresh` can all call this at once, and with the
+    // delete first two writers both inserted the same device_id and the loser
+    // died with "UNIQUE constraint failed: seg_time_state.device_id" (CI flake
+    // on lane-s-time "pause internet now"). The first statement is a write so
+    // the transaction takes the write lock up front and writers serialise.
+    let mut tx = pool.begin().await.map_err(db("begin time state"))?;
     for (t, u, d) in ds {
         let state = if d.blocked {
             "blocked"
@@ -1020,7 +1023,12 @@ async fn write_state(
         };
         sqlx::query(
             "INSERT INTO seg_time_state (device_id, ip, state, reason, used_minutes, limit_minutes,
-                 remaining_minutes, resume_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                 remaining_minutes, resume_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)
+             ON CONFLICT(device_id) DO UPDATE SET ip = excluded.ip, state = excluded.state,
+                 reason = excluded.reason, used_minutes = excluded.used_minutes,
+                 limit_minutes = excluded.limit_minutes,
+                 remaining_minutes = excluded.remaining_minutes,
+                 resume_at = excluded.resume_at, updated_at = excluded.updated_at",
         )
         .bind(t.device_id)
         .bind(t.ip.to_string())
@@ -1031,10 +1039,22 @@ async fn write_state(
         .bind(d.minutes_left())
         .bind(&d.resume_at)
         .bind(now_ts)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(db("write time state"))?;
     }
+    // drop rows of devices that are no longer evaluated
+    let keep = vec!["?"; ds.len()].join(",");
+    let sql = format!("DELETE FROM seg_time_state WHERE device_id NOT IN ({keep})");
+    let mut prune = sqlx::query(&sql);
+    for (t, _, _) in ds {
+        prune = prune.bind(t.device_id);
+    }
+    prune
+        .execute(&mut *tx)
+        .await
+        .map_err(db("prune time state"))?;
+    tx.commit().await.map_err(db("commit time state"))?;
     Ok(())
 }
 
@@ -1073,11 +1093,20 @@ pub fn flow_bytes(line: &str, ip: &str) -> Option<(String, u64)> {
     Some((key, bytes))
 }
 
+/// Polls a flow may be absent before its counter baseline is forgotten.
+const FLOW_FORGET_POLLS: u8 = 5;
+
 /// Accounting state of the minute ticker.
 #[derive(Default)]
 pub struct TimeTicker {
     /// last byte count of each flow (per device) to turn counters into deltas
     last: HashMap<(i64, String), u64>,
+    /// consecutive polls a remembered flow was missing from the conntrack
+    /// text: reading /proc/net/nf_conntrack while entries come and go can
+    /// skip a live entry once, and forgetting it at once made its whole
+    /// byte counter count as new traffic in the next poll (an idle minute
+    /// then counted against the quota)
+    missing: HashMap<(i64, String), u8>,
     /// bytes moved in the current clock minute
     minute_bytes: HashMap<i64, u64>,
     minute: Option<NaiveDateTime>,
@@ -1144,8 +1173,9 @@ impl TimeTicker {
                     // a flow first seen mid-minute contributes only what we
                     // see after this poll, unless it is brand new (small)
                     let delta = match prev {
-                        Some(p) => bytes.saturating_sub(p),
-                        None => bytes,
+                        Some(p) if bytes >= p => bytes - p,
+                        // counter went backwards: a new flow reused the tuple
+                        _ => bytes,
                     };
                     *self.minute_bytes.entry(t.device_id).or_default() += delta;
                     self.last.insert(k.clone(), bytes);
@@ -1153,7 +1183,22 @@ impl TimeTicker {
                 }
             }
         }
-        self.last.retain(|k, _| seen.contains(k));
+        let mut gone = Vec::new();
+        for k in self.last.keys() {
+            if seen.contains(k) {
+                self.missing.remove(k);
+            } else {
+                let n = self.missing.entry(k.clone()).or_insert(0);
+                *n += 1;
+                if *n >= FLOW_FORGET_POLLS {
+                    gone.push(k.clone());
+                }
+            }
+        }
+        for k in gone {
+            self.last.remove(&k);
+            self.missing.remove(&k);
+        }
     }
 
     /// Close the previous minute if the clock moved on: devices above the
@@ -1544,8 +1589,28 @@ mod tests {
         tk.account(&tg, &grown);
         assert_eq!(tk.minute_bytes[&7], 12_000);
         // the flow ends; its entry is forgotten (a new flow starts from 0)
-        tk.account(&tg, "");
+        for _ in 0..FLOW_FORGET_POLLS {
+            tk.account(&tg, "");
+        }
         assert!(tk.last.is_empty());
+    }
+
+    #[test]
+    fn a_flow_skipped_by_one_conntrack_read_is_not_counted_twice() {
+        let line = "ipv4 2 tcp 6 100 TIME_WAIT src=10.0.0.5 dst=1.2.3.4 sport=40000 dport=443 packets=10 bytes=1000 src=1.2.3.4 dst=10.0.0.5 sport=443 dport=40000 packets=12 bytes=9000 [ASSURED]\n";
+        let tg = vec![Target {
+            device_id: 7,
+            name: "tab".into(),
+            ip: "10.0.0.5".parse().unwrap(),
+            mac: None,
+            policy: pol(Some(60), vec![]),
+        }];
+        let mut tk = TimeTicker::new();
+        tk.account(&tg, line);
+        tk.minute_bytes.clear();
+        tk.account(&tg, ""); // the read skipped the entry
+        tk.account(&tg, line); // it is back with unchanged counters
+        assert_eq!(tk.minute_bytes.get(&7).copied().unwrap_or(0), 0);
     }
 
     #[test]
@@ -1582,6 +1647,35 @@ mod tests {
 
     fn flow(ip: &str, bytes: u64) -> String {
         format!("ipv4 2 tcp 6 100 ESTABLISHED src={ip} dst=1.1.1.1 sport=5000 dport=443 packets=9 bytes={bytes} src=1.1.1.1 dst={ip} sport=443 dport=5000 packets=9 bytes=0 [ASSURED]\n")
+    }
+
+    /// write_state must be idempotent and prune: the ticker, the API apply and
+    /// `refresh` all call it, and a DELETE-then-INSERT raced into
+    /// "UNIQUE constraint failed: seg_time_state.device_id".
+    #[tokio::test]
+    async fn write_state_upserts_and_prunes_without_unique_violations() {
+        let s = fixture().await;
+        let ds = evaluate_all(&s, at("2026-10-12 10:05")).await.unwrap();
+        assert!(ds.len() >= 2);
+        let count = || async {
+            sqlx::query("SELECT COUNT(*) FROM seg_time_state")
+                .fetch_one(s.pool().unwrap())
+                .await
+                .unwrap()
+                .get::<i64, _>(0)
+        };
+        write_state(&s, &ds, 100).await.unwrap();
+        write_state(&s, &ds, 101).await.unwrap();
+        assert_eq!(count().await, ds.len() as i64);
+        // same device twice in one call, and a later shrink to one device
+        let mut dup = ds.clone();
+        dup.push(ds[0].clone());
+        write_state(&s, &dup, 102).await.unwrap();
+        assert_eq!(count().await, ds.len() as i64);
+        write_state(&s, &ds[..1], 103).await.unwrap();
+        assert_eq!(count().await, 1);
+        write_state(&s, &[], 104).await.unwrap();
+        assert_eq!(count().await, 0);
     }
 
     #[tokio::test]

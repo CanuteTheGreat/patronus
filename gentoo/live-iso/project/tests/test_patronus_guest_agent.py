@@ -20,8 +20,9 @@ def pkglist(arch, init="openrc"):
     return out.split()
 
 
-def run(init, sysfs, devdir):
-    env = {**os.environ, "PATRONUS_SYSFS": sysfs, "PATRONUS_DEVDIR": devdir, "PATRONUS_INIT": init, "PATRONUS_DRYRUN": "1"}
+def run(init, sysfs, devdir, hxagent="/nonexistent/horcrux-guest-agent"):
+    env = {**os.environ, "PATRONUS_SYSFS": sysfs, "PATRONUS_DEVDIR": devdir, "PATRONUS_INIT": init, "PATRONUS_DRYRUN": "1",
+           "PATRONUS_HXAGENT": hxagent}
     return subprocess.run(["sh", SCRIPT], capture_output=True, text=True, env=env, check=True).stdout
 
 
@@ -56,6 +57,45 @@ class GuestAgent(unittest.TestCase):
         os.makedirs(os.path.join(d, "dev/virtio-ports"))
         open(os.path.join(d, "dev/virtio-ports/org.qemu.guest_agent.0"), "w").close()
         self.assertIn("qemu-guest-agent", run("openrc", os.path.join(d, "none"), os.path.join(d, "dev")))
+
+    def _ports(self, *names):
+        d = tempfile.mkdtemp()
+        for i, n in enumerate(names):
+            os.makedirs(os.path.join(d, "class/virtio-ports/vport%dp1" % i))
+            open(os.path.join(d, "class/virtio-ports/vport%dp1/name" % i), "w").write(n + "\n")
+        return d
+
+    def test_horcrux_agent_is_enabled_on_both_inits_when_the_host_offers_its_channel(self):
+        d = self._ports("org.qemu.guest_agent.0", "org.horcrux.console.0")
+        agent = os.path.join(d, "horcrux-guest-agent")
+        open(agent, "w").close()
+        os.chmod(agent, 0o755)
+        self.assertEqual(run("systemd", d, os.path.join(d, "dev"), agent),
+                         "systemctl enable --now qemu-guest-agent.service\nsystemctl enable --now horcrux-guest-agent.service\n")
+        self.assertEqual(run("openrc", d, os.path.join(d, "dev"), agent),
+                         "rc-update add qemu-guest-agent default\nrc-service qemu-guest-agent start\n"
+                         "rc-update add horcrux-guest-agent default\nrc-service horcrux-guest-agent start\n")
+
+    def test_horcrux_agent_needs_both_the_channel_and_the_binary(self):
+        d = self._ports("org.qemu.guest_agent.0", "org.horcrux.console.0")
+        # channel but no binary (aarch64/riscv64 images): only the QEMU agent
+        self.assertNotIn("horcrux", run("openrc", d, os.path.join(d, "dev")))
+        # binary but no channel (not under a Horcrux host): only the QEMU agent
+        d2 = self._ports("org.qemu.guest_agent.0")
+        agent = os.path.join(d2, "horcrux-guest-agent")
+        open(agent, "w").close()
+        os.chmod(agent, 0o755)
+        self.assertNotIn("horcrux", run("openrc", d2, os.path.join(d2, "dev"), agent))
+
+    def test_image_ebuild_and_stage_ship_the_agent_with_both_inits(self):
+        ebuild = open(os.path.join(PROJECT, "image/patronus-image.ebuild")).read()
+        for needle in ("dobin guest-agent/horcrux-guest-agent", "newinitd guest-agent/horcrux-guest-agent.initd horcrux-guest-agent",
+                       "systemd_dounit guest-agent/horcrux-guest-agent.service", "usr/bin/horcrux-guest-agent"):
+            self.assertIn(needle, ebuild)
+        dockerfile = open(os.path.join(PROJECT, "Dockerfile.app")).read()
+        for needle in ("x86_64-unknown-linux-musl", "packaging/linux/horcrux-guest-agent.initd",
+                       "packaging/linux/horcrux-guest-agent.service", "payload/guest-agent"):
+            self.assertIn(needle, dockerfile)
 
     def test_boot_hooks_exist_for_both_inits(self):
         ov = os.path.join(PROJECT, "overlay")

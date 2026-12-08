@@ -94,10 +94,18 @@ fi
 docker exec "$C" mkdir -p /t
 docker cp "$OUT/." "$C:/t/"
 set +e
-docker exec "$C" bash "/t/$TEST" "$INIT"
+# A lane that hangs (run 6155: lane D stopped printing after the post-reboot DNS check and the
+# job sat silent until the runner's own deadline, 65 min later, with the checks' result lost)
+# fails here instead, fast and with a process dump. No retry: a hang is a finding, not noise.
+docker exec "$C" timeout -k 20 "${NETLAB_TEST_TIMEOUT:-900}" bash "/t/$TEST" "$INIT"
 rc=$?
 set -e
 if [ $rc -ne 0 ]; then
+  if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then
+    echo "::error::netlab test $TEST ($INIT) hung: no result after ${NETLAB_TEST_TIMEOUT:-900} s"
+    echo "===== process tree + sockets at the hang"
+    docker exec "$C" bash -c 'ps -eo pid,ppid,stat,wchan:24,etime,args --forest 2>/dev/null | head -80; ss -tunap 2>/dev/null | head -40' || true
+  fi
   echo "===== diagnostics ($INIT)"
   docker exec "$C" bash -c 'for f in /etc/kea/kea-dhcp4.conf /etc/dnsmasq.conf /etc/unbound/unbound.conf /etc/radvd.conf /etc/chrony/chrony.conf /etc/swanctl/conf.d/patronus.conf /var/log/patronus/*.log /t/*.log; do [ -f "$f" ] && { echo "--- $f"; tail -60 "$f"; }; done' || true
   if [ "$INIT" = systemd ]; then

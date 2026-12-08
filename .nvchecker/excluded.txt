@@ -1,3 +1,4 @@
 acct-*/*          # account packages
 net-firewall/patronus*  # first-party Patronus packages, released by this repo's CI
 sec-keys/openpgp-keys-errantsolutions # first-party: the release signing public key, versioned by this repo (no upstream)
+net-misc/etphonehome-bin # first-party: the owner ships etphonehome (github.com/CanuteTheGreat/etphonehome); the ebuild is released alongside that repo, so there is no third-party upstream to watch

@@ -1,0 +1,58 @@
+#!/bin/sh
+# patronus-rustinion: run the Rustinion monitoring agent on an embedded target whose root has no room for it.
+#   rustinion-agent run     service body: fetch (once, sha256-pinned) -> enroll (once, from a token file) -> exec the daemon
+#   rustinion-agent status  one line: binary, enrollment, daemon
+# State: $RUSTINION_CONFIG_DIR (default /data/rustinion): rustinion (binary, self-updating), device.json (credentials, 0600),
+# enroll.token (0600, deleted after a successful enrollment). The token never appears in a log; the daemon logs to syslog.
+export PATH="${PATH:+$PATH:}/usr/sbin:/usr/bin:/sbin:/bin"
+umask 077
+PIN=${RUSTINION_PIN:-/usr/share/patronus/rustinion.pin}
+RUSTINION_CONFIG_DIR=${RUSTINION_CONFIG_DIR:-/data/rustinion}; export RUSTINION_CONFIG_DIR
+BIN=$RUSTINION_CONFIG_DIR/rustinion
+. "$PIN"
+say() { logger -t patronus-rustinion "$*" 2>/dev/null; echo "$*"; }
+arch() {
+  case "$(uname -m)" in
+    aarch64) echo arm64 ;;
+    mips*) # byte 6 of the ELF header: 1 little, 2 big endian
+      if [ "$(dd if=/bin/busybox bs=1 skip=5 count=1 2>/dev/null | od -An -tu1 | tr -d ' ')" = 1 ]; then echo mipsel; else echo mips; fi ;;
+    *) echo unsupported ;;
+  esac
+}
+fetch() {
+  a=$(arch); [ "$a" != unsupported ] || { say "unsupported CPU $(uname -m)"; return 1; }
+  eval "want=\$RUSTINION_SHA256_$a"
+  [ -n "$want" ] || return 1
+  mkdir -p "$RUSTINION_CONFIG_DIR" || return 1
+  tmp=$BIN.fetch
+  rm -f "$tmp"
+  nice -n 19 wget -q -T 60 -O "$tmp" "$RUSTINION_BASE_URL/rustinion-linux-$a-$RUSTINION_VERSION" || { rm -f "$tmp"; return 1; }
+  have=$(nice -n 19 sha256sum "$tmp" | cut -d' ' -f1)
+  if [ "$have" != "$want" ]; then say "downloaded agent has the wrong sha256: discarded"; rm -f "$tmp"; return 1; fi
+  chmod 700 "$tmp"; mv -f "$tmp" "$BIN" && sync -f "$RUSTINION_CONFIG_DIR" 2>/dev/null
+  say "installed agent $RUSTINION_VERSION"
+}
+enrolled() { [ -s "$RUSTINION_CONFIG_DIR/device.json" ]; }
+case "${1:-}" in
+  run)
+    tok=$RUSTINION_CONFIG_DIR/enroll.token
+    # Nothing to do (and nothing worth 10 MB of flash writes and CPU) until the unit is enrolled or has a token:
+    # a token file is how a unit is provisioned (see docs). The gate's emulated CPU also starves without this.
+    until enrolled || [ -s "$tok" ]; do sleep 60; done
+    i=0
+    while [ ! -x "$BIN" ]; do
+      fetch && break
+      # wait for the network / the download host, backing off to 10 min; the supervisor must not spin
+      i=$((i + 1)); d=$((i * 30)); [ "$d" -gt 600 ] && d=600; sleep "$d"
+    done
+    if ! enrolled && [ -s "$tok" ]; then
+      if "$BIN" enroll --token "$(cat "$tok")" >/dev/null 2>&1; then rm -f "$tok"; say "enrolled"
+      else say "enrollment failed (token used, expired or no network); will retry"; sleep 120; exit 1; fi
+    fi
+    enrolled || { say "not enrolled: put a token in $tok (0600) to enroll; waiting"; sleep 300; exit 1; }
+    exec "$BIN" daemon ;;
+  status)
+    printf 'binary=%s enrolled=%s version=%s daemon=%s\n' "$([ -x "$BIN" ] && echo yes || echo no)" "$(enrolled && echo yes || echo no)" \
+      "$([ -x "$BIN" ] && "$BIN" --version 2>/dev/null | cut -d' ' -f2)" "$(pidof rustinion >/dev/null 2>&1 && echo running || echo stopped)" ;;
+  *) echo "usage: rustinion-agent run|status" >&2; exit 2 ;;
+esac

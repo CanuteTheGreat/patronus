@@ -51,7 +51,9 @@ pub fn build_router(
         .merge(api::ha::pages())
         .merge(api::qos::pages())
         .merge(api::insights::pages())
+        .merge(api::logs::pages())
         .merge(api::packages::pages())
+        .merge(ids_pages())
         .merge(api::svc::pages())
         .merge(api::segmentation::pages())
         .merge(seg_time_pages())
@@ -425,6 +427,7 @@ async fn features() -> axum::Json<serde_json::Value> {
         "mdns",
         "udp-relay",
         "tailscale",
+        "kea-ddns",
         "nat64",
         "upnp",
         "vrf",
@@ -583,6 +586,7 @@ pub fn absent_features(
             "UDP broadcast relay (discovery across segments)",
         ),
         ("tailscale", "Tailscale / Headscale mesh VPN client"),
+        ("kea-ddns", "Kea DDNS (register DHCP clients in DNS)"),
         ("nat64", "NAT64 / DNS64"),
         ("upnp", "UPnP / NAT-PMP"),
         ("vrf", "VRFs"),
@@ -631,6 +635,23 @@ pub fn absent_features(
     out
 }
 
+#[cfg(feature = "intrusion-detection")]
+fn ids_router() -> Router<AppState> {
+    api::ids::router()
+}
+#[cfg(not(feature = "intrusion-detection"))]
+fn ids_router() -> Router<AppState> {
+    Router::new()
+}
+#[cfg(feature = "intrusion-detection")]
+fn ids_pages() -> Router<AppState> {
+    api::ids::pages()
+}
+#[cfg(not(feature = "intrusion-detection"))]
+fn ids_pages() -> Router<AppState> {
+    Router::new()
+}
+
 fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/features", get(features))
@@ -649,7 +670,9 @@ fn api_routes() -> Router<AppState> {
         .merge(api::qos::router())
         .merge(api::insights::router())
         .merge(api::insight_history::router())
+        .merge(api::logs::router())
         .merge(api::packages::router())
+        .merge(ids_router())
         .merge(api::svc::router())
         .merge(api::segmentation::router())
         .merge(seg_time_router())
@@ -688,6 +711,9 @@ mod seg_tests;
 
 #[cfg(all(test, feature = "guest"))]
 mod guest_tests;
+
+#[cfg(all(test, feature = "intrusion-detection"))]
+mod ids_tests;
 
 #[cfg(test)]
 mod auth_gate_tests {

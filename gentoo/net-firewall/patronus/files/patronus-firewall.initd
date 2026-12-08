@@ -17,6 +17,9 @@ extra_started_commands="reload"
 
 depend() {
 	need localmount
+	# NIC identity: every pinned NIC has its pinned name before anything here configures it
+	# (patronus-nic-names never fails, so this cannot hold the firewall back)
+	need patronus-nic-names
 	use dev udev
 	before net
 	provide firewall

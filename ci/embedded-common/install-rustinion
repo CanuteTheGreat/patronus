@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+common=$(dirname "$0")
+root=${1:?image root}
+install -d "$root/usr/share/patronus"
+install -m644 "$common/rustinion.pin" "$root/usr/share/patronus/rustinion.pin"
+install -m755 "$common/rustinion-agent" "$root/usr/libexec/patronus/rustinion-agent"
+if [ "${2:?init}" = systemd ]; then
+    units=$root/etc/systemd/system
+    install -m644 "$common/rustinion-agent.service" "$units/patronus-rustinion.service"
+    ln -s ../patronus-rustinion.service "$units/multi-user.target.wants/patronus-rustinion.service"
+else
+    install -m755 "$common/rustinion-agent.initd" "$root/etc/init.d/patronus-rustinion"
+    ln -s /etc/init.d/patronus-rustinion "$root/etc/runlevels/default/patronus-rustinion"
+fi

@@ -29,7 +29,7 @@ import headless_gates as HG
 import udisks_gate as UG
 
 PROJECTS = {
-    "horcrux": dict(svc="horcrux-api", port=8006, web_user="hxadmin", pam="horcrux", admin_group="horcrux-admin",   # the web UI signs in SYSTEM users (PAM): the installer-created user
+    "horcrux": dict(svc="horcrux-api", port=443, web_user="hxadmin", pam="horcrux", admin_group="horcrux-admin",   # the web UI signs in SYSTEM users (PAM): the installer-created user
                      health=["/api/health", "/"], pwfile="/var/lib/horcrux/initial-admin-password", old_pw="horcrux",
                     seedfile="/etc/horcrux/admin-password",
                     services=["horcrux-api"], forward=False, dbfiles=[], logdirs=["/var/log/horcrux"]),
@@ -736,10 +736,26 @@ FIRMWARE = {   # (CODE, VARS) candidates per arch, first existing pair wins
                 ("/usr/share/edk2/riscv/RISCV_VIRT_CODE.fd", "/usr/share/edk2/riscv/RISCV_VIRT_VARS.fd")],
 }
 ARCH = HOST_ARCH      # set from --arch in main()
+# --secure-boot: off (plain OVMF) | mok (Secure Boot ON, Microsoft keys in db/KEK, the ISO's own certificate pre-enrolled in
+# MokList: what a user has after enrolling it once in MokManager) | nokey (Secure Boot ON, nothing enrolled: shim must refuse
+# our GRUB and open MokManager instead). Firmware with Secure Boot keys: Ubuntu's ovmf / qemu-efi-aarch64 (".ms" builds).
+SECURE_BOOT = "off"
+SB_ISO = ""
+SB_FIRMWARE = {
+    "x86_64": [("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd", "/usr/share/OVMF/OVMF_VARS_4M.ms.fd"),
+               ("/usr/share/OVMF/OVMF_CODE_4M.ms.fd", "/usr/share/OVMF/OVMF_VARS_4M.ms.fd")],
+    "aarch64": [("/usr/share/AAVMF/AAVMF_CODE.ms.fd", "/usr/share/AAVMF/AAVMF_VARS.ms.fd")],
+}
+MOK_OWNER = "605dab50-e046-4300-abb6-3dd810dd8b23"     # shim's GUID, owner of MokList entries
 
 
 def find_ovmf(arch=None):
     """UEFI firmware (CODE, VARS template) for the guest architecture (OVMF / AAVMF / edk2-riscv)"""
+    if SECURE_BOOT != "off":
+        for code, vars_ in SB_FIRMWARE.get(arch or ARCH, []):
+            if os.path.exists(code) and os.path.exists(vars_):
+                return code, vars_
+        raise SystemExit(f"--secure-boot {SECURE_BOOT}: no Secure Boot firmware for {arch or ARCH} (apt: ovmf / qemu-efi-aarch64)")
     for code, vars_ in FIRMWARE[arch or ARCH]:
         if os.path.exists(code) and os.path.exists(vars_):
             return code, vars_
@@ -754,6 +770,24 @@ def pflash_vars(dst):
     if ARCH != "x86_64" and os.path.getsize(dst) < want:
         with open(dst, "ab") as f:
             f.truncate(want)
+    if SECURE_BOOT == "mok":
+        sb_enroll_iso_cert(dst)
+
+
+def sb_enroll_iso_cert(vars_path):
+    """put the certificate the ISO ships (ENROLL_THIS_KEY_IN_MOKMANAGER.cer) into MokList of `vars_path`: the state after the
+    user enrolled it once in MokManager. The test enrolls exactly what the medium carries, never a key of its own."""
+    d = tempfile.mkdtemp(prefix="sbcert-")
+    try:
+        der, pem = os.path.join(d, "c.der"), os.path.join(d, "c.pem")
+        subprocess.run(["xorriso", "-osirrox", "on", "-indev", SB_ISO, "-extract", "/ENROLL_THIS_KEY_IN_MOKMANAGER.cer", der],
+                       check=True, capture_output=True)
+        subprocess.run(["openssl", "x509", "-inform", "DER", "-in", der, "-out", pem], check=True, capture_output=True)
+        tmp = vars_path + ".mok"
+        subprocess.run(["virt-fw-vars", "-i", vars_path, "-o", tmp, "--add-mok", MOK_OWNER, pem], check=True, capture_output=True)
+        os.replace(tmp, vars_path)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def grub_entries(iso):
@@ -825,6 +859,20 @@ def ssh(port, key, cmd, extra=(), timeout=40):
         return r.returncode, r.stdout + r.stderr
     except subprocess.TimeoutExpired:
         return 255, "timeout"
+
+
+def ssh_put(port, key, local, remote, timeout=120):
+    """copy a local file to the guest over the test's ssh session (stdin -> cat), for fixtures too large for a command line"""
+    args = ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=10", "-o", "LogLevel=ERROR", "-p", str(port)]
+    if key:
+        args += ["-i", key, "-o", "IdentitiesOnly=yes"]
+    args += ["root@127.0.0.1", f"cat > {remote}"]
+    try:
+        with open(local, "rb") as f:
+            r = subprocess.run(args, stdin=f, capture_output=True, timeout=timeout)
+        return r.returncode, (r.stdout + r.stderr).decode(errors="replace")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 255, str(e)
 
 
 def load_secretcheck():
@@ -904,6 +952,27 @@ def no_autologin_config_gate(sh, step_fn, step="installed-configs-have-no-autolo
     return ok
 
 
+def dm_diag(sh, dm="gdm"):
+    """printed when the display manager is not up. Every section is ONE flattened [DIAG] line: ci-run.sh prints `grep -A30` after each [DIAG] line,
+    so one multi-line block was cut after ~30 lines (run 39022: only the first half of the service list showed, never the DM's own state or log)."""
+    def one(label, cmd, timeout=60):
+        rc, o = sh(cmd, timeout=timeout)
+        flat = re.sub(r"\s*\n\s*", " | ", (o or "").strip())
+        print(f"[DIAG] dm-{label} (rc {rc}): {flat[:5000]}", flush=True)
+    one("services", "(rc-status -s 2>&1 || systemctl --no-pager list-units --state=failed 2>&1) | head -80")
+    one("runlevels", "for l in /etc/runlevels/*; do echo \"$(basename $l): $(ls $l | tr '\\n' ' ')\"; done; ls -l /etc/init.d/display-manager /etc/init.d/xdm /etc/init.d/gdm 2>&1; "
+                     "cat /etc/conf.d/display-manager /etc/conf.d/xdm 2>&1 | grep -v '^#' | grep .; cat /usr/share/horcrux/desktop/display-manager 2>&1")
+    one("status", f"rc-service display-manager status 2>&1; rc-service xdm status 2>&1; systemctl status {dm} --no-pager 2>&1 | head -20; pgrep -a '{dm}|gnome-shell|Xorg|Xwayland|mutter' 2>&1 | head")
+    one("packages", "qlist -Iv gdm mutter gnome-shell gnome-session gnome-session-openrc gnome-extra/horcrux-gnome-defaults gui-libs/display-manager-init elogind seatd 2>&1 | head -20")
+    one("logs", f"ls -l /var/log/{dm}* /var/log/Xorg* 2>&1 | head; tail -n 40 /var/log/{dm}/*.log /var/log/rc.log 2>&1 | tail -n 60; "
+                f"grep -aiE '{dm}|mutter|gnome-shell|display-manager|xdm|wayland|seatd|logind|segfault|drm' /var/log/messages 2>/dev/null | tail -n 40; "
+                f"journalctl -b --no-pager -u {dm} 2>/dev/null | tail -n 40")
+    # try to start it by hand: the start script's own error text says why the boot did not
+    one("manual-start", f"rc-service display-manager start 2>&1 | tail -n 15; sleep 10; pgrep -a '{dm}|gnome-shell' 2>&1 | head -5; "
+                        f"rc-service display-manager status 2>&1; tail -n 30 /var/log/messages 2>/dev/null", timeout=120)
+    one("dmesg", "dmesg 2>/dev/null | grep -aiE 'drm|simpledrm|bochs|vga|segfault|oom|killed process|gdm|gnome' | tail -n 25")
+
+
 def greeter_no_session_gate(sh, step_fn, user, dm="lightdm", wait=180, step="greeter-shown-and-no-user-session-before-login"):
     """After the disk unlock the DISPLAY MANAGER'S GREETER is shown and NO session of `user` exists until somebody logs in at it. `dm` = lightdm|gdm."""
     greeter_re = {"lightdm": "lightdm-gtk-greeter|unity-greeter|slick-greeter", "gdm": "gdm-wayland-session|gdm-x-session|gnome-shell"}[dm]
@@ -964,6 +1033,10 @@ def answer_toml(a, pubkey, pwhash):
         lines += [f'luks_passphrase = "{PW_DISK}"']
     if a.fs == "zfs":
         lines += [f'zfs_raid = "{a.zfs_raid}"', 'disks = ["/dev/vda", "/dev/vdb"]' if a.zfs_raid == "mirror" else 'disks = ["/dev/vda"]']
+        if p == "patronus" and a.tpm == "swtpm" and not a.tpm_sb_required:
+            # the QEMU guest has no Secure Boot, so the installer refuses to seal the TPM key (owner rule: no insecure auto-unlock) unless the answer file
+            # explicitly accepts TPM-only binding. --tpm-sb-required leaves that out and asserts the refusal.
+            lines += ['encryption = "tpm-no-secureboot"']
     else:
         lines += ['disks = ["/dev/vda"]']
     if PROJECTS[p].get("web_user"):
@@ -971,6 +1044,8 @@ def answer_toml(a, pubkey, pwhash):
     lines += ["", "[hardening]", "ssh = true", "sysctl = true", "",
               "[use_flags]", 'preset = "minimal"', ""]          # answer-file use_flags: Minimal preset (checked against the Portage metadata)
     if p == "horcrux":
+        if getattr(a, "kernel_line", "default") != "default":
+            lines += ["[system]", f'kernel_line = "{a.kernel_line}"', ""]       # kernel line opt-in (liveinst/kernelline.py)
         lines += ["[network.management]"]
         if a.static_ip:
             lines += ['mode = "static"', f'address = "{a.static_ip}/24"', 'gateway = "10.0.2.2"', 'dns = ["10.0.2.3"]']
@@ -1141,7 +1216,10 @@ class Runner:
         if ARCH == "x86_64":
             # a.cpu is a conservative x86-64-v2 model, NOT "host": binaries built with target-cpu=native passed under
             # -cpu host on the build machine and then died with "invalid opcode" on a different real CPU.
-            return kvm, ["-machine", "q35,accel=kvm" if kvm else "q35", "-cpu", self.a.cpu]
+            m = "q35,accel=kvm" if kvm else "q35"
+            if SECURE_BOOT != "off":    # Secure Boot OVMF keeps its variable store in SMM-protected flash
+                return kvm, ["-machine", m + ",smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on", "-cpu", self.a.cpu]
+            return kvm, ["-machine", m, "-cpu", self.a.cpu]
         if ARCH == "aarch64":
             if kvm:
                 return True, ["-machine", "virt,gic-version=host,accel=kvm", "-cpu", "host"]
@@ -1297,7 +1375,16 @@ class Runner:
             except OSError:
                 pass
             for d in (self.disk,) + ((self.disk2,) if a.fs == "zfs" and a.zfs_raid == "mirror" else ()):
-                subprocess.check_call(["qemu-img", "create", "-q", "-f", "qcow2", d, f"{a.disk_gb}G"])
+                # the stalled guest was SIGKILLed a moment ago and may still hold the image's write lock (run 9242: "Failed to get write lock", the retry died
+                # before it started): wait for the old QEMU to let go
+                for _try in range(30):
+                    try:
+                        subprocess.check_call(["qemu-img", "create", "-q", "-f", "qcow2", d, f"{a.disk_gb}G"])
+                        break
+                    except Exception:      # (CalledProcessError; the unit test replaces the subprocess module)
+                        if _try == 29:
+                            raise
+                        time.sleep(2)
             return self._phase1_once(nvars, False)
 
     def wait_installer(self, vm, total, stall_retry):
@@ -1352,7 +1439,9 @@ class Runner:
                 bad = vm.expect_raw(r"(ANSWER-FILE-ERROR[^\n]*|No answer file found[^\n]*)", 3, consume=False)
                 self.step("answer-file-accepted", not bad, bad.group(0).decode() if bad else "validated")
                 ok = self.wait_installer(vm, 1700 * (2 if a.fs == "zfs" and SLOW > 1 else 1), stall_retry)   # ZFS under TCG: 2x the budget
-                self.step("installer-finished", ok and b"AUTOINSTALL-OK" in ok.group(0), ok.group(0).decode() if ok else "timeout" + serial_tail(vm))
+                good = bool(ok and b"AUTOINSTALL-OK" in ok.group(0))
+                # a FAILED install names only the command; the command's own output is the lines before it, so print them (run 7208 apple-t2 apply)
+                self.step("installer-finished", good, (ok.group(0).decode() + ("" if good else serial_tail(vm, 40))) if ok else "timeout" + serial_tail(vm))
                 vm.shot("auto-finished")
                 if a.headless_gates:
                     # the live clock started MONTHS off: the installer must have corrected it and written the hardware clock (liveinst/rtc.py `rtc:` line)
@@ -1432,6 +1521,7 @@ class Runner:
                 kb.key("UP")                               # -> 'ZFS layout'
                 kb.key("RIGHT")
                 shot("03b-filesystem-zfs-mirror")
+                kb.key("TAB")                              # -> 'ZFS pool name' (advanced text row under the layout; keeps rpool)
                 kb.key("TAB")
                 if p == "horcrux":
                     kb.key("TAB")                          # -> 'TEST MACHINE: NO disk encryption' (advanced row added by b9d3838; the VGA zfs-mirror run pressed ENTER on 'Show advanced options' and sat on the disk screen for 1700 s)
@@ -1485,6 +1575,8 @@ class Runner:
                 kb.key("TAB"); kb.key("TAB"); kb.key("ENTER", 1)   # 'Show advanced options' -> buttons -> Next
         wait(r"\] Services", "08-services")
         kb.key("TAB")                                      # optional services list -> buttons
+        if installer_profile().get("update_channels") and installer_profile().get("update_channel_file"):
+            kb.key("TAB")                                  # the update channel choice (liveinst updchan.enabled): default kept
         kb.key("ENTER", 1)
         wait(r"\] Security hardening", "09-hardening")
         if a.ssh_password_opt_in or a.console_open:
@@ -1498,6 +1590,9 @@ class Runner:
             kb.key("TAB"); kb.key("TAB"); kb.key("ENTER", 1)
         else:
             kb.key("TAB"); kb.key("TAB"); kb.key("TAB"); kb.key("ENTER", 1)
+        if a.project == "horcrux":                          # kernel line page (profile kernel_line_choice): one choice field, keep Default
+            wait(r"\] Kernel", "09c-kernel-line")
+            kb.key("TAB"); kb.key("ENTER", 1)               # field -> buttons (Next) -> Next
         wait(r"Software \(USE flags\)", "10-software-use-flags")
         shot("10b-software-use-flags")
         kb.key("TAB"); kb.key("ENTER", 1)                  # list -> buttons -> Next
@@ -1672,7 +1767,13 @@ class Runner:
         rc, out = self.gsh(vm, "ps -eo comm,args | grep -E '^cage' | head -2; cat /run/live-installer/gui-result 2>/dev/null; ps -eo comm | grep -qx cage && echo CAGE-RUNNING-$((40+2))")
         self.step("gui-running-in-cage-kiosk", "CAGE-RUNNING-42" in (out or ""), (out or "")[-120:].replace("\n", " "))
         # AT-SPI: the accessibility tree must expose the sidebar, the headline widgets and the buttons
-        want = ["Next", "Abort", "High contrast", "Larger text", "Server (default)", "1  Keyboard", "11  Finish"]
+        # the sidebar is one numbered label per page and Finish is the last page: read the page list the GUI publishes instead of a fixed
+        # count (profiles add pages, e.g. Patronus' optional bonds/VLANs step)
+        _, pout = self.gsh(vm, "python3 -c \"import json;print('PAGES='+','.join(json.load(open('/run/live-installer/gui-status.json'))['pages']))\" 2>/dev/null")
+        pm = re.search(r"PAGES=([\w,]+)", pout or "")
+        pages = pm.group(1).split(",") if pm else []
+        netadv = "netadv" in pages
+        want = ["Next", "Abort", "High contrast", "Larger text", "Server (default)", "1  Keyboard", f"{len(pages) or 11}  Finish"]
         n, missing = 0, want
         for _ in range(10):                       # the toolkit registers with the accessibility bus a few seconds after the first frame
             n, missing = self.gnames(vm, *want)
@@ -1773,6 +1874,9 @@ class Runner:
             self.gfocus(vm, "LAN address/prefix")
             self.gkey(vm, "ctrl", "a")
             self.gtype(vm, f"{a.lan_ip}/24")
+        if netadv:                                       # optional bonds / VLANs / management network page: defaults = plain ports
+            self.gnext(vm, "netadv")
+            self.gshot(vm, "netadv", "Bonds (LAGG), VLANs and management network (off by default)")
         self.gnext(vm, "services")
         self.gshot(vm, "services", "Services")
         self.gnext(vm, "hardening")
@@ -1791,6 +1895,9 @@ class Runner:
             self.gkey(vm, "spc", pause=2)
             self.gshot(vm, shot, desc)
             self.gkey(vm, "spc", pause=2)
+        if a.project == "horcrux":                          # kernel line page (profile kernel_line_choice): keep Default
+            self.gnext(vm, "kernel")
+            self.gshot(vm, "kernel-line", "Kernel line: Default (stable) or Newest (opt-in, held at what OpenZFS supports)")
         self.gnext(vm, "use_flags")
         # ---- USE flags
         st = self.gwait(vm, "use_flags", 60)
@@ -2012,6 +2119,13 @@ class Runner:
             self.step("web-api-health", got, f"{self.guest_ip(True)}:{P['port']} {got[0]} {P['health'][0]} -> 200" if got else "no 200 within 300s")
             sc, code, body = http(FWD_WEB, "/")
             self.step("web-ui-root", code == 200 and b"<" in body, f"{sc} / -> {code} ({len(body)} bytes)")
+            if a.project == "horcrux":
+                # owner: standard ports only. HTTPS on 443, HTTP on 80 that only redirects, nothing on the historical 8006 of a fresh install
+                rc, o = ssh(FWD_SSH, self.key, "curl -s -o /dev/null -m8 -w 'HTTP80=%{http_code} %{redirect_url}' http://127.0.0.1:80/; echo; "
+                            "echo LISTEN=$(ss -ltn | awk 'NR>1{print $4}' | grep -E ':(443|80|8006)$' | sed 's/.*://' | sort -n | tr '\\n' ,)")
+                self.step("web-standard-ports-443-https-80-redirect",
+                          rc == 0 and re.search(r"HTTP80=30[78] https://", o) is not None and "LISTEN=80,443," in o.replace(" ", ""),
+                          re.sub(r"\s+", " ", o).strip()[:200])
             self.ssh_checks()
             if a.headless_gates:
                 self.headless_checks(late)
@@ -2084,25 +2198,48 @@ class Runner:
     menu_off = False
 
     def opt(self, vm, key, dialog=(), done=r"Press Enter to return to the menu", timeout=120):
-        """pick a menu option, answer the prompts in `dialog` [(regex, text)], wait for `done`, return the text seen"""
+        """pick a menu option, answer the prompts in `dialog` [(regex, text)], wait for `done`, return the text seen.
+        A dialog entry (regex, text, True) is OPTIONAL: a product whose menu has no such prompt (Patronus' older console menu has no
+        IPv6 question) reaches `done` instead, and the entry is skipped. Without that, the harness waited 60 s for a prompt that never
+        came and left the menu at "Press Enter to return": the next option's keys were swallowed by it ("<<missing prompt: User name>>"),
+        the password was never reset, and web_login_code's 401 retries then locked the harness out (429) -- a012c3cc2e."""
         vm.send(key + "\r")
         seen = ""
-        for pat, ans in dialog:
-            m = vm.expect_raw("(?s).*?" + pat, 60)
+        reached_done = False
+        for ent in dialog:
+            pat, ans = ent[0], ent[1]
+            optional = len(ent) > 2 and ent[2]
+            if optional:
+                m = vm.expect_raw("(?s).*?(?:" + pat + "|" + done + ")", 60)
+                if m and re.search(done, m.group(0).decode(errors="replace")[-400:]) and not re.search(pat, m.group(0).decode(errors="replace")[-400:]):
+                    seen += m.group(0).decode(errors="replace")
+                    reached_done = True
+                    break
+            else:
+                m = vm.expect_raw("(?s).*?" + pat, 60)
             if not m:
                 return seen + "<<missing prompt: " + pat + ">>"
             seen += m.group(0).decode(errors="replace")
             time.sleep(0.3)
             vm.send(ans + "\r")
-        m = vm.expect_raw("(?s).*?" + done, timeout)
-        seen += m.group(0).decode(errors="replace") if m else "<<timeout waiting for: " + done + ">>"
+        if not reached_done:
+            m = vm.expect_raw("(?s).*?" + done, timeout)
+            seen += m.group(0).decode(errors="replace") if m else "<<timeout waiting for: " + done + ">>"
+        else:
+            m = True
         if m and done.startswith("Press Enter"):
             vm.send("\r")
             vm.expect_raw("Enter an option", 30)
         return seen
 
     def web_login_code(self, pw, wait=0):
+        """POST /api/auth/login until 200 or `wait` runs out; returns the last HTTP code (0 = no answer).
+        Only 'no answer' / 5xx are retried freely (the web service is restarting). A 401 is the product's verdict on the credential and
+        every one counts toward its per-address lockout (5 failures / 15 min -> 429), so retrying it would make the harness lock itself
+        out; allow ONE re-probe for a slow reset, then report it. A 429 is never a credential verdict and waiting out the window is
+        pointless: return it at once so the step reports the lockout instead of 'wrong password'."""
         end = time.time() + wait
+        refused = 0
         while True:
             # A probe that lands while the web service is restarting (the console-menu password reset restarts it) is accepted and then
             # hangs until its own timeout. With a T(40) probe and a 20 s wait that single hang used up the whole wait and returned 0
@@ -2110,7 +2247,9 @@ class Runner:
             # slices so the retries fit inside it; the 200/401 assertion is unchanged.
             sc, code, resp = http(FWD_WEB, "/api/auth/login", "POST", {"username": self.P.get("web_user", "admin"), "password": pw}, timeout=T(10) if wait else T(40))
             self.login_err = resp.decode(errors="replace")[:80] if code == 0 else ""      # why there was no HTTP answer (timeout / refused / TLS)
-            if code == 200 or time.time() >= end:
+            if code == 401:
+                refused += 1
+            if code == 200 or code == 429 or refused >= 2 or time.time() >= end:
                 return code
             time.sleep(4)
 
@@ -2153,6 +2292,9 @@ class Runner:
         dlg = [("Interface to configure", nic), ("IP configuration", "s"), ("IP address/prefix", addr)]
         if a.project == "horcrux":
             dlg += [("Gateway", "10.0.2.2"), ("DNS server", "10.0.2.3")]
+        # the menu asks for the IPv6 mode after the IPv4 answers (484be61c); an unanswered prompt left the menu waiting, dhcpcd.conf was never
+        # written and the step failed with the guest still on its DHCP lease (run 7208). Keep the default (auto).
+        dlg += [("IPv6: \\(a\\)uto", "a", True)]       # optional: Patronus' console menu has no IPv6 question yet
         t = self.opt(vm, "2", dlg, timeout=120)
         # dhcpcd re-applies the address and the port-forwarded sshd can be unreachable for a while afterwards: on the aarch64 TCG
         # guest the single immediate ssh failed (run 1302, rc 255 -> "ssh still works" FAIL) while x86 KVM passed. Retry for up to
@@ -2171,7 +2313,8 @@ class Runner:
         else:
             t = self.opt(vm, "3", [("New admin password", PW2), ("Confirm", PW2), ("same password for the root console", "n")])
         c_new, c_old = self.web_login_code(PW2, 60), self.web_login_code(PW)
-        self.step("console-menu-reset-password", c_new == 200 and c_old != 200, f"new password -> {c_new}, old password -> {c_old}")
+        self.step("console-menu-reset-password", c_new == 200 and c_old != 200, f"new password -> {c_new}, old password -> {c_old}"
+                  + ("" if c_new == 200 else f" [menu said: {re.sub(chr(10), ' | ', t.strip())[-200:]!r}]"))
         # option 11 backup, 4 factory reset, 10 restore
         t = self.opt(vm, "11", [], done=r"Backup written: \S+")
         # the forwarded sshd can drop a connection right after the password reset (run 752: empty output, no rc) - retry the
@@ -2478,7 +2621,7 @@ class Runner:
 
     def storage_gates(self):
         """owner rule 2026-10-29/11-03 on the installed server/firewall: (1) the Portage database matches the disk, (2) a kernel module builds against the running
-        kernel (what zfs-kmod needs after every kernel update), (3) zfs/zfs-kmod carry USE=dist-kernel so a kernel update rebuilds the module in the same transaction,
+        kernel (what the zfs module needs after every kernel update), (3) sys-fs/zfs carries USE="dist-kernel modules" so a kernel update rebuilds the module in the same transaction,
         (4) the disk encryption is exactly what the profile promises: Patronus = ZFS native encryption sealed to a working TPM 2.0 (unattended), else NO encryption."""
         a = self.a
         rc, o = self._b64run("python3", CONTENTS_CHECK)
@@ -2488,12 +2631,20 @@ class Runner:
         self.step("kernel-module-builds-against-running-kernel", "KMOD-OK" in o, re.sub(r"\s+", " ", o).strip()[-300:])
         if a.fs == "zfs":
             rc, o = ssh(FWD_SSH, self.key, "if qlist -I sys-kernel/gentoo-kernel-bin sys-kernel/gentoo-kernel | grep -q .; then "
-                        "grep -qw dist-kernel /var/db/pkg/sys-fs/zfs-kmod-*/USE && grep -qw dist-kernel /var/db/pkg/sys-fs/zfs-[0-9]*/USE && echo DISTKERNEL-OK || echo DISTKERNEL-MISSING; "
-                        "else echo NOT-DIST-KERNEL; fi; qlist -Iv sys-kernel/gentoo-kernel-bin sys-fs/zfs-kmod sys-fs/zfs virtual/dist-kernel; ls /usr/src; uname -r")
-            self.step("zfs-and-zfs-kmod-use-dist-kernel-so-kernel-updates-rebuild-the-module", "DISTKERNEL-OK" in o, re.sub(r"\s+", " ", o).strip()[:300])
+                        "grep -qw dist-kernel /var/db/pkg/sys-fs/zfs-[0-9]*/USE && grep -qw modules /var/db/pkg/sys-fs/zfs-[0-9]*/USE && echo DISTKERNEL-OK || echo DISTKERNEL-MISSING; "
+                        "else echo NOT-DIST-KERNEL; fi; qlist -Iv sys-kernel/gentoo-kernel-bin sys-fs/zfs sys-fs/zfs-kmod virtual/dist-kernel; ls /usr/src; uname -r")
+            # OpenZFS >= 2.4: the module is part of sys-fs/zfs (USE=modules); sys-fs/zfs-kmod is retired and must not be installed
+            self.step("zfs-module-in-sys-fs-zfs-uses-dist-kernel-so-kernel-updates-rebuild-it", "DISTKERNEL-OK" in o and "zfs-kmod" not in o, re.sub(r"\s+", " ", o).strip()[:300])
+            rc, o = ssh(FWD_SSH, self.key, ZFS_VERSION_CHECK)
+            self.step("zfs-userland-and-loaded-module-are-the-same-openzfs-2.4-release", "ZFSVER-OK" in o, re.sub(r"\s+", " ", o).strip()[:300])
+            fx = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "zfs-2.4-block-cloning-endian-pool.img.xz")
+            prc, po = ssh_put(FWD_SSH, self.key, fx, "/var/tmp/hx-foreign-bce.img.xz")
+            rc, o = ssh(FWD_SSH, self.key, BLOCK_CLONING_ENDIAN_CHECK, timeout=int(T(300)))
+            o = f"put rc={prc} {po.strip()[:80]} | " + o
+            self.step("pool-with-block-cloning-endian-active-imports-read-write", "BCE-RW-OK" in o, re.sub(r"\s+", " ", o).strip()[-400:])
         if a.project != "patronus":
             return
-        want_enc = a.fs == "zfs" and a.tpm == "swtpm"
+        want_enc = a.fs == "zfs" and a.tpm == "swtpm" and not a.tpm_sb_required
         if a.fs == "zfs":
             rc, z = ssh(FWD_SSH, self.key, "zfs get -H -o value encryption,keyformat,keylocation,keystatus rpool | tr '\\n' ' '")
             if want_enc:
@@ -2532,6 +2683,25 @@ class Runner:
             if vm.alive():
                 vm.p.kill()
 
+    def secure_boot_checks(self):
+        """the installed system really booted with Secure Boot ON through shim + our signed chain, and enforces module signatures"""
+        cmd = ("od -An -t u1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c | awk '{print \"SB=\" $NF}'; "
+               "dmesg | grep -m1 -o 'Secure boot enabled'; mokutil --sb-state 2>&1 | head -1; "
+               "ls /boot/efi/EFI/BOOT/; sbverify --list /boot/efi/EFI/BOOT/grub*.efi 2>/dev/null | grep -m1 'subject:'; "
+               "echo ZFSMOD=$(lsmod | grep -cE '^(zfs|spl) '); echo REJECTED=$(dmesg | grep -c 'Loading of unsigned module is rejected'); "
+               "ls /etc/secureboot/ 2>/dev/null; echo SBEND")
+        rc, out = ssh(FWD_SSH, self.key, cmd, timeout=int(T(60)))
+        o = out.replace("\r", "")
+        flat = re.sub(r"\s+", " ", o)[:300]
+        # the "Secure boot enabled" dmesg line is printed by arch/x86/kernel/setup.c only; the arm64 kernel never prints it,
+        # so on aarch64 the evidence is the firmware SecureBoot variable (SB=1) plus mokutil --sb-state agreeing ("SecureBoot enabled")
+        kern_sb = "Secure boot enabled" in o or (ARCH != "x86_64" and "SecureBoot enabled" in o)
+        self.step("secure-boot-enabled-in-installed-system", "SB=1" in o and kern_sb, flat)
+        self.step("secure-boot-esp-is-shim-chain", all(x in o for x in ("BOOTX64.EFI" if ARCH == "x86_64" else "BOOTAA64.EFI", "mm", "grub.cfg")), flat)
+        if self.a.fs == "zfs":
+            self.step("secure-boot-zfs-module-signed-and-loaded", "ZFSMOD=2" in o, flat)
+        self.step("secure-boot-machine-key-configured", "machine.key" in o and "machine.der" in o, flat)
+
     def ssh_checks(self):
         a = self.a
         end = time.time() + T(90)
@@ -2562,11 +2732,14 @@ class Runner:
         rc, out = ssh(FWD_SSH, self.key, "echo KEYLOGIN-OK; sshd -T 2>/dev/null | grep -Ei '^(permitrootlogin|passwordauthentication) '; hostname; cat /etc/timezone; findmnt -no FSTYPE /; id -u")
         flat = out.strip().replace("\n", " | ")[:220]
         self.step("ssh-key-login-accepted", rc == 0 and "KEYLOGIN-OK" in out, flat)
+        if SECURE_BOOT == "mok":
+            self.secure_boot_checks()
         HG.admin_tools_gate(lambda cmd, timeout=60: ssh(FWD_SSH, self.key, cmd, timeout=int(T(timeout))), self.step)
         if getattr(self, "P", {}).get("web_user"):
             # the installer-created administrator: in the portage group, runs equery + eix itself (owner 2026-11-17)
             HG.portage_group_gate(lambda cmd, timeout=90: ssh(FWD_SSH, self.key, cmd, timeout=int(T(timeout))), self.step, self.P["web_user"], wait=int(T(300)))
         HG.docker_forward_gate(lambda cmd, timeout=60: ssh(FWD_SSH, self.key, cmd, timeout=int(T(timeout))), self.step, slow=SLOW)
+        HG.vm_scope_gate(lambda cmd, timeout=60: ssh(FWD_SSH, self.key, cmd, timeout=int(T(timeout))), self.step, slow=SLOW)
         UG.gate(lambda cmd, timeout=60: ssh(FWD_SSH, self.key, cmd, timeout=int(T(timeout))), self.step, HG.b64)
         low = out.lower()
         # OpenSSH prints prohibit-password as either that or the old alias without-password
@@ -2580,6 +2753,14 @@ class Runner:
             parts = uf.split("---")
             self.step("answer-file-use-flags-applied", rc == 0 and len(parts) >= 3 and "*/* -" in parts[0] and "minimal" in parts[1], re.sub(r"\s+", " ", uf)[:220])
             self.step("hardening-sysctl-applied", parts[-1].strip().endswith("2"), "kernel.kptr_restrict=" + parts[-1].strip()[-3:])
+            if a.project == "horcrux" and a.kernel_line != "default":
+                rc, kl = ssh(FWD_SSH, self.key, "cat /var/lib/horcrux/kernel-line.json; echo ---; cat /etc/portage/package.accept_keywords/horcrux-kernel-line; "
+                             "echo ---; cat /etc/portage/package.mask/horcrux-kernel-line 2>/dev/null; echo ---; "
+                             "ls -d /var/db/pkg/sys-fs/zfs-kmod-* /var/db/pkg/sys-fs/zfs-[0-9]* 2>/dev/null; true")
+                kp = kl.split("---")
+                ok = (rc == 0 and len(kp) >= 4 and f'"line": "{a.kernel_line}"' in kp[0] and "sys-kernel/gentoo-kernel-bin ~" in kp[1]
+                      and ("sys-fs/zfs" not in kp[3] or ">=sys-kernel/gentoo-kernel-bin-" in kp[2]))   # zfs-kmod (< 2.4) or sys-fs/zfs (2.4+, module inside) caps the line
+                self.step("answer-file-kernel-line-applied", ok, re.sub(r"\s+", " ", kl)[:300])
         rc, g = ssh(FWD_SSH, self.key, "command -v cage; ls /var/db/pkg/gui-wm /var/db/pkg/gui-libs 2>&1 | head -3; python3 -c 'import gi' 2>&1 | tail -1; echo END")
         rc, vr = ssh(FWD_SSH, self.key, "cat /etc/live-iso-variant 2>/dev/null")
         if "desktop" in vr:                 # the Desktop image IS a GTK/GNOME system: its GUI packages are part of the product, not live-only
@@ -2642,6 +2823,9 @@ for cf in sorted(glob.glob("/var/db/pkg/*/*/CONTENTS")):
             continue
         if os.path.lexists(path) or path.startswith(ALLOW_PREFIX):
             continue
+        # the .keep_* placeholder of an empty runtime state dir (x11-misc/lightdm: /var/lib/lightdm-data) is not content
+        if re.match(r"^/var/lib/[^/]+/\.keep(_[^/]*)?$", path):
+            continue
         # dist-kernel records the initramfs / unified kernel image it assembles beside the kernel and moves them to /boot
         if re.match(r"^/usr/src/linux-[^/]+/arch/[^/]+/boot/(initrd|uki\.efi)", path):
             continue
@@ -2662,8 +2846,44 @@ modinfo -F vermagic $d/hx.ko | grep -q "^$kv " && echo KMOD-OK $kv
 cd /; rm -rf $d
 """
 
+# OpenZFS >= 2.4 (Proxmox VE 9 importer story): userland and the LOADED module are one release, never a 2.3 module under 2.4 tools
+ZFS_VERSION_CHECK = r"""
+u=$(zfs version 2>/dev/null | sed -n 's/^zfs-\([0-9][0-9.]*\).*/\1/p' | head -1); k=$(sed 's/-.*//' /sys/module/zfs/version 2>/dev/null)
+echo "userland=$u module=$k pkgs=$(qlist -Iv sys-fs/zfs sys-fs/zfs-kmod | tr '\n' ' ')"
+case "$u" in 2.[4-9]*|2.[1-9][0-9]*|[3-9].*) [ -n "$k" ] && [ "$u" = "$k" ] && echo ZFSVER-OK;; *) echo "ZFSVER-OLD";; esac
+"""
+
+# a pool with feature@block_cloning_endian ACTIVE (read-only compatible: OpenZFS 2.3 imports it read-only only) must import READ-WRITE:
+# (1) the foreign fixture pool (made by another OpenZFS 2.4 build, fixtures/make-block-cloning-endian-pool.sh), (2) a pool made here and
+# activated with `cp --reflink`. Both are file vdevs under /var/tmp, never imported at boot (cachefile=none), destroyed afterwards.
+BLOCK_CLONING_ENDIAN_CHECK = r"""
+set -u; fail=0
+# the file vdevs live on a private tmpfs (never a file vdev on the root pool itself)
+d=${HX_BCE_DIR:-/run/hx-bce-vdev}; mkdir -p $d; [ -n "${HX_BCE_DIR:-}" ] || mountpoint -q $d || mount -t tmpfs -o size=512M,mode=0700 hx-bce $d
+mv /var/tmp/hx-foreign-bce.img.xz $d/ 2>/dev/null
+feat() { zpool get -H -o property,value feature@block_cloning,feature@block_cloning_endian,feature@dynamic_gang_header,feature@physical_rewrite "$1" | tr '\t\n' '= '; }
+rwcheck() { # $1 pool $2 mountpoint
+  ro=$(zpool get -H -o value readonly "$1"); bce=$(zpool get -H -o value feature@block_cloning_endian "$1")
+  echo "$1: readonly=$ro bce=$bce $(feat "$1")"
+  [ "$ro" = off ] && [ "$bce" = active ] && echo rw-probe > "$2/rw-probe" && sync && zpool sync "$1" || return 1
+}
+rm -f $d/hx-foreign-bce.img; xz -dc $d/hx-foreign-bce.img.xz > $d/hx-foreign-bce.img && rm -f $d/hx-foreign-bce.img.xz
+if zpool import -o cachefile=none -R /run/hx-bce -d $d/hx-foreign-bce.img hxbcefix; then
+  rwcheck hxbcefix /run/hx-bce/hxbcefix && (cd /run/hx-bce/hxbcefix && [ "$(sha256sum < a | cut -d' ' -f1)" = "$(cut -d' ' -f1 SHA256)" ] && cmp a b) && echo FOREIGN-RW-OK || fail=1
+  zpool export hxbcefix || fail=1
+else echo FOREIGN-IMPORT-FAILED; fail=1; fi
+rm -f $d/hx-foreign-bce.img
+p=hxbcelocal; f=$d/hx-local-bce.img; rm -f $f; truncate -s 256M $f
+zpool create -f -o cachefile=none -O mountpoint=/run/hx-bce-local $p $f || fail=1
+head -c 1048576 /dev/urandom > /run/hx-bce-local/a; sync; cp --reflink=always /run/hx-bce-local/a /run/hx-bce-local/b; sync; zpool sync $p
+zpool export $p && zpool import -o cachefile=none -d $f $p && rwcheck $p /run/hx-bce-local && cmp /run/hx-bce-local/a /run/hx-bce-local/b && echo LOCAL-RW-OK || fail=1
+zpool destroy $p 2>/dev/null; rm -f $f
+zpool list -H -o name | tr '\n' ' '; [ -n "${HX_BCE_DIR:-}" ] || { umount $d && rmdir $d; }
+[ $fail = 0 ] && echo BCE-RW-OK
+"""
+
 def main():
-    global ARCH, SLOW, RUNNER
+    global ARCH, SLOW, RUNNER, SECURE_BOOT, SB_ISO
     arm_deadline()
     ap = argparse.ArgumentParser()
     ap.add_argument("--iso", required=True)
@@ -2682,17 +2902,23 @@ def main():
     ap.add_argument("--answer-file", default="", help="auto flow: use this answer file verbatim (__HX_TEST_PUBKEY__ is replaced by the run's ssh key) instead of the built-in one")
     ap.add_argument("--lan-ip", default="10.77.0.1", help="patronus LAN address")
     ap.add_argument("--console-open", action="store_true", help="installer option: open console menu (no login on the console)")
+    ap.add_argument("--kernel-line", choices=["default", "newest"], default="default",
+                    help="horcrux auto flow: answer-file [system] kernel_line (the installed system's Portage pins + manager setting are checked)")
     ap.add_argument("--hold-file", default="", help="gui flow: before powering the installed system off, wait until this file exists (screenshot of the web UI from outside)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--keep-disks", action="store_true", help="keep target*.qcow2/answers.img/OVMF_VARS.fd in --out (default: delete them when the run ends, pass or fail; they are 20-40 GB of regenerable state)")
     ap.add_argument("--mem", type=int, default=4096)
     ap.add_argument("--tpm", choices=["none", "swtpm"], default="none", help="attach a software TPM 2.0 (swtpm) that keeps its state across the install and every boot; Patronus then must install ENCRYPTED with TPM unlock")
+    ap.add_argument("--tpm-sb-required", action="store_true", help="with --tpm swtpm (Patronus): the answer file does NOT accept TPM-only binding; the guest has no Secure Boot, so the installer must refuse to seal and install NOT encrypted")
     ap.add_argument("--tpm-negative", action="store_true", help="with --tpm swtpm: afterwards boot the disk with a DIFFERENT (blank) TPM and assert the key is NOT released (no unattended boot)")
     ap.add_argument("--cpu", default=os.environ.get("QEMU_TEST_CPU", "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+cx16"),
                     help="QEMU CPU model. Default = x86-64-v2 (no AVX/BMI): catches binaries built for a host-tuned CPU. Never `host`.")
     ap.add_argument("--restarts", type=int, default=0, help="after the install checks: boot the installed disk again and restart it N times from inside the guest, asserting service health after each boot")
     ap.add_argument("--headless-gates", action="store_true", help="headless-first gates (headless_gates.py): every boot starts with an RTC months off, the installed system boots with the NIC links down until the login prompt, no GUI stack, no empty password/autologin, chrony steps the clock after the late network")
     ap.add_argument("--disk-gb", type=int, default=24)
+    ap.add_argument("--secure-boot", choices=["off", "mok", "nokey"], default="off",
+                    help="UEFI Secure Boot: mok = ON with the ISO's certificate enrolled in MokList (installer + installed system must boot), "
+                         "nokey = ON with nothing enrolled (use secureboot-test.py for that case); needs the .ms OVMF/AAVMF build + virt-fw-vars")
     ap.add_argument("--init", choices=init_cmds.INITS, default="openrc", help="init system of the image under test (its INIT, common/image-name.sh): selects the service checks run in the guest")
     args = ap.parse_args()
     ARCH = args.arch
@@ -2703,6 +2929,10 @@ def main():
     args.zfs_raid = args.zfs_raid or ("single" if args.fs_default else "mirror")
     if args.mode == "bios" and not ARCHS[ARCH]["bios"]:
         ap.error(f"{ARCH} has no legacy BIOS: use --mode uefi")
+    if args.secure_boot != "off":
+        if args.mode != "uefi":
+            ap.error("--secure-boot needs --mode uefi")
+        SECURE_BOOT, SB_ISO = args.secure_boot, args.iso
     kvm = os.path.exists("/dev/kvm") and ARCH == HOST_ARCH
     SLOW = args.slow or float(os.environ.get("QEMU_SLOW", 0) or 0) or (1.0 if kvm else 3.0 if ARCH == HOST_ARCH else 10.0)
     print(f"arch={ARCH} host={HOST_ARCH} accel={'kvm' if kvm else 'tcg'} timeout-factor={SLOW}", flush=True)

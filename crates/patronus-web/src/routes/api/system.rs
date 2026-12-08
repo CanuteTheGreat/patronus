@@ -7,13 +7,37 @@ use crate::auth::{AdminUser, UserRole, UserUpdate};
 use crate::state::{system::ServiceError, AppState};
 use axum::{
     body::Bytes,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
 use serde::Deserialize;
 use serde_json::json;
+
+/// `?force=true` on reboot / shutdown / firmware install / update apply: go ahead even when an
+/// HA node cannot hand its virtual IPs over to a healthy peer first.
+#[derive(Deserialize, Default)]
+pub struct HaForce {
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// An HA node first enters maintenance (confirmed hand-off) before an action that interrupts it.
+/// `Ok(true)` = it did (and must leave again), `Err` = refused with the reasons (HTTP 409).
+#[cfg(feature = "ha")]
+async fn ha_gate(state: &AppState, reason: &str, force: bool) -> Result<bool, String> {
+    crate::state::ha_maint::before_disruption(state, reason, force)
+        .await
+        .map_err(|e| {
+            format!("not done, this node is part of an HA pair: {e} (add ?force=true to go ahead anyway)")
+        })
+}
+
+#[cfg(not(feature = "ha"))]
+async fn ha_gate(_state: &AppState, _reason: &str, _force: bool) -> Result<bool, String> {
+    Ok(false)
+}
 
 fn error(code: StatusCode, msg: impl Into<String>) -> Response {
     (code, Json(json!({ "error": msg.into() }))).into_response()
@@ -335,7 +359,10 @@ fn redact_row(row: &serde_json::Value) -> serde_json::Value {
         serde_json::Value::Object(o) => serde_json::Value::Object(
             o.iter()
                 .map(|(k, v)| {
-                    if secret_column(k) && !v.is_null() {
+                    // a row that flags its own value as secret (plugin_settings)
+                    let flagged =
+                        k == "value" && o.get("secret").and_then(|x| x.as_i64()) == Some(1);
+                    if (secret_column(k) || flagged) && !v.is_null() {
                         (k.clone(), json!("(hidden)"))
                     } else {
                         (k.clone(), v.clone())
@@ -514,7 +541,10 @@ pub struct UpdateRequest {
 }
 
 async fn update_job(state: AppState, action: &str, req: UpdateRequest) -> Response {
-    let params = json!({"scope": req.scope, "sync": req.sync});
+    // the configured channel + mirror travel with the job: sysops writes them into
+    // Portage's configuration before the sync/emerge
+    let chan = patronus_config::updates::resolve(Some(state.lan.store())).await;
+    let params = json!({"scope": req.scope, "sync": req.sync, "channel_settings": chan});
     match state.system.system_op(action, params).await {
         Ok(v) => (StatusCode::ACCEPTED, Json(v)).into_response(),
         Err(e) => {
@@ -548,22 +578,140 @@ pub async fn check_updates(
 pub async fn apply_updates(
     State(state): State<AppState>,
     _admin: AdminUser,
+    Query(q): Query<HaForce>,
     body: Option<Json<UpdateRequest>>,
 ) -> Response {
-    update_job(state, "update_apply", body.map(|b| b.0).unwrap_or_default()).await
+    // the update restarts services: an HA node hands over first and leaves maintenance when the job ends
+    let entered = match ha_gate(&state, "package update", q.force).await {
+        Ok(e) => e,
+        Err(m) => return error(StatusCode::CONFLICT, m),
+    };
+    let st = state.clone();
+    let r = update_job(state, "update_apply", body.map(|b| b.0).unwrap_or_default()).await;
+    #[cfg(feature = "ha")]
+    if entered {
+        if r.status().is_success() {
+            crate::state::ha_maint::leave_after_update(st);
+        } else if let Err(e) = crate::state::ha_maint::leave(&st, "package update").await {
+            tracing::warn!("HA: {e}");
+        }
+    }
+    #[cfg(not(feature = "ha"))]
+    let _ = (entered, st);
+    r
+}
+
+/// GET /api/system/updates/channel -- the update channel and mirror: the
+/// effective settings (store > patronus.toml > built-in), the raw stored
+/// values and the choices.
+pub async fn get_update_channel(State(state): State<AppState>) -> Response {
+    use patronus_config::updates::{self, Channel};
+    let effective = updates::resolve(Some(state.lan.store())).await;
+    let stored: serde_json::Map<String, serde_json::Value> = updates::stored(state.lan.store())
+        .await
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), json!(v)))
+        .collect();
+    let channels: Vec<_> = Channel::ALL
+        .iter()
+        .map(|c| json!({"id": c.as_str(), "description": c.describe()}))
+        .collect();
+    Json(json!({
+        "effective": effective,
+        "stored": stored,
+        "channels": channels,
+        "default_overlay_uri": updates::DEFAULT_OVERLAY_URI,
+        "portage": patronus_network::sysops::has_portage(),
+    }))
+    .into_response()
+}
+
+/// PUT /api/system/updates/channel (admins) -- channel (stable, testing,
+/// development), overlay mirror, binary package host ("none" = none) and
+/// overlay location. Absent = unchanged, empty = back to the lower layers,
+/// `reset` = forget all. On a Portage system the result is written into
+/// Portage's configuration at once; a failure there undoes the change.
+pub async fn put_update_channel(
+    State(state): State<AppState>,
+    admin: AdminUser,
+    Json(i): Json<patronus_config::updates::UpdateInput>,
+) -> Response {
+    use patronus_config::updates;
+    let store = state.lan.store();
+    let _ = store
+        .snapshot(&admin.session.username, "before change update channel")
+        .await;
+    let before = match updates::save(store, &i).await {
+        Ok(b) => b,
+        Err(e) => {
+            let m = e.to_string();
+            let code = if m.contains("Invalid") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            return error(code, m);
+        }
+    };
+    let eff = updates::resolve(Some(store)).await;
+    let mut portage = serde_json::Value::Null;
+    if patronus_network::sysops::has_portage() {
+        match state
+            .system
+            .system_op("update_channel_apply", json!({ "channel_settings": eff }))
+            .await
+        {
+            Ok(v) => portage = v,
+            Err(e) => {
+                if let Err(re) = updates::restore(store, &before).await {
+                    tracing::error!("could not undo the update settings: {re}");
+                }
+                return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+            }
+        }
+    }
+    let _ = store
+        .audit(
+            &admin.session.username,
+            "update",
+            "update-channel",
+            None,
+            &json!({ "channel": eff.channel.as_str(), "overlay_uri": eff.overlay_uri }),
+        )
+        .await;
+    Json(json!({ "ok": true, "effective": eff, "portage": portage })).into_response()
 }
 
 /// POST /api/system/reboot and /api/system/shutdown (admins; the box goes
 /// down a few seconds after the answer).
-async fn power(state: AppState, action: &str) -> Response {
+async fn power(state: AppState, action: &str, force: bool) -> Response {
+    let entered = match ha_gate(&state, action, force).await {
+        Ok(e) => e,
+        Err(m) => return error(StatusCode::CONFLICT, m),
+    };
     match state
         .system
         .system_op(action, serde_json::Value::Null)
         .await
     {
         Ok(v) => (StatusCode::ACCEPTED, Json(v)).into_response(),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => {
+            ha_cancel(&state, entered, action).await;
+            error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+        }
     }
+}
+
+/// The action that needed the hand-off failed: give the virtual IPs back.
+async fn ha_cancel(state: &AppState, entered: bool, reason: &str) {
+    #[cfg(feature = "ha")]
+    if entered {
+        if let Err(e) = crate::state::ha_maint::leave(state, reason).await {
+            tracing::warn!("HA: {e}");
+        }
+    }
+    #[cfg(not(feature = "ha"))]
+    let _ = (state, entered, reason);
 }
 
 /// GET /api/system/general -- the stored host name / domain / time zone
@@ -662,8 +810,12 @@ pub async fn put_web(
     }
 }
 
-pub async fn reboot(State(state): State<AppState>, _admin: AdminUser) -> Response {
-    power(state, "reboot").await
+pub async fn reboot(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Query(q): Query<HaForce>,
+) -> Response {
+    power(state, "reboot", q.force).await
 }
 
 /// Largest firmware image the upload takes (a router-tier sysupgrade tar is ~22 MiB).
@@ -873,7 +1025,15 @@ pub async fn firmware_upload(
 
 /// POST /api/system/firmware/install (admins): stage the checked upload (settings are kept) and restart the box
 /// to install it. The answer comes before the restart.
-pub async fn firmware_install(State(state): State<AppState>, admin: AdminUser) -> Response {
+pub async fn firmware_install(
+    State(state): State<AppState>,
+    admin: AdminUser,
+    Query(q): Query<HaForce>,
+) -> Response {
+    let entered = match ha_gate(&state, "firmware upgrade", q.force).await {
+        Ok(e) => e,
+        Err(m) => return error(StatusCode::CONFLICT, m),
+    };
     match state
         .system
         .system_op("firmware_stage", serde_json::Value::Null)
@@ -899,7 +1059,10 @@ pub async fn firmware_install(State(state): State<AppState>, admin: AdminUser) -
             });
             (StatusCode::ACCEPTED, Json(v)).into_response()
         }
-        Err(e) => err(e),
+        Err(e) => {
+            ha_cancel(&state, entered, "firmware upgrade").await;
+            err(e)
+        }
     }
 }
 
@@ -915,8 +1078,12 @@ pub async fn firmware_discard(State(state): State<AppState>, _admin: AdminUser) 
     }
 }
 
-pub async fn shutdown(State(state): State<AppState>, _admin: AdminUser) -> Response {
-    power(state, "shutdown").await
+pub async fn shutdown(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Query(q): Query<HaForce>,
+) -> Response {
+    power(state, "shutdown", q.force).await
 }
 
 /// GET /api/system/services -- installed Patronus-related services and
@@ -1297,6 +1464,10 @@ pub fn router() -> axum::Router<AppState> {
         .route("/system/updates", get(list_updates))
         .route("/system/updates/check", post(check_updates))
         .route("/system/updates/apply", post(apply_updates))
+        .route(
+            "/system/updates/channel",
+            get(get_update_channel).put(put_update_channel),
+        )
         .route("/system/factory-reset", post(factory_reset))
         .route("/system/capture", post(capture))
         .route("/system/diag", post(diag))

@@ -1,5 +1,11 @@
 # Patronus SD-WAN Operations Runbook
 
+> **Out of date (written 2025-10-11 for the SD-WAN dashboard stack).** The units this page names
+> (`patronus-sdwan`, `patronus-dashboard`, `patronus-health-monitor`) are not part of any router tier. On a
+> Patronus router the services are `patronus-web`, `patronus-applyd`, `patronus-firewall` and `patronus-services`
+> (OpenRC `rc-service`, systemd `systemctl`); `patronus status` shows their real state. For HA see
+> [HA-MAINTENANCE.md](HA-MAINTENANCE.md); for the first-boot and update paths see [QUICKSTART.md](QUICKSTART.md).
+
 **Version**: 1.0.0
 **Last Updated**: 2025-10-11
 **Applies To**: Patronus SD-WAN v1.0+
@@ -1507,9 +1513,9 @@ patronus-cli status
 ### External Resources
 
 - [Project Documentation](../README.md)
-- [Architecture Overview](ARCHITECTURE.md)
+- [Architecture Overview](../ARCHITECTURE.md)
 - [API Reference](api/openapi.yaml)
-- [Security Guide](SECURITY.md)
+- [Security Guide](../SECURITY.md)
 - [Disaster Recovery](DISASTER_RECOVERY.md)
 - [Performance Tuning](PERFORMANCE_TUNING.md)
 

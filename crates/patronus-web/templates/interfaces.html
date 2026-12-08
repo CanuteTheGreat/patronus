@@ -55,6 +55,20 @@
     <div id="devices-empty" class="empty hidden">No network interfaces were reported by the kernel.</div>
     <div id="missing" class="muted"></div>
 
+    <h2 id="nic-identity-h">NIC identity</h2>
+    <p class="muted">Each port name is pinned to its card's permanent MAC address. When the same disk boots with the
+        cards on other slots (or on another hypervisor) and the system names them differently, Patronus gives every
+        pinned card its name back before the network starts, so roles, addresses, DHCP, VPN and firewall rules stay on
+        the right cable. Nothing is guessed: a missing card, a MAC two cards share or a name held by something else is
+        left alone and reported here.</p>
+    <div id="nic-boot" class="muted"></div>
+    <div class="table-scroll" tabindex="0" role="region" aria-labelledby="nic-identity-h">
+    <table id="nic-pins">
+        <thead><tr><th>Name</th><th>Permanent MAC</th><th>Pinned at</th><th>Recorded by</th><th>Now</th><th><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody></tbody>
+    </table>
+    </div>
+
     <div class="card hidden" id="edit-card">
         <h3 id="edit-title">Edit</h3>
         <form id="edit-form" onsubmit="return saveIface(event)">
@@ -80,6 +94,9 @@
                 <div><label>MTU<input name="mtu" type="number" min="68" max="65535" placeholder="default"></label></div>
                 <div><label>MAC address (spoof)<input name="mac" placeholder="hardware default"></label></div>
                 <div><label>Description<input name="description"></label></div>
+                <div id="pin-row"><span class="muted">NIC identity:</span> <span id="pin-info" class="mono"></span>
+                    <label><input type="checkbox" name="repin"> Pin this name to the card that is on it now (after replacing a card)</label>
+                    <div class="muted">The name is pinned to the card's permanent MAC address; if the system names the card differently at boot, Patronus gives it this name back.</div></div>
             </div>
             <p><button class="btn btn-primary" type="submit">Save &amp; apply</button>
                <button class="btn" type="button" onclick="hide('edit-card')">Cancel</button></p>
@@ -183,7 +200,7 @@
             <div class="grid">
                 <div><label>Wireless device<input name="device" placeholder="wlan0" maxlength="15" required></label></div>
                 <div><label>Network name (SSID)<input name="ssid" maxlength="32" required></label></div>
-                <div><label>Security<select name="security"><option value="wpa2">WPA2</option><option value="wpa2-wpa3">WPA2/WPA3</option>
+                <div><label>Security<select name="security"><option value="wpa2">WPA2 (PMF optional)</option><option value="wpa2-wpa3">WPA2/WPA3</option><option value="wpa2-nopmf">WPA2, PMF off (old access points only)</option>
                     <option value="wpa3">WPA3</option><option value="open">Open</option></select></label></div>
                 <div><label>Passphrase (empty = keep the stored one)<input name="psk" type="password" autocomplete="new-password"></label></div>
                 <div><label>Only this access point (BSSID, optional)<input name="bssid" placeholder="aa:bb:cc:dd:ee:ff"></label></div>
@@ -226,6 +243,42 @@ function msg(kind, text) {
     const m = document.getElementById('msg');
     m.className = kind;
     m.innerHTML = text;
+}
+
+function renderNicIdentity() {
+    const N = D.nic_identity || {};
+    const lines = N.boot_lines || [];
+    const br = N.boot_report || {};
+    const when = br.checked_at ? new Date(br.checked_at * 1000).toLocaleString() : null;
+    document.getElementById('nic-boot').innerHTML = when
+        ? '<p>Last boot (' + esc(when) + '): ' + (lines.length ? '</p><ul>' + lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>' : 'every pinned card came up with its name.</p>')
+        : '<p>No boot-time check has run yet.</p>';
+    const present = N.present || [];
+    const pins = N.pins || [];
+    const rows = pins.map(p => {
+        const on = present.find(o => o.hw_mac === p.hw_mac);
+        const now = !on ? '<span class="badge down">not present</span>'
+            : on.name === p.name ? '<span class="badge up">on ' + esc(on.name) + '</span>'
+            : '<span class="badge down">present as ' + esc(on.name) + '</span>';
+        return '<tr><td class="mono">' + esc(p.name) + '</td><td class="mono">' + esc(p.hw_mac) + '</td><td class="mono">' + esc(p.bus_hint || '') + '</td><td>' + esc(p.source) + '</td><td>' + now
+            + '</td><td><button class="btn btn-sm" type="button" onclick="pinNic(\'' + esc(p.name) + '\', true)" aria-label="Re-pin ' + esc(p.name) + ' to the card on it now">Re-pin</button> '
+            + '<button class="btn btn-sm" type="button" onclick="unpinNic(\'' + esc(p.name) + '\')" aria-label="Unpin ' + esc(p.name) + '">Unpin</button></td></tr>';
+    });
+    for (const o of present) {
+        if (pins.some(p => p.name === o.name || p.hw_mac === o.hw_mac)) continue;
+        rows.push('<tr><td class="mono">' + esc(o.name) + '</td><td class="mono">' + esc(o.hw_mac || 'none reported') + '</td><td class="mono">' + esc(o.bus_hint || '') + '</td><td class="muted">not pinned</td><td><span class="badge up">on ' + esc(o.name) + '</span></td><td>'
+            + (o.hw_mac ? '<button class="btn btn-sm" type="button" onclick="pinNic(\'' + esc(o.name) + '\', false)" aria-label="Pin ' + esc(o.name) + '">Pin</button>' : '') + '</td></tr>');
+    }
+    document.querySelector('#nic-pins tbody').innerHTML = rows.join('') || '<tr><td colspan="6" class="muted">No cards with a permanent MAC address.</td></tr>';
+}
+
+async function pinNic(name, replace) {
+    await call('POST', '/api/interfaces/' + encodeURIComponent(name) + '/pin', {replace});
+}
+
+async function unpinNic(name) {
+    if (!confirm('Unpin ' + name + '? It will then keep whatever name the system gives it at boot.')) return;
+    await call('DELETE', '/api/interfaces/' + encodeURIComponent(name) + '/pin');
 }
 
 async function call(method, url, body) {
@@ -324,7 +377,8 @@ function render() {
     document.getElementById('sd-default').textContent = D.system_dhcpcd.default_conf;
     document.getElementById('sd-conf').value = D.system_dhcpcd.conf === D.system_dhcpcd.default_conf ? '' : D.system_dhcpcd.conf;
     document.getElementById('sd-run').value = D.system_dhcpcd.run_dir === D.system_dhcpcd.default_run_dir ? '' : D.system_dhcpcd.run_dir;
-    document.getElementById('problems').innerHTML = (D.problems || []).map(p => '<div class="card" role="alert" style="border-left: 4px solid var(--warn-fg); margin: 10px 0; padding: 10px;"><strong>' + esc(p.interface) + ':</strong> ' + esc(p.message) + '</div>').join('');
+    document.getElementById('problems').innerHTML = (D.problems || []).map(p => '<div class="card" role="alert" style="border-left: 4px solid ' + (p.kind === 'misassigned' ? 'var(--bad-fg, #b00020)' : 'var(--warn-fg)') + '; margin: 10px 0; padding: 10px;"><strong>' + esc(p.interface) + ':</strong> ' + esc(p.message) + '</div>').join('');
+    renderNicIdentity();
     document.getElementById('daemons').innerHTML = D.daemons.length ? D.daemons.map(x => esc(x.service + '[' + x.instance + ']') + ' ' + (x.running ? '<span class="badge up">running</span>' : '<span class="badge down">stopped</span>')).join(', ') : '<span class="muted">none</span>';
 
     const rs = document.getElementById('role-select');
@@ -365,6 +419,9 @@ function edit(name) {
     f.mtu.value = c.mtu || '';
     f.mac.value = c.mac || '';
     f.description.value = c.description || '';
+    f.repin.checked = false;
+    const pn = ((D.nic_identity || {}).pins || []).find(p => p.name === name);
+    document.getElementById('pin-info').textContent = pn ? pn.hw_mac + (pn.bus_hint ? ' @ ' + pn.bus_hint : '') : 'not pinned yet (pinned when a role is saved)';
     document.getElementById('edit-title').textContent = 'Edit ' + name;
     modeVis();
     show('edit-card');
@@ -380,7 +437,7 @@ async function saveIface(ev) {
         role: f.role.value || null, enabled: f.enabled.checked,
         ipv4_mode: f.ipv4_mode.value, ipv4: lines(f.ipv4.value), gateway4: f.gateway4.value || null,
         ipv6_mode: f.ipv6_mode.value, ipv6: lines(f.ipv6.value), gateway6: f.gateway6.value || null, pd_downstream: f.pd_downstream.value.split(',').map(x => x.trim()).filter(x => x), dhcp6_duid: f.dhcp6_duid.value || null, dhcp6_iaid: f.dhcp6_iaid.value === '' ? null : parseInt(f.dhcp6_iaid.value, 10),
-        metric: f.metric.value ? parseInt(f.metric.value, 10) : null, mtu: f.mtu.value ? parseInt(f.mtu.value, 10) : null, mac: f.mac.value || null, description: f.description.value || null,
+        metric: f.metric.value ? parseInt(f.metric.value, 10) : null, mtu: f.mtu.value ? parseInt(f.mtu.value, 10) : null, mac: f.mac.value || null, description: f.description.value || null, repin: f.repin.checked,
     };
     if (await call('PUT', '/api/interfaces/' + encodeURIComponent(f.name.value), body)) hide('edit-card');
     return false;

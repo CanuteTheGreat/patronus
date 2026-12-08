@@ -1,5 +1,6 @@
 name: Embedded tier (router image tooling + router feature set)
 
+# CHEAP per-push guards only: the NOR tier full image build + flash budget (nor-budget) runs once a day in embedded-images-nightly.yml (Ron 2026-12-07).
 # The device-profile tooling (profiles/hw/*.toml, ci/hw-profile) and the GL-AR750S image tooling (ci/embedded-mips/slate) and the code paths only the router build uses
 # (udhcpc WAN client, [firstboot], import-uci, all with --no-default-features). The main Rust CI
 # builds the default feature set on main only; this one also runs on branch pushes that touch the tier.
@@ -11,6 +12,7 @@ on:
       - 'ci/hw-profile/**'
       - 'profiles/**'
       - 'crates/patronus-cli/**'
+      - 'crates/patronus-core/src/boot_logs.rs'
       - 'crates/patronus-web/**'
       - 'crates/patronus-network/src/sysauth.rs'
       - 'crates/patronus-network/src/dhcp_client.rs'
@@ -35,10 +37,36 @@ jobs:
       options: --memory 1g --memory-swap 1g --cpus 1
     steps:
       - uses: actions/checkout@v4
+      - name: Install dependencies (gpg, gpgv and xxd for the release-signature tests, which make throwaway keys and signed images)
+        run: bash ci/apt-install.sh gnupg gpgv xxd python3
       - name: Tooling tests
         run: sh ci/embedded-mips/slate/tests/run.sh
       - name: Device-profile tooling (schema, tier minimums, Slate golden values, TOML fallback parser)
         run: sh ci/hw-profile/tests/run.sh
+
+  slate-mgmt-failover:
+    # Management address failover (docs/embedded-routers.md 6i): the real wifi-follow in network namespaces, the primary uplink
+    # loses its link, the reserved address must answer on the other uplink within seconds, and move back. The red run
+    # (MGMT_FAILOVER=off) must stay unreachable, proving the test sees the bug. Privileged throwaway container on the runner's docker.
+    name: Slate management address failover (netns, real wifi-follow)
+    runs-on: linux-any
+    timeout-minutes: 15
+    container:
+      image: catthehacker/ubuntu:act-latest
+      options: --memory 1g --memory-swap 1g --cpus 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Failover on, then the red run with failover off
+        run: |
+          set -e
+          tar c ci/embedded-mips/slate | docker run -i --rm --privileged --memory 512m debian:bookworm-slim sh -c '
+            set -e
+            apt-get update -qq >/dev/null
+            apt-get install -y -qq --no-install-recommends iproute2 nftables netcat-openbsd python3 util-linux procps >/dev/null
+            mkdir /w && tar x -C /w && cd /w
+            MODE=off sh ci/embedded-mips/slate/tests/netns-mgmt-failover.sh
+            MODE=on sh ci/embedded-mips/slate/tests/netns-mgmt-failover.sh
+          '
 
   slate-nor-kernel:
     # The NOR kernel trial + rollback (patronus-flash kernel, docs/embedded-routers.md 6e): fake MTD partitions, every
@@ -88,22 +116,3 @@ jobs:
           cargo test -p patronus-network --lib dhcp_client
           # system-account login backends (PAM / shadow files) the router's first-run account uses
           cargo test -p patronus-network --lib sysauth
-
-  nor-budget:
-    name: NOR tier size budget (16 MiB NOR-only routers, OpenRC and systemd variants)
-    # embedded-mips-arm64 = the burst runner on the arm64 build host, whose label maps to the builder image
-    # git.canutethegreat.com/canutethegreat/pembed-slate-img:ci (kept in the Forgejo registry so a docker prune cannot lose
-    # it; rebuilt reproducibly by ci/embedded-mips/slate/build-nor-image.sh) (crossdev mips-unknown-linux-musl, router rootfs, OpenRC, cross-built systemd, stock OpenWrt
-    # image; no node, so the checkout is plain git). Builds the multi-call binary from this commit, assembles the
-    # NOR-profile root for both init systems and checks the flash budget (ci/embedded-mips/slate/nor-budget.sh).
-    runs-on: embedded-mips-arm64
-    timeout-minutes: 90
-    steps:
-      - name: Checkout (git, the builder image has no node)
-        run: |
-          rm -rf /tmp/src && mkdir -p /tmp/src && cd /tmp/src
-          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
-          git -c http.extraheader="Authorization: token ${{ github.token }}" fetch -q --depth 1 origin "${{ github.sha }}"
-          git checkout -q FETCH_HEAD
-      - name: Build, assemble (OpenRC + systemd, NOR profile) and check the budget
-        run: bash /tmp/src/ci/embedded-mips/slate/nor-ci.sh

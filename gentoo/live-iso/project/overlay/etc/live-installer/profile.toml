@@ -12,6 +12,7 @@ filesystems = ["zfs", "xfs", "ext4"]  # ZFS default (single disk or mirror); XFS
 encryption = "tpm-or-none"
 swap_mb = 0
 portable_swap = false              # firewall appliance: never an on-disk swap (zram only), even on a laptop-class box under auto
+country_file = "/etc/patronus/country"   # answer file [global] wifi_country = "DE" is stored here (the web UI reads it; unset = the Wi-Fi page warns)
 web_scheme = "https"
 web_port = 443
 default_hostname = "patronus.localdomain"
@@ -19,7 +20,8 @@ default_hostname = "patronus.localdomain"
 # creates that user: there is no 'admin' account and no generated first-boot password.
 web_auth = "pam"
 web_admin_group = "patronus-admin"
-services = ["patronus-firewall", "patronus-applyd", "patronus-web", "patronus-services", "chronyd", "sshd", "dhcpcd"]
+# etphonehome = the ETPhoneHome router client (owner standing rule: baked into every Patronus image, enabled; package net-misc/etphonehome-bin)
+services = ["patronus-firewall", "patronus-applyd", "patronus-web", "patronus-services", "etphonehome", "chronyd", "sshd", "dhcpcd"]
 # console menu (installed system)
 web_service = "patronus-web"
 db_path = "/var/lib/patronus/config.db"

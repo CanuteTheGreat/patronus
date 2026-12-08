@@ -9,5 +9,6 @@ ROOT=/rootfs $T-emerge -q --nodeps sys-apps/busybox 2>&1 | tail -20
 grep -E 'PREFER_APPLETS|SH_STANDALONE' /rootfs/etc/portage/savedconfig/sys-apps/busybox-* || true
 rm -f /out/stage-patronus.ok
 CLI_FEATURES=${CLI_FEATURES:-nftables,cli,dhcp-server,dns-server,uci-import} bash /w/stage-patronus.sh
+bash /w/gpgv-build.sh
 bash /w/pack.sh
 echo REBUILD-DONE

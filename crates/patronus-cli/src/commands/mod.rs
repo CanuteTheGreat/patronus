@@ -15,18 +15,26 @@ pub mod firstboot;
 pub mod gitops;
 #[cfg(feature = "guest")]
 pub mod guest;
+#[cfg(all(feature = "ha", feature = "web"))]
+pub mod hasync;
 #[cfg(feature = "uci-import")]
 pub mod import_uci;
 pub mod init;
 pub mod ipdb;
+pub mod keaddns;
+#[cfg(feature = "wifi-ap")]
+pub mod l2nudge;
 pub mod metrics;
+pub mod nic_identity;
 #[cfg(feature = "plugins")]
 pub mod plugin;
 pub mod policy;
+pub mod relay;
 pub mod site;
 pub mod status;
 pub mod tunnel;
 pub mod udprelay;
+pub mod update;
 pub mod users;
 pub mod validate;
 pub mod web;

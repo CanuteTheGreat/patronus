@@ -45,6 +45,9 @@
 <div class="card">
     <div class="card-header"><h2 class="card-title">Radios</h2></div>
     <div class="wifi-grid" id="wifi-radios"></div>
+    <div id="wifi-country-banner" role="alert" class="wifi-note" style="display:none;border-left:4px solid var(--warning, #c77d00);padding:8px 12px;margin:8px 0;font-size:.95em;color:inherit">
+        <strong>Wi-Fi country is not set.</strong> The radios run on the world regulatory domain (<code>00</code>): fewer channels, reduced transmit power and no DFS channels.
+        Enter the two-letter country this router operates in below (for example DE or US) and save.</div>
     <form class="lan-form" id="wifi-radio-form" onsubmit="return false">
         <label>Country (regulatory domain) <input name="country" maxlength="2" size="3"></label>
         <label>2.4 GHz channel <select name="chan24"></select></label>
@@ -135,6 +138,27 @@
             <label>Only when 2.4 GHz is busier than (%) <input name="band_busy" type="number" min="0" max="100" size="3"
                 title="Share of time the 2.4 GHz channel was busy (0 = always)"></label>
             <label>Connected for at least (s) <input name="band_after" type="number" min="0" max="86400" size="6"></label>
+            <p class="wifi-note">Active steering: a device in use whose signal stays poor is moved within seconds (802.11v move request,
+                forced only when it ignored the request and says another unit is clearly better). Switches: AP_STEER_ACTIVE,
+                AP_STEER_ACTIVE_LEGACY, AP_STEER_DRYRUN (observe only) in the unit's ap.env. Every decision is recorded.</p>
+            <label>5 GHz poor below (dBm) <input name="active_signal5" type="number" min="-100" max="-30" size="5" title="Active steering: a device in use whose 5 GHz signal stays at or below this is moved to a better unit"></label>
+            <label>2.4 GHz poor below (dBm) <input name="active_signal24" type="number" min="-100" max="-30" size="5"></label>
+            <label>Poor for at least (s) <input name="active_after" type="number" min="5" max="3600" size="5" title="How long the signal must stay poor before a device is asked to move"></label>
+            <label>Other unit better by (dB) <input name="active_margin" type="number" min="1" max="60" size="5" title="The device's own report must show another unit at least this much stronger"></label>
+            <label>Very poor (dBm) <input name="active_poor" type="number" min="-100" max="-30" size="5" title="Below this a device without 802.11v may be disconnected once, and a hold never keeps it here"></label>
+            <label>No 802.11v: other unit better by (dB) <input name="active_legacy_margin" type="number" min="1" max="60" size="5"></label>
+            <label>No 802.11v: other unit hears it at least (dBm) <input name="active_min_other" type="number" min="-100" max="-30" size="5" title="Never disconnect a device into nothing"></label>
+            <label>Ask again after (s) <input name="active_btm_every" type="number" min="10" max="3600" size="5" title="Doubles per decline"></label>
+            <label>Longest wait between requests (s) <input name="active_btm_max" type="number" min="60" max="86400" size="5"></label>
+            <label>Ignored request: force after (s) <input name="active_escalate" type="number" min="10" max="3600" size="5" title="Then the request says the device will be disassociated"></label>
+            <label>Disassociation timer (s) <input name="active_timer" type="number" min="1" max="60" size="5"></label>
+            <label>Forced move at most every (s) <input name="active_kick_every" type="number" min="30" max="86400" size="5" title="Per device"></label>
+            <label>Refused here after a forced move (s) <input name="active_block" type="number" min="5" max="600" size="5"></label>
+            <label>Left alone after joining (s) <input name="active_settle" type="number" min="0" max="3600" size="5"></label>
+            <label>Hold after a move here or back (s) <input name="active_hold" type="number" min="0" max="86400" size="5" title="No ping-pong: not moved again for this long (not when below the very poor level)"></label>
+            <label>Check every (s) <input name="active_interval" type="number" min="1" max="60" size="5"></label>
+            <label>5 GHz: refuse joining below (dBm, 0 = off) <input name="reject_rssi5" type="number" min="-100" max="0" size="5" title="hostapd rssi_reject_assoc_rssi: a device that weak tries another unit or band; connected devices are not touched. Restarts the radios"></label>
+            <label>2.4 GHz: refuse joining below (dBm, 0 = off) <input name="reject_rssi24" type="number" min="-100" max="0" size="5"></label>
             <label>Time zone <input name="timezone" size="24" placeholder="UTC0"
                 title="POSIX time zone of this unit (e.g. PST8PDT,M3.2.0,M11.1.0): the local time of the quiet hours, the nightly channel re-check and the coordination hours"></label>
             <label><input type="checkbox" name="bss_transition"> Move requests (802.11v BSS transition; restarts the radios)</label>
@@ -228,7 +252,7 @@
 <div class="card">
     <div class="card-header"><h2 class="card-title">Networks</h2></div>
     <table class="lan" id="wifi-networks">
-        <thead><tr><th>On</th><th>Name (SSID)</th><th>Bands</th><th>Security</th><th>Password</th><th>Hidden</th><th>Isolate clients</th><th>Guest</th><th><span class="sr-only">Actions</span></th></tr></thead>
+        <thead><tr><th>On</th><th>Name (SSID)</th><th>Bands</th><th>Security</th><th>Password</th><th>Hidden</th><th>Isolate clients</th><th>Guest</th><th title="802.11r FT-PSK on this network (next to plain WPA2: devices without it still join). Turn it on for the same network on every access point. Not on WPA3-only networks.">Fast roaming</th><th><span class="sr-only">Actions</span></th></tr></thead>
         <tbody></tbody>
     </table>
     <p class="wifi-note">Leave a password empty to keep the current one. "Isolate clients" stops clients of that network from
@@ -313,7 +337,8 @@ const CHAN_NUMS = [['chan_hyst', 20], ['chan_min_gain', 10], ['chan_confirm', 3]
     ['chan_wait', 90], ['chan_jitter', 30], ['chan_sync_wait', 90], ['chan_stagger', 1800], ['chan_history', 200], ['chan_forget', 604800], ['steer_retry_max', 604800],
     ['aql_low24', 2500], ['aql_high24', 5000], ['aql_low5', 5000], ['aql_high5', 12000],
     ['steer_margin', 8], ['steer_btm_every', 1800], ['steer_btm_wait', 300], ['steer_quiet_idle', 1800], ['steer_kick_every', 86400], ['steer_history', 500],
-    ['band_signal', -60], ['band_min5', -70], ['band_busy', 0], ['band_after', 120]];
+    ['band_signal', -60], ['band_min5', -70], ['band_busy', 0], ['band_after', 120],
+    ['active_signal5', -70], ['active_signal24', -72], ['active_poor', -78], ['active_after', 15], ['active_margin', 10], ['active_legacy_margin', 15], ['active_min_other', -75], ['active_btm_every', 45], ['active_btm_max', 900], ['active_escalate', 25], ['active_timer', 10], ['active_kick_every', 300], ['active_block', 20], ['active_settle', 60], ['active_hold', 600], ['active_interval', 5], ['reject_rssi5', -85], ['reject_rssi24', -90]];
 function bandName(b) { return String(b) === '5' ? '5 GHz' : '2.4 GHz'; }
 function showChannels(d) {
     const w = document.getElementById('wifi-chan-why'); w.innerHTML = '';
@@ -408,6 +433,8 @@ function netRow(n) {
         el('td', {}, el('input', {type: 'checkbox', name: 'hidden', checked: n.hidden, disabled: dis})),
         el('td', {}, el('input', {type: 'checkbox', name: 'isolate', checked: n.isolate, disabled: dis})),
         el('td', {}, el('input', {type: 'checkbox', name: 'guest', checked: n.guest, disabled: dis})),
+        el('td', {}, el('input', {type: 'checkbox', name: 'fast_transition', checked: !!n.fast_transition, disabled: dis,
+            title: '802.11r fast roaming (FT-PSK) on this network only'})),
         el('td', {}, CAN_MODIFY ? el('button', {class: 'btn btn-danger btn-sm', type: 'button', text: 'Remove', onclick: () => tr.remove()}) : null));
     return tr;
 }
@@ -421,7 +448,8 @@ async function loadWifi() {
     document.getElementById('wifi-main').style.display = '';
     CFG = d.config;
     const f = document.getElementById('wifi-radio-form');
-    f.country.value = CFG.country; f.width5.value = String(CFG.width5); f.wifi6.checked = CFG.wifi6;
+    document.getElementById('wifi-country-banner').style.display = CFG.country_unset ? '' : 'none';
+    f.country.value = CFG.country_unset ? '' : CFG.country; f.country.placeholder = 'set me'; f.width5.value = String(CFG.width5); f.wifi6.checked = CFG.wifi6;
     f.width24.value = String(CFG.width24 || 20); f.dfs.checked = !!CFG.dfs; f.unii4.checked = !!CFG.unii4; f.acs_scans.value = String(CFG.acs_scans || 5);
     f.chanlist24.value = (CFG.chanlist24 || []).join(' '); f.chanlist5.value = (CFG.chanlist5 || []).join(' ');
     f.coord5.checked = CFG.coord5 !== false; f.coord24.checked = CFG.coord24 !== false; f.coord_peers.value = (CFG.coord_peers || []).join(' ');
@@ -454,7 +482,7 @@ async function loadWifi() {
     if (!d.radio_count) rr.appendChild(el('div', {class: 'wifi-warn', text: 'No Wi-Fi radio is up on this unit right now: settings are saved and apply when the radios start.'}));
     const tb = document.querySelector('#wifi-networks tbody'); tb.innerHTML = '';
     for (const n of CFG.networks) tb.appendChild(netRow(n));
-    if (!CFG.networks.length) tb.appendChild(el('tr', {}, el('td', {colspan: '9', class: 'empty', text: 'No networks: Wi-Fi is off.'})));
+    if (!CFG.networks.length) tb.appendChild(el('tr', {}, el('td', {colspan: '10', class: 'empty', text: 'No networks: Wi-Fi is off.'})));
 }
 async function saveWifi() {
     const f = document.getElementById('wifi-radio-form');
@@ -462,7 +490,8 @@ async function saveWifi() {
     for (const tr of document.querySelectorAll('#wifi-networks tbody tr.wifi-net')) {
         const q = n => tr.querySelector('[name=' + n + ']');
         const n = {ssid: q('ssid').value, enabled: q('enabled').checked, security: q('security').value, bands: q('bands').value,
-            hidden: q('hidden').checked, isolate: q('isolate').checked, guest: q('guest').checked};
+            hidden: q('hidden').checked, isolate: q('isolate').checked, guest: q('guest').checked,
+            fast_transition: q('fast_transition').checked};
         if (tr.dataset.id) n.id = tr.dataset.id;
         if (q('key').value && q('key').type === 'password') n.key = q('key').value;
         else if (q('key').type === 'text' && q('key').value) n.key = q('key').value;
@@ -472,7 +501,7 @@ async function saveWifi() {
     const chans = v => v.split(/[\s,]+/).filter(x => x).map(Number);
     const bad = [...chans(f.chanlist24.value), ...chans(f.chanlist5.value)].filter(x => !Number.isInteger(x));
     if (bad.length) { msg('Automatic channel lists take channel numbers separated by spaces.', true); return; }
-    const body = {country: f.country.value, chan24: f.chan24.value, chan5: f.chan5.value, width5: Number(f.width5.value),
+    const body = {country: f.country.value.trim() || undefined, chan24: f.chan24.value, chan5: f.chan5.value, width5: Number(f.width5.value),
         width24: Number(f.width24.value), dfs: f.dfs.checked, unii4: f.unii4.checked, chanlist24: chans(f.chanlist24.value), chanlist5: chans(f.chanlist5.value),
         acs_scans: Number(f.acs_scans.value) || 5,
         coord5: f.coord5.checked, coord24: f.coord24.checked, coord_peers: f.coord_peers.value.split(/[\s,]+/).filter(x => x),

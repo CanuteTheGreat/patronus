@@ -143,7 +143,7 @@ nl_bg C python3 "$NL_T/nl-tcp.py" $NL_CLIENT 9000
 nl_ok "booted: AP radio $APIF in the router, stations $STA (hwsim)"
 
 echo "=== 1. the guest SSID from the settings alone"
-nl_api PUT /svc/guest "{\"enabled\":true,\"vlan_id\":0,\"address\":\"192.168.30.1/24\",\"dns_upstreams\":\"$NL_DNS\",\"wifi\":true,\"ssid\":\"$SSID\",\"wifi_psk\":\"guest-pass-one\",\"wifi_security\":\"wpa2_wpa3\",\"wifi_band\":\"2g\",\"wifi_channel\":6,\"wifi_iface\":\"$APIF\"}"
+nl_api PUT /svc/guest "{\"enabled\":true,\"vlan_id\":0,\"address\":\"192.168.30.1/24\",\"dns_upstreams\":\"$NL_DNS\",\"wifi\":true,\"ssid\":\"$SSID\",\"wifi_psk\":\"guest-pass-one\",\"wifi_security\":\"wpa2_wpa3\",\"wifi_band\":\"2g\",\"wifi_channel\":6,\"wifi_country\":\"US\",\"wifi_iface\":\"$APIF\"}"
 [ "$NL_CODE" = 200 ] || nl_fail "enable guest Wi-Fi: $NL_CODE $(cat "$NL_OUT")"
 CTRL=/run/patronus/guest-hostapd
 nl_wait 20 R hostapd_cli -p "$CTRL" -i "$APIF" status || nl_fail "guest hostapd is not answering"

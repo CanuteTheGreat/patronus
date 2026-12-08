@@ -1679,6 +1679,79 @@ async fn updates_report_honestly_and_power_needs_an_admin() {
     assert_ne!(s, StatusCode::ACCEPTED);
 }
 
+#[tokio::test]
+async fn update_channel_is_typed_validated_and_admin_only() {
+    let t = setup().await;
+    let c = t.admin().await;
+    let (s, b) = t
+        .call(&c, Method::GET, "/api/system/updates/channel", None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["effective"]["channel"], "stable");
+    assert_eq!(
+        b["effective"]["overlay_uri"],
+        patronus_config::updates::DEFAULT_OVERLAY_URI
+    );
+    assert_eq!(b["channels"].as_array().unwrap().len(), 3);
+    for bad in [
+        json!({"channel": "nightly"}),
+        json!({"overlay_uri": "ftp://example.org/x"}),
+        json!({"binhost_uri": "rsync://example.org/x"}),
+        json!({"repo_location": "relative/dir"}),
+    ] {
+        let (s, b) = t
+            .call(
+                &c,
+                Method::PUT,
+                "/api/system/updates/channel",
+                Some(bad.clone()),
+            )
+            .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad} -> {b}");
+    }
+    let (s, _) = t
+        .call(
+            &c,
+            Method::POST,
+            "/api/system/users",
+            Some(json!({"username":"viewer3","password":"Viewer-Passw0rd-3","role":"operator"})),
+        )
+        .await;
+    assert!(s.is_success());
+    let (_, vc, _) = t.login("viewer3", "Viewer-Passw0rd-3", None).await;
+    let (s, _) = t
+        .call(
+            &vc.unwrap(),
+            Method::PUT,
+            "/api/system/updates/channel",
+            Some(json!({"channel": "development"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // on a Portage host the PUT also writes /etc/portage (needs root): only the
+    // store path is exercised here
+    if !patronus_network::sysops::has_portage() {
+        let (s, b) = t
+            .call(
+                &c,
+                Method::PUT,
+                "/api/system/updates/channel",
+                Some(json!({"channel": "testing", "overlay_uri": "file:///srv/patronus-overlay", "binhost_uri": "none"})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        let (_, b) = t
+            .call(&c, Method::GET, "/api/system/updates/channel", None)
+            .await;
+        assert_eq!(b["effective"]["channel"], "testing");
+        assert_eq!(
+            b["effective"]["overlay_uri"],
+            "file:///srv/patronus-overlay"
+        );
+        assert_eq!(b["stored"]["update.binhost_uri"], "none");
+    }
+}
+
 #[cfg(feature = "ha")]
 #[tokio::test]
 async fn ha_is_managed_through_the_api_and_undone_when_the_applier_refuses() {
@@ -1691,6 +1764,12 @@ async fn ha_is_managed_through_the_api_and_undone_when_the_applier_refuses() {
         state.config_store.clone(),
         vec![ha.clone()],
     ));
+    // entering / leaving passive standby re-applies the sysctls and the held subsystems: fakes only
+    let sysctl_fake = Fake::new("sysctl", Phase::Sysctl);
+    state.system = Arc::new(
+        crate::state::SystemManager::new(dir.join("backups"))
+            .with_appliers(vec![sysctl_fake.clone(), ha.clone()]),
+    );
     state
         .config_store
         .set_interface_role("eth1", Some("lan"))
@@ -1756,6 +1835,63 @@ async fn ha_is_managed_through_the_api_and_undone_when_the_applier_refuses() {
         assert_eq!(s, StatusCode::BAD_REQUEST, "{m} {uri}");
     }
 
+    // passive standby: a typed setting of the HA member, shown by GET, with the held list
+    let (_, b) = t.call(&c, Method::GET, "/api/ha", None).await;
+    assert_eq!(b["settings"]["standby"], "off", "{b}");
+    assert_eq!(b["standby"]["passive"], false);
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/ha/settings",
+            Some(json!({"standby": "sideways"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/ha/settings",
+            Some(json!({"standby": "passive"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (_, b) = t.call(&c, Method::GET, "/api/ha", None).await;
+    assert_eq!(b["settings"]["standby"], "passive", "{b}");
+    assert!(
+        sysctl_fake.applies.load(Ordering::SeqCst) >= 1,
+        "forwarding follows the mode at once"
+    );
+    assert_eq!(b["standby"]["passive"], true);
+    assert!(b["standby"]["held"].as_array().unwrap().len() > 5);
+    assert_eq!(b["settings"]["priority"], 150, "other settings are kept");
+    // a passive member is never a sync source
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/ha/sync/settings",
+            Some(json!({"push": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    assert!(
+        b["error"].as_str().unwrap().contains("passive standby"),
+        "{b}"
+    );
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/ha/settings",
+            Some(json!({"standby": "off"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (_, b) = t.call(&c, Method::GET, "/api/ha", None).await;
+    assert_eq!(b["settings"]["standby"], "off");
+
     // the applier refusing (keepalived missing...) undoes the store write
     ha.fail.store(true, Ordering::SeqCst);
     let (s, b) = t
@@ -1774,8 +1910,9 @@ async fn ha_is_managed_through_the_api_and_undone_when_the_applier_refuses() {
     );
     ha.fail.store(false, Ordering::SeqCst);
 
-    // maintenance mode
-    let (s, _) = t
+    // maintenance mode is a confirmed hand-off: with nothing to hand over to it is refused
+    // (with the reason) and changes nothing; `force` goes ahead
+    let (s, b) = t
         .call(
             &c,
             Method::POST,
@@ -1783,7 +1920,20 @@ async fn ha_is_managed_through_the_api_and_undone_when_the_applier_refuses() {
             Some(json!({"enabled": true})),
         )
         .await;
-    assert_eq!(s, StatusCode::OK);
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    assert!(b["error"].as_str().unwrap().contains("virtual IP"), "{b}");
+    let (_, b) = t.call(&c, Method::GET, "/api/ha", None).await;
+    assert_eq!(b["settings"]["maintenance"], false);
+    let (s, b) = t
+        .call(
+            &c,
+            Method::POST,
+            "/api/ha/maintenance",
+            Some(json!({"enabled": true, "force": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["confirmed"], false);
     let (_, b) = t.call(&c, Method::GET, "/api/ha", None).await;
     assert_eq!(b["settings"]["maintenance"], true);
 
@@ -2213,6 +2363,43 @@ async fn feature_pages_validate_apply_undo_and_report_what_is_not_built() {
 }
 
 #[tokio::test]
+async fn the_ipv6_failover_page_stores_validated_settings() {
+    let t = setup().await;
+    let c = t.admin().await;
+    let (s, b) = t.call(&c, Method::GET, "/api/svc/v6follow", None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["settings"]["enabled"], json!(true), "{b}");
+    assert_eq!(b["settings"]["withdraw_secs"], json!(7200), "{b}");
+    assert_eq!(b["settings"]["interval"], json!(2), "{b}");
+    // out-of-range numbers and a non-private prefix are refused and change nothing
+    for bad in [
+        json!({"withdraw_secs": 10}),
+        json!({"interval": 0}),
+        json!({"nat_internal": "2001:db8::/64"}),
+        json!({"nat_internal": "fd00:9::/56"}),
+        json!({"bogus": 1}),
+    ] {
+        let (s, b) = t
+            .call(&c, Method::PUT, "/api/svc/v6follow", Some(bad.clone()))
+            .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {b}");
+    }
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/svc/v6follow",
+            Some(json!({"withdraw_secs": 600, "nat_wans": "@opt1", "nat_internal": "fd00:9::/64"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (_, b) = t.call(&c, Method::GET, "/api/svc/v6follow", None).await;
+    assert_eq!(b["settings"]["withdraw_secs"], json!(600), "{b}");
+    assert_eq!(b["settings"]["nat_wans"], json!("@opt1"), "{b}");
+    assert_eq!(b["settings"]["nat_internal"], json!("fd00:9::/64"), "{b}");
+}
+
+#[tokio::test]
 async fn groups_grant_per_area_privileges_that_the_gate_enforces() {
     let t = setup().await;
     let c = t.admin().await;
@@ -2396,4 +2583,18 @@ fn config_diff_hides_secret_columns() {
     let text = serde_json::to_string(&d).unwrap();
     assert!(!text.contains("H1") && !text.contains("H2"), "{text}");
     assert!(text.contains("(hidden)"));
+}
+
+#[test]
+fn config_diff_hides_plugin_setting_secrets_but_not_plain_values() {
+    use serde_json::json;
+    let row = |v: &str, secret: i64| json!({"plugin": "p", "setting": "token", "value": v, "secret": secret});
+    let old = json!({"tables": {"plugin_settings": [row("\"S3CRET-A\"", 1)]}});
+    let cur = json!({"tables": {"plugin_settings": [row("\"S3CRET-B\"", 1)]}});
+    let text = serde_json::to_string(&crate::routes::api::system::config_diff(&old, &cur)).unwrap();
+    assert!(!text.contains("S3CRET"), "{text}");
+    let old = json!({"tables": {"plugin_settings": [row("\"plain-a\"", 0)]}});
+    let cur = json!({"tables": {"plugin_settings": [row("\"plain-b\"", 0)]}});
+    let text = serde_json::to_string(&crate::routes::api::system::config_diff(&old, &cur)).unwrap();
+    assert!(text.contains("plain-b"), "{text}");
 }

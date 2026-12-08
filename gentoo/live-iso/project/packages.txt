@@ -2,6 +2,8 @@
 net-firewall/nftables
 net-firewall/conntrack-tools
 net-dns/dnsmasq
+# UPnP / NAT-PMP daemon of the `upnp` service page: shipped but OFF by default (Services > UPnP; allow-listed clients + ports only)
+net-misc/miniupnpd
 net-dns/unbound
 net-misc/chrony
 net-vpn/wireguard-tools
@@ -9,6 +11,9 @@ net-dialup/ppp
 # Wi-Fi uplink (station mode WAN / backup WAN, USE=wifi-client): Patronus runs wpa_supplicant per uplink device and keeps
 # iwd (from the common package list) off that radio
 net-wireless/wpa_supplicant
+# Wi-Fi access point (USE=wifi-ap, a default feature of patronus-cli): the product renders hostapd.conf per segmentation Wi-Fi
+# network and starts patronus-hostapd; Gentoo's stock hostapd flags already build wpa_psk_file, SAE, 802.11n/ac/ax and ctrl_interface
+net-wireless/hostapd
 net-misc/bridge-utils
 sys-apps/ethtool
 net-analyzer/tcpdump

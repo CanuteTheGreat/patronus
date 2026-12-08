@@ -14,6 +14,9 @@ bash /w/cbuild.sh || exit 1
 ROOT=/rootfs $T-emerge --root-deps=rdeps -q sys-fs/mtd-utils || exit 1
 for f in /rootfs/usr/sbin/wpa_supplicant /rootfs/usr/sbin/dropbearmulti /rootfs/usr/sbin/hostapd /rootfs/usr/sbin/dnsmasq /rootfs/usr/sbin/ubinfo /rootfs/usr/sbin/ubirename /rootfs/sbin/nft /rootfs/bin/busybox; do
   [ -x "$f" ] || { echo "builder image: $f missing"; exit 1; }; done
+# gpgv: patronus-flash checks the release signature of every upgrade image with it (gpgv.pin; check-rootfs.sh refuses a root without it)
+bash /w/gpgv-build.sh || exit 1
+[ -x /rootfs/usr/bin/gpgv ] || { echo "builder image: /rootfs/usr/bin/gpgv missing"; exit 1; }
 bash /w/stage-openrc.sh || exit 1
 [ -f /out/stage-openrc.ok ] || { echo "stage openrc failed"; exit 1; }
 # libucontext (systemd on musl/mips): distfile via portage, built by hand for mips

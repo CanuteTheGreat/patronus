@@ -24,6 +24,12 @@
 #                     the stock kernel AND those (a NOR kernel change is not atomic with the root: docs/embedded-routers.md 6e)
 #   KERNEL_IMAGES     optional, space-separated uImages (each one's modules must be in the root) shipped in /usr/share/patronus/kernel
 #                     with SHA256SUMS: the only kernels `patronus-flash kernel` installs from this root (NAND tier only)
+#   RELEASE_SIGNING_KEY  armoured secret release key (CI secret; per-unit builds: the escrow copy, fed in through stdin, never on a
+#                     command line). patronus.sha256 (kernel + root + patronus-release hashes) is signed and the signature goes into the fwtool
+#                     metadata (`patronus_sig`), where patronus-flash verifies it with the key built into the running firmware (gpgv + the
+#                     keyring in /usr/share/openpgp-keys); it must verify against keys/release-signing.asc or the build fails. Without the
+#                     key the build FAILS (ALLOW_UNSIGNED=1: a test build that no Patronus box installs; the NOR budget job uses it when the
+#                     CI secret is absent).
 #   NOR_PROFILE=1     the 16 MiB NOR-only tier: no embedded OpenWrt recovery root (the NOR layout keeps stock OpenWrt
 #                     out of the root image) and no NAND-only pieces; see nor-budget.sh
 set -euo pipefail
@@ -56,6 +62,7 @@ fi
 [ -e "$R/lib/$HW_ARCH_MUSL_LDSO" ] || ln -sf ../usr/lib/libc.so "$R/lib/$HW_ARCH_MUSL_LDSO"
 mkdir -p "$R"/{proc,sys,dev,tmp,run,data,mnt,root/.ssh,var/log,var/lib/patronus,var/lib/misc,var/lib/dhcpcd,etc/dropbear,usr/lib/openwrt,usr/share/patronus-recovery,etc/patronus/tls,etc/hostapd,etc/wpa_supplicant}
 install -m755 "$B/patronus-cli" "$R/usr/bin/patronus-cli"
+ln -sf patronus-cli "$R/usr/bin/patronus"
 # multi-call build (default): patronus-web is the same binary under another name; a separate build is still accepted
 if [ -f "$B/patronus-web" ]; then install -m755 "$B/patronus-web" "$R/usr/bin/patronus-web"; else ln -sf patronus-cli "$R/usr/bin/patronus-web"; fi
 install -m644 "$B/libatomic.so.1" "$R/usr/lib/libatomic.so.1"
@@ -111,6 +118,16 @@ fi
 # overlay (early boot, board glue, guard, flash tool, Patronus config); examples stay out of the image
 cp -a "$HERE"/overlay/. "$R/"; rm -f "$R"/etc/patronus/*.example
 ln -sf /usr/sbin/patronus-init "$R/sbin/init"
+# release signing key: gpgv keyring (binary) for patronus-flash's image check + the armoured copy (same file as keys/release-signing.asc)
+REPO=$(cd "$HERE/../../.." && pwd); mkdir -p "$R/usr/share/openpgp-keys"
+install -m644 "$REPO/keys/release-signing.asc" "$R/usr/share/openpgp-keys/errantsolutions.asc"
+gpg --batch --quiet --dearmor < "$REPO/keys/release-signing.asc" > "$R/usr/share/openpgp-keys/errantsolutions.gpg"; chmod 644 "$R/usr/share/openpgp-keys/errantsolutions.gpg"
+# NOR tier: gpgv (1.4 MiB static, +576 KiB of the 16 MiB NOR root, measured in docs 6i) does not fit the budget: the root ships without it and
+# patronus-flash refuses every image there (fwcheck.sh: "gpgv is missing"). The keyring and the checker stay (12 KiB) for the day a smaller verifier lands.
+if [ -n "${NOR_PROFILE:-}" ]; then
+  rm -f "$R/usr/bin/gpgv" "$R/bin/gpgv"
+  : > "$R/etc/patronus/nor-only"
+fi
 # ETPhoneHome router client (every variant, NAND and NOR): the pinned release package (etph.pin), sha256-verified, only the
 # client binary is taken (the OpenWrt netifd/uci/hotplug glue of the .ipk does not apply here: patronus-etph + etph-run replace it).
 # Config/enrolment: /etc/etph on the patronus_data overlay. ETPH_IPK= overrides the download (offline builds; still verified).
@@ -173,6 +190,11 @@ else
   : > "$R/etc/fstab"
   echo "INIT=openrc" > "$R/etc/patronus-init"
 fi
+LOG_INIT=openrc; [ -z "${SYSTEMD_TREE:-}" ] || LOG_INIT=systemd
+sh "$HERE/../../embedded-common/install-boot-logs" "$R" "$LOG_INIT"
+sh "$HERE/../../embedded-common/install-health" "$R" "$LOG_INIT"
+sh "$HERE/../../embedded-common/install-motd" "$R" "$LOG_INIT"
+sh "$HERE/../../embedded-common/install-rustinion" "$R" "$LOG_INIT"
 # busybox applet links for every applet the image has no real tool for (ash runs what PATH finds:
 # the busybox build has FEATURE_PREFER_APPLETS off, see busybox.portage-env)
 while read -r a; do
@@ -230,8 +252,25 @@ mksquashfs "$R" "$OUTD/root.squashfs" -comp xz -b $SQ_BLOCK -noappend -no-xattrs
 # OpenWrt sysupgrade-tar: stock kernel (identical bytes to what is in NOR) + our root, then fwtool metadata
 W=$(mktemp -d); D=$W/$HW_SYSUPGRADE_DIR; mkdir -p "$D"
 tar xf "$STOCK_SYSUPGRADE" -C "$W" --wildcards '*/kernel' '*/CONTROL'
-cp "$OUTD/root.squashfs" "$D/root"
+[ "$(head -c4 "$D/kernel" | od -An -tx1 | tr -d ' \n')" = 27051956 ] || { echo "assemble.sh: the stock kernel is not an OpenWrt uImage (patronus-flash checks that)"; exit 1; }
+cp "$OUTD/root.squashfs" "$D/root"; cp "$R/etc/patronus-release" "$D/patronus-release"
+(cd "$D" && sha256sum kernel root patronus-release > patronus.sha256)
+# release signature of patronus.sha256 (it binds kernel, root and the release record): carried in the fwtool metadata, so the tar keeps
+# exactly the members OpenWrt's sysupgrade knows and OpenWrt ignores the extra JSON key
+SIG=$W/patronus.sha256.sig; SIGARGS=()
+if [ -n "${RELEASE_SIGNING_KEY:-}" ]; then
+  GH=$(mktemp -d "${TMPDIR:-/tmp}/relsign.XXXX"); chmod 700 "$GH"
+  printf '%s\n' "$RELEASE_SIGNING_KEY" | gpg --homedir "$GH" --batch --quiet --import 2>/dev/null
+  gpg --homedir "$GH" --batch --quiet --pinentry-mode loopback --passphrase '' --detach-sign -o "$SIG" "$D/patronus.sha256" \
+    || { rm -rf "$GH"; echo "assemble.sh: signing patronus.sha256 failed (RELEASE_SIGNING_KEY unusable)"; exit 1; }
+  gpgconf --homedir "$GH" --kill all >/dev/null 2>&1 || true; rm -rf "$GH"
+  # must verify with the keyring that goes into the image (a foreign key would make every box refuse this image)
+  GV=$(mktemp -d); GNUPGHOME=$GV gpgv --keyring "$R/usr/share/openpgp-keys/errantsolutions.gpg" "$SIG" "$D/patronus.sha256" 2>/dev/null \
+    || { rm -rf "$GV"; echo "assemble.sh: the signature does not verify with keys/release-signing.asc (RELEASE_SIGNING_KEY is not the release key)"; exit 1; }
+  rm -rf "$GV"; SIGARGS=(--sig "$SIG"); echo "release signature: patronus.sha256 signed"
+elif [ "${ALLOW_UNSIGNED:-}" = 1 ]; then echo "assemble.sh: WARNING: unsigned test build (ALLOW_UNSIGNED=1): patronus-flash refuses to install it"
+else echo "assemble.sh: RELEASE_SIGNING_KEY is not set: refusing to build an unsigned upgrade image (ALLOW_UNSIGNED=1 for a test build)"; exit 1; fi
 (cd "$W" && tar cf "$OUTD/patronus-$TAG-$HW_BOARD_ID-sysupgrade.tar" --owner=0 --group=0 --sort=name "$HW_SYSUPGRADE_DIR")
-"$HERE/fwmeta.py" add "$OUTD/patronus-$TAG-$HW_BOARD_ID-sysupgrade.tar" "$HW_DEVICE_OPENWRT_BOARD" --version "$TAG"   # sysupgrade -T needs it
+"$HERE/fwmeta.py" add "$OUTD/patronus-$TAG-$HW_BOARD_ID-sysupgrade.tar" "$HW_DEVICE_OPENWRT_BOARD" --version "$TAG" "${SIGARGS[@]}"   # sysupgrade -T needs it
 rm -rf "$W"
 ls -l "$OUTD"; unsquashfs -s "$OUTD/root.squashfs" | grep -E 'Filesystem size|Compression|Block size'

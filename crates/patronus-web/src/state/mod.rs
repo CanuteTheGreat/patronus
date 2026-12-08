@@ -15,9 +15,17 @@
 //! an empty list (see tests/no_fixtures.rs).
 
 pub mod activity;
+#[cfg(test)]
+mod alert_delivery_tests;
+#[cfg(feature = "dns")]
+pub mod dnsfilter;
 pub mod firewall;
 pub mod fwfeeds;
 pub mod fwlog;
+#[cfg(feature = "ha")]
+pub mod ha_maint;
+#[cfg(feature = "ha")]
+pub mod ha_sync;
 pub mod host;
 pub mod insight;
 pub mod interfaces;
@@ -240,8 +248,17 @@ pub async fn startup(db: Option<std::path::PathBuf>) -> anyhow::Result<AppState>
         #[cfg(feature = "dns")]
         seg::spawn_dns_log_collector(store.clone());
     }
+    // DNS filter lists: scheduled refresh, per-list counters and the DNS query log
+    #[cfg(feature = "dns")]
+    dnsfilter::spawn_filter_task(store.clone(), state.lan.clone());
     // gateway / tunnel / HA / configuration events for the event log and webhooks
     telemetry::spawn_watcher(state.clone());
+    // a node that went into maintenance before a restart / upgrade leaves it once healthy again
+    #[cfg(feature = "ha")]
+    ha_maint::resume_at_start(state.clone());
+    // the source node of an HA pair pushes its configuration to the peer when it changed
+    #[cfg(feature = "ha")]
+    ha_sync::spawn_pusher(state.clone());
     // scheduled internet speed tests (off unless an interval is set)
     speedtest::spawn_scheduler(state.config_store.clone());
     // CPU / memory / throughput history and monthly data accounting

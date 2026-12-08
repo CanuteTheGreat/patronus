@@ -13,6 +13,7 @@ Profile (schema 1), every key optional except schema and machine.hostname:
     [machine]   hostname = "box"  edition = "server"|"gnome-light"|"gnome"|"xfce"  timezone = "UTC"  locale = "en_US.UTF-8"  keymap = "us"
     [disk]      (used by the installer only: disks, filesystem, raid, encryption, swap)
     [[users]]   name = "alice"  fullname = ""  admin = true  groups = ["docker"]  ssh_keys = ["ssh-ed25519 ..."]  password_hash = "$6$..."
+    [unlock]    ssh = true  ssh_keys = ["ssh-ed25519 ..."]  net_wait_s = 30   (opt-in remote ssh unlock of an encrypted install; docs/ISO-INSTALL.md)
     [hardware]  layers = "auto" | ["apple-t2", ...]   t2_firmware = "auto"|"none"|"bundle:firmware/firmware.tar"
     [[repos]]   name = "x"  sync_uri = "..."  sync_type = "git"  priority = 50  snapshot = "bundle:repos/x"  deploy_key = "bundle:keys/x"  source_ok = true
     [[binrepos]] name = "x"  uri = "https://..."  priority = 10
@@ -24,6 +25,11 @@ Profile (schema 1), every key optional except schema and machine.hostname:
     [services]  enable = ["sshd", "name:runlevel"]   disable = [...]
     [[wifi]]    ssid = "Net"  psk = "..."  (or psk_file = "bundle:secrets/wifi-net")  autoconnect = true
     [[files]]   path = "/etc/x"  source = "bundle:files/x" | content = "..."  mode = "0644"  owner = "root:root"
+                (a bundle source is copied byte for byte: binary files such as raw ZFS key files are fine)
+    [offline]   dir = "bundle:offline"   (INSTALL TIME ONLY: everything `apply --install` needs with NO network, written by
+                `horcrux-profile stage-offline` on a networked copy of the same image: <dir>/binpkgs (a PKGDIR with its Packages
+                index) and <dir>/gentoo.tar.xz (or <dir>/gentoo/) for ::gentoo. The install then emerges --usepkgonly from it and
+                syncs nothing; later applies use the binhosts again. The installer drops the payload from the stored bundle.)
 
 Generations: every apply records /var/lib/horcrux/profile/generations/<N>.json (profile hash, packages, files) and, on a ZFS root with
 boot environments, takes a `horcrux-be snapshot profile-<N>` first; `horcrux-profile rollback <N>` re-activates that boot environment.
@@ -130,6 +136,11 @@ def problems(mp, bundle=None):
         errs.append("machine.hostname is missing or not a valid host name")
     if m.get("edition", "server") not in EDITIONS:
         errs.append(f"machine.edition must be one of {', '.join(EDITIONS)}")
+    if "hostid" in m and not re.fullmatch(r"(0x)?[0-9a-fA-F]{1,8}", str(m["hostid"])):
+        errs.append("machine.hostid must be up to 8 hexadecimal digits (keep an existing ZFS pool's hostid)")
+    kc = mp.get("boot", {}).get("kernel_cmdline")
+    if kc is not None and (not isinstance(kc, str) or "\n" in kc):
+        errs.append("boot.kernel_cmdline must be a single-line string")
     names = set()
     for u in mp.get("users", []):
         n = u.get("name", "")
@@ -174,6 +185,12 @@ def problems(mp, bundle=None):
             errs.append(f"files: refusing path {p!r}")
         if ("source" in f) == ("content" in f):
             errs.append(f"files.{p}: exactly one of source / content")
+    for k in mp.get("offline", {}):
+        if k != "dir":
+            errs.append(f"offline.{k}: unknown key (known: dir)")
+    od = mp.get("offline", {}).get("dir")
+    if od is not None and not (isinstance(od, str) and od.startswith("bundle:")):
+        errs.append("offline.dir must be a bundle: reference")
     # every bundle: reference must exist (only checkable when the bundle is at hand)
     if bundle:
         for ref in _bundle_refs(mp):
@@ -197,6 +214,68 @@ def _bundle_refs(mp):
     if isinstance(fw, str) and fw.startswith("bundle:"):
         out.append(fw)
     return [x for x in out if isinstance(x, str) and x.startswith("bundle:")]
+
+
+OFFLINE_MANIFEST = "manifest.json"
+
+
+def offline_payload(d):
+    """the parts of an offline directory: {'binpkgs': dir, 'gentoo': tarball or dir or None, 'manifest': {...}}; raises when unusable"""
+    if not d or not os.path.isdir(d):
+        raise RuntimeError(f"offline payload {d!r} is not a directory")
+    b = os.path.join(d, "binpkgs")
+    if not os.path.isfile(os.path.join(b, "Packages")):
+        raise RuntimeError(f"offline payload {d}: binpkgs/Packages is missing (run `horcrux-profile stage-offline` to write it)")
+    g = None
+    for cand in ("gentoo.tar.xz", "gentoo.tar.zst", "gentoo.tar.gz", "gentoo.tar", "gentoo"):
+        if os.path.exists(os.path.join(d, cand)):
+            g = os.path.join(d, cand)
+            break
+    return {"binpkgs": b, "gentoo": g, "manifest": load_json(os.path.join(d, OFFLINE_MANIFEST))}
+
+
+def image_build_id(root="/"):
+    """BUILD_ID (else VERSION_ID) from os-release: an offline payload is staged against one image build"""
+    for p in ("etc/os-release", "usr/lib/os-release"):
+        try:
+            with open(os.path.join(root, p)) as f:
+                kv = dict(l.rstrip("\n").split("=", 1) for l in f if "=" in l)
+        except OSError:
+            continue
+        return kv.get("BUILD_ID", kv.get("VERSION_ID", "")).strip('"')
+    return ""
+
+
+def unpack_gentoo(sy, src, dst="/var/db/repos/gentoo"):
+    """::gentoo from the offline payload, only into an empty/absent tree (the image ships an empty one); never over a real tree"""
+    if os.path.isdir(os.path.join(dst, "sys-apps")):
+        sy.log("::gentoo already present: offline snapshot not needed")
+        return
+    if sy.dry:
+        sy.log(f"::gentoo from {src}")
+        return
+    ensure_dirs(dst, public=True)
+    if os.path.isdir(src):
+        shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
+    else:
+        # webrsync snapshots carry a top-level gentoo/ directory; a tarball written by stage-offline does not
+        import tarfile
+        with tarfile.open(src) as t:
+            first = t.next()
+            strip = 1 if first is not None and (first.name.rstrip("/") == "gentoo" or first.name.startswith("gentoo/")) else 0
+        # quiet: an installer streams this to a 115200-baud serial console, and a live clock behind the snapshot's mtimes makes GNU
+        # tar warn once per file (600k lines = hours); errors still fail the run with tar's output
+        sy.run(["tar", "-x", "-f", src, "-C", dst, "--no-same-owner", "--warning=no-timestamp"] + ([f"--strip-components={strip}"] if strip else []),
+               capture=True)
+    for dp, dn, fn in os.walk(dst):
+        os.chmod(dp, 0o755)
+        for f in fn:
+            fp = os.path.join(dp, f)
+            if not os.path.islink(fp):
+                os.chmod(fp, 0o644)
+    if not os.path.isdir(os.path.join(dst, "sys-apps")):
+        raise RuntimeError(f"offline ::gentoo snapshot {src} does not contain a Gentoo tree")
+    sy.log(f"::gentoo from the offline payload ({src})")
 
 
 def profile_hash(mp):
@@ -370,6 +449,14 @@ def source_builds(pretend_out):
     return out
 
 
+def source_build_detail(pretend_out, bad):
+    """the emerge -p lines of the packages that would be compiled (the reason is in them: a USE change `R`, a missing binary `N`, the USE flags),
+    appended to the refusal so a log shows why a binary package was not used"""
+    cps = {re.sub(r"-[0-9][^/]*$", "", b.split("::")[0]) for b in bad}
+    lines = [l.strip()[:300] for l in pretend_out.splitlines() if l.startswith("[ebuild") and any(f" {cp}-" in l for cp in cps)]
+    return ("\n" + "\n".join(lines[:8])) if lines else ""
+
+
 def forbidden_source_builds(builds, mp):
     ok_repos = set(DEFAULT_SOURCE_OK_REPOS) | {r["name"] for r in mp.get("repos", []) if r.get("source_ok")}
     allow = mp.get("software", {}).get("allow_source", [])
@@ -434,7 +521,7 @@ class Sys:
         ensure_dirs(os.path.dirname(path))
         mode = portage_config_mode(path, mode)
         tmp = path + ".hxp-new"
-        with open(tmp, "w") as f:
+        with open(tmp, "wb" if isinstance(text, bytes) else "w") as f:
             f.write(text)
         os.chmod(tmp, mode)
         os.replace(tmp, path)
@@ -492,20 +579,16 @@ def service(sy, name, enable=True):
 
 
 def wifi_files(w, psk):
-    """(iwd known-network text, NetworkManager keyfile text) for one network; psk may be '' for an open network"""
+    """(wpa_supplicant.conf network block, NetworkManager keyfile text) for one network; psk may be '' for an open network"""
     import uuid
     ssid = w["ssid"]
     auto = "true" if w.get("autoconnect", True) else "false"
-    iwd = ("[Security]\nPassphrase=%s\n" % psk if psk else "") + "[Settings]\nAutoConnect=%s\n" % auto
+    q = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    wpa = ("\nnetwork={\n\tssid=%s\n\tpsk=%s\n\tkey_mgmt=WPA-PSK SAE\n\tieee80211w=1\n" % (q(ssid), q(psk)) if psk else "\nnetwork={\n\tssid=%s\n\tkey_mgmt=NONE\n" % q(ssid))
+    wpa += "\tdisabled=%d\n}\n" % (0 if auto == "true" else 1)
     nm = ("[connection]\nid=%s\nuuid=%s\ntype=wifi\nautoconnect=%s\n\n[wifi]\nmode=infrastructure\nssid=%s\n\n" % (ssid, uuid.uuid5(uuid.NAMESPACE_DNS, "wifi:" + ssid), auto, ssid)
           + ("[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n" % psk if psk else "") + "[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n")
-    return iwd, nm
-
-
-def iwd_name(ssid, open_net):
-    ok = re.fullmatch(r"[A-Za-z0-9 _-]+", ssid)
-    base = ssid if ok else "=" + ssid.encode().hex()
-    return base + (".open" if open_net else ".psk")
+    return wpa, nm
 
 
 # ------------------------------------------------------------------------------------------------ apply
@@ -607,17 +690,17 @@ def bzimage_release(path):
 DRACUT_KERNEL_TXN = "/etc/dracut.conf.d/00-horcrux-profile-kernel-install.conf"
 
 
-def kernel_transaction(sy, cmd, reinstall=(), mods="/lib/modules"):
+def kernel_transaction(sy, cmd, reinstall=(), mods="/lib/modules", pkg_args=("--usepkgonly", "--getbinpkg"), env=None):
     """emerge a transaction that brings a new dist-kernel (a hardware layer's kernel binhost) together with its ZFS module.
 
-    The kernel's postinst builds an initramfs through installkernel/dracut BEFORE zfs-kmod for that kernel is merged (zfs-kmod depends on
+    The kernel's postinst builds an initramfs through installkernel/dracut BEFORE the zfs module package (sys-fs/zfs, USE=modules) for that kernel is merged (zfs-kmod depends on
     the kernel), and dracut's `zfs` module (forced by the live image's dracut config, and by encrypted-ZFS installs) dies with
     "Failed to find module 'zfs'" on the new kernel, which fails the kernel's postinst and with it the whole transaction. So the zfs
     module is omitted for the duration of the transaction, and every kernel that appeared in /lib/modules is then given its real initramfs
     (all dracut config again, zfs included, now that zfs.ko exists for it); a missing module is a hard error, never a silent
     initramfs without it.
 
-    `reinstall` = the layer's [kernel] reinstall list: module packages (sys-fs/zfs-kmod) that must be merged again from the kernel lane once the
+    `reinstall` = the layer's [kernel] reinstall list: module packages (sys-fs/zfs) that must be merged again from the kernel lane once the
     kernel is in. A kernel of the SAME version as the one already installed (the stock kernel-bin vs the layer's patched gentoo-kernel) does not
     trigger Portage's slot-operator rebuild, so the old zfs.ko stays under the old kernel and the new kernel has none. Binary-only: the lane
     publishes the module built against exactly that kernel, a source build here would be a bug."""
@@ -626,9 +709,9 @@ def kernel_transaction(sy, cmd, reinstall=(), mods="/lib/modules"):
         sy.write(DRACUT_KERNEL_TXN, "# horcrux-profile: only while a kernel layer's packages are merged (removed afterwards, the initramfs is rebuilt)\n"
                                     'omit_dracutmodules+=" zfs "\n')
     try:
-        sy.run(cmd, env={"PORTAGE_NICENESS": "10"})
+        sy.run(cmd, env={"PORTAGE_NICENESS": "10", **(env or {})})
         newk = [] if sy.dry else sorted(set(os.listdir(mods)) - before if os.path.isdir(mods) else ())
-        # zfs-kmod's postinst reinstalls the kernel through /usr/src/linux (dist-kernel_reinstall_initramfs): while that symlink still
+        # the zfs module package's postinst reinstalls the kernel through /usr/src/linux (dist-kernel_reinstall_initramfs): while that symlink still
         # names the stock kernel (the kernel's own postinst leaves it as-is when it points elsewhere) /boot/vmlinuz-<new release>,
         # System.map and config are overwritten with the STOCK kernel's files and the machine boots the unpatched kernel
         # against the new kernel's initramfs. Point it at the new kernel first.
@@ -637,8 +720,8 @@ def kernel_transaction(sy, cmd, reinstall=(), mods="/lib/modules"):
                 sy.run(["eselect", "kernel", "set", f"linux-{kr}"], check=False)
         # only when this transaction brought a kernel: a later `apply` of an installed machine (profile edit) has nothing to re-merge
         if reinstall and (sy.dry or newk):
-            sy.run(["emerge", "--oneshot", "--usepkgonly", "--getbinpkg", "--binpkg-respect-user-patches=n", "--quiet-build=y", "--with-bdeps=n", *reinstall],
-                   env={"PORTAGE_NICENESS": "10"})
+            sy.run(["emerge", "--oneshot", *pkg_args, "--binpkg-respect-user-patches=n", "--quiet-build=y", "--with-bdeps=n", *reinstall],
+                   env={"PORTAGE_NICENESS": "10", **(env or {})})
     finally:
         if not sy.dry and os.path.exists(DRACUT_KERNEL_TXN):
             os.remove(DRACUT_KERNEL_TXN)
@@ -657,11 +740,40 @@ def kernel_transaction(sy, cmd, reinstall=(), mods="/lib/modules"):
                                f"the machine would boot the wrong kernel against this initramfs")
 
 
-def apply(mp, layers, sy, install=False, sync=True, emerge_args=()):
-    """converge the running system (or the installer's chroot) to the profile; returns the generation record"""
+def apply(mp, layers, sy, install=False, sync=True, emerge_args=(), offline=None, stage_dir=None):
+    """converge the running system (or the installer's chroot) to the profile; returns the generation record.
+
+    offline: an offline payload directory (default at install: the profile's [offline] dir): no sync, --usepkgonly from its binpkgs.
+    stage_dir: `stage-offline`: a normal networked apply whose fetched binary packages and ::gentoo are kept in that directory."""
     errs = problems(mp, sy.bundle)
     if errs:
         raise RuntimeError("profile is invalid: " + "; ".join(errs))
+    if offline is None and install and not stage_dir and mp.get("offline", {}).get("dir"):
+        offline = bundle_path(sy.bundle, mp["offline"]["dir"])
+    off = offline_payload(offline) if offline else None
+    pkg_env = {}
+    if off:
+        want, have = off["manifest"].get("image_build_id", ""), image_build_id()
+        if want and have and want != have:
+            sy.log(f"WARNING: the offline payload was staged on image {want}, this system is {have}: packages may be missing")
+        if off["gentoo"]:
+            unpack_gentoo(sy, off["gentoo"])
+        elif not sy.dry and not os.path.isdir("/var/db/repos/gentoo/sys-apps"):
+            raise RuntimeError("offline install: no ::gentoo tree on this system and none in the offline payload")
+        sync = False
+        pkg_env = {"PKGDIR": off["binpkgs"], "FEATURES": "-getbinpkg"}
+        sy.log(f"offline install: binary packages from {off['binpkgs']} only, no repository sync")
+    if stage_dir:
+        ensure_dirs(os.path.join(stage_dir, "binpkgs"), public=True)
+        if not sy.dry:
+            # FEATURES=userfetch downloads as the portage user: a PKGDIR it can't write makes Portage fetch into a temp dir and drop the file
+            try:
+                shutil.chown(os.path.join(stage_dir, "binpkgs"), "root", "portage")
+                os.chmod(os.path.join(stage_dir, "binpkgs"), 0o2775)
+            except (LookupError, OSError) as e:
+                sy.log(f"stage-offline: could not give the portage group the payload's PKGDIR ({e})")
+        # buildpkg: the script/config packages built from the trusted overlays land in the payload as binary packages too
+        pkg_env = {"PKGDIR": os.path.join(stage_dir, "binpkgs"), "FEATURES": "buildpkg"}
     gen, prev = next_generation() if not sy.dry else (0, {})
     t0 = time.time()
     rec = {"generation": gen, "time": time.strftime("%FT%TZ", time.gmtime()), "profile_sha256": profile_hash(mp),
@@ -709,7 +821,9 @@ def apply(mp, layers, sy, install=False, sync=True, emerge_args=()):
     if SELF_ATOM not in atoms and (sy.run(["portageq", "best_visible", "/", SELF_ATOM], check=False, capture=True) or "").strip().startswith(SELF_ATOM.split("/")[0]):
         atoms.append(SELF_ATOM)          # this program, so later `horcrux-profile apply` runs come from the package
     rec["packages"] = atoms
-    base = ["emerge", "--update", "--newuse", "--getbinpkg", "--usepkg", "--select", "--noreplace", "--quiet-build=y", "--with-bdeps=n", *emerge_args]
+    pkg_args = ["--usepkgonly", "--getbinpkg=n"] if off else ["--getbinpkg", "--usepkg"]   # =n: images default to --getbinpkg
+    before = installed_cpvs() if stage_dir else set()
+    base = ["emerge", "--update", "--newuse", *pkg_args, "--select", "--noreplace", "--quiet-build=y", "--with-bdeps=n", *emerge_args]
     if any(lay.get("kernel", {}).get("binrepo") for lay in layers):
         # a hardware layer's kernel binhost lane (the Apple T2 kernel) builds gentoo-kernel with the layer's user patches (/etc/portage/patches), and
         # Portage ignores a binary package whose USER_PATCHES digest differs from the local one: the patch-set package installs in the same
@@ -719,33 +833,35 @@ def apply(mp, layers, sy, install=False, sync=True, emerge_args=()):
     if pre_atoms:
         # packages owning /etc/portage files (keywords, USE, licences) that the rest of the profile needs: Portage only sees those
         # files once they are installed, so they go in first, under the same binary-only rule
-        pre = sy.run(base + ["--pretend", "--verbose", "--color=n", *pre_atoms], check=False, capture=True)
+        pre = sy.run(base + ["--pretend", "--verbose", "--color=n", *pre_atoms], check=False, capture=True, env=pkg_env)
         if resolve_failed(pre):
             raise RuntimeError("the preinstall packages of the machine profile can't be resolved:\n" + resolve_failure(pre or ""))
         bad = forbidden_source_builds(source_builds(pre or ""), mp)
         if bad:
             raise RuntimeError("these would be compiled on this machine (no binary package on the binhosts): " + ", ".join(bad)
-                               + " - publish them on the binhost or list them in software.allow_source")
-        sy.run(base + pre_atoms, env={"PORTAGE_NICENESS": "10"})
+                               + " - publish them on the binhost or list them in software.allow_source" + source_build_detail(pre or "", bad))
+        sy.run(base + pre_atoms, env={"PORTAGE_NICENESS": "10", **pkg_env})
     if atoms:
-        pre = sy.run(base + ["--pretend", "--verbose", "--color=n", *atoms], check=False, capture=True)
+        pre = sy.run(base + ["--pretend", "--verbose", "--color=n", *atoms], check=False, capture=True, env=pkg_env)
         if resolve_failed(pre):
             # name EVERY missing keyword/USE/licence/unmask at once, in profile syntax, instead of one error per attempt
             au = sy.run(base + ["--pretend", "--color=n", "--autounmask=y", "--autounmask-write=n", "--autounmask-continue=n", *atoms],
-                        check=False, capture=True)
+                        check=False, capture=True, env=pkg_env)
             hints = autounmask_hints(au or "")
             if hints:
                 raise RuntimeError("the packages need these [portage.*] entries in the machine profile:\n" + format_hints(hints))
-            raise RuntimeError("the packages of the machine profile can't be resolved:\n" + resolve_failure(pre or ""))
+            raise RuntimeError("the packages of the machine profile can't be resolved"
+                               + (" from the offline payload (stage it again from this image)" if off else "") + ":\n" + resolve_failure(pre or ""))
         bad = forbidden_source_builds(source_builds(pre or ""), mp)
         if bad:
             raise RuntimeError("these would be compiled on this machine (no binary package on the binhosts): " + ", ".join(bad)
-                               + " - publish them on the binhost or list them in software.allow_source")
+                               + " - publish them on the binhost or list them in software.allow_source" + source_build_detail(pre or "", bad))
         kernel_layers = [lay for lay in layers if lay.get("kernel", {}).get("packages")]
         if kernel_layers:
-            kernel_transaction(sy, base + atoms, sorted({a for lay in kernel_layers for a in lay["kernel"].get("reinstall", [])}))
+            kernel_transaction(sy, base + atoms, sorted({a for lay in kernel_layers for a in lay["kernel"].get("reinstall", [])}),
+                               pkg_args=("--usepkgonly", "--getbinpkg=n") if off else ("--usepkgonly", "--getbinpkg"), env=pkg_env)
         else:
-            sy.run(base + atoms, env={"PORTAGE_NICENESS": "10"})
+            sy.run(base + atoms, env={"PORTAGE_NICENESS": "10", **pkg_env})
     for a in prev.get("packages", []):
         if a not in atoms and a != SELF_ATOM:
             sy.run(["emerge", "--deselect", a], check=False)
@@ -755,22 +871,33 @@ def apply(mp, layers, sy, install=False, sync=True, emerge_args=()):
                 sy.run(["emerge", "--unmerge", u], check=False)
     if not install:      # at install time the installer creates the users after this stage, then runs `apply --accounts-only`
         apply_accounts(mp, sy)
-    # 5. Wi-Fi (iwd known networks when iwd is the backend, NetworkManager keyfiles otherwise), files, services
+    # 5. Wi-Fi (a NetworkManager keyfile; without NetworkManager a wpa_supplicant.conf block), files, services
     for w in mp.get("wifi", []):
         psk = w.get("psk", "")
         if w.get("psk_file"):
             psk = open(bundle_path(sy.bundle, w["psk_file"])).read().strip()
-        iwd, nm = wifi_files(w, psk)
-        if os.path.isdir("/etc/iwd") or shutil.which("iwd") or os.path.exists("/usr/libexec/iwd"):
-            sy.write(f"/var/lib/iwd/{iwd_name(w['ssid'], not psk)}", iwd, 0o600)
-        sy.write(f"/etc/NetworkManager/system-connections/{re.sub(r'[^A-Za-z0-9_.-]', '_', w['ssid'])}.nmconnection", nm, 0o600)
+        wpa, nm = wifi_files(w, psk)
+        if os.path.isdir("/etc/NetworkManager") or shutil.which("NetworkManager"):
+            sy.write(f"/etc/NetworkManager/system-connections/{re.sub(r'[^A-Za-z0-9_.-]', '_', w['ssid'])}.nmconnection", nm, 0o600)
+        else:
+            conf = "/etc/wpa_supplicant/wpa_supplicant.conf"
+            cur = open(conf).read() if os.path.exists(conf) else "ctrl_interface=DIR=/run/wpa_supplicant GROUP=wheel\nupdate_config=1\n"
+            if 'ssid="%s"' % w["ssid"] not in cur:
+                sy.write(conf, cur.rstrip("\n") + "\n" + wpa, 0o600)
         sy.log(f"wifi {w['ssid']}: written")
     for f in mp.get("files", []):
         mode = int(str(f.get("mode", "0644")), 8)
-        data = f["content"] if "content" in f else open(bundle_path(sy.bundle, f["source"])).read()
+        if "content" in f:
+            data = f["content"]
+        else:
+            with open(bundle_path(sy.bundle, f["source"]), "rb") as fh:
+                data = fh.read()
         sy.write(f["path"], data, mode)
         if f.get("owner") and not sy.dry:
             sy.run(["chown", f["owner"], f["path"]])
+    if any(str(f.get("path", "")).startswith("/etc/env.d/") for f in mp.get("files", [])) and shutil.which("env-update"):
+        # /etc/env.d is only read through /etc/profile.env: without env-update an EDITOR/PATH file never reaches a login shell
+        sy.run(["env-update"], check=False)
     sv = mp.get("services", {})
     for lay in layers:
         for s in lay.get("services", {}).get("enable", []):
@@ -786,6 +913,12 @@ def apply(mp, layers, sy, install=False, sync=True, emerge_args=()):
                 os.remove("/etc/localtime")
             os.symlink(f"../usr/share/zoneinfo/{m['timezone']}", "/etc/localtime")
     rec["files"] = sorted(list(owned_files) + [f["path"] for f in mp.get("files", [])])
+    if off:
+        rec["offline"] = True
+    if stage_dir:
+        fetch_into_stage(sy, sorted(installed_cpvs() - before), pkg_env)
+        if not sy.dry:
+            finish_stage(sy, stage_dir)
     rec["seconds"] = round(time.time() - t0, 1)
     if not sy.dry:
         sy.write(f"{GEN_DIR}/{gen}.json", json.dumps(rec, indent=1, sort_keys=True) + "\n")
@@ -797,6 +930,102 @@ def apply(mp, layers, sy, install=False, sync=True, emerge_args=()):
         sy.write(f"{STATE}/profile.toml.applied", json.dumps(mp, indent=1, sort_keys=True, default=str) + "\n", 0o600)
     sy.log(f"generation {gen} applied in {rec['seconds']} s: {len(atoms)} packages, {len(rec['files'])} files")
     return rec
+
+
+def installed_cpvs(vdb="/var/db/pkg"):
+    """{'cat/pf'} of every installed package (the vdb directory names)"""
+    out = set()
+    try:
+        for c in os.listdir(vdb):
+            if os.path.isdir(os.path.join(vdb, c)) and not c.startswith("."):
+                out |= {f"{c}/{p}" for p in os.listdir(os.path.join(vdb, c)) if not p.startswith(("-MERGING-", "."))}
+    except OSError:
+        pass
+    return out
+
+
+def binrepo_caches():
+    """where Portage keeps binary packages fetched from each [binrepo] (`location`, default /var/cache/binhost/<name>)"""
+    locs, files = set(glob.glob("/var/cache/binhost/*")), []
+    for p in ("/etc/portage/binrepos.conf",):
+        files += [p] if os.path.isfile(p) else sorted(glob.glob(p + "/*.conf"))
+    for f in files:
+        try:
+            for l in open(f):
+                m = re.match(r"\s*location\s*=\s*(\S+)", l)
+                if m:
+                    locs.add(m.group(1))
+        except OSError:
+            pass
+    return sorted(d for d in locs if os.path.isdir(d))
+
+
+def collect_from_caches(sy, cpvs, pkgdir, vdb="/var/db/pkg"):
+    """copy the binary packages of `cpvs` from the binrepo caches into pkgdir (same <cat>/<pn>/<file> layout); returns the ones found.
+    When the installed package records its BUILD_ID, exactly that instance is taken (a cache can hold several builds of one version)."""
+    want, found = set(cpvs), set()
+    for d in binrepo_caches():
+        for p in sorted(glob.glob(os.path.join(d, "*", "*", "*.gpkg.tar"))):
+            cat, pn, fn = p.split(os.sep)[-3:]
+            m = re.match(r"^(.*)-([0-9]+)\.gpkg\.tar$", fn)
+            if not m or f"{cat}/{m.group(1)}" not in want or f"{cat}/{m.group(1)}" in found:
+                continue
+            try:
+                with open(os.path.join(vdb, cat, m.group(1), "BUILD_ID")) as f:
+                    if f.read().strip() != m.group(2):
+                        continue
+            except OSError:
+                pass
+            if not sy.dry:
+                ensure_dirs(os.path.join(pkgdir, cat, pn), public=True)
+                shutil.copy2(p, os.path.join(pkgdir, cat, pn, fn))
+            found.add(f"{cat}/{m.group(1)}")
+    return found
+
+
+def fetch_into_stage(sy, cpvs, env):
+    """`stage-offline`: Portage keeps binary packages it merged from a remote binhost in that binrepo's cache (/var/cache/binhost/<name>),
+    not in PKGDIR: copy exactly the versions this apply installed into the payload's PKGDIR, fetching any the cache lost (the ones
+    built here from the trusted overlays are already in PKGDIR via buildpkg)"""
+    pkgdir = env["PKGDIR"]
+    want = [c for c in cpvs if c not in installed_in_pkgdir(pkgdir)]
+    left = [c for c in want if c not in collect_from_caches(sy, want, pkgdir)]
+    if left:
+        sy.run(["emerge", "--fetchonly", "--getbinpkgonly", "--nodeps", "--oneshot", "--quiet=y", *[f"={c}" for c in left]], env=env)
+        collect_from_caches(sy, left, pkgdir)
+    miss = [c for c in want if c not in installed_in_pkgdir(pkgdir)] if not sy.dry else []
+    if miss:
+        raise RuntimeError("stage-offline: no binary package could be found for " + ", ".join(miss))
+
+
+def installed_in_pkgdir(pkgdir):
+    """{'cat/pf'} that have a binary package in pkgdir (multi-instance gpkg: <cat>/<pn>/<pf>-<build>.gpkg.tar, or <cat>/<pf>.tbz2)"""
+    out = set()
+    for p in glob.glob(os.path.join(pkgdir, "*", "*", "*.gpkg.tar")):
+        cat, pf = p.split(os.sep)[-3], re.sub(r"-[0-9]+\.gpkg\.tar$", "", os.path.basename(p))
+        out.add(f"{cat}/{pf}")
+    for p in glob.glob(os.path.join(pkgdir, "*", "*.tbz2")) + glob.glob(os.path.join(pkgdir, "*", "*", "*.xpak")):
+        cat = p.split(os.sep)[-2] if p.endswith(".tbz2") else p.split(os.sep)[-3]
+        pf = re.sub(r"\.tbz2$", "", os.path.basename(p)) if p.endswith(".tbz2") else re.sub(r"-[0-9]+\.xpak$", "", os.path.basename(p))
+        out.add(f"{cat}/{pf}")
+    return out
+
+
+def finish_stage(sy, d):
+    """after a `stage-offline` apply: index the fetched binary packages, pack ::gentoo, record which image it was staged on"""
+    b = os.path.join(d, "binpkgs")
+    sy.run(["emaint", "binhost", "--fix"], check=False, env={"PKGDIR": b})
+    if not os.path.isfile(os.path.join(b, "Packages")):        # nothing was fetched (the image already had everything)
+        sy.write(os.path.join(b, "Packages"), "")
+    g = os.path.join(d, "gentoo.tar.xz")
+    sy.run(["tar", "-C", "/var/db/repos/gentoo", "--exclude=./.git", "--exclude=./distfiles", "--exclude=./packages",
+            "-cJf", g + ".new", "."], env={"XZ_OPT": "-T0 -6"})
+    os.replace(g + ".new", g)
+    n = len([x for x in glob.glob(os.path.join(b, "**", "*"), recursive=True) if x.endswith((".gpkg.tar", ".tbz2", ".xpak"))])
+    man = {"image_build_id": image_build_id(), "staged": time.strftime("%FT%TZ", time.gmtime()), "binary_packages": n,
+           "bytes": sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fn in os.walk(d) for f in fn)}
+    sy.write(os.path.join(d, OFFLINE_MANIFEST), json.dumps(man, indent=1, sort_keys=True) + "\n")
+    sy.log(f"offline payload {d}: {n} binary packages, {man['bytes'] // (1 << 20)} MiB (image {man['image_build_id'] or '?'})")
 
 
 # ------------------------------------------------------------------------------------------------ CLI
@@ -820,6 +1049,10 @@ def main(argv=None):
     a_apply.add_argument("--no-sync", action="store_true")
     a_apply.add_argument("--dry-run", action="store_true")
     a_apply.add_argument("--accounts-only", action="store_true", help="only group memberships and ssh keys (the installer runs this once the users exist)")
+    a_apply.add_argument("--offline", default=None, metavar="DIR", help="offline payload (binpkgs/ + gentoo.tar.xz): no sync, binary packages from DIR only")
+    so = sub.add_parser("stage-offline", help="on a NETWORKED throw-away copy of the image: apply --install and keep everything it fetched "
+                                             "in DIR, the payload a later offline install uses ([offline] dir)")
+    so.add_argument("dir")
     sub.add_parser("generations")
     rb = sub.add_parser("rollback")
     rb.add_argument("generation", type=int)
@@ -858,12 +1091,15 @@ def main(argv=None):
         for l in plan(mp, layers, state) or ["(nothing to change)"]:
             print(l)
         return 0
-    sy = Sys(bundle, dry=a.dry_run)
+    sy = Sys(bundle, dry=getattr(a, "dry_run", False))
     try:
-        if a.accounts_only:
+        if getattr(a, "accounts_only", False):
             apply_accounts(mp, sy)
             return 0
-        apply(mp, layers, sy, install=a.install, sync=not a.no_sync)
+        if a.cmd == "stage-offline":
+            apply(mp, layers, sy, install=True, sync=True, stage_dir=os.path.abspath(a.dir))
+            return 0
+        apply(mp, layers, sy, install=a.install, sync=not a.no_sync, offline=a.offline)
     except RuntimeError as e:
         print("horcrux-profile: " + str(e), file=sys.stderr)
         return 1

@@ -1,0 +1,37 @@
+#!/bin/sh
+# sshd-run: what both inits start as "the SSH service" (OpenRC /etc/init.d/sshd, systemd patronus-sshd.service).
+#  1. privilege-separation directory (/run is tmpfs);
+#  2. host keys in /etc/ssh (the /etc overlay lives on /data, so they survive image upgrades). A key that is missing is first carried over
+#     from the unit's dropbear key of the same type (dropbearconvert: SAME key, so known_hosts entries keep matching), and only
+#     generated when there is none (ed25519/ecdsa; RSA only by migration: nobody needs a new RSA key);
+#  3. an empty key-revocation list when the fleet CA drop-in names one (sshd refuses to start without it);
+#  4. `sshd -t`: a configuration that fails the check is replaced by sshd_config.safe for this start and logged loudly, so a bad
+#     drop-in never leaves the unit without ssh (the boot guard would otherwise have to revert the whole image for it).
+# Then exec sshd in the foreground (the init supervises it); logs go to syslog (/var/log/messages, auth.* lines).
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+log() { logger -t sshd-run -p auth.notice "$*" 2>/dev/null; echo "sshd-run: $*" >&2; }
+mkdir -p /run/sshd /etc/ssh/sshd_config.d; chmod 755 /run/sshd
+for t in ed25519 ecdsa rsa; do
+  k=/etc/ssh/ssh_host_${t}_key; d=/etc/dropbear/dropbear_${t}_host_key
+  if [ ! -s "$k" ]; then
+    rm -f "$k.new"
+    if [ -s "$d" ] && dropbearconvert dropbear openssh "$d" "$k.new" >/dev/null 2>&1 && [ -s "$k.new" ]; then how="migrated from dropbear"
+    elif [ "$t" != rsa ] && ssh-keygen -q -t "$t" -N '' -f "$k.new" >/dev/null 2>&1; then how=generated
+    else rm -f "$k.new" "$k.new.pub"; continue; fi
+    chmod 600 "$k.new"; rm -f "$k.new.pub"; mv "$k.new" "$k"
+    log "host key $t $how: $(ssh-keygen -l -f "$k" 2>/dev/null)"
+  fi
+  [ -s "$k.pub" ] || ssh-keygen -y -f "$k" > "$k.pub" 2>/dev/null
+done
+sync
+if grep -rhs '^RevokedKeys[[:space:]]' /etc/ssh/sshd_config.d/ | grep /var/lib/ctg-ssh-ca/krl >/dev/null; then
+  [ -f /var/lib/ctg-ssh-ca/krl ] || { mkdir -p /var/lib/ctg-ssh-ca; ssh-keygen -q -k -f /var/lib/ctg-ssh-ca/krl 2>/dev/null; chmod 644 /var/lib/ctg-ssh-ca/krl; }
+fi
+cfg=/etc/ssh/sshd_config
+if ! err=$(/usr/sbin/sshd -t -f "$cfg" 2>&1); then
+  log "CONFIGURATION INVALID ($(echo "$err" | tr '\n' ' ')): starting with /usr/share/patronus/sshd_config.safe"
+  cfg=/usr/share/patronus/sshd_config.safe
+  /usr/sbin/sshd -t -f "$cfg" || log "the safe configuration failed too"
+fi
+echo "$cfg" > /run/sshd.config
+exec /usr/sbin/sshd -D -f "$cfg"

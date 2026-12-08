@@ -44,6 +44,10 @@ class A11yConfig(unittest.TestCase):
             if p.get("use"):
                 self.assertIn(p["use"], use_all, p["id"])
         self.assertIn("use", next(p for p in CFG["pages"] if p["id"] == "reverse-proxy"))
+        # intrusion-detection cannot be in USE_ALL (its Suricata/Snort dependency is in no binhost): its pages skip on a 404 instead
+        self.assertNotIn("intrusion-detection", use_all)
+        for pid in ("ids", "ids-alerts"):
+            self.assertTrue(next(p for p in CFG["pages"] if p["id"] == pid).get("skip_if_not_built"), pid)
 
 
 if __name__ == "__main__":

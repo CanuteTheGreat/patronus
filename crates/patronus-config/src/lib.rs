@@ -10,13 +10,17 @@ pub mod apply;
 pub mod dashboard;
 pub mod declarative;
 pub mod defaults;
+pub mod hasync;
+pub mod logview;
 pub mod mgmt;
 pub mod migrate;
+pub mod nic_identity;
 pub mod policy;
 pub mod seg;
 pub mod seg_wifi;
 pub mod seg_wifi_chan;
 pub mod store;
+pub mod updates;
 pub mod webui;
 
 pub use applier::{Applier, ApplierOutcome, ApplierRegistry, ApplyReport, ApplyRunReport, Phase};

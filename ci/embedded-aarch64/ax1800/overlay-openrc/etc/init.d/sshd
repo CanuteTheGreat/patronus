@@ -1,0 +1,7 @@
+#!/sbin/openrc-run
+description="OpenSSH server (Patronus embedded build, same sshd as the full tier)"
+command=/usr/libexec/patronus/sshd-run
+supervisor=supervise-daemon
+respawn_delay=2
+depend() { need net; }
+start_post() { echo "$(cut -d' ' -f1 /proc/uptime) sshd-up" >> /tmp/boot-times; }

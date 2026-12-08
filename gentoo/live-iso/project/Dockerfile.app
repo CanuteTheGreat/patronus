@@ -19,7 +19,25 @@ RUN --mount=type=cache,target=/cache/target --mount=type=cache,target=/usr/local
     ver=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1); [ -n "$ver" ]; \
     cp -a gentoo/net-firewall/patronus/files/. $P/payload/files/; \
     cp -a gentoo/acct-group gentoo/acct-user gentoo/sec-keys $P/repo/; \
+    cp -a gentoo/net-misc $P/repo/; \
+    cp -a gentoo/net-firewall/patronus-motd $P/repo/net-firewall/; \
     cp gentoo/live-iso/project/image/patronus-image.ebuild $P/repo/net-firewall/patronus/patronus-${ver}_p${IMAGE_BUILD:-$(date -u +%Y%m%d)}.ebuild
+# Horcrux guest agent (static musl, x86_64 only): lets a Horcrux host see the router's hibernate readiness and ask it to hibernate (or,
+# when it cannot, shut down cleanly through the same channel) at host shutdown. Pinned to a Horcrux commit; staged under
+# payload/guest-agent/ (binary + the OpenRC script, systemd unit and config that Horcrux ships) and installed by the image ebuild.
+ARG HORCRUX_AGENT_REF=ec7e098ae507e8d946e9de96721f429c96b59926
+RUN --mount=type=cache,target=/cache/hxagent --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
+    set -e; [ "$(uname -m)" = x86_64 ] || { echo "guest agent: x86_64 images only"; exit 0; }; \
+    apt-get update && apt-get install -y --no-install-recommends musl-tools git && rm -rf /var/lib/apt/lists/*; \
+    rustup target add x86_64-unknown-linux-musl; \
+    rm -rf /tmp/hx && git init -q /tmp/hx && cd /tmp/hx && git remote add origin https://github.com/CanuteTheGreat/horcrux.git \
+      && git fetch -q --depth 1 origin "${HORCRUX_AGENT_REF}" && git checkout -q FETCH_HEAD; \
+    CARGO_TARGET_DIR=/cache/hxagent CARGO_BUILD_JOBS=${JOBS} cargo build --release --locked -p horcrux-guest-tools --target x86_64-unknown-linux-musl; \
+    G=/out/usr/share/patronus-image/payload/guest-agent; mkdir -p $G; \
+    cp /cache/hxagent/x86_64-unknown-linux-musl/release/horcrux-guest-agent $G/; strip $G/horcrux-guest-agent; \
+    cp packaging/linux/horcrux-guest-agent.initd packaging/linux/horcrux-guest-agent.service packaging/linux/guest-tools.conf $G/; \
+    [ -x $G/horcrux-guest-agent ]
+
 # The application stage only STAGES the product (binaries + the real ebuild's files/ directory + an image-local Portage repository).
 # common/setup-rootfs.sh runs /usr/libexec/project-image-packages (project/overlay) while the Portage tree is still present, and that
 # emerges net-firewall/patronus from the staged payload: every file of the product ends up owned by a package on the installed system.

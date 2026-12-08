@@ -66,6 +66,11 @@ pub const LAN_TABLES: &[&str] = &[
     "openvpn_clients",
     "openvpn_pki",
     "ids_rules",
+    "ids_sources",
+    "ids_policies",
+    "ids_overrides",
+    "ids_suppress",
+    "ids_ifaces",
     "frr_bgp_neighbors",
     "frr_bgp_networks",
     "frr_ospf_interfaces",
@@ -81,6 +86,7 @@ pub const LAN_TABLES: &[&str] = &[
     // signed plugins (USE=plugins)
     "plugin_keys",
     "plugins",
+    "plugin_settings",
     // device segmentation (lane s, USE=segmentation): groups before devices
     "seg_groups",
     "seg_devices",
@@ -986,6 +992,8 @@ pub fn appliers_with(env: LanEnv) -> Vec<Arc<dyn patronus_config::Applier>> {
     v.push(Arc::new(crate::ssh::SshApplier::new(env.clone())));
     #[cfg(feature = "dns")]
     v.push(Arc::new(crate::ddns::DdnsApplier::new(env.clone())));
+    // after DHCP/RA: it adjusts the lifetimes of the prefixes those daemons advertise
+    v.push(Arc::new(crate::v6follow::V6FollowApplier::new(env.clone())));
     #[cfg(feature = "ha")]
     v.push(Arc::new(crate::ha::HaApplier::new(env.clone())));
     #[cfg(feature = "qos")]
@@ -1005,6 +1013,8 @@ pub fn appliers_with(env: LanEnv) -> Vec<Arc<dyn patronus_config::Applier>> {
     v.push(Arc::new(crate::udprelay::UdpRelayApplier::default()));
     #[cfg(feature = "tailscale")]
     v.push(Arc::new(crate::tailscale::TailscaleApplier::default()));
+    #[cfg(feature = "kea-ddns")]
+    v.push(Arc::new(crate::keaddns::KeaDdnsApplier::default()));
     #[cfg(feature = "nat64")]
     v.push(Arc::new(crate::nat64::Nat64Applier::default()));
     #[cfg(feature = "l2tp")]
@@ -1035,8 +1045,9 @@ pub fn appliers_with(env: LanEnv) -> Vec<Arc<dyn patronus_config::Applier>> {
     v.push(Arc::new(crate::edge::EdgeApplier::default()));
     #[cfg(feature = "plugins")]
     v.push(Arc::new(crate::plugins::PluginsApplier::default()));
-    let _ = env;
-    v
+    // HA passive standby: the appliers that serve clients or could take over idle while
+    // `ha.standby = passive` (crate::ha_standby)
+    crate::ha_standby::hold_all(v, &env.services)
 }
 
 #[cfg(test)]

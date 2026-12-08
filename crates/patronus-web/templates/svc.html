@@ -18,6 +18,9 @@
     <p class="page-subtitle">{{ blurb }}</p>
 </div>
 
+{% if slug == "ids" %}
+<p class="text-sm"><a id="ids-alerts-link" href="/svc/ids/alerts">Alert browser: search, top talkers, one-click suppress</a></p>
+{% endif %}
 <div id="svc-error" class="alert-error" style="display:none"></div>
 
 <div class="card" id="svc-settings-card" style="display:none">
@@ -111,7 +114,13 @@
             const tr = document.createElement('tr');
             const th = document.createElement('th'); th.textContent = k.replace(/_/g, ' '); tr.appendChild(th);
             const td = document.createElement('td');
-            if (Array.isArray(v) && v.every(x => typeof x === 'string')) {
+            if (SLUG === 'ids' && k === 'rule_sets' && Array.isArray(v)) {
+                td.appendChild(idsRuleSetTable(v));
+            } else if (SLUG === 'ids' && k === 'alerts' && Array.isArray(v)) {
+                td.appendChild(idsAlertTable(v));
+            } else if (SLUG === 'ids' && k === 'last_rule_update') {
+                td.textContent = v ? new Date(v * 1000).toLocaleString() : 'never';
+            } else if (Array.isArray(v) && v.every(x => typeof x === 'string')) {
                 if (v.length === 0) td.textContent = '-';
                 else { const pre = document.createElement('pre'); pre.className = 'svc-pre'; pre.textContent = v.join('\n'); td.appendChild(pre); }
             } else if (v !== null && typeof v === 'object') {
@@ -119,7 +128,26 @@
             } else td.textContent = renderValue(v);
             tr.appendChild(td); t.appendChild(tr);
         }
-        box.appendChild(t);
+        const sw = document.createElement('div'); sw.className = 'svc-scroll'; sw.appendChild(t); box.appendChild(sw);
+    }
+    function idsTable(head, rows) {
+        const t = document.createElement('table'); t.className = 'lan';
+        const hr = document.createElement('tr');
+        for (const h of head) { const th = document.createElement('th'); th.textContent = h; hr.appendChild(th); }
+        t.appendChild(hr);
+        for (const r of rows) { const tr = document.createElement('tr'); for (const c of r) { const td = document.createElement('td'); td.textContent = c; tr.appendChild(td); } t.appendChild(tr); }
+        const w = document.createElement('div'); w.style.overflowX = 'auto'; w.appendChild(t); return w;
+    }
+    function idsWhen(t) { return t ? new Date(t * 1000).toLocaleString() : '-'; }
+    function idsRuleSetTable(v) {
+        if (!v.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'No rule sets configured.'; return p; }
+        return idsTable(['Rule set', 'In use', 'State', 'Rules', 'Last updated', 'Licence', 'Detail'],
+            v.map(s => [s.name + ' (' + s.key + ')', s.enabled ? 'yes' : 'no', s.status, s.rules || '-', idsWhen(s.updated_at), s.licence || '-', s.message || '']));
+    }
+    function idsAlertTable(v) {
+        if (!v.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'No alerts yet.'; return p; }
+        return idsTable(['Time', 'Rule', 'From', 'To', 'Result'],
+            v.slice().reverse().map(a => [a.time, a.signature, a.src, a.dst, a.action]));
     }
     async function svcSaveSettings(ev) {
         ev.preventDefault();
@@ -134,7 +162,7 @@
         const t = document.createElement('table'); t.className = 'lan';
         const head = document.createElement('tr');
         for (const f of c.fields) { const th = document.createElement('th'); th.textContent = f.label; head.appendChild(th); }
-        head.appendChild(document.createElement('th')); t.appendChild(head);
+        const ath = document.createElement('th'); ath.textContent = 'Actions'; head.appendChild(ath); t.appendChild(head);
         for (const row of rows) {
             const tr = document.createElement('tr'); tr.dataset.id = row.id;
             for (const f of c.fields) {
@@ -246,6 +274,34 @@
         }
         renderStatus(d.status);
         if (SLUG === 'revproxy') revproxyExtras(d);
+        if (SLUG === 'kea-ddns') keaDdnsRecords();
+    }
+    async function keaDdnsRecords() {
+        let box = document.getElementById('kea-ddns-records');
+        if (!box) {
+            box = document.createElement('div'); box.id = 'kea-ddns-records'; box.className = 'card';
+            document.getElementById('svc-status-card').before(box);
+        }
+        box.textContent = '';
+        const h = document.createElement('div'); h.className = 'card-header';
+        const h2 = document.createElement('h2'); h2.className = 'card-title'; h2.textContent = 'Registered names'; h.appendChild(h2); box.appendChild(h);
+        const r0 = await api('POST', '/api/svc/kea-ddns/action/records', {});
+        if (!r0) return;
+        // an answer without a list (a reload cut the request short) is an empty list, not a script error
+        const r = {names: Array.isArray(r0.names) ? r0.names : [], total: r0.total || 0, truncated: !!r0.truncated};
+        const scroll = document.createElement('div'); scroll.className = 'svc-scroll'; scroll.tabIndex = 0; scroll.setAttribute('role', 'region'); scroll.setAttribute('aria-label', 'Registered names');
+        const t = document.createElement('table'); t.className = 'lan'; t.id = 'kea-ddns-table';
+        const head = document.createElement('tr');
+        for (const x of ['Name', 'Type', 'Value', 'TTL (s)']) { const th = document.createElement('th'); th.textContent = x; head.appendChild(th); }
+        t.appendChild(head);
+        for (const n of r.names) {
+            const tr = document.createElement('tr'); tr.dataset.name = n.name;
+            for (const v of [n.name, n.type, n.value, String(n.ttl)]) { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); }
+            t.appendChild(tr);
+        }
+        scroll.appendChild(t); box.appendChild(scroll);
+        if (!r.names.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'No names registered yet (local mode lists what the built-in receiver holds; an external server keeps its own records).'; box.appendChild(p); }
+        if (r.truncated) { const p = document.createElement('p'); p.className = 'svc-help'; p.textContent = 'Only the first ' + r.names.length + ' of ' + r.total + ' are listed.'; box.appendChild(p); }
     }
     async function revproxyExtras(d) {
         let box = document.getElementById('rp-problems');

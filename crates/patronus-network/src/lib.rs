@@ -22,7 +22,9 @@ pub mod interfaces;
 pub mod lan;
 pub mod linkstate;
 pub mod netconf;
+pub mod nic_names;
 pub mod overlay;
+pub mod relay;
 pub mod routes;
 pub mod services;
 pub mod supervise;
@@ -30,6 +32,7 @@ pub mod sysauth;
 pub mod sysctl;
 pub mod sysops;
 pub mod system_dhcpcd;
+pub mod update_channel;
 pub mod uplink_probe;
 pub mod vpn;
 
@@ -78,6 +81,8 @@ pub mod ipsec_xfrm;
 
 #[cfg(feature = "dns")]
 pub mod dns;
+#[cfg(feature = "dns")]
+pub mod dnsfilter;
 
 #[cfg(feature = "dns")]
 pub mod ddns;
@@ -94,8 +99,14 @@ pub mod shaping;
 
 #[cfg(feature = "ha")]
 pub mod ha;
+#[cfg(feature = "ha")]
+pub mod ha_maint;
+pub mod ha_standby;
+#[cfg(feature = "ha")]
+pub mod ha_sync;
 
 pub mod svc;
+pub mod v6follow;
 pub mod wol;
 
 #[cfg(feature = "sdwan-edge")]
@@ -109,6 +120,8 @@ pub mod netflow;
 
 #[cfg(feature = "igmp")]
 pub mod igmp;
+#[cfg(feature = "kea-ddns")]
+pub mod keaddns;
 #[cfg(feature = "mdns")]
 pub mod mdns;
 #[cfg(feature = "tailscale")]
@@ -125,6 +138,8 @@ pub mod guest;
 pub mod l2tp;
 #[cfg(feature = "plugins")]
 pub mod packages;
+#[cfg(feature = "plugins")]
+pub mod plugin_settings;
 #[cfg(feature = "plugins")]
 pub mod plugins;
 #[cfg(feature = "web-proxy")]
@@ -147,6 +162,10 @@ pub mod wireless;
 
 #[cfg(feature = "intrusion-detection")]
 pub mod ids;
+#[cfg(feature = "intrusion-detection")]
+pub mod ids_alerts;
+#[cfg(feature = "intrusion-detection")]
+pub mod ids_sets;
 
 #[cfg(feature = "dynamic-routing")]
 pub mod frr;
@@ -186,7 +205,8 @@ pub fn vpn_appliers() -> Vec<std::sync::Arc<dyn patronus_config::Applier>> {
     v.push(std::sync::Arc::new(wireguard::WireGuardApplier::default()));
     #[cfg(feature = "ipsec")]
     v.push(std::sync::Arc::new(ipsec::IpsecApplier::default()));
-    v
+    // HA passive standby: VPNs idle while `ha.standby = passive` (crate::ha_standby)
+    ha_standby::hold_all(v, &lan::LanEnv::system().services)
 }
 
 #[cfg(feature = "dns")]

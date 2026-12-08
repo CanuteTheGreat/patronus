@@ -53,8 +53,9 @@ CLI=${AP_CLI:-hostapd_cli}
 CTRL=${AP_CTRL:-/run/hostapd}
 PIDF=${AP_STEER_PID:-/run/patronus-ap-steer.pid}
 num() { case "$1" in ''|*[!0-9-]*) echo "$2";; -) echo "$2";; *) echo "$1";; esac; }
-say() { echo "ap-steer: $*"; logger -t patronus-ap-steer "$*" 2>/dev/null; true; }
 now() { echo "${AP_STEER_NOW:-$(date +%s)}"; }
+ts() { date -d "@${t:-$(now)}" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date '+%Y-%m-%d %H:%M:%S'; }   # every log line carries its time
+say() { echo "$(ts) ap-steer: $*"; logger -t patronus-ap-steer "$*" 2>/dev/null; true; }
 since() { [ "${1:-0}" -gt 0 ] && echo $((t - $1)) || echo 999999999; }   # seconds since an epoch (0 = never)
 on() { case "${1:-0}" in 1|yes|on|true) return 0;; esac; return 1; }
 settings() {
@@ -72,7 +73,20 @@ settings() {
   HMAX=$(num "${AP_STEER_HISTORY:-}" 500); FRESH=$((IVL * 4 + 60))
   on "${AP_BSS_TRANSITION:-1}" && BTMON=1 || BTMON=0; on "${AP_RRM:-1}" && RRMON=1 || RRMON=0
   on "${AP_BANDSTEER:-1}" && BAND=1 || BAND=0; BSIG=$(num "${AP_BANDSTEER_SIGNAL:-}" -60)
-  BMIN5=$(num "${AP_BANDSTEER_MIN5:-}" -70); BBUSY=$(num "${AP_BANDSTEER_BUSY:-}" 0); BAFTER=$(num "${AP_BANDSTEER_AFTER:-}" 120); }
+  BMIN5=$(num "${AP_BANDSTEER_MIN5:-}" -70); BBUSY=$(num "${AP_BANDSTEER_BUSY:-}" 0); BAFTER=$(num "${AP_BANDSTEER_AFTER:-}" 120)
+  # active steering (docs 12.18c): stations IN USE are moved when their signal stays poor and another unit is clearly better
+  on "${AP_STEER_ACTIVE:-1}" && ACT=1 || ACT=0; ACTIVL=$(num "${AP_STEER_ACTIVE_INTERVAL:-}" 5)
+  [ "$ACTIVL" -ge 1 ] || ACTIVL=5
+  ASIG5=$(num "${AP_STEER_ACTIVE_SIGNAL5:-}" -70); ASIG24=$(num "${AP_STEER_ACTIVE_SIGNAL24:-}" -72); APOOR=$(num "${AP_STEER_ACTIVE_POOR:-}" -78)
+  AAFTER=$(num "${AP_STEER_ACTIVE_AFTER:-}" 15); AMARGIN=$(num "${AP_STEER_ACTIVE_MARGIN:-}" 10); ALEGMARGIN=$(num "${AP_STEER_ACTIVE_LEGACY_MARGIN:-}" 15)
+  AMINOTHER=$(num "${AP_STEER_ACTIVE_MIN_OTHER:-}" -75); ABTMEVERY=$(num "${AP_STEER_ACTIVE_BTM_EVERY:-}" 45); ABTMMAX=$(num "${AP_STEER_ACTIVE_BTM_MAX:-}" 900)
+  AESC=$(num "${AP_STEER_ACTIVE_ESCALATE:-}" 25); ATIMER=$(num "${AP_STEER_ACTIVE_TIMER:-}" 10); AKICK=$(num "${AP_STEER_ACTIVE_KICK_EVERY:-}" 300)
+  ABLOCK=$(num "${AP_STEER_ACTIVE_BLOCK:-}" 20); ASETTLE=$(num "${AP_STEER_ACTIVE_SETTLE:-}" 60); AHOLD=$(num "${AP_STEER_ACTIVE_HOLD:-}" 600)
+  AREPFRESH=$(num "${AP_STEER_ACTIVE_REPORT_FRESH:-}" 90); ADECEVERY=$(num "${AP_STEER_DECISION_EVERY:-}" 60); ADECMAX=$(num "${AP_STEER_DECISIONS:-}" 3000)
+  RTPPS=$(num "${AP_STEER_RT_PPS:-}" 8); RTSIZE=$(num "${AP_STEER_RT_SIZE:-}" 500); RTHOLD=$(num "${AP_STEER_RT_HOLD:-}" 60)
+  RTSIG=$(num "${AP_STEER_RT_SIGNAL:-}" -72); RTAFTER=$(num "${AP_STEER_RT_AFTER:-}" 5); RTMARGIN=$(num "${AP_STEER_RT_MARGIN:-}" 8)
+  RTBTMEVERY=$(num "${AP_STEER_RT_BTM_EVERY:-}" 20); RTBTMMAX=$(num "${AP_STEER_RT_BTM_MAX:-}" 300); RTPSEEN=$(num "${AP_STEER_RT_PEER_FRESH:-}" 7200)
+  on "${AP_STEER_ACTIVE_LEGACY:-1}" && ALEG=1 || ALEG=0; on "${AP_STEER_DRYRUN:-0}" && DRY=1 || DRY=0; }
 
 hist() { # EVENT MAC BSS SIGNAL DETAIL: one history line (JSON) + syslog
   mkdir -p "$DB"; d=$(echo "$5" | tr -d '"\\')
@@ -184,7 +198,10 @@ cand_for() { # BSS [BSSID] -> neighbor= arguments for bss_tm_req (other units' B
 
 capab() { # MAC BSS CONNECTED -> "btm bcn" (cached per association): 802.11v BSS transition (extended capabilities bit
   # 19), 802.11k beacon report passive|active|table (RRM enabled capabilities byte 0 bits 4-6)
-  a=$((t - $3)); if [ -f "$SD/cap-$1" ]; then read -r ca cb cr < "$SD/cap-$1"; d=$((ca - a)); [ ${d#-} -le 5 ] && { echo "$cb $cr"; return; }; fi
+  # The cache is per station (MAC), keyed by when its association started. Only a NEWER association (a roam back, a
+  # rejoin) is a new one: a station listed on two BSSs at once (a stale entry on the other band/SSID, with an older
+  # start) must not reset it, or every round looks like a new association, drops norep and repeats the beacon request.
+  a=$((t - $3)); if [ -f "$SD/cap-$1" ]; then read -r ca cb cr < "$SD/cap-$1"; d=$((ca - a)); [ "$d" -ge -5 ] && { echo "$cb $cr"; return; }; fi
   rm -f "$SD/norep-$1"
   s=$($CLI -p "$CTRL" -i "$2" sta "$1" 2>/dev/null); ec=$(echo "$s" | sed -n 's/^ext_capab=//p'); rr=$(echo "$s" | sed -n 's/^rrm_enabled_capab=//p')
   btm=0; x=$(echo "$ec" | cut -c5-6); case "$x" in [0-9a-fA-F][0-9a-fA-F]) [ $(( 0x$x & 8 )) -ne 0 ] && btm=1;; esac
@@ -322,6 +339,8 @@ round() {
     if [ $weak = 1 ]; then [ "$ws" -gt 0 ] || ws=$t; else ws=0; [ "$hu" -le "$t" ] && nr=0; fi
     idle=0; if [ "$bp" -ge 0 ] && [ "$bytes" -ge "$bp" ] && [ "$t" -gt "$tp" ]; then
       [ $(( (bytes - bp) * 8 / 1000 / (t - tp) )) -lt "$IDLE" ] && idle=1; fi
+    # a call (act pass: small packets both ways) is never idle, whatever its bit rate
+    if [ -f "$SD/rtp-$m" ]; then read -r x1 x2 x3 x4 x5 < "$SD/rtp-$m"; [ "${x3:-0}" -gt 0 ] && [ $((t - x3)) -lt "$RTHOLD" ] && idle=0; fi
     # last traffic: a station seen for the first time counts as busy now
     { [ $idle = 1 ] && [ "$la" -gt 0 ]; } || la=$t
     fast=0; [ "$ar" -gt 0 ] && [ $((t - ar)) -le 300 ] && fast=1
@@ -386,9 +405,20 @@ round() {
     read -r ba bn bh bm bq < "$f"; [ "$bh" -gt "$t" ] || [ $((ba + RETRY)) -gt "$t" ] || [ "$bm" -gt 0 ] \
       || rm -f "$f" "$SD/c5-$m" "$SD/rep5-$m"; done
   [ -f "$DB/seen5" ] && [ "$(wc -l < "$DB/seen5")" -gt 2400 ] && tail -n 2000 "$DB/seen5" > "$DB/seen5.new" && mv "$DB/seen5.new" "$DB/seen5"
-  trim_hist; status_json > "$SD/status.json.new" && mv "$SD/status.json.new" "$SD/status.json"; chmod 644 "$SD/status.json" 2>/dev/null
+  gwcache; trim_hist; status_json > "$SD/status.json.new" && mv "$SD/status.json.new" "$SD/status.json"; chmod 644 "$SD/status.json" 2>/dev/null
   true; }
 
+gwcache() { # docs 12.18c: what ap-event's post-roam nudge needs, ready before the roam: "EPOCH GWIP GWMAC ROUTER6 ROUTER6MAC" ('-' = not known)
+  # in $OUTD/gw-cache, from this unit's own default route and neighbour table. The gateway's neighbour entry is kept alive (a ping every
+  # round) and, when it is missing or failed, resolved at once: without it there is nothing true to tell a roaming station.
+  case "${AP_L2_NUDGE:-1}" in 0|no|off|false) rm -f "$OUTD/gw-cache"; return 0;; esac
+  br=${AP_L2_NUDGE_IF:-br-lan}; IPC=${AP_IP:-ip}; PINGC=${AP_PING:-ping}
+  gw=$($IPC route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
+  [ -n "$gw" ] || { rm -f "$OUTD/gw-cache"; return 0; }
+  gmac() { $IPC neigh show "$gw" dev "$br" 2>/dev/null | awk '/FAILED|INCOMPLETE/ { next } { for (i = 1; i < NF; i++) if ($i == "lladdr") { print $(i + 1); exit } }'; }
+  gm=$(gmac); if [ -z "$gm" ]; then $PINGC -c 1 -W 1 "$gw" > /dev/null 2>&1; gm=$(gmac); else $PINGC -c 1 -W 1 "$gw" > /dev/null 2>&1 & fi
+  r6=$($IPC -6 neigh show dev "$br" 2>/dev/null | awk '/FAILED|INCOMPLETE/ { next } /^fe80:/ && /router/ { for (i = 1; i < NF; i++) if ($i == "lladdr") { print $1, $(i + 1); exit } }')
+  set -- $r6; echo "$t $gw ${gm:--} ${1:--} ${2:--}" > "$OUTD/gw-cache.new" && mv "$OUTD/gw-cache.new" "$OUTD/gw-cache"; }
 status_json() { # for the Wi-Fi page (apwifi.rs steer_status)
   peers_known && { a=true; r="steering"; } || { a=false; r=$(why_not); }
   in_quiet && q=true || q=false
@@ -436,10 +466,280 @@ status() { settings; t=$(now)
     [ "$bh" -gt "$t" ] && echo "stays on 2.4 GHz: ${f##*/band-} for $((bh - t)) s more (came back $bn time(s) in a row)"; done
   [ -f "$DB/history" ] && { echo "last steps:"; tail -n 10 "$DB/history"; }; true; }
 
+# ---- active steering (docs 12.18c) -------------------------------------------------------------------------------------
+# A station IN USE that stays poor on this unit while another unit is clearly better is moved within seconds, not after
+# AP_STEER_AFTER (10 min, idle only). Every AP_STEER_ACTIVE_INTERVAL s (default 5) each live station's average signal is
+# compared with AP_STEER_ACTIVE_SIGNAL5/24 (-70/-72 dBm; a station is "poor" again only after it was 4 dB better, no flapping).
+# Poor for AP_STEER_ACTIVE_AFTER s (15), then, in this order of evidence:
+#  1. the station reports what it hears (802.11k beacon report, asked as soon as it turns poor): another unit at least
+#     AP_STEER_ACTIVE_MARGIN dB (10) better than this one -> 802.11v BSS transition request naming that unit's BSS first (a
+#     request: the station roams without a disconnect). Ignored or accepted-but-still-here after AP_STEER_ACTIVE_ESCALATE s
+#     (25) and still poor -> the same request with "disassociation imminent" (AP_STEER_ACTIVE_TIMER s, 10) and this unit
+#     refuses the station for AP_STEER_ACTIVE_BLOCK s after it, so it joins the unit it was told about. A station that
+#     answered "no suitable candidate" is never forced.
+#  2. no report (the station does no 802.11k, or ignores the request) and the station is moving (it lost 6 dB since a
+#     minute ago) or in use (>= AP_STEER_IDLE kbit/s): a plain request to every other unit's BSS; the station measures them
+#     itself and moves or declines. Repeated after AP_STEER_ACTIVE_BTM_EVERY s (45), doubling per decline up to
+#     AP_STEER_ACTIVE_BTM_MAX (900).
+#  3. no 802.11v at all: only when it is below AP_STEER_ACTIVE_POOR (-78) and its own report says another unit is at least
+#     AP_STEER_ACTIVE_LEGACY_MARGIN (15) dB better and hears it at AP_STEER_ACTIVE_MIN_OTHER (-75) or better: ONE disconnect
+#     with a refusal of AP_STEER_ACTIVE_BLOCK s here, at most once per AP_STEER_ACTIVE_KICK_EVERY (300). Never into nothing.
+# Not for a station that joined less than AP_STEER_ACTIVE_SETTLE s ago (unless it is below POOR), nor one that another unit
+# just sent here (that unit says so, ap-coord peerlink) or that came back after being moved: held AP_STEER_ACTIVE_HOLD s (600),
+# doubling per return in a row (no ping-pong); the hold never keeps a station below AP_STEER_ACTIVE_POOR where it is (someone
+# walking back the way they came is not ping-pong). AP_STEER_ACTIVE=off turns it off, AP_STEER_ACTIVE_LEGACY=off the one disconnect,
+# AP_STEER_DRYRUN=on only records what it would do and asks stations what they hear (observe mode). Every decision about a poor station goes to
+# $DB/decisions (JSON lines: signal, what it hears elsewhere, action, why) and to the log with its time.
+# A station in a CALL (Wi-Fi calling, voice/video: >= AP_STEER_RT_PPS (8) packets/s each way, average packet < AP_STEER_RT_SIZE (500) bytes,
+# from the station dump's packet counters, still "in a call" AP_STEER_RT_HOLD s (60) after the last such pass) is never measured (a beacon
+# request takes it off-channel), never forced (no "disassociation imminent"), never disconnected, and the 12.18a idle path treats it as busy.
+# It IS handed to the nearer unit with a plain 802.11v request (call_step): uplink (average ack signal) at or below AP_STEER_RT_SIGNAL
+# (-72 dBm) for AP_STEER_RT_AFTER s (5) and another unit known to be AP_STEER_RT_MARGIN dB (8) better (the other unit's own reading of the
+# station from the peer link, newer than AP_STEER_RT_PEER_FRESH s, or a beacon report the station already gave); with no knowledge only below
+# AP_STEER_ACTIVE_POOR. A decline retries after AP_STEER_RT_BTM_EVERY s (20), doubling to AP_STEER_RT_BTM_MAX (300).
+adump() { # BSS -> "mac signal bytes connected inactive_ms" per station
+  if [ -n "${AP_STEER_DUMP_DIR:-}" ]; then cat "$AP_STEER_DUMP_DIR/$1" 2>/dev/null; else iw dev "$1" station dump 2>/dev/null; fi | awk '
+    function out() { if (m != "") printf "%s %d %.0f %d %d %.0f %.0f %d\n", m, (a != "" ? a : s), rb + tb, c, ia, rp, tp, ak }
+    /^Station / { out(); m = tolower($2); s = 0; a = ""; rb = 0; tb = 0; c = 0; ia = 0; rp = 0; tp = 0; ak = 0; next }
+    /^[ \t]+avg ack signal:/ { ak = $4 + 0; next }
+    /^[ \t]+inactive time:/ { ia = $3 + 0; next }
+    /^[ \t]+rx packets:/ { rp = $3 + 0; next }
+    /^[ \t]+tx packets:/ { tp = $3 + 0; next }
+    /^[ \t]+signal avg:/ { a = $3 + 0; next }
+    /^[ \t]+signal:/ { s = $2 + 0; next }
+    /^[ \t]+rx bytes:/ { rb = $3 + 0; next }
+    /^[ \t]+tx bytes:/ { tb = $3 + 0; next }
+    /^[ \t]+connected time:/ { c = $3 + 0; next }
+    END { out() }' | sed "s/\$/ $1/"; }
+nbr_args() { # BSS BEST: every other unit's BSS of the SSID (both bands) as bss_tm_req candidates, BEST (else this band) preferred
+  s=$(ssid_of "$1"); b=$(band_of "$1")
+  awk -v s="$s" '$5 == s { print $1, $2, $3, $4 }' "$SD/cand" 2>/dev/null | while read -r cb bssid op ch; do
+    [ "$cb" = 5 ] && phy=9 || phy=7; pv=80
+    if [ -n "${2:-}" ]; then [ "$bssid" = "$2" ] && pv=ff; else [ "$cb" = "$b" ] && pv=ff; fi
+    printf ' neighbor=%s,0x0000008f,%s,%s,%s,0301%s' "$bssid" "$op" "$ch" "$phy" "$pv"; done; }
+adec() { # ACTION WHY: one decision record (JSON line + log line) about the station of the current act_station call
+  mkdir -p "$DB"; w=$(echo "$2" | tr -d '"\\')
+  printf '{"t":%s,"mac":"%s","bss":"%s","band":%s,"signal":%s,"avg_slow":%s,"poor_s":%s,"connected":%s,"kbps":%s,"btm":%s,"beacon_report":%s,"evidence":"%s","other_dbm":%s,"other_bssid":"%s","better_db":%s,"action":"%s","why":"%s"}\n' \
+    "$t" "$m" "$ifn" "$a_band" "$sig" "$a_sl" "$a_pf" "$conn" "$a_rate" "$a_btm" "$a_bcn" "$a_ev" "${a_rd:-null}" "${a_rb:--}" "${a_bet:-null}" "$1" "$w" >> "$DB/decisions"
+  say "$m $1 ($ifn, $sig dBm, other $( [ "$a_ev" = report ] && echo "$a_rd dBm at $a_rb" || echo unknown)): $w"
+  [ "$(wc -l < "$DB/decisions")" -gt $((ADECMAX + ADECMAX / 5)) ] && tail -n "$ADECMAX" "$DB/decisions" > "$DB/decisions.new" && mv "$DB/decisions.new" "$DB/decisions"; true; }
+acli() { [ "$DRY" = 1 ] && return 0; ai=$1; shift; $CLI -p "$CTRL" -i "$ai" "$@" > /dev/null 2>&1; }
+realtime() { # MAC: a live call (voice/video, Wi-Fi calling over IPsec NAT-T): small packets both ways, steadily. Sets rtlive=1 while it lasts
+  # (and RTHOLD s after: a call has gaps). Counters from the station dump: >= AP_STEER_RT_PPS packets/s each way since the last pass
+  # (8, a voice codec sends 25-50) with an average packet under AP_STEER_RT_SIZE bytes (500). Not the byte rate: a call is 40-100 kbit/s.
+  rtlive=0; prx=-1 ptx=-1 prt=0 pbt=-1 ptt=0 rtw=0 rtb=0 rtn=0; [ -f "$SD/rtp-$1" ] && read -r prx ptx prt pbt ptt rtw rtb rtn < "$SD/rtp-$1"
+  if [ "$prx" -ge 0 ] && [ "$ptt" -gt 0 ] && [ "$t" -gt "$ptt" ] && [ "$rxp" -ge "$prx" ] && [ "$txp" -ge "$ptx" ] && [ "$bytes" -ge "$pbt" ]; then
+    dt=$((t - ptt)); dr=$(( (rxp - prx) / dt )); dtx=$(( (txp - ptx) / dt )); np=$(( (rxp - prx) + (txp - ptx) ))
+    if [ "$dr" -ge "$RTPPS" ] && [ "$dtx" -ge "$RTPPS" ] && [ "$np" -gt 0 ] && [ $(( (bytes - pbt) / np )) -lt "$RTSIZE" ]; then prt=$t; fi; fi
+  [ "$prt" -gt 0 ] && [ $((t - prt)) -lt "$RTHOLD" ] && rtlive=1
+  [ $rtlive = 1 ] || rtw=0; [ "$rtb" -gt 0 ] && [ $((t - rtb)) -gt $((RTBTMMAX * 2)) ] && { rtb=0; rtn=0; }
+  echo "$rxp $txp $prt $bytes $t $rtw $rtb $rtn" > "$SD/rtp-$1"; return 0; }
+call_step() { # a station in a call (realtime): hand it to the nearer unit with a PLAIN 802.11v request, the way a mesh does. Never a beacon
+  # request (it takes the phone off-channel), never "disassociation imminent", never a disconnect. Trigger: its UPLINK (average ack signal,
+  # the signal of what it sends) at or below AP_STEER_RT_SIGNAL (-72) for AP_STEER_RT_AFTER s (5) and another unit KNOWN to be at least
+  # AP_STEER_RT_MARGIN dB (8) better: that unit's own last reading of this station (peer link, newer than AP_STEER_RT_PEER_FRESH, 2 h) or a
+  # beacon report the station already gave (newer than 5 min); with no knowledge only below AP_STEER_ACTIVE_POOR. A decline retries after
+  # AP_STEER_RT_BTM_EVERY s (20) doubling up to AP_STEER_RT_BTM_MAX (300): the client decides.
+  upl=$sig; [ "${ack:-0}" -ne 0 ] && upl=$ack
+  if [ "$upl" -le "$RTSIG" ]; then [ "$rtw" -gt 0 ] || rtw=$t; elif [ "$upl" -ge $((RTSIG + 3)) ]; then rtw=0; fi
+  act=none; why=; a_band=$(band_of "$ifn"); a_btm=0 a_bcn=0 a_ev=none a_rd= a_rb= a_bet= a_pf=0 a_rate=0 a_sl=$upl; sig=$upl
+  if [ "$rtw" -gt 0 ] && [ $((t - rtw)) -ge "$RTAFTER" ]; then
+    a_pf=$((t - rtw)); set -- $(capab "$m" "$ifn" "$conn"); a_btm=$1; [ "$BTMON" = 1 ] || a_btm=0; ex=0; case "$EXEMPT" in *" $m "*) ex=1;; esac
+    cl=$(nbr_args "$ifn")
+    ev=none; best=
+    if [ -f "$SD/pseen-$m" ] && read -r pt pb psg < "$SD/pseen-$m" && [ $((t - pt)) -le "$RTPSEEN" ] && [ "$psg" -ge $((upl + RTMARGIN)) ]; then ev=peer; a_rd=$psg; a_bet=$((psg - upl)); a_ev=peer
+    else rt=0 ro=0 rb=- rd=-127; [ -f "$SD/rep-$m" ] && read -r rt ro rb rd rop rch < "$SD/rep-$m"
+      if [ $((t - rt)) -le 300 ] && [ "$rb" != - ]; then ref=$upl; [ "$ro" -ne 0 ] && ref=$ro; [ "$rd" -ge $((ref + RTMARGIN)) ] && { ev=report; a_rd=$rd; a_rb=$rb; a_bet=$((rd - ref)); a_ev=report; best=$rb; }; fi
+      [ "$ev" = none ] && [ "$upl" -le "$APOOR" ] && ev=blind; fi
+    wt=$RTBTMEVERY; i=1; while [ "$i" -lt "$rtn" ] && [ "$wt" -lt "$RTBTMMAX" ]; do wt=$((wt * 2)); i=$((i + 1)); done; [ "$wt" -le "$RTBTMMAX" ] || wt=$RTBTMMAX
+    if [ $ex = 1 ]; then why="in a call, exempt"
+    elif [ "$a_btm" = 0 ]; then why="in a call, no 802.11v: nothing to ask (a call is never disconnected)"
+    elif [ -z "$cl" ]; then why="in a call: no other access point of this network known"
+    elif [ "$ho" -gt "$t" ] && [ "$upl" -gt "$APOOR" ]; then why="in a call, held for $((ho - t)) s more (moved here or back just now)"
+    elif [ "$ev" = none ]; then why="in a call, uplink $upl dBm for $a_pf s, but no unit known to be $RTMARGIN dB better (peer last reading or report): not asked"
+    elif [ "$rtb" -gt 0 ] && [ $((t - rtb)) -lt "$wt" ]; then why="in a call: asked $((t - rtb)) s ago, next in $((wt - (t - rtb))) s"
+    else acli "$ifn" bss_tm_req "$m" pref=1 abridged=1 valid_int=255 $(nbr_args "$ifn" "$best"); rtb=$t; rtn=$((rtn + 1)); bt=$t; bn=$rtn; act=btm
+      case "$ev" in peer) why="IN A CALL, uplink $upl dBm for $a_pf s, the other unit last heard it at $psg dBm ($a_bet dB better): plain move request (no disconnect, no measurement)";;
+        report) why="IN A CALL, uplink $upl dBm for $a_pf s, its last report shows $rb $a_bet dB better: plain move request";;
+        *) why="IN A CALL, uplink $upl dBm for $a_pf s (below $APOOR): plain move request, the phone measures the other units itself (try $rtn)";; esac; fi
+    [ "$act" = none ] || adec "$act" "$why"
+    if [ "$act" = none ] && [ $((t - dr)) -ge "$ADECEVERY" ]; then adec hold "$why"; dr=$t; fi
+  fi
+  echo "$rxp $txp $prt $bytes $t $rtw $rtb $rtn" > "$SD/rtp-$m"; return 0; }
+act_station() {
+  realtime "$m" # one live station of the current act_round line: $m $sig $bytes $conn $ina $ifn
+  ws=0 bt=0 bn=0 be=0 kt=0 ho=0 bp=-1 tp=0 dr=0 s0=0 sl=$sig mt=0 nr=0 rc=0
+  a_btm=0 a_bcn=0 a_ev=none a_rd= a_rb= a_bet= a_pf=0 act=none why=
+  [ -f "$SD/act-$m" ] && read -r ws bt bn be kt ho bp tp dr s0 sl mt nr rc < "$SD/act-$m"
+  a_band=$(band_of "$ifn"); [ "$a_band" = 5 ] && thr=$ASIG5 || thr=$ASIG24
+  a_rate=0; if [ "$bp" -ge 0 ] && [ "$bytes" -ge "$bp" ] && [ "$t" -gt "$tp" ]; then a_rate=$(( (bytes - bp) * 8 / 1000 / (t - tp) )); fi
+  # a call: its own, tighter rules (call_step); the poor-spell logic below never runs for it
+  if [ "$rtlive" = 1 ]; then s_sig=$sig; call_step; sig=$s_sig; echo "$ws $bt $bn $be $kt $ho $bytes $t $dr $s0 $sl $mt $nr $rc" > "$SD/act-$m"; return 0; fi
+  # slow average (about 40 s, 1/8 per pass): a falling signal shows as "it lost dB lately"
+  [ "$tp" -gt 0 ] && a_sl=$(( (sl * 7 + sig - 4) / 8 )) || a_sl=$sig
+  [ "$sig" -ne 0 ] || { echo "$ws $bt $bn $be $kt $ho $bytes $t $dr $s0 $sl $mt $nr $rc" > "$SD/act-$m"; return 0; }
+  # back here after this unit moved it away (it joined again after it left): it stays here, held longer each time in a row
+  if [ "$mt" -gt 0 ] && [ "$conn" -lt $((t - mt + 30)) ]; then rc=$((rc + 1)); h=$AHOLD; i=1; while [ "$i" -lt "$rc" ] && [ "$h" -lt 21600 ]; do h=$((h * 2)); i=$((i + 1)); done
+    [ "$h" -le 21600 ] || h=21600; ho=$((t + h)); away=$((t - mt)); mt=0; a_rate=0
+    adec returned "came back $away s after this unit moved it away (time $rc in a row): not steered again for $h s"; fi
+  # poor: at or below the threshold; ends only 4 dB above it
+  if [ "$sig" -le "$thr" ]; then [ "$ws" -gt 0 ] || { ws=$t; be=0; { [ "$bt" -gt 0 ] && [ $((t - bt)) -lt "$ABTMMAX" ]; } || { bn=0; bt=0; }; rm -f "$SD/rep-$m" "$SD/btm-$m" "$SD/areq-$m" "$SD/areqn-$m" "$SD/norep-$m" "$SD/no7-$m" "$SD/stay-$m" "$SD/areqo-$m"; }
+  elif [ "$sig" -ge $((thr + 4)) ]; then
+    [ "$ws" -gt 0 ] && { a_pf=$((t - ws)); a_ev=none; a_rd=; a_rb=; a_bet=; adec recovered "signal back above $((thr + 4)) dBm after $a_pf s poor"; }; ws=0; be=0; rm -f "$SD/no7-$m" "$SD/stay-$m"; fi
+  a_pf=0; [ "$ws" -gt 0 ] && a_pf=$((t - ws))
+  a_mob=0; [ $((a_sl - sig)) -ge 4 ] && a_mob=1; [ "$a_rate" -ge "$IDLE" ] && a_act=1 || a_act=0
+  if [ "$ws" -gt 0 ]; then
+    set -- $(capab "$m" "$ifn" "$conn"); a_btm=$1 a_bcn=$2; [ "$BTMON" = 1 ] || a_btm=0; [ "$RRMON" = 1 ] || a_bcn=0; [ -f "$SD/norep-$m" ] && a_bcn=0
+    cl=$(nbr_args "$ifn")
+    # what the station hears of the other units: its latest beacon report (it also names what it hears of this unit)
+    rt=0 ro=0 rb=- rd=-127 rf=0; [ -f "$SD/rep-$m" ] && read -r rt ro rb rd rop rch < "$SD/rep-$m"
+    if [ "$rt" -ge "$ws" ] && [ $((t - rt)) -le "$AREPFRESH" ]; then rf=1
+      if [ "$rb" != - ]; then a_ev=report; a_rd=$rd; a_rb=$rb; ref=$sig; [ "$ro" -ne 0 ] && ref=$ro; a_bet=$((rd - ref)); else a_ev=none-heard; fi; fi
+    # the answer to the last move request (ap-event -> events)
+    st=; xt=0 xb=; [ -f "$SD/btm-$m" ] && read -r xt st xb < "$SD/btm-$m"; { [ "$bt" -gt 0 ] && [ "${xt:-0}" -ge "$bt" ]; } || st=
+    if [ -n "$st" ] && [ "$nr" -ne "$bt" ]; then nr=$bt   # nr: the request whose answer is already recorded
+      case "$st" in 0) w="accepted the move request${xb:+ ($xb)}, roaming";; 7) w="declined: no suitable candidate (it hears none better)"; echo "$t" > "$SD/no7-$m";; *) w="declined the move request (status $st)";; esac
+      adec btm-answer "$w"; fi
+    ex=0; case "$EXEMPT" in *" $m "*) ex=1;; esac
+    if [ $ex = 1 ]; then why="exempt (never steered)"
+    elif [ -z "$cl" ]; then why="no other access point of this network known"
+    elif [ "$ho" -gt "$t" ] && [ "$sig" -gt "$APOOR" ]; then why="held for $((ho - t)) s more (it was moved here or back by a unit just now; below $APOOR dBm it is steered anyway)"
+    elif [ "$conn" -lt "$ASETTLE" ] && [ "$sig" -gt "$APOOR" ]; then why="joined $conn s ago: settling"
+    elif [ "$a_pf" -lt "$AAFTER" ]; then why="poor for $a_pf s (acts after $AAFTER s)"
+      # ask what it hears right away, so the answer is there when the time is up
+      if [ "$a_bcn" = 1 ] && [ "$REPORT" != off ] && [ "$a_pf" -ge 3 ] && [ ! -f "$SD/areq-$m" ]; then a_measure; fi
+    elif [ -f "$SD/stay-$m" ] && read -r sy_u sy_s < "$SD/stay-$m" && [ "$sy_u" -gt "$t" ] && [ "$sig" -gt $((sy_s - 6)) ] && ! { [ "$a_ev" = report ] && [ "$a_bet" -ge "$AMARGIN" ]; }; then
+      why="its last report showed nowhere better ($sy_s dBm then): not asked again for $((sy_u - t)) s unless it falls 6 dB more"
+    elif [ "$a_ev" = report ] && [ "$ro" -eq 0 ] && [ ! -f "$SD/areqo-$m" ] && a_measure_own; then
+      why="asked what it hears of this unit too (its own view of both, not this unit's reading of it)"
+    elif [ "$a_btm" = 1 ] && [ "$a_ev" = report ] && [ "$a_bet" -ge "$AMARGIN" ]; then
+      # evidence: another unit is clearly better. Soft request first; forced only after it was ignored.
+      wt=$ABTMEVERY; i=1; while [ "$i" -lt "$bn" ] && [ "$wt" -lt "$ABTMMAX" ]; do wt=$((wt * 2)); i=$((i + 1)); done; [ "$wt" -le "$ABTMMAX" ] || wt=$ABTMMAX
+      [ "${st:-}" = 0 ] && wt=$AESC
+      [ -f "$SD/no7-$m" ] && [ "$wt" -lt 300 ] && wt=300
+      if [ "$bn" -ge 1 ] && [ "$bt" -ge "$ws" ] && [ "$be" -eq 0 ] && [ $((t - bt)) -ge "$AESC" ] && [ ! -f "$SD/no7-$m" ] && [ $((t - kt)) -ge "$AKICK" ]; then
+        acli "$ifn" bss_tm_req "$m" pref=1 abridged=1 disassoc_imminent=1 disassoc_timer=$((ATIMER * 10)) valid_int=255 $(nbr_args "$ifn" "$rb")
+        [ "$DRY" = 1 ] || { echo "$m $((t + ATIMER)) $((t + ATIMER + ABLOCK))" >> "$SD/pblock"; }
+        be=$t; kt=$t; act=btm-imminent; why="ignored the request of $((t - bt)) s ago and still $sig dBm: asked again with disassociation in $ATIMER s, to $rb ($a_rd dBm there, $ref dBm here)"
+      elif [ "$bt" -lt "$ws" ] || { [ "$be" -eq 0 ] && [ $((t - bt)) -ge "$wt" ]; }; then
+        acli "$ifn" bss_tm_req "$m" pref=1 abridged=1 valid_int=255 $(nbr_args "$ifn" "$rb")
+        bt=$t; bn=$((bn + 1)); act=btm; why="poor for $a_pf s, it hears $rb $a_bet dB better ($a_rd dBm there, $ref dBm here): asked to move (no disconnect)"
+      else why="request sent $((t - bt)) s ago, waiting for the station to move"; fi
+    elif [ "$a_ev" = none-heard ]; then why="its beacon report lists no other unit of this network: nowhere better to go"; echo "$((t + AHOLD / 2)) $sig" > "$SD/stay-$m"; dr=0
+    elif [ "$a_ev" = report ] && [ "$a_bet" -lt "$AMARGIN" ]; then echo "$((t + AHOLD / 2)) $sig" > "$SD/stay-$m"; dr=0
+      why="other unit not clearly better (it hears $rb at $a_rd dBm, $ref dBm here: $a_bet dB, needs $AMARGIN): staying"
+    elif [ "$a_btm" = 0 ]; then
+      # no 802.11v: one disconnect, only with proof (its own report) that another unit is much better, only when poor
+      if [ "$ALEG" = 1 ] && [ "$a_ev" = report ] && [ "$sig" -le "$APOOR" ] && [ "$a_bet" -ge "$ALEGMARGIN" ] && [ "$a_rd" -ge "$AMINOTHER" ] && [ $((t - kt)) -ge "$AKICK" ]; then
+        if [ "$DRY" = 0 ]; then setacl ADD_MAC "$m"; echo "$m $((t + ABLOCK))" >> "$SD/blocked"; fi
+        kt=$t; act=kick; why="no 802.11v, $sig dBm for $a_pf s, $rb hears it at $a_rd dBm ($a_bet dB better): refused here for $ABLOCK s so it joins there"
+      elif [ "$kt" -gt 0 ] && [ $((t - kt)) -lt "$AKICK" ]; then why="disconnected once $((t - kt)) s ago: not again within $AKICK s"
+      else why="no 802.11v and no proof of a clearly better unit (needs below $APOOR dBm and a report $ALEGMARGIN dB better): left alone"; fi
+    elif [ "$sig" -gt $((thr - 5)) ]; then why="poor, but nothing known about the other units and not yet 5 dB below the threshold: no blind request"
+    elif [ -f "$SD/pseen-$m" ] && read -r pt pb psg < "$SD/pseen-$m" && [ $((t - pt)) -lt 86400 ] && [ "$psg" -lt $((sig + 6)) ]; then
+      why="last heard on the other unit $((t - pt)) s ago at $psg dBm, not 6 dB better than $sig dBm here: no blind request"
+    elif [ ! -f "$SD/pseen-$m" ] && [ "$sig" -gt "$APOOR" ]; then why="never heard on the other unit and above $APOOR dBm: no blind request"
+    elif { [ "$a_mob" = 1 ] || [ "$a_act" = 1 ]; } && { [ "$a_bcn" = 0 ] || [ -f "$SD/norep-$m" ] || [ $((t - $(cat "$SD/areq-$m" 2>/dev/null || echo 0))) -ge 15 ]; }; then
+      # nothing known about the other units: ask (soft): it measures them itself
+      wt=$ABTMEVERY; i=1; while [ "$i" -lt "$bn" ] && [ "$wt" -lt "$ABTMMAX" ]; do wt=$((wt * 2)); i=$((i + 1)); done; [ "$wt" -le "$ABTMMAX" ] || wt=$ABTMMAX
+      [ -f "$SD/no7-$m" ] && [ "$wt" -lt 1800 ] && wt=1800   # it said "no suitable candidate": blind requests are rare from then on
+      if [ "$bt" -eq 0 ] || [ $((t - bt)) -ge "$wt" ]; then
+        acli "$ifn" bss_tm_req "$m" pref=1 abridged=1 valid_int=255 $cl
+        bt=$t; bn=$((bn + 1)); act=btm; why="poor for $a_pf s ($([ $a_mob = 1 ] && echo "lost $((a_sl - sig)) dB lately" || echo "in use, $a_rate kbit/s")), nothing known about the other units: asked to move, it measures them itself (try $bn)"
+      else why="asked $((t - bt)) s ago, next in $((wt - (t - bt))) s"; fi
+    else
+      [ "$a_bcn" = 1 ] && [ "$REPORT" != off ] && [ "$a_pf" -ge "$AAFTER" ] && [ $((t - $(cat "$SD/areq-$m" 2>/dev/null || echo 0))) -ge "$AREPFRESH" ] && a_measure
+      why="poor and nothing says another unit is better (not moving, idle)"; fi
+    [ "$act" = none ] || adec "$act" "$why"
+    de=$ADECEVERY; [ "$a_ev" = none ] && de=$((ADECEVERY * 10))   # nothing known about the other units: say so rarely
+    if [ "$act" = none ] && [ $((t - dr)) -ge "$de" ] && [ "$a_pf" -ge "$AAFTER" ]; then adec hold "$why"; dr=$t; fi
+    [ "$act" = none ] || dr=$t
+  fi
+  [ "$act" = none ] || s0=$sig
+  echo "$ws $bt $bn $be $kt $ho $bytes $t $dr $s0 $a_sl $mt $nr $rc" > "$SD/act-$m"; }
+a_measure() { # ask the station what it hears of the other units (beacon request on their channel), at most once per AREPFRESH
+  set -- $(awk -v s="$(ssid_of "$ifn")" -v b="$a_band" '$5 == s && $1 == b { print $3, $4; exit }' "$SD/cand")
+  [ -n "${1:-}" ] || return 0
+  if [ -f "$SD/areq-$m" ] && [ -f "$SD/areqn-$m" ]; then n=$(cat "$SD/areqn-$m"); else n=0; fi
+  # asked twice in this poor spell without an answer: it does not do beacon reports
+  if [ "$n" -ge 2 ] && [ ! -f "$SD/rep-$m" ]; then echo "$t" > "$SD/norep-$m"; adec measure "did not answer 2 beacon requests: treated as a station without 802.11k"; return 0; fi
+  case "$REPORT" in table) md=02 ch=255;; passive) md=00 ch=$2;; *) md=01 ch=$2;; esac
+  sh=$(ssidhex "$(ssid_of "$ifn" | sed 's/_/ /g')"); req="$(hex2 "$1")$(hex2 "$ch")00003200${md}ffffffffffff00$(hex2 $(( ${#sh} / 2 )))${sh}020100"
+  $CLI -p "$CTRL" -i "$ifn" req_beacon "$m" "$req" > /dev/null 2>&1   # a measurement, harmless: also in observe mode
+  echo "$t" > "$SD/areq-$m"; echo $((n + 1)) > "$SD/areqn-$m"; adec measure "asked what it hears (beacon report on channel $2, request $((n + 1)))"; }
+a_measure_own() { # a beacon request on THIS unit's channel: the station's reading of this BSS, to compare with its reading of the other unit
+  oc=$($CLI -p "$CTRL" -i "$ifn" status 2>/dev/null | sed -n 's/^channel=//p' | head -1); case "$oc" in ''|*[!0-9]*) return 1;; esac
+  case "$REPORT" in table) return 1;; passive) md=00;; *) md=01;; esac
+  sh=$(ssidhex "$(ssid_of "$ifn" | sed 's/_/ /g')"); req="$(hex2 "$(opclass "$a_band" "$oc")")$(hex2 "$oc")00003200${md}ffffffffffff00$(hex2 $(( ${#sh} / 2 )))${sh}020100"
+  $CLI -p "$CTRL" -i "$ifn" req_beacon "$m" "$req" > /dev/null 2>&1; echo "$t" > "$SD/areqo-$m"
+  adec measure "asked what it hears of this unit (channel $oc), to compare like with like"; return 0; }
+act_round() {
+  settings; [ "$ACT" = 1 ] || return 0; mkdir -p "$SD"; t=$(now); events
+  [ -f "$SD/cand" ] || return 0
+  # forced moves: the refusal starts when the disassociation timer is over
+  if [ -s "$SD/pblock" ]; then : > "$SD/pblock.new"
+    while read -r bm bs bu; do if [ "$bs" -le "$t" ]; then [ "$DRY" = 1 ] || { setacl ADD_MAC "$bm"; echo "$bm $bu" >> "$SD/blocked"; }; else echo "$bm $bs $bu" >> "$SD/pblock.new"; fi; done < "$SD/pblock"
+    mv "$SD/pblock.new" "$SD/pblock"; fi
+  if [ -f "$SD/blocked" ]; then : > "$SD/blocked.new"
+    while read -r bm bu; do if [ "$bu" -le "$t" ]; then setacl DEL_MAC "$bm"; else echo "$bm $bu" >> "$SD/blocked.new"; fi; done < "$SD/blocked"; mv "$SD/blocked.new" "$SD/blocked"; fi
+  : > "$SD/anow.new"; for i in $(bsses); do adump "$i"; done > "$SD/anow.new"
+  # a station that roamed away stays listed for minutes: only the ones heard in the last 20 s are live; none behind a wired port
+  if [ -s "$SD/wired.now" ]; then awk 'NR == FNR { w[$1]; next } $5 <= 20000 && !($1 in w)' "$SD/wired.now" "$SD/anow.new" > "$SD/anow"
+  else awk '$5 <= 20000' "$SD/anow.new" > "$SD/anow"; fi
+  rm -f "$SD/anow.new"
+  peer_in
+  while read -r m sig bytes conn ina rxp txp ack ifn; do act_station; done < "$SD/anow"
+  # stations that left: a request was out and it is gone = it moved (the other unit confirms with what it hears)
+  for f in "$SD"/act-*; do [ -f "$f" ] || continue; m=${f##*/act-}; grep -q "^$m " "$SD/anow" && continue
+    read -r ws bt bn be kt ho bp tp dr s0 sl mt nr rc < "$f"; rc=${rc:-0}
+    if [ "$DRY" = 0 ] && [ "$bt" -gt 0 ] && [ "$ws" -gt 0 ] && [ "$mt" -eq 0 ] && [ $((t - bt)) -le 180 ]; then
+      mt=$t; echo "$ws $bt $bn $be $kt $ho $bp $tp $dr $s0 $sl $mt $nr $rc" > "$f"; echo "$m $t $s0 $rc" >> "$SD/moved"
+      ifn=-; sig=$s0; a_band=0; a_sl=$sl; a_pf=$((t - ws)); conn=0; a_rate=0; a_btm=0; a_bcn=0; a_ev=none; a_rd=; a_rb=; a_bet=
+      ifn=$(grep "^$m " "$SD/anow.prev" 2>/dev/null | cut -d' ' -f9); ifn=${ifn:--}
+      adec departed "left this unit (or went quiet) $((t - bt)) s after the move request (was $s0 dBm here)"
+    elif [ $((t - tp)) -ge 900 ]; then rm -f "$f" "$SD/areq-$m" "$SD/areqn-$m"; fi; done
+  find "$SD" -maxdepth 1 -name 'pseen-*' -mmin +1440 -exec rm -f {} + 2>/dev/null
+  find "$SD" -maxdepth 1 -name 'rtp-*' -mmin +60 -exec rm -f {} + 2>/dev/null
+  [ -f "$SD/landed" ] && tail -n 200 "$SD/landed" > "$SD/landed.new" && mv "$SD/landed.new" "$SD/landed"
+  [ -f "$SD/moved" ] && tail -n 200 "$SD/moved" > "$SD/moved.new" && mv "$SD/moved.new" "$SD/moved"
+  peer_out; cp "$SD/anow" "$SD/anow.prev"; true; }
+peer_in() { # what the other unit told this one (ap-coord peerlink): who it just sent here (held), where our moved stations landed
+  [ -s "$OUTD/peer-sta" ] || return 0; read -r rk rt rkey < "$OUTD/peer-sta"; [ "$rk" = R ] && [ $((t - rt)) -le 60 ] || return 0
+  # S mac band signal: what the other unit measures of its own stations. Remembered per station: where it was last heard
+  # there (and how loudly) is the only AP-side knowledge of the other unit this one can have (the firmware hides probe requests)
+  awk '$1 == "S" { print $2, $3, $4 }' "$OUTD/peer-sta" | while read -r sm sb ss; do echo "$rt $sb $ss" > "$SD/pseen-$sm"; done
+  # M mac time signal_before returns: the other unit moved it away; if it is here now it must not be sent straight back
+  awk '$1 == "M" && $3 + 0 >= '"$((t - 900))"' { print $2, $3, $4, $5 }' "$OUTD/peer-sta" | while read -r pm pt psg prc; do
+    grep -q "^$pm " "$SD/anow" || continue
+    [ -f "$SD/pheld-$pm" ] && [ "$(cat "$SD/pheld-$pm")" = "$pt" ] && continue
+    echo "$pt" > "$SD/pheld-$pm"; h=$AHOLD; i=0; while [ "$i" -lt "${prc:-0}" ] && [ "$h" -lt 21600 ]; do h=$((h * 2)); i=$((i + 1)); done
+    ph=0; [ -f "$SD/act-$pm" ] && read -r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 < "$SD/act-$pm"
+    echo "${a1:-0} ${a2:-0} ${a3:-0} ${a4:-0} ${a5:-0} $((t + h)) ${a7:--1} ${a8:-0} ${a9:-0} ${a10:-0} ${a11:-$(grep "^$pm " "$SD/anow" | cut -d' ' -f2)} ${a12:-0} ${a13:-0} ${a14:-0}" > "$SD/act-$pm"
+  done
+  # our moved stations: the other unit now lists them (live): signal before and after
+  [ -s "$SD/moved" ] || return 0
+  while read -r mm mt0 ms mrc; do [ $((t - mt0)) -le 900 ] || continue; grep -qx "$mm $mt0" "$SD/landed" 2>/dev/null && continue
+    ln=$(awk -v m="$mm" '$1 == "S" && $2 == m { print $3, $4; exit }' "$OUTD/peer-sta"); [ -n "$ln" ] || continue
+    set -- $ln; lb=$1; lsig=$2; echo "$mm $mt0" >> "$SD/landed"
+    m=$mm; ifn=-; sig=$lsig; a_band=$lb; a_sl=$lsig; a_pf=0; conn=0; a_rate=0; a_btm=0; a_bcn=0; a_ev=none; a_rd=; a_rb=; a_bet=
+    adec landed "now on the other unit's $lb GHz at $lsig dBm there (was $ms dBm here, moved $((t - mt0)) s ago)"
+    if [ "$lsig" -lt $((ms - 2)) ] && [ -f "$SD/act-$mm" ]; then   # it landed somewhere worse: the same as a return, this unit holds it longer
+      read -r a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 < "$SD/act-$mm"; a14=$(( ${a14:-0} + 1 )); h=3600; i=1; while [ "$i" -lt "$a14" ] && [ "$h" -lt 21600 ]; do h=$((h * 2)); i=$((i + 1)); done
+      echo "$a1 $a2 $a3 $a4 $a5 $((t + h)) $a7 $a8 $a9 $a10 $a11 $a12 $a13 $a14" > "$SD/act-$mm"; adec landed-worse "it landed $((ms - lsig)) dB weaker than it was here (time $a14): not moved again for $h s"; fi
+    done < "$SD/moved"; true; }
+peer_out() { # what this unit tells the other: its live stations and the ones it just moved away
+  key=$(own_bssids | head -1 | cut -d: -f2-); [ -n "$key" ] || return 0
+  { echo "PL1 $key $t"; while read -r pm psg pb pc pi prx ptx pack pifn; do echo "S $pm $(band_of "$pifn") $psg"; done < "$SD/anow"
+    [ -s "$SD/moved" ] && awk -v n="$t" '$2 + 0 >= n - 900 { print "M", $1, $2, $3, $4 }' "$SD/moved"; true; } > "$SD/share.new" && mv "$SD/share.new" "$SD/share"; }
+
 case "${1:-}" in
 once) round ;;
+active) act_round ;;
 status) status ;;
 run) echo $$ > "$PIDF"
-  while :; do . "${AP_BOARD:-/etc/patronus/board.sh}"; round; settings; sleep "$IVL"; done ;;
+  last=0
+  while :; do . "${AP_BOARD:-/etc/patronus/board.sh}"; settings; n=$(now)
+    [ $((n - last)) -ge "$IVL" ] && { round; last=$n; }
+    act_round; settings; [ "$ACT" = 1 ] && sleep "$ACTIVL" || sleep "$IVL"; done ;;
 *) sed -n '2,47p' "$0"; exit 2 ;;
 esac

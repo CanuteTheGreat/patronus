@@ -30,6 +30,21 @@ rc_t "module in use (radios moved into a container) -> left alone" 0 "$LM" "4 0"
 rc_t "partly moved radios -> left alone" 0 "$LM" "4 2"
 rc_t "module not loaded -> nothing" 0 "$NM" "3 3"
 rc_t "unreadable state -> left alone" 0 "$LM" ""
+# orphan reaping (hwsim_reap_orphans): fake docker lists two scenario containers + an unrelated one; only the old one
+# whose name ends in hwsim-<pid> is removed
+FD=$(mktemp); cat > "$FD" <<'F'
+#!/bin/sh
+case "$1" in
+  ps) printf '%s\n' bandsteer-hwsim-153 xbss-hwsim-9 FORGEJO-ACTIONS-TASK-1_JOB-x-hwsim-job;;
+  inspect) case "$4" in bandsteer-hwsim-153) date -u -d '10 hours ago' +%Y-%m-%dT%H:%M:%SZ;; *) date -u +%Y-%m-%dT%H:%M:%SZ;; esac;;
+  rm) echo "RM $3" >> "$FAKE_LOG";;
+esac
+F
+chmod +x "$FD"; FL=$(mktemp)
+HWSIM_RECHECK_S=0 FAKE_LOG=$FL HWSIM_DOCKER=$FD bash -c "set -euo pipefail; . ci/hwsim-lock.sh; hwsim_reap_orphans" >/dev/null 2>&1 || true
+if [ "$(cat "$FL")" = "RM bandsteer-hwsim-153" ]; then echo "ok - orphaned scenario container removed, fresh and unrelated ones kept"
+else echo "FAIL - orphan reaping: got '$(cat "$FL")'"; fails=$((fails + 1)); fi
+rm -f "$FD" "$FL"
 rm -f "$LM" "$NM"
 [ "$fails" = 0 ] || { echo "$fails hwsim policy test(s) failed"; exit 1; }
 echo "PASS hwsim-policy-test"

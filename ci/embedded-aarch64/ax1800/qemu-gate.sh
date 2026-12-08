@@ -54,7 +54,7 @@ boot() { # n
     -drive file="$W/root.img",if=virtio,format=raw,readonly=on -drive file="$W/data.img",if=virtio,format=raw \
     -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$SSHP-:22,hostfwd=tcp:$BIND:$WEBP-:443,hostfwd=udp:127.0.0.1:$NTPP-:123,hostfwd=tcp:127.0.0.1:$SSHP2-10.0.2.78:22,hostfwd=tcp:127.0.0.1:$WEBP2-10.0.2.78:443 -device virtio-net-pci,netdev=n0 \
     -netdev socket,id=n1,listen=127.0.0.1:$INJP -device virtio-net-pci,netdev=n1,mac=02:c1:9a:7e:00:fe \
-    -display none -monitor none -serial file:"$RES/serial-boot$n.txt" -no-reboot &
+    -display none -monitor unix:"$W/monitor",server=on,wait=off -serial file:"$RES/serial-boot$n.txt" -no-reboot &
   QP=$!
   until R true 2>/dev/null; do
     kill -0 $QP 2>/dev/null || { fail "boot $n: QEMU exited"; return 1; }
@@ -68,8 +68,8 @@ boot() { # n
 }
 poweroff_vm() { R sync 2>/dev/null; sleep 2; kill $QP 2>/dev/null; wait $QP 2>/dev/null; QP=; }
 
-SERVICES_OPENRC="patronus-syslogd patronus-klogd patronus-board patronus-etph dropbear chronyd patronus-apply patronus-applyd patronus-web"
-SERVICES_SYSTEMD="patronus-syslogd patronus-klogd patronus-network patronus-etph patronus-dropbear chronyd patronus-apply patronus-applyd patronus-web"
+SERVICES_OPENRC="patronus-boot-logs patronus-health patronus-syslogd patronus-klogd patronus-board patronus-etph sshd chronyd patronus-apply patronus-applyd patronus-web"
+SERVICES_SYSTEMD="patronus-boot-logs patronus-health patronus-syslogd patronus-klogd patronus-network patronus-etph patronus-sshd chronyd patronus-apply patronus-applyd patronus-web"
 services_up() {
   if [ "$INIT" = openrc ]; then
     for s in $SERVICES_OPENRC; do st=$(R "rc-service $s status" 2>&1); case "$st" in *started*) ;; *) echo "$s: $st"; return 1;; esac; done
@@ -87,7 +87,25 @@ offboard() { R 'grep -q not-on-board /tmp/boot-times && ! grep -q caldata /tmp/b
 firewall() { t=$(R 'nft list tables') && [ -n "$t" ] && echo "$t"; }
 release() { R "grep -qx BOARD=glinet,gl-ax1800 /etc/patronus-release && grep -qx INIT=$INIT /etc/patronus-release && cat /etc/patronus-release"; }
 no_dhcp_server() { R '! pgrep -x dnsmasq >/dev/null && ! pgrep -x udhcpd >/dev/null'; }
-no_ft() { R '! grep -rqs "^ieee80211r=1" /run/hostapd /etc'; }
+no_ft() { R '! grep -rqsE "^(ieee80211r=|mobility_domain=|wpa_key_mgmt=.*FT-)" /run/hostapd /etc/hostapd'; }
+# login message + pre-login banner (embedded-common/patronus-motd): the banner file, sshd configured with it, the banner a client sees
+# BEFORE authenticating (ssh at LogLevel INFO prints it even though the attempt then fails), the live message of an interactive login
+# (facts read at login, nothing baked: no <this-ip>, no install date, no 8443 guess), /etc/issue written at boot
+BANNER='Authorized use only. Activity on this system is logged and monitored.'
+motd_banner() {
+  [ "$(R 'cat /etc/issue.net')" = "$BANNER" ] || { echo "/etc/issue.net: $(R 'cat /etc/issue.net')"; return 1; }
+  sd=$(R '/usr/sbin/sshd -T -f /etc/ssh/sshd_config 2>&1' | tr 'A-Z' 'a-z')
+  case "$sd" in *"banner /etc/issue.net"*) ;; *) echo "sshd -T has no 'banner /etc/issue.net'"; return 1;; esac
+  pre=$(ssh -o LogLevel=INFO -o BatchMode=yes -o PreferredAuthentications=none -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p $RP root@127.0.0.1 true 2>&1 </dev/null)
+  case "$pre" in *"$BANNER"*) ;; *) echo "no banner before login: $pre"; return 1;; esac
+  # stdin stays open while the (TCG-slow) login shell reads /etc/profile: an immediate EOF closes the session before the message is printed
+  li=$( { sleep 25; echo exit; } | ssh -tt "${SSHO[@]}" -p $RP root@127.0.0.1 2>&1 | tr -d '\r')
+  for want in "Patronus embedded tier" "Version : build " "Role    :" "Web UI  : https://" "$BANNER"; do
+    case "$li" in *"$want"*) ;; *) echo "login message lacks '$want': [$li]"; echo "diag: $(R 'sh -lic exit 2>&1 | head -5; ls -l /etc/profile /etc/profile.d /usr/libexec/patronus/motd 2>&1; /usr/libexec/patronus/motd motd 2>&1 | head -4' 2>&1)"; return 1;; esac
+  done
+  case "$li" in *"<this-ip>"*|*"installed 20"*|*":8443"*) echo "login message carries a baked/placeholder fact: $li"; return 1;; esac
+  R 'test -L /etc/issue && grep -q "^Patronus embedded tier" /etc/issue && ! test -s /etc/motd' || { echo "issue/motd: $(R 'ls -l /etc/issue /etc/motd; cat /etc/issue')"; return 1; }
+}
 # first run: the setup code is root-only, nobody claims the unit without it, the owner does with it; an AP records
 # setup as complete at its first start (no "not set up yet" banner, no router wizard)
 FRPW='Ci-Gate-Passw0rd-2026'
@@ -98,7 +116,7 @@ fr_no_code() { c=$(fr_post ''); [ "$c" = 403 ] || { echo "no code: HTTP $c $(cat
   c=$(fr_post 'AAAA-BBBB-CCCC'); [ "$c" = 403 ] || { echo "wrong code: HTTP $c"; return 1; }; }
 fr_claim() { code=$(R 'cat /run/patronus/first-run-code') || return 1; c=$(fr_post "$code")
   [ "$c" = 200 ] || { echo "with code: HTTP $c $(cat "$W/fr-post.json")"; return 1; }; R '! test -e /run/patronus/first-run-code'; }
-setup_ap() { R 'grep -q "setup recorded as complete (role ap)" /var/log/web.log' || { echo "no provisioned line in web.log"; return 1; }
+setup_ap() { R 'grep -q "setup recorded as complete (role ap)" /var/log/messages' || { echo "no provisioned line in syslog"; return 1; }
   rm -f "$W/jar"; c=$(curl -sk -c "$W/jar" -o /dev/null -w '%{http_code}' -m 60 -H 'content-type: application/json' \
     -d "{\"username\":\"cigate\",\"password\":\"$FRPW\"}" https://127.0.0.1:$WEBP/api/auth/login); [ "$c" = 200 ] || { echo "login HTTP $c"; return 1; }
   s=$(curl -sk -b "$W/jar" -m 60 https://127.0.0.1:$WEBP/api/setup/status); case "$s" in *'"completed":true'*'"role":"ap"'*'"wizard":false'*) ;; *) echo "status: $s"; return 1;; esac
@@ -122,7 +140,14 @@ ap_pages() { c=$(wapi https://127.0.0.1:$WEBP/dhcp); grep -q 'This unit is an ac
   c=$(wapi https://127.0.0.1:$WEBP/svc/guest); grep -q 'This unit is an access point' "$W/api.json" && [ "$c" = 200 ] || { echo "/svc/guest: $c"; return 1; }
   c=$(wapi -X PUT -d '{"enabled":true}' https://127.0.0.1:$WEBP/api/svc/guest); [ "$c" = 409 ] || { echo "guest network change on an AP: HTTP $c"; return 1; }
   c=$(wapi https://127.0.0.1:$WEBP/wifi); [ "$c" = 200 ] && grep -q 'id="wifi-networks"' "$W/api.json" || { echo "/wifi page: $c"; return 1; }; }
-WIFI_SET='{"country":"US","chan24":"6","chan5":"36","width5":80,"wifi6":true,"networks":[{"ssid":"CI Gate Net","key":"ci-gate-wifi-pass","security":"wpa2+3","enabled":true},{"ssid":"CI Gate IoT","key":"ci-gate-iot-pass","bands":"24","isolate":true,"enabled":true}]}'
+# Intrusion detection (Suricata + rule sets + alert browser) is not part of the router-tier image (a Suricata with the ET Open
+# set needs more RAM than this class has, see docs/IDS-RULESETS.md): its pages and API say so honestly instead of showing dead controls
+no_ids() { c=$(wapi https://127.0.0.1:$WEBP/svc/ids); [ "$c" = 404 ] && grep -q 'does not include the ids feature' "$W/api.json" || { echo "/svc/ids: $c $(head -c 200 "$W/api.json")"; return 1; }
+  c=$(wapi https://127.0.0.1:$WEBP/svc/ids/alerts); [ "$c" = 404 ] || { echo "/svc/ids/alerts: $c"; return 1; }
+  c=$(wapi https://127.0.0.1:$WEBP/api/svc/ids); [ "$c" = 404 ] || { echo "/api/svc/ids: $c"; return 1; }
+  c=$(wapi https://127.0.0.1:$WEBP/api/features); f=$(cat "$W/api.json")
+  case "$f" in *'"feature":"intrusion-detection"'*) ;; *) echo "the features list does not name intrusion detection as absent: $f"; return 1;; esac; }
+WIFI_SET='{"country":"US","chan24":"6","chan5":"36","width5":80,"wifi6":true,"networks":[{"ssid":"CI Gate Net","key":"ci-gate-wifi-pass","security":"wpa2+3","enabled":true},{"ssid":"CI Gate IoT","key":"ci-gate-iot-pass","bands":"24","isolate":true,"fast_transition":true,"enabled":true}]}'
 # Dashboard widgets + system activity on the access-point image: both APIs answer 200 (/proc only, no top/ps), the
 # activity answer has real processes (patronus-web itself) and no secret, a layout round-trips, an unknown id is 400.
 dash_activity() { login || return 1
@@ -138,9 +163,9 @@ wifi_set() { c=$(wapi -X PUT -d "$WIFI_SET" https://127.0.0.1:$WEBP/api/wifi); r
   [ "$c" = 200 ] || { echo "PUT /api/wifi: $c $r"; return 1; }
   c=$(wapi https://127.0.0.1:$WEBP/api/wifi); g=$(cat "$W/api.json")
   case "$g" in *ci-gate-wifi-pass*|*ci-gate-iot-pass*) echo "GET /api/wifi leaks a key"; return 1;; esac
-  has_all "$g" '"ssid":"CI Gate Net"' '"security":"wpa2+3"' '"ssid":"CI Gate IoT"' '"bands":"24"' '"isolate":true' '"chan24":"6"' || { echo "GET after PUT: $g"; return 1; }
-  m=$(R 'ls -l /etc/patronus/ap.env; . /etc/patronus/board.sh; echo "SSIDS=$AP_SSIDS CH=$AP_CHAN24/$AP_CHAN5 HE=$AP_HE"') || return 1
-  case "$m" in "-rw------- "*"SSIDS=cigatene cigateio CH=6/36 HE=1"*) ;; *) echo "ap.env on the unit: $m"; return 1;; esac
+  has_all "$g" '"ssid":"CI Gate Net"' '"security":"wpa2+3"' '"ssid":"CI Gate IoT"' '"bands":"24"' '"isolate":true' '"fast_transition":true' '"fast_transition":false' '"chan24":"6"' || { echo "GET after PUT: $g"; return 1; }
+  m=$(R 'ls -l /etc/patronus/ap.env; . /etc/patronus/board.sh; echo "SSIDS=$AP_SSIDS CH=$AP_CHAN24/$AP_CHAN5 HE=$AP_HE FT=${FT_cigatene:-0}${FT_cigateio:-0}"') || return 1
+  case "$m" in "-rw------- "*"SSIDS=cigatene cigateio CH=6/36 HE=1 FT=01"*) ;; *) echo "ap.env on the unit: $m"; return 1;; esac
   c=$(wapi -X PUT -d '{"chan5":"150"}' https://127.0.0.1:$WEBP/api/wifi); [ "$c" = 400 ] || { echo "bad channel: HTTP $c"; return 1; }
   c=$(wapi -X POST https://127.0.0.1:$WEBP/api/wifi/networks/cigatene/reveal); grep -q ci-gate-wifi-pass "$W/api.json" || { echo "reveal: $c"; return 1; }; }
 # configuration backup carries the access-point file; restoring it puts the Wi-Fi settings back (chan24 6 -> 11 -> 6)
@@ -242,6 +267,32 @@ wifi_cli() { d=$(R 'patronus-cli ap-wifi export --json') || { echo "export faile
   a=$(R 'patronus-cli ap-wifi apply /tmp/apw.yaml; rm -f /tmp/apw.yaml; . /etc/patronus/board.sh; echo "CH=$AP_CHAN24"')
   has_all "$a" '"changed": true' 'CH=auto' || { echo "apply: $a"; return 1; }
   c=$(wapi -X PUT -d '{"chan24":"6"}' https://127.0.0.1:$WEBP/api/wifi); [ "$c" = 200 ] || { echo "PUT chan24 6: $c"; return 1; }; }
+# System log page API on the image's REAL busybox syslogd (facility.level in each line, tmpfs file, one rotated file):
+# a `logger -p daemon.err` line appears, the minimum-priority filter drops the info line, the boot record yields a
+# separator, a live line arrives on the SSE stream, and patronus-web's resident memory around the 2000-line reads is
+# recorded in results (docs/embedded-routers.md quotes it).
+syslog_view() { login || return 1
+  R 'logger -p daemon.err -t gate-ident "gate err line"; logger -p daemon.info -t gate-ident "gate info line"' || return 1
+  sleep 2
+  pid=$(R "pgrep -f '[p]atronus-web' | head -1"); r0=$(R "awk '/^VmRSS:/{print \$2}' /proc/$pid/status")
+  c=$(wapi "https://127.0.0.1:$WEBP/api/logs/system?identifier=gate-ident&min_priority=err"); g=$(cat "$W/api.json")
+  [ "$c" = 200 ] && has_all "$g" '"message":"gate err line"' '"priority":3' '"backend":"files"' || { echo "err filter: $c $g"; return 1; }
+  case "$g" in *"gate info line"*) echo "min_priority=err returned the info line: $g"; return 1;; esac
+  c=$(wapi "https://127.0.0.1:$WEBP/api/logs/system?identifier=gate-*"); g=$(cat "$W/api.json")
+  [ "$c" = 200 ] && has_all "$g" '"message":"gate err line"' '"message":"gate info line"' '"priority":6' || { echo "wildcard identifier: $c $g"; return 1; }
+  c=$(wapi "https://127.0.0.1:$WEBP/api/logs/system?limit=2000"); g=$(cat "$W/api.json")
+  [ "$c" = 200 ] && has_all "$g" '"type":"boot"' '"ident":"patronus-boot"' || { echo "no boot separator / boot record: $c $(echo "$g" | head -c 600)"; return 1; }
+  rm -f "$W/sse"; curl -sk -N -m 12 -b "$W/jar" "https://127.0.0.1:$WEBP/api/logs/system/stream?identifier=gate-live" > "$W/sse" 2>/dev/null &
+  sp=$!; i=0; while ! grep -q 'event: hello' "$W/sse" 2>/dev/null && [ $i -lt 40 ]; do sleep 0.5; i=$((i+1)); done
+  R 'logger -p daemon.warning -t gate-live "gate live line"' || { kill $sp 2>/dev/null; return 1; }
+  i=0; while ! grep -q 'gate live line' "$W/sse" 2>/dev/null && [ $i -lt 20 ]; do sleep 0.5; i=$((i+1)); done
+  kill $sp 2>/dev/null; wait $sp 2>/dev/null
+  grep -q 'gate live line' "$W/sse" || { echo "live stream: $(cat "$W/sse" | head -c 400)"; return 1; }
+  c=$(wapi -X PUT -d '{"settings":{"logview.max_limit":"99999"}}' "https://127.0.0.1:$WEBP/api/logs/system/settings"); [ "$c" = 400 ] || { echo "bad setting accepted: $c"; return 1; }
+  c=$(wapi "https://127.0.0.1:$WEBP/logs"); grep -q 'id="sl-pane"' "$W/api.json" && [ "$c" = 200 ] || { echo "/logs page: $c"; return 1; }
+  r1=$(R "awk '/^VmRSS:/{print \$2}' /proc/$pid/status")
+  echo "patronus-web VmRSS before the log reads: ${r0} kB, after: ${r1} kB" | tee -a "$RES/results.txt"
+  [ $((r1 - r0)) -lt 8192 ] || { echo "patronus-web grew by $((r1 - r0)) kB reading the log (budget 8192)"; return 1; }; }
 wifi_persisted() { login || return 1; c=$(wapi https://127.0.0.1:$WEBP/api/wifi); g=$(cat "$W/api.json")
   [ "$c" = 200 ] && has_all "$g" '"ssid":"CI Gate Net"' '"chan24":"6"' '"ssid":"CI Gate IoT"' || { echo "after restart: $c $g"; return 1; }; }
 
@@ -512,8 +563,38 @@ boot 1 || { echo "FAILED: ${fails[*]}"; exit 1; }
 check "PID 1 is $INIT (not busybox init)" pid1
 check "all services up ($INIT)" services_up
 check "ETPhoneHome baked in and running" etph
+check "login message is live and the pre-login banner is shown" motd_banner
 check "web UI: HTTPS answers, first-run page served" web
 check "system log (/var/log/messages) written" syslog
+etph_log_bound() {
+  R 'test ! -e /var/log/etph.log
+      /usr/libexec/patronus/service-log etph sh -c '"'"'
+        for n in 1 2 3; do
+          echo "gate: Connection failed: no phone on the USB port"
+          echo "gate: Reconnecting in 60s"
+        done
+        echo "gate: Connected to phone"
+      '"'"'
+      for try in 1 2 3 4 5; do
+        if grep -q "gate: Connected to phone" /var/log/messages; then
+          test "$(grep -c "gate: Connection failed: no phone on the USB port" /var/log/messages)" = 1 &&
+            ! grep -q "gate: Reconnecting in" /var/log/messages
+          exit $?
+        fi
+        sleep 1
+      done
+      exit 1'
+}
+log_filesystem_full() {
+  R 'dd if=/dev/zero of=/var/log/proof-fill bs=1024 count=8192 2>/dev/null || :'
+  local result=0
+  R 'df -Pk /var/log | awk '"'"'NR == 2 && $4 == 0 { ok=1 } END { exit !ok }'"'"'' &&
+    web && R 'pidof patronus-web >/dev/null && pidof etphonehome >/dev/null' || result=1
+  R 'rm -f /var/log/proof-fill' || return 1
+  return "$result"
+}
+check "ETPhoneHome logs one missing-phone transition and uses bounded syslog" etph_log_bound
+check "a filled log filesystem leaves SSH, HTTPS and ETPhoneHome running" log_filesystem_full
 check "off-board: Wi-Fi calibration skipped, netfilter kmods (virt build of the pinned set) loaded without errors" offboard
 check "firewall applied by patronus-web (nftables tables present)" firewall
 check "patronus-release: board + init" release
@@ -554,9 +635,75 @@ if has_feature syslog; then
   check "Syslog page: the test message arrives at the collector" syslog_test_msg
   check "Syslog page: a TCP collector is refused (busybox forwards over UDP only), nothing written" syslog_tcp_refused
 else echo "SKIP: Syslog (not in FEATURES=$FEATURES)" | tee -a "$RES/results.txt"; fi
+
+# ---- SSH: the same OpenSSH sshd as the full tier (not dropbear) ------------------------------------------------------------------
+# CA-signed key works without being in authorized_keys; a plain unsigned key and passwords are refused; the pre-login banner is shown;
+# the host keys are the unit's old dropbear keys (same identity) and live on the /data overlay; the health supervisor's ssh check
+# (SSH- banner on 22) passes; a bad drop-in falls back to the safe config instead of leaving the unit without ssh.
+UNITD=$(dirname "$KEY"); SSHBASE=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15)
+case "$INIT" in openrc) SSHD_RESTART='rc-service sshd restart';; *) SSHD_RESTART='systemctl restart patronus-sshd.service';; esac
+sshd_is_openssh() { R 'test ! -e /usr/sbin/dropbear' || { echo "/usr/sbin/dropbear is still in the image"; return 1; }
+  R 'pgrep -x dropbear >/dev/null' && { echo "dropbear is running"; return 1; }
+  R 'ps w | grep "[s]shd"' >"$W/sshd-ps" 2>&1 || { echo "no sshd process: $(R 'ps w | head -30')"; return 1; }
+  b=$( (sleep 2) | nc -w 5 127.0.0.1 $SSHP 2>/dev/null | head -c 24 ); case "$b" in SSH-2.0-OpenSSH*) ;; *) echo "banner: $b"; return 1;; esac
+  c=$(R 'cat /run/sshd.config'); [ "$c" = /etc/ssh/sshd_config ] || { echo "sshd runs with $c (safe fallback?)"; return 1; }; }
+sshd_policy() { t=$(R '/usr/sbin/sshd -T -f /etc/ssh/sshd_config 2>&1'); for w in 'permitrootlogin prohibit-password' 'passwordauthentication no' 'banner /etc/issue.net' 'trustedusercakeys /etc/ctg-ssh-ca/user_ca.pub' 'port 22'; do
+    case "$t" in *"$w"*) ;; *) echo "sshd -T lacks '$w'"; echo "$t" | grep -E '^(permitroot|password|usepam|banner|trusted|port)' ; return 1;; esac; done; }
+ssh_ca_cert() { # key NOT in authorized_keys, only a certificate signed by the CA the image trusts
+  k=$(R 'cat /root/.ssh/authorized_keys'); case "$k" in *"$(cut -d' ' -f2 "$UNITD/ci_cert_ed25519.pub")"*) echo "the cert test key is in authorized_keys: test proves nothing"; return 1;; esac
+  o=$(ssh "${SSHBASE[@]}" -i "$UNITD/ci_cert_ed25519" -o CertificateFile="$UNITD/ci_cert_ed25519-cert.pub" -p $RP root@127.0.0.1 'echo cert-login-ok' 2>&1); case "$o" in *cert-login-ok*) ;; *) echo "$o"; return 1;; esac
+  l=$(R 'grep -E "sshd.*Accepted publickey for root.*ED25519-CERT" /var/log/messages | tail -1'); [ -n "$l" ] || { echo "no 'ED25519-CERT' accept line in syslog"; return 1; }; }
+ssh_plain_rejected() {
+  o=$(ssh "${SSHBASE[@]}" -i "$UNITD/ci_nocert_ed25519" -p $RP root@127.0.0.1 true 2>&1); case "$o" in *"Permission denied"*) ;; *) echo "unsigned key not refused: $o"; return 1;; esac
+  o=$(ssh "${SSHBASE[@]}" -o PreferredAuthentications=password -o PubkeyAuthentication=no -p $RP root@127.0.0.1 true 2>&1); case "$o" in *"Permission denied"*) ;; *) echo "password login not refused: $o"; return 1;; esac
+  # the unsigned key is accepted once it IS in authorized_keys (policy = authorized_keys OR a CA cert), and again refused after removal
+  pub=$(cat "$UNITD/ci_nocert_ed25519.pub"); R "cp /root/.ssh/authorized_keys /tmp/ak.bak && echo '$pub' >> /root/.ssh/authorized_keys"
+  o=$(ssh "${SSHBASE[@]}" -i "$UNITD/ci_nocert_ed25519" -p $RP root@127.0.0.1 echo listed-ok 2>&1); R 'cp /tmp/ak.bak /root/.ssh/authorized_keys'
+  case "$o" in *listed-ok*) ;; *) echo "key listed in authorized_keys refused: $o"; return 1;; esac
+  o=$(ssh "${SSHBASE[@]}" -i "$UNITD/ci_nocert_ed25519" -p $RP root@127.0.0.1 true 2>&1); case "$o" in *"Permission denied"*) ;; *) echo "after removal still accepted: $o"; return 1;; esac; }
+ssh_banner() { # /etc/issue.net holds the banner text (written by the motd/banner job); when this image has none yet, a test text is planted
+  had=$(R 'test -s /etc/issue.net && echo y'); [ -n "$had" ] || R 'echo "CI banner: authorized use only" > /etc/issue.net'
+  want=$(R 'cat /etc/issue.net'); o=$(ssh "${SSHBASE[@]}" -o LogLevel=INFO -i "$KEY" -p $RP root@127.0.0.1 true 2>&1)
+  [ -n "$had" ] || R 'rm -f /etc/issue.net'
+  case "$o" in *"$want"*) ;; *) echo "banner not shown before login: $o"; return 1;; esac; }
+dropbear_fp() { dropbearkey -y -f "$UNITD/dropbear_$1_host_key" 2>/dev/null | sed -n 's/^Fingerprint: //p'; }
+live_fp() { ssh-keyscan -p $RP -t $1 127.0.0.1 2>/dev/null | ssh-keygen -lf - 2>/dev/null | awk '{print $2}'; }
+hostkey_identity() { for t in ed25519 ecdsa rsa; do a=$(dropbear_fp $t); b=$(live_fp $t); [ -n "$a" ] && [ "$a" = "$b" ] || { echo "$t: dropbear key $a, sshd serves $b"; return 1; }; done
+  R 'test -s /data/patronus/etc/ssh/ssh_host_ed25519_key && ls -l /data/patronus/etc/ssh/ssh_host_ed25519_key' || { echo "host key not on the /data overlay"; return 1; }
+  R 'grep "host key ed25519 migrated from dropbear" /var/log/messages >/dev/null' || { echo "no migration line in syslog"; return 1; }; live_fp ed25519 > "$W/hostfp"; }
+hostkey_persisted() { b=$(live_fp ed25519); [ -n "$b" ] && [ "$b" = "$(cat "$W/hostfp")" ] || { echo "host key changed across the reboot: $(cat "$W/hostfp") -> $b"; return 1; }
+  R '! grep "host key .* generated" /var/log/messages >/dev/null && ! grep "host key .* migrated" /var/log/messages >/dev/null' || { echo "boot 2 touched the host keys"; return 1; }; }
+sshd_health() { h=$(R 'cat /etc/patronus/health.conf'); case "$h" in *22:sshd*) ;; *) echo "$h"; return 1;; esac
+  R 'ls /run/patronus/health/tcp22.fails 2>/dev/null' | grep . >/dev/null && { echo "health supervisor counts failures on 22"; return 1; }
+  b=$( (sleep 3) | R 'timeout 10 nc -w 8 127.0.0.1 22 | head -c 4' ); [ "$b" = SSH- ] || { echo "health-style probe got '$b'"; return 1; }; }
+sshd_numbers() { # measured, recorded in results: binary sizes, RSS of the listener and of one session, time to sshd-up
+  sz=$(R 'ls -l /usr/sbin/sshd /usr/lib/ssh/sshd-session /usr/lib/ssh/sshd-auth /usr/bin/ssh-keygen /usr/lib/ssh/sftp-server /usr/bin/scp | awk "{print \$5, \$9}"')
+  idle=$(R 'for p in $(pidof sshd); do echo "listener pid $p $(grep VmRSS /proc/$p/status | tr -s " \t" " ")"; done')
+  ssh "${SSHO[@]}" -p $RP root@127.0.0.1 'sleep 25' & sp=$!; sleep 8
+  one=$(R 'for p in $(pidof sshd-session); do echo "session pid $p $(grep VmRSS /proc/$p/status | tr -s " \t" " ") $(tr "\0" " " < /proc/$p/cmdline | cut -c1-60)"; done')
+  free=$(R 'grep -E "^(MemTotal|MemAvailable)" /proc/meminfo | tr -s " " | tr "\n" " "'); wait $sp 2>/dev/null
+  up=$(R 'grep -E "sshd-up|dropbear-up" /tmp/boot-times'); { echo "MEASURED sshd binaries (bytes):"; echo "$sz"; echo "MEASURED RSS idle:"; echo "$idle"; echo "MEASURED RSS with one session (2 processes: monitor + unprivileged child):"; echo "$one"; echo "MEASURED sshd-up at uptime: $up; $free"; } | tee -a "$RES/sshd-numbers.txt" "$RES/results.txt"; [ -n "$one" ]; }
+ssh_bad_dropin() { # a broken drop-in must not cost the remote login: the safe config starts instead, loudly; removing it restores the normal one
+  R "echo 'BogusOptionThatDoesNotExist yes' > /etc/ssh/sshd_config.d/99-ci-bad.conf; (sleep 1; $SSHD_RESTART) >/dev/null 2>&1 &" ; sleep 3
+  ok=; for i in $(seq 1 30); do c=$(R 'cat /run/sshd.config 2>/dev/null') && [ "$c" = /usr/share/patronus/sshd_config.safe ] && { ok=1; break; }; sleep 2; done
+  [ -n "$ok" ] || { R 'rm -f /etc/ssh/sshd_config.d/99-ci-bad.conf'; echo "no ssh on the safe config"; return 1; }
+  R 'grep "CONFIGURATION INVALID" /var/log/messages >/dev/null' || echo "(no loud log line)"
+  R "rm -f /etc/ssh/sshd_config.d/99-ci-bad.conf; (sleep 1; $SSHD_RESTART) >/dev/null 2>&1 &"; sleep 3
+  ok=; for i in $(seq 1 30); do c=$(R 'cat /run/sshd.config 2>/dev/null') && [ "$c" = /etc/ssh/sshd_config ] && { ok=1; break; }; sleep 2; done; [ -n "$ok" ] || { echo "normal config not restored"; return 1; }; }
+check "ssh: OpenSSH sshd runs, dropbear is gone, normal configuration in use" sshd_is_openssh
+check "ssh: effective policy (key-only root, no passwords, no PAM, Banner, TrustedUserCAKeys, port 22)" sshd_policy
+check "ssh: a CA-signed key (NOT in authorized_keys) logs in" ssh_ca_cert
+check "ssh: an unsigned key and passwords are refused; authorized_keys still works as policy" ssh_plain_rejected
+check "ssh: the pre-login banner (/etc/issue.net) is shown" ssh_banner
+check "ssh: host keys are the old dropbear keys (same fingerprints) and live on the /data overlay" hostkey_identity
+check "ssh: health supervisor watches sshd and its banner probe passes" sshd_health
+check "ssh: sizes, RSS per connection, time to sshd-up (recorded in sshd-numbers.txt)" sshd_numbers
+check "ssh: a bad sshd_config.d drop-in falls back to the safe configuration and ssh keeps working" ssh_bad_dropin
 check "features: role ap, Wi-Fi backend, \"not available\" list with reasons" features_ap
+check "system log page API on the real busybox syslogd: priority read from the line, min_priority filter, wildcard, boot separator, live stream, RSS within budget" syslog_view
 check "AP role: router-only pages explain the main router, their APIs refuse changes (409); Wi-Fi page served" ap_pages
 check "dashboard widgets + system activity: both APIs answer 200 on the booted image, a layout round-trips, an unknown widget id is 400" dash_activity
+check "intrusion detection is not on the router image: its pages and API answer 404 with the reason, the features list names it" no_ids
 check "Wi-Fi channel plan: automatic channel (ACS) by default on both radios, width/DFS/channel lists/survey rounds settable, bad values 400" wifi_chanplan
 check "Wi-Fi page API: networks + radios written to the access-point file (0600), no key in GET, bad channel 400, admin reveal" wifi_set
 check "Wi-Fi restart path: hostapd started into its own transient scope (systemd)" wifi_scope
@@ -637,19 +784,80 @@ check "persistence marker written (/etc overlay, /root)" R 'echo ci-$$ > /etc/pa
 # an older image's /etc/passwd in the overlay (no chrony user): the next boot must add the image's system account
 check "an account missing from the persisted /etc/passwd (as an older image left it)" R "sed -i '/^chrony:/d' /etc/passwd && ! grep -q '^chrony:' /etc/passwd && sync"
 R 'free -k; cat /tmp/boot-times; ps -o rss,comm | sort -n | tail -8' > "$RES/boot1-stats.txt" 2>&1
-poweroff_vm
+count_log_markers() {
+  local label=$1
+  printf "awk '/boot-log-proof: %s-[1-5]\$/{seen[\$NF]=1} END {for (m in seen) n++; exit n != 5}'" "$label"
+}
+log_previous() {
+  local match
+  match=$(count_log_markers "$1")
+  for _ in {1..20}; do
+    R "patronus logs --previous-boot | $match" && return 0
+    sleep 2
+  done
+  return 1
+}
+mark_logs() {
+  local label=$1 match
+  match=$(count_log_markers "$label")
+  for _ in {1..20}; do
+    # During boot the Patronus apply can restart syslogd to enable its
+    # persisted remote collectors. Confirm the real RAM log got the lines.
+    R "test -S /dev/log && for n in 1 2 3 4 5; do logger -t boot-log-proof '$label'-\$n; done" || :
+    sleep 1
+    R "$match /var/log/messages" && return 0
+    sleep 2
+  done
+  return 1
+}
+log_checkpointed() {
+  local match
+  match=$(count_log_markers "$1")
+  for _ in {1..100}; do
+    R "$match /data/patronus-boot-logs/current.log" && return 0
+    # The checkpoint keeps the newest 16 KiB of the log and this polling logs two sshd lines per probe: say the
+    # marker again so it is among the last lines whenever the next checkpoint fires (run 6391: it scrolled out).
+    R "for n in 1 2 3 4 5; do logger -t boot-log-proof '$1'-\$n; done" || :
+    sleep 2
+  done
+  R 'for f in /var/log/messages /data/patronus-boot-logs/current.log; do stat -c "%n %s %y" "$f"; done' || :
+  return 1
+}
+wait_reset() {
+  for _ in {1..30}; do
+    if ! kill -0 "$QP" 2>/dev/null; then wait "$QP"; QP=; return 0; fi
+    sleep 2
+  done
+  return 1
+}
+check "write five final log lines before clean reboot" mark_logs clean-reboot
+R reboot >/dev/null 2>&1 || :
+check "guest completed a clean reboot" wait_reset
+[ -z "$QP" ] || poweroff_vm
 boot 2 || { echo "FAILED: ${fails[*]}"; exit 1; }
 check "boot 2: the staged upgrade was rejected at boot (wrong board) and the box came up" R 'test -d /data/.upgrade-rejected && ! test -e /data/.upgrade && grep -q upgrade-rejected /tmp/boot-times'
 check "boot 2: settings persisted (/etc overlay, /root)" R 'test -s /etc/patronus/ci-marker && test -s /root/ci-marker'
 check "boot 2: PID 1 is $INIT" pid1
 check "boot 2: all services up" services_up
+check "boot 2: last log line survived a clean reboot" log_previous clean-reboot
+previous_log_web() {
+  login || return 1
+  local status
+  status=$(wapi "https://127.0.0.1:$WEBP/api/logs/system/previous-boot")
+  [ "$status" = 200 ] && grep -F clean-reboot-5 "$W/api.json" >/dev/null
+}
+check "boot 2: previous boot log served via authenticated web API" previous_log_web
 check "boot 2: ETPhoneHome running" etph
+check "boot 2: login message and pre-login banner" motd_banner
 check "boot 2: web UI answers" web_claimed
 check "boot 2: Wi-Fi settings from the web UI persisted" wifi_persisted
 check "boot 2: transmit power and block list persisted, no address trial pending, address from DHCP" R 'grep -q "^AP_TXPOWER5=17" /etc/patronus/ap.env && grep -q " DENY_cigateio=" /etc/patronus/ap.env && ! test -e /etc/patronus/ap.env.addr-pending && ip -4 -o addr show dev br-lan | grep 10.0.2.15/24 >/dev/null'
-check "boot 2: setup not recorded again (once only), no first-run code" R '! grep -q "setup recorded as complete" /var/log/web.log && ! test -e /run/patronus/first-run-code'
+check "boot 2: setup not recorded again (once only), no first-run code" R '! grep -q "setup recorded as complete" /var/log/messages && ! test -e /run/patronus/first-run-code'
 check "boot 2: the image's system account (chrony) was added back to the persisted /etc/passwd" R 'grep -q "account-added passwd chrony" /tmp/boot-times && grep -q "^chrony:x:980:" /etc/passwd'
 check "boot 2: chronyd runs as user chrony" ntp_client
+check "boot 2: sshd serves the same host keys as before the reboot (no regeneration)" hostkey_persisted
+check "boot 2: OpenSSH up, CA cert login still works" ssh_ca_cert
+check "boot 2: sshd account added back to the persisted /etc/passwd" R 'grep "^sshd:x:22:" /etc/passwd >/dev/null'
 if has_feature vpn-wireguard; then
   check "boot 2: WireGuard module loaded" wg_module
   check "boot 2: both tunnels re-created from the store at boot (listen ports, peers, address, route)" wg_kernel
@@ -667,6 +875,30 @@ if [ -n "${GATE_HOLD:-}" ]; then echo "HOLD: unit up for ${GATE_HOLD}s (web on $
   t=0; while [ $t -lt "$GATE_HOLD" ] && [ ! -e "$RES/release" ]; do sleep 5; t=$((t + 5)); done; rm -f "$RES/holding"; fi
 R 'free -k; cat /tmp/boot-times; ps -o rss,comm | sort -n | tail -8; df -k /data; for p in $(pidof patronus-web patronus-cli chronyd syslogd); do echo "rss $(sed -n "s/^Name:[[:space:]]*//p" /proc/$p/status) $(sed -n "s/^VmRSS:[[:space:]]*//p" /proc/$p/status)"; done' > "$RES/boot2-stats.txt" 2>&1
 { echo "init=$INIT accel=$ACCEL"; grep -E '^Mem:' "$RES/boot2-stats.txt"; grep -E 'exec-|patronus-started|network-up|^rss ' "$RES/boot2-stats.txt"; } >> "$RES/summary.txt"
+check "write five final log lines before forced reset" mark_logs forced-reset
+check "regular checkpoint captures the final log line" log_checkpointed forced-reset
+reset_vm() {
+  python3 - "$W/monitor" <<'PYTHON'
+import socket
+import sys
+
+with socket.socket(socket.AF_UNIX) as monitor:
+    monitor.connect(sys.argv[1])
+    monitor.sendall(b"system_reset\n")
+PYTHON
+}
+check "inject a virtual hardware reset without shutdown hooks" reset_vm
+check "guest completed a forced reset without shutdown hooks" wait_reset
+[ -z "$QP" ] || poweroff_vm
+boot 3 || exit 1
+check "boot 3: last log line survived a forced reset" log_previous forced-reset
+check "write five final log lines before simulated power cut" mark_logs power-cut
+check "regular checkpoint captures the final log line" log_checkpointed power-cut
+kill -KILL "$QP"
+wait "$QP" 2>/dev/null
+QP=
+boot 4 || exit 1
+check "boot 4: last log line survived a simulated power cut" log_previous power-cut
 poweroff_vm
 cat "$RES/summary.txt"
 if [ ${#fails[@]} = 0 ]; then echo "FAILED: none" | tee -a "$RES/results.txt"; exit 0; fi

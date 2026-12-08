@@ -43,8 +43,14 @@ t "wifi-follow (AP follows the uplink channel)" sh "$D/tests/wifi-follow-test.sh
 # 1c. board settings for the UI (UPLINK5: 5 GHz client off by default, typed, with its reason and live state)
 t "board-settings (System > Hardware settings JSON)" sh "$D/tests/board-settings-test.sh"
 
+t "sh -n tests/netns-mgmt-failover.sh (the netns proof runs as root in CI: embedded-tier.yml slate-mgmt-failover)" sh -n "$D/tests/netns-mgmt-failover.sh"
+t "wifi-follow carries the management-address failover (typed keys in board.sh)" sh -c "grep -q '^mgmt_failover()' '$D/overlay/usr/libexec/patronus/wifi-follow' && grep -q '^MGMT_FAILOVER=' '$D/overlay/etc/patronus/board.sh'"
+
 # 1c. package-managed accounts (shared with the AX1800 tier)
 t "accounts-sync (package-managed accounts)" sh "$D/../../embedded-common/tests/accounts-sync.sh"
+t "health supervisor (restart, snapshot, reboot backoff, loop breaker)" sh "$D/../../embedded-common/tests/health-test.sh"
+t "login message / issue generator (live facts, nothing baked, banner text)" sh "$D/../../embedded-common/tests/motd-test.sh"
+t "rustinion agent bootstrap (pinned fetch, token enrollment)" bash "$D/../../embedded-common/tests/rustinion-agent-test.sh"
 
 # 2. check-rootfs.sh
 mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/usr/share/zoneinfo/Europe"; echo tz > "$r/usr/share/zoneinfo/Europe/Berlin"; mkdir -p "$r/etc/wpa_supplicant" "$r/bin" "$r/sbin" "$r/root/.ssh" "$r/var/lib/misc" "$r/usr/sbin" "$r/usr/share/patronus-recovery" "$r/etc/init.d" "$r/usr/libexec/patronus" "$r/etc/pam.d" "$r/lib/security"
@@ -61,8 +67,19 @@ mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/usr/share/zoneinfo/Europe"; e
   echo 'RADIO_WATCH=' > "$r/usr/libexec/patronus/wifi-follow"; : > "$r/usr/libexec/patronus/board-settings"; chmod +x "$r/usr/libexec/patronus/wifi-follow" "$r/usr/libexec/patronus/board-settings"
   : > "$r/etc/init.d/patronus-etph"; chmod +x "$r/etc/init.d/patronus-etph"; mkdir -p "$r/etc/runlevels/default"; ln -s /etc/init.d/patronus-etph "$r/etc/runlevels/default/patronus-etph"
   for b in usr/sbin/wpa_supplicant usr/sbin/dropbearmulti usr/sbin/hostapd usr/sbin/dnsmasq sbin/nft; do : > "$r/$b"; chmod +x "$r/$b"; done; ln -s dropbearmulti "$r/usr/sbin/dropbear"
+  # release signature tooling: gpgv, the keyring, the checker and the applets it needs
+  mkdir -p "$r/usr/share/openpgp-keys" "$r/usr/bin"; : > "$r/usr/bin/gpgv"; chmod +x "$r/usr/bin/gpgv"; echo key > "$r/usr/share/openpgp-keys/errantsolutions.gpg"
+  cp "$D/overlay/usr/libexec/patronus/fwcheck.sh" "$r/usr/libexec/patronus/"; for b in xxd base64 sha256sum tar; do ln -sf /bin/busybox "$r/bin/$b"; done
+  sh "$D/../../embedded-common/install-boot-logs" "$r" openrc
+  sh "$D/../../embedded-common/install-health" "$r" openrc
+  sh "$D/../../embedded-common/install-motd" "$r" openrc; cp "$D/overlay-openrc/etc/init.d/dropbear" "$r/etc/init.d/dropbear"
+  sh "$D/../../embedded-common/install-rustinion" "$r" openrc
   printf 'hsqs....' > "$r/usr/share/patronus-recovery/openwrt-root.squashfs"; echo "$r"; }
 t "check-rootfs: good root" "$D/check-rootfs.sh" "$(mkroot good)"
+r=$(mkroot logsoff); rm "$r/etc/runlevels/default/patronus-boot-logs"
+tn_msg "check-rootfs: rejects volatile-only system logs" "persistent boot logs are not enabled" "$D/check-rootfs.sh" "$r"
+r=$(mkroot nohealth); rm "$r/etc/runlevels/default/patronus-health"
+tn_msg "check-rootfs: rejects an image without the health supervisor" "health supervisor is not enabled" "$D/check-rootfs.sh" "$r"
 r=$(mkroot nozi); rm -rf "$r/usr/share/zoneinfo"
 tn_msg "check-rootfs: rejects a root without the zoneinfo database (the time zone setting would be refused)" "zoneinfo" "$D/check-rootfs.sh" "$r"
 t "check-rootfs: a root without zoneinfo is accepted with ZONEINFO=0" env ZONEINFO=0 "$D/check-rootfs.sh" "$r"
@@ -70,6 +87,18 @@ r=$(mkroot upd); sed -i '1i update_config=1' "$r/etc/wpa_supplicant/wpa_supplica
 tn "check-rootfs: rejects update_config (p1)" "$D/check-rootfs.sh" "$r"
 r=$(mkroot bash); sed -i 's#^root:.*#root:!:0:0:root:/root:/bin/bash#' "$r/etc/passwd"
 tn "check-rootfs: rejects root:! with a missing /bin/bash (p2)" "$D/check-rootfs.sh" "$r"
+r=$(mkroot nogpgv); rm "$r/usr/bin/gpgv"
+tn_msg "check-rootfs: rejects an image without gpgv (no release signature check)" "gpgv missing" "$D/check-rootfs.sh" "$r"
+r=$(mkroot norgpgv); rm "$r/usr/bin/gpgv"
+mkdir -p "$r/etc/patronus"; : > "$r/etc/patronus/nor-only"
+cp "$D/overlay/usr/libexec/patronus/mount-nor-data" "$r/usr/libexec/patronus/"
+t "check-rootfs: the NOR tier (NOR_PROFILE=1) is accepted without gpgv (it does not fit the 16 MiB budget; patronus-flash refuses there, fail closed)" env NOR_PROFILE=1 "$D/check-rootfs.sh" "$r"
+r=$(mkroot nokeyring); rm "$r/usr/share/openpgp-keys/errantsolutions.gpg"
+tn_msg "check-rootfs: rejects an image without the release keyring" "release keyring" "$D/check-rootfs.sh" "$r"
+r=$(mkroot nofwcheck); rm "$r/usr/libexec/patronus/fwcheck.sh"
+tn_msg "check-rootfs: rejects an image without fwcheck.sh" "fwcheck.sh" "$D/check-rootfs.sh" "$r"
+r=$(mkroot noxxd); rm "$r/bin/xxd"
+tn_msg "check-rootfs: rejects an image whose busybox lacks an applet the image check needs" "needs xxd" "$D/check-rootfs.sh" "$r"
 r=$(mkroot nowpa); rm "$r/usr/sbin/wpa_supplicant"
 tn_msg "check-rootfs: rejects an image without wpa_supplicant (no uplink)" "no network" "$D/check-rootfs.sh" "$r"
 r=$(mkroot nodb); rm "$r/usr/sbin/dropbearmulti"
@@ -109,6 +138,10 @@ tn "check-rootfs: rejects an OpenRC image where ETPhoneHome is not enabled on bo
 r=$(mkroot etphsd); rm -rf "$r/etc/runlevels"; echo INIT=systemd > "$r/etc/patronus-init"; mkdir -p "$r/usr/lib/systemd" "$r/etc/systemd/system/multi-user.target.wants"
 : > "$r/usr/lib/systemd/systemd"; chmod +x "$r/usr/lib/systemd/systemd"; for u in patronus-network patronus-apply patronus-applyd patronus-web patronus-dropbear patronus-etph; do : > "$r/etc/systemd/system/$u.service"; done
 ln -s ../patronus-etph.service "$r/etc/systemd/system/multi-user.target.wants/patronus-etph.service"
+sh "$D/../../embedded-common/install-boot-logs" "$r" systemd
+sh "$D/../../embedded-common/install-health" "$r" systemd
+sh "$D/../../embedded-common/install-motd" "$r" systemd; cp "$D/overlay-systemd/etc/systemd/system/patronus-dropbear.service" "$r/etc/systemd/system/patronus-dropbear.service"
+sh "$D/../../embedded-common/install-rustinion" "$r" systemd
 t "check-rootfs: systemd root with ETPhoneHome enabled (wants link)" "$D/check-rootfs.sh" "$r"
 rm "$r/etc/systemd/system/multi-user.target.wants/patronus-etph.service"
 tn "check-rootfs: rejects a systemd image where ETPhoneHome is not enabled" "$D/check-rootfs.sh" "$r"
@@ -125,21 +158,71 @@ tn "nor-budget: usage error without files" sh "$D/nor-budget.sh"
 # 3. patronus-flash on a fake UBI
 export FAKE_UBI=$W/ubi; mkdir -p "$FAKE_UBI" "$W/bin" "$W/data" "$W/rec"
 for n in ubinfo ubimkvol ubirmvol ubirename ubiupdatevol mount umount logger; do ln -sf "$D/tests/fake-ubi/ubi" "$W/bin/$n"; done
+export PATRONUS_LIB=$D/overlay/usr/libexec/patronus
 export PATH="$W/bin:$PATH" PATRONUS_UBI=$FAKE_UBI/ubi0 PATRONUS_FLASH_TMP=$W PATRONUS_DATA=$W/data PATRONUS_RECOVERY=$W/rec
 F=$D/overlay/usr/sbin/patronus-flash
 vol() { cat "$FAKE_UBI/by-name/$1" 2>/dev/null; }
+# release signing for the tests: a throwaway key (the keyring the "box" trusts) and a second, foreign one; the images are real signed
+# sysupgrade tars made the way assemble.sh makes them (fwmeta.py --sig), the running image's release file names the board
+export GNUPGHOME=$W/gk; mkdir -p "$GNUPGHOME" "$W/gk2" "$W/gk3"; chmod 700 "$GNUPGHOME" "$W/gk2" "$W/gk3"
+BRD=glinet,gl-ar750s-nor-nand; SUD=sysupgrade-glinet_gl-ar750s-nor-nand
+gpgq() { h=$1; shift; gpg --homedir "$h" --batch --quiet --pinentry-mode loopback --passphrase '' "$@"; }
+gpgq "$W/gk" --quick-gen-key 'slate-test-release <t@example.test>' ed25519 sign never 2>/dev/null; gpgq "$W/gk" --export > "$W/keyring.gpg"
+gpgq "$W/gk2" --quick-gen-key 'slate-test-foreign <f@example.test>' ed25519 sign never 2>/dev/null
+printf 'PATRONUS_TIER=embedded\nBOARD=%s\nBUILD=running\n' "$BRD" > "$W/running-release"
+export FW_KEYRING=$W/keyring.gpg FW_RELEASE=$W/running-release
+mkimg() { # <out.tar> <root content> [gnupg home of the signer]
+  d=$(mktemp -d "$W/img.XXXX"); u=$d/$SUD; mkdir -p "$u"; printf '\047\005\031\126kernel' > "$u/kernel"; printf '%s' "$2" > "$u/root"; echo CTRL > "$u/CONTROL"
+  printf 'PATRONUS_TIER=embedded\nBOARD=%s\nBUILD=%s\n' "$BRD" "$2" > "$u/patronus-release"
+  (cd "$u" && sha256sum kernel root patronus-release > patronus.sha256)
+  gpgq "${3:-$W/gk}" --detach-sign -o "$d/sig" "$u/patronus.sha256" && tar cf "$1" -C "$d" --sort=name "$SUD" && python3 "$D/fwmeta.py" add "$1" "$BRD" --version "$2" --sig "$d/sig"; r=$?
+  rm -rf "$d"; return $r; }
+t "test release keyring exported (gpg --export)" test -s "$W/keyring.gpg"
+mkimg "$W/b.tar" hsqs-B || no "making the signed test image"
 ubimkvol "$PATRONUS_UBI" -N rootfs -s 8 >/dev/null; printf 'hsqs-A' > "$FAKE_UBI/by-name/rootfs"
 printf 'hsqs-B' > "$W/b.sq"; printf 'hsqs-OPENWRT' > "$W/rec/openwrt-root.squashfs"; printf 'cfg' > "$W/rec/sysupgrade.tgz"
-t "flash root: new root becomes rootfs" sh -c "'$F' root '$W/b.sq' && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ]"
+t "flash root: new root becomes rootfs" sh -c "'$F' root '$W/b.tar' && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ]"
 t "flash root: old root kept as rootfs_prev" test "$(vol rootfs_prev)" = hsqs-A
 tn "flash root: refuses a non-squashfs" "$F" root "$W/rec/sysupgrade.tgz"
+# --- release signatures (the GL-AX1800 scheme): only a release-signed Patronus tar is ever flashed
+SLV=$W/variants; python3 "$D/tools/sig-variants.py" "$W/b.tar" "$SLV" --foreign "$W/gk2" >/dev/null 2>&1; ls "$SLV"/*.tar >/dev/null 2>&1 || no "sig-variants.py made no images"
+t "flash check: a release-signed image says which release key signed it" sh -c "'$F' check '$W/b.tar' 2>&1 | grep 'signature: good, release key' >/dev/null"
+t "flash check: a release-signed image is accepted (no write)" sh -c "'$F' check '$W/b.tar' && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ]"
+tn_msg "flash check: a bare squashfs is refused (only the signed tar carries the metadata)" "no image metadata" "$F" check "$W/b.sq"
+tn_msg "flash root: a bare squashfs is refused" "no image metadata" "$F" root "$W/b.sq"
+tn_msg "flash check: an UNSIGNED image is refused" "not signed" "$F" check "$SLV/unsigned.tar"
+tn_msg "flash check: a TAMPERED image (root changed, patronus.sha256 re-made, signature kept) is refused" "signature check FAILED" "$F" check "$SLV/tampered.tar"
+tn_msg "flash check: an image signed by a FOREIGN key (valid signature, not the release key) is refused" "signature check FAILED" "$F" check "$SLV/foreign.tar"
+tn_msg "flash check: a modified root with the signed hashes is refused" "does not match the signed" "$F" check "$SLV/rootswap.tar"
+tn_msg "flash check: an image for another board is refused" "does not list" "$F" check "$SLV/wrongboard.tar"
+tn_msg "flash check: a tar with an extra member is refused" "unexpected tar member" "$F" check "$SLV/extra.tar"
+for v in unsigned tampered foreign rootswap wrongboard extra; do
+  printf 'hsqs-KEEP' > "$FAKE_UBI/by-name/rootfs"
+  tn "flash root: $v image refused" "$F" root "$SLV/$v.tar"
+  t "flash root: $v image left the running root and the volumes alone" sh -c "[ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-KEEP ] && [ ! -e $FAKE_UBI/by-name/rootfs_new ]"
+done
+# a revoked release key: gpgv prints REVKEYSIG followed by a normal VALIDSIG and exits 0 (a gpgv stub replays exactly that: gpg cannot make a
+# revocation certificate without a tty), so the tooling must check for REVKEYSIG explicitly
+mkdir -p "$W/revbin"; printf '#!/bin/sh\necho "[GNUPG:] REVKEYSIG AAAA test"\necho "[GNUPG:] VALIDSIG AAAA 2026-01-01 1 0 4 0 22 8 00 AAAA"\nexit 0\n' > "$W/revbin/gpgv"; chmod +x "$W/revbin/gpgv"
+tn_msg "flash check: an image whose signature gpgv reports as REVKEYSIG (revoked release key) is refused" "REVOKED" env PATH="$W/revbin:$PATH" "$F" check "$W/b.tar"
+cat > "$W/bin/reboot" <<EOF
+#!/bin/sh
+echo restart >> "$W/restarts"
+EOF
+chmod +x "$W/bin/reboot"; rm -f "$W/restarts"
+t "flash sysupgrade <signed tar> --now: installs the root, then restarts" sh -c "'$F' sysupgrade '$W/b.tar' --now >/dev/null && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ] && [ -s '$W/restarts' ]"
+rm -f "$W/restarts"; t "flash sysupgrade: an unsigned image is refused and nothing restarts" sh -c "! '$F' sysupgrade '$SLV/unsigned.tar' --now && [ ! -e '$W/restarts' ]"
+printf 'hsqs-A' > "$FAKE_UBI/by-name/rootfs"; "$F" root "$W/b.tar" >/dev/null 2>&1   # back to the state the next tests expect (B running, A previous)
+tn_msg "flash check: no gpgv on the box (the NOR tier) -> every image is refused, never accepted unchecked" "gpgv is missing" env FW_GPGV=/nonexistent/gpgv "$F" check "$W/b.tar"
+tn_msg "flash root: no gpgv on the box -> refused, nothing written" "gpgv is missing" env FW_GPGV=/nonexistent/gpgv "$F" root "$W/b.tar"
+tn_msg "flash check: no release keyring on the box -> every image is refused" "no release signing key" env FW_KEYRING="$W/none.gpg" "$F" check "$W/b.tar"
 t "flash rollback: previous root boots again" sh -c "'$F' rollback && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-A ] && [ \"\$(cat $FAKE_UBI/by-name/rootfs_prev)\" = hsqs-B ]"
 t "flash rollback twice: back to B" sh -c "'$F' rollback && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ]"
 t "flash openwrt: stock root + rootfs_data + config placed" sh -c "'$F' openwrt && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-OPENWRT ] && [ -e $FAKE_UBI/by-name/rootfs_data ] && [ \"\$(cat $W/pf/rd/sysupgrade.tgz)\" = cfg ]"
 t "flash openwrt: patronus root kept as rootfs_prev" test "$(vol rootfs_prev)" = hsqs-B
 # the unconfirmed-boot count belongs to the root that made it: every root change starts a new count (a stale count of 2
 # rolled a fresh install back to the old root on its first boot)
-for op in "root $W/b.sq" "rollback" "openwrt"; do echo "2 old-build" > "$W/data/.init-boot-attempts"
+for op in "root $W/b.tar" "rollback" "openwrt"; do echo "2 old-build" > "$W/data/.init-boot-attempts"
   t "flash $op: clears the unconfirmed-boot count" sh -c "'$F' $op >/dev/null && [ ! -e '$W/data/.init-boot-attempts' ]"; done
 # patronus-init's counting lines, run against a scratch /data + release file
 sed -n '/^b=\$(sed -n/,/^if \[ "\$n" = -1 \]/p' "$D/overlay/usr/sbin/patronus-init" | sed "s#/data/#$W/pi/#g; s#/tmp/kernel-trial#$W/pi/kernel-trial#g; s#/etc/patronus-release#$W/pi/rel#g" > "$W/pi.sh"; mkdir -p "$W/pi"
@@ -157,18 +240,18 @@ t "flash openwrt: from a sysupgrade tar" sh -c "'$F' openwrt '$W/su.tar' '' && [
 rm -rf "$FAKE_UBI"; mkdir -p "$FAKE_UBI"
 for v in rootfs rootfs_prev patronus_data rootfs_data; do ubimkvol "$PATRONUS_UBI" -N $v -s 1 >/dev/null; done
 printf 'hsqs-CUR' > "$FAKE_UBI/by-name/rootfs"; printf 'hsqs-PREV' > "$FAKE_UBI/by-name/rootfs_prev"; echo 4 > "$FAKE_UBI/max-vols"
-t "flash root on a full UBI: drops rootfs_data, new root in" sh -c "'$F' root '$W/b.sq' && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ] && [ ! -e $FAKE_UBI/by-name/rootfs_data ]"
+t "flash root on a full UBI: drops rootfs_data, new root in" sh -c "'$F' root '$W/b.tar' && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ] && [ ! -e $FAKE_UBI/by-name/rootfs_data ]"
 t "flash root on a full UBI: the running root became rootfs_prev" test "$(vol rootfs_prev)" = hsqs-CUR
 echo 3 > "$FAKE_UBI/max-vols"
-t "flash root with room for only one root: drops rootfs_prev and still installs" sh -c "'$F' root '$W/b.sq' && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ]"
+t "flash root with room for only one root: drops rootfs_prev and still installs" sh -c "'$F' root '$W/b.tar' && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ]"
 echo 2 > "$FAKE_UBI/max-vols"; printf 'hsqs-KEEP' > "$FAKE_UBI/by-name/rootfs"
-tn "flash root with no room at all fails" "$F" root "$W/b.sq"
+tn "flash root with no room at all fails" "$F" root "$W/b.tar"
 t "...and leaves the running root alone" test "$(vol rootfs)" = hsqs-KEEP
 rm -f "$FAKE_UBI/max-vols"
 # the way back must not need mtd-utils' ubinfo (an image without mtd-utils could not revert itself): same operations, ubinfo gone, sysfs view only
 rm -rf "$FAKE_UBI"; mkdir -p "$FAKE_UBI"; rm -f "$W/bin/ubinfo"; export PATRONUS_UBI_SYS=$FAKE_UBI/sysview
 ubimkvol "$PATRONUS_UBI" -N rootfs -s 8 >/dev/null; printf 'hsqs-A' > "$FAKE_UBI/by-name/rootfs"
-t "flash root without ubinfo: new root in, old root kept" sh -c "'$F' root '$W/b.sq' && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ] && [ \"\$(cat $FAKE_UBI/by-name/rootfs_prev)\" = hsqs-A ]"
+t "flash root without ubinfo: new root in, old root kept" sh -c "'$F' root '$W/b.tar' && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ] && [ \"\$(cat $FAKE_UBI/by-name/rootfs_prev)\" = hsqs-A ]"
 t "flash rollback without ubinfo" sh -c "'$F' rollback && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-A ]"
 printf 'hsqs-OPENWRT' > "$W/rec/openwrt-root.squashfs"
 t "flash openwrt (the guard's revert) without ubinfo" sh -c "'$F' openwrt && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-OPENWRT ]"
@@ -183,7 +266,7 @@ exit 0
 EOF
 chmod +x "$W/bin/nk-stub"
 rm -rf "$FAKE_UBI"; mkdir -p "$FAKE_UBI"; ubimkvol "$PATRONUS_UBI" -N rootfs -s 8 >/dev/null; printf 'hsqs-A' > "$FAKE_UBI/by-name/rootfs"
-rm -rf "$W/mods/6.12.118"; t "flash root: records the kernels of the root it replaces" sh -c "NKP=6.12.112 '$F' root '$W/b.sq' >/dev/null && [ \"\$(cat $W/data/.root-prev-kernels)\" = '6.12.112 ' ]"
+rm -rf "$W/mods/6.12.118"; t "flash root: records the kernels of the root it replaces" sh -c "NKP=6.12.112 '$F' root '$W/b.tar' >/dev/null && [ \"\$(cat $W/data/.root-prev-kernels)\" = '6.12.112 ' ]"
 mkdir -p "$W/mods/6.12.118"; rm -f "$W/nkcalls"
 t "flash rollback: previous root has modules for the NOR kernel -> kernel untouched" sh -c "NKP=6.12.112 '$F' rollback >/dev/null && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-A ] && ! grep -q 'nk rollback' '$W/nkcalls'"
 echo "6.12.112" > "$W/data/.root-prev-kernels"; rm -f "$W/nkcalls"

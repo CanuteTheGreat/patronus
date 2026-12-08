@@ -149,6 +149,21 @@ pub trait InitBackend: Send + Sync {
     fn log_hint(&self, name: &str) -> String;
 }
 
+/// Why a command failed: its stderr, else its stdout, else a note that it said
+/// nothing (an init script that exits non-zero silently used to surface as
+/// "Failed to restart service: " with no reason at all).
+fn detail(o: &CmdOut) -> String {
+    let e = o.stderr.trim();
+    if !e.is_empty() {
+        return e.to_string();
+    }
+    let s = o.stdout.trim();
+    if !s.is_empty() {
+        return s.to_string();
+    }
+    "the init script exited non-zero and printed nothing".to_string()
+}
+
 fn fail(what: &str, action: &str, detail: impl std::fmt::Display) -> Error {
     Error::Service(format!("Failed to {action} {what}: {detail}"))
 }
@@ -194,7 +209,7 @@ impl InitBackend for SystemdBackend {
         if out.success {
             Ok(())
         } else {
-            Err(fail("service", a, out.stderr))
+            Err(fail("service", a, detail(&out)))
         }
     }
 
@@ -209,7 +224,7 @@ impl InitBackend for SystemdBackend {
         if o.success {
             Ok(())
         } else {
-            Err(fail("service", "enable", o.stderr))
+            Err(fail("service", "enable", detail(&o)))
         }
     }
 
@@ -218,7 +233,7 @@ impl InitBackend for SystemdBackend {
         if o.success {
             Ok(())
         } else {
-            Err(fail("service", "disable", o.stderr))
+            Err(fail("service", "disable", detail(&o)))
         }
     }
 
@@ -256,7 +271,7 @@ impl InitBackend for SystemdBackend {
         if o.success {
             Ok(())
         } else {
-            Err(fail("systemd", "reload", o.stderr))
+            Err(fail("systemd", "reload", detail(&o)))
         }
     }
 
@@ -306,7 +321,7 @@ impl InitBackend for OpenRcBackend {
         if o.success {
             Ok(())
         } else {
-            Err(fail("service", a, o.stderr))
+            Err(fail("service", a, detail(&o)))
         }
     }
 
@@ -324,7 +339,7 @@ impl InitBackend for OpenRcBackend {
         if o.success {
             Ok(())
         } else {
-            Err(fail("service", "enable", o.stderr))
+            Err(fail("service", "enable", detail(&o)))
         }
     }
 
@@ -336,7 +351,7 @@ impl InitBackend for OpenRcBackend {
         if o.success {
             Ok(())
         } else {
-            Err(fail("service", "disable", o.stderr))
+            Err(fail("service", "disable", detail(&o)))
         }
     }
 
@@ -414,7 +429,7 @@ impl InitBackend for OpenRcBackend {
         if o.success {
             Ok(())
         } else {
-            Err(fail("openrc", "update dependencies", o.stderr))
+            Err(fail("openrc", "update dependencies", detail(&o)))
         }
     }
 
@@ -450,7 +465,7 @@ impl SysVBackend {
         if o.success {
             Ok(())
         } else {
-            Err(fail("service", "enable", o.stderr))
+            Err(fail("service", "enable", detail(&o)))
         }
     }
 }
@@ -469,7 +484,7 @@ impl InitBackend for SysVBackend {
         if o.success {
             Ok(())
         } else {
-            Err(fail("service", a, o.stderr))
+            Err(fail("service", a, detail(&o)))
         }
     }
 

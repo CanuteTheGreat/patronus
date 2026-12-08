@@ -92,4 +92,53 @@ if command -v readelf >/dev/null 2>&1; then
            [ -e "$R/usr/lib/$l" ] || [ -e "$R/lib/$l" ] || [ -e "$R/usr/lib/openwrt/$l" ] || [ -e "$R/usr/lib/systemd/$l" ] || echo "$l"; done)
   [ -z "$miss" ] || fail "shared libraries needed but not in the image: $(echo $miss)"
 fi
+# release signatures of upgrade images (fwcheck.sh, same scheme as the GL-AX1800): gpgv, the release keyring and the checker must be on
+# every image, or patronus-flash refuses every upgrade (and an image that cannot check signatures must never ship)
+# (NOR_PROFILE=1, the 16 MiB NOR tier, ships without gpgv: it does not fit the flash budget, so patronus-flash refuses every image there, fail closed)
+if [ -z "${NOR_PROFILE:-}" ]; then
+  [ -x "$R/usr/bin/gpgv" ] || [ -x "$R/bin/gpgv" ] || fail "gpgv missing: patronus-flash could not check release signatures (every upgrade would be refused)"
+fi
+[ -s "$R/usr/share/openpgp-keys/errantsolutions.gpg" ] || fail "release keyring /usr/share/openpgp-keys/errantsolutions.gpg missing"
+[ -r "$R/usr/libexec/patronus/fwcheck.sh" ] || fail "missing /usr/libexec/patronus/fwcheck.sh (the release checks of patronus-flash)"
+for b in xxd base64 sha256sum tar; do
+  for d in bin sbin usr/bin usr/sbin; do [ -e "$R/$d/$b" ] || [ -L "$R/$d/$b" ] && continue 2; done; fail "patronus-flash's image check needs $b"; done
+if [ -n "${NOR_PROFILE:-}" ]; then
+  [ -f "$R/etc/patronus/nor-only" ] && [ -x "$R/usr/libexec/patronus/mount-nor-data" ] ||
+    fail "NOR image has no persistent settings and boot log mount"
+fi
+# Build-time backstop for the runtime persistence proof.
+[ -x "$R/usr/libexec/patronus/boot-logs" ] || fail "persistent boot log checkpoint helper missing"
+case "${INIT:-}" in
+  openrc)
+    [ -x "$R/etc/init.d/patronus-boot-logs" ] &&
+    [ "$(readlink "$R/etc/runlevels/default/patronus-boot-logs")" = /etc/init.d/patronus-boot-logs ] ||
+      fail "persistent boot logs are not enabled in OpenRC" ;;
+  systemd)
+    [ -f "$R/etc/systemd/system/patronus-boot-logs.service" ] &&
+    [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-boot-logs.service")" = ../patronus-boot-logs.service ] ||
+      fail "persistent boot logs are not enabled in systemd" ;;
+esac
+# Health supervisor (self-recovery for a box that is up but not serving).
+[ -x "$R/usr/libexec/patronus/health" ] || fail "health supervisor missing"
+case "${INIT:-}" in
+  openrc) [ "$(readlink "$R/etc/runlevels/default/patronus-health")" = /etc/init.d/patronus-health ] || fail "health supervisor is not enabled in OpenRC" ;;
+  systemd) [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-health.service")" = ../patronus-health.service ] || fail "health supervisor is not enabled in systemd" ;;
+esac
+# Login message + pre-login banner: generator, banner text, profile hook, /etc/issue pointer, boot writer, dropbear started with -b.
+[ -x "$R/usr/libexec/patronus/motd" ] || fail "login message generator missing"
+[ "$(cat "$R/etc/issue.net" 2>/dev/null)" = "Authorized use only. Activity on this system is logged and monitored." ] || fail "pre-login banner text (/etc/issue.net) missing or wrong"
+[ -f "$R/etc/profile.d/patronus-motd.sh" ] && grep -q 'profile\.d' "$R/etc/profile" || fail "login message hook missing from /etc/profile(.d)"
+[ "$(readlink "$R/etc/issue")" = /run/patronus/issue ] && [ ! -s "$R/etc/motd" ] || fail "/etc/issue must point at /run/patronus/issue and /etc/motd must be empty (nothing baked)"
+case "${INIT:-}" in
+  openrc) [ "$(readlink "$R/etc/runlevels/default/patronus-motd")" = /etc/init.d/patronus-motd ] || fail "console issue writer is not enabled in OpenRC"
+          grep -q -- '-b /etc/issue.net' "$R/etc/init.d/dropbear" || fail "dropbear is not started with -b /etc/issue.net (OpenRC)" ;;
+  systemd) [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-motd.service")" = ../patronus-motd.service ] || fail "console issue writer is not enabled in systemd"
+           grep -q -- '-b /etc/issue.net' "$R/etc/systemd/system/patronus-dropbear.service" || fail "dropbear is not started with -b /etc/issue.net (systemd)" ;;
+esac
+# Rustinion monitoring agent (fetched to /data on first start: the read-only root has no room for it).
+[ -x "$R/usr/libexec/patronus/rustinion-agent" ] && [ -f "$R/usr/share/patronus/rustinion.pin" ] || fail "Rustinion agent bootstrap missing"
+case "${INIT:-}" in
+  openrc) [ "$(readlink "$R/etc/runlevels/default/patronus-rustinion")" = /etc/init.d/patronus-rustinion ] || fail "Rustinion agent is not enabled in OpenRC" ;;
+  systemd) [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-rustinion.service")" = ../patronus-rustinion.service ] || fail "Rustinion agent is not enabled in systemd" ;;
+esac
 exit $bad

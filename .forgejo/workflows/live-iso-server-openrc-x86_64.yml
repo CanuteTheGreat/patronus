@@ -23,18 +23,12 @@
 name: Live ISO (server-openrc-x86_64)
 
 on:
-  # Event-driven (2026-11-06): build + test + publish the daily when main changes anything the image is built from
-  # (app source, gentoo/); docs/site-only pushes do not build. v* tags still build the stable ISO.
+  # ISO builds run ONCE A DAY for all variants in live-iso-nightly.yml (Ron 2026-12-07). This file is the RELEASE path: a v* tag builds
+  # + tests + attaches the stable ISO of this variant (refused while the last nightly of any image was red: ci/iso-nightly-gate.sh release;
+  # put [allow-red-iso] in the tagged commit message to override), and workflow_dispatch builds this one variant by hand
+  # (mode=daily publishes to the rolling pre-release, dry = build + test only). Pushes, branches, PRs and the clock start nothing here.
   push:
-    branches: [main]
     tags: ['v*']
-    paths:
-      - 'gentoo/**'
-      - '.forgejo/workflows/live-iso-server-openrc-x86_64.yml'
-  # Safety net for app-only changes: crates/frontend pushes do not trigger this image (per-push cost), so without a daily slot a merged UI or
-  # service fix never reached a published ISO until the next gentoo/ push. Skipped when the published daily already is main's HEAD.
-  schedule:
-    - cron: '23 19 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -61,11 +55,20 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Release gate (the last nightly of every image must be green)
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "$(git log -1 --format=%B)" in *'[allow-red-iso]'*) export ISO_RELEASE_OVERRIDE=1 ;; esac
+          bash ci/iso-nightly-gate.sh release --all
+
       - name: Build, test, publish
         env:
           FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_RELEASE_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}   # public GitHub mirror release (second publish step)
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}   # OpenPGP release key: every published file is signed (common/sign-artifacts.sh); unset = nothing is published
+          SECUREBOOT_SIGNING_KEY: ${{ secrets.SECUREBOOT_SIGNING_KEY }}   # UEFI Secure Boot signing key (common/boot/secureboot-sign.sh): the ISO's GRUB, kernels, modules
           ARCH: x86_64
           JOBS: '4'
           SYNC_MODE: '--upstream'
@@ -79,7 +82,7 @@ jobs:
           esac
           if [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ] && [ "${{ github.event.inputs.mode }}" != daily ]; then
             # dry run: no token => nothing is published
-            FORGEJO_TOKEN= bash gentoo/live-iso/common/ci-run.sh "$mode"
+            FORGEJO_TOKEN= bash ci/iso-stall-guard.sh --watch "$PWD/iso-out-*" -- bash gentoo/live-iso/common/ci-run.sh "$mode"
           else
-            bash gentoo/live-iso/common/ci-run.sh "$mode"
+            bash ci/iso-stall-guard.sh --watch "$PWD/iso-out-*" -- bash gentoo/live-iso/common/ci-run.sh "$mode"
           fi

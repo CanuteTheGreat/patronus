@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+common=$(dirname "$0")
+root=${1:?image root}
+install -m755 "$common/health" "$root/usr/libexec/patronus/health"
+if [ "${2:?init}" = systemd ]; then
+    units=$root/etc/systemd/system
+    install -m644 "$common/health.service" "$units/patronus-health.service"
+    ln -s ../patronus-health.service "$units/multi-user.target.wants/patronus-health.service"
+else
+    install -m755 "$common/health.initd" "$root/etc/init.d/patronus-health"
+    ln -s /etc/init.d/patronus-health "$root/etc/runlevels/default/patronus-health"
+fi

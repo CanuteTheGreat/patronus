@@ -186,6 +186,8 @@ pub fn all() -> Vec<Arc<dyn Svc>> {
     v.push(Arc::new(crate::udprelay::UdpRelaySvc));
     #[cfg(feature = "tailscale")]
     v.push(Arc::new(crate::tailscale::TailscaleSvc));
+    #[cfg(feature = "kea-ddns")]
+    v.push(Arc::new(crate::keaddns::KeaDdnsSvc));
     #[cfg(feature = "nat64")]
     v.push(Arc::new(crate::nat64::Nat64Svc));
     #[cfg(feature = "l2tp")]
@@ -205,6 +207,7 @@ pub fn all() -> Vec<Arc<dyn Svc>> {
     #[cfg(feature = "dynamic-routing")]
     v.push(Arc::new(crate::frr::FrrSvc));
     v.push(Arc::new(crate::wol::WolSvc));
+    v.push(Arc::new(crate::v6follow::V6FollowSvc));
     #[cfg(feature = "guest")]
     v.push(Arc::new(crate::guest::GuestSvc));
     #[cfg(feature = "sdwan-edge")]
@@ -291,6 +294,11 @@ pub const SVC_TABLES: &[&str] = &[
     "openvpn_clients",
     "openvpn_pki",
     "ids_rules",
+    "ids_sources",
+    "ids_policies",
+    "ids_overrides",
+    "ids_suppress",
+    "ids_ifaces",
     "frr_bgp_neighbors",
     "frr_bgp_networks",
     "frr_ospf_interfaces",

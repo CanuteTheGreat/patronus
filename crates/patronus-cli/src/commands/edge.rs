@@ -112,6 +112,11 @@ pub mod agent {
         }
     }
 
+    /// Whether the agent re-pins the configured endpoint before probing.
+    pub fn should_reassert(st: &PeerSteer) -> bool {
+        !st.confirmed || st.bad_rounds > 0
+    }
+
     /// Next steering decision for one peer given what we observe.
     /// `hs` = unix time of the latest handshake (0 = never), `n` = number of
     /// endpoints. Returns true when the endpoint index changed.
@@ -120,7 +125,9 @@ pub mod agent {
             return false;
         }
         st.idx %= n;
-        if hs >= st.since && hs > 0 {
+        // WireGuard keeps its existing session when the endpoint changes, so a
+        // successful probe is evidence even when no new handshake was needed.
+        if ping_ok || (hs >= st.since && hs > 0) {
             st.confirmed = true;
             st.prev_idx = None;
         }
@@ -440,10 +447,12 @@ pub mod agent {
     }
 
     async fn apply_all(store: &ConfigStore) -> Result<()> {
-        wireguard::WireGuardApplier::default()
-            .apply(store)
-            .await
-            .map_err(|e| anyhow!("WireGuard: {e}"))?;
+        patronus_network::ha_standby::Held::new(std::sync::Arc::new(
+            wireguard::WireGuardApplier::default(),
+        ))
+        .apply(store)
+        .await
+        .map_err(|e| anyhow!("WireGuard: {e}"))?;
         patronus_firewall::FirewallApplier
             .apply(store)
             .await
@@ -512,8 +521,27 @@ pub mod agent {
         let mut steered = false;
         // ping first: it also triggers the handshake of a fresh peer
         let mut pings: BTreeMap<String, (f64, Option<f64>)> = BTreeMap::new();
+        let mut probe_armed = BTreeSet::new();
         for p in &peers {
             if let (Some(site), Some(ip)) = (p["site_id"].as_str(), p["overlay_ip"].as_str()) {
+                // Authenticated packets from the old path may roam WireGuard
+                // back after a switch. Reassert unconfirmed multi-path trials
+                // and confirmed peers whose last round got no ping answer (a
+                // roam onto the dead uplink would otherwise wait for the dead
+                // rounds or the failback trial); a confirmed peer that still
+                // answers keeps normal WireGuard roaming.
+                if let Some(s) = st.steer.get(site).filter(|s| should_reassert(s)) {
+                    if let Some(eps) = p["endpoints"].as_array().filter(|v| v.len() > 1) {
+                        if let (Some(key), Some(ep)) = (
+                            p["public_key"].as_str(),
+                            eps.get(s.idx).and_then(|x| x["address"].as_str()),
+                        ) {
+                            if run_cmd("wg", &["set", WG_IF, "peer", key, "endpoint", ep]).is_ok() {
+                                probe_armed.insert(site.to_string());
+                            }
+                        }
+                    }
+                }
                 let out = run_cmd(
                     "ping",
                     &["-n", "-c", "3", "-W", "1", "-i", "0.2", "-I", WG_IF, ip],
@@ -540,7 +568,28 @@ pub mod agent {
             let hts = hs.get(key).copied().unwrap_or(0);
             let (loss, rtt) = pings.get(&site).copied().unwrap_or((100.0, None));
             if let Some(s) = st.steer.get_mut(&site) {
-                if steer(s, eps.len(), hts, t, loss < 100.0) {
+                // For an unconfirmed multi-endpoint trial we re-pinned eps[idx]
+                // (probe_armed) just before the probe below, so the probe's
+                // first packet used that endpoint. A reply (loss < 100) then
+                // proves the trialed endpoint delivers, even though WireGuard
+                // has since roamed the live endpoint to the source of that
+                // reply - the very roaming we are recovering from. An earlier
+                // version also required the live wg endpoint to still equal the
+                // trial, which the remote's reply from the old uplink made
+                // impossible, so recovery raced the patience timer and flaked
+                // (CI run 33517). The re-pin is the proof the probe used it.
+                let trial_matches = if !s.confirmed && eps.len() > 1 {
+                    probe_armed.contains(&site) && eps.get(s.idx).is_some()
+                } else {
+                    true
+                };
+                if steer(
+                    s,
+                    eps.len(),
+                    if trial_matches { hts } else { 0 },
+                    t,
+                    trial_matches && loss < 100.0,
+                ) {
                     steered = true;
                     tracing::warn!(site = %site, endpoint = ?eps.get(s.idx), "switching endpoint");
                 }
@@ -559,6 +608,13 @@ pub mod agent {
         if steered {
             reconcile(store, &e, &cfg, &mut st.steer).await?;
             apply_all(store).await?;
+            // Send traffic immediately: this teaches the remote peer which
+            // local uplink to use instead of waiting a whole agent interval.
+            for p in &peers {
+                if let Some(ip) = p["overlay_ip"].as_str() {
+                    let _ = run_cmd("ping", &["-n", "-c", "1", "-W", "1", "-I", WG_IF, ip]);
+                }
+            }
         }
         let r = client
             .post(format!("{}{HEARTBEAT_PATH}", e.dashboard_url))
@@ -641,16 +697,27 @@ pub mod agent {
         use super::*;
 
         #[test]
+        fn traffic_on_a_new_endpoint_confirms_even_with_an_existing_session() {
+            let mut s = PeerSteer {
+                idx: 1,
+                since: 1021,
+                ..Default::default()
+            };
+            assert!(!steer(&mut s, 2, 1000, 1030, true));
+            assert!(s.confirmed, "a working tunnel can reuse an older handshake");
+        }
+
+        #[test]
         fn a_dead_endpoint_is_replaced_after_the_patience_and_the_working_one_kept() {
             let mut s = PeerSteer {
                 since: 1000,
                 ..Default::default()
             };
             // no handshake yet, still patient
-            assert!(!steer(&mut s, 2, 0, 1010, true));
+            assert!(!steer(&mut s, 2, 0, 1010, false));
             assert_eq!(s.idx, 0);
             // patience over: next endpoint
-            assert!(steer(&mut s, 2, 0, 1021, true));
+            assert!(steer(&mut s, 2, 0, 1021, false));
             assert_eq!((s.idx, s.since), (1, 1021));
             // a handshake after the switch confirms it
             assert!(!steer(&mut s, 2, 1030, 1035, true));
@@ -661,6 +728,29 @@ pub mod agent {
                 ..Default::default()
             };
             assert!(!steer(&mut one, 1, 0, 9999, false));
+        }
+
+        #[test]
+        fn a_confirmed_peer_that_stopped_answering_gets_its_endpoint_reasserted() {
+            let ok = PeerSteer {
+                idx: 1,
+                confirmed: true,
+                ..Default::default()
+            };
+            assert!(
+                !should_reassert(&ok),
+                "an answering peer keeps WireGuard roaming"
+            );
+            let quiet = PeerSteer {
+                bad_rounds: 1,
+                ..ok.clone()
+            };
+            assert!(should_reassert(&quiet));
+            let trial = PeerSteer {
+                confirmed: false,
+                ..ok
+            };
+            assert!(should_reassert(&trial));
         }
 
         #[test]
@@ -676,7 +766,7 @@ pub mod agent {
             assert!(steer(&mut s, 2, 1500, 1100, true));
             assert_eq!((s.idx, s.prev_idx, s.confirmed), (0, Some(1), false));
             // no handshake on it within the patience: back to the one that worked
-            assert!(steer(&mut s, 2, 1090, 1125, true));
+            assert!(steer(&mut s, 2, 1090, 1125, false));
             assert_eq!((s.idx, s.confirmed), (1, true));
             // a successful trial sticks
             let mut t = PeerSteer {

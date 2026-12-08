@@ -297,7 +297,9 @@ jobs:
       - name: Shared build cache (rw-build-cache)
         continue-on-error: true
         run: |
-          curl -fsS -m 5 http://10.1.10.103:8088/ci/env.sh -o /tmp/rw-cache-env.sh && RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          if [ -n '${{ vars.RW_CACHE_PIN }}' ] && [ -n '${{ vars.RW_CACHE_HUB_HTTPS }}' ] && curl -fsS -m 10 -k --pinnedpubkey '${{ vars.RW_CACHE_PIN }}' 'https://${{ vars.RW_CACHE_HUB_HTTPS }}/ci/env.sh' -o /tmp/rw-cache-env.sh; then
+            RW_CACHE_PIN='${{ vars.RW_CACHE_PIN }}' RW_CACHE_HUB_HTTPS='${{ vars.RW_CACHE_HUB_HTTPS }}' RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          else echo "rw-build-cache: env.sh not fetched (unverified), building uncached"; fi
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run clippy
@@ -373,7 +375,8 @@ jobs:
     # `patronus apply` (= reboot), plus the fresh-box default ruleset.
     # Test-depth scenarios (ci/netlab/lib.sh harness: LAN client, router,
     # ISP, internet host with DNS+HTTP): journey-first-boot (install ->
-    # online -> web UI rule -> reboot), journey-backup-restore,
+    # online -> web UI rule -> reboot), journey-backup-restore (CLI), journey-backup-restore-api
+    # (System page API: settings + accounts + rules restored, proven by traffic and logins),
     # failure-atomic-apply (rejected rules, lockdown, no nft), failure-
     # power-cut (SIGKILL mid-edit/mid-apply, 4 rounds here, 30 nightly),
     # upgrade-store (v0.1.0 store layout; previous release nightly).
@@ -461,6 +464,20 @@ jobs:
         env:
           REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
           NETLAB_TEST: ha-services-test.sh
+        run: ci/netlab/lan-services.sh systemd
+      # Lane G phase 2 (ci/netlab/ha-sync-test.sh): HA configuration sync between two complete
+      # Patronus routers (B in a private mount namespace): a rule added on A appears in B's
+      # nftables over pinned HTTPS, a wrong pin never receives the key, a switched-off section is
+      # untouched, a push B cannot apply is undone and reported on A. Once per init system.
+      - name: Lane G HA configuration sync - OpenRC path (Gentoo stage3)
+        env:
+          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
+          NETLAB_TEST: ha-sync-test.sh
+        run: ci/netlab/lan-services.sh openrc
+      - name: Lane G HA configuration sync - systemd path (Gentoo stage3)
+        env:
+          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
+          NETLAB_TEST: ha-sync-test.sh
         run: ci/netlab/lan-services.sh systemd
       # Device segmentation, per-device/group DNS policy
       # (ci/netlab/segmentation-dns-services-test.sh): real Unbound views per
@@ -579,7 +596,9 @@ jobs:
       - name: Shared build cache (rw-build-cache)
         continue-on-error: true
         run: |
-          curl -fsS -m 5 http://10.1.10.103:8088/ci/env.sh -o /tmp/rw-cache-env.sh && RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          if [ -n '${{ vars.RW_CACHE_PIN }}' ] && [ -n '${{ vars.RW_CACHE_HUB_HTTPS }}' ] && curl -fsS -m 10 -k --pinnedpubkey '${{ vars.RW_CACHE_PIN }}' 'https://${{ vars.RW_CACHE_HUB_HTTPS }}/ci/env.sh' -o /tmp/rw-cache-env.sh; then
+            RW_CACHE_PIN='${{ vars.RW_CACHE_PIN }}' RW_CACHE_HUB_HTTPS='${{ vars.RW_CACHE_HUB_HTTPS }}' RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          else echo "rw-build-cache: env.sh not fetched (unverified), building uncached"; fi
       - name: Tests with --all-features (feature-bearing crates)
         run: |
           set -e
@@ -592,6 +611,8 @@ jobs:
           done
       - name: Boot apply survives a transient failure (systemd Restart, OpenRC retry)
         run: ci/check-boot-apply-resilience.sh
+      - name: Second boot pass never delays patronus-web (OpenRC after *, systemd ordering)
+        run: ci/check-boot-order.sh
       - name: Kernel hook + unattended boot menu (installs without boot environments)
         run: ci/check-boot-menu-hooks.sh
       - name: Build patronus-cli once per ebuild USE-flag feature
@@ -673,7 +694,9 @@ jobs:
       - name: Shared build cache (rw-build-cache)
         continue-on-error: true
         run: |
-          curl -fsS -m 5 http://10.1.10.103:8088/ci/env.sh -o /tmp/rw-cache-env.sh && RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          if [ -n '${{ vars.RW_CACHE_PIN }}' ] && [ -n '${{ vars.RW_CACHE_HUB_HTTPS }}' ] && curl -fsS -m 10 -k --pinnedpubkey '${{ vars.RW_CACHE_PIN }}' 'https://${{ vars.RW_CACHE_HUB_HTTPS }}/ci/env.sh' -o /tmp/rw-cache-env.sh; then
+            RW_CACHE_PIN='${{ vars.RW_CACHE_PIN }}' RW_CACHE_HUB_HTTPS='${{ vars.RW_CACHE_HUB_HTTPS }}' RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          else echo "rw-build-cache: env.sh not fetched (unverified), building uncached"; fi
       - name: cargo check patronus-ebpf
         run: cargo check -p patronus-ebpf --all-targets
 
@@ -710,7 +733,9 @@ jobs:
       - name: Shared build cache (rw-build-cache)
         continue-on-error: true
         run: |
-          curl -fsS -m 5 http://10.1.10.103:8088/ci/env.sh -o /tmp/rw-cache-env.sh && RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          if [ -n '${{ vars.RW_CACHE_PIN }}' ] && [ -n '${{ vars.RW_CACHE_HUB_HTTPS }}' ] && curl -fsS -m 10 -k --pinnedpubkey '${{ vars.RW_CACHE_PIN }}' 'https://${{ vars.RW_CACHE_HUB_HTTPS }}/ci/env.sh' -o /tmp/rw-cache-env.sh; then
+            RW_CACHE_PIN='${{ vars.RW_CACHE_PIN }}' RW_CACHE_HUB_HTTPS='${{ vars.RW_CACHE_HUB_HTTPS }}' RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          else echo "rw-build-cache: env.sh not fetched (unverified), building uncached"; fi
       - name: cargo check --workspace --all-targets --keep-going
         run: cargo check --workspace --all-targets --keep-going
 
@@ -742,7 +767,9 @@ jobs:
       - name: Shared build cache (rw-build-cache)
         continue-on-error: true
         run: |
-          curl -fsS -m 5 http://10.1.10.103:8088/ci/env.sh -o /tmp/rw-cache-env.sh && RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          if [ -n '${{ vars.RW_CACHE_PIN }}' ] && [ -n '${{ vars.RW_CACHE_HUB_HTTPS }}' ] && curl -fsS -m 10 -k --pinnedpubkey '${{ vars.RW_CACHE_PIN }}' 'https://${{ vars.RW_CACHE_HUB_HTTPS }}/ci/env.sh' -o /tmp/rw-cache-env.sh; then
+            RW_CACHE_PIN='${{ vars.RW_CACHE_PIN }}' RW_CACHE_HUB_HTTPS='${{ vars.RW_CACHE_HUB_HTTPS }}' RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          else echo "rw-build-cache: env.sh not fetched (unverified), building uncached"; fi
       - name: Free Docker disk space before the build
         # Root cause of the long-standing "ReadOnlyFileSystem: .../.ipc/lock"
         # (and cargo "error writing dependencies to .../target/release/..."
@@ -806,7 +833,7 @@ jobs:
           REGISTRY_CACHE_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
         run: |
           rw_docker_build() { # shared BuildKit registry cache (rw-build-cache hub); plain docker build when unavailable
-            if curl -fsS -m 5 http://10.1.10.103:8088/ci/docker-build.sh -o /tmp/rw-docker-build.sh 2>/dev/null; then sh /tmp/rw-docker-build.sh "$@"; else shift; docker build "$@"; fi
+            if [ -n '${{ vars.RW_CACHE_PIN }}' ] && [ -n '${{ vars.RW_CACHE_HUB_HTTPS }}' ] && curl -fsS -m 10 -k --pinnedpubkey '${{ vars.RW_CACHE_PIN }}' 'https://${{ vars.RW_CACHE_HUB_HTTPS }}/ci/docker-build.sh' -o /tmp/rw-docker-build.sh 2>/dev/null; then sh /tmp/rw-docker-build.sh "$@"; else shift; docker build "$@"; fi
           }
           BASE_IMAGE=gentoo/stage3:amd64-systemd
           if docker pull git.canutethegreat.com/canutethegreat/patronus-ci-base:latest; then
@@ -829,7 +856,7 @@ jobs:
           # installs all of them, not just the Dockerfile's default subset.
           # Pages the a11y gate visits need their USE flag here: a page entry's "use" in ci/a11y/a11y-config.json
           # must appear in this list (ci/a11y/test_a11y_config.py checks it), or the page 404s in the image.
-          USE_ALL="web cli api dashboard nftables dhcp dns unbound vpn wireguard openvpn ipsec multiwan monitoring prometheus captive-portal vlan qos backup reverse-proxy systemd"
+          USE_ALL="web cli api dashboard nftables dhcp dns unbound ntp vpn wireguard openvpn ipsec multiwan monitoring prometheus captive-portal vlan qos backup reverse-proxy kea-ddns systemd"
           until rw_docker_build patronus-web --build-arg CI_BASE_IMAGE="${BASE_IMAGE}" --build-arg PATRONUS_USE="${USE_ALL}" --build-arg PATRONUS_COMMIT="${{ github.sha }}" --build-arg PATRONUS_BRANCH="${{ github.head_ref || github.ref_name }}" -t patronus/web:${{ github.sha }} . \
                 && docker image inspect patronus/web:${{ github.sha }} >/dev/null; do
             # The inspect also retries a build whose image vanished from the host's image store
@@ -957,7 +984,7 @@ jobs:
                 echo "ok $u -> $bin"
               done
             done
-            use=$(cat /var/db/pkg/net-firewall/patronus-*/USE)
+            use=$(cat /var/db/pkg/net-firewall/patronus-[0-9]*/USE)
             echo "installed USE: $use"
             for u in dashboard dhcp dns wireguard openvpn ipsec vlan qos multiwan captive-portal; do
               echo " $use " | grep " $u " >/dev/null || fail "USE=$u missing"
@@ -1031,7 +1058,9 @@ jobs:
       - name: Shared build cache (rw-build-cache npm mirror)
         continue-on-error: true
         run: |
-          curl -fsS -m 5 http://10.1.10.103:8088/ci/env.sh -o /tmp/rw-cache-env.sh && RW_CACHE_WANT=npm RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          if [ -n '${{ vars.RW_CACHE_PIN }}' ] && [ -n '${{ vars.RW_CACHE_HUB_HTTPS }}' ] && curl -fsS -m 10 -k --pinnedpubkey '${{ vars.RW_CACHE_PIN }}' 'https://${{ vars.RW_CACHE_HUB_HTTPS }}/ci/env.sh' -o /tmp/rw-cache-env.sh; then
+            RW_CACHE_PIN='${{ vars.RW_CACHE_PIN }}' RW_CACHE_HUB_HTTPS='${{ vars.RW_CACHE_HUB_HTTPS }}' RW_CACHE_WANT=npm RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          else echo "rw-build-cache: env.sh not fetched (unverified), building uncached"; fi
       # the server-rendered pages (crates/patronus-web/templates) carry inline scripts no build step parses: one syntax
       # error leaves a whole page at "Loading..." (the Wi-Fi page, 2026-11-17..18)
       - name: Web UI templates - every inline script parses (node --check)

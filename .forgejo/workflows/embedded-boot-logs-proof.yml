@@ -1,0 +1,38 @@
+name: Embedded boot log proof
+on:
+  workflow_dispatch:
+
+jobs:
+  proof:
+    name: Persistent boot logs on ${{ matrix.init }}
+    # This existing dedicated embedded-image builder label routes both builds
+    # and QEMU proofs to the rw-man fleet.
+    runs-on: embedded-mips-arm64
+    timeout-minutes: 230
+    container:
+      image: catthehacker/ubuntu:act-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        init: [openrc, systemd]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Slate image gate
+        run: sh ci/embedded-mips/slate/tests/run.sh
+      - name: Prepare AX1800 builder
+        run: bash ci/embedded-aarch64/ax1800/ci-docker.sh up ${{ matrix.init }}
+      - name: Build and sign AX1800 image
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: bash ci/embedded-aarch64/ax1800/ci-docker.sh build ${{ matrix.init }}
+      - name: Clean reboot, forced reset and power loss
+        run: bash ci/embedded-aarch64/ax1800/ci-docker.sh qemu ${{ matrix.init }}
+      - name: Boot rollback
+        run: bash ci/embedded-aarch64/ax1800/ci-docker.sh rollback ${{ matrix.init }}
+      - name: Collect and report proof
+        if: always()
+        run: |
+          bash ci/embedded-aarch64/ax1800/ci-docker.sh down ${{ matrix.init }}
+          cat ci-out/summary.txt 2>/dev/null || true
+          cat ci-out/qemu-*/results.txt 2>/dev/null || true
+          cat ci-out/rb-*/results.txt 2>/dev/null || true

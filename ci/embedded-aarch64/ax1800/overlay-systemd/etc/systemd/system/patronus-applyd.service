@@ -5,9 +5,7 @@ Requires=patronus-apply.service
 
 [Service]
 EnvironmentFile=/etc/patronus/embedded.env
-ExecStart=/usr/bin/patronus-cli applyd
-StandardOutput=append:/var/log/applyd.log
-StandardError=append:/var/log/applyd.log
+ExecStart=/usr/libexec/patronus/service-log patronus-applyd /usr/bin/patronus-cli applyd
 Restart=always
 RestartSec=2
 

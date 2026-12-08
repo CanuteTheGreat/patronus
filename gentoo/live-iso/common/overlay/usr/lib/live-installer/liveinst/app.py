@@ -80,8 +80,9 @@ def s_disk(t, st, step):
         message(t, "No disk found", "No usable internal disk (>= 2 GB) was found. If the disk is behind a RAID/VMD "
                 "controller, switch the firmware to AHCI mode. The installer will exit to a shell.", "err")
         raise Abort()
-    mirror = stage.need_disks(c) == 2
-    intro = (stage.intro.split(".")[0] + ". ") + ("Select the TWO disks for the mirror." if mirror else "Select the disk to install to.") + \
+    mirror = stage.multi_disk(c)
+    need = stage.need_disks(c)
+    intro = (stage.intro.split(".")[0] + ". ") + (f"Select the disks for the ZFS {c['zfs_raid']} (at least {need})." if mirror else "Select the disk to install to.") + \
             " Everything on a selected disk will be ERASED. The live USB stick is not listed."
     sel = [d for d in c["disks"] if any(x["path"] == d for x in disks)]
     while True:
@@ -459,6 +460,8 @@ def summary_lines(st):
         out.append(("Network", line))
     out.append(("E-mail", c["email"] or "-"))
     out.append(("Services", ", ".join(x for x in p["services"] if x not in c["services_off"] and x != "sshd") or "-"))
+    if S.updchan.enabled(p):
+        out.append(("Update channel", c.get("update_channel") or S.updchan.default(p)))
     out.append(("SSH", ("off" if not c["ssh_enabled"] else (("key" if c["ssh_keys"] else "no key") + (", PASSWORD login ON" if c["ssh_password_auth"] else ", password login off")))))
     out.append(("Hardening", "sysctl " + ("on" if c["sysctl_hardening"] else "off") + "; console menu " + ("OPEN (no login)" if c["console_open"] else "after root login")))
     out.append(("Software", ST.BY_ID["use_flags"].plan(st.ctx)[0]))
@@ -534,7 +537,7 @@ def web_url(st):
     else:
         n = c["mgmt"]
         ip = n["address"].split("/")[0] if n["mode"] == "static" else (S.nic_ip(n["iface"]).split("/")[0] or "<address from DHCP>") if n["iface"] else "<IP address>"
-    return f"{p['web_scheme']}://{ip}:{p['web_port']}/"
+    return S.web_url(p, ip)
 
 
 def s_done(t, st, step):
@@ -545,7 +548,11 @@ def s_done(t, st, step):
              ("Console", "root  /  the same password")]
     if c.get("recovery_key"):
         lines.append(("Recovery key", c["recovery_key"]))
+    from . import secureboot
+    lines += secureboot.done_lines(c)
     f = [Field(k, k, "info", v) for k, v in lines]
+    if c.get("secure_boot_mok_password"):
+        f.append(Field("msb", secureboot.DONE_NOTE, "label", "", hint="warn"))
     if c.get("recovery_key"):
         f.append(Field("mrk", "Write the recovery key down. The TPM unlocks the disk by itself; the key is only needed if the TPM ever refuses (it is not stored anywhere).", "label", "", hint="warn"))
     f.append(Field("m", "Installation successful. Remove the installation medium, then reboot.", "label", "", hint="warn"))
@@ -568,7 +575,10 @@ def flow(profile, st=None):
         scr += [s_rootpass] + desk + [s_ifaces, s_addr] + ([s_stage("netadv")] if S.netvirt.enabled(profile) else [])
     else:
         scr += [s_rootpass] + desk + [s_mgmt]
-    scr += [s_stage("services"), s_stage("hardening"), s_use, s_summary, s_install, s_done]
+    scr += [s_stage("services"), s_stage("hardening")]
+    if ST.BY_ID["kernel"].applies(ST.Ctx(profile, {})):
+        scr += [s_stage("kernel")]
+    scr += [s_use, s_summary, s_install, s_done]
     return scr
 
 
@@ -646,7 +656,13 @@ def unattended(profile, answers_path, halt=True):
     try:
         c = S.config_from_answers(profile, answers_path)
         apply_machine_profile(profile, c, answers_path, say)
-        c["disks"] = [pick_first_disk() if d == "first" else d for d in c["disks"]]
+        def _resolve_disk(d):
+            if d == "first":
+                return pick_first_disk()
+            if d.startswith("/dev/disk/") or any(ch in d for ch in "*?["):
+                return S.resolve_disk_spec(d)      # by-id / by-path / glob -> one fixed kernel device (G1)
+            return d                                # a plain kernel path (/dev/nvme0n1) is already canonical
+        c["disks"] = [_resolve_disk(d) for d in c["disks"]]
         if None in c["disks"]:
             raise S.InstallError("no suitable internal disk for 'first'")
         nics = S.list_nics()

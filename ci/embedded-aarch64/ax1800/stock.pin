@@ -4,11 +4,11 @@
 #  - the armsr/armv8 kernel (same 6.12.112): boots the rootfs in QEMU virt for the CI gate (IPQ6018 itself cannot be emulated).
 OWRT_REL=25.12.6
 OWRT_SYSUPGRADE=openwrt-25.12.6-qualcommax-ipq60xx-glinet_gl-ax1800-squashfs-sysupgrade.bin
-OWRT_SYSUPGRADE_URL=https://git.canutethegreat.com/api/packages/CanuteTheGreat/generic/patronus-owrt-kernel-ax1800/6.12.119-1/openwrt-25.12.6-qualcommax-ipq60xx-glinet_gl-ax1800-squashfs-sysupgrade.bin
-OWRT_SYSUPGRADE_SHA256=ec2bc55dfe6b679597d9cf83b3ca6ad6eaf9fcc9cef7b220ff3e7254045e02d1
+OWRT_SYSUPGRADE_URL=https://git.canutethegreat.com/api/packages/CanuteTheGreat/generic/patronus-owrt-kernel-ax1800/6.12.121-1/openwrt-25.12.6-qualcommax-ipq60xx-glinet_gl-ax1800-squashfs-sysupgrade.bin
+OWRT_SYSUPGRADE_SHA256=ebf0225840c826dba3a1f07493c8a1456a303c76401bd35a67a5231a98912ba1
 OWRT_VIRT_KERNEL=openwrt-25.12.6-armsr-armv8-generic-kernel.bin
-OWRT_VIRT_KERNEL_URL=https://git.canutethegreat.com/api/packages/CanuteTheGreat/generic/patronus-owrt-kernel-virt/6.12.119-1/openwrt-25.12.6-armsr-armv8-generic-kernel.bin
-OWRT_VIRT_KERNEL_SHA256=ff926d2f6dff9718e13eea2670f8ccdcccacbb003260d77d04ea636f2d40826f
+OWRT_VIRT_KERNEL_URL=https://git.canutethegreat.com/api/packages/CanuteTheGreat/generic/patronus-owrt-kernel-virt/6.12.121-1/openwrt-25.12.6-armsr-armv8-generic-kernel.bin
+OWRT_VIRT_KERNEL_SHA256=3dc4e93023903723b6213a57e8c2008069bd093d31ef4b871db9b01828592ff6
 # OpenWrt's own factory.ubi for the board: only read, as the reference the UBI layout check (ubi-layout.py) must accept.
 OWRT_FACTORY_UBI=openwrt-25.12.6-qualcommax-ipq60xx-glinet_gl-ax1800-squashfs-factory.ubi
 OWRT_FACTORY_UBI_URL=https://downloads.openwrt.org/releases/25.12.6/targets/qualcommax/ipq60xx/openwrt-25.12.6-qualcommax-ipq60xx-glinet_gl-ax1800-squashfs-factory.ubi

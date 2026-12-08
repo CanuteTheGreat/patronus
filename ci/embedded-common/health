@@ -1,0 +1,265 @@
+#!/bin/sh
+# Health supervisor for embedded Patronus targets (APs, Slate): detect "the box is up but not serving" and recover.
+#   health run      daemon: checks every HEALTH_INTERVAL s, feeds the hardware watchdog only while this loop is alive
+#   health once     one check round (tests)
+#   health status   last round, per-check failure counters, recent events, snapshots
+#   health snapshot REASON   save the evidence snapshot now (also taken before every reboot)
+# Escalation per failing check: HEALTH_FAILS consecutive failed rounds -> restart that service/radio, wait, recheck;
+# HEALTH_RESTARTS restarts without one healthy round in between -> snapshot, sync, reboot. Reboots are backed off
+# (5 min, 10 min, 20 min ... after the last one) and limited to HEALTH_MAX_REBOOTS per 6 h (loop breaker: after that the
+# box keeps restarting services and logs the loop-breaker event instead of rebooting in a loop).
+# The hardware watchdog is armed and fed where the board has a working one, BUT on the GL-AX1800 (qcom_wdt, kernel 6.12) it was
+# measured not to reset the box (unfed 150 s with a 6 s timeout: no bark, no reset), so recovery does not depend on it: a
+# hung `reboot` is ended by a sysrq hard reboot, and the kernel is configured to reboot 1 s after a panic or oops.
+# Evidence (flash-wear-safe: events written only on a state change, capped; 3 snapshots, capped; both on /data):
+#   $HEALTH_STATE/events.log  $HEALTH_STATE/snapshot.0..2  $HEALTH_STATE/reboots
+# Test hooks: HEALTH_STATE HEALTH_RUN HEALTH_WDT HEALTH_REBOOT HEALTH_CONF HEALTH_SLEEP HEALTH_FORCE_PERSIST
+export PATH="${PATH:+$PATH:}/usr/sbin:/usr/bin:/sbin:/bin"
+umask 027
+[ -r "${HEALTH_CONF:-/etc/patronus/health.conf}" ] && . "${HEALTH_CONF:-/etc/patronus/health.conf}"
+: "${HEALTH_STATE:=/data/patronus-health}" "${HEALTH_RUN:=/run/patronus/health}" "${HEALTH_WDT:=/dev/watchdog}"
+: "${HEALTH_INTERVAL:=10}" "${HEALTH_FAILS:=3}" "${HEALTH_WIFI_FAILS:=6}" "${HEALTH_RESTARTS:=2}" "${HEALTH_SETTLE:=20}"
+: "${HEALTH_TCP:=22:dropbear 443:patronus-web}" "${HEALTH_WDT_TIMEOUT:=30}" "${HEALTH_MAX_REBOOTS:=3}"
+: "${HEALTH_BACKOFF:=300}" "${HEALTH_REBOOT:=reboot}" "${HEALTH_SLEEP:=sleep}" "${HEALTH_WIFI:=auto}"
+: "${HEALTH_MIN_UPTIME:=120}"        # s after boot before any check can fail (services and radios are still starting)
+: "${HEALTH_HARD_REBOOT_AFTER:=90}" "${HEALTH_SYSRQ:=/proc/sysrq-trigger}"
+: "${HD:=/run/hostapd}" "${HR:=/run}"
+mkdir -p "$HEALTH_RUN" 2>/dev/null
+
+up() { cut -d. -f1 /proc/uptime; }
+now() { date +%s; }
+log() { logger -p daemon.warn -t patronus-health "$*" 2>/dev/null; echo "$*" >&2; }
+persist() { [ -n "${HEALTH_FORCE_PERSIST:-}" ] || awk '$2 == "/data" && ($3 == "ubifs" || $3 == "ext4") { ok=1 } END { exit !ok }' /proc/mounts 2>/dev/null; }
+
+# event: persisted (capped) record of every state change; never in a tight loop
+event() {
+  log "$*"
+  persist || return 0
+  mkdir -p "$HEALTH_STATE" 2>/dev/null || return 0
+  f=$HEALTH_STATE/events.log
+  printf '%s up=%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$(up)" "$*" >> "$f"
+  [ "$(wc -c < "$f")" -gt 32768 ] && { tail -c 16384 "$f" | sed 1d > "$f.new" && mv -f "$f.new" "$f"; }
+  return 0
+}
+
+# ---- watchdog -------------------------------------------------------------------------------------------------
+WDT_OK=0; WDT_WANT=0
+wdt_open() {
+  [ -e "$HEALTH_WDT" ] || return 1
+  # not held by someone else (the trial-boot guard)? open + magic close in a subshell: a failed open must not kill us
+  ( exec 7>"$HEALTH_WDT" && printf V >&7 ) 2>/dev/null || return 1
+  # set the timeout once through the BusyBox applet (its TERM handler disarms; the driver keeps the new timeout)
+  [ -c "$HEALTH_WDT" ] && timeout 3 watchdog -T "$HEALTH_WDT_TIMEOUT" -t 1 -F "$HEALTH_WDT" >/dev/null 2>&1
+  exec 8>"$HEALTH_WDT" || return 1
+  WDT_OK=1
+}
+feed() { [ "$WDT_OK" = 1 ] && [ -z "${NOFEED:-}" ] && { printf . >&8; } 2>/dev/null; return 0; }
+wdt_close() { [ "$WDT_OK" = 1 ] && { printf V >&8; exec 8>&-; } 2>/dev/null; WDT_OK=0; }
+
+# run a command with a hard time limit while still feeding the watchdog; returns its status (124 on timeout)
+bounded() { # SECONDS cmd...
+  lim=$1; shift
+  "$@" >/dev/null 2>&1 8>&- 7>&- & bp=$!
+  i=0
+  while kill -0 "$bp" 2>/dev/null; do
+    [ "$i" -ge "$lim" ] && { kill -9 "$bp" 2>/dev/null; wait "$bp" 2>/dev/null; return 124; }
+    feed; sleep 1; i=$((i + 1))
+  done
+  wait "$bp"
+}
+
+# ---- checks ---------------------------------------------------------------------------------------------------
+# Each check returns 0 when healthy. Names double as state-file names.
+chk_tcp() { # PORT: SSH banner on 22, else a completed connect within a few seconds
+  if [ "$1" = 22 ]; then
+    # stdin stays open for a moment: BusyBox nc given an immediately-closed stdin (</dev/null) can quit before the banner arrives
+    # on a loaded box (boot-time Wi-Fi bring-up), a false "sshd dead" that restarted a healthy dropbear and then rebooted the AP
+    # (.10, 2026-12-06 12:57 PT, while ssh logins from the ops host succeeded). Two tries, longer limits, and the reason is kept.
+    for try in 1 2; do
+      b=$( ("$HEALTH_SLEEP" 3) | timeout 10 nc -w 8 127.0.0.1 22 2>/dev/null | head -c 4 )
+      [ "$b" = SSH- ] && return 0
+    done
+    echo "try=$try banner=${b:-none} load=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)" > "$HEALTH_RUN/tcp22.why" 2>/dev/null
+    return 1
+  else timeout 5 nc -w 3 127.0.0.1 "$1" </dev/null >/dev/null 2>&1; fi
+}
+chk_nl80211() { # a wedged ath11k/rtnl makes every `iw` call block: only a TIMEOUT counts (no radio / no nl80211 = not our problem)
+  command -v iw >/dev/null 2>&1 || return 0
+  timeout 8 iw dev >/dev/null 2>&1; rc=$?
+  case $rc in 124|137|143) return 1 ;; *) return 0 ;; esac
+}
+wifi_busy() { pgrep -f 'libexec/patronus/ap (start|stop|restart-band)' >/dev/null 2>&1; }
+band_ifaces() { for s in $HD/wl"$1"-*; do [ -S "$s" ] && echo "${s##*/}"; done; }
+chk_band() { # 24|5: hostapd alive and every BSS of the band ENABLED
+  # `ap stop` (Wi-Fi switched off by the admin, safe mode) removes the pidfile; a crashed or killed hostapd leaves it behind
+  [ -f "$HR/hostapd-ap$1.pid" ] || return 0
+  wifi_busy && return 0
+  p=$(cat "$HR/hostapd-ap$1.pid" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null || return 1
+  for i in $(band_ifaces "$1"); do
+    st=$(timeout 5 hostapd_cli -p "$HD" -i "$i" status 2>/dev/null)
+    case "$st" in *state=ENABLED*) ;; *) return 1 ;; esac
+  done
+}
+checks() {
+  for t in $HEALTH_TCP; do echo "tcp${t%%:*}"; done
+  # radio checks only where hostapd was started (a unit without Wi-Fi, or with it switched off, has no pidfile)
+  case "$HEALTH_WIFI" in 0) ;; *) for f in $HR/hostapd-ap24.pid $HR/hostapd-ap5.pid; do [ -f "$f" ] && { echo "nl80211 band24 band5"; break; }; done;; esac
+}
+run_check() { # NAME
+  case $1 in
+    tcp*) chk_tcp "${1#tcp}" ;;
+    nl80211) chk_nl80211 ;;
+    band24) chk_band 24 ;;
+    band5) chk_band 5 ;;
+  esac
+}
+fails_limit() { case $1 in band*|nl80211) echo "$HEALTH_WIFI_FAILS";; *) echo "$HEALTH_FAILS";; esac; }
+restart_check() { # NAME: bounded restart of the owning service; the result is judged by the next rounds
+  case $1 in
+    tcp*) svc=; for t in $HEALTH_TCP; do [ "tcp${t%%:*}" = "$1" ] && svc=${t#*:}; done
+          [ -x "/etc/init.d/$svc" ] || return 1
+          bounded 40 rc-service "$svc" restart ;;
+    band24) bounded 90 /usr/libexec/patronus/ap restart-band 24 ;;
+    band5) bounded 90 /usr/libexec/patronus/ap restart-band 5 ;;
+    *) return 1 ;;      # nl80211: nothing to restart, the kernel path itself is wedged
+  esac
+}
+
+# ---- evidence -------------------------------------------------------------------------------------------------
+snapshot() { # REASON
+  persist || return 0
+  mkdir -p "$HEALTH_STATE" 2>/dev/null || return 0
+  d=$HEALTH_STATE
+  # rate limit (flash wear): one snapshot per 10 min of uptime unless forced (pre-reboot, manual)
+  if [ -z "${FORCE_SNAP:-}" ] && [ -f "$HEALTH_RUN/lastsnap" ] && [ $(( $(up) - $(cat "$HEALTH_RUN/lastsnap") )) -lt 600 ]; then return 0; fi
+  [ -f "$d/snapshot.1" ] && mv -f "$d/snapshot.1" "$d/snapshot.2"
+  [ -f "$d/snapshot.0" ] && mv -f "$d/snapshot.0" "$d/snapshot.1"
+  out=$d/snapshot.tmp
+  {
+    echo "Patronus health snapshot: $1"
+    echo "time $(date '+%Y-%m-%d %H:%M:%S %Z') up $(up)s boot_id $(cat /proc/sys/kernel/random/boot_id)"
+    echo "== load / memory"; cat /proc/loadavg; head -8 /proc/meminfo
+    echo "== top slabs"; timeout 3 sort -k3 -n -r /proc/slabinfo 2>/dev/null | head -8
+    echo "== processes"; timeout 5 ps w 2>&1 | head -80
+    echo "== fd counts"; for p in $(pidof hostapd dropbear patronus-web patronus-cli 2>/dev/null); do
+      echo "$p $(cat /proc/$p/comm 2>/dev/null) fds=$(ls /proc/$p/fd 2>/dev/null | wc -l) $(grep -E '^VmRSS' /proc/$p/status 2>/dev/null)"; done
+    echo "== sockets"; timeout 3 netstat -ant 2>/dev/null | awk 'NR>2{c[$6]++} END{for(k in c) print k, c[k]}'
+    echo "== state files"; for f in "$HEALTH_RUN"/*; do [ -f "$f" ] && echo "${f##*/}=$(head -c 80 "$f" 2>/dev/null)"; done
+    echo "== iw dev"; timeout 6 iw dev 2>&1 | head -40
+    for s in /run/hostapd/wl*; do [ -S "$s" ] || continue; echo "== hostapd ${s##*/}"; timeout 4 hostapd_cli -p /run/hostapd -i "${s##*/}" status 2>&1 | head -12; done
+    echo "== df"; df 2>&1 | head -12
+    echo "== OOM / kernel faults"; dmesg 2>/dev/null | grep -iE 'oom|out of memory|blocked for more|hung task|rcu.*stall|ath11k.*(crash|timeout|fail|assert)|firmware|Unable to handle|Call trace' | tail -30
+    echo "== dmesg tail"; dmesg 2>/dev/null | tail -150
+    echo "== syslog tail"; tail -n 150 /var/log/messages 2>/dev/null
+    echo "== health events"; tail -n 30 "$d/events.log" 2>/dev/null
+  } 2>&1 | head -c 98304 > "$out"
+  sync -f "$out" 2>/dev/null; mv -f "$out" "$d/snapshot.0" && sync -f "$d" 2>/dev/null
+  up > "$HEALTH_RUN/lastsnap"
+  ship "$d/snapshot.0" snapshot 60
+}
+
+# ship: copy the interesting part of evidence into syslog so the Rustinion agent (which tails /var/log/messages) and any
+# remote syslog carry it off the device. Bounded: 60 lines, once per snapshot / once per unclean boot.
+ship() { # FILE LABEL LINES
+  [ -s "$1" ] || return 0
+  head -n "${3:-60}" "$1" | cut -c1-300 | while IFS= read -r l; do logger -p daemon.warn -t patronus-evidence "$2: $l" 2>/dev/null; done
+}
+
+# ---- reboot policy --------------------------------------------------------------------------------------------
+reboot_allowed() { # history file: one epoch per line (only meaningful with a sane clock); sets REASON_NO
+  f=$HEALTH_STATE/reboots; n=0; last=0; t=$(now)
+  if [ "$t" -gt 1700000000 ]; then
+    [ -f "$f" ] && while read -r r; do [ $((t - r)) -lt 21600 ] && { n=$((n + 1)); last=$r; }; done < "$f"
+  else n=$(wc -l < "$f" 2>/dev/null || echo 0); fi
+  [ "$n" -ge "$HEALTH_MAX_REBOOTS" ] && { REASON_NO="loop breaker: $n health reboots in 6 h"; return 1; }
+  gap=$((HEALTH_BACKOFF * (1 << n)))
+  [ "$n" -gt 0 ] && [ "$t" -gt 1700000000 ] && [ $((t - last)) -lt "$gap" ] && { REASON_NO="backoff: last reboot $((t - last)) s ago, need $gap"; return 1; }
+  return 0
+}
+do_reboot() { # REASON
+  if ! reboot_allowed; then
+    event "reboot wanted ($1) but not done: $REASON_NO"
+    FORCE_SNAP=1 snapshot "reboot suppressed: $1 ($REASON_NO)"
+    return 1
+  fi
+  event "rebooting: $1"
+  FORCE_SNAP=1 snapshot "reboot: $1"
+  if persist; then
+    t=$(now); f=$HEALTH_STATE/reboots
+    if [ "$t" -gt 1700000000 ]; then { [ -f "$f" ] && awk -v t="$t" 't-$1<21600' "$f"; echo "$t"; } > "$f.new"
+    else { cat "$f" 2>/dev/null; echo "$t"; } > "$f.new"; fi
+    mv -f "$f.new" "$f"; sync -f "$HEALTH_STATE" 2>/dev/null
+  fi
+  : > "$HEALTH_RUN/rebooting"
+  "$HEALTH_REBOOT" >/dev/null 2>&1 8>&- 7>&- &
+  # from now on the watchdog is not fed. The GL-AX1800's qcom_wdt was measured NOT to reset the box on this kernel (docs), so
+  # a shutdown that hangs is ended in software: after HEALTH_HARD_REBOOT_AFTER s, sync (bounded) and reboot immediately (sysrq b)
+  ( "$HEALTH_SLEEP" "$HEALTH_HARD_REBOOT_AFTER"; timeout 10 sync; event "shutdown did not finish: hard reboot (sysrq b)"; echo b > "$HEALTH_SYSRQ" ) >/dev/null 2>&1 8>&- 7>&- &
+  NOFEED=1
+  return 0
+}
+
+# ---- one round ------------------------------------------------------------------------------------------------
+round() {
+  [ -f "$HEALTH_RUN/rebooting" ] && return 0
+  # the trial-boot guard holds /dev/watchdog until it confirms the new image: take over as soon as it lets go
+  if [ "$WDT_OK" = 0 ] && [ "$WDT_WANT" = 1 ] && wdt_open; then event "hardware watchdog armed (${HEALTH_WDT_TIMEOUT}s), fed by this supervisor (after the boot guard released it)"; fi
+  feed
+  if [ "$(up)" -lt "$HEALTH_MIN_UPTIME" ] && [ -z "${HEALTH_NO_GRACE:-}" ]; then echo "$(up) grace" > "$HEALTH_RUN/beat"; return 0; fi
+  if [ -f "$HEALTH_RUN/unclean" ]; then
+    # the previous boot died without a clean stop: put its saved log tail and the last snapshot into syslog (off-device copy)
+    rm -f "$HEALTH_RUN/unclean"
+    tail -n 60 "$HEALTH_STATE/../patronus-boot-logs/previous.log" 2>/dev/null > "$HEALTH_RUN/prev.tail"
+    ship "$HEALTH_RUN/prev.tail" previous-boot 60
+    ship "$HEALTH_STATE/snapshot.0" last-snapshot 40
+  fi
+  summary=ok; needreboot=
+  for c in $(checks); do
+    feed
+    lim=$(fails_limit "$c")
+    if run_check "$c"; then
+      [ -f "$HEALTH_RUN/$c.fails" ] && event "check $c recovered"
+      rm -f "${HEALTH_RUN:?}/${c:?}.fails" "${HEALTH_RUN:?}/${c:?}.restarts"
+      continue
+    fi
+    n=$(( $(cat "$HEALTH_RUN/$c.fails" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$HEALTH_RUN/$c.fails"
+    summary="fail:$c"
+    [ "$n" = 1 ] && event "check $c failing $(cat "$HEALTH_RUN/$c.why" 2>/dev/null)"
+    [ "$n" -lt "$lim" ] && continue
+    r=$(cat "$HEALTH_RUN/$c.restarts" 2>/dev/null || echo 0)
+    if [ "$r" -ge "$HEALTH_RESTARTS" ]; then needreboot="$c still failing after $r restarts"; break; fi
+    echo $((r + 1)) > "$HEALTH_RUN/$c.restarts"; echo 0 > "$HEALTH_RUN/$c.fails"
+    event "check $c failed $n rounds: restart $((r + 1))/$HEALTH_RESTARTS"
+    snapshot "check $c failed, before restart $((r + 1))"
+    if ! restart_check "$c"; then needreboot="$c failing and not recoverable by a restart"; break; fi
+    "$HEALTH_SLEEP" "$HEALTH_SETTLE"; feed
+  done
+  echo "$(up) $summary" > "$HEALTH_RUN/beat"
+  [ -n "$needreboot" ] && do_reboot "$needreboot"
+  return 0
+}
+
+case "${1:-}" in
+  run)
+    persist && mkdir -p "$HEALTH_STATE"
+    if persist && [ -f "$HEALTH_STATE/running" ]; then
+      event "previous boot ended without a clean stop (power cut, hardware watchdog reset or kernel hang); watchdog bootstatus=$(cat /sys/class/watchdog/watchdog0/bootstatus 2>/dev/null) last-start=$(cat "$HEALTH_STATE/running" 2>/dev/null)"
+    fi
+    [ -f "$HEALTH_STATE/running" ] && : > "$HEALTH_RUN/unclean"
+    persist && date '+%Y-%m-%d %H:%M:%S' > "$HEALTH_STATE/running"
+    WDT_WANT=1
+    if wdt_open; then event "hardware watchdog armed (${HEALTH_WDT_TIMEOUT}s), fed by this supervisor"
+    else event "hardware watchdog busy or not available (${HEALTH_WDT}); software recovery only, retried every round"; fi
+    # a clean stop disarms the watchdog and clears the unclean-boot marker; during our own reboot the watchdog stays armed
+    trap '[ -f "$HEALTH_RUN/rebooting" ] || { wdt_close; rm -f "$HEALTH_STATE/running"; }; exit 0' TERM INT
+    while :; do round; "$HEALTH_SLEEP" "$HEALTH_INTERVAL" 8>&- 7>&- & wait $!; done ;;
+  once) round ;;
+  clean-stop) [ -f "$HEALTH_RUN/rebooting" ] || rm -f "$HEALTH_STATE/running" ;;
+  snapshot) FORCE_SNAP=1 snapshot "${2:-manual}" ;;
+  status)
+    echo "beat: $(cat "$HEALTH_RUN/beat" 2>/dev/null || echo none)"
+    for f in "$HEALTH_RUN"/*.fails "$HEALTH_RUN"/*.restarts; do [ -f "$f" ] && echo "${f##*/}: $(cat "$f")"; done
+    echo "--- events"; tail -n 20 "$HEALTH_STATE/events.log" 2>/dev/null
+    echo "--- snapshots"; ls -l "$HEALTH_STATE"/snapshot.[0-2] 2>/dev/null ;;
+  *) echo "usage: health run|once|status|snapshot [reason]" >&2; exit 2 ;;
+esac

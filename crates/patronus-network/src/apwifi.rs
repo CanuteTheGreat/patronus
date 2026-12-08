@@ -54,6 +54,89 @@ impl Default for Paths {
     }
 }
 
+/// The router's regulatory country, one two-letter code: written by the first-run form (or the installer's answer file, `[global] wifi_country`),
+/// read wherever a radio needs a country and none is configured on the radio itself (ap.env `AP_COUNTRY=00`, the guest Wi-Fi without its own).
+pub const COUNTRY_FILE: &str = "/etc/patronus/country";
+
+fn country_path() -> PathBuf {
+    PathBuf::from(std::env::var("PATRONUS_COUNTRY_FILE").unwrap_or_else(|_| COUNTRY_FILE.into()))
+}
+
+/// `DE`, `US`: two ASCII capitals (the world domain `00` is not a country).
+pub fn valid_country(c: &str) -> bool {
+    c.len() == 2 && c.bytes().all(|b| b.is_ascii_uppercase())
+}
+
+/// The country chosen for this router, None while none was set.
+pub fn read_country() -> Option<String> {
+    read_country_at(&country_path())
+}
+
+pub fn read_country_at(path: &Path) -> Option<String> {
+    let t = std::fs::read_to_string(path).ok()?;
+    let c = t.trim().to_ascii_uppercase();
+    valid_country(&c).then_some(c)
+}
+
+/// Store the country (atomically, world-readable: it is not a secret).
+pub fn write_country_at(path: &Path, country: &str) -> Result<()> {
+    let c = country.trim().to_ascii_uppercase();
+    if !valid_country(&c) {
+        return Err(invalid("country is a two-letter code (e.g. US, DE)"));
+    }
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d).map_err(|e| invalid(format!("{}: {e}", d.display())))?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, format!("{c}\n"))
+        .map_err(|e| invalid(format!("{}: {e}", tmp.display())))?;
+    std::fs::rename(&tmp, path).map_err(|e| invalid(format!("{}: {e}", path.display())))?;
+    Ok(())
+}
+
+pub fn write_country(country: &str) -> Result<()> {
+    write_country_at(&country_path(), country)
+}
+
+/// The time zone configured on this system (`/etc/timezone`, else the target of `/etc/localtime`), None when there is none.
+pub fn configured_timezone(etc: &Path) -> Option<String> {
+    if let Ok(t) = std::fs::read_to_string(etc.join("timezone")) {
+        let t = t.trim();
+        if !t.is_empty() {
+            return Some(t.to_string());
+        }
+    }
+    let l = std::fs::read_link(etc.join("localtime")).ok()?;
+    let l = l.to_string_lossy();
+    l.split("zoneinfo/").nth(1).map(str::to_string)
+}
+
+/// Country of a time zone from the system's own `zone.tab` (`CC<TAB>coordinates<TAB>Zone/Name`): nothing is hard-coded here.
+/// A zone listed under several countries is not guessed (None); the form leaves the field empty then.
+pub fn tz_country(tz: &str, zone_tab: &Path) -> Option<String> {
+    let t = std::fs::read_to_string(zone_tab).ok()?;
+    let mut found: Option<String> = None;
+    for l in t.lines().filter(|l| !l.starts_with('#')) {
+        let mut f = l.split('\t');
+        let (cc, _, zone) = (f.next()?, f.next(), f.next());
+        if zone == Some(tz) && valid_country(cc) {
+            if found.as_deref().is_some_and(|x| x != cc) {
+                return None;
+            }
+            found = Some(cc.to_string());
+        }
+    }
+    found
+}
+
+/// The country a form should suggest: the one already chosen, else the one of the configured time zone.
+pub fn suggested_country() -> Option<String> {
+    read_country().or_else(|| {
+        let tz = configured_timezone(Path::new("/etc"))?;
+        tz_country(&tz, Path::new("/usr/share/zoneinfo/zone.tab"))
+    })
+}
+
 impl Paths {
     /// This unit's Wi-Fi is the `ap` backend (router-tier access point).
     pub fn present(&self) -> bool {
@@ -248,6 +331,7 @@ const MANAGED: &[&str] = &[
     "AP_XBSS_MAX",
     "AP_XBSS_WINDOW",
     "AP_XBSS_HOLD",
+    "AP_MAX_INACTIVITY",
     "AP_HE",
     "AP_BSS_TRANSITION",
     "AP_RRM",
@@ -259,7 +343,7 @@ const MANAGED: &[&str] = &[
     "AP_TZ",
 ];
 const NET_PREFIXES: &[&str] = &[
-    "SSID_", "KEY_", "SEC_", "HIDE_", "BANDS_", "ISOLATE_", "GUEST_", "DENY_",
+    "SSID_", "KEY_", "SEC_", "HIDE_", "BANDS_", "ISOLATE_", "GUEST_", "DENY_", "FT_",
 ];
 /// Settings the `ap` script applies to running radios without restarting them (transmit power, MAC block lists).
 const LIVE_VARS: &[&str] = &[
@@ -287,6 +371,9 @@ const LIVE_VARS: &[&str] = &[
     "AP_STEER_EXEMPT",
 ];
 const LIVE_PREFIXES: &[&str] = &["DENY_"];
+/// `ap` subcommands run after a change that needs no radio restart (each applies its settings to the running radios).
+/// `reject` pushes AP_REJECT_RSSI* into hostapd: before it, a changed join floor waited for the next radio restart.
+const LIVE_SCRIPTS: [&str; 4] = ["txpower", "acl", "airtime", "reject"];
 /// The channel-choice switches (docs 12.19) and the airtime switches (queue limit, fairness: docs 12.20); with
 /// [`TUNING`] they are managed and live (`ap airtime` applies the airtime ones to the running radios).
 const CHAN_SWITCHES: &[&str] = &[
@@ -340,11 +427,20 @@ pub struct Network {
     #[serde(default)]
     pub blocked: Vec<String>,
     pub has_key: bool,
+    /// 802.11r fast roaming on this network (`FT_<id>=1`; FT-PSK next to WPA-PSK, never on WPA3-only; off by default,
+    /// docs 12.6): opt-in per network so one network (e.g. the phones') can have it while the main one stays plain
+    #[serde(default)]
+    pub fast_transition: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WifiConfig {
+    /// two-letter regulatory domain, or `00` (the world domain) while none has been chosen
     pub country: String,
+    /// true while the country is `00`/empty: the radios run on the restrictive world regulatory domain (fewer channels, lower power,
+    /// no DFS), and the Wi-Fi page shows a banner until the owner sets the real country. Never guessed, never defaulted to a country.
+    #[serde(default)]
+    pub country_unset: bool,
     /// "auto" or a 2.4 GHz channel number
     pub chan24: String,
     /// "auto" or a 5 GHz channel number
@@ -805,6 +901,150 @@ pub const TUNING: &[(&str, &str, i64, i64, i64, &str)] = &[
         86400,
         "band steering: connected 0 to 86400 seconds",
     ),
+    (
+        "active_signal5",
+        "AP_STEER_ACTIVE_SIGNAL5",
+        -70,
+        -100,
+        -30,
+        "active steering: 5 GHz signal that counts as poor, -100 to -30 dBm",
+    ),
+    (
+        "active_signal24",
+        "AP_STEER_ACTIVE_SIGNAL24",
+        -72,
+        -100,
+        -30,
+        "active steering: 2.4 GHz signal that counts as poor, -100 to -30 dBm",
+    ),
+    (
+        "active_poor",
+        "AP_STEER_ACTIVE_POOR",
+        -78,
+        -100,
+        -30,
+        "active steering: very poor signal (disconnect allowed, hold lifted), -100 to -30 dBm",
+    ),
+    (
+        "active_after",
+        "AP_STEER_ACTIVE_AFTER",
+        15,
+        5,
+        3600,
+        "active steering: poor for 5 to 3600 seconds before it acts",
+    ),
+    (
+        "active_margin",
+        "AP_STEER_ACTIVE_MARGIN",
+        10,
+        1,
+        60,
+        "active steering: the other access point heard 1 to 60 dB better",
+    ),
+    (
+        "active_legacy_margin",
+        "AP_STEER_ACTIVE_LEGACY_MARGIN",
+        15,
+        1,
+        60,
+        "active steering: stations without 802.11v: the other access point 1 to 60 dB better",
+    ),
+    (
+        "active_min_other",
+        "AP_STEER_ACTIVE_MIN_OTHER",
+        -75,
+        -100,
+        -30,
+        "active steering: the other access point must hear a disconnected station at -100 to -30 dBm or better",
+    ),
+    (
+        "active_btm_every",
+        "AP_STEER_ACTIVE_BTM_EVERY",
+        45,
+        10,
+        3600,
+        "active steering: ask again after 10 to 3600 seconds (doubles per decline)",
+    ),
+    (
+        "active_btm_max",
+        "AP_STEER_ACTIVE_BTM_MAX",
+        900,
+        60,
+        86400,
+        "active steering: longest wait between requests, 60 to 86400 seconds",
+    ),
+    (
+        "active_escalate",
+        "AP_STEER_ACTIVE_ESCALATE",
+        25,
+        10,
+        3600,
+        "active steering: ignored request, then forced after 10 to 3600 seconds",
+    ),
+    (
+        "active_timer",
+        "AP_STEER_ACTIVE_TIMER",
+        10,
+        1,
+        60,
+        "active steering: disassociation timer of a forced move, 1 to 60 seconds",
+    ),
+    (
+        "active_kick_every",
+        "AP_STEER_ACTIVE_KICK_EVERY",
+        300,
+        30,
+        86400,
+        "active steering: one forced move per device every 30 to 86400 seconds",
+    ),
+    (
+        "active_block",
+        "AP_STEER_ACTIVE_BLOCK",
+        20,
+        5,
+        600,
+        "active steering: refused on this access point 5 to 600 seconds after a forced move",
+    ),
+    (
+        "active_settle",
+        "AP_STEER_ACTIVE_SETTLE",
+        60,
+        0,
+        3600,
+        "active steering: left alone 0 to 3600 seconds after joining",
+    ),
+    (
+        "active_hold",
+        "AP_STEER_ACTIVE_HOLD",
+        600,
+        0,
+        86400,
+        "active steering: a station just moved here or back is held 0 to 86400 seconds",
+    ),
+    (
+        "active_interval",
+        "AP_STEER_ACTIVE_INTERVAL",
+        5,
+        1,
+        60,
+        "active steering: a pass every 1 to 60 seconds",
+    ),
+    (
+        "reject_rssi5",
+        "AP_REJECT_RSSI5",
+        -85,
+        -100,
+        0,
+        "5 GHz: refuse to let a station join below -100 to -60 dBm (0 = off)",
+    ),
+    (
+        "reject_rssi24",
+        "AP_REJECT_RSSI24",
+        -90,
+        -100,
+        0,
+        "2.4 GHz: refuse to let a station join below -100 to -60 dBm (0 = off)",
+    ),
 ];
 /// A [`TUNING`] number from the file: out of range or not a number = its default.
 fn tuning_number(f: &EnvFile, key: &str) -> i64 {
@@ -1159,6 +1399,7 @@ pub fn view(f: &EnvFile) -> WifiConfig {
                 guest: g("GUEST_") == "1",
                 blocked: mac_list(&g("DENY_")),
                 has_key: !g("KEY_").is_empty(),
+                fast_transition: g("FT_") == "1",
                 id,
             }
         })
@@ -1171,8 +1412,16 @@ pub fn view(f: &EnvFile) -> WifiConfig {
         "" | "auto" => "auto".to_string(),
         c => c.to_string(),
     };
+    let mut country = f.get("AP_COUNTRY").unwrap_or("00").trim().to_string();
+    if country.is_empty() || country == "00" {
+        // the radio has none of its own: the router's chosen country (first-run form / installer answer file) applies
+        if let Some(c) = read_country() {
+            country = c;
+        }
+    }
     WifiConfig {
-        country: f.get("AP_COUNTRY").unwrap_or("00").to_string(),
+        country_unset: country.is_empty() || country == "00",
+        country,
         chan24: chan("AP_CHAN24"),
         chan5: chan("AP_CHAN5"),
         width5: f.get("AP_HT5").and_then(|w| w.parse().ok()).unwrap_or(80),
@@ -1311,6 +1560,9 @@ pub struct NetworkInput {
     /// guest network (internet only: no LAN, no access to this unit)
     #[serde(default)]
     pub guest: bool,
+    /// 802.11r fast roaming on this network (`FT_<id>`; ignored for WPA3-only, see `Network::fast_transition`)
+    #[serde(default)]
+    pub fast_transition: bool,
     /// new passphrase; absent or empty = keep the current one
     #[serde(default)]
     pub key: Option<String>,
@@ -1967,6 +2219,7 @@ pub fn update(f: &EnvFile, input: &WifiInput) -> Result<EnvFile> {
         "AP_XBSS_MAX",
         "AP_XBSS_WINDOW",
         "AP_XBSS_HOLD",
+        "AP_MAX_INACTIVITY",
         "AP_HE",
         "AP_BSS_TRANSITION",
         "AP_RRM",
@@ -2069,6 +2322,14 @@ pub fn update(f: &EnvFile, input: &WifiInput) -> Result<EnvFile> {
                 }
                 if n.guest {
                     net_vars.push((format!("GUEST_{id}"), "1".into()));
+                }
+                if n.fast_transition {
+                    if sec == "wpa3" {
+                        return Err(invalid(format!(
+                            "network {ssid:?}: fast roaming (802.11r) needs WPA2 or WPA2/WPA3, not WPA3 only"
+                        )));
+                    }
+                    net_vars.push((format!("FT_{id}"), "1".into()));
                 }
                 // the network's own block list is edited through block()/unblock(), never dropped by a page save
                 if n.id.is_some() {
@@ -2528,9 +2789,9 @@ fn commit(p: &Paths, old_text: &str, new: &EnvFile, text: &str) -> Result<Value>
         }));
     }
     if !restart_needed(&old, new) {
-        // transmit power, block lists, client names: applied to the running radios, nobody is disconnected
+        // transmit power, block lists, join floors, client names: applied to the running radios, nobody is disconnected
         let mut out = String::new();
-        for a in ["txpower", "acl", "airtime"] {
+        for a in LIVE_SCRIPTS {
             out.push_str(&run_script(p, a)?);
         }
         return Ok(
@@ -3034,6 +3295,23 @@ pub fn parse_station_dump(ifname: &str, text: &str) -> Vec<Value> {
                     m.insert("tx_bytes".into(), json!(n));
                 }
             }
+            // Link-quality counters for monitoring collectors (Rustinion wireless monitoring):
+            // frames retried / dropped after all retries, packets, the averaged signal.
+            "tx packets" | "rx packets" | "tx retries" | "tx failed" | "rx drop misc" => {
+                if let Some(n) = num(v) {
+                    m.insert(k.trim().replace(' ', "_"), json!(n));
+                }
+            }
+            "signal avg" => {
+                if let Some(n) = num(v) {
+                    m.insert("signal_avg_dbm".into(), json!(n));
+                }
+            }
+            "expected throughput" => {
+                if let Ok(f) = v.trim_end_matches("Mbps").trim().parse::<f64>() {
+                    m.insert("expected_throughput_mbps".into(), json!(f));
+                }
+            }
             _ => {}
         }
     }
@@ -3264,6 +3542,43 @@ mod tests {
 
     fn sample() -> EnvFile {
         parse("# Unit header\nAP_COUNTRY=US\nAP_CHAN24=auto\nAP_CHAN5=149\nAP_HT5=80\nAP_SSIDS=\"p hs\"\nSSID_p='Plat 9' KEY_p=secretpw1 SEC_p=wpa2\nSSID_hs='Hogs' KEY_hs=secretpw2 SEC_hs=wpa2\nAP_ADDR=\nSSID_old=Old KEY_old=oldpass12\n")
+    }
+
+    #[test]
+    fn country_file_and_time_zone_suggestion() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("country");
+        assert_eq!(read_country_at(&p), None);
+        assert!(write_country_at(&p, "de").is_ok());
+        assert_eq!(read_country_at(&p).as_deref(), Some("DE"));
+        for bad in ["", "D", "DEU", "00", "1A"] {
+            assert!(write_country_at(&p, bad).is_err(), "{bad}");
+        }
+        let zt = d.path().join("zone.tab");
+        std::fs::write(&zt, "# c\nDE\t+5230+01322\tEurope/Berlin\nUS\t+404251-0740023\tAmerica/New_York\nXX\t+0+0\tShared/Zone\nYY\t+0+0\tShared/Zone\n").unwrap();
+        assert_eq!(tz_country("Europe/Berlin", &zt).as_deref(), Some("DE"));
+        assert_eq!(tz_country("America/New_York", &zt).as_deref(), Some("US"));
+        assert_eq!(
+            tz_country("Shared/Zone", &zt),
+            None,
+            "ambiguous: never guessed"
+        );
+        assert_eq!(tz_country("UTC", &zt), None);
+        std::fs::write(d.path().join("timezone"), "Europe/Berlin\n").unwrap();
+        assert_eq!(
+            configured_timezone(d.path()).as_deref(),
+            Some("Europe/Berlin")
+        );
+    }
+
+    #[test]
+    fn country_unset_until_the_owner_chooses_one() {
+        assert!(!view(&sample()).country_unset, "US is set");
+        for env in ["AP_COUNTRY=00\n", "AP_COUNTRY=\n", "AP_CHAN24=auto\n"] {
+            let c = view(&parse(env));
+            assert!(c.country_unset, "{env:?} must show the banner");
+            assert!(c.country == "00" || c.country.is_empty());
+        }
     }
 
     #[test]
@@ -4306,9 +4621,69 @@ mod tests {
                 bands: Some(n.bands),
                 isolate: n.isolate,
                 guest: n.guest,
+                fast_transition: n.fast_transition,
                 key: None,
             })
             .collect()
+    }
+
+    #[test]
+    fn fast_roaming_is_per_network() {
+        let f = sample();
+        assert!(
+            view(&f).networks.iter().all(|n| !n.fast_transition),
+            "off by default"
+        );
+        let mut l = nets(&f);
+        let hs = l
+            .iter()
+            .position(|n| n.id.as_deref() == Some("hs"))
+            .unwrap();
+        l[hs].fast_transition = true;
+        let n = update(
+            &f,
+            &WifiInput {
+                networks: Some(l.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let back = parse(&render(&n));
+        assert_eq!(back.get("FT_hs"), Some("1"));
+        assert_eq!(
+            back.get("FT_p"),
+            None,
+            "only the network it was turned on for"
+        );
+        let v = view(&back);
+        assert!(v.networks.iter().any(|n| n.id == "hs" && n.fast_transition));
+        assert!(v.networks.iter().any(|n| n.id == "p" && !n.fast_transition));
+        assert!(restart_needed(&f, &n), "a radio restart applies it");
+        // off again: the variable goes away
+        let mut l2 = nets(&back);
+        for x in l2.iter_mut() {
+            x.fast_transition = false;
+        }
+        let off = update(
+            &back,
+            &WifiInput {
+                networks: Some(l2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(parse(&render(&off)).get("FT_hs"), None);
+        // WPA3-only cannot carry FT-PSK
+        l[hs].security = Some("wpa3".into());
+        l[hs].key = Some("wpa3password".into());
+        assert!(update(
+            &f,
+            &WifiInput {
+                networks: Some(l),
+                ..Default::default()
+            },
+        )
+        .is_err());
     }
 
     #[test]
@@ -4617,6 +4992,23 @@ mod tests {
         assert_eq!(v[0]["band"], "5 GHz");
         assert!(v[0]["tx_rate"].as_str().unwrap().starts_with("1200.9"));
         assert_eq!(v[1]["signal_dbm"], -70);
+        assert!(
+            v[1].get("tx_failed").is_none(),
+            "absent counters are not invented"
+        );
+    }
+
+    #[test]
+    fn station_dump_link_counters() {
+        let t = "Station 28:18:78:00:00:01 (on wl5-p)\n\trx packets:\t8051\n\ttx packets:\t6476\n\ttx retries:\t3\n\ttx failed:\t6\n\trx drop misc:\t2\n\tsignal:  \t-34 dBm\n\tsignal avg:\t-36 dBm\n\texpected throughput:\t5.242Mbps\n";
+        let v = parse_station_dump("wl5-p", t);
+        assert_eq!(v[0]["tx_packets"], 6476);
+        assert_eq!(v[0]["rx_packets"], 8051);
+        assert_eq!(v[0]["tx_retries"], 3);
+        assert_eq!(v[0]["tx_failed"], 6);
+        assert_eq!(v[0]["rx_drop_misc"], 2);
+        assert_eq!(v[0]["signal_avg_dbm"], -36);
+        assert_eq!(v[0]["expected_throughput_mbps"], 5.242);
     }
 
     #[test]
@@ -4671,6 +5063,22 @@ mod tests {
         assert_ne!(bad, saved);
         assert!(restore_text(&p, &bad).is_err());
         assert_eq!(std::fs::read_to_string(&env).unwrap(), orig);
+    }
+
+    #[test]
+    fn live_scripts_are_subcommands_of_the_shipped_ap_script() {
+        // every live hook `apply` runs must exist in the image's `ap` (a missing one fails the apply after ap.env is
+        // written); `reject` keeps a changed join floor from waiting for the next radio restart
+        let ap = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ci/embedded-aarch64/ax1800/overlay/usr/libexec/patronus/ap");
+        let text = std::fs::read_to_string(&ap).unwrap();
+        assert!(LIVE_SCRIPTS.contains(&"reject"));
+        for a in LIVE_SCRIPTS {
+            assert!(
+                text.lines().any(|l| l.starts_with(&format!("{a})"))),
+                "ap has no `{a})` subcommand"
+            );
+        }
     }
 
     #[test]

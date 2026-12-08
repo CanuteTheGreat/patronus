@@ -32,8 +32,10 @@ else
   [ -d sdk ] || { mkdir sdk; tar --zstd -xf "$f" -C sdk --strip-components=1; }
   cd sdk
   # the base feed at the release tag carries package/kernel/mac80211 (the SDK itself only has the toolchain + kernel tree)
-  grep -q "^src-git --root=package base .*\^$OWRT_BASE_REV\$" feeds.conf.default || { echo "build-kmods: SDK feeds.conf does not pin base to $OWRT_BASE_REV" >&2; exit 1; }
+  # (a release SDK pins it as ^<rev>; the SDK built with our kernel pins it as ;<tag>: either way the checkout must be OWRT_BASE_REV)
+  grep -Eq "^src-git --root=package base .*(\^$OWRT_BASE_REV|;$OWRT_TAG)\$" feeds.conf.default || { echo "build-kmods: SDK feeds.conf does not pin base to $OWRT_BASE_REV/$OWRT_TAG" >&2; exit 1; }
   [ -d feeds/base ] || FORCE_UNSAFE_CONFIGURE=1 ./scripts/feeds update base >/dev/null
+  r=$(git -C feeds/base rev-parse HEAD); [ "$r" = "$OWRT_BASE_REV" ] || { echo "build-kmods: base feed is at $r, not $OWRT_BASE_REV" >&2; exit 1; }
   ./scripts/feeds install kmod-ath11k-ahb >/dev/null
   MPATH=package/feeds/base/mac80211
 fi

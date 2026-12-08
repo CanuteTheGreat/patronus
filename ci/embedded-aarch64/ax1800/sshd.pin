@@ -1,0 +1,5 @@
+# OpenSSH portable release the AP images build from source (stage-sshd.sh). Same major line as the full tier (Gentoo
+# net-misc/openssh, Alpine 3.24 openssh 10.3p1), so sshd_config.d drop-ins, TrustedUserCAKeys, Banner and Match behave identically.
+SSHD_VERSION=10.3p1
+SSHD_SHA256=56682a36bb92dcf4b4f016fd8ec8e74059b79a8de25c15d670d731e7d18e45f4
+SSHD_URLS="https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.3p1.tar.gz https://mirror.leaseweb.com/pub/OpenBSD/OpenSSH/portable/openssh-10.3p1.tar.gz"

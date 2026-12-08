@@ -170,7 +170,7 @@ sudo rc-update add patronus default
 sudo rc-service patronus start
 
 # Check status
-sudo rc-service patronus status
+patronus status
 ```
 
 **Expected output:**
@@ -435,7 +435,7 @@ sudo systemctl restart patronus
 
 # Verify it started successfully
 # OpenRC:
-sudo rc-service patronus status
+patronus status
 
 # Systemd:
 sudo systemctl status patronus
@@ -642,8 +642,7 @@ Common issues and solutions.
 **Diagnosis:**
 ```bash
 # Check if service is running
-sudo systemctl status patronus   # systemd
-sudo rc-service patronus status  # OpenRC
+patronus status   # real state of patronus-web, patronus-applyd and the firewall table
 
 # Check if port is listening
 sudo netstat -tlnp | grep 8080

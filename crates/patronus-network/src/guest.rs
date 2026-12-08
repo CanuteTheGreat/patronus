@@ -58,7 +58,8 @@ pub const DNSMASQ_INSTANCE: &str = "guest-dnsmasq";
 pub const HOSTAPD_INSTANCE: &str = "guest-hostapd";
 
 const ACCESS: &[&str] = &["always", "schedule", "timed"];
-const SECURITIES: &[&str] = &["wpa2", "wpa2_wpa3"];
+/// `wpa2` = WPA2-PSK with PMF optional (ieee80211w=1); `wpa2_nopmf` is the explicit opt-out (ieee80211w=0) for clients that cannot associate with PMF.
+const SECURITIES: &[&str] = &["wpa2", "wpa2_nopmf", "wpa2_wpa3"];
 const BANDS: &[&str] = &["2g", "5g"];
 
 static FIELDS: [Field; 36] = [
@@ -139,7 +140,8 @@ static FIELDS: [Field; 36] = [
         .help("empty: the first access-point capable radio"),
     Field::new("wifi_band", "Wi-Fi band", Kind::Select(BANDS)).def("2g"),
     Field::new("wifi_channel", "Wi-Fi channel", Kind::Int(1, 177)).def("6"),
-    Field::new("wifi_country", "Wi-Fi country code", Kind::Token).def("US"),
+    Field::new("wifi_country", "Wi-Fi country code", Kind::Token)
+        .help("two letters, e.g. DE or US; no default: the regulatory domain is the owner's to choose (it sets the allowed channels and power)"),
     Field::new("description", "Note", Kind::Text),
     Field::new("lan_overlap_check", "Refuse overlapping subnets", Kind::Bool)
         .def("1")
@@ -468,7 +470,11 @@ impl Cfg {
         let security = s.s("wifi_security");
         let band = s.s("wifi_band");
         let channel = s.n("wifi_channel") as u32;
-        let country = s.s("wifi_country").to_ascii_uppercase();
+        // no country on the guest network itself: the router's chosen country (first-run form / answer file), never a guess
+        let country = match s.s("wifi_country").to_ascii_uppercase() {
+            c if c.is_empty() => crate::apwifi::read_country().unwrap_or_default(),
+            c => c,
+        };
         let iface = s.s("wifi_iface");
         if wifi_on {
             if ssid.is_empty()
@@ -484,6 +490,11 @@ impl Cfg {
             }
             if psk.bytes().any(|b| matches!(b, b'|' | b',' | b' ')) {
                 return Err(invalid("Wi-Fi password (no | , or spaces)"));
+            }
+            if country.is_empty() {
+                return Err(invalid(
+                    "Wi-Fi country code (not set: enter the two-letter country this router operates in, e.g. DE or US)",
+                ));
             }
             if country.len() != 2 || !country.bytes().all(|b| b.is_ascii_uppercase()) {
                 return Err(invalid("Wi-Fi country code (two letters)"));
@@ -940,7 +951,7 @@ pub fn render_hostapd(c: &Cfg, iface: &str, psk_path: &Path, ctrl_dir: &Path) ->
     o.push_str(&format!(
         "wpa=2\nwpa_key_mgmt=WPA-PSK{}\nrsn_pairwise=CCMP\nauth_algs=1\nieee80211w={}\n",
         if sae { " SAE" } else { "" },
-        if sae { 1 } else { 0 }
+        if w.security == "wpa2_nopmf" { 0 } else { 1 }
     ));
     if sae {
         o.push_str("sae_pwe=2\n");
@@ -2028,7 +2039,13 @@ mod tests {
             ("wifi_channel", "6")
         ]));
         assert!(bad(&[("dns_servers", "2001:db8::1")]));
-        assert!(!bad(&[("wifi", "1"), ("wifi_psk", "longenough1")]));
+        // the country is never guessed: guest Wi-Fi without one is refused, with one it passes
+        assert!(bad(&[("wifi", "1"), ("wifi_psk", "longenough1")]));
+        assert!(!bad(&[
+            ("wifi", "1"),
+            ("wifi_psk", "longenough1"),
+            ("wifi_country", "DE")
+        ]));
     }
 
     #[test]
@@ -2209,6 +2226,7 @@ mod tests {
         let c = cfg(&[
             ("wifi", "1"),
             ("wifi_psk", "sharedpass1"),
+            ("wifi_country", "DE"),
             ("ssid", "Guest Wi-Fi"),
         ]);
         let h = render_hostapd(&c, "wlan0", Path::new("/s/psk"), Path::new("/r")).unwrap();
@@ -2229,11 +2247,26 @@ mod tests {
         let open = cfg(&[
             ("wifi", "1"),
             ("wifi_psk", "sharedpass1"),
+            ("wifi_country", "DE"),
             ("isolate_clients", "0"),
             ("wifi_security", "wpa2"),
         ]);
         let h = render_hostapd(&open, "wlan0", Path::new("/s/psk"), Path::new("/r")).unwrap();
-        assert!(h.contains("ap_isolate=0") && !h.contains("SAE") && h.contains("ieee80211w=0"));
+        assert!(
+            h.contains("ap_isolate=0") && !h.contains("SAE") && h.contains("ieee80211w=1"),
+            "wpa2: PMF optional"
+        );
+        let nopmf = cfg(&[
+            ("wifi", "1"),
+            ("wifi_psk", "sharedpass1"),
+            ("wifi_country", "DE"),
+            ("wifi_security", "wpa2_nopmf"),
+        ]);
+        let h = render_hostapd(&nopmf, "wlan0", Path::new("/s/psk"), Path::new("/r")).unwrap();
+        assert!(
+            !h.contains("SAE") && h.contains("ieee80211w=0"),
+            "explicit opt-out"
+        );
     }
 
     #[test]
@@ -2419,7 +2452,10 @@ mod tests {
         assert_eq!(v["settings"]["address"], json!("10.40.0.1/24"));
         // the password is stored but never returned
         GuestSvc
-            .put(&store, &json!({"wifi": true, "wifi_psk": "sharedpass1"}))
+            .put(
+                &store,
+                &json!({"wifi": true, "wifi_psk": "sharedpass1", "wifi_country": "DE"}),
+            )
             .await
             .unwrap();
         let v = GuestSvc.get(&store).await.unwrap();

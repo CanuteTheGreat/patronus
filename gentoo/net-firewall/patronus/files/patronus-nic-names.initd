@@ -1,0 +1,37 @@
+#!/sbin/openrc-run
+# Copyright 2025 Gentoo Authors
+# Distributed under the terms of the GNU General Public License v3
+
+# NIC identity (docs/NIC-IDENTITY.md): every NIC pinned to a device name gets that name back
+# before anything configures the network. The same disk booted with its NICs on other PCI slots
+# (another hypervisor, a moved card, a naming-policy change) comes up with enp0s3 where the
+# configuration says ens18; this renames the links back (swaps through temporary names, one
+# transaction, rolled back on failure), parks unknown NICs that sit on a pinned name, records new
+# NICs and keeps a report for the Interfaces page. patronus-firewall needs this service, so it
+# always runs first; it never fails (a failure leaves the names as they came up, and the boot
+# apply then refuses to put a port's settings on the wrong NIC). systemd: patronus-nic-names.service.
+
+[ -r /etc/conf.d/patronus ] && . /etc/conf.d/patronus
+
+description="Patronus NIC identity: give NICs their pinned names before the network starts"
+
+depend() {
+	need localmount
+	use udev udev-settle
+	before net patronus-firewall
+}
+
+start() {
+	local log rc
+	log="${PATRONUS_BOOT_LOG:-/var/log/patronus/boot-apply.log}"
+	ebegin "Giving NICs their pinned names"
+	checkpath --directory --mode 0755 "$(dirname "${log}")" 2>/dev/null
+	printf '%s up=%ss %s\n' "$(date -u +%FT%TZ)" "$(cut -d. -f1 /proc/uptime 2>/dev/null)" "nic identity restore" >> "${log}" 2>/dev/null
+	/usr/bin/patronus nic-identity restore --boot >> "${log}" 2>&1
+	rc=$?
+	if [ "${rc}" != 0 ]; then
+		ewarn "NIC identity: renaming failed (exit ${rc}), names left as they came up; see ${log}"
+		logger -t patronus-nic-names "restore failed (exit ${rc}); output in ${log}" 2>/dev/null
+	fi
+	eend 0
+}

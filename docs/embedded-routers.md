@@ -446,6 +446,81 @@ Host tests: `tests/wifi-follow-test.sh` (backoff, drop/return/hold doubling, res
 `UPLINK5=off`), `tests/board-settings-test.sh` (JSON, typed key, fallback on a bad value, escaping), `tests/run.sh` (check-rootfs,
 pin). On a unit: the A/B phases above and a 12 h soak.
 
+### 6i. Management address failover between the two Wi-Fi uplinks (2026-11-27)
+
+With both clients in one upstream subnet (6d) the unit's reserved address (the upstream DHCP reservation of the 2.4 GHz client, the
+one the house reaches the unit by) belonged to ONE uplink and vanished with it: when the upstream access point restarted its
+2.4 GHz radio (~35 s) the unit answered "No route to host" although the 5 GHz client was up and serving.
+
+`wifi-follow` now carries the address over (`mgmt_failover`, every pass, `POLL` 3 s):
+
+- primary = `WAN_IF`. While it is associated and holds an address, that address is remembered (`/run/wifi-follow/mgmt.addr`, and
+  `/data/wifi-follow/mgmt.addr` so a reboot knows it before the first lease).
+- the primary not associated for `MGMT_FAILOVER_AFTER` s (default 4) and another client associated, with an address and its
+  source-routing table: the address is added to that client as a /32 alias, announced with gratuitous ARP (`MGMT_GARP` frames, repeated
+  every `MGMT_GARP_EVERY` passes while moved), and an `ip rule from <addr>` one pref below that client's own source rule sends the
+  replies out of it. The firewall's boot management rule already covers every uplink.
+- the primary associated again with its address: the alias and the rule go, the primary announces itself, state files are removed.
+- the carrier itself lost: the alias is dropped and the next surviving uplink is looked for; nothing to move to = nothing happens.
+
+Typed settings (`board.sh` defaults, per unit in `unit.conf`, shown with reason, default and live state on System > Hardware
+settings): `MGMT_FAILOVER=on|off` (default on; idle without a second connected uplink, i.e. with the board default `UPLINK5=off`)
+and `MGMT_FAILOVER_AFTER` (seconds, 1-600). The tuning knobs `MGMT_GARP`, `MGMT_GARP_EVERY` are env/unit.conf values of `wifi-follow`.
+
+Proof: `tests/netns-mgmt-failover.sh` runs the real `wifi-follow` in network namespaces (house bridge, two clients in one subnet,
+firewall with the boot rule): both up -> primary answers; primary link lost -> the address answers on the other uplink's MAC in 3-5 s
+and the other uplink's own address keeps working; primary back -> back on its MAC, alias and rule gone; the other uplink down ->
+nothing moves; only the backup returns -> carried again. `MODE=off` is the red run (stays unreachable). CI job
+`slate-mgmt-failover` (embedded-tier.yml); host tests `tests/board-settings-test.sh`.
+
+On the test unit (UPLINK5=on, new `wifi-follow` run from /tmp beside the stock root, 2026-11-27): `wpa_cli -i wl24-sta disconnect` for
+18 s while the house pinged the unit's reserved address twice a second: 16 consecutive replies lost (8 s = `MGMT_FAILOVER_AFTER` 4 s +
+one 3 s pass + the announcement), then the address answered from wl5-sta's MAC until `reconnect`, and went back to wl24-sta
+(alias and extra rule removed, 25 s later) with no further loss. The kept limit: a primary that is associated but whose gateway
+is dead does not trigger it (that stays the job of the gateway probe in 6h, which drops or blacklists the client).
+
+### 6i. Release-signed upgrade images on the Slate (2026-11-29, `ci/embedded-mips/slate/`)
+
+The GL-AX1800's scheme (12.4: `patronus.sha256` signed with the Errant Solutions release key, the signature in the fwtool metadata,
+`patronus-flash` refuses everything else) now covers the Slate's sysupgrade tar. Same key (`keys/release-signing.asc`), same format:
+
+- **Image.** `assemble.sh` adds `patronus-release` and `patronus.sha256` (sha256 of `kernel`, `root` and `patronus-release`) to the tar,
+  signs `patronus.sha256` with `RELEASE_SIGNING_KEY`, checks the signature against the keyring that goes into the root
+  (`/usr/share/openpgp-keys/errantsolutions.{asc,gpg}`) so a foreign key fails the BUILD, and `fwmeta.py add --sig` stores it as
+  `patronus_sig`. No key = no build (`ALLOW_UNSIGNED=1` makes a test image no Patronus box installs; the NOR budget job uses it when
+  the CI secret is absent). The stock kernel must be an OpenWrt uImage (checked at build time, because `patronus-flash` checks it).
+  OpenWrt's own `sysupgrade` (the FIRST install, from stock) ignores the extra member and JSON key and cannot check them: that one
+  step trusts the file you hold, so compare its `.asc` with the release key first.
+- **Box.** `overlay/usr/libexec/patronus/fwcheck.sh` (sourced only by the commands that install a Patronus image; `rollback`, `openwrt`
+  and the guard's way back never depend on it): `patronus-flash check <tar>` and `patronus-flash root <tar>` (`sysupgrade <tar> [--now]`
+  is the same, the name the web Firmware page calls). Order, each step fails closed: fwtool metadata lists the running board (`BOARD=`
+  of `/etc/patronus-release`) and dist Patronus; only the five sysupgrade members; THE SIGNATURE (gpgv, `--ignore-time-conflict`
+  because the board has no RTC, a `REVKEYSIG` is refused explicitly) before anything else is read; kernel/root/release hashes
+  streamed out of the tar against the signed list (no second 12 MB copy in RAM; the root is unpacked once and re-hashed from the file
+  that is written); uImage and squashfs magic; release board. A raw squashfs is no longer accepted by `root`.
+- **gpgv.** `gpgv-build.sh` + `gpgv.pin` cross-build a static `gpgv` (mips32r2 soft-float musl) inside the builder: libgpg-error,
+  npth, libassuan, libksba, libgcrypt cut to sha1/256/512/sha3 + ECC (the release key is Ed25519) and gnupg 2.5.24 reduced to `g10/gpgv`.
+  Distfiles are fetched through Portage's Manifest check and sha256-pinned. The build is part of `nor-image-inner.sh` and `rebuild.sh`.
+- **Proof.** `tests/run.sh` (184 checks, real throwaway gpg keys and real signed tars): a signed image is accepted; a bare squashfs, an
+  unsigned image, a tampered image (root changed, `patronus.sha256` re-made, original signature kept), an image signed by a FOREIGN
+  key, a modified root with the signed hashes, a wrong-board image, a tar with an extra member, a `REVKEYSIG` verdict, a box
+  with no keyring and a box with no gpgv are all refused by `check` AND by `root`, with the running root and the UBI volumes unchanged;
+  `sysupgrade --now` installs then restarts, an unsigned one never restarts; `check-rootfs.sh` refuses a root without gpgv, keyring,
+  `fwcheck.sh` or the applets it needs. `tools/sig-variants.py` derives the refused images from any good tar. The QEMU gate
+  (`qemu-gate.py`) repeats it on the real release-signed image with the real MIPS gpgv (results below).
+  `tests/unit-rollback-proof/` installs through a signed throwaway tar (`mk-b-tar.sh`) so the on-unit proof also runs the image's own gpgv.
+
+**NOR does not fit, so NOR does not get gpgv (measured 2026-11-29 on the OpenRC NOR root, `nor-budget.sh`).** The static gpgv is
+1,467,024 bytes stripped (563,436 xz -9e). Repacked with the same 1 MiB xz blocks the NOR root grows 11,780,096 -> 12,345,344 bytes
+with gpgv, keyring and `fwcheck.sh`: kernel 3008 + root 12096 + settings 1024 = 16128 of 16000 KiB, free -128 KiB (wanted 256), versus
+free 448 KiB without them. The systemd NOR root was already over before this work (free -1408 KiB without, -1984 with). A gnupg
+`gpgv` cannot shrink to the ~190 KiB the OpenRC NOR root can afford. So the NOR-profile root ships WITHOUT gpgv (`assemble.sh`
+removes it, `check-rootfs.sh` accepts that only for `NOR_PROFILE=1`; keyring and `fwcheck.sh` stay: shipped NOR root 11,784,192 bytes,
++4 KiB, same 448 KiB free) and `patronus-flash`
+there refuses every image (`REFUSED: gpgv is missing: cannot check the release signature`): fail closed, never unchecked. The NOR
+sysupgrade tars are still signed. The fix for NOR is a verifier inside the multi-call binary (OpenSSL's Ed25519 is already linked), not
+a second crypto stack: tracked in `open-items.md`.
+
 ## 6a. Local web UI (the LuCI equivalent)
 
 **Yes: the Slate keeps a local web UI, and it is the real Patronus UI**, not a lite copy. Decision rule that was applied: try the straight port first; fall back to a `web-lite` only if it missed the 16 MiB slot or a 25-30 MB RSS cap. It met both, so no second UI exists to maintain.
@@ -701,7 +776,7 @@ TCG on the arm64 runners). The test copy of the root only swaps the board's kmod
 built for the virt kernel (`kmods.pin` "virt") and sets `/etc/patronus/qemu-kmods`; everything else is the shipped image.
 Checks over ssh (throwaway CI key) and HTTPS: PID 1 is `openrc-init` / systemd; every service up (no failed systemd unit);
 ETPhoneHome running; web UI and first-run page; system log; netfilter kmods loaded and the firewall applied by patronus-web;
-board/init in `patronus-release`; no DHCP/DNS server; no 802.11r anywhere; the flash guards (refused on a non-GL-AX1800
+board/init in `patronus-release`; no DHCP/DNS server; no 802.11r by default; the flash guards (refused on a non-GL-AX1800
 board, the real image passes with the board identity, a corrupt image is refused, staging + early-boot verify); then a
 power cut and a second boot from the same settings disk: the staged upgrade is rejected at boot (wrong board) without
 stopping the boot, settings persisted, everything up again. Local results 2026-11-15 (TCG on an arm64 build host): both
@@ -709,14 +784,89 @@ variants `FAILED: none` (24 checks each); patronus-web up 22.5 s (OpenRC) / 24.3
 RAM used after boot 32.2 MiB (OpenRC) / 34.8 MiB (systemd) of 482 MiB.
 The board drivers (NSS Ethernet, ath11k, caldata) cannot be emulated and are not covered.
 
-### 12.6 Wi-Fi: 802.11r is never enabled or imported
+### 12.6 Wi-Fi: 802.11r fast roaming (opt-in per network, `FT_<id>=1`)
 
-On this SoC's ath11k firmware lineage, 802.11r fast transition is what crashes the Wi-Fi firmware (and then the kernel in
-`ath11k_core_ssr_notifier_cb`), observed with OpenWrt on a unit. Patronus therefore never writes `ieee80211r` unless the
-unit's `ap.env` sets `AP_FT=1` (testing only), `check-rootfs.sh` refuses an image whose shipped config enables it, and
-`patronus import-uci` reports an OpenWrt wifi-iface with `ieee80211r '1'` (and its `mobility_domain`, `ft_over_ds`, ...)
-as NOT imported: the AP comes up with fast transition off and roaming falls back to plain re-association. The importer
-also recognises the IPQ6018 radio (`c000000.wifi`) and keeps `htmode` in its plan (fixture `tests/fixtures/uci-ax1800`).
+802.11r is OFF by default and turned on PER NETWORK: `FT_<id>=1` in `ap.env`, the "Fast roaming" column of the Wi-Fi
+page's network table, or `fast_transition` on a network in `PUT /api/wifi`. Every access point carrying that network
+needs it for fast roams between units. What the renderer writes on that network's BSSes (WPA2 and WPA2+WPA3 only; a
+WPA3-only network is refused): `wpa_key_mgmt=WPA-PSK FT-PSK` (FT-PSK NEXT TO plain PSK), `mobility_domain=$AP_MDID`
+(default `4f57`, the same on every unit), `ft_psk_generate_local=1` (PMK-R0/R1 derived from the passphrase on each unit:
+no key-holder lists, nothing exchanged between units), `ft_over_ds=0` (over the air only, as OpenWrt) and
+`nas_identifier` = the BSS' own BSSID. hostapd has no `ieee80211r` key (that is an OpenWrt UCI option): before
+2026-11-30 the renderer wrote `ieee80211r=1`, which the image's hostapd refuses (`unknown configuration item`), so the
+old `AP_FT=1` would have left a unit without Wi-Fi; check-rootfs, the QEMU gate and `tests/run.sh` now refuse that key,
+and `board.sh` may not turn FT on.
+
+Not every client copes with FT-PSK advertised next to WPA-PSK. Seen on the house units on 2026-11-30 (both SSIDs with FT
+for a few hours): a Broadcom BCM4364 client (brcmfmac, firmware handshake offload) authenticated 69 times on one unit and
+78 on the other without ever associating, and joined at once (association + 4-way handshake in the same second) when FT
+was removed again; about 55 other stations of every kind rejoined normally, and the household reported the Wi-Fi as
+slow or not working that evening. hostapd has no per-device fallback (the RSN element is per BSS, every client sees
+the same AKM list), so a device that cannot cope can only be served by a network without FT. Hence the guarded step:
+
+`/usr/libexec/patronus/ap-ft enable <id>` (also `status`, `disable <id>`):
+1. census of every associated station on this unit (all networks and bands) and, with `AP_FT_PEER_CMD` (a command that
+   prints the other units' associated MACs), on the peers;
+2. `FT_<id>=1` for ONE network on THIS unit (every other byte of `ap.env` kept), radios restarted;
+3. for up to `AP_FT_WAIT` s (600) every census MAC must be associated again here or on a peer; a device that
+   authenticates here and has not associated `AP_FT_GRACE` s (120) after its first authentication fails at once;
+4. on failure the previous `ap.env` goes back (FT off for that network), the radios restart, and the devices are
+   reported by MAC and client name (stdout, syslog tag `patronus-ap-ft`, `/var/lib/patronus/ap-ft/last`). Exit 0 kept,
+   1 reverted. Without `AP_FT_PEER_CMD` a device that moved to another unit cannot be told from a lost one, so it is
+   only reported; a device that tries here and fails always reverts.
+Roll out one unit and one network at a time. The Wi-Fi page's checkbox applies FT without this guard.
+
+Why it was off: on 2026-11-14 both units, then on GL.iNet's stock firmware (QSDK kernel, its own Wi-Fi firmware), got
+802.11r/k/v AND a second SSID on both radios in the same evening, and both crashed about 5 h later (Q6 firmware crash,
+then a kernel panic in `ath11k_core_ssr_notifier_cb`, a function of the QSDK driver: the upstream ath11k this image
+runs has none). 802.11r was blamed and turned off; the second SSID stayed. Three days later the same kind of crash
+came back WITHOUT 802.11r and was pinned to its real cause (12.6d): one MAC a peer on two BSSes of one radio. FT is
+exactly a roam that authenticates with the target while the station is still associated with its current BSS, so on a
+second BSS of the same radio it creates that overlap with stock hostapd. The image's hostapd (12.6d) removes the old
+peer first on the paths FT uses. In the house layout FT only moves a station between radios (2.4 <-> 5 GHz of one
+unit) or between units, never between two BSSes of one radio (FT needs the same SSID; each radio carries each SSID once).
+
+Proof without hardware: `tests/ft-scenario.sh` (scenario `ft` of `tests/xbss-hwsim.sh`, CI job `xbss-hwsim`), with a
+wpa_supplicant 2.11 built with `CONFIG_IEEE80211R` (Alpine's has none). Two BSSes of one SSID and mobility domain on
+one hwsim radio, a station fast-transitions from BSS 0 to BSS 1 (no 4-way handshake on the target):
+- stock hostapd, over the air: the kernel creates the station on BSS 1 about 8 ms BEFORE deleting it on BSS 0, the
+  overlap the IPQ6018 firmware asserts on (the check goes red with stock hostapd);
+- Patronus hostapd, over the air: deleted on BSS 0 first (`patronus-xbss: ... removed there synchronously`), FT
+  completes, both ways;
+- over the DS (not used: `ft_over_ds=0`): no overlap with either build; with the Patronus build the station fell back
+  to a full reconnect on its old BSS;
+- the image's own `ap render` with FT on one of two networks (house layout, both radios) on two units: the other network
+  stays plain WPA-PSK; 2.4 -> 5 GHz of unit A, unit A -> unit B, back, 5 -> 2.4 GHz, every hop a fast transition, never
+  a same-radio overlap;
+- a 20 ms ping flow from a station in its own network namespace across four roams between the two units, once as an
+  802.11r client and once as a client without 802.11r on the same network (it joins with WPA-PSK, roams with the full
+  handshake). Every roam of the 802.11r client was a fast transition (no 4-way handshake), the
+  other client joined with WPA2-PSK and roamed with the 4-way handshake. Request to "connected": FT 35-68 ms after the
+  authentication starts, plain 45-55 ms (hwsim has no air time, so the 4-way handshake is nearly free here). The longest
+  reply gap was about 1.05 s for BOTH kinds of client, and it is the Linux test client, not the AP: the carrier drops when
+  the new authentication starts and is back at the association (`ip monitor`: carrier on within 1 ms of "connected"),
+  but the station's transmit path resumes only when linkwatch runs again (rate-limited to once a second); one FT roam
+  that fell outside that window had a 128 ms gap. Phones do FT in their own firmware without that, so neither this rig
+  nor a Linux laptop measures what a phone call sees; the lab has no second FT-capable access point (its radios are
+  Intel AX211, which serves one AP interface, and Broadcom/Marvell FullMAC chips that hand authentication to firmware),
+  so a between-unit gap with a phone needs two Patronus units
+
+Hardware (unit "Platform 9 3/4", image p934-02ac075b with the old ath11k modules, 2026-11-30 from 12:16 PT, FT on both
+of its networks; the FT renderer bind-mounted over `/usr/libexec/patronus/ap` with a flag in /run, so a restart drops
+it): both radios came
+up with FT-PSK, house clients rejoined (some with FT-PSK, the rest with plain PSK), and a lab laptop (Intel AX211,
+wpa_supplicant 2.11 with 802.11r) did 20 of 20 fast transitions between the unit's 2.4 and 5 GHz BSSes (about 0.65 s
+from the roam request to a passing gateway ping, no 4-way handshake), with no firmware assert, no remoteproc crash and
+wifi-guard at `normal`. Soak the same afternoon (12:16-16:00 PT, FT on, the
+second unit without FT): 200 of 200 band fast transitions in one 100-round run (median 0.66 s, max 0.96 s) plus four
+20-round bursts every 30 min, about 460 fast transitions in all, one gateway ping lost right after one of them; house
+clients joined with FT-PSK (one to three at a time, the rest plain PSK); zero `PATRONUS-WIFI-CRASH`, zero remoteproc or
+assert lines, no unit restart. Roams from this unit to the unit without FT (plain authentication) did not complete from
+the lab laptop (no frame reached that unit; not an 802.11r path, still open). Tooling: `ft-on.sh`/`ft-off.sh` (bind
+mount + flag + crash tripwire that drops FT at the first firmware crash) in the job's scratch dir.
+
+`patronus import-uci` still does not carry an OpenWrt `ieee80211r '1'` over (it reports it as not imported): fast
+roaming is turned on per network, not by an old config.
 
 ### 12.6c Wi-Fi: 802.11ax (HE) settings
 
@@ -871,7 +1021,7 @@ Since then:
   back-off: 5 failures in 10 minutes pause that name for 60 s, also for the right password and for names that do not
   exist) and "... from this address; try again in N minutes." (per-address lockout: 5 failures, 15 minutes), never
   "Invalid username or password";
-- every sign-in, failure (with its reason) and refusal is written to the web log (`/var/log/web.log` on the router,
+- every sign-in, failure (with its reason) and refusal is written to the web log (tag `patronus-web` in `/var/log/messages` on the router,
   tracing target `patronus::audit`, logged whatever `RUST_LOG` says) as well as the store's audit log.
 
 Fixed in 3c1a84d4 (CI run 18032 green, including the browser test). Proof: `ci/stale-origin-login-e2e.sh` (CI, image as built: Firefox and Chromium over HTTP/2 with the GL.iNet and LuCI
@@ -1547,6 +1697,62 @@ and 0 disconnects by steering):
 - Over the following hour (house devices only): no request (none of this unit's 2.4 GHz stations advertises 802.11v),
   0 disconnects by steering, no firmware assert, `wifi-guard` 0 crashes.
 
+### 12.18c Active steering: a station in use that stays poor is moved within seconds (2026-11-30)
+
+Found in use: the owner started on one unit, walked to the other end of the house and outside, and the phone stayed on
+the far unit with poor connectivity. 12.18a acts only on stations that were weak for 10 minutes and are idle (devices
+people look at are not disconnected), so a phone in use was never moved; the disconnect needed 01:00-05:00 and an idle
+station. Its log lines carried no time, so the event could not be reconstructed.
+
+What the firmware allows (measured 2026-11-30, hwsim-free, on both units): the IPQ6018 firmware answers probe requests
+itself and hostapd never sees one (`RX-PROBE-REQUEST` 0 in 120 s on a busy unit, 0 for six full scans of a client next
+to it), and a unit cannot hear another unit's stations on its own channel (different channels). A unit therefore
+cannot learn "how loud the other unit hears this client" from the air. What it can know: its own stations' signal
+(continuous), what the station itself reports (802.11k beacon report: its view of both units), and what the other unit
+tells it about its own associations (below). `rssi_ignore_probe_request` is therefore not offered.
+
+Changes (`libexec/patronus/ap-steer`, `act_round`/`act_station`; the header comment has the exact rules):
+- Every `ap-steer`/`ap-coord`/`ap-chan`/`wifi-guard` log line starts with date and time.
+- A second pass every `AP_STEER_ACTIVE_INTERVAL` s (5) reads each live station's average signal. Poor = at or below
+  `AP_STEER_ACTIVE_SIGNAL5/24` (-70/-72 dBm); poor again only after 4 dB better (no flapping). When a station turns poor
+  it is asked what it hears (beacon report on the other unit's channel); after `AP_STEER_ACTIVE_AFTER` s (15):
+  (1) the report shows another unit at least `AP_STEER_ACTIVE_MARGIN` dB (10) better: an 802.11v transition request
+  naming that unit's BSS first (no disconnect); ignored or accepted-but-still-here after `AP_STEER_ACTIVE_ESCALATE` s
+  (25): once more with "disassociation imminent" in 10 s, and this unit refuses the station for 20 s after it; a
+  station that answered "no suitable candidate" is never forced; (2) no report and the station is moving (lost 4 dB
+  lately) or in use, and 5 dB below the poor level: a plain request, only with knowledge of the other unit: the other unit last heard the
+  station (its station lists, ap-coord peerlink) at least 6 dB louder than here, or it was never heard there and is
+  below -78 dBm. Found on the house units: asked blind, some devices accepted a move into -84 dBm to every other BSS of the SSID (the station measures), repeated after 45 s,
+  doubling per decline to 900 s; a report showing nowhere better stops asking for 5 minutes; (3) no 802.11v: only
+  below -78 dBm and when its own report shows another unit 15 dB better and at -75 dBm or better there: one disconnect
+  (refused here 20 s), once per 5 minutes. Never into nothing.
+- No ping-pong: a station that joined less than 60 s ago, one the other unit just sent here, and one that came back
+  after this unit moved it away are held 600 s (doubling per return or landing weaker, up to 6 h); the hold never keeps a station below
+  -78 dBm where it is (walking back the way you came is not ping-pong).
+- A station in a call (Wi-Fi calling over IPsec NAT-T, VoIP, video: at least 8 packets/s each way with packets under 500
+  bytes, seen in the station dump's packet counters; a call runs at 40-100 kbit/s, near the old idle line, so the byte rate
+  is not used) is handled by its own rules (`call_step`). It is never asked what it hears (a beacon request takes the
+  phone off-channel for ~50 ms), never forced, never disconnected, and the 12.18a idle path counts it as busy. It is handed
+  to the nearer unit like a mesh does: uplink (average ack signal) at or below -72 dBm for 5 s and another unit known to
+  be 8 dB better (the other unit's own last reading of the station, from the peer link, newer than 2 h; or a report the
+  station already gave) -> a plain 802.11v request; no knowledge: only below -78 dBm. A decline retries after 20 s, doubling
+  to 300 s; the client decides. Settings `AP_STEER_RT_*`.
+- `ap-coord peerlink` (TCP 47281, LAN, busybox nc, one text message every 5 s, strictly parsed): each unit sends the
+  other its live stations (band, signal) and the stations it moved away. Used for the hold and to log where a moved
+  station landed (signal before and after). The other unit is `AP_STEER_PEERS` or found from the neighbour table.
+- Every decision about a poor station is a JSON line in `/var/lib/patronus/ap-steer/decisions` (signal, slow average,
+  seconds poor, evidence, what it hears elsewhere, action, reason; newest `AP_STEER_DECISIONS`) and a log line.
+  `AP_STEER_DRYRUN=on` records the decisions, asks stations what they hear (a measurement) and moves nobody. `AP_STEER_ACTIVE=off` turns it off.
+- `AP_REJECT_RSSI5` / `AP_REJECT_RSSI24` (-85 / -90 dBm, 0 = off): hostapd `rssi_reject_assoc_rssi`, a station weaker
+  than that is not let in (30 s per refusal) so it tries the other unit or band; connected stations are untouched.
+  A change is applied to the running radios (`ap reject`, run by `ap-wifi apply` / the Wi-Fi page without a radio
+  restart). With two or more units, -75 on 5 GHz keeps a phone from joining the far unit at a signal it hears but
+  cannot answer (measured on the house units 2026-12-08: joins at -78..-86 dBm were followed by "excessive missing
+  ACKs" disconnects within minutes); with a single unit leave the default.
+- Proof: host tests with recorded traces (the walk away: asked 15 s after -70 dBm, accept, landed; ignore -> forced;
+  decline -> never forced; no better unit; legacy with and without proof; holds, returns, dry run, peerlink parsing,
+  rssi_reject rendering) in `tests/run.sh`; the real unit's decision log is the day-one evidence.
+
 ### 12.19 Channel choice by measurement, nightly re-check by channel switch, steering back-off (2026-11-18)
 
 Until now the channel came from hostapd's ACS at radio start, minus the blocks of this network's other units (12.17).
@@ -1742,6 +1948,16 @@ channel; the 2.4-only smart-home devices that make up most of a house's 2.4 GHz 
 there but does not remove it.
 5 GHz keeps mac80211's limits (its rates make the same budget a short queue).
 
+Firmware crash recovery (modules `25.12.6-k119-aql1-ssr1`, 2026-11-30): the same module set also carries three ath11k
+fixes that backports 6.18.55 lacks: `ath11k-10` (mainline a7ab5c835e42, CE interrupt enable/disable for AHB) and
+`ath11k-11` (mainline f7a74e131d3f, 6.12.y 5892ad415aae: interrupts off during firmware crash recovery; without it NAPI
+keeps polling a ring the crash cleared, and the kernel oopses in the rx path ~0.5 s after the Q6 crash, which
+`panic_on_oops` turns into a unit restart: exactly what 12.6d records), and `ath11k-12` (Remi Pommarel's posted, not yet
+merged "Avoid adding the same peer twice to a pdev": a second peer with the same MAC on another vdev of the same radio is
+refused by the driver instead of being sent to the firmware, a second guard behind the image's hostapd). The firmware
+itself stays WLAN.HK.2.5.0.1-03982 (2024-03): it is the newest public IPQ6018 build (quic/upstream-wifi-fw, now
+codelinaro ath-firmware; OpenWrt pins the same), and the 2.6/2.7 trees predate it and crashed on OpenWrt.
+
 ### 12.21 The embedded kernel tracks its LTS line (2026-11-21, `ci/embedded-openwrt/`)
 
 Before: both AP images and the QEMU gate booted OpenWrt 25.12.6's kernel (6.12.112) byte for byte, and the Slate keeps the same kernel in NOR.
@@ -1751,10 +1967,17 @@ kernels with known security fixes missing. Now the kernel is rebuilt from the pi
 GL-AX1800 image takes that build's sysupgrade kernel, its kmod apks, and the Wi-Fi modules rebuilt in the same tree (`build-kmods.sh TREE=...`,
 same AQL/ATF patches). The line is configuration (`KERNEL_LINE` in `kernel.pin`), never code.
 
-- `kernel-track.sh --check` (CI `kernel-track.yml`, daily) is red when the pin lags kernel.org by more than `MAX_LAG_DAYS` (3); `--bump` moves the two pin lines.
-- the project agent host's cron `kernel-track` runs `--bump` daily and, on a newer patch, queues ONE job: build per board (`build-owrt.sh ax1800|virt|slate`), upload the
-  artefacts as Forgejo generic packages (`publish-pins.py` also moves `stock.pin`, `kmods.pin`, `sdk.pin`, `wifi-kmods.pin`), run the gates, ff-merge, build the per-unit AP
-  images and queue the house-AP window flash (`flash-queue/`, started by cron `ap-window-flash-gate` at 00:55 America/Los_Angeles, flashes only 01:00-05:00, .10 first).
+- `kernel-track.sh --check` (CI `kernel-track.yml`, daily) is red when the pin lags kernel.org by more than `MAX_LAG_DAYS` (3) or when a recent OpenWrt release carries
+  a newer LTS line than `KERNEL_LINE` (LINE-BEHIND); `--bump` moves the two pin lines.
+- **What "current" means (2026-12-01):** the newest kernel.org LTS line whose patch set a published OpenWrt release carries, at that line's newest patch release.
+  kernel.org's newest LTS line is 6.18, but OpenWrt 25.12.x carries only 6.12; 6.18 exists only on OpenWrt `main`, a moving snapshot (surveyed against 6.18.66:
+  18 of 596 armsr and 18 of 629 ath79 patches no longer apply) while every board package, kmod and the Wi-Fi SDK pin is built from the release tag. So 6.12.x at the
+  newest patch IS current today, and the daily check prints `LINE-GAP` until an OpenWrt release carries 6.18 and `LINE-BEHIND` (red) from that day on. The same rule
+  is written in `kernel.pin`. Moving to an OpenWrt `main` snapshot for 6.18 earlier is an owner decision (unreleased userland on the routers), not made here.
+- the project's daily `kernel-track` job (`ctg-job@kernel-track` on the agent host; it replaced the Hermes cron, nothing depends on Hermes) runs `--bump` and, on a newer patch, queues one work item that does the whole chain: build per
+  board (`build-owrt.sh ax1800|virt|slate`), upload the artefacts as Forgejo generic packages (`publish-pins.py` also moves `stock.pin`, `kmods.pin`, `sdk.pin`,
+  `wifi-kmods.pin`), run the gates, ff-merge, build the per-unit AP images and flash the house APs promptly, one at a time (.10 first, the other AP serving, rollback armed).
+  There is no fixed night window: kernel bumps carry security fixes and ship when proven (`ci/embedded-openwrt/README.md` "Chain").
 - 6.12.118 needed (stable moved contexts OpenWrt's tag did not know; `patches/6.12.118/`): `623-v6.18-pppoe-remove-rwlock-usage` refreshed (stable's
   `__delete_item()`/`delete_item()` take the socket); dropped because stable already has the change: `732-...mt76-wed...`, `788-...qmi_wwan-Quectel-EG120K-EA`,
   `210-wireless_netns_local_backport` (stable renamed `netns_local` to `netns_immutable`, the package patch mapped it back and broke mac80211); dropped because the
@@ -1765,3 +1988,85 @@ same AQL/ATF patches). The line is configuration (`KERNEL_LINE` in `kernel.pin`)
 - Slate (GL-AR750S): the kernel lives in NOR, the Patronus root in UBI on NAND, and `patronus-guard` rolls back only the root, so a kernel change is not atomic and an
   old/new mismatch strands the unit (no network, guard cannot revert the kernel). Since 6e the root carries the modules of both kernels and the kernel goes through
   `patronus-flash kernel-rehearse` / `kernel <kver>`: a U-Boot trial with automatic fallback, commit after a confirmed boot, the previous kernel kept (proof and limits in 6e).
+
+### Persistent system and kernel logs
+
+The AX1800 and Slate keep the live system log in RAM and checkpoint it to
+`/data/patronus-boot-logs` every two minutes and during a clean shutdown.
+The service keeps one bounded checkpoint for the running boot and one for the
+previous boot. It skips unchanged data and reports a checkpoint failure to
+syslog if the persistent data filesystem is unavailable. The checkpoint
+contains the most recent system log, service and early boot output, kernel log,
+and any pstore panic records the kernel exposes. A sudden reset can lose
+messages written after the last successful checkpoint.
+
+Run `patronus logs --previous-boot` on the device, or use **Previous boot log**
+on the **System log** page while signed in as an administrator. An embedded
+factory reset clears the checkpoints with the device settings.
+
+### Health supervisor and hardware watchdog
+
+`patronus-health` (`/usr/libexec/patronus/health`) runs on the AX1800 and Slate images. A box can answer ping while
+every TCP port is closed and its radios serve nobody; a process-exit supervisor (OpenRC `supervise-daemon`) never sees that.
+Every 10 s it checks the SSH banner, the web port, whether `iw dev` still answers (a wedged ath11k blocks it) and that every
+hostapd BSS reports `state=ENABLED`. After 3 failed rounds (6 for the radios) it restarts the owner (`rc-service` or
+`ap restart-band`), waits, and rechecks. When two restarts did not help, or the check cannot be fixed by a restart, it saves
+a snapshot and reboots. Reboots back off (5, 10, 20 min) and stop after 3 in 6 hours (loop breaker: it keeps restarting
+services and records `loop breaker` in the event log). The supervisor also arms and feeds `/dev/watchdog` (30 s) while its
+loop runs, and the trial-boot guard keeps priority (the supervisor takes the device over once the guard releases it).
+**Measured on a live GL-AX1800 (2026-12-06, kernel 6.12.120): the Linux `qcom_wdt` does not reset the box.** With the device
+open and unfed for 150 s at 30 s, and again for 60 s at 6 s, nothing happened (no `wdt_bark` interrupt, no reset), so
+recovery does not depend on it. A `reboot` that does not finish within 90 s is ended by `sysrq b` (after a bounded `sync`),
+the kernel reboots 1 s after a panic or oops (`kernel.panic=1`, `panic_on_oops=1`), and the supervisor's children never
+inherit the watchdog descriptor (a leaked descriptor kept the device busy for the next supervisor). A kernel that is hung
+without panicking can still only be recovered by power; the hardware path needs a board-level fix first.
+
+Evidence, all on `/data/patronus-health` (flash-wear-safe: written on state changes and before recovery actions, capped):
+`events.log` (32 KiB), `snapshot.0..2` (96 KiB each: load, memory, slabs, processes, fd counts, sockets, `iw dev`, hostapd
+state, OOM and ath11k lines, dmesg and syslog tails), `reboots`. A boot that follows a power cut, hardware watchdog reset or
+kernel hang is recognised (the `running` marker was left behind) and logged with the watchdog `bootstatus`; the saved
+previous-boot log tail and the last snapshot are then copied into syslog (`patronus-evidence`), where the Rustinion agent
+collects them off the device. `health status` prints the last round, counters and events.
+
+### Rustinion agent
+
+The 10 MB agent does not fit the full read-only root. `patronus-rustinion` fetches the pinned release
+(`/usr/share/patronus/rustinion.pin`, sha256 per CPU) into `/data/rustinion` on first start, enrolls when an
+`enroll.token` (0600) is present, then runs `rustinion daemon`; the agent updates itself afterwards. Credentials and the binary
+survive image upgrades. It tails `/var/log/messages`, so the supervisor's events and evidence reach the server.
+
+### 12.22 One sshd on every tier: OpenSSH replaces dropbear on the access points (2026-12-06, branch `pat-sshd/`)
+
+Why: dropbear takes ONE static key in `authorized_keys`, so an AP could not honour the owner's SSH CA design (one key per device + CA
+certificates, `TrustedUserCAKeys`), had no `sshd_config.d`, `Banner`, `Match`, and the full tier ran a second SSH implementation.
+
+What ships (GL-AX1800 / `ci/embedded-aarch64/ax1800/`):
+
+- `stage-sshd.sh` + `sshd.pin`: OpenSSH 10.3p1 built from the sha256-pinned release tarball in the (Alpine, aarch64 musl) builder. The userland of
+  this image is Alpine apks, not Gentoo, so the Gentoo `net-misc/openssh` USE trim is expressed as configure switches:
+  `-pam -kerberos -X -ldns -libedit -sctp -hpn -audit -selinux -security-key -zlib`, no lastlog/utmp/wtmp, seccomp sandbox kept, `-Os --gc-sections`.
+  Programs: `sshd`, `sshd-session`, `sshd-auth` (the server is three binaries since 10.0), `ssh-keygen` (host keys), `sftp-server` + `scp` (modern
+  scp is SFTP; legacy `scp -O` needs the remote scp). No `ssh` client, agent, keysign, pkcs11. Only extra library: `libcrypto.so.3`, already in the image.
+- `/etc/ssh/sshd_config` = `Include /etc/ssh/sshd_config.d/*.conf`; `10-patronus-embedded.conf` (key-only root, `PasswordAuthentication no`,
+  `UsePAM no`, `Banner /etc/issue.net`, host keys in `/etc/ssh`); `30-ctg-user-ca.conf` + `/etc/ctg-ssh-ca/user_ca.pub` are the SAME files the full
+  tier gets from the `ctg-ssh-ca-fleet` package. `assemble.sh` takes them from `FLEET_SSH_DIR`; `embedded-common/fleet-ssh-from-overlay.sh
+  <ctg-infrastructure checkout> <dir>` produces that dir with `git archive` of the private overlay (never hand-copied). A build without a CA is
+  refused (`NO_SSH_CA=1` to build one on purpose). The Patronus ssh applier (`50-patronus.conf`) can manage the same sshd later.
+- `/usr/libexec/patronus/sshd-run` (both inits: OpenRC `/etc/init.d/sshd`, systemd `patronus-sshd.service`): creates `/run/sshd`, creates or
+  MIGRATES host keys into `/etc/ssh` (an overlay on `/data`, so they survive image upgrades), checks `sshd -t` and starts
+  `sshd_config.safe` (key-only root, nothing else) when the configuration is invalid, so a bad drop-in never costs the remote login.
+- Host key identity: a missing OpenSSH key is converted from the unit's dropbear key of the same type (`dropbearconvert`, kept in the image for
+  that, 0.2 MB). Same key, same fingerprint, so no client sees a changed host key and no known_hosts change is needed. Only a unit with no
+  dropbear key gets a freshly generated ed25519/ecdsa key (a new identity: announce it through the fleet's known_hosts merge job). The dropbear
+  keys stay in `/etc/dropbear` so a rollback to an older image keeps the same identity too.
+- Health/boot guard: `etc/patronus/health.conf` sets `HEALTH_TCP="22:sshd 443:patronus-web"` (banner probe `SSH-`, restart `rc-service sshd`); the
+  bootloader guard only asks that something listens on tcp/22. No dropbear fallback port: the revert path is the recovery.
+- Gotcha: OpenSSH without PAM refuses an account whose shadow password field starts with `!` (locked), even for key login. Root keeps a real hash
+  (or `*`); `assemble.sh` and `check-rootfs.sh` refuse a locked root.
+- Gaps: no host certificate on APs yet (the fleet's `@cert-authority` line cannot vouch for them); the key revocation list
+  (`/var/lib/ctg-ssh-ca/krl`) starts empty and is not refreshed by the ctg-ssh-ca timer (APs run no ctg-ssh-ca); both are follow-ups.
+
+Proof: host tests (`tests/run.sh`: check-rootfs refuses dropbear, a missing CA, password root, locked root, a lost Include, a health supervisor
+watching a missing service) and the QEMU gate on both inits (CA-signed key not in authorized_keys logs in; an unsigned key and passwords are
+refused; a key listed in authorized_keys works and stops working once removed; the banner shows before login; host key fingerprints equal the
+dropbear keys and persist across reboot; health probe; bad drop-in -> safe config; sizes/RSS recorded in `sshd-numbers.txt`).

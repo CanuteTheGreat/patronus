@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+description="Patronus health supervisor: service/radio checks, hardware watchdog, pre-reboot evidence"
+command=/usr/libexec/patronus/health
+command_args=run
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=0
+
+depend() {
+    need patronus-syslogd
+    after patronus-boot-logs dropbear sshd patronus-web
+}
+
+stop_post() {
+    "$command" clean-stop
+}

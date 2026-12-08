@@ -4,6 +4,7 @@
 # Test roots: tiny squashfs A/B (stand-ins for the running/new roots) and OWRT (stand-in for the embedded OpenWrt recovery root).
 U=/dev/ubi1; S=/sys/class/ubi/ubi1; P=/tmp/pt
 export PATRONUS_UBI=$U PATRONUS_DATA=/mnt PATRONUS_NOR_KERNEL=/nonexistent PATRONUS_FLASH_TMP=/tmp
+export FW_KEYRING=$P/keyring.gpg   # the throwaway keyring of mk-b-tar.sh: B.tar is signed with it (the image under test checks it with its own gpgv)
 fails=0; ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fails=$((fails+1)); }
 vid() { for d in $S/ubi1_*; do [ "$(cat $d/name 2>/dev/null)" = "$1" ] && { echo "${d##*_}"; return 0; }; done; return 0; }
 nodes() { for d in $S/ubi1_*; do [ -e "$d/dev" ] || continue; n=/dev/${d##*/}; [ -c $n ] || { m=$(cat $d/dev); mknod $n c ${m%:*} ${m#*:}; }; done; }
@@ -22,7 +23,7 @@ chk "setup: rootfs=A rootfs_prev=A patronus_data rootfs_data" sh -c "$(is rootfs
 mount -t ubifs ubi1:patronus_data /mnt || bad "mount test patronus_data (UBIFS)"
 echo "2 some-build" > /mnt/.init-boot-attempts
 # --- T1 forward: patronus-flash root (what the unit runs to install a new root)
-patronus-flash root $P/B.sq > /tmp/t1.log 2>&1; r=$?; tail -n 3 /tmp/t1.log | sed 's/^/    /'
+patronus-flash root $P/B.tar > /tmp/t1.log 2>&1; r=$?; tail -n 3 /tmp/t1.log | sed 's/^/    /'
 chk "root: exit 0" [ $r = 0 ]
 chk "root: rootfs = B (new root)" is rootfs $P/B.sq
 chk "root: rootfs_prev = A (previous root kept)" is rootfs_prev $P/A.sq

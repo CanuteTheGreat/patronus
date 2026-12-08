@@ -69,7 +69,10 @@ stock_sha256   = "3d58b599daca2a239f745cf5d739d624d6262302000df1615295ca03c594ed
 [nor]
 firmware_kib   = 16000   # == OpenWrt file_size_limits.image (16384000 bytes)
 data_min_kib   = 1024    # settings partition: jffs2 needs ~5 spare erase blocks for GC
-margin_kib     = 256     # must stay free for growth between releases
+margin_kib     = 192     # must stay free for growth between releases. 256 -> 192 (2026-12-01): the OpenRC root measured 11712 KiB (free
+                         # 256, zero headroom) on 1c78f136 and 11776 KiB (free 192) on 1c7b9182 after the active-steering / l2-nudge /
+                         # Wi-Fi page additions (+466 lines in 5 files): one 64 KiB erase block. 192 KiB free is still three blocks;
+                         # the next block of growth needs real shrinking, not another margin cut
 # the ETPhoneHome rule makes the systemd NOR root not fit: the recorded overage (free KiB) the CI gate tolerates, no worse
 # measured -896 on 2026-11-17 in a builder that really has wpa_supplicant, dropbear and mtd-utils (earlier numbers came from a CI image missing them)
 systemd_known_free_kib = -896

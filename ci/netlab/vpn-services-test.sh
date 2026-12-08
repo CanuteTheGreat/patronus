@@ -37,6 +37,15 @@ getent passwd patronus >/dev/null || useradd -r -g patronus -d /var/lib/patronus
 install -d -o patronus -g patronus /var/lib/patronus /var/log/patronus
 install -d -o root -g patronus -m 0750 /etc/patronus
 install -d -o patronus -g patronus -m 0700 /etc/patronus/tls
+# Host AppArmor profiles for wg/wg-quick (loaded on some runners) capture the exec by RESOLVED path and deny
+# /var/lib/patronus/net/wireguard ("wg syncconf: fopen: Permission denied"): move the binaries to a path no
+# profile names and leave symlinks (same fix as ci/netlab/run.sh).
+mkdir -p /usr/local/lib/netlab-bin
+for b in wg wg-quick; do
+  p=$(command -v "$b") || continue
+  [ -L "$p" ] || { mv "$p" "/usr/local/lib/netlab-bin/$b" && ln -s "/usr/local/lib/netlab-bin/$b" "$p"; }
+done
+
 printf '[network]\nwan_interface = "rtr-wan"\nlan_interface = "rtr-lan"\n' > /etc/patronus/patronus.toml
 case "$INIT" in
 openrc)

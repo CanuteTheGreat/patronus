@@ -17,7 +17,7 @@ path = "src/lib.rs"
 # builds patronus-web with --no-default-features and the USE-selected list):
 # lane C interfaces (vlan, pppoe, dhcpcd) and the lane D LAN-service pages
 # (dhcp, dns, ntp).
-default = ["vlan", "pppoe", "dhcpcd", "dhcp", "dns", "ntp", "multiwan", "wireguard", "ipsec", "totp", "ha", "qos", "syslog", "netflow", "igmp", "mdns", "udp-relay", "tailscale", "nat64", "l2tp", "upnp", "vrf", "openvpn", "web-proxy", "reverse-proxy", "intrusion-detection", "dynamic-routing", "sdwan-edge", "ldap", "plugins", "segmentation", "wifi-ap", "guest", "wifi-client", "threat-feeds", "journal", "tls-rustls"]
+default = ["vlan", "pppoe", "dhcpcd", "dhcp", "dns", "ntp", "multiwan", "wireguard", "ipsec", "totp", "ha", "qos", "syslog", "netflow", "igmp", "mdns", "udp-relay", "kea-ddns", "tailscale", "nat64", "l2tp", "upnp", "vrf", "openvpn", "web-proxy", "reverse-proxy", "intrusion-detection", "dynamic-routing", "sdwan-edge", "ldap", "plugins", "segmentation", "wifi-ap", "guest", "wifi-client", "threat-feeds", "journal", "tls-rustls"]
 vlan = ["patronus-network/vlan"]
 pppoe = ["patronus-network/pppoe"]
 dhcpcd = ["patronus-network/dhcpcd"]
@@ -40,6 +40,7 @@ igmp = ["patronus-network/igmp"]
 mdns = ["patronus-network/mdns"]
 udp-relay = ["patronus-network/udp-relay"]
 tailscale = ["patronus-network/tailscale"]
+kea-ddns = ["patronus-network/kea-ddns"]
 nat64 = ["patronus-network/nat64"]
 l2tp = ["patronus-network/l2tp"]
 upnp = ["patronus-network/upnp"]
@@ -61,10 +62,11 @@ plugins = ["patronus-network/plugins"]
 segmentation = ["patronus-network/segmentation", "dep:patronus-captiveportal"]
 wifi-ap = ["patronus-network/wifi-ap", "segmentation"]
 wifi-client = ["patronus-network/wifi-client"]
-# Live threat-intel feeds (patronus-ai, reqwest/OpenSSL) and journald log reading
-# (patronus-monitoring, prometheus). Both are off in the embedded router build.
+# Live threat-intel feeds (patronus-ai, reqwest/OpenSSL); off in the embedded router build.
 threat-feeds = ["dep:patronus-ai"]
-journal = ["dep:patronus-monitoring"]
+# `journal` is kept so existing feature lists and USE=journal keep working; it no longer pulls anything in:
+# the system log page (src/logview) chooses journald or the syslog files at RUN time.
+journal = []
 # TLS backend. `tls-rustls` (default; aws-lc-rs + rcgen) does not build for MIPS
 # (neither aws-lc nor ring supports it); the embedded tier uses `tls-openssl`
 # (system OpenSSL, certificate generation through the same library).
@@ -79,7 +81,6 @@ patronus-network = { path = "../patronus-network" }
 patronus-config = { path = "../patronus-config" }
 patronus-secrets = { path = "../patronus-secrets" }
 patronus-ai = { path = "../patronus-ai", optional = true }
-patronus-monitoring = { path = "../patronus-monitoring", optional = true }
 
 tokio.workspace = true
 async-trait.workspace = true

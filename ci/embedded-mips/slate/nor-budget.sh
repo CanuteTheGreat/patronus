@@ -5,7 +5,7 @@
 # art 64 KiB, then "firmware" = 16000 KiB holding the kernel, the root squashfs and the settings partition, each
 # starting on a 64 KiB erase block. The settings partition (jffs2 on NOR: config store, TLS key, /etc overlay) needs
 # NOR_DATA_MIN KiB (default 1024: the Slate's settings use 140 KiB, jffs2 needs ~5 spare erase blocks for GC) and
-# NOR_MARGIN KiB (default 256) stays free for growth between releases. The root is built with NOR_PROFILE=1 (no
+# NOR_MARGIN KiB (default 192, the device profile) stays free for growth between releases. The root is built with NOR_PROFILE=1 (no
 # embedded OpenWrt recovery root: on NOR the stock firmware is not carried inside the root image).
 R=${1:-}; K=${2:-}
 [ -f "$R" ] && [ -f "$K" ] || { echo "usage: nor-budget.sh <root.squashfs> <kernel>"; exit 2; }

@@ -24,7 +24,8 @@ pub async fn handle_bgp_command(action: BgpCommands, db: Option<PathBuf>) -> any
     use serde_json::json;
 
     let store = crate::commands::apply::open_store(db.as_deref()).await?;
-    let applier = FrrApplier::default();
+    let applier =
+        patronus_network::ha_standby::Held::new(std::sync::Arc::new(FrrApplier::default()));
     match action {
         BgpCommands::Peer {
             address,

@@ -1,54 +1,113 @@
-//! Status command handler
+//! `patronus status`: what is actually running on this box.
+//!
+//! It used to read a legacy YAML file that no installed router has and print "Running", "Active" and "Enabled" without
+//! looking at anything. Now every line is a live fact: the services' init state, the loaded nftables table and the
+//! config store. The exit code is 1 when a core service is not running, so scripts can rely on it.
 
 use colored::Colorize;
-use std::fs;
+use patronus_core::{ServiceManager, ServiceState};
 use std::path::PathBuf;
+use std::process::Command;
 
-pub async fn handle_status(detailed: bool, config_path: PathBuf) -> anyhow::Result<()> {
+/// Services whose absence means the router is not doing its job.
+const CORE: [&str; 2] = ["patronus-web", "patronus-applyd"];
+/// Shown for information; not every tier or role has them.
+const OTHER: [&str; 6] = [
+    "patronus-firewall",
+    "dnsmasq",
+    "sshd",
+    "chronyd",
+    "rustinion",
+    "patronus-rustinion",
+];
+
+fn state_label(s: &ServiceState) -> (String, bool) {
+    match s {
+        ServiceState::Running => ("running".green().to_string(), true),
+        ServiceState::Stopped => ("stopped".yellow().to_string(), false),
+        ServiceState::Failed => ("FAILED".red().to_string(), false),
+        ServiceState::Unknown => ("not installed / unknown".dimmed().to_string(), false),
+    }
+}
+
+fn nft_table_loaded() -> Option<bool> {
+    let out = Command::new("nft").args(["list", "tables"]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).contains("inet patronus"))
+}
+
+pub async fn handle_status(detailed: bool, db: Option<PathBuf>) -> anyhow::Result<()> {
     println!();
     println!("{}", "━".repeat(60).bright_blue());
-    println!("{}  Patronus SD-WAN Status", " ".repeat(15));
+    println!("{}  Patronus status", " ".repeat(20));
     println!("{}", "━".repeat(60).bright_blue());
     println!();
 
-    // Load config
-    let config_content = fs::read_to_string(&config_path)?;
-    let config: serde_json::Value = serde_yaml::from_str(&config_content)?;
-
-    let deployment_name = config["deployment"]["name"].as_str().unwrap_or("unknown");
-    let sites_count = config["sites"].as_array().map(|s| s.len()).unwrap_or(0);
-    let tunnels_count = config["tunnels"].as_array().map(|t| t.len()).unwrap_or(0);
-
-    println!("  {:<20} {}", "Deployment:".bold(), deployment_name);
-    println!("  {:<20} {}", "Status:".bold(), "Running".green());
-    println!(
-        "  {:<20} {}",
-        "Sites:".bold(),
-        sites_count.to_string().bright_blue()
-    );
-    println!(
-        "  {:<20} {}",
-        "Tunnels:".bold(),
-        tunnels_count.to_string().bright_blue()
-    );
+    let host = std::fs::read_to_string("/etc/hostname")
+        .map(|h| h.trim().to_string())
+        .unwrap_or_else(|_| "unknown".into());
+    println!("  {:<20} {}", "Host:".bold(), host);
     println!("  {:<20} {}", "Version:".bold(), env!("CARGO_PKG_VERSION"));
-    println!();
 
+    let sm = ServiceManager::new();
+    let mut core_down = Vec::new();
+    println!();
+    println!("{}", "Services:".bright_blue().bold());
+    for name in CORE {
+        let st = sm.status(name).unwrap_or(ServiceState::Unknown);
+        let (label, up) = state_label(&st);
+        if !up {
+            core_down.push(name);
+        }
+        println!("  {:<22} {}", name, label);
+    }
     if detailed {
-        println!("{}", "Detailed Information:".bright_blue().bold());
-        println!("  • Control Plane: {}", "Active".green());
-        println!("  • Data Plane: {}", "Active".green());
-        println!("  • Monitoring: {}", "Enabled".green());
-        println!(
-            "  • BGP: {}",
-            if config["bgp"]["enabled"].as_bool().unwrap_or(false) {
-                "Enabled".green()
-            } else {
-                "Disabled".yellow()
+        for name in OTHER {
+            let st = sm.status(name).unwrap_or(ServiceState::Unknown);
+            if st != ServiceState::Unknown {
+                println!("  {:<22} {}", name, state_label(&st).0);
             }
-        );
-        println!();
+        }
     }
 
-    Ok(())
+    println!();
+    match nft_table_loaded() {
+        Some(true) => println!("  {:<22} {}", "Firewall table:", "loaded".green()),
+        Some(false) => {
+            core_down.push("nftables table inet patronus");
+            println!("  {:<22} {}", "Firewall table:", "NOT loaded".red());
+        }
+        None => println!(
+            "  {:<22} {}",
+            "Firewall table:",
+            "cannot read (run as root)".yellow()
+        ),
+    }
+    let dbp = db
+        .or_else(|| std::env::var_os("PATRONUS_DB").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("/var/lib/patronus/config.db"));
+    match std::fs::metadata(&dbp) {
+        Ok(m) => println!(
+            "  {:<22} {} ({} KiB)",
+            "Config store:",
+            dbp.display(),
+            m.len() / 1024
+        ),
+        Err(e) => println!(
+            "  {:<22} {} ({})",
+            "Config store:",
+            dbp.display().to_string().red(),
+            e
+        ),
+    }
+    println!();
+
+    if core_down.is_empty() {
+        Ok(())
+    } else {
+        println!("{} {}", "Not running:".red().bold(), core_down.join(", "));
+        std::process::exit(1)
+    }
 }

@@ -1,0 +1,28 @@
+[Unit]
+# NIC identity (docs/NIC-IDENTITY.md): every NIC pinned to a device name gets that name back
+# before anything configures the network. The same disk booted with its NICs on other PCI slots
+# (another hypervisor, a moved card, a naming-policy change) comes up with enp0s3 where the
+# configuration says ens18; this renames the links back (swaps through temporary names, one
+# transaction, rolled back on failure), parks unknown NICs that sit on a pinned name, records
+# new NICs, and keeps a report for the Interfaces page. Ordered like a firewall unit: before
+# network-pre.target, so no DHCP client or network manager has a link up yet.
+# OpenRC: the same command runs at the start of /etc/init.d/patronus-firewall.
+Description=Patronus NIC identity: give NICs their pinned names
+DefaultDependencies=no
+After=local-fs.target systemd-udev-trigger.service systemd-udevd.service
+Before=network-pre.target patronus-firewall.service dhcpcd.service systemd-networkd.service NetworkManager.service shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+RequiresMountsFor=/var/lib/patronus
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# waits for udev itself (udevadm settle, 30 s at most)
+ExecStart=/usr/bin/patronus nic-identity restore --boot
+TimeoutStartSec=120
+User=root
+Group=root
+
+[Install]
+WantedBy=multi-user.target

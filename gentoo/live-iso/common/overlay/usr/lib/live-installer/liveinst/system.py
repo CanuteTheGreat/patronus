@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import time
 
-from . import arch, hwprofile, initsys, luksroot, netvirt, portageperms, portableswap, secretcheck, testmachine, tpmunlock, zfsswap
+from . import arch, hwprofile, initsys, luksroot, netvirt, portageperms, portableswap, secretcheck, sshunlock, testmachine, tpmunlock, updchan, zfsswap
 
 LOG = "/var/log/live-installer.log"
 
@@ -57,7 +57,7 @@ def load_profile(path="/etc/live-installer/profile.toml"):
     p.setdefault("services", [])
     p.setdefault("web_scheme", "https")
     p.setdefault("default_hostname", p["name"] + ".localdomain")
-    p.setdefault("web_port", 8443)
+    p.setdefault("web_port", 443)   # the standard HTTPS port; a profile sets another one only deliberately
     p.setdefault("config_paths", [f"/etc/{p['name']}"])
     return p
 
@@ -288,29 +288,92 @@ def detect_link_change(names, timeout=45, tick=None):
     return None
 
 
-def wifi_scan(iface):
-    sh(["iwctl", "station", iface, "scan"])
-    time.sleep(3)
-    rc, out = sh(["iwctl", "station", iface, "get-networks"])
-    out = re.sub(r"\x1b\[[0-9;]*m", "", out)
-    nets = []
+WPA_CONF = "etc/wpa_supplicant/wpa_supplicant.conf"
+WPA_CONF_HEAD = "# written by live-installer; wpa_supplicant (started by dhcpcd on a Wi-Fi interface) reads it. wpa_cli can edit it (update_config=1)\nctrl_interface=DIR=/run/wpa_supplicant GROUP=wheel\nupdate_config=1\n"
+
+
+def wpa_cli(iface, *args, timeout=15):
+    return sh(["wpa_cli", "-i", iface] + list(args), timeout=timeout)
+
+
+def wpa_security(flags):
+    """wpa_supplicant scan flags ('[WPA2-PSK-CCMP][ESS]') -> the short label the Wi-Fi screens show"""
+    if "EAP" in flags:
+        return "8021x"
+    if "SAE" in flags and "PSK" not in flags:
+        return "sae"
+    if "WPA" in flags or "RSN" in flags:
+        return "psk"
+    if "WEP" in flags:
+        return "wep"
+    return "open"
+
+
+def parse_scan_results(out):
+    """wpa_cli scan_results (bssid / frequency / signal level / flags / ssid, tab separated) -> [(ssid, security, '***')] strongest first, one row per SSID"""
+    best = {}
     for line in out.splitlines():
-        m = re.match(r"^\s*(?:>\s*)?(.+?)\s{2,}(\S+)\s+([*]+)\s*$", line)
-        if m and m.group(1) != "Network name":
-            nets.append((m.group(1).strip(), m.group(2), m.group(3)))
-    return nets
+        p = line.split("\t")
+        if len(p) < 5 or not re.fullmatch(r"[0-9a-fA-F:]{17}", p[0]):
+            continue
+        ssid = p[4].strip()
+        if not ssid or "\\x00" in ssid:       # hidden networks
+            continue
+        try:
+            dbm = int(p[2])
+        except ValueError:
+            dbm = -100
+        if ssid not in best or dbm > best[ssid][0]:
+            best[ssid] = (dbm, wpa_security(p[3]))
+    return [(ssid, sec, "*" * max(1, min(4, (dbm + 100) // 15))) for ssid, (dbm, sec) in sorted(best.items(), key=lambda kv: -kv[1][0])]
+
+
+def wifi_scan(iface):
+    """networks around, through wpa_supplicant (dhcpcd starts it on the Wi-Fi interface; started here when it is not running yet)"""
+    ensure_supplicant(iface)
+    wpa_cli(iface, "scan")
+    time.sleep(4)
+    rc, out = wpa_cli(iface, "scan_results")
+    return parse_scan_results(out)
+
+
+def ensure_supplicant(iface):
+    """wpa_supplicant on iface: normally started by dhcpcd's wpa_supplicant hook; started here when that has not happened"""
+    if os.path.exists(f"/run/wpa_supplicant/{iface}"):
+        return
+    conf = "/" + WPA_CONF
+    if not os.path.exists(conf):
+        os.makedirs(os.path.dirname(conf), exist_ok=True)
+        open(conf, "w").write(WPA_CONF_HEAD)
+    sh(["wpa_supplicant", "-B", "-i", iface, "-c", conf])
+    for _ in range(10):
+        if os.path.exists(f"/run/wpa_supplicant/{iface}"):
+            return
+        time.sleep(0.5)
+
+
+def _wpa_quote(v):
+    return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def wpa_network_block(ssid, psk):
+    """one wpa_supplicant.conf network block (WPA2/WPA3 personal, or open when psk is empty); the passphrase is hashed by wpa_passphrase when available"""
+    if not psk:
+        return "\nnetwork={\n\tssid=%s\n\tkey_mgmt=NONE\n}\n" % _wpa_quote(ssid)
+    return "\nnetwork={\n\tssid=%s\n\tpsk=%s\n\tkey_mgmt=WPA-PSK SAE\n\tieee80211w=1\n}\n" % (_wpa_quote(ssid), _wpa_quote(psk))
 
 
 def write_wifi_profile(root, ssid, psk):
-    """iwd network profile for the installed/running system (root = target dir, '/' on the live/installed system)."""
-    fn = ssid if re.fullmatch(r"[A-Za-z0-9 _-]+", ssid) else "=" + ssid.encode().hex()
-    sec = "psk" if psk else "open"
-    d = os.path.join(root, "var/lib/iwd")
-    os.makedirs(d, exist_ok=True)
-    path = os.path.join(d, f"{fn}.{sec}")
+    """wpa_supplicant network for the installed/running system (root = target dir, '/' on the live/installed system): a block in
+    /etc/wpa_supplicant/wpa_supplicant.conf, mode 0600. An SSID that is already in the file is kept (never duplicated)."""
+    path = os.path.join(root, WPA_CONF)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    cur = open(path).read() if os.path.exists(path) else WPA_CONF_HEAD
+    if "ssid=" + _wpa_quote(ssid) not in cur:
+        cur = cur.rstrip("\n") + "\n" + wpa_network_block(ssid, psk)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
-        f.write("[Security]\nPassphrase=" + psk + "\n" if psk else "")
+        f.write(cur)
     return path
 
 
@@ -371,44 +434,63 @@ def nm_wifi_networks(directory):
     return out
 
 
-def carry_wifi_to_iwd(root, sources=("/etc/NetworkManager/system-connections",)):
-    """NetworkManager with the iwd backend (desktop images) only autoconnects networks that iwd already knows, i.e. that have a
-    /var/lib/iwd/<ssid>.psk file. Profiles joined on the live system (nmtui, GNOME) or carried over as .nmconnection files
-    therefore never connected on the first boot of the installed system (hogshead, 2026-10-30). Write the iwd file for each of
-    them (never overwriting one that exists) and drop `interface-name=` pins from the copies inside the target: the installed
-    system names its Wi-Fi device differently from the live one. Returns the written iwd paths."""
-    written, seen = [], set()
-    for src in sources:
-        for ssid, psk in nm_wifi_networks(src):
-            if ssid in seen:
-                continue
-            seen.add(ssid)
-            fn = ssid if re.fullmatch(r"[A-Za-z0-9 _-]+", ssid) else "=" + ssid.encode().hex()
-            if os.path.exists(os.path.join(root, "var/lib/iwd", f"{fn}.psk")) or os.path.exists(os.path.join(root, "var/lib/iwd", f"{fn}.open")):
-                continue
-            written.append(write_wifi_profile(root, ssid, psk))
+def carry_wifi_to_wpa_supplicant(root, sources=("/etc/NetworkManager/system-connections",)):
+    """NetworkManager's Wi-Fi backend is wpa_supplicant, which autoconnects any NetworkManager keyfile on its own (the old iwd backend needed a second
+    /var/lib/iwd file per network). Make sure every Wi-Fi profile joined on the live system (nmtui, GNOME) or carried over is a mode-0600 keyfile in the
+    target (copied when the target lacks it, never overwriting one that exists) without the live system's `interface-name=` pin (the installed system
+    names its Wi-Fi device differently, hogshead 2026-10-30). Enterprise (802.1x) profiles are copied too: NetworkManager and wpa_supplicant handle them.
+    Returns the keyfiles copied into the target."""
     d = os.path.join(root, "etc/NetworkManager/system-connections")
-    if os.path.isdir(d):
-        for fn in os.listdir(d):
-            path = os.path.join(d, fn)
-            if not fn.endswith(".nmconnection") or not os.path.isfile(path):
+    copied = []
+    for src in sources:
+        if not os.path.isdir(src) or os.path.realpath(src) == os.path.realpath(d):
+            continue
+        for fn in sorted(os.listdir(src)):
+            p = os.path.join(src, fn)
+            dst = os.path.join(d, fn)
+            if not fn.endswith(".nmconnection") or not os.path.isfile(p) or os.path.exists(dst):
                 continue
-            txt = open(path).read()
-            new = re.sub(r"(?m)^interface-name=.*\n", "", txt)
-            if new != txt:
-                with open(path, "w") as f:
-                    f.write(new)
-    return written
+            try:
+                txt = open(p).read()
+            except (OSError, UnicodeDecodeError):
+                continue
+            if not re.search(r"(?m)^type=(wifi|802-11-wireless)\s*$", txt):
+                continue
+            os.makedirs(d, exist_ok=True)
+            fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(txt)
+            copied.append(dst)
+    strip_pinned_interfaces(root)
+    return copied
 
 
 def wifi_connect(iface, ssid, psk):
-    cmd = ["iwctl"] + (["--passphrase", psk] if psk else []) + ["station", iface, "connect", ssid]
-    rc, out = sh(cmd, timeout=40)
+    """join a network through wpa_supplicant (wpa_cli), then wait for the DHCP address (dhcpcd; asked once when it has not reacted)"""
+    ensure_supplicant(iface)
+    rc, out = wpa_cli(iface, "add_network")
+    nid = (out.strip().splitlines() or ["x"])[-1]
+    if not nid.isdigit():
+        return False, "wpa_supplicant is not answering on " + iface
+    steps = [("set_network", nid, "ssid", _wpa_quote(ssid))]
+    steps += [("set_network", nid, "psk", _wpa_quote(psk)), ("set_network", nid, "key_mgmt", "WPA-PSK")] if psk else [("set_network", nid, "key_mgmt", "NONE")]
+    steps += [("enable_network", nid), ("select_network", nid)]
+    for st in steps:
+        rc, out = wpa_cli(iface, *st)
+        if "FAIL" in out:
+            wpa_cli(iface, "remove_network", nid)
+            return False, f"wpa_supplicant refused {st[0]}"
+    wpa_cli(iface, "save_config")
     end = time.time() + 30
+    asked = False
     while time.time() < end:
         if nic_ip(iface):
             return True, nic_ip(iface)
+        if not asked and time.time() > end - 20:
+            sh(["dhcpcd", "-n", iface])
+            asked = True
         time.sleep(1)
+    rc, out = wpa_cli(iface, "status")
     return False, out.strip()[-200:]
 
 
@@ -468,6 +550,13 @@ def large_screen():
 # --------------------------------------------------------------------------
 # answer-file location
 # --------------------------------------------------------------------------
+SQUASHFS_CANDIDATES = ("/run/initramfs/live/LiveOS/squashfs.img", "/run/initramfs/squashfs.img", "/run/initramfs/squashed.img", "/cdrom/LiveOS/squashfs.img")
+
+
+ANSWERS_MNT = "/run/answers-media"       # where the answers volume is mounted (the answer file's profile source points here)
+ANSWERS_COPY = "/run/live-installer-answers.toml"
+
+
 def find_answer_file(proj, cmdline):
     """kernel arg <proj>.answers=URL | path, else a volume labelled <PROJ>-ANSWERS holding answer.toml"""
     m = re.search(rf"{proj}\.answers=(\S+)", cmdline)
@@ -485,14 +574,30 @@ def find_answer_file(proj, cmdline):
     for _ in range(15):          # USB media can take a few seconds to appear
         rc, dev = sh(["blkid", "-L", label])
         if rc == 0 and dev.strip():
-            mnt = "/run/answers-media"
+            mnt = ANSWERS_MNT
             os.makedirs(mnt, exist_ok=True)
             if sh(["mount", "-o", "ro", dev.strip(), mnt])[0] == 0 or os.path.ismount(mnt):
                 for name in ("answer.toml", "answers.toml"):
                     p = os.path.join(mnt, name)
                     if os.path.exists(p):
-                        shutil.copy(p, "/run/live-installer-answers.toml")
-                        return "/run/live-installer-answers.toml"
+                        shutil.copy(p, ANSWERS_COPY)
+                        # the answer file points at the volume's machine-profile bundle (source = "/run/answers-media/profile"): keep a
+                        # copy of it where that path still resolves once the volume is unmounted
+                        staged = None
+                        prof = os.path.join(mnt, "profile")
+                        if os.path.isdir(prof):
+                            staged = mnt + ".profile"
+                            shutil.rmtree(staged, ignore_errors=True)
+                            shutil.copytree(prof, staged)
+                        # the volume may sit on the TARGET disk: a mounted partition keeps the kernel from re-reading the new partition table
+                        sh(["umount", mnt])
+                        if staged:
+                            if os.path.ismount(mnt):
+                                shutil.rmtree(staged, ignore_errors=True)    # still mounted: the bundle is readable in place
+                            else:
+                                os.makedirs(mnt, exist_ok=True)
+                                shutil.move(staged, os.path.join(mnt, "profile"))
+                        return ANSWERS_COPY
         time.sleep(2)
     return None
 
@@ -519,14 +624,18 @@ def _default_fs(profile):
 def default_config(profile):
     fs, fs_why = _default_fs(profile)
     c = _default_config(profile, fs, fs_why)
+    from . import updchan
+    c["update_channel"] = updchan.default(profile)
     netvirt.defaults(c)
     apply_encryption_policy(profile, c)
     return c
 
 
-def apply_encryption_policy(profile, c, tpm_ok=None):
+def apply_encryption_policy(profile, c, tpm_ok=None, sb=None):
     """profile encryption = \"tpm-or-none\" (appliances): ZFS is encrypted only when a working TPM 2.0 can unlock it unattended, otherwise NOT
-    encrypted. No passphrase prompt at boot, ever. Sets zfs_encrypt / zfs_keymode / enc_why (shown on the disk page)."""
+    encrypted. No passphrase prompt at boot, ever. The TPM key is sealed only to a measured Secure Boot chain; with Secure Boot off the disk is NOT encrypted
+    unless the answer file accepts TPM-only binding (encryption = "tpm-no-secureboot"). Sets zfs_encrypt / zfs_keymode / enc_why (shown on the disk page)
+    and tpm_weak (sealed without Secure Boot: written to /etc/tpm-unlock/state)."""
     if profile.get("encryption") != "tpm-or-none":
         return
     c["zfs_keymode"], c["zfs_passphrase"] = "tpm", ""
@@ -537,23 +646,28 @@ def apply_encryption_policy(profile, c, tpm_ok=None):
     if want == "none":
         c["zfs_encrypt"], c["enc_why"] = False, "NOT encrypted: switched off in the answer file"
         return
-    ok, why = tpmunlock.decide(profile, tpm_ok)
+    ok, why, weak, weak_why = tpmunlock.evaluate(profile, tpm_ok, sb, want == tpmunlock.OPT_IN)
     c["zfs_encrypt"], c["enc_why"] = ok, why
+    c["tpm_weak"], c["tpm_weak_reason"] = weak, weak_why
 
 
 def _default_config(profile, fs, fs_why):
     return {
         "locale": "en_US.UTF-8", "keymap": "us", "timezone": "UTC",
-        "disks": [], "fs": fs, "fs_why": fs_why, "zfs_raid": "single", "luks_passphrase": "",
+        "disks": [], "fs": fs, "fs_why": fs_why, "zfs_raid": "single", "zfs_pool": "rpool", "luks_passphrase": "",
+        "hostid": "", "kernel_cmdline": "",   # [disk] hostid (keep a pool's hostid) / [boot] kernel_cmdline (extra kernel args)
         "swap": "auto",              # auto (portable = hibernate swap, server = none) | none | hibernate  (portableswap.py)
         "desktop": {"enable": False, "user": "", "password": "", "password_hash": "", "autologin": False}, "hw": "auto",
         "hostname": profile["default_hostname"],
         "mgmt": {"iface": "", "mode": "dhcp", "address": "", "gateway": "", "dns": ""},
         "wan": {"iface": "", "mode": "dhcp", "address": "", "gateway": "", "dns": ""},
         "lan": {"iface": "", "mode": "static", "address": "192.168.1.1/24"},
+        "opt": [],                    # wan-lan products: OPT1, OPT2 ... interfaces (role only; addresses are set after install)
+        "update_channel": "",         # products with update_channels (updchan.py)
         "wifi": None,
         "root_password": "", "root_hash": "", "web_password": "",
         "ssh_keys": [], "ssh_password_auth": False, "email": "",
+        "unlock_ssh": False, "unlock_ssh_keys": [], "unlock_net_wait": sshunlock.DEFAULT_NET_WAIT,   # [unlock] opt-in remote ssh unlock (sshunlock.py)
         "console_open": False,
         # ZFS root with native encryption (the passphrase is typed by the user; only held in memory)
         "zfs_encrypt": False, "zfs_passphrase": "", "zfs_keymode": "passphrase", "enc_why": "",
@@ -566,6 +680,10 @@ def _default_config(profile, fs, fs_why):
         "services_off": [], "ssh_enabled": True,
         "sysctl_hardening": bool(profile.get("sysctl_hardening", True)),
         "use": {"preset": "recommended", "flags": {}},
+        # UEFI Secure Boot (secureboot.py): auto = shim + signed GRUB/kernel whenever the image is signed; machine key for updates
+        "secure_boot": "auto", "secure_boot_key": "", "secure_boot_cert": "", "secure_boot_mok_password": "", "secure_boot_machine_key": True,
+        # kernel line (kernelline.py; profile kernel_line_choice): default | newest
+        "kernel_line": "default",
     }
 
 
@@ -579,6 +697,10 @@ def config_from_answers(profile, path):
                         ("email", "email")):
         if g.get(k_in):
             c[k_out] = g[k_in]
+    wc = str(g.get("wifi_country", "")).strip().upper()
+    if wc and not (len(wc) == 2 and wc.isascii() and wc.isalpha()):
+        raise InstallError(f"answer file: wifi_country {wc!r} must be a two-letter country code (for example DE or US)")
+    c["wifi_country"] = wc          # written to the profile's country_file (Patronus: /etc/patronus/country); empty = unset, the web UI warns
     c["root_hash"] = g.get("root_password_hash", "")
     keys = g.get("ssh_keys", g.get("ssh_key", []))
     c["ssh_keys"] = [keys] if isinstance(keys, str) else list(keys)
@@ -601,6 +723,7 @@ def config_from_answers(profile, path):
     for fl in u.get("disable", []):
         c["use"]["flags"][fl] = False
     c["use"]["from_answers"] = bool(u)
+    c["kernel_line"] = str(a.get("system", {}).get("kernel_line", c["kernel_line"])).lower()
     d = a.get("disk", {})
     if d.get("filesystem"):
         c["fs"], c["fs_why"] = d["filesystem"], "chosen in the answer file"
@@ -612,10 +735,12 @@ def config_from_answers(profile, path):
         c["desktop"].update({k: de[k] for k in ("enable", "user", "password", "password_hash", "autologin") if k in de})
     c["hw"] = a.get("hardware", {}).get("profile", "auto")
     c["zfs_raid"] = d.get("zfs_raid", "single")
+    if d.get("zfs_pool"):
+        c["zfs_pool"] = str(d["zfs_pool"]).strip()
     enc = d.get("encryption", d.get("encrypt", False))
     if profile.get("encryption") == "tpm-or-none":
         # appliance: encryption is decided by the machine (TPM present and working -> encrypted + unattended, else none); "auto" | "none" only
-        c["enc_request"] = enc if enc in ("auto", "none") else ("none" if enc is False and "encryption" in d else "auto")
+        c["enc_request"] = enc if enc in ("auto", "none", tpmunlock.OPT_IN) else ("none" if enc is False and "encryption" in d else "auto")
         if d.get("passphrase"):
             c["enc_passphrase_given"] = True
         apply_encryption_policy(profile, c)
@@ -635,6 +760,12 @@ def config_from_answers(profile, path):
     c["user_autologin"] = bool(u.get("autologin", False))
     dl = d.get("disks", d.get("disk", "first"))
     c["disks"] = [dl] if isinstance(dl, str) else list(dl)
+    if d.get("hostid"):
+        c["hostid"] = str(d["hostid"])          # keep an existing ZFS pool's hostid (the pool is created under it; initramfs carries it)
+    sshunlock.from_answers(c, a)
+    b = a.get("boot", {})
+    if b.get("kernel_cmdline"):
+        c["kernel_cmdline"] = str(b["kernel_cmdline"])
     n = a.get("network", {})
     for sect in ("mgmt", "wan", "lan"):
         src = n.get("management" if sect == "mgmt" else sect, {})
@@ -647,7 +778,20 @@ def config_from_answers(profile, path):
         if src.get("iface") == "none":
             c[sect]["iface"] = ""
             c[sect]["_none"] = True
+    opt = n.get("opt", [])
+    c["opt"] = [opt] if isinstance(opt, str) else [str(x) for x in opt]
     netvirt.from_answers(c, n)
+    from . import updchan
+    updchan.from_answers(c, a, profile)
+    sb = a.get("secure_boot", {})
+    if sb:
+        c["secure_boot"] = str(sb.get("mode", "auto")).lower()
+        base = os.path.dirname(os.path.abspath(path))
+        for k in ("key", "cert"):
+            if sb.get(k):
+                c[f"secure_boot_{k}"] = sb[k] if os.path.isabs(sb[k]) else os.path.join(base, sb[k])
+        c["secure_boot_mok_password"] = str(sb.get("mok_password", ""))
+        c["secure_boot_machine_key"] = bool(sb.get("machine_key", True))
     return c
 
 
@@ -663,6 +807,17 @@ def validate_config(profile, c, unattended=False, nic_names=None, require_secret
     if bad_off:
         errs.append("services.disable may only name optional services: " + ", ".join(bad_off))
     errs += use_problems(profile, c)
+    from . import secureboot
+    sbp = secureboot.mode_problem(c, efi_boot())
+    if sbp:
+        errs.append(sbp)
+    from . import kernelline
+    kl = c.get("kernel_line", "default")
+    kp = kernelline.problem(kl)
+    if kp:
+        errs.append(f"system.{kp}")
+    elif kl != "default" and not kernelline.offered(profile):
+        errs.append("system.kernel_line: this product does not offer a kernel line choice")
     if c["fs"] not in profile["filesystems"]:
         errs.append(f"filesystem {c['fs']} not offered ({', '.join(profile['filesystems'])})")
     if hostname_problem(c["hostname"]):
@@ -676,6 +831,9 @@ def validate_config(profile, c, unattended=False, nic_names=None, require_secret
         rp = zfsroot.raid_problem(c["zfs_raid"], len(set(c["disks"])))
         if rp:
             errs.append(rp)
+        pp = zfsroot.pool_name_problem(zfsroot.pool_name(c))
+        if pp:
+            errs.append(pp)
     if c["fs"] != "zfs" and len(c["disks"]) > 1:
         errs.append("only ZFS uses more than one disk")
     if c.get("install_type") == "desktop":
@@ -709,6 +867,7 @@ def validate_config(profile, c, unattended=False, nic_names=None, require_secret
                 errs.append("disk passphrase: " + pp)
     errs += luksroot.validate(c)
     errs += portableswap.validate(c)
+    errs += sshunlock.validate(c, initsys.running_init())
     errs += secretcheck.reuse_problems(c)        # the disk passphrase is only for the disk (never an account password)
     de = c.get("desktop") or {}
     if de.get("enable") and not de.get("user"):
@@ -739,7 +898,29 @@ def validate_config(profile, c, unattended=False, nic_names=None, require_secret
                     errs.append(f"{s} gateway: " + ip_problem(n["gateway"], n["address"]))
                 if n.get("dns") and dns_problem(n["dns"]):
                     errs.append(f"{s} dns: " + dns_problem(n["dns"]))
+    errs += opt_problems(profile, c, nic_names)
+    from . import updchan
+    if updchan.problem(profile, c.get("update_channel", "")):
+        errs.append(updchan.problem(profile, c.get("update_channel", "")))
     errs += netvirt.problems(profile, c, nic_names)
+    return errs
+
+
+def opt_problems(profile, c, nic_names=None):
+    """OPT interfaces: wan-lan products only, distinct, not the WAN/LAN port, present on this machine (when the NIC list is known)"""
+    opts = c.get("opt") or []
+    if not opts:
+        return []
+    if profile["network_mode"] != "wan-lan":
+        return ["network.opt: OPT interfaces exist only on WAN/LAN products"]
+    errs = []
+    if len(set(opts)) != len(opts):
+        errs.append("network.opt: an interface is listed twice")
+    for o in opts:
+        if o in (c["wan"].get("iface"), c["lan"].get("iface")):
+            errs.append(f"network.opt: {o} is already the WAN or LAN interface")
+        elif nic_names is not None and o not in nic_names:
+            errs.append(f"network.opt: no interface {o} on this machine ({', '.join(nic_names) or 'none found'})")
     return errs
 
 
@@ -765,6 +946,55 @@ def use_problems(profile, c):
 
 def part_path(disk, n):
     return f"{disk}p{n}" if disk[-1].isdigit() else f"{disk}{n}"
+
+
+def resolve_disk_spec(spec, glob_fn=None, realpath=None, exists=None, removable=None):
+    """Map a target-disk spec to exactly one fixed (non-removable) kernel block device.
+
+    `spec` may be a kernel path (/dev/nvme0n1), a /dev/disk/by-*/ symlink (the machine
+    profile selects the root pool by stable id, never 'first'), or a shell glob of either.
+    Returns the canonical kernel device (so part_path appends p1/1, never a by-id '-part1').
+    Raises InstallError on no match, more than one distinct device, or a removable match
+    (the install disk must be fixed, never a USB stick like azkaban's `bulk` pool)."""
+    import glob as _glob
+    glob_fn = glob_fn or _glob.glob
+    realpath = realpath or os.path.realpath
+    exists = exists or os.path.exists
+    if removable is None:
+        removable = _disk_is_removable
+    cands = sorted(set(glob_fn(spec))) if any(ch in spec for ch in "*?[") else [spec]
+    cands = [c for c in cands if exists(c)]
+    if not cands:
+        raise InstallError(f"target disk {spec!r} matches no block device")
+    devs = []
+    for c in cands:
+        dev = realpath(c)
+        if dev not in devs:
+            devs.append(dev)
+    if len(devs) != 1:
+        raise InstallError(f"target disk {spec!r} is ambiguous (matches {', '.join(devs)}): name it unambiguously")
+    dev = devs[0]
+    if removable(dev):
+        raise InstallError(f"target disk {spec!r} resolves to the removable device {dev}: refusing "
+                           "(the install disk must be fixed, not a USB stick)")
+    return dev
+
+
+def _disk_is_removable(dev):
+    """True when `dev` (a kernel block device path) is a removable/USB whole disk, read from sysfs."""
+    name = os.path.basename(os.path.realpath(dev))
+    base = f"/sys/block/{name}"
+    try:
+        if open(f"{base}/removable").read().strip() == "1":
+            return True
+    except OSError:
+        pass
+    # USB-attached disks: the block device's parent chain goes through a usb driver
+    try:
+        link = os.path.realpath(f"{base}/device")
+        return "/usb" in link or "/usb" in os.path.realpath(f"{base}")
+    except OSError:
+        return False
 
 
 # --------------------------------------------------------------------------
@@ -907,6 +1137,12 @@ class Installer:
         if testmachine.requested(self.c):
             testmachine.install_payload(self)         # watchdog + never-suspend from the first boot (a lab machine must never need a power-cycle)
 
+    def stage_kernel(self):
+        self.prog(86, "Kernel line")
+        from . import kernelline
+        kernelline.apply(self, self.c.get("kernel_line", "default"), self.p)
+        self.log(f"kernel line: {self.c.get('kernel_line', 'default')}")
+
     def stage_use_flags(self):
         self.prog(87, "Software settings (USE flags)")
         self.cfg_use_flags()
@@ -944,7 +1180,7 @@ class Installer:
         swap = self.swap_mb if self.swap_mode == "hibernate" else 0      # servers: no swap partition; portables: >= RAM for the image
         self.swap_mb = swap
         for di, disk in enumerate(self.c["disks"]):
-            self.run(["sh", "-c", f"swapoff -a 2>/dev/null; wipefs -a {shquote(disk)} >/dev/null 2>&1; sgdisk -Z {shquote(disk)} >/dev/null 2>&1; true"], check=False)
+            self.run(["sh", "-c", luksroot.scrub_cmd(disk)], check=False)
             first = ["-n", "1:0:+" + ("1G" if self.zfs() else "512M"), "-t", "1:ef00", "-c", "1:ESP"] if self.efi else ["-n", "1:0:+1M", "-t", "1:ef02", "-c", "1:BIOS-boot"]
             args = ["sgdisk"] + first + ["-n", "2:0:+" + ("2G" if self.zfs() else "1G"), "-t", "2:8300", "-c", "2:boot"]
             if self.zfs():
@@ -1007,7 +1243,8 @@ class Installer:
             self.run(["swapon", L[3]], check=False)
 
     def find_squashfs(self):
-        for pth in ("/run/initramfs/live/LiveOS/squashfs.img", "/run/initramfs/squashfs.img", "/cdrom/LiveOS/squashfs.img"):
+        # rd.live.ram=1 (medium on the target disk, e.g. an ISO file staged on a spare partition) copies the image to /run/initramfs/squashed.img
+        for pth in SQUASHFS_CANDIDATES:
             if os.path.exists(pth):
                 return pth
         label = read("/etc/live-iso-volid")
@@ -1047,6 +1284,8 @@ class Installer:
     def cfg_locale(self):
         c, T = self.c, self.target
         self.write("/etc/timezone", c["timezone"] + "\n")
+        if c.get("wifi_country") and self.p.get("country_file"):
+            self.write(self.p["country_file"], c["wifi_country"] + "\n")
         if os.path.exists(f"{T}/usr/share/zoneinfo/{c['timezone']}"):
             lt = f"{T}/etc/localtime"
             if os.path.lexists(lt):
@@ -1079,6 +1318,10 @@ class Installer:
             # the pool was created on the live system: give the installed system the same host id
             if os.path.exists("/etc/hostid"):
                 shutil.copy("/etc/hostid", f"{T}/etc/hostid")
+            # the initramfs imports the root pool BEFORE the installed /etc/hostid is readable: it must carry the same file, for this
+            # initramfs and every one a kernel update builds (dracut's zfs module installs it hostonly-only, so force it)
+            from . import zfsroot
+            self.write("/etc/dracut.conf.d/92-horcrux-hostid.conf", zfsroot.HOSTID_DRACUT_CONF)
             for svc in ("zfs-import", "zfs-mount"):
                 initsys.enable(self, svc, "boot")
         if c["root_hash"]:
@@ -1199,6 +1442,7 @@ class Installer:
             self.hw_profile, self.hw_model = hp, hm
             if hp:
                 self.log(f"hardware profile: {hp['id']} / {(hm or {}).get('id', 'generic')}")
+        sshunlock.prepare(self)         # opt-in remote unlock config, BEFORE any initramfs is built (LUKS builds it in configure_stage)
         if initsys.installed(self, "zram-swap"):     # compressed RAM swap: the ONLY swap on servers/firewalls (no swap partition, no swapfile)
             initsys.enable(self, "zram-swap", "default")
         if not self.luks() and not self.zfs():
@@ -1290,7 +1534,8 @@ class Installer:
         # screen; the profile's kernel_cmdline (backlight, nvidia-drm, ...) goes on the boot-environment kernel line too
         serial_ok = not (self.hw_profile and self.hw_profile.get("defaults", {}).get("keep_serial_console") is False)
         self.cmdline_extra = " ".join(x for x in ((arch.console_args() if serial_ok else ""),
-                                                  " ".join(hwprofile.kernel_cmdline(self.hw_profile, self.hw_model))) if x)
+                                                  " ".join(hwprofile.kernel_cmdline(self.hw_profile, self.hw_model)),
+                                                  str(self.c.get("kernel_cmdline") or "").strip()) if x)
         self.kernel_glob = "*"
         hib = self.zfs() and self.swap_mode == "hibernate"
         if hib:
@@ -1304,10 +1549,13 @@ class Installer:
             zfsroot.configure(self, self.cmdline_extra, self.kernel_glob)
         if hib:
             zfsswap.finish_config(self)   # fstab swap line, resume device, initramfs check (rebuilt here unless T2 did it)
+        if self.zfs():
+            from . import zfsroot
+            zfsroot.ensure_initramfs_hostid(self)     # whichever step built the initramfs (or none did): it must hold the pool's hostid
 
     def motd(self):
         return (f"\n  {self.p['title']} (installed {time.strftime('%F')})\n"
-                f"  Web UI : {self.p['web_scheme']}://<this-ip>:{self.p['web_port']}   user: admin\n"
+                f"  Web UI : {web_url(self.p, '<this-ip>')}   user: admin\n"
                 f"  SSH    : key-only for root{' (password login enabled by the installer)' if self.c['ssh_password_auth'] else ''}\n\n")
 
     def configure_network(self):
@@ -1329,22 +1577,39 @@ class Installer:
                 if n.get("dns"):
                     dh.append("static domain_name_servers=" + " ".join(re.split(r"[\s,]+", n["dns"].strip())))
         if wifi:
-            dh += ["", "# Wi-Fi is configured by iwd (EnableNetworkConfiguration)", "denyinterfaces wlan* wlp*"]
+            dh += ["", "# Wi-Fi: wpa_supplicant (started by dhcpcd's hook on the Wi-Fi interface) + dhcpcd, or NetworkManager on a desktop"]
         self.write("/etc/dhcpcd.conf", open(f"{self.target}/etc/dhcpcd.conf").read() + "\n".join(dh) + "\n") \
             if os.path.exists(f"{self.target}/etc/dhcpcd.conf") else self.write("/etc/dhcpcd.conf", "\n".join(dh) + "\n")
-        if wifi and initsys.installed(self, "NetworkManager") and not initsys.installed(self, "iwd"):
-            # NetworkManager machine (Surface profile): carry the Wi-Fi over as an NM keyfile that is NOT pinned to the live
+        if wifi and initsys.installed(self, "NetworkManager"):
+            # NetworkManager machine (desktop editions, Surface profile; wpa_supplicant backend, iwd is not enabled there): carry the Wi-Fi over as an NM keyfile that is NOT pinned to the live
             # system's interface name (wlan0 vs wlp1s0 differs on the installed system), mode 600, autoconnect
             write_nm_wifi_profile(self.target, wifi["ssid"], wifi.get("psk", ""))
         elif wifi:
+            # server / no NetworkManager: wpa_supplicant.conf holds the network, dhcpcd starts wpa_supplicant for the interface and does DHCP.
+            # No iwd, no extra service on either init.
             write_wifi_profile(self.target, wifi["ssid"], wifi.get("psk", ""))
-            self.write("/etc/iwd/main.conf", "[General]\nEnableNetworkConfiguration=true\n")
-            initsys.enable(self, "iwd", "default")
         n_pinned = strip_pinned_interfaces(self.target)
         if n_pinned:
             self.log(f"removed the pinned interface-name from {n_pinned} NetworkManager profile(s)")
         if p["network_mode"] == "wan-lan":
             self.write_roles()
+        self.write_update_channel()
+
+    def write_update_channel(self):
+        """the update channel picked at install, into the product's config file ([update] channel; updchan.py)"""
+        from . import updchan
+        ch = self.c.get("update_channel", "")
+        if not (updchan.enabled(self.p) and ch):
+            return
+        rel = self.p["update_channel_file"]
+        path = self.target + rel
+        txt = open(path).read() if os.path.exists(path) else ""
+        st = os.stat(path) if os.path.exists(path) else None
+        open(path, "w").write(updchan.apply_toml(txt, ch))
+        if st:
+            os.chown(path, st.st_uid, st.st_gid)
+            os.chmod(path, st.st_mode & 0o7777)
+        self.log(f"update channel: {ch} ({rel} [update])")
 
     def write_roles(self):
         c = self.c
@@ -1357,7 +1622,9 @@ class Installer:
             open(path, "w").write(netvirt.apply_bootstrap(txt, c))
             self.log("first-boot network written to /etc/patronus/patronus.toml: " + "; ".join(netvirt.plan_lines(c)[:-1]))
         else:
-            open(path, "w").write(apply_roles(txt, wan, lan))
+            open(path, "w").write(apply_roles(txt, wan, lan, c.get("opt") or []))
+        if c.get("opt"):
+            self.log("OPT interfaces: " + ", ".join(f"OPT{i}={o}" for i, o in enumerate(c["opt"], 1)))
         self.run(["chgrp", "patronus", "/etc/patronus/patronus.toml"], chroot=True, check=False)
         self.run(["chmod", "0640", "/etc/patronus/patronus.toml"], chroot=True, check=False)
 
@@ -1367,9 +1634,11 @@ class Installer:
         name = p["name"]
         L = self.layout(c["disks"][0])
         serial_ok = not (self.hw_profile and self.hw_profile.get("defaults", {}).get("keep_serial_console") is False)
-        extra = arch.console_args() if serial_ok else ""     # a tablet has no UART: its LUKS prompt must be on tty0
+        # a tablet has no UART: its LUKS prompt must be on tty0; a desktop install on a LUKS root keeps the UART but puts tty0 LAST (/dev/console = the screen)
+        extra = arch.console_args(screen_last=(c.get("install_type") == "desktop" and self.luks())) if serial_ok else ""
         extra = " ".join(x for x in (extra, luksroot.grub_cmdline_stage(self) if self.luks() else "",
                                      " ".join(hwprofile.kernel_cmdline(self.hw_profile, self.hw_model)),
+                                     str(c.get("kernel_cmdline") or "").strip(),
                                      portableswap.kernel_args(self) if not self.luks() else "") if x)
         self.write("/etc/default/grub", "\n".join([
             f'GRUB_DISTRIBUTOR="{p["title"]}"', 'GRUB_TIMEOUT=3', f'GRUB_CMDLINE_LINUX="{extra}"',
@@ -1380,6 +1649,9 @@ class Installer:
         for dev in L.values():
             self.run(f"blkid -s UUID -o value {dev}", check=False)
         self.run("udevadm trigger --subsystem-match=block --action=change; udevadm settle --timeout=10; true", check=False)
+        from . import secureboot
+        sb = secureboot.active(self)
+        c["secure_boot_used"] = sb
         if self.efi:
             for i, disk in enumerate(c["disks"]):
                 if i and self.zfs():
@@ -1389,7 +1661,14 @@ class Installer:
                 if i:
                     os.makedirs(f"{T}{mnt}", exist_ok=True)
                     self.run(["mount", l[1], T + mnt])
-                self.run(["grub-install", f"--target={arch.boot()['efi_target']}", f"--efi-directory={mnt}", f"--bootloader-id={p['title']}", "--removable"], chroot=True)
+                if sb:
+                    # Secure Boot chain: shim -> our signed GRUB (all modules embedded) -> signed kernel; grub-install would put an
+                    # unsigned GRUB there. The ESP grub.cfg finds this disk's /boot by UUID.
+                    secureboot.install_esp(self, T + mnt, fsuuid(l[2]))
+                else:
+                    self.run(["grub-install", f"--target={arch.boot()['efi_target']}", f"--efi-directory={mnt}", f"--bootloader-id={p['title']}", "--removable"], chroot=True)
+            if sb:
+                secureboot.finish(self)
         else:
             for disk in c["disks"]:
                 self.run(["grub-install", "--target=i386-pc", disk], chroot=True)
@@ -1418,6 +1697,7 @@ class Installer:
             raise InstallError("no initramfs in /boot")
 
     def write_zfs_grubcfg(self, L):
+        from . import zfsroot
         T = self.target
         kver = sorted(f for f in os.listdir(f"{T}/lib/modules"))[-1]
         extra = arch.console_args()
@@ -1430,7 +1710,7 @@ set timeout=3
 insmod ext2
 search --no-floppy --fs-uuid --set=root {boot_uuid}
 menuentry "{self.p['title']} (ZFS root)" {{
-    linux /vmlinuz-{kver} root=ZFS=rpool/ROOT zfsforce=1 ro {extra}
+    linux /vmlinuz-{kver} root=ZFS={zfsroot.pool_name(self.c)}/ROOT zfsforce=1 ro {extra}
     initrd /initramfs-{kver}.img
 }}
 """
@@ -1519,3 +1799,11 @@ FIRSTBOOT = """#!/bin/sh
     sleep 2; n=$((n+2))
   done ) >/dev/null 2>&1 &
 """
+
+
+def web_url(p, host):
+    """scheme://host[:port]/ - the port only when it is not the scheme's standard one (443 for https, 80 for http)"""
+    scheme = p.get("web_scheme", "https")
+    port = int(p.get("web_port", 443))
+    std = 443 if scheme == "https" else 80
+    return f"{scheme}://{host}" + ("" if port == std else f":{port}") + "/"

@@ -105,6 +105,7 @@
         <div id="fr-closed" class="error-message show">{{ closed_reason }}</div>
         {% else %}
         <p id="fr-window" style="font-size:.9rem;color:var(--ink-2)">To prove this router is yours, enter its <strong>setup code</strong>. It is printed on the router's console, and over ssh as root it is in <code>/run/patronus/first-run-code</code>. On a router moved over from OpenWrt or the vendor firmware, its root password works too. This page accepts a code for another {{ minutes_left }} min.</p>
+        <p style="font-size:.9rem;color:var(--ink-2)">The <strong>Wi-Fi country</strong> sets the channels and power the radios may use. It is pre-filled from this router's time zone when that is known; correct it if it is wrong. Left empty, the radios stay on the restrictive world regulatory domain and the Wi-Fi page shows a warning until you set it.</p>
         <div id="error-message" class="error-message"></div>
         <form id="fr-form">
             <div class="form-group"><label for="setup_code">Setup code</label>
@@ -115,6 +116,8 @@
                 <input type="password" id="password" required minlength="12" autocomplete="new-password"></div>
             <div class="form-group"><label for="confirm">Repeat password</label>
                 <input type="password" id="confirm" required minlength="12" autocomplete="new-password"></div>
+            <div class="form-group"><label for="country">Wi-Fi country (two letters, optional)</label>
+                <input type="text" id="country" maxlength="2" size="3" pattern="[A-Za-z]{2}" value="{{ suggested_country }}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="DE"></div>
             <button type="submit" class="btn-login">Create administrator</button>
         </form>
         {% endif %}
@@ -127,7 +130,7 @@
             err.classList.remove('show');
             try {
                 const r = await fetch('/api/first-run', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({setup_code: document.getElementById('setup_code').value, username: document.getElementById('username').value, password: document.getElementById('password').value, confirm: document.getElementById('confirm').value})});
+                    body: JSON.stringify({setup_code: document.getElementById('setup_code').value, username: document.getElementById('username').value, password: document.getElementById('password').value, confirm: document.getElementById('confirm').value, country: document.getElementById('country').value})});
                 if (r.ok) { window.location.href = '/login'; return; }
                 const j = await r.json(); err.textContent = j.error || 'Failed'; err.classList.add('show');
             } catch (x) { err.textContent = 'Network error. Please try again.'; err.classList.add('show'); }

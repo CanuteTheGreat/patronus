@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+description="Checkpoint boot logs to the persistent data filesystem"
+command=/usr/libexec/patronus/boot-logs
+command_args=run
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=5
+respawn_period=60
+
+depend() {
+    need patronus-syslogd patronus-klogd
+}
+
+stop_post() {
+    "$command" flush
+}

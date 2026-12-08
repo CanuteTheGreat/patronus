@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+description="Patronus console issue (/etc/issue from live facts) and an empty static /etc/motd"
+
+depend() {
+    before dropbear sshd
+}
+
+start() {
+    /usr/libexec/patronus/motd boot
+}

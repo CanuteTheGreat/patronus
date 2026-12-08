@@ -18,7 +18,8 @@ grep -q '^nobody:' "$R/etc/passwd" || fail "no nobody user"
 for f in usr/sbin/patronus-flash usr/libexec/patronus/fwcheck.sh usr/libexec/patronus/upgrade-install usr/libexec/patronus/ubi-data usr/sbin/patronus-init usr/libexec/patronus/early usr/libexec/patronus/ath11k-caldata usr/libexec/patronus/ap \
          usr/libexec/patronus/ap-guest usr/libexec/patronus/ap-coord usr/libexec/patronus/ap-steer usr/libexec/patronus/ap-chan usr/libexec/patronus/ap-addr usr/libexec/patronus/leds usr/libexec/patronus/restart-schedule \
          usr/libexec/patronus/scheduled-restart usr/libexec/patronus/board-network etc/patronus/board.sh etc/patronus-init etc/pam.d/patronus \
-         usr/sbin/hostapd usr/sbin/dropbear usr/bin/patronus-cli usr/bin/patronus-web \
+         usr/sbin/hostapd usr/sbin/sshd usr/lib/ssh/sshd-session usr/lib/ssh/sshd-auth usr/lib/ssh/sftp-server usr/bin/ssh-keygen usr/libexec/patronus/sshd-run \
+         etc/ssh/sshd_config etc/ssh/sshd_config.d/10-patronus-embedded.conf usr/share/patronus/sshd_config.safe usr/bin/dropbearconvert usr/bin/patronus-cli usr/bin/patronus-web \
          usr/sbin/patronus-guard usr/bin/fw_printenv usr/bin/fw_setenv etc/patronus/boot-guard.board etc/patronus/boot-guard.conf usr/sbin/ubimkvol \
          lib/firmware/ath11k/IPQ6018/hw1.0/board-2.bin lib/firmware/IPQ6018/q6_fw.mdt lib/firmware/IPQ6018/m3_fw.mdt lib/firmware/regulatory.db; do
   [ -e "$R/$f" ] || [ -L "$R/$f" ] || fail "missing /$f"; done
@@ -72,13 +73,24 @@ grep -q 'driftfile /var/lib/chrony/drift' "$R/etc/chrony/chrony.conf" 2>/dev/nul
 . "$R/etc/patronus-init" 2>/dev/null
 case "${INIT:-}" in
   openrc)  [ -x "$R/sbin/openrc-init" ] && [ -x "$R/sbin/openrc-run" ] && [ -x "$R/sbin/supervise-daemon" ] || fail "OpenRC variant without openrc-init/openrc-run/supervise-daemon"
-           for s in patronus-board patronus-apply patronus-applyd patronus-web dropbear patronus-etph chronyd patronus-crond; do [ -x "$R/etc/init.d/$s" ] || fail "OpenRC variant: no /etc/init.d/$s"; done
+           for s in patronus-board patronus-apply patronus-applyd patronus-web sshd patronus-etph chronyd patronus-crond; do [ -x "$R/etc/init.d/$s" ] || fail "OpenRC variant: no /etc/init.d/$s"; done
            [ -x "$R/sbin/reboot" ] && grep -q openrc-shutdown "$R/sbin/reboot" || fail "OpenRC variant: /sbin/reboot must be openrc's (busybox reboot signals openrc-init to HALT)" ;;
   systemd) [ -x "$R/usr/lib/systemd/systemd" ] || fail "systemd variant without /usr/lib/systemd/systemd"
            [ -e "$R/usr/lib/libmount.so.1" ] || [ -e "$R/lib/libmount.so.1" ] || fail "systemd variant without libmount.so.1 (dlopen()ed by PID 1: it freezes without it)"
-           for u in patronus-network patronus-apply patronus-applyd patronus-web patronus-dropbear patronus-etph chronyd patronus-restart; do [ -f "$R/etc/systemd/system/$u.service" ] || fail "systemd variant: no $u.service"; done ;;
+           for u in patronus-network patronus-apply patronus-applyd patronus-web patronus-sshd patronus-etph chronyd patronus-restart; do [ -f "$R/etc/systemd/system/$u.service" ] || fail "systemd variant: no $u.service"; done ;;
   *) fail "/etc/patronus-init must say INIT=openrc or INIT=systemd (got '${INIT:-}')" ;;
 esac
+# SSH: one sshd for every tier (OpenSSH, not dropbear): the owner's CA trust, key-only root, a banner, the health supervisor watching it
+[ -e "$R/usr/sbin/dropbear" ] && fail "dropbear is still in the image: every tier runs OpenSSH (sshd_config.d, TrustedUserCAKeys, Banner, Match)"
+[ -x "$R/usr/sbin/sshd" ] && head -c4 "$R/usr/sbin/sshd" | grep ELF >/dev/null || fail "sshd is not an ELF binary"
+grep -E '^TrustedUserCAKeys[[:space:]]' "$R"/etc/ssh/sshd_config.d/*.conf >/dev/null || [ "${NO_SSH_CA:-}" = 1 ] || fail "no TrustedUserCAKeys in /etc/ssh/sshd_config.d: the image cannot honour the owner's SSH CA certificates"
+for c in $(sed -n 's/^TrustedUserCAKeys[[:space:]]*//p' "$R"/etc/ssh/sshd_config.d/*.conf 2>/dev/null); do [ -s "$R$c" ] || fail "TrustedUserCAKeys $c is not in the image"; done
+grep -E '^PermitRootLogin[[:space:]]+prohibit-password' "$R/etc/ssh/sshd_config.d/10-patronus-embedded.conf" >/dev/null || fail "root ssh must be key-only (PermitRootLogin prohibit-password)"
+grep -E '^PasswordAuthentication[[:space:]]+no' "$R/etc/ssh/sshd_config.d/10-patronus-embedded.conf" >/dev/null || fail "ssh password authentication must be off"
+grep -E '^Include[[:space:]]+/etc/ssh/sshd_config.d/\*\.conf' "$R/etc/ssh/sshd_config" >/dev/null || fail "sshd_config lost its sshd_config.d Include"
+grep -E '^HEALTH_TCP=.*22:sshd' "$R/etc/patronus/health.conf" >/dev/null || fail "the health supervisor must watch port 22 as the sshd service (etc/patronus/health.conf)"
+grep '^sshd:' "$R/etc/passwd" >/dev/null || fail "no sshd privilege-separation user"
+if grep -E '^root:!' "$R/etc/shadow" >/dev/null; then fail "root's password field is locked ('!'): sshd without PAM refuses key logins for it"; fi
 [ "$(readlink "$R/sbin/init")" = /usr/sbin/patronus-init ] || fail "/sbin/init must be /usr/sbin/patronus-init"
 # Wi-Fi bring-up: calibration goes to a writable tmpfs before the kmods load; never unload ath11k (it crashes the board)
 grep -q 'CALDATA_OUT:-/run/' "$R/usr/libexec/patronus/ath11k-caldata" 2>/dev/null || fail "ath11k-caldata must write to /run (the root is read-only)"
@@ -107,13 +119,14 @@ if [ -d "$R/usr/share/patronus/accounts.d" ]; then
   for a in "$R"/usr/share/patronus/accounts.d/*/; do [ -s "$a/passwd" ] || fail "account ${a%/}: no passwd line"; done
 fi
 grep -qx 'PATRONUS_AUTH_BACKEND=shadow' "$R/etc/patronus/embedded.env" || fail "embedded.env must set PATRONUS_AUTH_BACKEND=shadow: pam_unix on musl cannot verify yescrypt hashes copied from Gentoo/Horcrux hosts"
-[ "${AP_FT:-0}" = 0 ] || fail "board.sh: AP_FT must default to 0 (802.11r crashes ath11k firmware)"
+# 802.11r (docs 12.6): off by default; a unit's own ap.env may turn it on per network (FT_<id>=1), which is safe only
+# with the Patronus hostapd (checked above: it removes a station from the radio's other BSSes before FT adds it there)
+grep -qE '^[[:space:]]*(AP_FT|FT_[A-Za-z0-9_]*)=' "$R/etc/patronus/board.sh" && fail "board.sh must not turn 802.11r on (it is opt-in per network in ap.env)"
 if [ -f "$R/etc/patronus/ap.env" ]; then
-  grep -qE '^[[:space:]]*AP_FT=1' "$R/etc/patronus/ap.env" && fail "ap.env enables 802.11r (AP_FT=1)"
   . "$R/etc/patronus/ap.env"; n=0; for s in $AP_SSIDS; do n=$((n+1)); done
   [ "$n" -ge 1 ] || fail "ap.env: no AP_SSIDS (Wi-Fi would stay off)"
 fi
-grep -rIlE '^[[:space:]]*ieee80211r=1' "$R/etc" 2>/dev/null | grep . >/dev/null && fail "a shipped hostapd config enables ieee80211r"
+grep -rIlE '^[[:space:]]*(ieee80211r=|mobility_domain=)' "$R/etc" 2>/dev/null | grep . >/dev/null && fail "a shipped hostapd config enables 802.11r (or carries the OpenWrt-only key ieee80211r, which hostapd refuses)"
 # every shared library an ELF in the image needs must be in it. Needs readelf (binutils); skipped without it.
 if command -v readelf >/dev/null 2>&1; then
   miss=$(cd "$R" && find . -type f \( -perm -u+x -o -name '*.so*' \) -exec sh -c 'head -c4 "$1" | grep ELF >/dev/null && readelf -d "$1" 2>/dev/null' _ {} \; \
@@ -121,4 +134,38 @@ if command -v readelf >/dev/null 2>&1; then
            [ -e "$R/usr/lib/$l" ] || [ -e "$R/lib/$l" ] || [ -e "$R/usr/lib/systemd/$l" ] || echo "$l"; done)
   [ -z "$miss" ] || fail "shared libraries needed but not in the image: $(echo $miss)"
 fi
+# Build-time backstop for the runtime persistence proof.
+[ -x "$R/usr/libexec/patronus/boot-logs" ] || fail "persistent boot log checkpoint helper missing"
+case "${INIT:-}" in
+  openrc)
+    [ -x "$R/etc/init.d/patronus-boot-logs" ] &&
+    [ "$(readlink "$R/etc/runlevels/default/patronus-boot-logs")" = /etc/init.d/patronus-boot-logs ] ||
+      fail "persistent boot logs are not enabled in OpenRC" ;;
+  systemd)
+    [ -f "$R/etc/systemd/system/patronus-boot-logs.service" ] &&
+    [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-boot-logs.service")" = ../patronus-boot-logs.service ] ||
+      fail "persistent boot logs are not enabled in systemd" ;;
+esac
+# Health supervisor (self-recovery for a box that is up but not serving): helper, service, hardware watchdog use.
+[ -x "$R/usr/libexec/patronus/health" ] || fail "health supervisor missing"
+case "${INIT:-}" in
+  openrc) [ "$(readlink "$R/etc/runlevels/default/patronus-health")" = /etc/init.d/patronus-health ] || fail "health supervisor is not enabled in OpenRC" ;;
+  systemd) [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-health.service")" = ../patronus-health.service ] || fail "health supervisor is not enabled in systemd" ;;
+esac
+# Login message + pre-login banner: generator, banner text, profile hook, /etc/issue pointer, boot writer, OpenSSH's Banner pointing at it.
+[ -x "$R/usr/libexec/patronus/motd" ] || fail "login message generator missing"
+[ "$(cat "$R/etc/issue.net" 2>/dev/null)" = "Authorized use only. Activity on this system is logged and monitored." ] || fail "pre-login banner text (/etc/issue.net) missing or wrong"
+[ -f "$R/etc/profile.d/patronus-motd.sh" ] && grep -q 'profile\.d' "$R/etc/profile" || fail "login message hook missing from /etc/profile(.d)"
+[ "$(readlink "$R/etc/issue")" = /run/patronus/issue ] && [ ! -s "$R/etc/motd" ] || fail "/etc/issue must point at /run/patronus/issue and /etc/motd must be empty (nothing baked)"
+case "${INIT:-}" in
+  openrc) [ "$(readlink "$R/etc/runlevels/default/patronus-motd")" = /etc/init.d/patronus-motd ] || fail "console issue writer is not enabled in OpenRC" ;;
+  systemd) [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-motd.service")" = ../patronus-motd.service ] || fail "console issue writer is not enabled in systemd" ;;
+esac
+grep -q '^Banner /etc/issue.net$' "$R/etc/ssh/sshd_config.d/10-patronus-embedded.conf" || fail "sshd does not send /etc/issue.net as its pre-login banner"
+# Rustinion monitoring agent (fetched to /data on first start: the read-only root has no room for it).
+[ -x "$R/usr/libexec/patronus/rustinion-agent" ] && [ -f "$R/usr/share/patronus/rustinion.pin" ] || fail "Rustinion agent bootstrap missing"
+case "${INIT:-}" in
+  openrc) [ "$(readlink "$R/etc/runlevels/default/patronus-rustinion")" = /etc/init.d/patronus-rustinion ] || fail "Rustinion agent is not enabled in OpenRC" ;;
+  systemd) [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-rustinion.service")" = ../patronus-rustinion.service ] || fail "Rustinion agent is not enabled in systemd" ;;
+esac
 exit $bad

@@ -5,6 +5,14 @@ sys-kernel/linux-firmware
 sys-kernel/dracut
 sys-boot/grub
 sys-boot/efibootmgr
+# UEFI Secure Boot (boot/secureboot-sign.sh): Microsoft-signed shim + MokManager, mokutil (enrol the machine key), sbsign
+# (sign kernels updated later). riscv64 has no signed shim.
+x86_64? sys-boot/shim
+aarch64? sys-boot/shim
+x86_64? sys-boot/mokutil
+aarch64? sys-boot/mokutil
+x86_64? app-crypt/sbsigntools
+aarch64? app-crypt/sbsigntools
 sys-fs/dosfstools
 sys-fs/e2fsprogs
 sys-fs/xfsprogs
@@ -23,7 +31,7 @@ net-misc/openssh
 net-misc/curl
 net-misc/wget
 net-wireless/iw
-net-wireless/iwd
+net-wireless/wpa_supplicant
 net-wireless/wireless-regdb
 app-admin/sudo
 openrc? app-admin/sysklogd
@@ -38,3 +46,5 @@ app-portage/gentoolkit
 # eix (package search from a cache; the installer and the post-sync hooks build the cache), run by the administrator, who is in the
 # portage group on every install
 app-portage/eix
+# opt-in remote (ssh) unlock of an encrypted root: dropbear goes into the initramfs only when the install enables it (horcrux-sshunlock)
+net-misc/dropbear

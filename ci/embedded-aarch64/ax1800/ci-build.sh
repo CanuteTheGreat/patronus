@@ -35,8 +35,8 @@ else
 fi ;;
 esac
 
-step "hostapd (Patronus package), userland + OpenRC (Alpine packages), pack"
-bash "$H/stage-hostapd.sh"; bash "$H/stage-rootfs.sh"; bash "$H/stage-openrc.sh"; bash "$H/pack.sh"
+step "hostapd (Patronus package), trimmed OpenSSH, userland + OpenRC (Alpine packages), pack"
+bash "$H/stage-hostapd.sh"; bash "$H/stage-sshd.sh"; bash "$H/stage-rootfs.sh"; bash "$H/stage-openrc.sh"; bash "$H/pack.sh"
 
 step "OpenWrt parts (sha256-pinned)"
 eval "$(sh "$H/fetch-stock.sh" /cache/stock)"
@@ -47,7 +47,7 @@ python3 "$H/ubi-layout.py" check "$FACTORY_UBI"
 
 step "throwaway CI unit"
 sh "$H/ci-unit.sh" /out/unit
-export UNIT_DIR=/out/unit SOURCE_REV=${SOURCE_REV:-unknown}
+export UNIT_DIR=/out/unit SOURCE_REV=${SOURCE_REV:-unknown} FLEET_SSH_DIR=/out/unit/fleet
 # a package-managed test account with a yescrypt hash (tests/ci-accounts): the QEMU gate proves accounts-sync + the web login on it
 export ACCOUNTS_DIR=$H/tests/ci-accounts
 # release signing key (ci-docker.sh build puts it here from the RELEASE_SIGNING_KEY secret): read into the env of this script

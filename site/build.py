@@ -99,6 +99,9 @@ def page(page_dir, title, body, active="", desc=None):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(title)} - {CFG['name']}</title>
 <meta name="description" content="{d}">
+<meta property="og:title" content="{html.escape(title)} - {CFG['name']}">
+<meta property="og:description" content="{d}">
+<meta property="og:type" content="website">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -155,7 +158,7 @@ def signing_fpr():
 def security_txt(host):
     import datetime
     exp = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=330)).strftime("%Y-%m-%dT00:00:00Z")
-    return (f"Contact: mailto:security@errant.solutions\nExpires: {exp}\nEncryption: https://{host}/signing-key.asc\n"
+    return (f"Contact: mailto:security@support.errant.solutions\nExpires: {exp}\nEncryption: https://{host}/signing-key.asc\n"
             f"Preferred-Languages: en\nCanonical: https://{host}/.well-known/security.txt\nPolicy: https://{host}/security/\n")
 
 
@@ -195,6 +198,7 @@ def main():
     DLD = rel("", "download/")
     SIGNING_FPR_SPACED = signing_fpr()
     assets = gating.release_assets(CFG["repo"])
+    dates = gating.asset_dates(CFG["repo"])
     def cell(iso, label, listed):
         if not listed:
             return '<td class="v"><span class="muted">systemd build: coming soon</span></td>'
@@ -204,7 +208,8 @@ def main():
         sig = f' &middot; <a href="{DLD}{iso}.asc">signature</a>' if assets is not None and iso + ".asc" in assets else ""
         sb = iso[:-4] + ".cdx.json"
         sbom = f' &middot; <a href="{DLD}{sb}">SBOM</a>' if assets is not None and sb in assets else ""
-        return (f'<td class="v"><a class="btn sm" href="{DLD}{iso}" title="{iso}">{label} ISO</a> '
+        built = f'<span class="aux">built {dates[iso]} UTC (nightly)</span>' if dates.get(iso) else ""
+        return (f'<td class="v"><a class="btn sm" href="{DLD}{iso}" title="{iso}">{label} ISO</a> {built}'
                 f'<span class="aux"><a href="{DLD}{iso}.sha256">sha256</a>{sig}{sbom}{evl}</span>'
                 f'<span class="fn">{iso}</span></td>')
     dl_rows = ""

@@ -27,4 +27,19 @@ pin 5.99 1; if run --print >/dev/null 2>&1; then fail "EOL line must error"; fi
 pin 6.12 118; printf '%s  linux-6.12.118.tar.xz\n' "$(printf c%.0s $(seq 64))" > "$T/sums"
 if run --bump >/dev/null 2>&1; then fail "missing hash must error"; fi
 grep -q '^KERNEL_PATCH=118$' "$T/pin" || fail "pin touched despite missing hash"
+# LTS line check: kernel.org lists a newer longterm line (6.18) than the pin (6.12)
+cat > "$T/rel2.json" <<EOF
+{"releases":[{"moniker":"longterm","version":"6.18.66","released":{"isodate":"$today"}},
+ {"moniker":"longterm","version":"6.12.120","released":{"isodate":"$today"}}]}
+EOF
+mkdir -p "$T/raw/v2/target/linux/generic" "$T/raw/v1/target/linux/generic"; : > "$T/raw/v1/target/linux/generic/kernel-6.12"; : > "$T/raw/v2/target/linux/generic/kernel-6.12"
+printf 'v2\nv1\n' > "$T/tags"
+pin 6.12 120
+line() { KERNEL_PIN=$T/pin KERNEL_RELEASES_URL=$T/rel2.json KERNEL_SUMS_URL=$T/sums OWRT_TAGS=$T/tags OWRT_RAW=$T/raw sh "$HERE/kernel-track.sh" "$@"; }
+out=$(line --line) || fail "a line no OpenWrt release carries must not be red"; case $out in *LINE-GAP*6.18*) ;; *) fail "line gap: $out";; esac
+line --check >/dev/null || fail "check with only a line gap must pass"
+: > "$T/raw/v2/target/linux/generic/kernel-6.18"
+if line --line >/dev/null 2>&1; then fail "a line OpenWrt carries must be red (LINE-BEHIND)"; fi
+if line --check >/dev/null 2>&1; then fail "--check must include the line check"; fi
+pin 6.18 66; out=$(KERNEL_PIN=$T/pin KERNEL_RELEASES_URL=$T/rel2.json OWRT_TAGS=$T/tags OWRT_RAW=$T/raw sh "$HERE/kernel-track.sh" --line); case $out in *"line current"*) ;; *) fail "current line: $out";; esac
 echo "kernel-track tests: ok"

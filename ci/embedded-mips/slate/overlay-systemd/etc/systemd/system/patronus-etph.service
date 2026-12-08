@@ -3,9 +3,7 @@ Description=ETPhoneHome router client (phone as WAN over USB/Wi-Fi)
 After=patronus-network.service
 
 [Service]
-ExecStart=/usr/libexec/patronus/etph-run
-StandardOutput=append:/var/log/etph.log
-StandardError=append:/var/log/etph.log
+ExecStart=/usr/libexec/patronus/service-log etph /usr/libexec/patronus/etph-run
 Restart=always
 RestartSec=5
 

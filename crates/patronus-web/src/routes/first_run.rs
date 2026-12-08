@@ -21,6 +21,8 @@ pub struct FirstRunTemplate {
     /// minutes left in the setup window; 0 = closed (see `closed_reason`)
     pub minutes_left: u64,
     pub closed_reason: &'static str,
+    /// Wi-Fi country to pre-fill: the one already chosen, else the one of the configured time zone (empty when neither is known)
+    pub suggested_country: String,
 }
 
 impl FirstRunTemplate {
@@ -35,6 +37,7 @@ impl FirstRunTemplate {
         Self {
             minutes_left,
             closed_reason,
+            suggested_country: patronus_network::apwifi::suggested_country().unwrap_or_default(),
         }
     }
 }
@@ -62,6 +65,9 @@ pub struct Body {
     /// unit's existing root password
     #[serde(default)]
     pub setup_code: String,
+    /// optional two-letter Wi-Fi country (regulatory domain); empty = leave it unset (the Wi-Fi page keeps its warning until it is set)
+    #[serde(default)]
+    pub country: String,
 }
 
 /// POST /api/first-run {username, password, confirm, setup_code}
@@ -80,6 +86,14 @@ pub async fn set_password(State(state): State<AppState>, Json(b): Json<Body>) ->
         )
             .into_response();
     }
+    let country = b.country.trim().to_ascii_uppercase();
+    if !country.is_empty() && !patronus_network::apwifi::valid_country(&country) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Wi-Fi country is a two-letter code (for example DE or US), or leave it empty"})),
+        )
+            .into_response();
+    }
     let login = state.auth.syslogin.clone();
     let (user, pw, proof) = (b.username.trim().to_string(), b.password, b.setup_code);
     let r = tokio::task::spawn_blocking(move || {
@@ -94,6 +108,11 @@ pub async fn set_password(State(state): State<AppState>, Json(b): Json<Body>) ->
     match r {
         Ok(Ok(())) => {
             crate::syslogin::retire_first_run_code();
+            if !country.is_empty() {
+                if let Err(e) = patronus_network::apwifi::write_country(&country) {
+                    tracing::warn!("first-run: could not store the Wi-Fi country: {e}");
+                }
+            }
             Json(json!({"message": "administrator created", "next": "/login"})).into_response()
         }
         Ok(Err((code, m))) => {
@@ -220,6 +239,18 @@ mod tests {
         let page = super::FirstRunTemplate::for_window(s.first_run_window());
         assert_eq!(page.minutes_left, 0);
         assert!(page.closed_reason.contains("closed"));
+        use askama::Template;
+        let html = super::FirstRunTemplate {
+            minutes_left: 5,
+            closed_reason: "",
+            suggested_country: "DE".into(),
+        }
+        .render()
+        .unwrap();
+        assert!(
+            html.contains("id=\"country\"") && html.contains("value=\"DE\""),
+            "the country field is pre-filled"
+        );
     }
 
     #[test]

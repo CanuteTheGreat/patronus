@@ -27,12 +27,19 @@ if [ -c $UBI ]; then
   has_vol patronus_data || { has_vol rootfs_data && ubirmvol $UBI -N rootfs_data; ubimkvol $UBI -N patronus_data -s 24MiB >/tmp/ubimkvol.log 2>&1; mark created-patronus_data; }
   mount -t ubifs ubi0:patronus_data /data || { mark NO-DATA; mount -t tmpfs -o size=8m tmpfs /data; }
 else
-  # no UBI (an emulator, or any non-NAND host of this root): the settings live on the ext4 block device named on the kernel command line
-  # (patronus.data=/dev/sdb, the QEMU gate), else in RAM (marked NO-DATA: nothing persists)
+  # QEMU supplies an ext4 disk explicitly. A NOR-only board has a JFFS2
+  # rootfs_data partition from the kernel's squashfs split. Never format it.
   DD=$(sed -n 's/.*patronus\.data=\([^ ]*\).*/\1/p' /proc/cmdline)
-  { [ -n "$DD" ] && mount -t ext4 "$DD" /data; } || { mark NO-DATA; mount -t tmpfs -o size=8m tmpfs /data; }
+  if [ -n "$DD" ] && mount -t ext4 "$DD" /data; then
+    :
+  elif [ -f /etc/patronus/nor-only ] && /usr/libexec/patronus/mount-nor-data; then
+    mark nor-data-mounted
+  else
+    mark NO-DATA
+    mount -t tmpfs -o size=8m tmpfs /data
+  fi
 fi
-[ -f /data/.factory-reset ] && { rm -rf /data/overlay /data/tls /data/.factory-reset; mark factory-reset-done; }
+[ -f /data/.factory-reset ] && { rm -rf /data/overlay /data/tls /data/patronus-boot-logs /data/.factory-reset; mark factory-reset-done; }
 for d in etc var/lib root; do n=$(echo $d | tr / -); mkdir -p /data/overlay/$n /data/overlay/.work-$n
   mount -t overlay overlay -o lowerdir=/$d,upperdir=/data/overlay/$n,workdir=/data/overlay/.work-$n /$d || mark "NO-OVERLAY $d"; done
 mkdir -p /var/lib/patronus /var/lib/misc /data/tls

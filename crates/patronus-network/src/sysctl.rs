@@ -173,6 +173,15 @@ impl SysctlApplier {
     /// Everything to write, in order: stored keys, then derived ones.
     pub async fn desired(&self, store: &ConfigStore) -> Result<Vec<(String, String)>> {
         let mut v = store.load_sysctls().await?;
+        if crate::ha_standby::passive(store).await {
+            // HA passive standby: whatever the sysctls table says, this node forwards nothing
+            for key in crate::ha_standby::FORWARDING_KEYS {
+                match v.iter_mut().find(|(k, _)| k == key) {
+                    Some((_, val)) => *val = "0".into(),
+                    None => v.push((key.to_string(), "0".into())),
+                }
+            }
+        }
         let v6_forwarding = v
             .iter()
             .any(|(k, val)| k == "net.ipv6.conf.all.forwarding" && val.trim() == "1");
@@ -265,6 +274,9 @@ impl Applier for SysctlApplier {
             }
         }
         self.packet_steering(store, &mut report).await;
+        if crate::ha_standby::passive(store).await {
+            report.applied("IP forwarding held off (HA passive standby)");
+        }
         if errors.is_empty() {
             Ok(report)
         } else {
@@ -325,6 +337,66 @@ mod tests {
         assert!(r.warnings[0].contains("ghost9"));
         // conntrack accounting (Traffic insights) is switched on
         assert_eq!(read("net/netfilter/nf_conntrack_acct"), "1\n");
+    }
+
+    #[tokio::test]
+    async fn a_passive_standby_forwards_nothing_whatever_the_table_says() {
+        let proc = fake_proc();
+        let read = |p: &str| std::fs::read_to_string(proc.path().join(p)).unwrap();
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        s.set_sysctl("net.ipv4.ip_forward", "1", RuleOrigin::Default)
+            .await
+            .unwrap();
+        s.set_sysctl("net.ipv6.conf.all.forwarding", "1", RuleOrigin::User)
+            .await
+            .unwrap();
+        s.set_interface_role("eth0", Some("wan")).await.unwrap();
+        let a = SysctlApplier::with_root(proc.path());
+        a.apply(&s).await.unwrap();
+        assert_eq!(read("net/ipv4/ip_forward"), "1\n");
+        assert_eq!(read("net/ipv6/conf/all/forwarding"), "1\n");
+        assert_eq!(read("net/ipv6/conf/eth0/accept_ra"), "2\n");
+
+        crate::lan::set_setting(&s, crate::ha_standby::KEY, crate::ha_standby::PASSIVE)
+            .await
+            .unwrap();
+        let r = a.apply(&s).await.unwrap();
+        assert_eq!(read("net/ipv4/ip_forward"), "0\n");
+        assert_eq!(read("net/ipv6/conf/all/forwarding"), "0\n");
+        assert!(
+            r.applied.iter().any(|l| l.contains("forwarding held off")),
+            "{r:?}"
+        );
+        assert!(r.applied.iter().any(|l| l == "net.ipv4.ip_forward = 0"));
+        assert!(a
+            .render(&s)
+            .await
+            .unwrap()
+            .contains("net.ipv4.ip_forward = 0"));
+        // the stored value is untouched: leaving passive turns forwarding on again
+        assert_eq!(
+            s.load_sysctls()
+                .await
+                .unwrap()
+                .iter()
+                .find(|(k, _)| k == "net.ipv4.ip_forward")
+                .unwrap()
+                .1,
+            "1"
+        );
+        // even with no forwarding row at all
+        let empty = ConfigStore::open_in_memory().await.unwrap();
+        crate::lan::set_setting(&empty, crate::ha_standby::KEY, "passive")
+            .await
+            .unwrap();
+        std::fs::write(proc.path().join("net/ipv4/ip_forward"), "1\n").unwrap();
+        a.apply(&empty).await.unwrap();
+        assert_eq!(read("net/ipv4/ip_forward"), "0\n");
+        crate::lan::set_setting(&s, crate::ha_standby::KEY, "off")
+            .await
+            .unwrap();
+        a.apply(&s).await.unwrap();
+        assert_eq!(read("net/ipv4/ip_forward"), "1\n");
     }
 
     #[tokio::test]
