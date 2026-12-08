@@ -46,6 +46,43 @@
 		<flag name="qos">Enable Quality of Service (traffic shaping)</flag>
 		<flag name="backup">Enable configuration backup/restore</flag>
 		<flag name="gitops">GitOps: `patronus gitops sync|watch` and the patronus-gitops service apply firewall/NAT/interface/route resources kept in a git repository</flag>
+		<flag name="acme">Obtain certificates with acme.sh (ACME / Let's Encrypt)</flag>
+		<flag name="aliases">Firewall address/port aliases (named groups usable in rules)</flag>
+		<flag name="bind">Use ISC BIND as the DNS server</flag>
+		<flag name="certbot">Obtain certificates with Certbot</flag>
+		<flag name="certificates">Certificate management (ACME issuance and renewal)</flag>
+		<flag name="collectd">Export system and traffic metrics through collectd</flag>
+		<flag name="dhcpcd">Use dhcpcd as the DHCP client for WAN interfaces (otherwise busybox udhcpc)</flag>
+		<flag name="dnsmasq">Use dnsmasq as DNS server / DHCP and router-advertisement daemon</flag>
+		<flag name="geoip">GeoIP country filtering with the legacy GeoIP database</flag>
+		<flag name="geoip2">GeoIP country filtering with MaxMind GeoIP2 (libmaxminddb)</flag>
+		<flag name="guest">Guest network isolation</flag>
+		<flag name="ha">High availability: VRRP failover with keepalived and conntrack state sync</flag>
+		<flag name="hostapd">Access-point mode through hostapd</flag>
+		<flag name="insight">Insight: scheduled health and usage reports</flag>
+		<flag name="iwd">Wi-Fi client through iwd</flag>
+		<flag name="kea">Use ISC Kea as the DHCP server (router advertisements via radvd)</flag>
+		<flag name="ldap">LDAP authentication support</flag>
+		<flag name="license-bundle">Ship the third-party license bundle (needs python)</flag>
+		<flag name="multiwan">Multiple WAN uplinks with failover and load balancing</flag>
+		<flag name="ntp">NTP time server and client (chrony)</flag>
+		<flag name="openrc">Install and drive OpenRC init scripts</flag>
+		<flag name="pppoe">PPPoE WAN uplinks (ppp)</flag>
+		<flag name="radius">RADIUS authentication (FreeRADIUS)</flag>
+		<flag name="scheduled-rules">Time-scheduled firewall rules</flag>
+		<flag name="segmentation">Network segmentation (VLAN/zone isolation policies)</flag>
+		<flag name="snort">Use Snort for intrusion detection</flag>
+		<flag name="squid">Use Squid as the web proxy</flag>
+		<flag name="tc">Traffic control (tc) integration for shaping</flag>
+		<flag name="tinyproxy">Use Tinyproxy as the web proxy</flag>
+		<flag name="totp">TOTP two-factor authentication for the web UI</flag>
+		<flag name="upnp">UPnP / NAT-PMP port mapping (miniupnpd)</flag>
+		<flag name="vrf">Virtual routing and forwarding (VRF) instances</flag>
+		<flag name="web-proxy">Transparent/forward web proxy</flag>
+		<flag name="wifi-ap">Wi-Fi access-point management</flag>
+		<flag name="wireless">Wireless interface management</flag>
+		<flag name="gps">GPS receiver support (gpsd) for location-aware features</flag>
+		<flag name="reverse-proxy">Reverse proxy for published internal services (HAProxy)</flag>
 	</use>
 	<upstream>
 		<bugs-to>https://git.canutethegreat.com/CanuteTheGreat/patronus/issues</bugs-to>
