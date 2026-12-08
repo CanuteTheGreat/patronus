@@ -165,9 +165,12 @@ def run_combo(p, kind, width, scheme, mode):
     # Firefox reports a fetch that is cut off by a reload/navigation (or by the plugin
     # service restarting during a save) as a pageerror "NetworkError when attempting to
     # fetch resource."; that is the browser aborting a request, not a script defect.
+    # The same cut-off request surfaces as "The operation was aborted." (AbortError) when
+    # the page's own fetch timeout/abort fires first.
     # Every other pageerror (TypeError, ReferenceError, ...) still fails the check.
+    BENIGN = ("NetworkError when attempting to fetch resource", "The operation was aborted")
     page.on("pageerror", lambda e: errors.append(str(e))
-            if "NetworkError when attempting to fetch resource" not in str(e) else None)
+            if not any(b in str(e) for b in BENIGN) else None)
     login(page)
     open_settings(page)
     page.add_style_tag(content="*{transition:none!important}")
