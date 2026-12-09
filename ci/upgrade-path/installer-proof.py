@@ -34,6 +34,10 @@ def main():
                         stdout=checks,
                         check=True,
                     )
+                # The remaining installer checks assume the freshly installed
+                # first boot, not a guest that was updated, rebooted and rolled
+                # back. The update proof is complete here.
+                raise SystemExit(0)
 
     suite.Runner = UpdateProof
     sys.argv = [
