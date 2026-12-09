@@ -122,8 +122,24 @@ guest 'NOCOLOR=true emerge --color=n --pretend --verbose --update --deep --newus
 ! grep -Eq '\[blocks|masked or don.t exist|changes are necessary' "$work/plan.log" || {
     echo '@world requires manual package resolution' >&2; exit 1;
 }
-new_product=$(awk '/^\[binary/ && / U / {for (i=1; i<=NF; i++) if ($i ~ /^net-firewall\/patronus-[0-9]/) {sub(/::.*/, "", $i); print $i}}' "$work/plan.log")
-new_kernel=$(awk '/^\[binary/ && / U | NS / {for (i=1; i<=NF; i++) if ($i ~ /^sys-kernel\/gentoo-kernel-bin-[0-9]/) {sub(/::.*/, "", $i); sub("^sys-kernel/gentoo-kernel-bin-", "", $i); print $i "-gentoo-dist-bin"}}' "$work/plan.log")
+planned_binpkg() {
+    local atom=$1 previous=$2
+    awk -v atom="$atom" -v previous="$previous" '
+        /^\[binary / {
+            for (i = 1; i <= NF; i++) {
+                if (index($i, atom "-") != 1) continue
+                candidate = $i
+                sub(/:.*/, "", candidate)
+                # Portage appends the numerical binpkg build ID to the CPV.
+                sub(/-[0-9]+$/, "", candidate)
+                if (candidate != previous) print candidate
+            }
+        }
+    ' "$work/plan.log"
+}
+new_product=$(planned_binpkg net-firewall/patronus "$old_product")
+new_kernel_cpv=$(planned_binpkg sys-kernel/gentoo-kernel-bin "sys-kernel/gentoo-kernel-bin-${old_kernel%-gentoo-dist-bin}")
+new_kernel=${new_kernel_cpv:+${new_kernel_cpv#sys-kernel/gentoo-kernel-bin-}-gentoo-dist-bin}
 [[ -n $new_product && $new_product != "$old_product" && -n $new_kernel && $new_kernel != "$old_kernel" ]] || {
     echo 'Expected a newer Patronus binpkg and a newer distribution kernel in the @world plan' >&2
     exit 1
