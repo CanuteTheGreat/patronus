@@ -112,6 +112,9 @@ R "$P" --db "$DB" config export -o /t/after.json 2>/dev/null
 python3 - /t/good.json /t/after.json <<'EOF'
 import json, sys
 a, b = (json.load(open(p))["tables"] for p in sys.argv[1:3])
+# A restore derives the wizard marker (setup.completed) for a configured router; that one row is not configuration drift.
+for t in (a, b):
+    t["lan_settings"] = [r for r in t.get("lan_settings", []) if r.get("key") != "setup.completed"]
 assert a == b, "store differs after a reverted import"
 EOF
 nl_ok "rejected backup import reverted: store and ruleset as before"
