@@ -8,6 +8,8 @@ work=$(realpath "$2")
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 install="$work/install"
 mem=${MEM:-5120}
+init=${INIT_MODE:-openrc}
+case $init in openrc|systemd) ;; *) echo "Set INIT_MODE to openrc or systemd" >&2; exit 2 ;; esac
 vm_pid=
 cleanup() {
     if [[ -n $vm_pid ]]; then
@@ -24,10 +26,10 @@ if [[ -e $install ]]; then
 fi
 printf 'Baseline ISO SHA256 %s\n' "$(sha256sum "$iso" | cut -d' ' -f1)"
 python3 "$repo/gentoo/live-iso/common/qemu-test.py" --iso "$iso" --project patronus \
-    --mode uefi --media usb --flow auto --fs zfs --zfs-raid single --init openrc \
-    --mem "$mem" --keep-disks --out "$install" > "$work/install.log" 2>&1
-grep -Fxq 'ALL PASS patronus uefi usb auto zfs' "$work/install.log"
-check 'fresh OpenRC ZFS install passed'
+    --mode uefi --media usb --flow auto --fs zfs --zfs-raid single --init "$init" \
+    --mem "$mem" --install-only --keep-disks --out "$install" > "$work/install.log" 2>&1
+grep -Fxq 'ALL PASS patronus uefi usb auto zfs (install only)' "$work/install.log"
+check "fresh $init ZFS install passed"
 
 # QEMU allocates an unused loopback SSH port and reports it through the monitor.
 monitor="$work/monitor"
@@ -94,9 +96,13 @@ reboot_guest() {
     guest reboot || true
     wait_boot "$previous"
 }
-capture() { guest bash -s < "$repo/ci/upgrade-path/guest-state.sh"; }
+capture() { guest bash -s -- "$init" < "$repo/ci/upgrade-path/guest-state.sh"; }
 
 wait_boot
+for _ in $(seq 1 60); do
+    if capture > "$work/before"; then break; fi
+    sleep 3
+done
 capture > "$work/before"
 old_kernel=$(guest uname -r)
 old_product=$(guest 'portageq best_version / net-firewall/patronus')
@@ -140,7 +146,7 @@ reboot_guest
 [[ $(guest 'portageq best_version / net-firewall/patronus') == "$new_product" ]]
 capture > "$work/upgraded"
 cmp -s "$work/before" "$work/upgraded"
-check "reboot into $new_kernel preserved OpenRC services, routing and firewall"
+check "reboot into $new_kernel preserved $init services, routing and firewall"
 
 guest "horcrux-be rollback '${old_be##*/}@upgrade-proof'"
 reboot_guest

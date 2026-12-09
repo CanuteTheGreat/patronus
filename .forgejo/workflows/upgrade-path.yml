@@ -3,11 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       baseline_url:
-        description: HTTPS URL of a previous published amd64 OpenRC nightly ISO
+        description: HTTPS URL of a previous published amd64 nightly ISO
         required: true
       baseline_sha256:
         description: SHA256 published with that nightly ISO
         required: true
+      init:
+        description: openrc or systemd, matching the ISO
+        default: openrc
 
 concurrency:
   group: patronus-full-upgrade
@@ -31,6 +34,7 @@ jobs:
         env:
           BASELINE_URL: ${{ inputs.baseline_url }}
           BASELINE_SHA256: ${{ inputs.baseline_sha256 }}
+          INIT_MODE: ${{ inputs.init }}
         run: |
           set -euo pipefail
           [[ "$BASELINE_URL" == https://* && "$BASELINE_SHA256" =~ ^[0-9a-f]{64}$ ]]

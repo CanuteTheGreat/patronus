@@ -43,12 +43,12 @@ package-level update can and cannot do per board, and `patronus-flash` for the t
 ## Checking it works
 
 Run the **CHECK Patronus Full world update and rollback** Forgejo workflow with the URL and published SHA256 of a previous
-amd64 OpenRC nightly. The source nightly must predate both a published Patronus binpkg and an available Gentoo distribution
+amd64 nightly. Select the init system used by the ISO. The source nightly must predate both a published Patronus binpkg and an available Gentoo distribution
 kernel. The rolling `daily` URL can change. Verify the checksum and retain the ISO before running a repeatable proof.
 
 The check uses the installer CI harness to install to a fresh ZFS disk. It verifies the Portage update plan selects binaries for
 both Patronus and the kernel, runs the real world update, checks initramfs and GRUB entries, and reboots. It then boots a cloned
-pre-update environment and verifies the old package and kernel. Both boots must start the OpenRC firewall, apply daemon and web
+pre-update environment and verifies the old package and kernel. Both boots must start the firewall, apply daemon and web
 services, serve the login endpoint, and match the original IPv4 routing and nftables state.
 
 On an amd64 KVM test host, the same check takes an ISO whose checksum you have verified and a fresh work directory.
