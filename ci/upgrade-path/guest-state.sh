@@ -23,8 +23,8 @@ print("\n".join(sorted(json.dumps(item, sort_keys=True) for item in items)))
 '
 }
 for family in -4 -6; do
-    ip -j "$family" rule list | normalize | sha256sum
-    ip -j "$family" route list table all | normalize | sha256sum
+    ip -j "$family" rule list | normalize
+    ip -j "$family" route list table all | normalize
 done
 # Stateless output excludes per-rule packet and byte counters. Keep rule order.
 nft -s list table inet patronus | sha256sum

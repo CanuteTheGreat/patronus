@@ -118,7 +118,7 @@ reboot_guest
 [[ $(guest uname -r) == "$new_kernel" ]]
 [[ $(guest 'portageq best_version / net-firewall/patronus') == "$new_product" ]]
 capture "$work/upgraded"
-cmp -s "$work/before" "$work/upgraded" || {
+diff -u "$work/before" "$work/upgraded" || {
     echo 'Routing or firewall state differs after the update reboot' >&2
     exit 1
 }
@@ -130,7 +130,7 @@ reboot_guest
 [[ $(guest 'portageq best_version / net-firewall/patronus') == "$old_product" ]]
 [[ $(guest 'findmnt -n -o SOURCE /') != "$old_be" ]]
 capture "$work/rolled-back"
-cmp -s "$work/before" "$work/rolled-back" || {
+diff -u "$work/before" "$work/rolled-back" || {
     echo 'Routing or firewall state differs after the rollback reboot' >&2
     exit 1
 }
