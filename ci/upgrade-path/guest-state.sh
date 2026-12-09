@@ -16,10 +16,18 @@ normalize() {
     python3 -c '
 import json, sys
 items = json.load(sys.stdin)
+# Router-advertisement routes are installed twice depending on boot timing: by
+# networkd (metric 1002) and by the kernel accept_ra handler (metric 1024, a
+# kernel-protocol SLAAC prefix). Compare the routes themselves, not that race.
+lines = set()
 for item in items:
-    for key in ("expires", "cache"):
+    if item.get("protocol") == "kernel" and item.get("dst", "").endswith("/64") \
+            and not item["dst"].startswith("fe80:"):
+        continue
+    for key in ("expires", "cache", "metric", "metrics"):
         item.pop(key, None)
-print("\n".join(sorted(json.dumps(item, sort_keys=True) for item in items)))
+    lines.add(json.dumps(item, sort_keys=True))
+print("\n".join(sorted(lines)))
 '
 }
 for family in -4 -6; do
