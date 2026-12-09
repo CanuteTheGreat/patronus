@@ -21,7 +21,7 @@ default_hostname = "patronus.localdomain"
 web_auth = "pam"
 web_admin_group = "patronus-admin"
 # etphonehome = the ETPhoneHome router client (owner standing rule: baked into every Patronus image, enabled; package net-misc/etphonehome-bin)
-services = ["patronus-firewall", "patronus-applyd", "patronus-web", "patronus-services", "etphonehome", "chronyd", "sshd", "dhcpcd"]
+services = ["patronus-firewall", "patronus-applyd", "patronus-web", "patronus-services", "patronus-motd", "etphonehome", "chronyd", "sshd", "dhcpcd"]
 # console menu (installed system)
 web_service = "patronus-web"
 db_path = "/var/lib/patronus/config.db"
