@@ -156,7 +156,7 @@ pkg_preinst() {
 	[[ -z ${ROOT} || ${ROOT} == / ]] || return 0
 	type -P quickpkg >/dev/null || return 0
 	local v pkgdir
-	pkgdir=$(portageq pkgdir 2>/dev/null) || pkgdir=/var/cache/binpkgs
+	pkgdir=${PKGDIR:-/var/cache/binpkgs}   # portageq dies in ebuild scope; Portage exports PKGDIR
 	for v in ${REPLACING_VERSIONS}; do
 		compgen -G "${pkgdir}/${CATEGORY}/${PN}/${PN}-${v}*" >/dev/null && continue
 		quickpkg --include-config=y "=${CATEGORY}/${PN}-${v}" >/dev/null 2>&1 \
