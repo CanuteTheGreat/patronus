@@ -49,7 +49,12 @@ old_be=$(guest 'findmnt -n -o SOURCE /')
 printf 'Before update %s, %s, %s\n' "$old_product" "$old_kernel" "$old_be"
 
 # Keep Portage logs in this private work directory. The workflow reports only checks.
-guest 'NOCOLOR=true emerge --sync' > "$work/sync.log" 2>&1
+# A public rsync mirror can change a Manifest while it is being fetched; retry.
+for attempt in 1 2 3 4; do
+    guest 'NOCOLOR=true emerge --sync' > "$work/sync.log" 2>&1 && break
+    [[ $attempt -lt 4 ]] || { echo 'emerge --sync failed four times' >&2; exit 1; }
+    sleep 60
+done
 guest 'NOCOLOR=true emerge --color=n --pretend --verbose --update --deep --newuse --with-bdeps=y --getbinpkg @world' \
     > "$work/plan.log" 2>&1
 ! grep -Eq '\[blocks|masked or don.t exist|changes are necessary' "$work/plan.log" || {
