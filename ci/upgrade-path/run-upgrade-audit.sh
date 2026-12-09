@@ -96,14 +96,20 @@ reboot_guest() {
     guest reboot || true
     wait_boot "$previous"
 }
-capture() { guest bash -s -- "$init" < "$repo/ci/upgrade-path/guest-state.sh"; }
+capture() {
+    local target=$1
+    for _ in $(seq 1 60); do
+        if guest bash -s -- "$init" < "$repo/ci/upgrade-path/guest-state.sh" > "$target"; then
+            return 0
+        fi
+        sleep 3
+    done
+    echo "Guest services, routing or firewall did not reach a healthy state" >&2
+    return 1
+}
 
 wait_boot
-for _ in $(seq 1 60); do
-    if capture > "$work/before"; then break; fi
-    sleep 3
-done
-capture > "$work/before"
+capture "$work/before"
 old_kernel=$(guest uname -r)
 old_product=$(guest 'portageq best_version / net-firewall/patronus')
 old_be=$(guest 'findmnt -n -o SOURCE /')
@@ -111,7 +117,7 @@ printf 'Before update %s, %s, %s\n' "$old_product" "$old_kernel" "$old_be"
 
 # Keep Portage logs in this private work directory. The workflow reports only checks.
 guest 'NOCOLOR=true emerge --sync' > "$work/sync.log" 2>&1
-guest 'NOCOLOR=true emerge --pretend --verbose --update --deep --newuse --with-bdeps=y --getbinpkg @world' \
+guest 'NOCOLOR=true emerge --color=n --pretend --verbose --update --deep --newuse --with-bdeps=y --getbinpkg @world' \
     > "$work/plan.log" 2>&1
 ! grep -Eq '\[blocks|masked or don.t exist|changes are necessary' "$work/plan.log" || {
     echo '@world requires manual package resolution' >&2; exit 1;
@@ -128,7 +134,7 @@ check "binary update planned for $new_product and $new_kernel"
 # Record a baseline with the supported BE command. An upgrade must preserve the
 # older kernel and be able to boot the cloned baseline after a real reboot.
 guest 'horcrux-be snapshot upgrade-proof'
-guest 'NOCOLOR=true emerge --update --deep --newuse --with-bdeps=y --getbinpkg @world' > "$work/emerge.log" 2>&1
+guest 'NOCOLOR=true emerge --color=n --update --deep --newuse --with-bdeps=y --getbinpkg @world' > "$work/emerge.log" 2>&1
 [[ $(guest 'portageq best_version / net-firewall/patronus') == "$new_product" ]]
 check '@world merged the newer Patronus package'
 guest bash -s -- "$new_kernel" "$old_kernel" <<'GUEST'
@@ -144,7 +150,7 @@ check 'installkernel and GRUB retained a bootable pair for both kernels'
 reboot_guest
 [[ $(guest uname -r) == "$new_kernel" ]]
 [[ $(guest 'portageq best_version / net-firewall/patronus') == "$new_product" ]]
-capture > "$work/upgraded"
+capture "$work/upgraded"
 cmp -s "$work/before" "$work/upgraded"
 check "reboot into $new_kernel preserved $init services, routing and firewall"
 
@@ -153,6 +159,6 @@ reboot_guest
 [[ $(guest uname -r) == "$old_kernel" ]]
 [[ $(guest 'portageq best_version / net-firewall/patronus') == "$old_product" ]]
 [[ $(guest 'findmnt -n -o SOURCE /') != "$old_be" ]]
-capture > "$work/rolled-back"
+capture "$work/rolled-back"
 cmp -s "$work/before" "$work/rolled-back"
 check "rollback boot recovered $old_product and $old_kernel with services, routing and firewall intact"
