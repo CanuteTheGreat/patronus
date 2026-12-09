@@ -462,6 +462,7 @@ They are being wired up one subsystem at a time; each moves to
 - Firewall HA (VRRP + state sync), LDAP/RADIUS login, API keys,
   metrics/alerts, diagnostics, captive portal, IDS/IPS, traffic shaping.
 - SD-WAN path selection and policies in the dashboard.
+- A VM variant of Patronus (working name Patronus VM) to run as a network service domain on the planned secure host of [Horcrux](https://github.com/CanuteTheGreat/horcrux), the security-first hypervisor OS from the same project. Nothing of it exists yet. The names Patronus Embedded (routers and access points), Patronus Full (the x86_64 ISO) and Patronus VM are a proposal; the products are not renamed.
 
 Many Gentoo USE flags currently only pull in dependencies for these.
 
