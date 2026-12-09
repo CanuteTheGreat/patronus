@@ -1,0 +1,49 @@
+"""Run the Portage proof in the live-ISO test harness's installed guest."""
+
+import importlib.util
+from pathlib import Path
+import subprocess
+import sys
+
+
+def main():
+    iso, workdir, init, memory = sys.argv[1:]
+    work = Path(workdir)
+    script_dir = Path(__file__).resolve().parent
+    common = script_dir.parent.parent / "gentoo/live-iso/common"
+    sys.path.insert(0, str(common))
+    spec = importlib.util.spec_from_file_location("qemu_test", common / "qemu-test.py")
+    suite = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = suite
+    spec.loader.exec_module(suite)
+
+    class UpdateProof(suite.Runner):
+        def qemu_args(self, iso, installed, nvars):
+            args = super().qemu_args(iso, installed, nvars)
+            if installed:
+                args.remove("-no-reboot")
+            return args
+
+        def health(self, label, *args, **kwargs):
+            super().health(label, *args, **kwargs)
+            if label == "first-boot":
+                with (work / "checks.log").open("w") as checks:
+                    print(f"CHECK {init} ZFS installation and first boot passed", file=checks, flush=True)
+                    subprocess.run(
+                        ["bash", script_dir / "update-guest.sh", work, init, str(suite.FWD_SSH), self.key],
+                        stdout=checks,
+                        check=True,
+                    )
+
+    suite.Runner = UpdateProof
+    sys.argv = [
+        str(common / "qemu-test.py"), "--iso", iso, "--project", "patronus",
+        "--mode", "uefi", "--media", "usb", "--flow", "auto", "--fs", "zfs",
+        "--zfs-raid", "single", "--init", init, "--mem", memory, "--keep-disks",
+        "--out", str(work / "install"),
+    ]
+    suite.main()
+
+
+if __name__ == "__main__":
+    main()

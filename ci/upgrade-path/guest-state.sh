@@ -7,7 +7,8 @@ for service in patronus-firewall patronus-applyd patronus-web; do
         systemd) systemctl is-active --quiet "$service" ;;
     esac
 done
-curl -kfSs -o /dev/null https://127.0.0.1/login
+curl -kfS --max-time 5 -o /dev/null https://127.0.0.1/login 2>/dev/null ||
+    curl -kfSs --max-time 5 -o /dev/null https://127.0.0.1:8443/login
 ip -4 route get 1.1.1.1 >/dev/null
 test "$(sysctl -n net.ipv4.ip_forward)" = 1
 
