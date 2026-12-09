@@ -27,6 +27,9 @@ src_install() {
 	newinitd "${FILESDIR}/motd.initd" patronus-motd
 	insinto /usr/lib/systemd/system
 	newins "${FILESDIR}/motd.service" patronus-motd.service
+	# Enable the boot writer on systemd installs the way the embedded tier does (install-motd): without it the installer's static
+	# /etc/motd is never emptied on a systemd full-tier system (installed-firstrun issue-live-and-motd-empty).
+	dosym ../patronus-motd.service /usr/lib/systemd/system/multi-user.target.wants/patronus-motd.service
 }
 
 pkg_postinst() {
