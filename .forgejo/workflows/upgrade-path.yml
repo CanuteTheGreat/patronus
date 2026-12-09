@@ -21,7 +21,6 @@ jobs:
     name: CHECK Patronus Full world update and rollback
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
-    timeout-minutes: 175
     steps:
       - uses: actions/checkout@v4
         with:

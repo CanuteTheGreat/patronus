@@ -24,8 +24,8 @@ versions first by adding `--pretend --verbose` to the world update.
 ## Rollback
 
 * Product: `pkg_preinst` keeps a binary package of the version it replaces. `emerge --usepkgonly --oneshot =net-firewall/patronus-<previous>`.
-* Kernel only: choose the previous kernel entry in GRUB.
-* ZFS boot environment: run `horcrux-be snapshot pre-update` before emerging. To restore the prior root filesystem and its
+* To roll back only the kernel, choose the previous kernel entry in GRUB.
+* For rollback on ZFS, run `horcrux-be snapshot pre-update` before emerging. To restore the prior root filesystem and its
   matching kernel, run `horcrux-be list`, then `horcrux-be rollback <environment>@pre-update` and reboot.
 * Everything else: `emerge --usepkgonly --oneshot =<cat/pkg-version>` from `/var/cache/binpkgs` (`FEATURES=buildpkg` keeps what you built or installed).
 

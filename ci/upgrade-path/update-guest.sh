@@ -84,8 +84,26 @@ check "binary update planned for $new_product and $new_kernel"
 # older kernel and be able to boot the cloned baseline after a real reboot.
 guest 'horcrux-be snapshot upgrade-proof'
 guest 'NOCOLOR=true emerge --color=n --update --deep --newuse --with-bdeps=y --getbinpkg @world' > "$work/emerge.log" 2>&1
+merged_binpkg() {
+    local cpv=$1
+    awk -v cpv="$cpv" '
+        /^>>> Emerging binary / {
+            for (i = 1; i <= NF; i++) {
+                candidate = $i
+                sub(/:.*/, "", candidate)
+                sub(/-[0-9]+$/, "", candidate)
+                if (candidate == cpv) found=1
+            }
+        }
+        END { exit !found }
+    ' "$work/emerge.log"
+}
+if ! merged_binpkg "$new_product" || ! merged_binpkg "$new_kernel_cpv"; then
+    echo 'Portage did not report binary merges for both planned packages' >&2
+    exit 1
+fi
 [[ $(guest 'portageq best_version / net-firewall/patronus') == "$new_product" ]]
-check '@world merged the newer Patronus package'
+check '@world merged both planned binaries'
 guest bash -s -- "$new_kernel" "$old_kernel" <<'GUEST'
 set -eu
 for kernel in "$@"; do
@@ -100,7 +118,10 @@ reboot_guest
 [[ $(guest uname -r) == "$new_kernel" ]]
 [[ $(guest 'portageq best_version / net-firewall/patronus') == "$new_product" ]]
 capture "$work/upgraded"
-cmp -s "$work/before" "$work/upgraded"
+cmp -s "$work/before" "$work/upgraded" || {
+    echo 'Routing or firewall state differs after the update reboot' >&2
+    exit 1
+}
 check "reboot into $new_kernel preserved $init services, routing and firewall"
 
 guest "horcrux-be rollback '${old_be##*/}@upgrade-proof'"
@@ -109,5 +130,8 @@ reboot_guest
 [[ $(guest 'portageq best_version / net-firewall/patronus') == "$old_product" ]]
 [[ $(guest 'findmnt -n -o SOURCE /') != "$old_be" ]]
 capture "$work/rolled-back"
-cmp -s "$work/before" "$work/rolled-back"
+cmp -s "$work/before" "$work/rolled-back" || {
+    echo 'Routing or firewall state differs after the rollback reboot' >&2
+    exit 1
+}
 check "rollback boot recovered $old_product and $old_kernel with services, routing and firewall intact"
