@@ -72,3 +72,4 @@ usr/sbin/ubiblock
 usr/sbin/ubihealthd
 usr/sbin/ubiscan
 sbin/tc
+usr/share/bash-completion
