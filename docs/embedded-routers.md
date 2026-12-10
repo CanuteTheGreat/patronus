@@ -2070,3 +2070,34 @@ Proof: host tests (`tests/run.sh`: check-rootfs refuses dropbear, a missing CA, 
 watching a missing service) and the QEMU gate on both inits (CA-signed key not in authorized_keys logs in; an unsigned key and passwords are
 refused; a key listed in authorized_keys works and stops working once removed; the banner shows before login; host key fingerprints equal the
 dropbear keys and persist across reboot; health probe; bad drop-in -> safe config; sizes/RSS recorded in `sshd-numbers.txt`).
+
+### 12.23 The access point boots without the router, DHCP or the other access point (2026-12-10, `ci/embedded-aarch64/ax1800/tests/boot-resilience/`)
+
+After a house power cut both GL-AX1800 access points booted at once while the router VM was still starting, and neither had Wi-Fi or ssh for 10+ minutes
+(power-cycled by hand; the failed boot's log was in tmpfs and gone). What was wrong, all in the boot path of the AP image:
+
+- `ap start` waited with a bare `wait` in `start_all`; when both radios were already registered it also waited for the Wi-Fi guard daemon it had started a
+  few lines before, which never exits: that boot never reached hostapd, and because `patronus-board` ran `ap start` in the foreground, the network service
+  never finished, so ssh (`need net`), the web UI and the rest of the default runlevel never started.
+- Even the normal path waited at start for the other access point's channel (ap-chan, up to 2 min plus scans) before hostapd was started.
+- With the router not answering there was no address at all (`udhcpc -b` ran in the foreground first), so nothing could reach the unit.
+- A half-written `ap.env` (open quote) ends the shell that sources it: `board-network` died before the bridge came up.
+
+The rule now: **no service on the unit waits for the router, DHCP or a peer, ever; anything that needs them happens later, in the background.**
+
+| what | how |
+|---|---|
+| ssh | `sshd` / `dropbear` are ordered *before* the network service and need nothing (systemd: `Before=patronus-network.service`) |
+| Wi-Fi | `board-network` starts `ap-boot` detached; hostapd comes up from the unit's own `ap.env` with no pre-start scan and no wait for the peer's channel (`AP_COORD_NOPLAN`; ap-coord's later check separates two units on one channel by channel switch). It retries every 30 s, alternating the last good settings, until on air |
+| address | `ap-addr boot`: fallback addresses at once (the last lease, `/data/patronus-net/last-lease`, and a link-local `169.254.x.y/16` from the bridge MAC), the DHCP client detached and retrying for ever. A lease replaces the fallback; losing it brings it back |
+| settings | `config-guard`: `ap.env` and root's `authorized_keys` that are missing, empty, unparsable or without SSID/passphrase are replaced by the last good copy (`/data/patronus-net/last-good`, taken only from files that pass, once Wi-Fi ran) *before* anything sources them; `board.sh` skips an unparsable `ap.env`; the writers (patronus-cli, accounts-sync) write temp file + fsync + rename |
+| boot trail | `patronus-boot-logs` checkpoints every 10 s while the boot is young (2 min later): the full `/tmp/boot-times` (every service start with its uptime, `WIFI-START-FAILED`, `CONFIG-RESTORED`, `addr-fallback`, `lease-*`), `rc-status`, the network state, the hostapd / DHCP / ap start logs. A failed boot's `previous.log` shows what started and when |
+| boot guard | a trial image is not reverted because the router is gone: a fallback address with no default route passes the network check |
+
+Tests: host tests in `tests/run.sh` (fallback addresses, config-guard, ap-boot, the bare-`wait` rule, boot order) and the **boot-resilience gate**
+(`boot-resilience-gate.sh`, nightly step `resilience`): two AP roots booted at the same moment in QEMU on a userspace L2 hub with an emulated router
+(ARP + DHCP, up / down / slow; hostapd and iw are stand-ins, the virt kernel has no mac80211). Scenarios: router absent the whole run; absent 10 minutes then up;
+DHCP answering only after 2 minutes; power-on 25 s apart in both orders; radios registering 20 s late; power cut; power cut with a cut-off `ap.env`.
+Each asserts ssh and both bands within 60 s of power-on, fallback-address reachability (the units ping each other without a router), a lease within 45 s of
+the router returning, hostapd never restarted by that, no self-reboot by the health supervisor, and the cut boot's trail in `previous.log`.
+Before the fix the same scenarios (hogs10 image of 2026-12-06, router absent, two units at once): no ssh and no hostapd on either unit in 480 s.
