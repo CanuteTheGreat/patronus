@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# TEST FIXTURE (never part of an image): the gate's control NIC (eth1, QEMU user net, ssh forwarded), the CI key for root,
+# and stand-ins for the Wi-Fi tools (no radios in the virt kernel): hostapd = a daemon that records its config, iw = phys,
+# scan interfaces (dummy links), scans that hear nobody.
+description="CI gate fixture"
+depend() { before *; }
+start() {
+	ip link set eth1 up 2>/dev/null; ip addr add 10.0.2.15/24 dev eth1 2>/dev/null
+	# the CI key goes in only when the unit has no key file (a damaged one is config-guard's to repair, from its last good copy)
+	mkdir -p /root/.ssh; chmod 700 /root/.ssh /root
+	[ -e /root/.ssh/authorized_keys ] || { cp /data/fixture/authorized_keys /root/.ssh/authorized_keys; chmod 600 /root/.ssh/authorized_keys; }
+	chown -R 0:0 /root/.ssh
+	mount --bind /data/fixture/hostapd /usr/sbin/hostapd; mount --bind /data/fixture/iw /usr/sbin/iw
+	# the radios: registered at once, or PHYS_DELAY s later (ath11k registers them when the firmware is up)
+	mkdir -p /run/fake-sysfs
+	d=$(cat /data/fixture/phys-delay 2>/dev/null || echo 0)
+	( sleep "$d"; for x in phy0:24 phy1:50; do mkdir -p /run/fake-sysfs/${x%%:*}; echo "02:00:00:00:${x##*:}:00" > /run/fake-sysfs/${x%%:*}/macaddress; done
+	  echo "$(cut -d' ' -f1 /proc/uptime) fixture-phys-registered" >> /tmp/boot-times ) > /dev/null 2>&1 < /dev/null &
+	echo "$(cut -d' ' -f1 /proc/uptime) gate-fixture" >> /tmp/boot-times
+	return 0
+}

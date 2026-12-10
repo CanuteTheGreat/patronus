@@ -1,0 +1,10 @@
+#!/bin/sh
+# stand-in iw for the virt kernel (no mac80211)
+[ "$1 $3 $4" = "phy interface add" ] && { ip link add "$5" type bridge; exit 0; }
+case "$1 $2" in
+"phy phy0") [ "$3" = info ] && printf '\tFrequencies:\n\t\t* 2412 MHz [1] (20.0 dBm)\n'; exit 0;;
+"phy phy1") [ "$3" = info ] && printf '\tFrequencies:\n\t\t* 5180 MHz [36] (20.0 dBm)\n'; exit 0;;
+
+"dev "*) case "$3" in del) ip link del "$2" 2>/dev/null;; scan) sleep 1;; esac; exit 0;;
+esac
+exit 0

@@ -51,6 +51,8 @@ jobs:
         run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh build openrc
       - name: QEMU aarch64 gate (openrc)
         run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh qemu openrc
+      - name: Boot resilience gate (openrc; two APs at once, router dead / slow / late, power cuts)
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh resilience openrc
       - name: Boot rollback gate (openrc, real U-Boot; docs 12.16)
         run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh rollback openrc
       - name: Results (sizes, NAND budget, QEMU checks)
@@ -59,6 +61,7 @@ jobs:
           bash ci/embedded-aarch64/ax1800/ci-docker.sh down openrc
           cat ci-out/summary.txt 2>/dev/null || true
           cat ci-out/qemu-*/results.txt 2>/dev/null || true
+          cat ci-out/resilience-*/results.txt 2>/dev/null || true
           cat ci-out/rb-*/results.txt 2>/dev/null || true
 
   ax1800-systemd:

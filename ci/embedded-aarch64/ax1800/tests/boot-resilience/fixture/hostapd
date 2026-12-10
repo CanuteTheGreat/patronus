@@ -1,0 +1,9 @@
+#!/bin/sh
+# stand-in hostapd: -B -P pidfile conf. Records the config it was started with, fails on a missing/empty config or a config
+# without ssid=/wpa_passphrase (what real hostapd would refuse), then lives as a daemon named hostapd.
+while [ $# -gt 0 ]; do case "$1" in -B) bg=1;; -P) pf=$2; shift;; -*) ;; *) conf=$1;; esac; shift; done
+[ -s "$conf" ] && grep -q '^ssid=' "$conf" && grep -q '^wpa_passphrase=\|^sae_password=' "$conf" || { echo "stub hostapd: bad config $conf"; exit 1; }
+if [ -z "${HOSTAPD_STUB_CHILD:-}" ]; then HOSTAPD_STUB_CHILD=1 setsid "$0" ${pf:+-P "$pf"} -B "$conf" </dev/null >/dev/null 2>&1 & exit 0; fi
+[ -n "$pf" ] && echo $$ > "$pf"
+echo "$(date +%s) $conf $(grep -c '^ssid=\|^bss=' "$conf")" >> /tmp/hostapd-stub.log
+while :; do sleep 3600; done
