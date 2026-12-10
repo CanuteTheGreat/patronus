@@ -28,10 +28,24 @@ checkpoint() (
         for file in /var/log/messages.0 /var/log/messages; do
             [ ! -f "$file" ] || tail -c 16384 "$file"
         done | tail -c 16384
+        # the boot trail: every service start and every failure with its uptime (/tmp/boot-times, written by the early boot,
+        # the init scripts, board-network, ap-boot, ap-addr and the DHCP client's script), the state of the services, the
+        # network and the Wi-Fi start logs: what a power-cycled unit needs to say why a boot did not come up
         for file in /tmp/boot-times; do
             [ -f "$file" ] || continue
+            # the uptime is shown only while the boot is young (later it would make every checkpoint differ: flash wear)
+            u=$(cut -d. -f1 /proc/uptime); [ "$u" -lt 600 ] || u=600+
+            printf '\n%s (checkpoint at uptime %s)\n' "$file" "$u"
+            tail -c 6144 "$file"
+        done
+        printf '\nServices\n'
+        { rc-status -a 2>&1 || ps; } | head -60
+        printf '\nNetwork\n'
+        { ip -4 -o addr show; ip -4 route show; ip -o link show master br-lan; } 2>&1 | head -30
+        for file in /tmp/ap.log /tmp/hostapd-ap5.log /tmp/hostapd-ap24.log /tmp/udhcpc.log /tmp/ap-coord.log; do
+            [ -s "$file" ] || continue
             printf '\n%s\n' "$file"
-            tail -c 2048 "$file"
+            tail -c 1536 "$file"
         done
         printf '\nKernel log\n'
         dmesg | tail -c 8192
@@ -90,7 +104,13 @@ case "${1:-}" in
             else
                 pressure_reported=0
             fi
-            sleep 120 &
+            # a boot that is still coming up is checkpointed every 10 s (a power cycle then loses seconds, not minutes), later every 2 min;
+            # the settings that ran well become the last good copy (config-guard: only changed files are written)
+            up=$(cut -d. -f1 /proc/uptime)
+            if [ "$up" -gt 300 ] && [ -x /usr/libexec/patronus/config-guard ] && pgrep -x hostapd >/dev/null 2>&1; then
+                /usr/libexec/patronus/config-guard snapshot >/dev/null 2>&1 || :
+            fi
+            if [ "$up" -lt 600 ]; then sleep 10 & else sleep 120 & fi
             sleeper=$!
             wait "$sleeper" || :
         done

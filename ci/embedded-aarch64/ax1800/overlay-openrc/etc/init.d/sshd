@@ -3,5 +3,6 @@ description="OpenSSH server (Patronus embedded build, same sshd as the full tier
 command=/usr/libexec/patronus/sshd-run
 supervisor=supervise-daemon
 respawn_delay=2
-depend() { need net; }
+# no dependency on net: ssh comes up BEFORE the network service and never waits for it, the router, DHCP or another unit
+depend() { before net; }
 start_post() { echo "$(cut -d' ' -f1 /proc/uptime) sshd-up" >> /tmp/boot-times; }

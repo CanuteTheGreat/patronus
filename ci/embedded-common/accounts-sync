@@ -102,9 +102,11 @@ for d in "$SRC"/*/; do
   if [ -s "$d/authorized_keys" ] && [ -n "$home" ]; then
     H=$ROOTD$home
     mkdir -p "$H/.ssh"
-    cp "$d/authorized_keys" "$H/.ssh/authorized_keys"
-    chmod 755 "$H"; chmod 700 "$H/.ssh"; chmod 600 "$H/.ssh/authorized_keys"
-    chown "$uid:$gid" "$H" "$H/.ssh" "$H/.ssh/authorized_keys" 2>/dev/null
+    # atomic (a power cut leaves the old file or the new one, never half of one): temp file, fsync, rename
+    cp "$d/authorized_keys" "$H/.ssh/authorized_keys.new"
+    chmod 755 "$H"; chmod 700 "$H/.ssh"; chmod 600 "$H/.ssh/authorized_keys.new"
+    chown "$uid:$gid" "$H" "$H/.ssh" "$H/.ssh/authorized_keys.new" 2>/dev/null
+    sync -f "$H/.ssh/authorized_keys.new" 2>/dev/null; mv -f "$H/.ssh/authorized_keys.new" "$H/.ssh/authorized_keys"
   fi
 done
 exit $rc

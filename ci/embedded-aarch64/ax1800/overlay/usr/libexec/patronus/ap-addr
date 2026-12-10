@@ -10,6 +10,11 @@
 #   confirm       keep the new settings; the old address is removed.
 #   status        key=value lines for the web UI (pending, new, old, left).
 # A wrong address, gateway or prefix can therefore never strand the unit: it is back on its old address within SECS s.
+# The unit never depends on the router for being reachable (power-loss boot 2026-12-10): at boot with DHCP the FALLBACK
+# addresses are configured at once (the last lease this unit held, /data/patronus-net/last-lease, and an IPv4 link-local
+# 169.254.x.y/16 from the bridge MAC) and the DHCP client runs in the background FOR EVER (a router that is dead, mid-upgrade
+# or gone for days is fine: the lease is taken the moment one answers, the fallback goes with it and comes back when the lease
+# is lost). Nothing in `boot` waits for an answer.
 # Test hooks: AP_ENV, AP_ADDR_RUN (instead of /run/patronus), AP_ADDR_IP (ip command), AP_ADDR_DHCP (udhcpc command),
 #             AP_ADDR_TMP (instead of /tmp: resolv.conf.auto, boot-times).
 ENV=${AP_ENV:-/etc/patronus/ap.env}
@@ -21,11 +26,21 @@ DHCPC=${AP_ADDR_DHCP:-udhcpc}
 BR=br-lan
 KEEP=$RUN/ap-addr.keep
 T=${AP_ADDR_TMP:-/tmp}
+NET=${AP_ADDR_NET:-/data/patronus-net}     # persistent: last-lease
+FB=$RUN/ap-addr.fallback                   # the fallback addresses in force (udhcpc's script re-adds them while there is no lease)
 log() { logger -t patronus-ap-addr "$1" 2>/dev/null; echo "$1"; }
 up() { cut -d. -f1 /proc/uptime; }
 settings() { ( AP_ADDR=; AP_GW=; AP_DNS=; . "$1" > /dev/null 2>&1; echo "$AP_ADDR|$AP_GW|$AP_DNS" ); }
 addrs() { $IP -4 -o addr show dev $BR scope global 2>/dev/null | awk '{ print $4 }'; }
 dhcp_pid() { p=$(cat /run/udhcpc-$BR.pid 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "$p"; }
+fallback_list() { # the addresses the unit answers on without a lease: last lease, then link-local from the bridge MAC
+  [ -s "$NET/last-lease" ] && { read -r a _ < "$NET/last-lease"; case "$a" in *.*.*.*/[0-9]*) echo "$a";; esac; }
+  m=$(cat /sys/class/net/$BR/address 2>/dev/null); m=${m:-00:00:00:00:00:00}
+  b5=$((0x$(echo "$m" | cut -d: -f5))); b6=$((0x$(echo "$m" | cut -d: -f6)))
+  [ "$b6" -eq 0 ] && b6=1; [ "$b6" -eq 255 ] && b6=254
+  echo "169.254.$b5.$b6/16"; }
+fallback_up() { mkdir -p "$RUN"; fallback_list > "$FB"; for x in $(cat "$FB"); do $IP addr add "$x" dev $BR 2>/dev/null; done
+  echo "$(up) addr-fallback $(tr '\n' ' ' < "$FB")" >> $T/boot-times; }
 resolv() { : > $T/resolv.conf.auto; for d in $1; do echo "nameserver $d" >> $T/resolv.conf.auto; done; }
 configure() { # "ADDR|GW|DNS": static, or DHCP when ADDR is empty
   a=${1%%|*}; r=${1#*|}; g=${r%%|*}; d=${r#*|}
@@ -33,7 +48,9 @@ configure() { # "ADDR|GW|DNS": static, or DHCP when ADDR is empty
     $IP addr add "$a" dev $BR 2>/dev/null; [ -n "$g" ] && $IP route replace default via "$g" dev $BR
     resolv "$d"; echo "$a"
   else
-    [ -n "$(dhcp_pid)" ] || $DHCPC -b -i $BR -s /usr/share/udhcpc/default.script -p /run/udhcpc-$BR.pid -S > $T/udhcpc.log 2>&1
+    # in the background (-f under setsid, no -b: -b waits for the first rounds to fail before it forks), retrying for ever:
+    # 4 discovers 3 s apart, then 10 s pause, again
+    [ -n "$(dhcp_pid)" ] || setsid $DHCPC -f -i $BR -s /usr/share/udhcpc/default.script -p /run/udhcpc-$BR.pid -S -t 4 -T 3 -A 10 > $T/udhcpc.log 2>&1 < /dev/null &
     echo dhcp
   fi; }
 unconfigure() { # "ADDR|GW|DNS" that is going away (never an address in KEEP)
@@ -47,7 +64,9 @@ case "$1" in
 boot)
   if [ -f "$PEND" ] && [ -f "$PREV" ]; then cp "$PREV" "$ENV" && chmod 600 "$ENV"; rm -f "$PEND" "$PREV"
     log "PATRONUS-AP-ADDR reverted: the address change was not confirmed before the restart"; fi
-  r=$(configure "$(settings "$ENV")")
+  cfg=$(settings "$ENV")
+  [ -n "${cfg%%|*}" ] || fallback_up      # DHCP unit: reachable at once, whatever the router does
+  r=$(configure "$cfg")
   echo "$(up) addr-$r" >> $T/boot-times ;;
 trial)
   secs=${2:-120}; case "$secs" in ''|*[!0-9]*) echo "ap-addr: trial SECS" >&2; exit 2;; esac

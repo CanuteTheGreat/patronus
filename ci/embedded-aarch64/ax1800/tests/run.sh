@@ -53,7 +53,7 @@ mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/bin" "$r/sbin" "$r/usr/bin" "
   echo "ssh-ed25519 AAAA test" > "$r/root/.ssh/authorized_keys"; echo "http 80/tcp" > "$r/etc/services"
   : > "$r/bin/busybox"; chmod +x "$r/bin/busybox"; ln -s busybox "$r/bin/sh"
   for f in usr/sbin/patronus-flash usr/libexec/patronus/fwcheck.sh usr/libexec/patronus/upgrade-install usr/libexec/patronus/ubi-data usr/sbin/patronus-init usr/libexec/patronus/early \
-           usr/libexec/patronus/ath11k-caldata usr/libexec/patronus/ap usr/libexec/patronus/board-network etc/pam.d/patronus lib/security/pam_unix.so \
+           usr/libexec/patronus/ath11k-caldata usr/libexec/patronus/ap usr/libexec/patronus/ap-boot usr/libexec/patronus/config-guard usr/libexec/patronus/board-network etc/pam.d/patronus lib/security/pam_unix.so \
            usr/sbin/hostapd usr/sbin/sshd usr/lib/ssh/sshd-session usr/lib/ssh/sshd-auth usr/lib/ssh/sftp-server usr/bin/ssh-keygen usr/bin/dropbearconvert usr/bin/patronus-cli lib/firmware/ath11k/IPQ6018/hw1.0/board-2.bin lib/firmware/IPQ6018/q6_fw.mdt \
            lib/firmware/IPQ6018/m3_fw.mdt lib/firmware/regulatory.db usr/libexec/patronus/etph-run usr/libexec/patronus/ap-guest usr/libexec/patronus/ap-coord usr/libexec/patronus/ap-steer usr/libexec/patronus/ap-chan usr/libexec/patronus/ap-event usr/libexec/patronus/wifi-guard usr/libexec/patronus/ap-addr \
            usr/libexec/patronus/leds usr/libexec/patronus/restart-schedule usr/libexec/patronus/scheduled-restart usr/bin/gpgv usr/bin/ssl_client usr/libexec/patronus/accounts-sync \
@@ -1276,6 +1276,38 @@ PATH=$R2:$PATH AP_ENV=$R2/ap.env AP_ADDR_RUN=$R2/run AP_ADDR_TMP=$R2 AP_ADDR_IP=
 grep -q 'ip addr add 192.0.2.9/24 dev br-lan' "$R2/calls" && grep -q 'ip route replace default via 192.0.2.1 dev br-lan' "$R2/calls" \
   && ok "ap-addr: static address + gateway at boot" || { no "ap-addr static boot"; cat "$R2/calls"; }
 PATH=$R2:$PATH AP_ENV=$R2/ap.env AP_ADDR_RUN=$R2/run AP_ADDR_TMP=$R2 sh "$O/usr/libexec/patronus/ap-addr" confirm > /dev/null 2>&1 && no "ap-addr: confirm without a trial succeeded" || ok "ap-addr: confirm refuses when nothing is pending"
+
+# boot never waits for the router (power-loss boot 2026-12-10): a DHCP unit has its fallback addresses at once and the DHCP client runs
+# detached for ever; a client that never gets an answer does not hold `boot`
+R3=$A/addr-dhcp; mkdir -p "$R3/run" "$R3/net"; printf '#!/bin/sh\necho "ip $*" >> %s/calls\n' "$R3" > "$R3/ip"; printf '#!/bin/sh\necho "udhcpc $*" >> %s/calls\nsleep 20\n' "$R3" > "$R3/udhcpc"; chmod +x "$R3/ip" "$R3/udhcpc"
+echo "AP_ADDR=" > "$R3/ap.env"; echo "192.0.2.77/24 192.0.2.1 192.0.2.1" > "$R3/net/last-lease"; : > "$R3/calls"
+t0=$(date +%s); PATH=$R3:$PATH AP_ENV=$R3/ap.env AP_ADDR_RUN=$R3/run AP_ADDR_TMP=$R3 AP_ADDR_NET=$R3/net AP_ADDR_IP=$R3/ip AP_ADDR_DHCP=$R3/udhcpc sh "$O/usr/libexec/patronus/ap-addr" boot > "$R3/out" 2>&1; t1=$(date +%s); sleep 1
+[ $((t1 - t0)) -lt 5 ] && grep -q 'ip addr add 192.0.2.77/24 dev br-lan' "$R3/calls" && grep -q 'ip addr add 169.254.[0-9]*.[0-9]*/16 dev br-lan' "$R3/calls" && grep -q 'udhcpc -f -i br-lan' "$R3/calls" \
+  && grep -qx '192.0.2.77/24' "$R3/run/ap-addr.fallback" && ok "ap-addr: DHCP unit boots in $((t1 - t0)) s with last-lease + link-local fallback addresses and a detached, endless DHCP client" || { no "ap-addr dhcp fallback"; cat "$R3/out" "$R3/calls"; }
+grep -q 'fallback()' "$O/usr/share/udhcpc/default.script" && grep -q 'deconfig).*fallback' "$O/usr/share/udhcpc/default.script" && ok "udhcpc script: fallback addresses come back when the lease is lost" || no "udhcpc script fallback"
+# config-guard: settings that fail the checks are replaced by the last good copy, atomically; nothing is invented when there is no copy
+G=$A/guard; mkdir -p "$G/good" "$G/root"; G_E="GUARD_ENV=$G/ap.env GUARD_KEYS=$G/keys GUARD_GOOD=$G/good GUARD_TMP=$G"
+KEY1='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGwm3UzQwVbNsTLZjqhFvcw1hF1VZL9Wz4cJ0Ix3DhRo owner'
+printf 'AP_SSIDS="a b"\nSSID_a="Net A" KEY_a="passphrase-a" SEC_a=wpa2\nSSID_b="Net B" KEY_b="passphrase-b"\n' > "$G/ap.env"; echo "$KEY1" > "$G/keys"
+env $G_E sh "$O/usr/libexec/patronus/config-guard" snapshot; cmp -s "$G/ap.env" "$G/good/ap.env" && cmp -s "$G/keys" "$G/good/authorized_keys" && ok "config-guard: snapshot keeps the last good ap.env and authorized_keys" || no "config-guard snapshot"
+cp "$G/ap.env" "$G/ap.env.orig"; printf 'AP_SSIDS="a b"\nSSID_a="Net A" KEY_a="passphra' > "$G/ap.env"; : > "$G/keys"
+env $G_E sh "$O/usr/libexec/patronus/config-guard" boot > "$G/out" 2>&1
+cmp -s "$G/ap.env" "$G/ap.env.orig" && [ "$(cat "$G/keys")" = "$KEY1" ] && ls "$G"/ap.env.bad-* > /dev/null 2>&1 && grep -q 'CONFIG-RESTORED ap.env' "$G/boot-times" && grep -q 'CONFIG-RESTORED authorized_keys' "$G/boot-times" \
+  && ok "config-guard: a cut-off ap.env and an empty authorized_keys are replaced by the last good copies (damaged ones kept as .bad-*)" || { no "config-guard restore"; cat "$G/out" "$G/boot-times"; }
+rm -f "$G/ap.env"; env $G_E sh "$O/usr/libexec/patronus/config-guard" boot > /dev/null 2>&1; cmp -s "$G/ap.env" "$G/ap.env.orig" && ok "config-guard: a missing ap.env comes back from the last good copy" || no "config-guard missing file"
+printf 'AP_SSIDS="a"\nSSID_a="Net A" KEY_a="short" SEC_a=wpa2\n' > "$G/ap.env"; env $G_E sh "$O/usr/libexec/patronus/config-guard" snapshot; cmp -s "$G/good/ap.env" "$G/ap.env.orig" && ok "config-guard: a file that fails the checks is never taken as the last good copy" || no "config-guard bad snapshot"
+rm -rf "$G/good"; env $G_E sh "$O/usr/libexec/patronus/config-guard" boot > /dev/null 2>&1; grep -q 'KEY_a="short"' "$G/ap.env" && grep -q CONFIG-DAMAGED-NO-COPY "$G/boot-times" && ok "config-guard: damaged file and no good copy: left alone, loudly marked" || no "config-guard no copy"
+# ap-boot: hostapd tried again until it is on air, alternating the current and the last good settings; never a pre-start scan
+P=$A/apboot; mkdir -p "$P/run"; printf '#!/bin/sh\nn=$(cat %s/n 2>/dev/null || echo 0); n=$((n+1)); echo $n > %s/n; [ -n "$AP_COORD_NOPLAN" ] || echo "plan not skipped" >> %s/err\n[ $n -ge 3 ] && { sleep 30 & echo $! > %s/run/hostapd-ap5.pid; }\nexit 0\n' "$P" "$P" "$P" "$P" > "$P/ap"
+printf '#!/bin/sh\necho "$*" >> %s/guard\nexit 0\n' "$P" > "$P/guard"; echo 'AP_SSIDS=x' > "$P/board.sh"; chmod +x "$P/ap" "$P/guard"
+AP_BOOT_AP=$P/ap AP_BOOT_GUARD=$P/guard AP_BOARD=$P/board.sh AP_BOOT_TMP=$P AP_BOOT_RUN=$P/run AP_BOOT_RETRY=1 AP_BOOT_WAIT=1 AP_BOOT_GOOD=0 sh "$O/usr/libexec/patronus/ap-boot" > "$P/out" 2>&1; kill "$(cat "$P/run/hostapd-ap5.pid" 2>/dev/null)" 2>/dev/null
+[ "$(cat "$P/n")" = 3 ] && [ ! -e "$P/err" ] && grep -q 'wifi-on-air try 3' "$P/boot-times" && [ "$(grep -c WIFI-START-FAILED "$P/boot-times")" = 2 ] && grep -q 'use-last-good' "$P/guard" && grep -q snapshot "$P/guard" \
+  && ok "ap-boot: hostapd retried (3 tries), last good settings tried in between, no pre-start scan, settings kept as last good once on air" || { no "ap-boot retry"; cat "$P/out" "$P/boot-times" "$P/guard"; }
+# `ap start`: a bare `wait` in start_all would wait for the Wi-Fi guard daemon (started a few lines earlier, never exits) when both radios are already registered: that boot never reached hostapd
+! grep -n '^ *wait *$' "$O/usr/libexec/patronus/ap" > /dev/null && ok "ap: start_all waits only for its own scan jobs (no bare wait: the Wi-Fi guard daemon never exits)" || no "ap: bare wait in start_all"
+# the board service never waits for Wi-Fi, DHCP or a peer; sshd/dropbear is ordered BEFORE it and needs nothing
+grep -q 'ap-boot.*&$' "$O/usr/libexec/patronus/board-network" && ! grep -q '^ *\(/usr/libexec/patronus/\)\?ap start' "$O/usr/libexec/patronus/board-network" && grep -q '^depend() { before net; }' "$D/overlay-openrc/etc/init.d/sshd" && ! grep -q 'need net' "$D/overlay-openrc/etc/init.d/sshd" \
+  && ! grep -q 'After=patronus-network' "$D/overlay-systemd/etc/systemd/system/patronus-sshd.service" && ok "boot order: Wi-Fi start detached from board-network; ssh needs neither the network service nor an address (OpenRC and systemd)" || no "boot order: ssh/Wi-Fi gated by the network service"
 
 # 3b. ath11k-caldata: writes the calibration to a writable path (the root is read-only), fails loudly when it cannot
 CD=$W/cal; mkdir -p "$CD/ro"; head -c 131072 /dev/urandom > "$CD/art"

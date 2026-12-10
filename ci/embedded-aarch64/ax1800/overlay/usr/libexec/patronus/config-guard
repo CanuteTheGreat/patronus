@@ -1,0 +1,61 @@
+#!/bin/sh
+# config-guard boot|snapshot|use-last-good|check: the unit's settings survive a power cut.
+#   Guarded: /etc/patronus/ap.env (SSIDs, passphrases, address, Wi-Fi settings) and root's authorized_keys.
+#   The writers replace these files atomically (temp file, fsync, rename; the web UI's writer and accounts-sync). On top of
+#   that a copy of the last GOOD version is kept in $GOOD (/data/patronus-net/last-good, written the same way), taken only
+#   from a file that passes the checks below and only once Wi-Fi has been on air for a while (ap-boot, patronus-boot-logs).
+#   boot            every boot, before anything reads the files: a file that is missing, empty or fails the checks
+#                   is replaced by the last good copy (the damaged one is kept as <file>.bad-<uptime>), logged loudly
+#   snapshot        take the last good copy of the files that pass (only when different: no flash wear)
+#   use-last-good   put the last good ap.env in place now (ap-boot, when hostapd does not start); fails when there is none
+#   check           print what is wrong with the files, exit 1 when something is
+# Test hooks: GUARD_ENV, GUARD_KEYS, GUARD_GOOD, GUARD_TMP (boot-times).
+ENV=${GUARD_ENV:-/etc/patronus/ap.env}; KEYS=${GUARD_KEYS:-/root/.ssh/authorized_keys}
+GOOD=${GUARD_GOOD:-/data/patronus-net/last-good}; T=${GUARD_TMP:-/tmp}
+log() { logger -p daemon.warning -t patronus-config-guard "$*" 2>/dev/null; echo "config-guard: $*"; }
+mark() { echo "$(cut -d' ' -f1 /proc/uptime) $*" >> $T/boot-times; }
+up() { cut -d. -f1 /proc/uptime; }
+ok_env() { # file: parses, and every network in AP_SSIDS has a name and a passphrase of 8-63 characters (or 64 hex digits)
+  [ -s "$1" ] || return 1
+  sh -n "$1" 2>/dev/null || return 1
+  ( . "$1" >/dev/null 2>&1 || exit 1
+    for s in $AP_SSIDS; do eval "n=\${SSID_$s:-} k=\${KEY_$s:-}"; [ -n "$n" ] || exit 1
+      eval "g=\${SEC_$s:-wpa2}"; [ "$g" = open ] && continue
+      l=${#k}; [ "$l" -ge 8 ] && [ "$l" -le 64 ] || exit 1; done
+    exit 0 ) ; }
+ok_keys() { # file: at least one line that looks like a public key (type, base64 blob)
+  [ -s "$1" ] && awk 'BEGIN{n=0} /^[ \t]*#/ {next} { for (i = 1; i < NF; i++) if ($i ~ /^(ssh-|ecdsa-|sk-)/ && $(i+1) ~ /^[A-Za-z0-9+\/=]+$/ && length($(i+1)) > 40) { n++; break } } END{exit n ? 0 : 1}' "$1"; }
+put() { # SRC DST: atomic copy (same directory, fsync, rename), mode and owner of DST kept when it exists
+  d=$(dirname "$2"); mkdir -p "$d" 2>/dev/null; tmp="$2.guard-new"
+  cp "$1" "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+  if [ -e "$2" ]; then chmod --reference="$2" "$tmp" 2>/dev/null; chown --reference="$2" "$tmp" 2>/dev/null; else chmod 600 "$tmp"; fi
+  sync -f "$tmp" 2>/dev/null || sync
+  mv -f "$tmp" "$2" || { rm -f "$tmp"; return 1; }
+  sync -f "$d" 2>/dev/null; return 0; }
+restore() { # NAME FILE CHECK
+  g=$GOOD/$1
+  if $3 "$g"; then
+    [ -e "$2" ] && cp "$2" "$2.bad-$(up)" 2>/dev/null
+    if put "$g" "$2"; then log "$2 was missing or damaged: the last good copy is back"; mark "CONFIG-RESTORED $1"; return 0; fi
+  fi
+  log "$2 is missing or damaged and there is no good copy"; mark "CONFIG-DAMAGED-NO-COPY $1"; return 1; }
+snap() { # NAME FILE CHECK
+  $3 "$2" || return 1
+  cmp -s "$2" "$GOOD/$1" 2>/dev/null && return 0
+  mkdir -p "$GOOD" && chmod 700 "$GOOD" && put "$2" "$GOOD/$1" && { chmod 600 "$GOOD/$1"; return 0; }; return 1; }
+case "$1" in
+boot)
+  [ -e "$ENV" ] && ! ok_env "$ENV" && restore ap.env "$ENV" ok_env
+  if [ ! -e "$ENV" ] && [ -s "$GOOD/ap.env" ]; then restore ap.env "$ENV" ok_env; fi
+  [ -e "$KEYS" ] && ! ok_keys "$KEYS" && restore authorized_keys "$KEYS" ok_keys
+  [ ! -e "$KEYS" ] && [ -s "$GOOD/authorized_keys" ] && restore authorized_keys "$KEYS" ok_keys
+  # a leftover temp file of an interrupted write is never read; remove it
+  rm -f "$ENV.guard-new" "$KEYS.guard-new" "$ENV.new" 2>/dev/null
+  exit 0 ;;
+snapshot) snap ap.env "$ENV" ok_env; snap authorized_keys "$KEYS" ok_keys; exit 0 ;;
+use-last-good) ok_env "$GOOD/ap.env" || exit 1
+  cmp -s "$GOOD/ap.env" "$ENV" && exit 1     # the same file: nothing to try
+  restore ap.env "$ENV" ok_env ;;
+check) bad=0; ok_env "$ENV" || { echo "ap.env: missing or invalid"; bad=1; }; ok_keys "$KEYS" || { echo "authorized_keys: missing or no key"; bad=1; }; exit $bad ;;
+*) echo "usage: config-guard boot|snapshot|use-last-good|check" >&2; exit 2 ;;
+esac

@@ -3,6 +3,8 @@
 RESOLV=/tmp/resolv.conf.auto
 # during an address trial (ap-addr) the current addresses stay up next to the new lease
 keep() { for k in $(cat /run/patronus/ap-addr.keep 2>/dev/null); do ip addr add "$k" dev "$interface" 2>/dev/null; done; }
+# no lease: the unit stays reachable on its fallback addresses (ap-addr boot: last lease + link-local)
+fallback() { for k in $(cat /run/patronus/ap-addr.fallback 2>/dev/null); do ip addr add "$k" dev "$interface" 2>/dev/null; done; }
 case "$1" in
 bound|renew)
   ip addr flush dev "$interface" scope global 2>/dev/null
@@ -11,8 +13,13 @@ bound|renew)
   ip route del default dev "$interface" 2>/dev/null
   [ -n "$router" ] && for r in $router; do ip route add default via "$r" dev "$interface" metric ${metric:-10}; break; done
   : > $RESOLV; [ -n "$domain" ] && echo "search $domain" >> $RESOLV; for d in $dns; do echo "nameserver $d" >> $RESOLV; done
-  echo "$(cut -d' ' -f1 /proc/uptime) lease-$ip" >> /tmp/boot-times
+  [ "$1" = bound ] && echo "$(cut -d' ' -f1 /proc/uptime) lease-$ip" >> /tmp/boot-times
+  # the last lease is what the unit answers on if the router is gone at the next boot (written only when it changed)
+  l="$ip/${mask:-24} ${router%% *} $dns"
+  if [ -d /data ] && [ "$(cat /data/patronus-net/last-lease 2>/dev/null)" != "$l" ]; then
+    mkdir -p /data/patronus-net && echo "$l" > /data/patronus-net/last-lease.new && sync -f /data/patronus-net/last-lease.new 2>/dev/null && mv -f /data/patronus-net/last-lease.new /data/patronus-net/last-lease
+  fi
   ;;
-deconfig) ip addr flush dev "$interface" scope global 2>/dev/null; keep ;;
+deconfig) ip addr flush dev "$interface" scope global 2>/dev/null; keep; fallback ;;
 esac
 exit 0

@@ -2,6 +2,10 @@
 # Board network (both init systems: OpenRC patronus-board, systemd patronus-network.service): a wired dumb AP.
 #   br-lan = every Ethernet port; address by DHCP (busybox udhcpc) or AP_ADDR; then the access points (ap start).
 #   No DHCP server, no DNS server, no routing, no NAT.
+# NOTHING here may wait for the router, DHCP or the other access point (power-loss boot, 2026-12-10: the router VM boots slowly,
+# both APs came up at once and neither had Wi-Fi or ssh for 10+ minutes): every step is local and bounded; the address comes up
+# at once (static fallback, DHCP keeps retrying in the background, ap-addr), the Wi-Fi start is detached (ap-boot) and
+# starts hostapd from the last good config without scanning for or waiting for any other unit.
 . /etc/patronus/board.sh
 case "$1" in
 start)
@@ -13,10 +17,15 @@ start)
   # no physical ports (QEMU gate: virtio eth0): bridge what exists
   [ -n "$first" ] || for p in eth0; do [ -d /sys/class/net/$p ] && { ip link set $p up; ip link set $p master br-lan; }; done
   ip link set br-lan up
-  # address: AP_ADDR static or DHCP; an address change the web UI started but nobody confirmed is undone first
+  # a damaged settings file is replaced by the last good copy BEFORE anything reads it
+  [ -x /usr/libexec/patronus/config-guard ] && /usr/libexec/patronus/config-guard boot
+  # Wi-Fi first and detached: it needs no address, no router, no peer
+  echo "$(cut -d' ' -f1 /proc/uptime) wifi-requested" >> /tmp/boot-times
+  setsid /usr/libexec/patronus/ap-boot > /tmp/ap.log 2>&1 < /dev/null &
+  # address: AP_ADDR static, or the fallback address now and DHCP retried in the background; an address change the web UI
+  # started but nobody confirmed is undone first
   /usr/libexec/patronus/ap-addr boot
   # LEDs off when the device settings say so (device.env LEDS=off)
   /usr/libexec/patronus/leds apply > /dev/null 2>&1
-  /usr/libexec/patronus/ap start
   ;;
 esac

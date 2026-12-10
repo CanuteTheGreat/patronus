@@ -31,7 +31,8 @@
 # hostapds (DENY_ACL), `ap txpower` sets AP_TXPOWER24 / AP_TXPOWER5 ("auto" or dBm), `ap airtime` the airtime queue limit and
 # airtime fairness (AP_AQL, AP_AQL_LOW24/HIGH24, AP_AQL_LOW5/HIGH5, AP_ATF): all without a restart.
 # Test hooks: AP_RENDER_OUT (directory), AP_PHY24 / AP_PHY5 (phy names), AP_BOARD (board.sh path),
-#             AP_SYSFS (instead of /sys/class/ieee80211: <phy>/macaddress), AP_PHY_WAIT (seconds to wait for the phys).
+#             AP_SYSFS (instead of /sys/class/ieee80211: <phy>/macaddress), AP_PHY_WAIT (seconds to wait for the phys),
+#             AP_DRIVER_DIR (instead of /sys/module/ath11k_ahb: the "driver is loaded" test).
 . ${AP_BOARD:-/etc/patronus/board.sh}
 # safe mode after repeated Wi-Fi firmware crashes (wifi-guard, docs 12.6d): only the first SSID of AP_SSIDS on each radio
 WG=${AP_GUARD:-/usr/libexec/patronus/wifi-guard}
@@ -306,9 +307,13 @@ start_all() { # [BAND]: both radios, or only 5 / 24
   # channels other access points of this network use are scanned BEFORE the config is rendered (ACS then avoids them)
   if [ -x "$COORD" ]; then
     # both bands at once (two phys), so the scans cost the time of one
-    [ -n "$P5" ] && { [ -z "${1:-}" ] || [ "$1" = 5 ]; } && "$COORD" plan 5 "$P5" &
-    [ -n "$P24" ] && { [ -z "${1:-}" ] || [ "$1" = 24 ]; } && "$COORD" plan 24 "$P24" &
-    wait
+    # (wait for THESE two only: a bare `wait` also waits for every other background job of this shell, and `ap start` has
+    # started the Wi-Fi guard daemon (setsid ... run &) before it gets here when both radios are already registered:
+    # it never exits, so that boot never reached hostapd and the board service never finished: no Wi-Fi, no ssh)
+    pl=
+    [ -n "$P5" ] && { [ -z "${1:-}" ] || [ "$1" = 5 ]; } && { "$COORD" plan 5 "$P5" & pl="$pl $!"; }
+    [ -n "$P24" ] && { [ -z "${1:-}" ] || [ "$1" = 24 ]; } && { "$COORD" plan 24 "$P24" & pl="$pl $!"; }
+    [ -n "$pl" ] && wait $pl
   fi
   /usr/libexec/patronus/ap render | while read -r f phy n; do
     b=$(basename $f .conf)
@@ -372,7 +377,7 @@ start)
   [ -n "$AP_SSIDS" ] || { echo "ap: no AP_SSIDS configured (/etc/patronus/ap.env): Wi-Fi stays off"; exit 0; }
   find_phys
   if [ -n "$P24" ] && [ -n "$P5" ]; then start_all; exit 0; fi
-  if [ ! -d /sys/module/ath11k_ahb ] && [ -z "$P24$P5" ]; then
+  if [ ! -d "${AP_DRIVER_DIR:-/sys/module/ath11k_ahb}" ] && [ -z "$P24$P5" ]; then
     echo "ap: no Wi-Fi phy found (ath11k not loaded? see /tmp/insmod.log, /tmp/caldata.log)"; exit 0; fi
   # ath11k registers the radios only once the Q6 firmware is up (seconds after the module loads): wait in the
   # background so the rest of the boot (address, ssh, web UI) does not wait for Wi-Fi

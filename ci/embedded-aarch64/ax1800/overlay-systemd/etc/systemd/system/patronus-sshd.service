@@ -1,6 +1,7 @@
 [Unit]
 Description=OpenSSH server (Patronus embedded build, same sshd as the full tier)
-After=patronus-network.service
+# no After=patronus-network.service: ssh never waits for the network service, the router, DHCP or another unit
+Before=patronus-network.service
 
 [Service]
 Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin

@@ -1,0 +1,35 @@
+#!/bin/sh
+# ap-boot: the Wi-Fi start of a boot, DETACHED from the boot (board-network starts it with setsid and does not wait).
+#   hostapd comes up from the unit's own settings (/etc/patronus/ap.env, replaced by the last good copy when damaged:
+#   config-guard) with NO dependency on the router, DHCP or the other access point: no pre-start scan, no waiting for the
+#   other unit's channel (AP_COORD_NOPLAN; ap-coord's later check moves a radio by channel switch when two units collide).
+#   When no hostapd runs afterwards (a settings file that renders but does not start, a radio that was not ready) it retries
+#   every 30 s, alternating the current settings and the last good copy, until Wi-Fi is on air; every step is a line in
+#   /tmp/boot-times (kept by patronus-boot-logs). Once hostapd has run for AP_BOOT_GOOD s the settings become the last good copy.
+# Test hooks: AP_BOOT_AP (the ap command), AP_BOOT_RETRY (s between tries, 30), AP_BOOT_GOOD (s, 60), AP_BOOT_TRIES (most tries, 200).
+AP=${AP_BOOT_AP:-/usr/libexec/patronus/ap}; GUARD=${AP_BOOT_GUARD:-/usr/libexec/patronus/config-guard}
+T=${AP_BOOT_TMP:-/tmp}; RUN=${AP_BOOT_RUN:-/run}
+[ -r "${AP_BOARD:-/etc/patronus/board.sh}" ] && . "${AP_BOARD:-/etc/patronus/board.sh}" > /dev/null 2>&1   # (AP_BOOT_* knobs may sit in ap.env)
+mark() { echo "$(cut -d' ' -f1 /proc/uptime) $*" >> $T/boot-times; }
+log() { logger -t patronus-ap-boot "$*" 2>/dev/null; echo "ap-boot: $*"; }
+on_air() { for f in $RUN/hostapd-ap5.pid $RUN/hostapd-ap24.pid; do p=$(cat $f 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
+wants_wifi() { ( . ${AP_BOARD:-/etc/patronus/board.sh} >/dev/null 2>&1; [ -n "$AP_SSIDS" ] ); }
+n=0; alt=0
+while :; do
+  n=$((n + 1))
+  AP_COORD_NOPLAN=1 "$AP" start boot
+  # the radios may still be registering (ap start waits for them in the background): give the start time to show
+  i=0; while [ $i -lt ${AP_BOOT_WAIT:-100} ]; do on_air && break; sleep 1; i=$((i + 1)); done
+  if on_air; then mark "wifi-on-air try $n"; break; fi
+  wants_wifi || { mark "wifi-not-configured"; exit 0; }
+  mark "WIFI-START-FAILED try $n"; log "hostapd is not running after try $n"
+  [ "$n" -ge "${AP_BOOT_TRIES:-200}" ] && { mark "WIFI-GAVE-UP"; exit 1; }
+  # every other try with the last good settings
+  if [ $alt = 0 ] && [ -x "$GUARD" ] && "$GUARD" use-last-good; then alt=1; mark "wifi-retry-with-last-good-settings"
+  else alt=0; fi
+  sleep "${AP_BOOT_RETRY:-30}"
+done
+# on air: after AP_BOOT_GOOD s still running, these settings are the last good copy
+sleep "${AP_BOOT_GOOD:-60}"
+on_air && [ -x "$GUARD" ] && "$GUARD" snapshot && mark "settings-last-good"
+exit 0
