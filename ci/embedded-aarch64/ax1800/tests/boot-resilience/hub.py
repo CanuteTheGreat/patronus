@@ -18,7 +18,7 @@ def router_up():
     except Exception: return False
     if not s: return False
     if s[0] == "up": return True
-    if s[0] == "up-after" and len(s) == 3: return time.time() - os.stat(STATE).st_mtime >= float(s[1])
+    if s[0] == "up-after" and len(s) == 2: return time.time() - os.stat(STATE).st_mtime >= float(s[1])
     return False
 def csum(b):
     if len(b) % 2: b += b"\0"

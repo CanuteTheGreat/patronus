@@ -4,6 +4,7 @@ command=/usr/sbin/dropbear
 command_args="-F -R -p 22 -K 300 -b /etc/issue.net"
 supervisor=supervise-daemon
 respawn_delay=2
-depend() { need net; }
+# ssh never waits for the network service (power-loss boot 2026-12-10: nothing may gate ssh on the router, DHCP or an uplink)
+depend() { before net; }
 start_pre() { checkpath -d -m 0700 /etc/dropbear; }
 start_post() { echo "$(cut -d' ' -f1 /proc/uptime) dropbear-up" >> /tmp/boot-times; }

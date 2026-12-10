@@ -1,6 +1,6 @@
 [Unit]
 Description=Dropbear SSH server
-After=patronus-network.service
+Before=patronus-network.service
 
 [Service]
 Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
