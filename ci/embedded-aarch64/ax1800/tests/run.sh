@@ -1309,6 +1309,11 @@ AP_BOOT_AP=$P/ap AP_BOOT_GUARD=$P/guard AP_BOARD=$P/board.sh AP_BOOT_TMP=$P AP_B
 grep -q 'ap-boot.*&$' "$O/usr/libexec/patronus/board-network" && ! grep -q '^ *\(/usr/libexec/patronus/\)\?ap start' "$O/usr/libexec/patronus/board-network" && grep -q '^depend() { before net; }' "$D/overlay-openrc/etc/init.d/sshd" && ! grep -q 'need net' "$D/overlay-openrc/etc/init.d/sshd" \
   && ! grep -q 'After=patronus-network' "$D/overlay-systemd/etc/systemd/system/patronus-sshd.service" && ok "boot order: Wi-Fi start detached from board-network; ssh needs neither the network service nor an address (OpenRC and systemd)" || no "boot order: ssh/Wi-Fi gated by the network service"
 
+# the trial guard's network check: fallback addresses without a router are healthy (a dead router must not revert a trial image)
+G2=$A/guardnet; mkdir -p "$G2"; printf '#!/bin/sh\ncase "$*" in "-4 -o addr show") echo "2: br-lan    inet 169.254.0.16/16 scope link br-lan";; "-4 route show default") ;; esac\n' > "$G2/ip"; chmod +x "$G2/ip"
+sed -n '/^c_network() {/,/^}/p' "$O/usr/sbin/patronus-guard" > "$G2/fn.sh"
+[ "$(PATH=$G2:$PATH GUARD_NET_PING=gateway sh -c ". $G2/fn.sh; c_network && echo healthy")" = healthy ] && ok "patronus-guard: link-local fallback address and no default route = network check passes (the router being gone is not a failed image)" || no "patronus-guard c_network without router"
+
 # 3b. ath11k-caldata: writes the calibration to a writable path (the root is read-only), fails loudly when it cannot
 CD=$W/cal; mkdir -p "$CD/ro"; head -c 131072 /dev/urandom > "$CD/art"
 grep -q '^OUT=${CALDATA_OUT:-/run/firmware/' "$O/usr/libexec/patronus/ath11k-caldata" && ok "caldata: default output is under /run/firmware (tmpfs), not the squashfs root" \

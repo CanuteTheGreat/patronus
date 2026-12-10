@@ -15,7 +15,7 @@ Every scenario asserts, per unit, from the unit's own boot trail (/tmp/boot-time
 Scenarios: absent (router absent the whole run) late (absent 10 min, then appears) slow (router answers DHCP only after 2 min)
 order (power-on 25 s apart, both orders, router coming up meanwhile) phys (radios register 20 s after boot, as ath11k does)
 powercut (kill -9 both units, boot again from the same disks) damaged (power cut with ap.env cut in the middle of a line and
-authorized_keys empty: the last good copies come back) . Output: PASS/FAIL lines on stdout and OUTDIR/results.txt; exit 1 on a FAIL."""
+authorized_keys emptied: the last good copy comes back) . Output: PASS/FAIL lines on stdout and OUTDIR/results.txt; exit 1 on a FAIL."""
 import json, os, subprocess, sys, time, hashlib, re
 
 H = os.path.dirname(os.path.abspath(__file__))
@@ -222,7 +222,9 @@ def run_powercut(damaged):
             q = seen2[i].get("last")
             if not q: continue
             if damaged:
-                check("%s unit %d: damaged ap.env and authorized_keys replaced by the last good copies, identical to before" % (tag, i), q["md5"] == before.get(i) and "CONFIG-RESTORED ap.env" in q["times"] and "CONFIG-RESTORED authorized_keys" in q["times"], q["times"][-400:])
+                # (root's authorized_keys is also rewritten from the image's package-managed accounts at every boot by accounts-sync, atomically; either
+                # way the file must be the good one again)
+                check("%s unit %d: cut-off ap.env replaced by the last good copy, authorized_keys intact again, both identical to before" % (tag, i), q["md5"] == before.get(i) and "CONFIG-RESTORED ap.env" in q["times"], q["times"][-400:])
             else:
                 check("%s unit %d: settings identical after the cut" % (tag, i), q["md5"] == before.get(i))
             # the failed boot's trail survives the power cut: previous.log of the new boot is the cut boot's log with its service-start times

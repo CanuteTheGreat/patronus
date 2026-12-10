@@ -6,6 +6,9 @@
 # both APs came up at once and neither had Wi-Fi or ssh for 10+ minutes): every step is local and bounded; the address comes up
 # at once (static fallback, DHCP keeps retrying in the background, ap-addr), the Wi-Fi start is detached (ap-boot) and
 # starts hostapd from the last good config without scanning for or waiting for any other unit.
+# a damaged settings file is replaced by the last good copy BEFORE anything sources it (a half-written ap.env with an open quote
+# would end this shell at the `.` below: no bridge, no address, no Wi-Fi)
+[ "$1" = start ] && [ -x /usr/libexec/patronus/config-guard ] && /usr/libexec/patronus/config-guard boot
 . /etc/patronus/board.sh
 case "$1" in
 start)
@@ -17,8 +20,6 @@ start)
   # no physical ports (QEMU gate: virtio eth0): bridge what exists
   [ -n "$first" ] || for p in eth0; do [ -d /sys/class/net/$p ] && { ip link set $p up; ip link set $p master br-lan; }; done
   ip link set br-lan up
-  # a damaged settings file is replaced by the last good copy BEFORE anything reads it
-  [ -x /usr/libexec/patronus/config-guard ] && /usr/libexec/patronus/config-guard boot
   # Wi-Fi first and detached: it needs no address, no router, no peer
   echo "$(cut -d' ' -f1 /proc/uptime) wifi-requested" >> /tmp/boot-times
   setsid /usr/libexec/patronus/ap-boot > /tmp/ap.log 2>&1 < /dev/null &

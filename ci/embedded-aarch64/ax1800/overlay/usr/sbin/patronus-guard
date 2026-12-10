@@ -253,9 +253,12 @@ running() { for c in /proc/[0-9]*/comm; do [ "$(cat "$c" 2>/dev/null)" = "$1" ] 
 listening() { # port
   p=$(printf '%04X' "$1"); cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v p=":$p" '$2 ~ p"$" && $4=="0A" {f=1} END {exit !f}'; }
 c_network() {
-  a=$(ip -4 -o addr show scope global 2>/dev/null | head -1); [ -n "$a" ] || { echo "no IPv4 address"; return 1; }
+  # The unit's own network stack works when it holds an IPv4 address: a lease, or its fallback addresses (ap-addr: last lease + link-local)
+  # while the router is dead, slow or mid-upgrade. A trial image must not be reverted, and the previous image (without the boot hardening)
+  # booted again, because the ROUTER is not there: with no default route there is nothing to ping and that is not a failure.
+  a=$(ip -4 -o addr show 2>/dev/null | grep -v ' lo ' | head -1); [ -n "$a" ] || { echo "no IPv4 address"; return 1; }
   case "$GUARD_NET_PING" in none) return 0;; gateway) t=$(ip -4 route show default 2>/dev/null | awk '/via/ {print $3; exit}')
-    [ -n "$t" ] || { echo "no default route"; return 1; };; *) t=$GUARD_NET_PING;; esac
+    [ -n "$t" ] || return 0;; *) t=$GUARD_NET_PING;; esac
   ping -c1 -W "$GUARD_PING_TIMEOUT" "$t" >/dev/null 2>&1 || { echo "$t does not answer"; return 1; }
 }
 c_ssh() { listening "$GUARD_SSH_PORT" || { echo "nothing listens on tcp/$GUARD_SSH_PORT"; return 1; }; }
