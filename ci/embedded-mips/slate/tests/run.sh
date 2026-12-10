@@ -236,7 +236,7 @@ touch "$W/pi/kernel-trial"; t "patronus-init: a NOR-kernel trial boot does not c
 mkdir -p "$W/sut/sysupgrade-x"; printf 'hsqs-TAR' > "$W/sut/sysupgrade-x/root"; tar cf "$W/su.tar" -C "$W/sut" sysupgrade-x
 t "flash openwrt: from a sysupgrade tar" sh -c "'$F' openwrt '$W/su.tar' '' && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-TAR ]"
 mkdir -p "$W/cfgt/etc/config"; printf 'wireless' > "$W/cfgt/etc/config/wireless"; tar czf "$W/rec/real.tgz" -C "$W/cfgt" .; printf 'ssh-ed25519 AAAAtest owner\n' > "$W/ak"
-t "flash openwrt: the owner's current SSH keys are merged into the recovery config (identity survives the revert)" sh -c "PATRONUS_AUTHKEYS='$W/ak' '$F' openwrt '$W/rec/openwrt-root.squashfs' '$W/rec/real.tgz' && tar xzOf $W/pf/rd/sysupgrade.tgz ./etc/dropbear/authorized_keys | grep -q AAAAtest && tar xzOf $W/pf/rd/sysupgrade.tgz ./etc/config/wireless | grep -q wireless"
+t "flash openwrt: the owner's current SSH keys are merged into the recovery config (identity survives the revert)" sh -c "PATRONUS_AUTHKEYS='$W/ak' '$F' openwrt '$W/rec/openwrt-root.squashfs' '$W/rec/real.tgz' && tar xzOf $W/pf/rd/sysupgrade.tgz ./etc/dropbear/authorized_keys | grep AAAAtest >/dev/null && tar xzOf $W/pf/rd/sysupgrade.tgz ./etc/config/wireless | grep wireless >/dev/null"
 # after an OpenWrt sysupgrade, rootfs_data holds all free space (p4 -> sd1 on the real unit: ENOSPC, and the old
 # flash had already deleted rootfs_prev). Now: rootfs_data goes first and the rollback target survives.
 rm -rf "$FAKE_UBI"; mkdir -p "$FAKE_UBI"
