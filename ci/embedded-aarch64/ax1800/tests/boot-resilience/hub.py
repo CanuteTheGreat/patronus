@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """hub.py PORT STATEFILE [LEASES]: an L2 learning switch for QEMU `-netdev socket,connect=127.0.0.1:PORT` NICs (4-byte
-big-endian length + Ethernet frame) with an emulated ROUTER on it: ARP + DHCP server for 10.66.69.0/24, router at 10.66.69.1.
+big-endian length + Ethernet frame) with an emulated ROUTER on it: ARP + DHCP server for 10.77.5.0/24, router at 10.77.5.1.
 STATEFILE holds the router state, re-read every second:  "down" | "up" | "up-after N" (answers DHCP only N s after "up-after"
 was written).  Frames between the NICs (AP <-> AP) always pass, router or not.  Events go to stdout with a timestamp."""
 import socket, struct, sys, time, select, os, threading
 PORT = int(sys.argv[1]); STATE = sys.argv[2]
-RMAC = bytes.fromhex("0200000000a1"); RIP = bytes([10, 66, 69, 1]); MASK = bytes([255, 255, 255, 0])
+RMAC = bytes.fromhex("0200000000a1"); RIP = bytes([10, 77, 5, 1]); MASK = bytes([255, 255, 255, 0])
 leases = {}
 if len(sys.argv) > 3:
     for l in open(sys.argv[3]):
@@ -32,7 +32,7 @@ def ip_udp(src, dst, sp, dp, payload, dmac, smac):
 def dhcp_reply(req, mtype):
     chaddr = req[28:34]; ip = leases.get(chaddr)
     if ip is None:
-        ip = bytes([10, 66, 69, 100 + len(leases)]); leases[chaddr] = ip
+        ip = bytes([10, 77, 5, 100 + len(leases)]); leases[chaddr] = ip
     opts = bytes([53, 1, mtype, 54, 4]) + RIP + bytes([51, 4]) + struct.pack("!I", 600) + bytes([1, 4]) + MASK + bytes([3, 4]) + RIP + bytes([6, 4]) + RIP + bytes([255])
     bootp = struct.pack("!BBBBIHH4s4s4s4s16s64s128s", 2, 1, 6, 0, struct.unpack("!I", req[4:8])[0], 0, 0x8000, b"\0" * 4, ip, b"\0" * 4, b"\0" * 4, req[28:44], b"", b"") + b"\x63\x82\x53\x63" + opts
     return ip_udp(RIP, bytes([255] * 4), 67, 68, bootp, b"\xff" * 6, RMAC), ip

@@ -83,7 +83,7 @@ class Net:
                 "md5": p[4], "previous": p[5], "uptime": int(p[6].strip() or 0), "web": int(p[7].strip() or 0)}
     def watch(self, seconds, stagger=None, router_at=None, quick=None):
         """watch until `seconds` after the first power-on; returns per unit: first probe (ssh_at wall s from its power-on), the probe after the
-        first LIMIT s, the last probe, lease_at (wall s from power-on) and the time the unit first had a 10.66.69.x address"""
+        first LIMIT s, the last probe, lease_at (wall s from power-on) and the time the unit first had a 10.77.5.x address"""
         stagger = stagger or [0] * self.n; t0 = time.time(); seen = {i: {} for i in range(self.n)}
         while time.time() - t0 < seconds:
             el = time.time() - t0
@@ -104,7 +104,7 @@ class Net:
                 s["max_up"] = max(s.get("max_up", 0), p["uptime"])
                 if "first" not in s: s["first"] = p; s["ssh_at"] = w; log("[%s] unit %d ssh up %.1f s after power-on" % (self.tag, i, w))
                 if "at_limit" not in s and w >= LIMIT: s["at_limit"] = p
-                if any(a.startswith("10.66.69.") for a in p["addrs"]) and "lease_wall" not in s:
+                if any(a.startswith("10.77.5.") for a in p["addrs"]) and "lease_wall" not in s:
                     s["lease_wall"] = time.time(); s["lease_at"] = w; log("[%s] unit %d has a lease %s (%.1f s after power-on)" % (self.tag, i, p["addrs"], w))
                 s["last"] = p
             time.sleep(1)
@@ -144,7 +144,7 @@ def fallback_ok(tag, seen):
         q = seen[i].get("last")
         if q is None: check("%s unit %d: answers on a fallback address" % (tag, i), False, "no probe"); continue
         a = [x for x in q["addrs"] if x.startswith("169.254.")]
-        check("%s unit %d: answers on its fallback address while there is no lease" % (tag, i), bool(a) and not any(x.startswith("10.66.69.") for x in q["addrs"]), str(q["addrs"]))
+        check("%s unit %d: answers on its fallback address while there is no lease" % (tag, i), bool(a) and not any(x.startswith("10.77.5.") for x in q["addrs"]), str(q["addrs"]))
         addrs.append(a[0].split("/")[0] if a else None)
     return addrs
 
