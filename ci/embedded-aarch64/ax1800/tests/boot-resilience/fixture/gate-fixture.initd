@@ -16,6 +16,10 @@ start() {
 	d=$(cat /data/fixture/phys-delay 2>/dev/null || echo 0)
 	( sleep "$d"; for x in phy0:24 phy1:50; do mkdir -p /run/fake-sysfs/${x%%:*}; echo "02:00:00:00:${x##*:}:00" > /run/fake-sysfs/${x%%:*}/macaddress; done
 	  echo "$(cut -d' ' -f1 /proc/uptime) fixture-phys-registered" >> /tmp/boot-times ) > /dev/null 2>&1 < /dev/null &
+	# the control NIC is not a LAN port: where the firewall is live (netfilter kmods present) its default-drop input would cut the gate's ssh,
+	# so keep an accept for eth1 at the top of the input chain (patronus-web may re-apply the ruleset at any time)
+	( while :; do nft list chain inet patronus input 2>/dev/null | grep -q 'iifname "eth1" accept' \
+	    || nft insert rule inet patronus input iifname eth1 accept 2>/dev/null; sleep 1; done ) > /dev/null 2>&1 < /dev/null &
 	echo "$(cut -d' ' -f1 /proc/uptime) gate-fixture" >> /tmp/boot-times
 	return 0
 }
