@@ -90,6 +90,14 @@ openwrt)
   rmvol rootfs_prev; rmvol rootfs_data
   write_vol rootfs_new "$SRC"
   ubimkvol $UBI -N rootfs_data -m >/dev/null
+  # identity survives the revert: the recovery config is the snapshot from the day OpenWrt was last replaced, so the owner's
+  # current SSH login keys (the Patronus root's authorized_keys) are merged in; a failure keeps the plain snapshot
+  AK=${PATRONUS_AUTHKEYS:-/root/.ssh/authorized_keys}
+  if [ -n "$CFG" ] && [ -f "$CFG" ] && [ -s "$AK" ]; then
+    mkdir -p $T/cfgm && tar xzf "$CFG" -C $T/cfgm 2>/dev/null && mkdir -p $T/cfgm/etc/dropbear \
+      && cp "$AK" $T/cfgm/etc/dropbear/authorized_keys && chmod 600 $T/cfgm/etc/dropbear/authorized_keys \
+      && tar czf $T/cfg-merged.tgz -C $T/cfgm . && CFG=$T/cfg-merged.tgz && log "owner SSH keys merged into the OpenWrt recovery config"
+  fi
   if [ -n "$CFG" ] && [ -f "$CFG" ]; then
     mkdir -p $T/rd; mount -t ubifs "$(basename "$UBI"):rootfs_data" $T/rd; cp "$CFG" $T/rd/sysupgrade.tgz; sync; umount $T/rd
     log "OpenWrt config backup placed for restore at first boot"

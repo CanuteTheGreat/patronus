@@ -235,6 +235,8 @@ echo 2 > "$W/pi/.init-boot-attempts"; t "patronus-init: an old-format count (no 
 touch "$W/pi/kernel-trial"; t "patronus-init: a NOR-kernel trial boot does not count against the root" test "$(pi new-b)" = "1 new-b"; rm -f "$W/pi/kernel-trial"
 mkdir -p "$W/sut/sysupgrade-x"; printf 'hsqs-TAR' > "$W/sut/sysupgrade-x/root"; tar cf "$W/su.tar" -C "$W/sut" sysupgrade-x
 t "flash openwrt: from a sysupgrade tar" sh -c "'$F' openwrt '$W/su.tar' '' && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-TAR ]"
+mkdir -p "$W/cfgt/etc/config"; printf 'wireless' > "$W/cfgt/etc/config/wireless"; tar czf "$W/rec/real.tgz" -C "$W/cfgt" .; printf 'ssh-ed25519 AAAAtest owner\n' > "$W/ak"
+t "flash openwrt: the owner's current SSH keys are merged into the recovery config (identity survives the revert)" sh -c "PATRONUS_AUTHKEYS='$W/ak' '$F' openwrt '$W/rec/openwrt-root.squashfs' '$W/rec/real.tgz' && tar xzOf $W/pf/rd/sysupgrade.tgz ./etc/dropbear/authorized_keys | grep -q AAAAtest && tar xzOf $W/pf/rd/sysupgrade.tgz ./etc/config/wireless | grep -q wireless"
 # after an OpenWrt sysupgrade, rootfs_data holds all free space (p4 -> sd1 on the real unit: ENOSPC, and the old
 # flash had already deleted rootfs_prev). Now: rootfs_data goes first and the rollback target survives.
 rm -rf "$FAKE_UBI"; mkdir -p "$FAKE_UBI"
@@ -298,7 +300,12 @@ t "guard: unconfirmed boot reverts to OpenWrt and reboots" sh -c "'$G' arm; grep
 reset_g; touch "$W/gdata/.guard-auto"
 t "guard: unattended mode stays when the gateway answers" sh -c "FAKE_PING_RC=0 PATRONUS_GUARD_GW=192.0.2.1 '$G' arm && [ ! -e $W/calls ] && [ -f $W/run/patronus-good ]"
 reset_g; touch "$W/gdata/.guard-auto"
-t "guard: unattended mode reverts when the gateway is gone" sh -c "FAKE_PING_RC=1 PATRONUS_GUARD_GW=192.0.2.1 '$G' arm; grep -q 'flash openwrt' $W/calls"
+t "guard: unattended mode reverts when the gateway is gone for the whole uplink wait" sh -c "FAKE_PING_RC=1 PATRONUS_GUARD_UPLINK_WAIT=2 PATRONUS_GUARD_POLL=1 PATRONUS_GUARD_GW=192.0.2.1 '$G' arm; grep -q 'flash openwrt' $W/calls"
+reset_g; touch "$W/gdata/.guard-auto"
+# a house power cut: the Slate's Wi-Fi uplink comes back after the grace period. The fake ping fails twice, then answers.
+printf '#!/bin/sh\nn=$(cat %s/pingn 2>/dev/null || echo 0); echo $((n+1)) > %s/pingn; [ "$n" -ge 2 ]\n' "$W" "$W" > "$W/bin/ping-late"; chmod +x "$W/bin/ping-late"
+rm -f "$W/pingn"
+t "guard: proven unit with a late uplink stays (no revert after a power cut)" sh -c "PATH=$W/bin2:\$PATH; mkdir -p $W/bin2; cp $W/bin/ping-late $W/bin2/ping; PATRONUS_GUARD_UPLINK_WAIT=30 PATRONUS_GUARD_POLL=1 PATRONUS_GUARD_GW=192.0.2.1 '$G' arm && [ ! -e $W/calls ] && grep -q UPLINK-WAIT $W/run/patronus-guard.state && grep -q 'uplink wait' $W/run/patronus-guard.state && [ -f $W/run/patronus-good ]"
 reset_g; touch "$W/gdata/.guard-auto"
 t "guard: unattended mode without a gateway configured reverts" sh -c "FAKE_PING_RC=0 PATRONUS_GUARD_GW= '$G' arm; grep -q 'flash openwrt' $W/calls"
 

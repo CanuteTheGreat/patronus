@@ -2,8 +2,11 @@
 # patronus-guard: automatic way back to stock OpenWrt if a Patronus boot is not confirmed.
 #   arm   (rcS, every boot) wait GRACE seconds; then:
 #         - $RUN/patronus-good exists (an operator ran `patronus-guard ok`): stay
-#         - $DATA/.guard-auto exists (this unit was proven reachable before) AND the uplink gateway answers
-#           AND sshd listens: stay
+#         - $DATA/.guard-auto exists (this unit was proven reachable before) AND sshd listens AND the uplink gateway
+#           answers: stay. A proven unit whose gateway is silent is NOT reverted at once: its uplink may be a Wi-Fi
+#           client of access points that are themselves still down after a house power cut (the Slate's only uplink),
+#           so it keeps polling the gateway for UPLINK_WAIT seconds (default 12 h) and stays the moment it answers.
+#           Only after that window, or when sshd is not even listening, does it revert.
 #         - otherwise: patronus-flash openwrt (stock root + config backup) and reboot -> the box is OpenWrt again
 #         On a NOR-kernel TRIAL boot ($RUN/kernel-trial, written by `nor-kernel boot-check`) the same check decides the KERNEL:
 #         confirmed -> patronus-flash kernel-commit; not confirmed -> kernel-abort + reboot (the committed kernel boots again,
@@ -12,6 +15,8 @@
 # Test hooks (ci/embedded-mips/slate/tests): PATRONUS_GUARD_RUN, PATRONUS_GUARD_DATA, PATRONUS_FLASH, PATRONUS_REBOOT.
 BOARD=${PATRONUS_BOARD:-/etc/patronus/board.sh}; [ -f "$BOARD" ] && . "$BOARD"
 GRACE=${PATRONUS_GUARD_GRACE:-600}
+UPLINK_WAIT=${PATRONUS_GUARD_UPLINK_WAIT:-43200}   # proven unit, sshd up, gateway silent: keep polling this long before reverting
+POLL=${PATRONUS_GUARD_POLL:-60}
 GW=${PATRONUS_GUARD_GW:-$GUARD_GW}
 RUN=${PATRONUS_GUARD_RUN:-/tmp}
 DATA=${PATRONUS_GUARD_DATA:-/data}
@@ -25,8 +30,16 @@ arm)
   echo "$(date +%s) armed grace=${GRACE}s" > $RUN/patronus-guard.state
   sleep "$GRACE"
   if [ -f $RUN/patronus-good ]; then echo "boot confirmed by operator" >> $RUN/patronus-guard.state; trial_commit; exit 0; fi
-  if [ -f $DATA/.guard-auto ] && [ -n "$GW" ] && ping -c3 -W3 "$GW" >/dev/null 2>&1 && netstat -ltn 2>/dev/null | grep -q ':22 '; then
-    echo "auto: gateway + sshd ok" >> $RUN/patronus-guard.state; rm -f $DATA/.init-boot-attempts; touch $RUN/patronus-good; trial_commit; exit 0
+  if [ -f $DATA/.guard-auto ] && [ -n "$GW" ] && netstat -ltn 2>/dev/null | grep -q ':22 '; then
+    waited=0
+    while :; do
+      if ping -c3 -W3 "$GW" >/dev/null 2>&1; then
+        echo "auto: gateway + sshd ok${waited:+ (after ${waited}s of uplink wait)}" >> $RUN/patronus-guard.state; rm -f $DATA/.init-boot-attempts; touch $RUN/patronus-good; trial_commit; exit 0
+      fi
+      [ "$waited" -ge "$UPLINK_WAIT" ] && break
+      [ "$waited" = 0 ] && { echo "UPLINK-WAIT: gateway $GW silent, sshd up: staying up to ${UPLINK_WAIT}s (not reverting a proven unit for a dead uplink)" >> $RUN/patronus-guard.state; logger -t patronus-guard "gateway silent but sshd up: waiting up to ${UPLINK_WAIT}s before any revert" 2>/dev/null; }
+      sleep "$POLL"; waited=$((waited + POLL))
+    done
   fi
   if [ -f $RUN/kernel-trial ]; then # an unconfirmed trial kernel: back to the committed kernel, keep the root
     logger -t patronus-guard "trial kernel boot not confirmed within ${GRACE}s: aborting the kernel trial" 2>/dev/null

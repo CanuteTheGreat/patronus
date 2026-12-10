@@ -137,7 +137,7 @@ Speed is not measured: QEMU TCG on a fast host answered 96 page loads in 5 s; th
 Layout on the real unit: the stock OpenWrt 25.12.6 kernel (6.12.112, NOR) is untouched; the Patronus root is a squashfs in the
 UBI volume `rootfs` on the NAND, settings in its own volume `patronus_data`, the previous root in `rootfs_prev`. First install
 goes through `sysupgrade` (the tar carries OpenWrt fwtool metadata, `fwmeta.py`), later upgrades through `patronus-flash root`.
-`patronus-guard` reverts to stock OpenWrt (its root and config are inside the image) when a boot is not confirmed within 600 s;
+`patronus-guard` reverts to stock OpenWrt (its root and config are inside the image) when a boot is not confirmed within 600 s; (a unit already proven reachable, `.guard-auto`, whose sshd is up but whose Wi-Fi uplink gateway is silent is NOT reverted at 600 s: after a house power cut the access points it joins may still be down, so it polls up to `PATRONUS_GUARD_UPLINK_WAIT`, default 12 h, and stays once the gateway answers; and `patronus-flash openwrt` merges the Patronus root's current `/root/.ssh/authorized_keys` into the OpenWrt recovery config so a revert keeps the owner's ssh login)
 it fired once for real (a systemd build that froze as PID 1) and brought the unit back with no human.
 
 | Test | busybox init (p7) | systemd v262 (sd5) |
