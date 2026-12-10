@@ -39,7 +39,7 @@ SSH = ["ssh", "-i", KEY, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHosts
        "-o", "ConnectTimeout=3", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"]
 PROBE = ('cat /tmp/boot-times; echo ==; pgrep -x hostapd | wc -l; echo ==; ip -4 -o addr show br-lan | awk \'{print $4}\'; echo ==; '
          'wc -l < /tmp/hostapd-stub.log; echo ==; md5sum /etc/patronus/ap.env /root/.ssh/authorized_keys 2>&1; echo ==; '
-         'cat /data/patronus-boot-logs/previous.log 2>/dev/null | head -c 20000')
+         'cat /data/patronus-boot-logs/previous.log 2>/dev/null | head -c 20000; echo ==; cut -d. -f1 /proc/uptime; echo ==; netstat -ltn | grep -c ":443 "')
 
 class Net:
     """one hub + N units on it"""
@@ -74,13 +74,13 @@ class Net:
         except subprocess.TimeoutExpired: return None
         if r.returncode != 0: return None
         p = r.stdout.split("==\n")
-        if len(p) < 6: return None
+        if len(p) < 8: return None
         marks = {}
         for l in p[0].splitlines():
             m = re.match(r"^(\d+(?:\.\d+)?) (\S.*)$", l)
             if m: marks.setdefault(m.group(2).split(" ")[0], float(m.group(1)))
         return {"times": p[0], "marks": marks, "hostapd": int(p[1].strip() or 0), "addrs": p[2].split(), "stubstarts": int(p[3].strip() or 0),
-                "md5": p[4], "previous": p[5]}
+                "md5": p[4], "previous": p[5], "uptime": int(p[6].strip() or 0), "web": int(p[7].strip() or 0)}
     def watch(self, seconds, stagger=None, router_at=None, quick=None):
         """watch until `seconds` after the first power-on; returns per unit: first probe (ssh_at wall s from its power-on), the probe after the
         first LIMIT s, the last probe, lease_at (wall s from power-on) and the time the unit first had a 10.66.69.x address"""
@@ -94,9 +94,14 @@ class Net:
                     if el >= k: self.router(router_at.pop(k))
             for i in sorted(self.on):
                 if self.procs[i].poll() is not None: seen[i]["exited"] = True; continue
+                # every second until the 60 s mark is recorded, then every 5 s (TCG guests are slow enough already)
+                if "at_limit" in seen[i] and time.time() < seen[i].get("next", 0): continue
+                seen[i]["next"] = time.time() + 5
                 p = self.probe(i)
                 if p is None: continue
                 s = seen[i]; w = time.time() - self.on[i]
+                if p["uptime"] + 20 < s.get("max_up", 0): s["rebooted"] = True; log("[%s] unit %d REBOOTED ITSELF (uptime %d after %d)" % (self.tag, i, p["uptime"], s["max_up"]))
+                s["max_up"] = max(s.get("max_up", 0), p["uptime"])
                 if "first" not in s: s["first"] = p; s["ssh_at"] = w; log("[%s] unit %d ssh up %.1f s after power-on" % (self.tag, i, w))
                 if "at_limit" not in s and w >= LIMIT: s["at_limit"] = p
                 if any(a.startswith("10.66.69.") for a in p["addrs"]) and "lease_wall" not in s:
@@ -123,6 +128,14 @@ def boot_ok(tag, seen, i, n=2):
     check(lab + ": ssh up within %d s of power-on, no router/DHCP/peer" % LIMIT, ssh is not None and ssh <= LIMIT and s["ssh_at"] <= LIMIT + (0 if KVM else 90), "sshd mark %s s, first ssh %.1f s wall" % (ssh, s["ssh_at"]))
     check(lab + ": hostapd on both bands within %d s of power-on" % LIMIT, a5 is not None and a24 is not None and max(a5, a24) <= LIMIT, "ap5 %s s, ap24 %s s" % (a5, a24))
     check(lab + ": no boot step failed (no FAILED / WIFI-START-FAILED / NO-DATA in the trail)", not re.search(r"FAILED|NO-DATA|NO-OVERLAY|GAVE-UP", q["times"]), q["times"][-300:] if re.search(r"FAILED|NO-DATA|NO-OVERLAY|GAVE-UP", q["times"]) else "")
+
+def stable(tag, seen):
+    """whatever the router does, the unit keeps serving: it was never restarted by its health supervisor or the guard, ssh and the web UI answer"""
+    for i in sorted(seen):
+        q = seen[i].get("last")
+        if q is None: continue
+        check("%s unit %d: never rebooted itself while the router was gone (health supervisor / boot guard)" % (tag, i), not seen[i].get("rebooted"), "uptime %s" % q["uptime"])
+        check("%s unit %d: web UI listening on 443 without a router" % (tag, i), q["web"] > 0)
 
 def fallback_ok(tag, seen):
     """no lease: every unit has an address, and they reach each other on it"""
@@ -152,7 +165,7 @@ def run_absent():
     try:
         seen = net.watch(150)
         for i in range(2): boot_ok("router absent all run", seen, i)
-        addrs = fallback_ok("router absent all run", seen); peer_ping(net, "router absent all run", addrs)
+        addrs = fallback_ok("router absent all run", seen); peer_ping(net, "router absent all run", addrs); stable("router absent all run", seen)
         for i in range(2):
             q = seen[i].get("last")
             if q: check("router absent all run unit %d: Wi-Fi still up after 150 s with no upstream" % i, q["hostapd"] == 2 and q["stubstarts"] == 2, "running %s starts %s" % (q["hostapd"], q["stubstarts"]))
@@ -170,7 +183,7 @@ def run_late():
         # reference: the moment the router came up = lease time minus its lag; use the hub log
         up_wall = net_router_up_wall(net)
         check("router absent %d s: no lease before the router came up" % LATE, all("lease_wall" not in seen[i] or seen[i]["lease_wall"] >= up_wall for i in range(2)))
-        converged("router absent %d s then up" % LATE, net, seen, up_wall)
+        converged("router absent %d s then up" % LATE, net, seen, up_wall); stable("router absent %d s then up" % LATE, seen)
     finally: net.stop()
 
 def net_router_up_wall(net): return os.stat(net.state).st_mtime
@@ -185,6 +198,7 @@ def run_slow():
             s = seen[i]; check("slow router unit %d: lease once the router answers (<= %d s after it)" % (i, 120 + LEASE_WITHIN), "lease_at" in s and s["lease_at"] <= 120 + LEASE_WITHIN + 5, str(s.get("lease_at")))
             q = s.get("last")
             if q: check("slow router unit %d: hostapd kept running" % i, q["hostapd"] == 2 and q["stubstarts"] == 2)
+        stable("slow router", seen)
     finally: net.stop()
 
 def run_order():
