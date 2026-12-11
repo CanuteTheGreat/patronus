@@ -2030,18 +2030,21 @@ reset after 104 s (about 2 min including the 30 s boot); the immediate-bite prog
 at once. `bootstatus` stays 0 after a reset (the status register is lost), so a watchdog reset is recognised by elimination:
 the `running` marker is left behind and no `PATRONUS-RESET self-reboot` / guard event explains it.
 
-Armed from the first second: the bootloader script (v2) arms the watchdog on **every** boot, not only trial boots
-(`pat_idle`: `watchdog.open_timeout=240` on the kernel line, `GUARD_WATCHDOG_ALWAYS=1`), and the kernel pings it until
-`patronus-health` opens `/dev/watchdog` (about 20 s into the boot) or 240 s pass. Before this a stalled boot (OpenRC stuck before
-the supervisor starts: network up, no listeners) had no watchdog at all and stayed hung until someone cut the power.
+Armed when the AP is serving, not from the first second (section 12.24): `patronus-health` opens `/dev/watchdog` only once sshd answers
+with its banner and, when Wi-Fi is configured, hostapd runs and every BSS is enabled. Before that the bootloader's boot-count rollback
+is the safety net (trial boots), so an image that never gets going is reverted rather than reset in a loop. The bootloader does
+**not** arm the watchdog on ordinary boots (an earlier draft did, with `watchdog.open_timeout`; it is gone).
 
-Limits: (1) a stall inside U-Boot itself before `pat_boot` runs is not covered; (2) the 30 s bootloader window and the 15 s
+Limits: (1) a hang between power-on and the arming point (U-Boot, the early boot, OpenRC before sshd/hostapd) is covered only on
+trial boots, by the bootloader's watchdog and boot count; on a confirmed image it waits for the next power cut; (2) the 30 s bootloader window and the 15 s
 runtime window are spinning-CPU times, the idle worst case is ~7x; (3) the stock kernel has no soft-lockup/hung-task detector
 (`CONFIG_SOFTLOCKUP_DETECTOR`, `DETECT_HUNG_TASK`, `PSTORE` are off), so a task hang with a running scheduler is judged only by the
 supervisor's checks; enabling them is a kernel rebuild (`ci/embedded-openwrt/patches/<kver>/config-ax1800`), not done here;
 (4) there is no pstore, so the cause of a reset is not in RAM: the `/data` checkpoint plus the event lines below are the record.
 
 Log lines for alerting (syslog tag `patronus-health` / `patronus-guard`, shipped by the Rustinion agent): `PATRONUS-RESET
+feed-stop` (a failure no restart fixed and the reboot policy refused: the supervisor stops feeding), `PATRONUS-REVERT after 3 unclean boots`
+(the previous image was requested), `PATRONUS-RESET
 unclean-boot` (previous boot ended without a clean stop: watchdog bite, kernel hang or power cut), `PATRONUS-RESET self-reboot: <why>`
 (the supervisor rebooted), `PATRONUS-RESET hard-reboot` (a shutdown hung and was ended by sysrq b), `PATRONUS-REVERT reverted: trial of <build>
 failed ...` (the bootloader restored the previous image).
@@ -2126,3 +2129,38 @@ DHCP answering only after 2 minutes; power-on 25 s apart in both orders; radios 
 Each asserts ssh and both bands within 60 s of power-on, fallback-address reachability (the units ping each other without a router), a lease within 45 s of
 the router returning, hostapd never restarted by that, no self-reboot by the health supervisor, and the cut boot's trail in `previous.log`.
 Before the fix the same scenarios (hogs10 image of 2026-12-06, router absent, two units at once): no ssh and no hostapd on either unit in 480 s.
+
+### 12.24 Self-recovery: the watchdog is armed by a serving AP, a feed stop ends in a reset, repeated resets end in the previous image (2026-12-10, branch `ap-wdog/r3-land`)
+
+Rules (owner, 2026-12-10: "APs that recover by themselves"):
+
+1. **Armed only after sshd and hostapd are up.** `patronus-health` (`ci/embedded-common/health`) opens `/dev/watchdog` in the first round in
+   which port 22 answers `SSH-` and, with Wi-Fi configured (`AP_SSIDS` in `ap.env` and a radio present), hostapd runs and every BSS is
+   `ENABLED`. A boot that hangs before that is not a watchdog case: trial boots have the bootloader's own watchdog and boot count
+   (12.16); a confirmed image that never starts hostapd is simply not armed (the supervisor still restarts services and reboots on its
+   own policy).
+2. **Fed only while the LOCAL health holds.** The feeder runs every 3 s from the supervisor loop, which checks sshd's banner, the web
+   port, `iw dev`, every hostapd BSS and `MemAvailable`. Nothing in it looks at the router, the uplink, DHCP, the other AP or the
+   monitoring server (the Rustinion trial check of the first draft is opt-in now: `GUARD_CHECKS=... rustinion`). A failure that restarts cannot fix ends in
+   a reboot; when the reboot policy refuses it (back-off, loop breaker), the supervisor **stops feeding** (`PATRONUS-RESET feed-stop`) and the
+   board resets by itself (about 15 s for a spinning kernel, up to ~2 min idle, section 12.16 numbers). A healthy round feeds again.
+3. **N failed resets end in the previous image.** Each start that finds the `running` marker of a boot that did not stop cleanly
+   (watchdog bite, kernel hang, our own reboot, power cut) adds one to a per-build streak on `/data/patronus-health/unclean-boots`.
+   The third (`HEALTH_UNCLEAN_REVERT`) runs `patronus-guard rollback` (bootloader state `revert`, the kept `kernel_prev`/`rootfs_prev` are copied back
+   by U-Boot) and restarts: `PATRONUS-REVERT after 3 unclean boots`. 600 s of uninterrupted health with the watchdog armed
+   (`HEALTH_HOLD`) clears the streak; a different build starts at 0; trial boots are the bootloader's business. With no previous image the
+   supervisor does not starve the watchdog (no reset loop): software recovery only, `no-revert` marker. Three power cuts in a row
+   inside ten minutes of boot look the same as three hangs and also revert to the previous (known good) image.
+4. **The installer never depends on the feeder.** Installs run at the start of the next boot, before any service: no watchdog is armed
+   then, so none is fed. Only a TRIAL boot (bootloader-armed) that installs another image (`--no-rollback`) takes the device over, from the
+   RAM copy and through the RAM musl loader (`/mnt/lib/ld-musl-*.so.1 --library-path /mnt/lib /mnt/bin/busybox watchdog`): a feeder from the old
+   root pins its squashfs and stage2's `ubiblock -r` failed "still busy" (2026-12-10, ap-flash-now-1210). Its failure never fails the install,
+   and a power cut mid-write ends in the bootloader putting the previous image back (the trial is armed before anything is written).
+
+Tests: host (`ci/embedded-common/tests/health-test.sh`: arm gate with sshd down / hostapd missing / Wi-Fi off, feed stop and resume, the streak,
+its reset, no-previous-image); QEMU gate with a real U-Boot (`rollback-gate.sh`, OpenRC; QEMU virt has no watchdog, so the root carries
+`tests/wdog/fakewdt`, a FIFO that arms on open and resets the machine when no byte arrives for 45 s: the semantics, not the qcom_wdt hardware, which
+12.16 measured on the unit): `wd-feed` (armed after sshd+hostapd, fed for more than two timeouts, never bites), `wd-gate` (hostapd broken: never
+armed), `wd-router` (default route and DHCP client gone: still fed), `wd-hostapd` (killed: restarted, fed; unrestartable: the box reboots itself and returns),
+`wd-hang` (userspace stopped: the bite resets, `PATRONUS-RESET unclean-boot` reported), `wd-revert` (a confirmed image that hangs after every start:
+three bites, then the previous image, byte for byte), `wd-cut` (power cut half-way through the image write: the old image returns after the trial boots).

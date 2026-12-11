@@ -28,6 +28,10 @@ umask 027
 : "${HEALTH_MIN_UPTIME:=120}"        # s after boot before any check can fail (services and radios are still starting)
 : "${HEALTH_HARD_REBOOT_AFTER:=90}" "${HEALTH_SYSRQ:=/proc/sysrq-trigger}"
 : "${HD:=/run/hostapd}" "${HR:=/run}"
+# Watchdog policy (ap-wdog): armed only once sshd and hostapd (when Wi-Fi is configured) are up, fed only while the LOCAL checks hold, never
+# dependent on the router, the uplink or the other AP. HEALTH_UNCLEAN_REVERT unclean boots in a row (reset, self-reboot, power cut) without
+# HEALTH_HOLD healthy seconds in between -> the previous Patronus image is requested (patronus-guard rollback) and the box restarts into it.
+: "${HEALTH_UNCLEAN_REVERT:=3}" "${HEALTH_HOLD:=600}" "${HEALTH_GUARD:=/usr/sbin/patronus-guard}" "${HEALTH_APENV:=/etc/patronus/ap.env}"
 mkdir -p "$HEALTH_RUN" 2>/dev/null
 
 up() { cut -d. -f1 /proc/uptime; }
@@ -57,7 +61,19 @@ wdt_open() {
   exec 8>"$HEALTH_WDT" || return 1
   WDT_OK=1
 }
-feed() { [ "$WDT_OK" = 1 ] && [ -z "${NOFEED:-}" ] && { printf . >&8; } 2>/dev/null; return 0; }
+feed() { [ "$WDT_OK" = 1 ] && [ -z "${NOFEED:-}" ] && [ -z "${STARVE:-}" ] && { printf . >&8; } 2>/dev/null; return 0; }
+# armed only when the services a client and an operator depend on are up: boot hangs before that are the bootloader's boot-count rollback
+# (trial boots) and must not become a reset loop of an image that never got going
+wdt_ready() {
+  chk_tcp 22 || return 1
+  case "$HEALTH_WIFI" in 0) return 0 ;; esac
+  wifi_expected || return 0
+  [ -f "$HR/hostapd-ap24.pid" ] || [ -f "$HR/hostapd-ap5.pid" ] || return 1
+  for b in 24 5; do [ -f "$HR/hostapd-ap$b.pid" ] && { chk_band "$b" || return 1; }; done
+  return 0
+}
+# Wi-Fi is expected when ap.env lists SSIDs and the board has a radio (the boot guard asks the same)
+wifi_expected() { [ -f "$HEALTH_APENV" ] && ( . "$HEALTH_APENV" >/dev/null 2>&1; [ -n "${AP_SSIDS:-}" ] ) 2>/dev/null && ls "${HEALTH_SYSWIFI:-/sys/class/ieee80211}"/ 2>/dev/null | grep . >/dev/null; }
 wdt_close() { [ "$WDT_OK" = 1 ] && { printf V >&8; exec 8>&-; } 2>/dev/null; WDT_OK=0; }
 
 # run a command with a hard time limit while still feeding the watchdog; returns its status (124 on timeout)
@@ -229,7 +245,7 @@ idle_feed() {
 round() {
   [ -f "$HEALTH_RUN/rebooting" ] && return 0
   # the trial-boot guard holds /dev/watchdog until it confirms the new image: take over as soon as it lets go
-  if [ "$WDT_OK" = 0 ] && [ "$WDT_WANT" = 1 ] && wdt_open; then event "hardware watchdog armed (${HEALTH_WDT_TIMEOUT}s), fed by this supervisor (after the boot guard released it)"; fi
+  if [ "$WDT_OK" = 0 ] && [ "$WDT_WANT" = 1 ] && wdt_ready && wdt_open; then event "hardware watchdog armed (${HEALTH_WDT_TIMEOUT}s) after sshd and hostapd came up, fed by this supervisor"; fi
   feed
   if [ "$(up)" -lt "$HEALTH_MIN_UPTIME" ] && [ -z "${HEALTH_NO_GRACE:-}" ]; then echo "$(up) grace" > "$HEALTH_RUN/beat"; return 0; fi
   if [ -f "$HEALTH_RUN/unclean" ]; then
@@ -261,8 +277,40 @@ round() {
     settle
   done
   echo "$(up) $summary" > "$HEALTH_RUN/beat"
-  [ -n "$needreboot" ] && do_reboot "$needreboot"
+  if [ -n "$needreboot" ]; then
+    # a failure no restart could fix: reboot; when the reboot policy refuses it (backoff, loop breaker) the watchdog is NOT fed any more, so the
+    # box resets anyway (after N such resets in a row the previous image is requested) - unless there is no previous image to fall back on
+    if ! do_reboot "$needreboot" && [ ! -f "$HEALTH_STATE/no-revert" ]; then STARVE=1; event "PATRONUS-RESET feed-stop: $needreboot (reboot policy: $REASON_NO); the watchdog is no longer fed"; fi
+  elif [ "$summary" = ok ]; then
+    STARVE=
+    # healthy round: the unclean-boot streak ends after HEALTH_HOLD s of uninterrupted health with the watchdog armed
+    [ "$WDT_OK" = 1 ] && [ -z "${HEALTHY_SINCE:-}" ] && HEALTHY_SINCE=$(up)
+    [ -n "${HEALTHY_SINCE:-}" ] && [ $(( $(up) - HEALTHY_SINCE )) -ge "$HEALTH_HOLD" ] && [ -f "$HEALTH_STATE/unclean-boots" ] && { rm -f "$HEALTH_STATE/unclean-boots"; event "healthy for ${HEALTH_HOLD}s: unclean-boot streak cleared"; }
+  else HEALTHY_SINCE=
+  fi
   return 0
+}
+
+# unclean_boot_check: called once at start. `running` still present = the last boot did not stop cleanly (hardware reset, kernel hang,
+# power cut, our own reboot). The streak is kept per build on /data; at HEALTH_UNCLEAN_REVERT the previous image is requested.
+unclean_boot_check() {
+  persist || return 0
+  b=$(sed -n 's/^BUILD=//p' /etc/patronus-release 2>/dev/null | head -1); f=$HEALTH_STATE/unclean-boots
+  n=0; [ -f "$f" ] && [ "$(sed -n 1p "$f")" = "$b" ] && n=$(sed -n 2p "$f")
+  [ -f "$HEALTH_RUN/unclean" ] || return 0
+  [ -f "${HEALTH_GUARD_TRIAL:-/run/patronus/guard-trial}" ] && return 0   # a trial boot belongs to the bootloader's own counter (revert after its attempts)
+  n=$(( ${n:-0} + 1 )); printf '%s\n%s\n' "$b" "$n" > "$f"; sync -f "$f" 2>/dev/null
+  event "unclean boot $n of $HEALTH_UNCLEAN_REVERT before the previous image is requested"
+  [ "$n" -ge "$HEALTH_UNCLEAN_REVERT" ] || return 0
+  if [ -x "$HEALTH_GUARD" ] && o=$("$HEALTH_GUARD" rollback 2>&1); then
+    rm -f "$f"; event "PATRONUS-REVERT after $n unclean boots in a row: previous image requested; restarting into it"
+    : > "$HEALTH_RUN/rebooting"; "$HEALTH_REBOOT" >/dev/null 2>&1 8>&- 7>&- &
+    ( "$HEALTH_SLEEP" "$HEALTH_HARD_REBOOT_AFTER"; echo b > "$HEALTH_SYSRQ" ) >/dev/null 2>&1 8>&- 7>&- &
+    NOFEED=1
+  else
+    # no previous image (or no bootloader script): keep running, and keep the watchdog fed so the box is not reset in a loop
+    : > "$HEALTH_STATE/no-revert"; event "no previous image to fall back on (${o:-guard missing}): software recovery only"
+  fi
 }
 
 case "${1:-}" in
@@ -274,8 +322,8 @@ case "${1:-}" in
     [ -f "$HEALTH_STATE/running" ] && : > "$HEALTH_RUN/unclean"
     persist && date '+%Y-%m-%d %H:%M:%S' > "$HEALTH_STATE/running"
     WDT_WANT=1
-    if wdt_open; then event "hardware watchdog armed (${HEALTH_WDT_TIMEOUT}s), fed by this supervisor"
-    else event "hardware watchdog busy or not available (${HEALTH_WDT}); software recovery only, retried every round"; fi
+    unclean_boot_check
+    [ -e "$HEALTH_WDT" ] || event "no hardware watchdog (${HEALTH_WDT}): software recovery only"
     # a clean stop disarms the watchdog and clears the unclean-boot marker; during our own reboot the watchdog stays armed
     trap '[ -f "$HEALTH_RUN/rebooting" ] || { wdt_close; rm -f "$HEALTH_STATE/running"; }; exit 0' TERM INT
     while :; do round; idle_feed; done ;;

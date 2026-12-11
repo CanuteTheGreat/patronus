@@ -41,6 +41,8 @@ H="sh $D/health"
 # the restart shim needs an executable /etc/init.d/sshd: run the supervisor with that path rewritten for the test
 sed "s#/etc/init.d/#$W/init.d/#" "$D/health" > "$W/health"; H="sh $W/health"; : > "$W/init.d/sshd"; chmod +x "$W/init.d/sshd"
 
+# wait up to $2 s for $1 to appear in the supervisor's event log
+waitev() { i=0; while [ "$i" -lt "$2" ]; do grep -q "$1" "$W/state/events.log" 2>/dev/null && return 0; sleep 1; i=$((i+1)); done; return 1; }
 rounds() { n=$1; while [ "$n" -gt 0 ]; do $H once 2>/dev/null; n=$((n-1)); done; }
 
 # 1 healthy
@@ -102,15 +104,72 @@ printf '#!/bin/sh\nexit 143\n' > "$W/bin/iw"
 ( export HEALTH_WIFI=auto HD="$W/hd" HR="$W/hr" HEALTH_WIFI_FAILS=2 HEALTH_RESTARTS=1; rounds 3 )
 grep -q 'check nl80211 failing' "$W/state/events.log" && ok "a hung nl80211 (iw timeout) counts as failure" || no "hung iw not detected"
 
-# the watchdog is held by the trial-boot guard at start: run keeps going without it, then takes it over once released
+# the watchdog (ap-wdog): armed only after sshd (and hostapd when Wi-Fi is configured) are up; held by the trial-boot guard -> taken over once released
 rm -f "$W/bin/iw" "$W/state/events.log" "$W/state/running"; rm -rf "$W/run/"* "$W/wdt"; mkdir "$W/wdt"; : > "$W/ssh-up"
 ( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=1 HEALTH_WDT_TIMEOUT=30; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" )
-sleep 3
-grep -q 'busy or not available' "$W/state/events.log" && ok "busy watchdog: supervisor starts without it" || no "busy watchdog not reported"
+sleep 8
+! grep -q 'watchdog armed' "$W/state/events.log" 2>/dev/null && ok "busy watchdog: supervisor runs without it" || no "armed a busy watchdog?"
 rmdir "$W/wdt"; : > "$W/wdt"
-sleep 4
+waitev 'armed (30s) after sshd and hostapd came up' 25
 kill "$(cat "$W/daemon.pid")" 2>/dev/null
-grep -q 'after the boot guard released it' "$W/state/events.log" && ok "watchdog taken over once the guard lets go" || no "watchdog never taken over"
+grep -q 'armed (30s) after sshd and hostapd came up' "$W/state/events.log" && ok "watchdog taken over once the guard lets go (and sshd is up)" || no "watchdog never taken over"
+
+# arm gate: sshd down at boot -> the watchdog is not armed (a boot that never got going is the bootloader's business), it arms when sshd comes up
+rm -f "$W/state/events.log" "$W/state/running" "$W/ssh-up"; rm -rf "$W/run/"* "$W/wdt"; : > "$W/wdt"
+( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=1 HEALTH_WDT_TIMEOUT=30 HEALTH_FAILS=99; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" )
+sleep 9
+! grep -q 'watchdog armed' "$W/state/events.log" 2>/dev/null && [ ! -s "$W/wdt" ] && ok "arm gate: sshd down -> watchdog not armed, nothing written to it" || no "armed before sshd was up"
+: > "$W/ssh-up"; waitev 'watchdog armed' 25
+grep -q 'watchdog armed' "$W/state/events.log" && ok "arm gate: armed once sshd answers" || no "not armed after sshd came up"
+kill "$(cat "$W/daemon.pid")" 2>/dev/null
+
+# arm gate with Wi-Fi configured: no hostapd pidfile -> not armed; hostapd up -> armed
+rm -f "$W/state/events.log" "$W/state/running"; rm -rf "$W/run/"* "$W/wdt" "$W/hr" "$W/hd"; mkdir -p "$W/hr" "$W/hd"; : > "$W/wdt"; : > "$W/ssh-up"
+printf 'AP_SSIDS="x"\n' > "$W/ap.env"; mkdir -p "$W/ieee80211/phy0"
+( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=1 HEALTH_WDT_TIMEOUT=30 HEALTH_WIFI=auto HEALTH_APENV="$W/ap.env" HEALTH_SYSWIFI="$W/ieee80211" HR="$W/hr" HD="$W/hd" HEALTH_MIN_UPTIME=0; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" )
+sleep 9
+! grep -q 'watchdog armed' "$W/state/events.log" 2>/dev/null && ok "arm gate: Wi-Fi configured but hostapd not up -> not armed" || no "armed without hostapd"
+kill "$(cat "$W/daemon.pid")" 2>/dev/null
+printf 'AP_SSIDS=""\n' > "$W/ap.env"; rm -f "$W/state/events.log" "$W/state/running"; rm -rf "$W/run/"*
+( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=1 HEALTH_WDT_TIMEOUT=30 HEALTH_WIFI=auto HEALTH_APENV="$W/ap.env" HEALTH_SYSWIFI="$W/ieee80211" HR="$W/hr" HD="$W/hd"; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" )
+waitev 'watchdog armed' 25; kill "$(cat "$W/daemon.pid")" 2>/dev/null
+grep -q 'watchdog armed' "$W/state/events.log" && ok "arm gate: Wi-Fi switched off by the admin -> armed on sshd alone" || no "never armed with Wi-Fi off"
+
+# feed stop: a failure that restarts cannot fix and whose reboot the policy refuses ends the feeding (the box resets on its own); healthy again -> feeding resumes
+rm -f "$W/state/events.log" "$W/state/running" "$W/state/no-revert" "$W/reboots-called"; rm -rf "$W/run/"* "$W/wdt"; : > "$W/wdt"; : > "$W/ssh-up"
+now=$(date +%s); printf '%s\n%s\n%s\n' $((now-60)) $((now-50)) $((now-40)) > "$W/state/reboots"
+( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=1 HEALTH_FEED=1 HEALTH_WDT_TIMEOUT=30 HEALTH_FAILS=1 HEALTH_RESTARTS=0 HEALTH_SETTLE=1; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" )
+waitev 'watchdog armed' 30; [ -s "$W/wdt" ] || sleep 3; rm -f "$W/ssh-up"
+waitev 'feed-stop' 60; s1=$(wc -c < "$W/wdt"); sleep 6; s2=$(wc -c < "$W/wdt")
+grep -q 'PATRONUS-RESET feed-stop' "$W/state/events.log" && [ "$s1" = "$s2" ] && [ "$s2" -gt 0 ] && ok "feed stop: refused reboot -> watchdog no longer fed ($s2 bytes, constant)" || no "feeding went on ($s1 -> $s2)"
+: > "$W/ssh-up"; sleep 20; s3=$(wc -c < "$W/wdt")
+[ "$s3" -gt "$s2" ] && ok "feed stop: recovers and feeds again once healthy" || no "feeding never resumed ($s2 -> $s3)"
+kill "$(cat "$W/daemon.pid")" 2>/dev/null; rm -f "$W/state/reboots"
+
+# unclean-boot streak: 3 unclean boots of one build in a row -> previous image requested + restart; each earlier one only counts
+cat > "$W/bin/patronus-guard" <<'S'
+#!/bin/sh
+echo "$*" >> "$W/guard-calls"; [ "$1" = rollback ] && [ ! -f "$W/no-prev" ]
+S
+chmod +x "$W/bin/patronus-guard"
+# stop the supervisor and wait until it is really gone (a TERM only takes effect once its current check finished)
+killd() { p=$(cat "$W/daemon.pid"); kill "$p" 2>/dev/null; i=0; while kill -0 "$p" 2>/dev/null && [ "$i" -lt 30 ]; do sleep 1; i=$((i+1)); done; }
+start_unclean() { echo "$1" > "$W/state/running"; ( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=1 HEALTH_GUARD="$W/bin/patronus-guard" HEALTH_GUARD_TRIAL="$W/no-trial" HEALTH_UNCLEAN_REVERT=3 HEALTH_HOLD=3; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" ); sleep 3; killd; }
+rm -f "$W/state/events.log" "$W/state/running" "$W/state/unclean-boots" "$W/state/no-revert" "$W/guard-calls" "$W/reboots-called" "$W/no-prev"; rm -rf "$W/run/"*; : > "$W/ssh-up"
+start_unclean x; start_unclean x
+[ ! -f "$W/guard-calls" ] && [ ! -f "$W/reboots-called" ] && ok "unclean streak: two unclean boots do not revert" || no "reverted too early"
+start_unclean x
+grep -q '^rollback' "$W/guard-calls" 2>/dev/null && [ -f "$W/reboots-called" ] && grep -q 'PATRONUS-REVERT after 3 unclean boots' "$W/state/events.log" && ok "unclean streak: the third requests the previous image and restarts" || no "no revert after 3 unclean boots"
+# healthy for HEALTH_HOLD clears the streak (a later single unclean boot starts at 1 again)
+rm -f "$W/state/events.log" "$W/state/running" "$W/state/unclean-boots" "$W/guard-calls" "$W/reboots-called"; rm -rf "$W/run/"*
+start_unclean x; start_unclean x
+rm -f "$W/state/running"; ( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=1 HEALTH_GUARD="$W/bin/patronus-guard" HEALTH_UNCLEAN_REVERT=3 HEALTH_HOLD=3; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" ); waitev 'streak cleared' 40; killd
+[ ! -f "$W/state/unclean-boots" ] && grep -q 'unclean-boot streak cleared' "$W/state/events.log" && ok "unclean streak: cleared after the healthy hold" || { no "streak not cleared"; tail -5 "$W/state/events.log" >&2; }
+# a trial boot is not counted here; no previous image -> keep running, keep feeding
+rm -f "$W/state/events.log" "$W/state/unclean-boots" "$W/guard-calls" "$W/reboots-called"; rm -rf "$W/run/"*; : > "$W/no-trial-marker"
+: > "$W/no-prev"; start_unclean x; start_unclean x; start_unclean x
+[ ! -f "$W/reboots-called" ] && [ -f "$W/state/no-revert" ] && ok "unclean streak: no previous image -> no restart, software recovery only" || no "restarted without a previous image"
+rm -f "$W/no-prev" "$W/state/no-revert"
 
 # 9 memory pressure: MemAvailable under the floor for HEALTH_MEM_FAILS rounds ends in a reboot; healthy memory does not
 printf 'MemTotal: 100000 kB\nMemAvailable: 1000 kB\n' > "$W/meminfo"; : > "$W/ssh-up"
@@ -122,7 +181,7 @@ printf 'MemTotal: 100000 kB\nMemAvailable: 90000 kB\n' > "$W/meminfo"; rm -f "$W
 # 10 the feeder runs every HEALTH_FEED s, not once per round: with a 1 s round and 1 s feed the watchdog file gets many writes
 rm -f "$W/state/events.log" "$W/state/running"; rm -rf "$W/run/"* "$W/wdt"; : > "$W/wdt"; : > "$W/ssh-up"
 ( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=6 HEALTH_FEED=1 HEALTH_WDT_TIMEOUT=15; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" )
-sleep 8; kill "$(cat "$W/daemon.pid")" 2>/dev/null
+sleep 18; kill "$(cat "$W/daemon.pid")" 2>/dev/null
 [ "$(wc -c < "$W/wdt")" -ge 6 ] && ok "watchdog fed every HEALTH_FEED seconds between rounds ($(wc -c < "$W/wdt") feeds in 8 s)" || no "feeder too slow ($(wc -c < "$W/wdt") bytes)"
 
 echo "health tests: $pass passed, $failn failed"

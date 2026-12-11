@@ -44,7 +44,7 @@ CD=${GUARD_CONF_DIR:-/etc/patronus}
 : "${GUARD_WINDOW:=300}"           # s after the early boot for all checks to pass on a trial boot
 : "${GUARD_INTERVAL:=5}"           # s between check rounds (also the watchdog feed interval)
 : "${GUARD_PASS_ROUNDS:=2}"        # consecutive passing rounds needed to confirm
-: "${GUARD_CHECKS:=network ssh web hostapd rustinion}"
+: "${GUARD_CHECKS:=network ssh web hostapd}"   # `rustinion` is opt-in: a check that needs the uplink or the server would revert an image because the router is away
 : "${GUARD_RUSTINION:=auto}"        # auto: a recent successful Rustinion poll is required only on a unit that has the agent installed; require / off
 : "${GUARD_RUSTINION_AGE:=300}"     # s: how old the last successful poll may be
 : "${GUARD_NET_PING:=gateway}"     # network check pings this: gateway (the default route's), none, or an address
@@ -55,9 +55,6 @@ CD=${GUARD_CONF_DIR:-/etc/patronus}
 : "${GUARD_HOSTAPD:=auto}"         # auto: binary must run; every configured radio must be up when Wi-Fi is on. require / off
 : "${GUARD_WATCHDOG:=1}"           # arm the hardware watchdog on trial boots (bootloader + userspace feeder)
 : "${GUARD_WATCHDOG_TIMEOUT:=30}"  # s of a SPINNING cpu (U-Boot, early kernel); the APCS counter runs ~7x slower with all CPUs idle (measured 2026-12-06)
-: "${GUARD_WATCHDOG_ALWAYS:=1}"    # 1: the bootloader arms the watchdog on EVERY boot, not only trial boots (a boot that stalls before patronus-health
-                                   #    starts, or a hang in the bootloader's own hand-off, then ends in a reset instead of staying hung)
-: "${GUARD_IDLE_KARGS:=watchdog.open_timeout=240}"   # kernel args of a non-trial boot: the kernel pings the armed watchdog until userspace opens it, at most this long
 : "${GUARD_REBOOT_GRACE:=90}"      # s for a clean restart after a failed trial before a forced one
 : "${GUARD_EVENTS_KEEP:=50}"
 # --- board (boot-guard.board) ---
@@ -85,7 +82,7 @@ CD=${GUARD_CONF_DIR:-/etc/patronus}
 : "${GUARD_UB_BOOTARGS:=bootargs}" # the variable the stock boot command builds the kernel command line from
 : "${GUARD_UB_ENV_ADDR:=}"         # RAM the copy primitives / save command may use for the environment (QEMU gate)
 : "${GUARD_RELEASE:=/etc/patronus-release}"
-: "${GUARD_ENV_VERSION:=2}"
+: "${GUARD_ENV_VERSION:=1}"
 DATA=${PATRONUS_DATA:-/data}
 U=${PATRONUS_UBI:-/dev/ubi0}
 RUN=${GUARD_RUN:-/run/patronus}
@@ -155,11 +152,7 @@ env_script() { # file: writes the "name value" lines
   echo "pat_ver $GUARD_ENV_VERSION"
   echo "pat_orig_bootcmd $orig"
   echo "bootcmd run pat_boot; $GUARD_UB_BOOT; run pat_failed; $rest"
-  idle=true; [ "$GUARD_WATCHDOG" = 1 ] && [ "$GUARD_WATCHDOG_ALWAYS" = 1 ] && [ -n "$GUARD_UB_WDT" ] && idle="setenv $B \${$B} $GUARD_IDLE_KARGS; run pat_wdt"
-  # three independent statements: what a revert (or a trial that ran out of boots and reverted) leaves behind is judged afterwards,
-  # because the first real-hardware revert (.10, 2026-12-06) showed that a command after `run pat_revert` inside the same if-block did not run
-  echo "pat_boot if test \"\${pat_state}\" = revert; then run pat_revert; fi; if test \"\${pat_state}\" = trial; then run pat_trial; fi; if test \"\${pat_state}\" != trial; then run pat_idle; fi"
-  echo "pat_idle $idle"
+  echo "pat_boot if test \"\${pat_state}\" = revert; then run pat_revert; elif test \"\${pat_state}\" = trial; then run pat_trial; fi"
   echo "pat_trial if itest \${pat_left} -gt 0; then setexpr pat_left \${pat_left} - 1; setexpr pat_boots \${pat_boots} + 1; run pat_save; setenv $B \${$B} patronus.trial=\${pat_boots}$ka; run pat_wdt; else setenv pat_state revert; run pat_save; run pat_revert; fi"
   echo "pat_revert echo patronus: restoring the previous image; run pat_vol && run pat_rd_r && run pat_rd_k && run pat_wr_r && run pat_wr_k && setenv pat_state reverted; if test \"\${pat_state}\" = revert; then setenv pat_state revert-failed; fi; run pat_save"
   # a trial image that does not boot: reset (the next boot counts). A revert that failed in this boot is NOT retried
