@@ -1,0 +1,6 @@
+#!/sbin/openrc-run
+description="QEMU gate: stand-in hardware watchdog"
+command=/usr/sbin/fakewdt
+command_background=true
+pidfile=/run/fakewdt.pid
+depend() { before patronus-health; }
