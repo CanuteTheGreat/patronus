@@ -71,7 +71,8 @@ mkroot() { # name build-suffix [modification]: a squashfs test root
   sed -i "s/^BUILD=.*/BUILD=rbgate-$b-$INIT/" "$W/m/etc/patronus-release"
   case "${3:-}" in
     panic)  printf '#!/bin/sh\necho "rbgate: init exits on purpose"\nexit 1\n' > "$W/m/usr/sbin/patronus-init" ;;
-    nonet)  printf '#!/bin/sh\nexit 0\n' > "$W/m/usr/share/udhcpc/default.script" ;;
+    nonet)  # no address at all: no lease AND no fallback address (the boot hardening gives every unit a link-local one, which alone is no failure)
+            printf '#!/bin/sh\nexit 0\n' > "$W/m/usr/share/udhcpc/default.script"; printf '#!/bin/sh\nexit 0\n' > "$W/m/usr/libexec/patronus/ap-addr" ;;
     webdead) rm -f "$W/m/usr/bin/patronus-web"; printf '#!/bin/sh\necho "rbgate: web UI broken on purpose" >&2\nexit 1\n' > "$W/m/usr/bin/patronus-web"; chmod 755 "$W/m/usr/bin/patronus-web" ;;
     hostapddead) printf '#!/bin/sh\necho "rbgate: hostapd broken on purpose" >&2\nexit 1\n' > "$W/m/usr/sbin/hostapd" ;;
   esac
