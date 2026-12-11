@@ -265,13 +265,13 @@ G=$D/overlay/usr/sbin/patronus-guard
 mkdir -p "$W/gbin"; printf '#!/bin/sh\necho "flash $*" >> "%s/gcalls"\n' "$W" > "$W/gbin/rec-flash"; printf '#!/bin/sh\necho reboot >> "%s/gcalls"\n' "$W" > "$W/gbin/rec-reboot"
 chmod 755 "$W/gbin/rec-flash" "$W/gbin/rec-reboot"
 gd() { rm -rf "$W/grun" "$W/gdata" "$W/gcalls"; mkdir -p "$W/grun" "$W/gdata"; }
-g() { PATRONUS_GUARD_GRACE=0 PATRONUS_GUARD_RUN="$W/grun" PATRONUS_GUARD_DATA="$W/gdata" PATRONUS_FLASH="$W/gbin/rec-flash" PATRONUS_REBOOT="$W/gbin/rec-reboot" PATRONUS_GUARD_GW= sh "$G" "$@"; }
+g() { PATRONUS_GUARD_GRACE=0 PATRONUS_GUARD_RUN="$W/grun" PATRONUS_GUARD_DATA="$W/gdata" PATRONUS_FLASH="$W/gbin/rec-flash" PATRONUS_REBOOT="$W/gbin/rec-reboot" PATRONUS_GUARD_HEALTH=${GHEALTH:-false} sh "$G" "$@"; }
 gd; echo ox > "$W/grun/kernel-trial"; g arm >/dev/null 2>&1
 check "guard: unconfirmed trial-kernel boot -> kernel-abort + restart, the root is NOT reverted" sh -c "grep -q 'flash kernel-abort' '$W/gcalls' && grep -q reboot '$W/gcalls' && ! grep -q 'flash openwrt' '$W/gcalls'"
 gd; echo ox > "$W/grun/kernel-trial"; g ok >/dev/null 2>&1
 check "guard: operator-confirmed trial-kernel boot -> kernel-commit" sh -c "grep -q 'flash kernel-commit' '$W/gcalls' && ! grep -q reboot '$W/gcalls'"
 gd; g arm >/dev/null 2>&1
-check "guard: no trial -> the usual root revert (unchanged behaviour)" grep -q 'flash openwrt' "$W/gcalls"
+check "guard: no trial, image not healthy -> the way back is the previous Patronus root first (not OpenWrt)" sh -c "grep -q 'flash rollback-prev' '$W/gcalls' && ! grep -q 'flash openwrt' '$W/gcalls'"
 
 echo "nor-kernel: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]
