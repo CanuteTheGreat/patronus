@@ -1314,6 +1314,21 @@ G2=$A/guardnet; mkdir -p "$G2"; printf '#!/bin/sh\ncase "$*" in "-4 -o addr show
 sed -n '/^c_network() {/,/^}/p' "$O/usr/sbin/patronus-guard" > "$G2/fn.sh"
 [ "$(PATH=$G2:$PATH GUARD_NET_PING=gateway sh -c ". $G2/fn.sh; c_network && echo healthy")" = healthy ] && ok "patronus-guard: link-local fallback address and no default route = network check passes (the router being gone is not a failed image)" || no "patronus-guard c_network without router"
 
+# 2026-12-10: the DEFAULT judges a trial image on the unit's own health only: a default route whose gateway is silent (house power cut,
+# router still down) must not fail the trial and revert to the previous image
+G3=$A/guardnet2; mkdir -p "$G3"; printf '#!/bin/sh\ncase "$*" in "-4 -o addr show") echo "2: br-lan    inet 10.1.2.3/24 scope global br-lan";; "-4 route show default") echo "default via 10.1.2.1 dev br-lan";; esac\n' > "$G3/ip"; printf '#!/bin/sh\nexit 1\n' > "$G3/ping"; chmod +x "$G3/ip" "$G3/ping"
+sed -n '/^c_network() {/,/^}/p' "$O/usr/sbin/patronus-guard" > "$G3/fn.sh"
+grep -q ': "${GUARD_NET_PING:=none}"' "$O/usr/sbin/patronus-guard" && [ "$(PATH=$G3:$PATH GUARD_NET_PING=none GUARD_PING_TIMEOUT=1 sh -c ". $G3/fn.sh; c_network && echo healthy")" = healthy ] && [ "$(PATH=$G3:$PATH GUARD_NET_PING=gateway GUARD_PING_TIMEOUT=1 sh -c ". $G3/fn.sh; c_network || echo unhealthy")" != healthy ] \
+  && ok "patronus-guard: default network check ignores a silent gateway (own address is enough); gateway ping is opt-in" || no "patronus-guard default network check"
+
+# a PROVEN image (pat_state=ok: confirmed before, nothing flashed since) is never judged at boot, whatever the uplink does: no trial
+# marker, no checks, no watchdog, no revert; only a trial image (pat_state=trial) is
+GB=$A/gboot; mkdir -p "$GB/run" "$GB/data" "$GB/conf" "$GB/bin"; : > "$GB/env"; echo ok > "$GB/state"
+printf '#!/bin/sh\nfor a; do n=$a; done\ncase "$n" in pat_state) cat %s/state;; pat_ver) echo 1;; bootcmd) echo "run pat_boot; bootipq; run pat_failed";; esac\nexit 0\n' "$GB" > "$GB/bin/fw_printenv"; chmod +x "$GB/bin/fw_printenv"
+printf 'ok\n' > "$GB/state"
+env GUARD_ENABLED=0 GUARD_CONF_DIR="$GB/conf" GUARD_RUN="$GB/run" PATRONUS_DATA="$GB/data" GUARD_ENV_MTD="$GB/env" FW_PRINTENV="$GB/bin/fw_printenv" FW_SETENV=true sh "$O/usr/sbin/patronus-guard" boot > "$GB/out" 2>&1
+[ ! -e "$GB/run/guard-trial" ] && ok "patronus-guard boot: a proven image (pat_state=ok) starts no trial checks (an absent uplink can never revert it)" || { no "patronus-guard boot judged a proven image"; cat "$GB/out"; }
+
 # 3b. ath11k-caldata: writes the calibration to a writable path (the root is read-only), fails loudly when it cannot
 CD=$W/cal; mkdir -p "$CD/ro"; head -c 131072 /dev/urandom > "$CD/art"
 grep -q '^OUT=${CALDATA_OUT:-/run/firmware/' "$O/usr/libexec/patronus/ath11k-caldata" && ok "caldata: default output is under /run/firmware (tmpfs), not the squashfs root" \

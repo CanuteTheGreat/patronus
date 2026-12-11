@@ -289,25 +289,65 @@ t "early boot wipes settings on the factory-reset marker" grep -q '\.factory-res
 # 4. patronus-guard
 G=$D/overlay/usr/sbin/patronus-guard
 export PATRONUS_GUARD_GRACE=0 PATRONUS_GUARD_RUN=$W/run PATRONUS_GUARD_DATA=$W/gdata PATRONUS_FLASH="$W/bin/rec-flash" PATRONUS_REBOOT="$W/bin/rec-reboot"
-printf '#!/bin/sh\necho "flash $*" >> %s/calls\n' "$W" > "$W/bin/rec-flash"; printf '#!/bin/sh\necho reboot >> %s/calls\n' "$W" > "$W/bin/rec-reboot"
+printf '#!/bin/sh\necho "flash $*" >> %s/calls\ncase "$1" in rollback-prev) exit ${FAKE_RBPREV_RC:-0};; esac\n' "$W" > "$W/bin/rec-flash"; printf '#!/bin/sh\necho reboot >> %s/calls\n' "$W" > "$W/bin/rec-reboot"
 printf '#!/bin/sh\nexit ${FAKE_PING_RC:-1}\n' > "$W/bin/ping"; printf '#!/bin/sh\necho "tcp 0 0 0.0.0.0:22 0.0.0.0:* LISTEN"\n' > "$W/bin/netstat"
-chmod +x "$W/bin/rec-flash" "$W/bin/rec-reboot" "$W/bin/ping" "$W/bin/netstat"
+printf '#!/bin/sh\n[ "${FAKE_HEALTH_RC:-0}" = 0 ] || echo "sshd is not listening"\nexit ${FAKE_HEALTH_RC:-0}\n' > "$W/bin/health"
+chmod +x "$W/bin/rec-flash" "$W/bin/rec-reboot" "$W/bin/ping" "$W/bin/netstat" "$W/bin/health"
 reset_g() { rm -rf "$W/run" "$W/gdata" "$W/calls"; mkdir -p "$W/run" "$W/gdata"; }
+export PATRONUS_GUARD_HEALTH="$W/bin/health" PATRONUS_GUARD_HPOLL=1
 reset_g; touch "$W/run/patronus-good"
 t "guard: operator-confirmed boot stays" sh -c "'$G' arm && [ ! -e $W/calls ] && grep -q 'confirmed by operator' $W/run/patronus-guard.state"
+# --- scenario matrix (Ron 2026-12-10: the guard goes to the PREVIOUS Patronus first; a proven image is never judged on the uplink)
 reset_g
-t "guard: unconfirmed boot reverts to OpenWrt and reboots" sh -c "'$G' arm; grep -q 'flash openwrt' $W/calls && grep -q reboot $W/calls && grep -q REVERTING $W/run/patronus-guard.state && [ -d $W/gdata/guard-log ]"
+t "guard S1: fresh flash healthy locally (NO uplink at all) is confirmed and marked proven" sh -c "FAKE_PING_RC=1 '$G' arm && [ ! -e $W/calls ] && [ -f $W/gdata/.guard-proven ] && grep -q 'boot confirmed' $W/run/patronus-guard.state"
+reset_g
+t "guard S2: fresh flash NOT healthy, previous Patronus root exists -> rollback-prev + reboot, no OpenWrt" sh -c "FAKE_HEALTH_RC=1 FAKE_RBPREV_RC=0 '$G' arm; grep -q 'flash rollback-prev' $W/calls && grep -q reboot $W/calls && ! grep -q 'flash openwrt' $W/calls && grep -q ROLLBACK-PREV $W/run/patronus-guard.state && [ -d $W/gdata/guard-log ] && [ ! -e $W/gdata/.guard-proven ]"
+reset_g
+t "guard S3: fresh flash NOT healthy, NO previous Patronus root -> stock OpenWrt (last resort) + reboot" sh -c "FAKE_HEALTH_RC=1 FAKE_RBPREV_RC=3 '$G' arm; grep -q 'flash rollback-prev' $W/calls && grep -q 'flash openwrt' $W/calls && grep -q reboot $W/calls && grep -q REVERTING $W/run/patronus-guard.state"
+reset_g; touch "$W/gdata/.guard-proven"
+t "guard S4: PROVEN image, no uplink (gateway silent), healthy locally -> stays, boot counter cleared" sh -c "FAKE_PING_RC=1 PATRONUS_GUARD_GW=192.0.2.1 '$G' arm && [ ! -e $W/calls ] && [ -f $W/run/patronus-good ] && grep -q 'proven image healthy' $W/run/patronus-guard.state"
+reset_g; touch "$W/gdata/.guard-proven"; echo "2 x" > "$W/gdata/.init-boot-attempts"
+t "guard S4b: proven + uplink gone for >600 s AND >12 h (grace 700, poll 100: simulated by never pinging) -> still stays, nothing flashed" sh -c "FAKE_PING_RC=1 PATRONUS_GUARD_GRACE=700 PATRONUS_GUARD_HPOLL=100 '$G' arm && [ ! -e $W/calls ] && [ ! -e $W/gdata/.init-boot-attempts ]"
 reset_g; touch "$W/gdata/.guard-auto"
-t "guard: unattended mode stays when the gateway answers" sh -c "FAKE_PING_RC=0 PATRONUS_GUARD_GW=192.0.2.1 '$G' arm && [ ! -e $W/calls ] && [ -f $W/run/patronus-good ]"
-reset_g; touch "$W/gdata/.guard-auto"
-t "guard: unattended mode reverts when the gateway is gone for the whole uplink wait" sh -c "FAKE_PING_RC=1 PATRONUS_GUARD_UPLINK_WAIT=2 PATRONUS_GUARD_POLL=1 PATRONUS_GUARD_GW=192.0.2.1 '$G' arm; grep -q 'flash openwrt' $W/calls"
-reset_g; touch "$W/gdata/.guard-auto"
-# a house power cut: the Slate's Wi-Fi uplink comes back after the grace period. The fake ping fails twice, then answers.
-printf '#!/bin/sh\nn=$(cat %s/pingn 2>/dev/null || echo 0); echo $((n+1)) > %s/pingn; [ "$n" -ge 2 ]\n' "$W" "$W" > "$W/bin/ping-late"; chmod +x "$W/bin/ping-late"
-rm -f "$W/pingn"
-t "guard: proven unit with a late uplink stays (no revert after a power cut)" sh -c "PATH=$W/bin2:\$PATH; mkdir -p $W/bin2; cp $W/bin/ping-late $W/bin2/ping; PATRONUS_GUARD_UPLINK_WAIT=30 PATRONUS_GUARD_POLL=1 PATRONUS_GUARD_GW=192.0.2.1 '$G' arm && [ ! -e $W/calls ] && grep -q UPLINK-WAIT $W/run/patronus-guard.state && grep -q 'uplink wait' $W/run/patronus-guard.state && [ -f $W/run/patronus-good ]"
-reset_g; touch "$W/gdata/.guard-auto"
-t "guard: unattended mode without a gateway configured reverts" sh -c "FAKE_PING_RC=0 PATRONUS_GUARD_GW= '$G' arm; grep -q 'flash openwrt' $W/calls"
+t "guard S4c: an older unit proven by .guard-auto is treated as proven (never reverted)" sh -c "FAKE_HEALTH_RC=0 '$G' arm && [ ! -e $W/calls ]"
+reset_g; touch "$W/gdata/.guard-proven"
+t "guard S5: proven image locally unhealthy -> stays (never reverts, init counter owns repeated failures), says why" sh -c "FAKE_HEALTH_RC=1 '$G' arm && [ ! -e $W/calls ] && grep -q PROVEN-UNHEALTHY $W/run/patronus-guard.state"
+reset_g; touch "$W/run/kernel-trial"
+t "guard: NOR kernel trial healthy -> kernel-commit, root untouched" sh -c "'$G' arm; grep -q 'flash kernel-commit' $W/calls && ! grep -q 'rollback\\|openwrt' $W/calls"
+reset_g; touch "$W/run/kernel-trial" "$W/gdata/.guard-proven"
+t "guard: NOR kernel trial NOT healthy on a proven root -> kernel-abort + reboot, never a root rollback" sh -c "FAKE_HEALTH_RC=1 '$G' arm; grep -q 'flash kernel-abort' $W/calls && grep -q reboot $W/calls && ! grep -q 'rollback\\|openwrt' $W/calls"
+t "guard: the uplink gateway is no longer consulted at all" sh -c "! grep -n 'GUARD_GW\\|ping ' '$G' | grep -v '^[0-9]*:#' | grep -q ."
+# --- init boot counter: previous Patronus first, stock last
+INIT=$D/overlay/usr/sbin/patronus-init
+t "init: rolls back with rollback-prev first, openwrt only as the fallback" sh -c "grep -q 'patronus-flash rollback-prev .*|| /usr/sbin/patronus-flash openwrt' '$INIT' && ! grep -q 'patronus-flash rollback >' '$INIT'"
+t "init: a proven root gets more boot attempts than a fresh one (power flickers are not an image fault)" sh -c "grep -q 'lim=2; .*guard-proven.*lim=4' '$INIT'"
+
+# --- the flash side of the matrix against the fake UBI: markers, rollback-prev, power cuts
+FD=$W/data
+fresh_ubi() { rm -rf "$FAKE_UBI"; mkdir -p "$FAKE_UBI"; rm -f $FD/.guard-proven $FD/.guard-auto $FD/.root-prev-kind* $FD/.root-prev-proven* $FD/.init-boot-attempts
+  ubimkvol "$PATRONUS_UBI" -N rootfs -s 8 >/dev/null; printf 'hsqs-A' > "$FAKE_UBI/by-name/rootfs"; }
+fresh_ubi; touch $FD/.guard-proven
+t "flash root on a PROVEN unit: proven marker withdrawn (the new image is judged); previous = a Patronus root remembered as proven" sh -c "'$F' root '$W/b.tar' && [ ! -e $FD/.guard-proven ] && [ ! -e $FD/.guard-auto ] && [ \"\$(cat $FD/.root-prev-kind)\" = patronus ] && [ -f $FD/.root-prev-proven ] && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ]"
+t "flash rollback-prev (the guard's way back): the previous Patronus root boots again and its proven state comes back" sh -c "'$F' rollback-prev && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-A ] && [ -f $FD/.guard-proven ] && [ \"\$(cat $FD/.root-prev-kind)\" = failed ]"
+tn_msg "flash rollback-prev twice: the failed root is NOT a way back (nothing changed)" "no previous Patronus root" "$F" rollback-prev
+t "...root unchanged after the refusal" sh -c "[ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-A ]"
+fresh_ubi; ubimkvol "$PATRONUS_UBI" -N rootfs_prev -s 8 >/dev/null; printf 'hsqs-STOCK' > "$FAKE_UBI/by-name/rootfs_prev"
+tn_msg "flash rollback-prev with no recorded Patronus root (first install from OpenWrt): refused, the guard goes to stock" "no previous Patronus root" "$F" rollback-prev
+t "...with exit code 3" sh -c "'$F' rollback-prev; [ \$? = 3 ]"
+# --- power cut during the flash of a PROVEN unit
+fresh_ubi; touch $FD/.guard-proven; reset_g
+t "power cut before the write: flash stops, old root + proven state untouched" sh -c "PATRONUS_FLASH_CRASH_AT=before-write '$F' root '$W/b.tar'; [ \$? = 99 ] && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-A ] && [ -f $FD/.guard-proven ]"
+fresh_ubi; touch $FD/.guard-proven
+t "power cut after the write, before the swap: the OLD root boots (the swap is atomic); judged by local health again, then re-proven" sh -c "PATRONUS_FLASH_CRASH_AT=before-swap '$F' root '$W/b.tar'; [ \$? = 99 ] && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-A ] && [ ! -e $FD/.guard-proven ] && PATRONUS_GUARD_DATA=$FD PATRONUS_GUARD_RUN=$W/run '$G' arm && [ -f $FD/.guard-proven ]"
+t "...and that stale pending note never makes rollback-prev claim a Patronus root that is not there" sh -c "PATRONUS_RUNNING_RELEASE=$W/running-release '$F' rollback-prev; [ \$? = 3 ]"
+fresh_ubi; touch $FD/.guard-proven
+t "power cut right after the swap (markers not finished): the new root boots, judged unproven; rollback-prev still finds the last-good root" sh -c "PATRONUS_FLASH_CRASH_AT=after-swap '$F' root '$W/b.tar'; [ \$? = 99 ] && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-B ] && [ ! -e $FD/.guard-proven ] && printf 'BUILD=hsqs-B\n' > $W/run-rel && PATRONUS_RUNNING_RELEASE=$W/run-rel '$F' rollback-prev && [ \"\$(cat $FAKE_UBI/by-name/rootfs)\" = hsqs-A ] && [ -f $FD/.guard-proven ]"
+# --- stock fallback keeps the owner's keys AND the recorded uplink
+fresh_ubi; printf 'ssh-ed25519 AAAAowner o\n' > "$W/ak"; mkdir -p "$W/cfg0/etc/config"; echo wireless > "$W/cfg0/etc/config/wireless"; tar czf "$W/rec/cfg0.tgz" -C "$W/cfg0" .
+printf 'network={\n ssid="Uplink Net"\n psk="not-a-real-psk"\n}\n' > "$W/wpa.conf"
+t "flash openwrt (last resort): recovery config carries the owner ssh keys, the recorded uplink SSID/PSK (0600) and the uci-defaults that applies it" sh -c "PATRONUS_AUTHKEYS='$W/ak' PATRONUS_WPA_CONF='$W/wpa.conf' '$F' openwrt '$W/rec/openwrt-root.squashfs' '$W/rec/cfg0.tgz' >/dev/null && tar xzOf $W/pf/rd/sysupgrade.tgz ./etc/dropbear/authorized_keys | grep AAAAowner >/dev/null && tar xzOf $W/pf/rd/sysupgrade.tgz ./etc/patronus-uplink/ssid | grep 'Uplink Net' >/dev/null && tar xzOf $W/pf/rd/sysupgrade.tgz ./etc/patronus-uplink/psk | grep not-a-real-psk >/dev/null && tar tzvf $W/pf/rd/sysupgrade.tgz | grep -E -- '-rw-------.*patronus-uplink/psk' >/dev/null && tar xzOf $W/pf/rd/sysupgrade.tgz ./etc/config/wireless | grep wireless >/dev/null"
+t "flash openwrt: the Patronus root it replaces stays as rootfs_prev, kind patronus (the owner can roll back)" sh -c "[ \"\$(cat $FD/.root-prev-kind)\" = patronus ] && [ \"\$(cat $FAKE_UBI/by-name/rootfs_prev)\" = hsqs-A ]"
+
 
 # 5. fwtool metadata (sysupgrade -T refuses an image without it)
 mkdir -p "$W/fw/sysupgrade-x"; echo k > "$W/fw/sysupgrade-x/kernel"; tar cf "$W/fw.tar" -C "$W/fw" sysupgrade-x

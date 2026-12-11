@@ -1,68 +1,97 @@
 #!/bin/sh
-# patronus-guard: automatic way back to stock OpenWrt if a Patronus boot is not confirmed.
-#   arm   (rcS, every boot) wait GRACE seconds; then:
+# patronus-guard: judges a Patronus boot and, only for a freshly flashed, never-confirmed image, takes the way back.
+#   arm   (rcS, every boot) polls the unit's OWN health (see local_health) for up to GRACE seconds:
 #         - $RUN/patronus-good exists (an operator ran `patronus-guard ok`): stay
-#         - $DATA/.guard-auto exists (this unit was proven reachable before) AND sshd listens AND the uplink gateway
-#           answers: stay. A proven unit whose gateway is silent is NOT reverted at once: its uplink may be a Wi-Fi
-#           client of access points that are themselves still down after a house power cut (the Slate's only uplink),
-#           so it keeps polling the gateway for UPLINK_WAIT seconds (default 12 h) and stays the moment it answers.
-#           Only after that window, or when sshd is not even listening, does it revert.
-#         - otherwise: patronus-flash openwrt (stock root + config backup) and reboot -> the box is OpenWrt again
-#         On a NOR-kernel TRIAL boot ($RUN/kernel-trial, written by `nor-kernel boot-check`) the same check decides the KERNEL:
-#         confirmed -> patronus-flash kernel-commit; not confirmed -> kernel-abort + reboot (the committed kernel boots again,
-#         the root is not touched). U-Boot itself gives up on the trial kernel after KSLOT_TRIES boots that never get here.
-#   ok    mark this boot good (and commit a trial kernel);  auto  switch to the unattended (gateway ping) check for later boots;  status
-# Test hooks (ci/embedded-mips/slate/tests): PATRONUS_GUARD_RUN, PATRONUS_GUARD_DATA, PATRONUS_FLASH, PATRONUS_REBOOT.
+#         - $DATA/.guard-proven (or the older .guard-auto) exists = this root was confirmed before and nothing was flashed since:
+#           it is NEVER reverted for anything upstream. An absent uplink / router / access point (a house power cut takes the
+#           Slate's only uplink with it) is not an image fault. Healthy -> clears the boot counter at once; not healthy ->
+#           stays up (patronus-init's boot counter rolls a root back that repeatedly never gets that far).
+#         - otherwise (a fresh, unconfirmed image): healthy (kernel up, sshd, web, hostapd, config loaded: all local) -> confirmed and
+#           marked proven. Not healthy within GRACE -> the way back, in this order:
+#             1. the previous PATRONUS root (rootfs_prev, with its own settings): `patronus-flash rollback-prev`
+#             2. only when there is none, or it already failed: stock OpenWrt (last resort) with the owner's ssh keys and the
+#                recorded uplink SSID/PSK kept: `patronus-flash openwrt`
+#         On a NOR-kernel TRIAL boot ($RUN/kernel-trial, written by `nor-kernel boot-check`) the same local check decides the KERNEL:
+#         healthy -> patronus-flash kernel-commit; not -> kernel-abort + reboot (the committed kernel boots again, the root is untouched).
+#   ok    mark this boot good (and commit a trial kernel);  auto  same, for unattended units;  status
+# Test hooks (ci/embedded-mips/slate/tests): PATRONUS_GUARD_RUN, PATRONUS_GUARD_DATA, PATRONUS_FLASH, PATRONUS_REBOOT, PATRONUS_GUARD_HEALTH.
 BOARD=${PATRONUS_BOARD:-/etc/patronus/board.sh}; [ -f "$BOARD" ] && . "$BOARD"
 GRACE=${PATRONUS_GUARD_GRACE:-600}
-UPLINK_WAIT=${PATRONUS_GUARD_UPLINK_WAIT:-43200}   # proven unit, sshd up, gateway silent: keep polling this long before reverting
-POLL=${PATRONUS_GUARD_POLL:-60}
-GW=${PATRONUS_GUARD_GW:-$GUARD_GW}
+HPOLL=${PATRONUS_GUARD_HPOLL:-10}                  # seconds between local health checks inside the grace window
 RUN=${PATRONUS_GUARD_RUN:-/tmp}
 DATA=${PATRONUS_GUARD_DATA:-/data}
 FLASH=${PATRONUS_FLASH:-/usr/sbin/patronus-flash}
 REBOOT=${PATRONUS_REBOOT:-}
-trial_commit() { [ -f $RUN/kernel-trial ] || return 0; $FLASH kernel-commit >> $RUN/patronus-guard.state 2>&1 && echo "trial kernel committed" >> $RUN/patronus-guard.state; }
+ST=$RUN/patronus-guard.state
+trial_commit() { [ -f $RUN/kernel-trial ] || return 0; $FLASH kernel-commit >> $ST 2>&1 && echo "trial kernel committed" >> $ST; }
 IDENT=${PATRONUS_IDENT:-/usr/libexec/patronus/identity}
-save_identity() { [ -x "$IDENT" ] && "$IDENT" save >> $RUN/patronus-guard.state 2>&1; return 0; }   # atomic snapshot of a boot that proved good
+save_identity() { [ -x "$IDENT" ] && "$IDENT" save >> $ST 2>&1; return 0; }   # atomic snapshot of a boot that proved good
 restart_now() { # the systemd variant's /usr/sbin/reboot is systemctl, which only works under systemd
   if [ -n "$REBOOT" ]; then $REBOOT; elif [ -d /run/systemd/system ]; then systemctl reboot -f; else /bin/busybox reboot -f; fi; }
+proven() { [ -f $DATA/.guard-proven ] || [ -f $DATA/.guard-auto ]; }
+mark_proven() { rm -f $DATA/.init-boot-attempts; touch $DATA/.guard-proven $RUN/patronus-good; sync; }
+# a process by its kernel name (/proc/PID/comm)
+running() { for c in /proc/[0-9]*/comm; do [ "$(cat "$c" 2>/dev/null)" = "$1" ] && return 0; done; return 1; }
+# The image's OWN health. Nothing here looks past the unit: no gateway, no uplink, no access point, no peer (an absent uplink is
+# not an image fault). The kernel is up if this script runs; the rest: sshd listens, the web service (which loads the stored
+# configuration before it listens) listens, hostapd runs when the unit has an AP config.
+local_health() {
+  if [ -n "${PATRONUS_GUARD_HEALTH:-}" ]; then $PATRONUS_GUARD_HEALTH; return $?; fi
+  netstat -ltn 2>/dev/null | grep -q ':22 ' || { echo "sshd is not listening"; return 1; }
+  if command -v patronus-web >/dev/null 2>&1; then netstat -ltn 2>/dev/null | grep -q ':443 ' || { echo "web service is not listening (config did not load)"; return 1; }; fi
+  if ls /etc/hostapd/ap*.conf >/dev/null 2>&1; then running hostapd || { echo "hostapd is not running"; return 1; }; fi
+  return 0
+}
+# poll until healthy twice in a row (or once at the end of the window); 0 = healthy, 1 = never healthy within GRACE
+wait_healthy() {
+  waited=0; okn=0; why=
+  while :; do
+    [ -f $RUN/patronus-good ] && return 0
+    if why=$(local_health 2>&1); then okn=$((okn + 1)); [ "$okn" -ge 2 ] && return 0; else okn=0; fi
+    [ "$waited" -ge "$GRACE" ] && { [ "$okn" -ge 1 ] && return 0; return 1; }
+    sleep "$HPOLL"; waited=$((waited + HPOLL)); [ "$waited" -gt "$GRACE" ] && waited=$GRACE
+  done
+}
 case "$1" in
 arm)
-  echo "$(date +%s) armed grace=${GRACE}s" > $RUN/patronus-guard.state
-  sleep "$GRACE"
-  if [ -f $RUN/patronus-good ]; then echo "boot confirmed by operator" >> $RUN/patronus-guard.state; trial_commit; save_identity; exit 0; fi
+  echo "$(date +%s) armed grace=${GRACE}s" > $ST
   # /data did not mount (early fell back to a tmpfs): the unit is running on the image's own identity. Reverting would replace it
   # with a stale OpenWrt snapshot, so never revert over a missing data volume; stay up and say so.
   if [ -f $RUN/patronus-nodata ]; then
-    echo "DATA-MISSING: /data is not mounted, not reverting (identity kept from the image); operator must look" >> $RUN/patronus-guard.state
+    sleep "$GRACE"
+    echo "DATA-MISSING: /data is not mounted, not reverting (identity kept from the image); operator must look" >> $ST
     logger -t patronus-guard "data volume missing: not reverting to stock OpenWrt" 2>/dev/null; exit 0
   fi
-  if [ -f $DATA/.guard-auto ] && [ -n "$GW" ] && netstat -ltn 2>/dev/null | grep -q ':22 '; then
-    waited=0
-    while :; do
-      if ping -c3 -W3 "$GW" >/dev/null 2>&1; then
-        echo "auto: gateway + sshd ok${waited:+ (after ${waited}s of uplink wait)}" >> $RUN/patronus-guard.state; rm -f $DATA/.init-boot-attempts; touch $RUN/patronus-good; trial_commit; save_identity; exit 0
-      fi
-      [ "$waited" -ge "$UPLINK_WAIT" ] && break
-      [ "$waited" = 0 ] && { echo "UPLINK-WAIT: gateway $GW silent, sshd up: staying up to ${UPLINK_WAIT}s (not reverting a proven unit for a dead uplink)" >> $RUN/patronus-guard.state; logger -t patronus-guard "gateway silent but sshd up: waiting up to ${UPLINK_WAIT}s before any revert" 2>/dev/null; }
-      sleep "$POLL"; waited=$((waited + POLL))
-    done
+  if [ -f $RUN/patronus-good ]; then sleep "$GRACE"; echo "boot confirmed by operator" >> $ST; trial_commit; save_identity; exit 0; fi
+  if proven && [ ! -f $RUN/kernel-trial ]; then
+    # proven root, nothing flashed since: judged on nothing but local health, and never reverted for what is not the image's
+    if wait_healthy; then echo "proven image healthy (local checks)" >> $ST; mark_proven; save_identity; exit 0; fi
+    echo "PROVEN-UNHEALTHY: $why; staying (a proven image is never reverted for the uplink; patronus-init's boot counter handles a root that repeatedly fails to come up)" >> $ST
+    logger -t patronus-guard "proven image not healthy locally ($why): not reverting" 2>/dev/null; exit 0
+  fi
+  if wait_healthy; then
+    echo "local health ok: boot confirmed" >> $ST; mark_proven; trial_commit; save_identity; exit 0
   fi
   if [ -f $RUN/kernel-trial ]; then # an unconfirmed trial kernel: back to the committed kernel, keep the root
-    logger -t patronus-guard "trial kernel boot not confirmed within ${GRACE}s: aborting the kernel trial" 2>/dev/null
-    echo "KERNEL-TRIAL-ABORT" >> $RUN/patronus-guard.state
-    mkdir -p $DATA/guard-log 2>/dev/null; cp $RUN/boot-times $RUN/patronus-guard.state $RUN/insmod.log $DATA/guard-log/ 2>/dev/null; dmesg > $DATA/guard-log/dmesg.txt 2>/dev/null
+    logger -t patronus-guard "trial kernel boot not healthy within ${GRACE}s ($why): aborting the kernel trial" 2>/dev/null
+    echo "KERNEL-TRIAL-ABORT: $why" >> $ST
+    mkdir -p $DATA/guard-log 2>/dev/null; cp $RUN/boot-times $ST $RUN/insmod.log $DATA/guard-log/ 2>/dev/null; dmesg > $DATA/guard-log/dmesg.txt 2>/dev/null
     $FLASH kernel-abort "boot not confirmed within ${GRACE}s" > $DATA/guard-log/kernel-abort.txt 2>&1; sync; sleep 2; restart_now; exit 0
   fi
-  logger -t patronus-guard "boot not confirmed within ${GRACE}s: reverting to stock OpenWrt" 2>/dev/null
-  echo "REVERTING" >> $RUN/patronus-guard.state
-  mkdir -p $DATA/guard-log 2>/dev/null; cp $RUN/boot-times $RUN/patronus-guard.state $RUN/wpa-start.txt $RUN/insmod.log $DATA/guard-log/ 2>/dev/null
+  # a fresh image that is not healthy: the way back is the PREVIOUS PATRONUS root first (its own settings: /data is shared),
+  # stock OpenWrt only when there is none or it already failed
+  mkdir -p $DATA/guard-log 2>/dev/null; cp $RUN/boot-times $ST $RUN/wpa-start.txt $RUN/insmod.log $DATA/guard-log/ 2>/dev/null
   cat /var/log/messages.0 /var/log/messages > $DATA/guard-log/syslog.txt 2>/dev/null; dmesg > $DATA/guard-log/dmesg.txt 2>/dev/null; sync
-  $FLASH openwrt > $DATA/guard-log/flash.txt 2>&1 && { sync; sleep 2; restart_now; }
+  if $FLASH rollback-prev > $DATA/guard-log/flash.txt 2>&1; then
+    logger -t patronus-guard "new image not healthy within ${GRACE}s ($why): back to the previous Patronus root" 2>/dev/null
+    echo "ROLLBACK-PREV: $why" >> $ST; sync; sleep 2; restart_now; exit 0
+  fi
+  logger -t patronus-guard "no usable previous Patronus root and the image is not healthy ($why): last resort, stock OpenWrt (owner keys and uplink kept)" 2>/dev/null
+  echo "REVERTING: $why (no previous Patronus root: stock OpenWrt, last resort)" >> $ST
+  $FLASH openwrt >> $DATA/guard-log/flash.txt 2>&1 && { sync; sleep 2; restart_now; }
   ;;
-ok) rm -f $DATA/.init-boot-attempts; touch $RUN/patronus-good; save_identity; echo "ok $(date +%s)" >> $RUN/patronus-guard.state; trial_commit; echo confirmed ;;
-auto) rm -f $DATA/.init-boot-attempts; touch $DATA/.guard-auto $RUN/patronus-good; sync; echo "unattended check enabled" ;;
-status) cat $RUN/patronus-guard.state 2>/dev/null; ls -l $RUN/patronus-good $DATA/.guard-auto $RUN/kernel-trial 2>/dev/null ;;
-*) sed -n '2,9p' "$0"; exit 2 ;;
+ok) mark_proven; save_identity; echo "ok $(date +%s)" >> $ST; trial_commit; echo confirmed ;;
+auto) rm -f $DATA/.init-boot-attempts; touch $DATA/.guard-proven $DATA/.guard-auto $RUN/patronus-good; sync; echo "unattended check enabled" ;;
+status) cat $ST 2>/dev/null; ls -l $RUN/patronus-good $DATA/.guard-proven $DATA/.guard-auto $DATA/.root-prev-kind $RUN/kernel-trial 2>/dev/null ;;
+*) sed -n '2,16p' "$0"; exit 2 ;;
 esac

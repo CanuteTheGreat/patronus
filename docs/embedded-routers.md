@@ -137,7 +137,7 @@ Speed is not measured: QEMU TCG on a fast host answered 96 page loads in 5 s; th
 Layout on the real unit: the stock OpenWrt 25.12.6 kernel (6.12.112, NOR) is untouched; the Patronus root is a squashfs in the
 UBI volume `rootfs` on the NAND, settings in its own volume `patronus_data`, the previous root in `rootfs_prev`. First install
 goes through `sysupgrade` (the tar carries OpenWrt fwtool metadata, `fwmeta.py`), later upgrades through `patronus-flash root`.
-`patronus-guard` reverts to stock OpenWrt (its root and config are inside the image) when a boot is not confirmed within 600 s; (a unit already proven reachable, `.guard-auto`, whose sshd is up but whose Wi-Fi uplink gateway is silent is NOT reverted at 600 s: after a house power cut the access points it joins may still be down, so it polls up to `PATRONUS_GUARD_UPLINK_WAIT`, default 12 h, and stays once the gateway answers; and `patronus-flash openwrt` merges the Patronus root's current `/root/.ssh/authorized_keys` into the OpenWrt recovery config so a revert keeps the owner's ssh login)
+`patronus-guard` judges a freshly flashed, never-confirmed image on the unit's own health and takes the way back in this order: the previous PATRONUS root first, stock OpenWrt only as the last resort (section 6j; the old "revert to stock after 600 s" and the uplink-gateway wait are gone). A root already proven is never reverted for an absent uplink.
 it fired once for real (a systemd build that froze as PID 1) and brought the unit back with no human.
 
 | Test | busybox init (p7) | systemd v262 (sd5) |
@@ -327,7 +327,7 @@ itself. `pat_rescue` boots T, then K, when P is unreadable (a commit cut by a po
    has room for the staged images. Then it writes T and arms the trial.
 2. Power-on: U-Boot boots T. The early boot (`nor-kernel boot-check`) notes the trial (`/tmp/kernel-trial`); patronus-init does
    not count the boot against the root; a trial kernel the root has no modules for is aborted at once.
-3. The guard decides: a confirmed boot (`patronus-guard ok`, or the unattended gateway check) runs `kernel-commit` (P -> K,
+3. The guard decides: a confirmed boot (`patronus-guard ok`, or the unit's local health check, 6j) runs `kernel-commit` (P -> K,
    T -> P, ~1 min of NOR writes); an unconfirmed one runs `kernel-abort` and restarts on P. A kernel that never reaches
    userspace is dropped by U-Boot after KSLOT_TRIES power-ons.
 4. `patronus-flash kernel-rollback` puts K back into P; `kernel-status` shows slots, bootloader state and events
@@ -445,6 +445,42 @@ ones `MGMT_TX`), which the driver's hardware restart usually clears; the wedge i
 Host tests: `tests/wifi-follow-test.sh` (backoff, drop/return/hold doubling, restart count, wedge -> re-probe, no loop, ring rollover,
 `UPLINK5=off`), `tests/board-settings-test.sh` (JSON, typed key, fallback on a bad value, escaping), `tests/run.sh` (check-rootfs,
 pin). On a unit: the A/B phases above and a 12 h soak.
+
+### 6j. Guard order: previous Patronus first, stock last; a proven image is never judged on the uplink (2026-12-10)
+
+Ron, after a house power cut sent a long-proven Slate image back to stock OpenWrt with no ssh keys: "It should go to the
+previous version of patronus!" Rules now (Slate `patronus-guard` / `patronus-flash` / `patronus-init`; the GL-AX1800 variant
+is 12.16a):
+
+1. **Failure order of a fresh image.** Not healthy within the grace window (600 s): `patronus-flash rollback-prev` (the
+   previous Patronus root `rootfs_prev`, with its own settings: `patronus_data` is shared) and restart. Only when there is
+   no previous Patronus root (first install from OpenWrt, or it already failed), `patronus-flash openwrt` (stock, last
+   resort), and that keeps the owner's ssh keys (merged into the recovery config) and the recorded uplink SSID/PSK (two 0600
+   files plus a uci-defaults script that sets them on OpenWrt's STA interface at its first boot; a 64-hex raw PSK is not
+   transferable and is skipped).
+2. **Proven images are never reverted for the uplink.** `.guard-proven` on `/data` (the older `.guard-auto` counts too) means
+   "confirmed healthy, nothing flashed since". Such a boot is judged on nothing: it only waits for local health to clear the
+   boot counter. No gateway ping exists in the guard any more, so a dead uplink, router or access point (power cut) for 10 min
+   or 12 h changes nothing. A fresh image is judged on local health only: sshd listening, the web service listening (it loads
+   the stored configuration before it listens), hostapd running when the unit has an AP config; kernel up is implicit.
+3. **Markers** (`patronus-flash`, all on `/data`): a flash of a new root withdraws `.guard-proven` (the new image is judged) and
+   records `.root-prev-kind` = `patronus` and `.root-prev-proven` for the root it leaves behind; `rollback-prev` refuses
+   (exit 3) when the previous root is not a Patronus one, and marks the root it leaves `failed`, so a second failure goes
+   to stock and never ping-pongs between two bad images. The pending marker names the new root's BUILD, so a power cut
+   between the (atomic) UBI rename and the marker write is resolved by looking at which root is running.
+4. **Boot counter** (`patronus-init`, panics / images that never reach userspace): the count is cleared as soon as local health
+   passes (not at 600 s), so power flickers do not add up. A fresh root gets 3 attempts, a proven one 5; then `rollback-prev`,
+   else stock.
+5. **A NOR kernel trial** is judged by the same local health; failure aborts the kernel trial and never touches the root.
+
+Proof (host tests, `ci/embedded-mips/slate/tests/run.sh`, scenario matrix): fresh image healthy with no uplink -> confirmed;
+fresh image bad -> `rollback-prev`, no OpenWrt; fresh image bad with no previous Patronus root -> stock with keys + uplink;
+proven image with the gateway silent (and with a window far past 600 s) -> stays, nothing flashed; proven but locally
+unhealthy -> stays; power cut before the write / before the swap / right after the swap on a proven unit -> the old (or last-good)
+root boots, `rollback-prev` still finds it. Not provable in QEMU: the Slate's UBI/NAND paths (they run on a fake UBI here and, for
+real mtd, in `unit-rollback-proof`, 6g). **A real unit needs the new image flashed**: an unit running an older guard keeps the
+old behaviour (and a Slate's first flash with this guard has no previous Patronus root, so a failure of that very image still
+lands on stock, with keys).
 
 ### 6i. Management address failover between the two Wi-Fi uplinks (2026-11-27)
 
@@ -1402,6 +1438,16 @@ LEBs (31 MiB) on a unit with `patronus_data` from `ubi-data`: room for a full pr
 - Real unit: section 12.16 results below (hardware-only parts: `bootipq` after our prefix, U-Boot's own `ubi write`
   revert, the watchdog arm, ath11k/Wi-Fi after a revert).
 
+
+### 12.16a Guard order on the GL-AX1800 (2026-12-10)
+
+The AX1800 already rolls back to the previous PATRONUS image first (the bootloader restores `kernel_prev`/`rootfs_prev`; there is no
+stock root in the image, GL stock cannot boot from our UBI, so an upgrade with no rollback image is refused by `GUARD_REQUIRE`
+rather than falling back to anything). Two rules were added to match the Slate: (a) only a trial image (`pat_state=trial`) is ever
+judged; an image confirmed before (`pat_state=ok`) is not checked at boot at all, so an absent router/uplink never reverts it
+(host test in `tests/run.sh`); (b) the trial's network check now defaults to `GUARD_NET_PING=none`: the unit's own IPv4 address
+(a lease or its fallback) is enough, a silent default gateway no longer fails a fresh image (`gateway` or an address stay
+available as opt-in settings). The bootloader's `revert-failed` case still falls through to GL's own recovery page.
 
 ### 12.17 Channel coordination between the access points of one network (2026-11-18)
 

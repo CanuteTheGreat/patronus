@@ -10,15 +10,22 @@
 #                                              put back to the recovery root's own kernel when it differs)
 #   patronus-flash rollback                    swap rootfs and rootfs_prev (boot the previous root again; the NOR kernel follows
 #                                              when the previous root has no modules for it)
+#   patronus-flash rollback-prev               the guard's way back: like rollback, but ONLY when rootfs_prev is a previous Patronus root
+#                                              that has not already failed (exit 3 otherwise, nothing changed); the root it leaves
+#                                              behind is marked failed, so a second failure goes to stock OpenWrt, never back and forth
 #   patronus-flash factory-reset               wipe the settings (patronus_data) at the next boot: first-run flow again
 #   patronus-flash kernel <uImage|kver>        try a new NOR kernel: trial slot + U-Boot trial, committed after a confirmed boot
 #   patronus-flash kernel-rehearse             once per unit first: proves U-Boot runs the trial script and saves its counter
 #   patronus-flash kernel-commit|kernel-abort|kernel-rollback|kernel-status   (see /usr/libexec/patronus/nor-kernel)
 # All steps keep the running root mounted: UBI renames work on a mounted volume (UBI_METAONLY open).
 # `openwrt` is the way back to stock OpenWrt (its own image, not a Patronus release): it is not release-checked.
+# Boot-judgement markers on $DATA (the guard reads them): .guard-proven = the running root was confirmed healthy and nothing was
+# flashed since (a proven root is never reverted for an absent uplink); .root-prev-proven = the same fact for rootfs_prev;
+# .root-prev-kind = patronus (a previous Patronus root that may be rolled back to) | failed | absent = nothing usable.
 # Test hooks: FW_KEYRING, FW_RELEASE, PATRONUS_LIB, PATRONUS_UBI (UBI device), PATRONUS_UBI_SYS (sysfs ubi class dir), PATRONUS_FLASH_TMP, PATRONUS_RECOVERY, PATRONUS_DATA,
 #             PATRONUS_NOR_KERNEL, PATRONUS_MODULES.
 set -e
+crash_at() { [ "${PATRONUS_FLASH_CRASH_AT:-}" = "$1" ] && { echo "patronus-flash: simulated power cut at $1" >&2; exit 99; }; return 0; }   # test hook: a power cut at a step
 UBI=${PATRONUS_UBI:-/dev/ubi0}
 REC=${PATRONUS_RECOVERY:-/usr/share/patronus-recovery}
 T=${PATRONUS_FLASH_TMP:-/tmp}/pf
@@ -43,6 +50,23 @@ log() { echo "patronus-flash: $*"; logger -t patronus-flash "$*" 2>/dev/null || 
 # work with busybox's ubi applets alone: an image without mtd-utils once could not revert itself.
 volid() { v=$(ubinfo $UBI -N "$1" 2>/dev/null | sed -n 's/^Volume ID: *\([0-9]*\).*/\1/p'); [ -n "$v" ] && { echo "$v"; return 0; }
   for d in ${PATRONUS_UBI_SYS:-/sys/class/ubi}/$(basename "$UBI")_*; do [ "$(cat "$d/name" 2>/dev/null)" = "$1" ] && { echo "${d##*_}"; return 0; }; done; return 0; }
+# --- boot-judgement markers (see the header) ---
+mk_proven() { [ -f $DATA/.guard-proven ] || [ -f $DATA/.guard-auto ]; }
+# before the swap: the current root stops being "proven" (the new one is judged on its first boots); what rootfs_prev WILL be after
+# the swap is written as a pending note naming the new root's BUILD, so a power cut between the swap and the final marker write
+# is resolved afterwards by looking at which root is running (the swap itself is one atomic UBI rename)
+prev_mark_begin() { if mk_proven; then : > $DATA/.root-prev-proven.new; else rm -f $DATA/.root-prev-proven.new; fi
+  echo "patronus ${1:--}" > $DATA/.root-prev-kind.next; rm -f $DATA/.guard-proven $DATA/.guard-auto; sync; }
+# resolve the pending note: committed when forced (the swap just happened) or when the running root is the one it names
+prev_mark_resolve() { [ -f $DATA/.root-prev-kind.next ] || return 0
+  read -r k nb < $DATA/.root-prev-kind.next; cur=$(sed -n 's/^BUILD=//p' "${PATRONUS_RUNNING_RELEASE:-/etc/patronus-release}" 2>/dev/null) || true
+  if [ "${1:-}" = force ] || { [ -n "$nb" ] && [ "$nb" = "$cur" ]; }; then
+    echo "$k" > $DATA/.root-prev-kind
+    if [ -f $DATA/.root-prev-proven.new ]; then mv -f $DATA/.root-prev-proven.new $DATA/.root-prev-proven; else rm -f $DATA/.root-prev-proven; fi
+  else rm -f $DATA/.root-prev-proven.new; fi
+  rm -f $DATA/.root-prev-kind.next; sync; }
+prev_mark_end() { prev_mark_resolve force; }
+prev_kind() { prev_mark_resolve; cat $DATA/.root-prev-kind 2>/dev/null; }
 rmvol() { [ -n "$(volid "$1")" ] && ubirmvol $UBI -N "$1"; true; }
 node() { # the volume's device node: ubimkvol's uevent only creates it when a hotplug helper runs (not under
   # systemd on this kernel: /dev/ubi0_3 was missing on the real unit), so make it from sysfs when absent
@@ -69,12 +93,13 @@ root|sysupgrade)
   # rootfs_data is OpenWrt's overlay (unused by Patronus; `openwrt` recreates it) and after an OpenWrt sysupgrade it
   # holds all free space: drop it first. rootfs_prev (the rollback target) goes only if the space is still short.
   rmvol rootfs_data; rmvol rootfs_new
+  crash_at before-write
   if ! write_vol rootfs_new "$2"; then
     log "could not write next to rootfs_prev (no room?): dropping it and retrying (no rollback to the old previous root after this)"
     rmvol rootfs_new; rmvol rootfs_prev; write_vol rootfs_new "$2"
   fi
   echo "$(kernels_here)" > $DATA/.root-prev-kernels   # the root that becomes rootfs_prev: what a rollback can boot
-  swap_in; rm -f $DATA/.init-boot-attempts; rm -rf $T; sync
+  prev_mark_begin "$(sed -n 's/^BUILD=//p' $T/img/patronus-release)"; crash_at before-swap; swap_in; crash_at after-swap; prev_mark_end; rm -f $DATA/.init-boot-attempts; rm -rf $T; sync
   if [ "$op" = sysupgrade ] && [ "${3:-}" = --now ]; then log "restarting to boot the new root"; exec reboot; fi ;;
 openwrt)
   SRC=${2:-$REC/openwrt-root.squashfs}; CFG=${3-$REC/sysupgrade.tgz}
@@ -91,21 +116,52 @@ openwrt)
   write_vol rootfs_new "$SRC"
   ubimkvol $UBI -N rootfs_data -m >/dev/null
   # identity survives the revert: the recovery config is the snapshot from the day OpenWrt was last replaced, so the owner's
-  # current SSH login keys (the Patronus root's authorized_keys) are merged in; a failure keeps the plain snapshot
+  # current SSH login keys (the Patronus root's authorized_keys) and the recorded uplink SSID/PSK are merged in; a failure keeps
+  # the plain snapshot. The uplink pair travels as two 0600 files + a uci-defaults script that applies them to the STA
+  # wifi-iface on OpenWrt's first boot (never on a command line or in a log).
   AK=${PATRONUS_AUTHKEYS:-/root/.ssh/authorized_keys}
-  if [ -n "$CFG" ] && [ -f "$CFG" ] && [ -s "$AK" ]; then
-    mkdir -p $T/cfgm && tar xzf "$CFG" -C $T/cfgm 2>/dev/null && mkdir -p $T/cfgm/etc/dropbear \
-      && cp "$AK" $T/cfgm/etc/dropbear/authorized_keys && chmod 600 $T/cfgm/etc/dropbear/authorized_keys \
-      && tar czf $T/cfg-merged.tgz -C $T/cfgm . && CFG=$T/cfg-merged.tgz && log "owner SSH keys merged into the OpenWrt recovery config"
+  WPA=${PATRONUS_WPA_CONF:-/etc/wpa_supplicant/wpa_supplicant.conf}
+  [ -s "$WPA" ] || WPA=$DATA/identity/cur/f/etc__wpa_supplicant__wpa_supplicant.conf
+  if [ -n "$CFG" ] && [ -f "$CFG" ] && { [ -s "$AK" ] || [ -s "$WPA" ]; }; then
+    mkdir -p $T/cfgm && tar xzf "$CFG" -C $T/cfgm 2>/dev/null && {
+      if [ -s "$AK" ]; then mkdir -p $T/cfgm/etc/dropbear && cp "$AK" $T/cfgm/etc/dropbear/authorized_keys && chmod 600 $T/cfgm/etc/dropbear/authorized_keys \
+        && log "owner SSH keys merged into the OpenWrt recovery config"; fi
+      if [ -s "$WPA" ]; then
+        us=$(sed -n 's/^[[:space:]]*ssid=["]\(.*\)["][[:space:]]*$/\1/p' "$WPA" | sed -n 1p); up=$(sed -n 's/^[[:space:]]*psk=["]\(.*\)["][[:space:]]*$/\1/p' "$WPA" | sed -n 1p)
+        if [ -n "$us" ] && [ ${#up} -ge 8 ] && [ ${#up} -le 63 ]; then
+          mkdir -p $T/cfgm/etc/patronus-uplink $T/cfgm/etc/uci-defaults
+          ( umask 077; printf '%s' "$us" > $T/cfgm/etc/patronus-uplink/ssid; printf '%s' "$up" > $T/cfgm/etc/patronus-uplink/psk )
+          cat > $T/cfgm/etc/uci-defaults/98-patronus-uplink <<'UCI'
+#!/bin/sh
+# the Wi-Fi uplink the Patronus unit had (recorded SSID/PSK) goes onto OpenWrt's STA interface
+s=$(cat /etc/patronus-uplink/ssid 2>/dev/null); k=$(cat /etc/patronus-uplink/psk 2>/dev/null)
+if [ -n "$s" ] && [ -n "$k" ]; then
+  for i in $(uci -q show wireless | sed -n "s/^\(wireless\.[^.=]*\)\.mode='sta'$/\1/p"); do
+    uci -q set "$i.ssid=$s"; uci -q set "$i.key=$k"; uci -q set "$i.encryption=psk2"; uci -q delete "$i.disabled"
+  done
+  uci -q commit wireless
+fi
+rm -rf /etc/patronus-uplink
+exit 0
+UCI
+          chmod 755 $T/cfgm/etc/uci-defaults/98-patronus-uplink; log "recorded uplink SSID/PSK merged into the OpenWrt recovery config"
+        fi
+      fi
+      tar czf $T/cfg-merged.tgz -C $T/cfgm . && CFG=$T/cfg-merged.tgz
+    }
   fi
   if [ -n "$CFG" ] && [ -f "$CFG" ]; then
     mkdir -p $T/rd; mount -t ubifs "$(basename "$UBI"):rootfs_data" $T/rd; cp "$CFG" $T/rd/sysupgrade.tgz; sync; umount $T/rd
     log "OpenWrt config backup placed for restore at first boot"
   fi
   # a later Patronus install must not inherit this root's unconfirmed-boot count (it rolled back a fresh install at once)
-  swap_in; rm -f $DATA/.init-boot-attempts $DATA/.root-prev-kernels; sync ;;
-rollback)
-  [ -n "$(volid rootfs_prev)" ] || { echo "no rootfs_prev"; exit 2; }
+  # the stock root is not judged by the guard; the Patronus root it replaces stays as the way back for the owner
+  prev_mark_begin; swap_in; prev_mark_end; rm -f $DATA/.init-boot-attempts $DATA/.root-prev-kernels; sync ;;
+rollback|rollback-prev)
+  op=$1
+  [ -n "$(volid rootfs_prev)" ] || { echo "no rootfs_prev"; [ "$op" = rollback-prev ] && exit 3; exit 2; }
+  # the guard only goes back to a previous PATRONUS root that has not failed; stock OpenWrt is its separate last resort
+  if [ "$op" = rollback-prev ] && [ "$(prev_kind)" != patronus ]; then echo "no previous Patronus root (kind: $(prev_kind || true))"; exit 3; fi
   # the previous root must have modules for the kernel U-Boot boots; if not, the kernel kept in slot K (the one before the
   # last kernel commit) goes back too, else refuse (a root without its kernel's modules has no network)
   if [ -s $DATA/.root-prev-kernels ] && nk_ok; then
@@ -117,6 +173,12 @@ rollback)
   echo "$(kernels_here)" > $DATA/.root-prev-kernels.new
   ubirename $UBI rootfs rootfs_new rootfs_prev rootfs
   ubirename $UBI rootfs_new rootfs_prev; rm -f $DATA/.init-boot-attempts; mv -f $DATA/.root-prev-kernels.new $DATA/.root-prev-kernels 2>/dev/null
+  # the root that boots now brings its own proven state back (it was proven before the flash that replaced it, or it was never judged)
+  cur_was=$(mk_proven && echo y || echo n); rm -f $DATA/.guard-proven $DATA/.guard-auto
+  if [ -f $DATA/.root-prev-proven ]; then : > $DATA/.guard-proven; fi
+  if [ "$cur_was" = y ]; then : > $DATA/.root-prev-proven; else rm -f $DATA/.root-prev-proven; fi
+  # a guard rollback leaves the failed root behind: never a way back to it; a manual one leaves a usable Patronus root
+  if [ "$op" = rollback-prev ]; then echo failed > $DATA/.root-prev-kind; else echo patronus > $DATA/.root-prev-kind; fi
   log "rolled back to the previous root"; sync ;;
 kernel) shift; exec "$NK" install "$@" ;;
 kernel-commit|kernel-abort|kernel-rollback|kernel-status|kernel-rehearse) c=${1#kernel-}; shift; exec "$NK" "$c" "$@" ;;

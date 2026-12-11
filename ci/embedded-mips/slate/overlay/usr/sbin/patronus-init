@@ -3,8 +3,9 @@
 # overlays, kmods, patronus-guard armed in the background), then exec the image's init system as PID 1:
 # OpenRC (openrc-init) or systemd, as recorded in /etc/patronus-init at image build.
 # Boot-loop stop: the OpenWrt kernel restarts 1 s after a panic (panic=1), so an init that dies as PID 1 would
-# loop forever. Every attempt is counted on the data volume; `patronus-guard ok|auto` clears the count. From the
-# third unconfirmed attempt on, the previous root (rootfs_prev) is put back.
+# loop forever. Every attempt is counted on the data volume; the guard clears the count as soon as the unit's own health
+# checks pass. From the third unconfirmed attempt on (fifth for a root that was proven before: a few power flickers are not
+# an image fault), the previous PATRONUS root is put back; stock OpenWrt only as the last resort.
 /usr/libexec/patronus/early
 . /etc/patronus-init
 case "$INIT" in
@@ -20,10 +21,14 @@ read -r n nb 2>/dev/null < /data/.init-boot-attempts; [ -n "$b" ] && [ "${nb:-}"
 [ -f /tmp/kernel-trial ] && n=-1
 if [ "$n" = -1 ]; then n=0; else n=$(( ${n:-0} + 1 )); echo "$n $b" > /data/.init-boot-attempts; sync; fi
 echo "$(t) $INIT-attempt-$n" >> /tmp/boot-times
-if [ "$n" -gt 2 ]; then
+lim=2; { [ -f /data/.guard-proven ] || [ -f /data/.guard-auto ]; } && lim=4
+if [ "$n" -gt "$lim" ]; then
   echo "$(t) too many unconfirmed $INIT boots: rollback" >> /tmp/boot-times
   rm -f /data/.init-boot-attempts; cp /tmp/boot-times /data/init-rollback-boot-times 2>/dev/null
-  /usr/sbin/patronus-flash rollback > /data/init-rollback.txt 2>&1; sync; /bin/busybox reboot -f   # no init manager yet
+  # previous Patronus root first; stock OpenWrt (owner keys kept) only when there is none: a root that repeatedly fails to even
+  # come up is an image fault whether or not it was proven (the uplink never enters this: no network is needed to count a boot)
+  /usr/sbin/patronus-flash rollback-prev > /data/init-rollback.txt 2>&1 || /usr/sbin/patronus-flash openwrt >> /data/init-rollback.txt 2>&1
+  sync; /bin/busybox reboot -f   # no init manager yet
 fi
 echo "$(t) exec-$INIT" >> /tmp/boot-times
 exec $INIT_BIN

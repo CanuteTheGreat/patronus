@@ -16,8 +16,8 @@ kept; docs/embedded-routers.md 6e, proof `tests/nor-kernel-test.sh`).
 | systemd v262 for the same target | build container | `stage-systemd.sh`, `ucx*.sh`, `sdsize.sh` |
 | web UI / firewall / backup test against the real unit | operator host | `t_slate.py` |
 
-On the router: `patronus-guard` (reverts to the embedded stock OpenWrt root + config backup unless the boot is
-confirmed within 600 s), `patronus-flash root|openwrt|rollback|factory-reset` (A/B root, way back, settings wipe).
+On the router: `patronus-guard` (judges a fresh image on local health; failure -> previous Patronus root first,
+stock OpenWrt with owner keys only as the last resort; a proven image is never reverted for the uplink, docs 6j), `patronus-flash root|openwrt|rollback|rollback-prev|factory-reset` (A/B root, way back, settings wipe).
 
 Host tests (CI job "Slate image tooling" in `.forgejo/workflows/embedded-router-guards.yml`): `sh tests/run.sh`.
 

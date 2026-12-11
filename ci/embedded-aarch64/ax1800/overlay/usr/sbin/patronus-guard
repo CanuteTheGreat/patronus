@@ -45,7 +45,7 @@ CD=${GUARD_CONF_DIR:-/etc/patronus}
 : "${GUARD_INTERVAL:=5}"           # s between check rounds (also the watchdog feed interval)
 : "${GUARD_PASS_ROUNDS:=2}"        # consecutive passing rounds needed to confirm
 : "${GUARD_CHECKS:=network ssh web hostapd}"
-: "${GUARD_NET_PING:=gateway}"     # network check pings this: gateway (the default route's), none, or an address
+: "${GUARD_NET_PING:=none}"        # network check: none = the unit's own address only (default: an absent router/uplink is not an image fault), gateway, or an address to ping
 : "${GUARD_PING_TIMEOUT:=2}"
 : "${GUARD_SSH_PORT:=22}"
 : "${GUARD_WEB_URL:=https://127.0.0.1:443/}"

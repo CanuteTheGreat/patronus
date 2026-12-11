@@ -182,7 +182,7 @@ function bgShow(g) {
 async function bgSave() {
     const out = document.getElementById('fw-out'), n = id => parseInt(document.getElementById(id).value, 10), c = id => document.getElementById(id).checked;
     const body = {enabled: c('bg-enabled'), require: c('bg-require'), attempts: n('bg-attempts'), window_s: n('bg-window'),
-        checks: document.getElementById('bg-checks').value.trim(), net_ping: document.getElementById('bg-ping').value.trim() || 'gateway',
+        checks: document.getElementById('bg-checks').value.trim(), net_ping: document.getElementById('bg-ping').value.trim() || 'none',
         hostapd: document.getElementById('bg-hostapd').value, watchdog: c('bg-wdt')};
     try { bgShow(await fwCall('PUT', '/api/system/firmware/boot-guard', JSON.stringify(body), {'content-type': 'application/json'})); out.textContent = 'Rollback settings saved.'; }
     catch (e) { out.textContent = 'Not saved: ' + e.message; }
