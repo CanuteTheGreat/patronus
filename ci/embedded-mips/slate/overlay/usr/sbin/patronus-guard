@@ -37,8 +37,9 @@ running() { for c in /proc/[0-9]*/comm; do [ "$(cat "$c" 2>/dev/null)" = "$1" ] 
 # configuration before it listens) listens, hostapd runs when the unit has an AP config.
 local_health() {
   if [ -n "${PATRONUS_GUARD_HEALTH:-}" ]; then $PATRONUS_GUARD_HEALTH; return $?; fi
-  netstat -ltn 2>/dev/null | grep -q ':22 ' || { echo "sshd is not listening"; return 1; }
-  if command -v patronus-web >/dev/null 2>&1; then netstat -ltn 2>/dev/null | grep -q ':443 ' || { echo "web service is not listening (config did not load)"; return 1; }; fi
+  ns=$(netstat -ltn 2>/dev/null)
+  case "$ns" in *:22\ *) ;; *) echo "sshd is not listening"; return 1;; esac
+  if command -v patronus-web >/dev/null 2>&1; then case "$ns" in *:443\ *) ;; *) echo "web service is not listening (config did not load)"; return 1;; esac; fi
   if ls /etc/hostapd/ap*.conf >/dev/null 2>&1; then running hostapd || { echo "hostapd is not running"; return 1; }; fi
   return 0
 }

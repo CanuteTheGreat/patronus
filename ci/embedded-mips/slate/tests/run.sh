@@ -316,7 +316,7 @@ reset_g; touch "$W/run/kernel-trial"
 t "guard: NOR kernel trial healthy -> kernel-commit, root untouched" sh -c "'$G' arm; grep -q 'flash kernel-commit' $W/calls && ! grep -q 'rollback\\|openwrt' $W/calls"
 reset_g; touch "$W/run/kernel-trial" "$W/gdata/.guard-proven"
 t "guard: NOR kernel trial NOT healthy on a proven root -> kernel-abort + reboot, never a root rollback" sh -c "FAKE_HEALTH_RC=1 '$G' arm; grep -q 'flash kernel-abort' $W/calls && grep -q reboot $W/calls && ! grep -q 'rollback\\|openwrt' $W/calls"
-t "guard: the uplink gateway is no longer consulted at all" sh -c "! grep -n 'GUARD_GW\\|ping ' '$G' | grep -v '^[0-9]*:#' | grep -q ."
+t "guard: the uplink gateway is no longer consulted at all" sh -c "! grep -n 'GUARD_GW\\|ping ' '$G' | grep -v '^[0-9]*:#' | grep . >/dev/null"
 # --- init boot counter: previous Patronus first, stock last
 INIT=$D/overlay/usr/sbin/patronus-init
 t "init: rolls back with rollback-prev first, openwrt only as the fallback" sh -c "grep -q 'patronus-flash rollback-prev .*|| /usr/sbin/patronus-flash openwrt' '$INIT' && ! grep -q 'patronus-flash rollback >' '$INIT'"
