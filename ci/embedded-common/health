@@ -303,6 +303,7 @@ unclean_boot_check() {
   [ -f "${HEALTH_GUARD_TRIAL:-/run/patronus/guard-trial}" ] && return 0   # a trial boot belongs to the bootloader's own counter (revert after its attempts)
   n=$(( ${n:-0} + 1 )); printf '%s\n%s\n' "$b" "$n" > "$f"; sync -f "$f" 2>/dev/null
   event "unclean boot $n of $HEALTH_UNCLEAN_REVERT before the previous image is requested"
+  sync -f "$HEALTH_STATE/events.log" 2>/dev/null   # the next reset may come before writeback: keep the streak evidence
   [ "$n" -ge "$HEALTH_UNCLEAN_REVERT" ] || return 0
   if [ -x "$HEALTH_GUARD" ] && o=$("$HEALTH_GUARD" rollback 2>&1); then
     rm -f "$f"; event "PATRONUS-REVERT after $n unclean boots in a row: previous image requested; restarting into it"
