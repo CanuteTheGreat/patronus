@@ -236,7 +236,10 @@ jobs:
     # were killed at exactly the old limit while the job was healthy and
     # still compiling: clippy 13m40s, then `cargo install cargo-audit`
     # (release build, no cache hit) 10m47s, leaving ~5 min for the tests.
-    timeout-minutes: 50
+    # 2026-12-11: raised 50 -> 90. Run 7290 (ba46590b) was killed at exactly 50 min while healthy: clippy 9m,
+    # `cargo install cargo-audit` (release build, cache miss) 20m34s on the shared host, then the test build ran
+    # out of clock. cargo-audit is now cached (below), but a cold cache must still fit.
+    timeout-minutes: 90
     # 2026-11-07: run 803 (3d6ead3, arm64 runner): clippy's rustc for
     # patronus-web was SIGKILLed (signal: 9) ~6 min after the last other crate
     # finished = cgroup OOM at the 6g cap, not a code error. Cap cargo to 2
@@ -304,7 +307,15 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run clippy
         run: cargo clippy --workspace --exclude patronus-ebpf --all-targets -- -D warnings
+      - name: Cache cargo-audit binary
+        id: ca
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-audit-bin-v1
       - name: Install cargo-audit
+        if: steps.ca.outputs.cache-hit != 'true'
         run: cargo install cargo-audit --locked
       - name: Generate Cargo.lock
         # Cargo.lock is gitignored and never committed in this workspace, so
