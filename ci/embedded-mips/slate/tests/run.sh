@@ -326,13 +326,13 @@ reset_i() { rm -rf "$IR" "$ID"; mkdir -p "$IR/etc/hostapd" "$IR/etc/wpa_supplica
   printf 'network={\n ssid="up"\n psk="notarealkey"\n}\n' > "$IR/etc/wpa_supplicant/wpa_supplicant.conf"; }
 ie() { PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID "$I" "$@"; }
 reset_i
-t "identity: save is atomic and checksummed" sh -c "PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' save && [ -f $ID/identity/cur/MANIFEST ] && ls $ID/identity | grep -qv '^\\.new'"
+t "identity: save is atomic and checksummed" sh -c "PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' save && [ -f $ID/identity/cur/MANIFEST ] && [ -z \"\$(ls -A $ID/identity | grep '^\\.new')\" ]"
 rm -f "$IR/etc/hostapd/ap5.conf"; : > "$IR/root/.ssh/authorized_keys"
 t "identity: restore puts back a missing hostapd conf and an emptied authorized_keys" sh -c "PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' restore && grep -q '^ssid=TestNet' $IR/etc/hostapd/ap5.conf && grep -q AAAAfake $IR/root/.ssh/authorized_keys"
 : > "$IR/etc/hostapd/ap5.conf"
 t "identity: an empty live file never replaces a good backup" sh -c "PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' save && PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' restore && grep -q '^ssid=TestNet' $IR/etc/hostapd/ap5.conf"
 printf 'corrupt' > "$ID/identity/cur/f/root__.ssh__authorized_keys"; : > "$IR/root/.ssh/authorized_keys"
-t "identity: a corrupt current generation falls back to prev" sh -c "PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' save; PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' restore; PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' status | grep -q ok"
+t "identity: a corrupt current generation falls back to prev" sh -c "PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' save; PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' restore; PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' status >$W/st; grep -q ok $W/st"
 t "early boot restores the identity and flags a missing data volume" sh -c "grep -q 'identity restore' '$D/overlay/usr/libexec/patronus/early' && grep -q 'patronus-nodata' '$D/overlay/usr/libexec/patronus/early'"
 reset_g; touch "$W/run/patronus-nodata"
 t "guard: missing data volume is never reverted (identity stays)" sh -c "'$G' arm && [ ! -e $W/calls ] && grep -q DATA-MISSING $W/run/patronus-guard.state"
