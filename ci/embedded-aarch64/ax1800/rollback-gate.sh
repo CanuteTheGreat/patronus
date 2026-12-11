@@ -20,8 +20,8 @@
 #   (tests/wdog/fakewdt: a FIFO that arms on open, is disarmed by 'V' + close and resets the machine, like the bite, when no byte arrives for
 #   FAKEWDT_TIMEOUT s; the real qcom_wdt bite is proven on the unit). Run in this order on a CONFIRMED image:
 #   wd-feed (armed only after sshd + hostapd, fed for several timeouts, never bites on a healthy box), wd-gate (hostapd broken from boot:
-#   never armed), wd-router (no default route, no DHCP client: still fed, no reset), wd-hostapd (a stand-in hostapd dies and cannot
-#   be restarted: the supervisor reboots the box, it comes back healthy and the restart is reported), wd-hang (userspace stopped: the bite resets, unclean boot reported),
+#   never armed), wd-router (no default route, no DHCP client: still fed, no reset), wd-hostapd (a stand-in hostapd dies: restarted
+#   without a reset; when the restart cannot work the supervisor reboots the box, it comes back healthy and the restart is reported), wd-hang (userspace stopped: the bite resets, unclean boot reported),
 #   wd-revert (a confirmed image that hangs after every start: after 3 unclean boots the PREVIOUS image comes back), wd-cut (power cut
 #   half-way through the image write: the trial boots a half-written root and the bootloader puts the old image back).
 # Env: VIRT_KERNEL, UNIT_DIR (ci_ed25519), RESULTS, BOOT_TIMEOUT, SCENARIOS (default all), GUARD_WINDOW (default 120).
@@ -252,6 +252,7 @@ if [ "$WDOG" = 1 ]; then
   armed_n() { wlog | awk '/ boot$/{n=0} / armed$/{n++} END{print n+0}'; }   # armings since this boot's own marker
   armed_up() { [ "$(armed_n)" -ge 1 ]; }
     is_wgood() { R 'grep -q BUILD=rbgate-wgood- /etc/patronus-release'; }
+  band_restarted() { hev | grep 'band5 failed .* rounds: restart 1/2' >/dev/null; }
   reset_rep() { hev | grep 'PATRONUS-RESET' >/dev/null; }
   unclean_rep() { hev | grep 'PATRONUS-RESET unclean-boot' >/dev/null; }
   confirmed() { # root-name: that image installed as an already confirmed one; the running image is its rollback
@@ -278,7 +279,7 @@ if [ "$WDOG" = 1 ]; then
         if wait_ssh; then
           sleep 100
           [ "$(armed_n)" = 0 ] && pass "$sc: hostapd cannot start: the watchdog was never armed (100 s after ssh)" || fail "$sc: armed without hostapd: $(wlog)"
-          ! hev | grep 'watchdog armed' >/dev/null && pass "$sc: no arming event" || fail "$sc: arming event present"
+          # (the health event log lives on /data and holds the earlier scenarios' arming lines: only this boot's watchdog log counts)
         else fail "$sc: no ssh"; tail -15 "$SER" | sed 's/^/    /'; fi
       else fail "$sc: install"; fi
       restore ;;
@@ -297,23 +298,30 @@ if [ "$WDOG" = 1 ]; then
       stop ;;
     wd-hostapd)
       # QEMU virt has no radio, so no real hostapd runs: a stand-in process with a hostapd pidfile plays the radio daemon (the supervisor
-      # watches pidfile + liveness, and its restart `ap restart-band` cannot succeed without a radio). Killed -> the supervisor tries to restart
-      # it, fails, and reboots the box by itself; the box returns healthy and the restart is reported.
+      # watches pidfile + liveness). A: killed, the restart works (no radio: `ap restart-band` clears the band) -> no reset, still fed.
+      # B: killed and the restart fails -> the supervisor reboots the box by itself; it returns healthy and the restart is reported.
       if confirmed wgood; then boot
         if wait_ssh && wait_for 400 armed_up; then
           u=$(ub); t0=$(date +%s)
           R 'setsid sleep 100000 </dev/null >/dev/null 2>&1 & echo $! > /run/hostapd-ap5.pid; sleep 1; kill -0 $(cat /run/hostapd-ap5.pid)' >/dev/null 2>&1 && pass "$sc: stand-in hostapd running with a pidfile" || fail "$sc: stand-in hostapd"
           sleep 40; [ "$(ub)" = "$u" ] && pass "$sc: healthy hostapd: no action, no reset" || fail "$sc: restarted although hostapd was alive"
+          # A: hostapd dies, the restart (`ap restart-band`) works: restarted by the supervisor, no reset, the watchdog stays fed
           R 'kill -9 $(cat /run/hostapd-ap5.pid)' >/dev/null 2>&1
+          wait_for 400 band_restarted && pass "$sc: hostapd killed: the supervisor restarted the band (restart 1/2)" || fail "$sc: no restart: $(hev | tail -4)"
+          sleep 60
+          case "$(wlog)" in *BITE*) fail "$sc: bite while hostapd was being restarted";; *) [ "$(ub)" = "$u" ] && pass "$sc: restart worked: no reset, watchdog kept fed" || fail "$sc: the box restarted although the restart worked";; esac
+          # B: the restart cannot work (the restart script fails): the supervisor reboots the box by itself
+          R 'printf "#!/bin/sh\nexit 1\n" > /tmp/apfail; chmod 755 /tmp/apfail; mount --bind /tmp/apfail /usr/libexec/patronus/ap; setsid sleep 100000 </dev/null >/dev/null 2>&1 & echo $! > /run/hostapd-ap5.pid; sleep 1; kill -9 $(cat /run/hostapd-ap5.pid)' >/dev/null 2>&1
+          t0=$(date +%s); u=$(ub)
           until [ "$(ub)" -gt "$u" ]; do sleep 5; [ $(( $(date +%s) - t0 )) -gt 900 ] && break; done
-          if [ "$(ub)" -gt "$u" ]; then pass "$sc: hostapd died and could not be restarted: the box restarted itself after $(( $(date +%s) - t0 )) s"
+          if [ "$(ub)" -gt "$u" ]; then pass "$sc: the restart cannot work: the box restarted itself after $(( $(date +%s) - t0 )) s"
             if wait_ssh; then
               case "$(wlog)" in *BITE*) note "$sc: restart came through the watchdog bite";; *) note "$sc: restart came through the supervisor's own reboot";; esac
               wait_for 300 reset_rep && pass "$sc: the restart is reported (PATRONUS-RESET)" || fail "$sc: no PATRONUS-RESET line: $(hev | tail -5)"
               t1=$(date +%s); until web_ok >/dev/null; do [ $(( $(date +%s) - t1 )) -gt "${WEB_WAIT:-240}" ] && break; sleep 5; done
               web_ok && pass "$sc: healthy again (web UI)" || fail "$sc: web after the restart"
             else fail "$sc: did not come back"; tail -15 "$SER" | sed 's/^/    /'; fi
-          else fail "$sc: no restart although hostapd died and cannot start"; hev | tail -8 | sed 's/^/    /'; fi
+          else fail "$sc: no reboot although the hostapd restart cannot work"; hev | tail -8 | sed 's/^/    /'; fi
         else fail "$sc: not armed"; fi
       else fail "$sc: install"; fi
       stop ;;
