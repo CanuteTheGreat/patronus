@@ -1283,6 +1283,7 @@ chmod 755 "$CD/ro"
 
 # 4. patronus-flash / upgrade-install guards against synthetic images and a fake UBI
 t "upgrade-install feeds the hardware watchdog for the whole install (the bootloader arms it on every boot, a reset mid-write would corrupt the image)" sh -c "grep -q 'watchdog -t 5 -T 60 /dev/watchdog' $O/usr/libexec/patronus/upgrade-install"
+t "the install feeder runs from the RAM copy through the RAM musl loader (one from the old root pins the root volume: ubiblock -r busy)" sh -c "grep -q '/mnt/lib/ld-musl-.*--library-path /mnt/lib /mnt/bin/busybox watchdog' $O/usr/libexec/patronus/upgrade-install && ! grep -qE '^ *(command -v watchdog.*)?&? *watchdog -t' $O/usr/libexec/patronus/upgrade-install && [ \$(grep -n 'busybox watchdog' $O/usr/libexec/patronus/upgrade-install | cut -d: -f1) -gt \$(grep -n 'ln -sf busybox' $O/usr/libexec/patronus/upgrade-install | head -1 | cut -d: -f1) ]"
 if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
   F=$W/flash; mkdir -p "$F/bin" "$F/data"; LIB=$O/usr/libexec/patronus
   cat > "$F/bin/ubinfo" <<'EOF'

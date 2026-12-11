@@ -63,10 +63,6 @@ verify)
   log "staged upgrade failed verification: not installed (see $DATA/upgrade.log)"; rm -rf "$DATA/.upgrade-rejected"; mv "$S" "$DATA/.upgrade-rejected"; exit 1 ;;
 
 install)
-  # the bootloader arms the hardware watchdog on every boot and the kernel pings it only for GUARD_IDLE_KARGS' open_timeout: the copy,
-  # the signature checks and the NAND writes below can take longer, and a reset in the middle of the write would leave a half-written
-  # image. Take the device over now and keep feeding it until the box restarts (the daemon keeps its descriptor across pivot_root).
-  command -v watchdog >/dev/null 2>&1 && [ -c /dev/watchdog ] && watchdog -t 5 -T 60 /dev/watchdog >/dev/null 2>&1
   fail() { log "install aborted before writing anything: $*"; rm -rf /data/.upgrade-failed; mv "$S" /data/.upgrade-failed 2>/dev/null; umount /mnt 2>/dev/null; restart_now; }
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin
   mount -t tmpfs -o size=160m,mode=0755 upgrade-ram /mnt || fail "no tmpfs"
@@ -102,6 +98,12 @@ install)
   for a in sh mount umount sync sleep cat echo mkdir mknod sed grep head cut ls tr basename sha256sum wc mv rm od awk printf date logger tail setsid; do ln -sf busybox "/mnt/bin/$a"; done
   [ "$GUARD" = 1 ] && { ln -sf fw_printenv /mnt/bin/fw_setenv; for t in ubinfo ubimkvol ubirsvol ubiupdatevol ubiblock fw_printenv fw_setenv; do ln -sf /bin/$t /mnt/usr/sbin/$t 2>/dev/null; done; }
   cp /usr/libexec/patronus/upgrade-install /mnt/bin/upgrade-install || fail "copy installer"
+  # the bootloader arms the hardware watchdog on every boot and the kernel pings it only for GUARD_IDLE_KARGS' open_timeout: the NAND
+  # writes below must not run on a starved watchdog (a reset mid-write leaves a half-written image). Take the device over now and keep
+  # feeding it until the box restarts. The feeder runs from the RAM copy (busybox + musl loader + libs in /mnt) and is started through
+  # that loader: a feeder run from the old root pins its squashfs (executable and libraries stay mapped) and stage2's `ubiblock -r` of
+  # the root volume then fails "still busy" (seen live 2026-12-10, ap-flash-now-1210). The copy phase before is covered by the kernel's pings.
+  [ -c /dev/watchdog ] && /mnt/lib/ld-musl-*.so.1 --library-path /mnt/lib /mnt/bin/busybox watchdog -t 5 -T 60 /dev/watchdog >/dev/null 2>&1
   mv "$S" /data/.upgrade-installing || fail "cannot mark the upgrade as in progress"
   log "installing $(sed -n 's/^BUILD=//p' /data/.upgrade-installing/patronus-release 2>/dev/null) from RAM"
   sync
