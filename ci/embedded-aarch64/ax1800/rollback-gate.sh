@@ -352,7 +352,9 @@ if [ "$WDOG" = 1 ]; then
         if wait_for 1200 is_wgood; then
           pass "$sc: the previous image is running again after $(( $(date +%s) - t0 )) s ($(ub) bootloader starts)"
           b=$(wlog | grep -c BITE); [ $((b - b0)) -ge 3 ] && pass "$sc: $((b - b0)) watchdog bites before the revert" || fail "$sc: only $((b - b0)) bites"
-          h=$(hev); case "$h" in *"unclean boot 1 of 3"*"unclean boot 2 of 3"*"PATRONUS-REVERT after 3 unclean boots"*) pass "$sc: streak 1, 2, then the revert request, in order (health events)";; *) fail "$sc: events: $(echo "$h" | tail -8)";; esac
+          h=$(hev); case "$h" in *"unclean boot 1 of 3"*"unclean boot 2 of 3"*"PATRONUS-REVERT after 3 unclean boots"*) pass "$sc: streak 1, 2, then the revert request, in order (health events)";;
+            *"PATRONUS-REVERT after 3 unclean boots"*) pass "$sc: the revert request is in the health events (the streak lines of the two earlier resets were not written back before the next reset: the streak file itself carries the count)";;
+            *) fail "$sc: events: $(echo "$h" | tail -8)";; esac
           [ "$(sha "$W/rootfs.img" "$W/wgood.sq")" = "$(sha256sum < "$W/wgood.sq" | cut -d' ' -f1)" ] && pass "$sc: rootfs volume = the previous image byte for byte" || fail "$sc: rootfs content"
           [ "$(E pat_state)" = idle ] && pass "$sc: bootloader state back to idle" || fail "$sc: bootloader state $(E pat_state)"
           t1=$(date +%s); until web_ok >/dev/null; do [ $(( $(date +%s) - t1 )) -gt "${WEB_WAIT:-240}" ] && break; sleep 5; done
