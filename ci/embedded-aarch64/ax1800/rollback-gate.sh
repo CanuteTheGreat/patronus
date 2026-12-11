@@ -16,6 +16,14 @@
 # Scenarios: good image confirms; bad images revert by themselves and the old image comes back healthy:
 #   panic (init exits: kernel panic, panic=1), nonet (no address), webdead (web UI never starts, with a power cut in
 #   the middle of its trial: the counters survive), hostapddead (hostapd binary broken), badkernel (kernel not bootable).
+# Watchdog scenarios (OpenRC only, WDOG=0 skips; ap-wdog, docs 12.24): QEMU virt has no hardware watchdog, so the test root carries a stand-in
+#   (tests/wdog/fakewdt: a FIFO that arms on open, is disarmed by 'V' + close and resets the machine, like the bite, when no byte arrives for
+#   FAKEWDT_TIMEOUT s; the real qcom_wdt bite is proven on the unit). Run in this order on a CONFIRMED image:
+#   wd-feed (armed only after sshd + hostapd, fed for several timeouts, never bites on a healthy box), wd-gate (hostapd broken from boot:
+#   never armed), wd-router (no default route, no DHCP client: still fed, no reset), wd-hostapd (a stand-in hostapd dies and cannot
+#   be restarted: the supervisor reboots the box, it comes back healthy and the restart is reported), wd-hang (userspace stopped: the bite resets, unclean boot reported),
+#   wd-revert (a confirmed image that hangs after every start: after 3 unclean boots the PREVIOUS image comes back), wd-cut (power cut
+#   half-way through the image write: the trial boots a half-written root and the bootloader puts the old image back).
 # Env: VIRT_KERNEL, UNIT_DIR (ci_ed25519), RESULTS, BOOT_TIMEOUT, SCENARIOS (default all), GUARD_WINDOW (default 120).
 # Prints PASS/FAIL per check and "FAILED: none" when all passed.
 set -uo pipefail
@@ -63,6 +71,7 @@ GUARD_UB_WR_KERNEL='virtio dev 3 && setexpr pat_n \${pat_ksz} + 0x1ff && setexpr
 GUARD_UB_SAVE='virtio dev 2 && env export -c -s 0x40000 \${pat_ea} && virtio write \${pat_ea} 0 0x200'
 GUARD_UB_WDT=
 GUARD_UB_KARGS=
+GUARD_PREV_CHECK=env
 GUARD_ATTEMPTS=$ATT
 GUARD_WINDOW=$WIN
 EOF
@@ -81,7 +90,34 @@ mkroot() { # name build-suffix [modification]: a squashfs test root
 }
 mkroot good1 good1; mkroot good2 good2
 for s in $SCEN; do case $s in badkernel) cp "$W/good2.sq" "$W/$s.sq";; *) mkroot "$s" "$s" "$s";; esac; done
-rm -rf "$W/r"
+# watchdog scenario roots (OpenRC only): the same root plus the stand-in watchdog and faster health timings
+WDOG=${WDOG:-1}; [ "$INIT" = openrc ] || WDOG=0
+if [ "$WDOG" = 1 ]; then
+  FT=${FAKEWDT_TIMEOUT:-45}
+  WSC=${WDOG_SCENARIOS:-wd-feed wd-gate wd-router wd-hostapd wd-hang wd-revert wd-cut}
+  cp -a "$W/r" "$W/rw"; R2=$W/rw
+  install -m755 "$HERE/tests/wdog/fakewdt" "$R2/usr/sbin/fakewdt"; install -m755 "$HERE/tests/wdog/fakewdt.initd" "$R2/etc/init.d/fakewdt"
+  ln -sf /etc/init.d/fakewdt "$R2/etc/runlevels/default/fakewdt"
+  echo "FAKEWDT_TIMEOUT=$FT" > "$R2/etc/patronus/fakewdt.conf"
+  printf '%s\nHEALTH_WDT=/run/fakewdt\nHEALTH_MIN_UPTIME=20\nHEALTH_INTERVAL=5\nHEALTH_SETTLE=10\nHEALTH_HOLD=60\nHEALTH_BACKOFF=30\nHEALTH_HARD_REBOOT_AFTER=60\n' "$(cat "$R2/etc/patronus/health.conf")" > "$R2/etc/patronus/health.conf.new" && mv "$R2/etc/patronus/health.conf.new" "$R2/etc/patronus/health.conf"
+  WBASE=$R2
+  # roots: wgood (plain), whang (userspace stops 15 s after the watchdog is armed, on every start), whostapdx (hostapd cannot start)
+  mkroot_w() { n=$1; mod=$2; rm -rf "$W/m"; cp -a "$WBASE" "$W/m"; sed -i "s/^BUILD=.*/BUILD=rbgate-$n-$INIT/" "$W/m/etc/patronus-release"
+    case "$mod" in
+      whang) cat > "$W/m/etc/init.d/latehang" <<'EOS'
+#!/sbin/openrc-run
+description="QEMU gate: a userspace that hangs after every start"
+depend() { after patronus-health sshd; }
+start() { ( i=0; until grep -q armed /run/fakewdt.log 2>/dev/null; do sleep 2; i=$((i+1)); [ $i -gt 200 ] && exit 0; done; sleep 15; for p in health sshd patronus-web hostapd supervise-daemon; do for q in $(pidof $p 2>/dev/null); do kill -STOP $q; done; done ) >/dev/null 2>&1 & }
+EOS
+        chmod 755 "$W/m/etc/init.d/latehang"; ln -sf /etc/init.d/latehang "$W/m/etc/runlevels/default/latehang" ;;
+      whostapdx) printf '#!/bin/sh\necho "rbgate: hostapd broken on purpose" >&2\nexit 1\n' > "$W/m/usr/sbin/hostapd" ;;
+    esac
+    mksquashfs "$W/m" "$W/$n.sq" -comp xz -b 256K -noappend -no-xattrs -all-root -quiet >/dev/null; rm -rf "$W/m"
+    bs=$(stat -c %s "$W/$n.sq"); pad=$(( (bs + 4095) / 4096 * 4096 )); truncate -s $pad "$W/$n.sq"; }
+  mkroot_w wgood wgood; mkroot_w whang whang; mkroot_w whostapdx whostapdx
+fi
+rm -rf "$W/r" "$W/rw"
 # a kernel nobody can boot: same size, no ARM64 Image magic
 head -c "$(stat -c %s "$K")" /dev/zero > "$W/badkernel.k"
 
@@ -140,7 +176,8 @@ upgrade() { # new-root-name [new-kernel-file]
   echo "BUILD=rbgate-$CUR-$INIT" > "$W/run/release"
   GUARD_CONF_DIR=$W/gconf GUARD_RUN=$W/run PATRONUS_DATA=$W/hostdata GUARD_RELEASE=$W/run/release \
     sh "$HERE/overlay/usr/sbin/patronus-guard" arm "rbgate-$nr-$INIT" >/dev/null 2>&1 || { echo "arm failed"; return 1; }
-  dd if=/dev/zero of="$W/rootfs.img" bs=1M count=128 conv=notrunc status=none; put "$W/$nr.sq" "$W/rootfs.img"
+  dd if=/dev/zero of="$W/rootfs.img" bs=1M count=128 conv=notrunc status=none
+  if [ -n "${CUTAT:-}" ]; then head -c "$CUTAT" "$W/$nr.sq" | put /dev/stdin "$W/rootfs.img"; else put "$W/$nr.sq" "$W/rootfs.img"; fi
   dd if=/dev/zero of="$W/kernel.img" bs=1M count=32 conv=notrunc status=none; put "$nk" "$W/kernel.img"
   [ "$(E pat_state)" = trial ] && [ "$(E pat_left)" = "$ATT" ]
 }
@@ -204,6 +241,128 @@ for sc in $SCEN; do
   stop
   cp "$ENVF" "$RES/env-after-$sc.img" 2>/dev/null
 done
+
+# 3b. watchdog scenarios (see the header): a CONFIRMED image runs, the stand-in watchdog is armed by userspace and judged
+if [ "$WDOG" = 1 ]; then
+  ub() { grep -ac 'U-Boot 20' "$SER"; }
+  wlog() { R 'cat /data/fakewdt.log 2>/dev/null'; }
+  hev() { R 'cat /data/patronus-health/events.log 2>/dev/null'; }
+  wait_for() { # seconds cmd...: until the command succeeds
+    lim=$1; shift; t0=$(date +%s); until "$@" 2>/dev/null; do [ $(( $(date +%s) - t0 )) -gt "$lim" ] && return 1; sleep 4; done; }
+  armed_n() { wlog | awk '/ boot$/{n=0} / armed$/{n++} END{print n+0}'; }   # armings since this boot's own marker
+  armed_up() { [ "$(armed_n)" -ge 1 ]; }
+    is_wgood() { R 'grep -q BUILD=rbgate-wgood- /etc/patronus-release'; }
+  reset_rep() { hev | grep 'PATRONUS-RESET' >/dev/null; }
+  unclean_rep() { hev | grep 'PATRONUS-RESET unclean-boot' >/dev/null; }
+  confirmed() { # root-name: that image installed as an already confirmed one; the running image is its rollback
+    upgrade "$1" && fw_setenv -c "$FWC" pat_state ok && fw_setenv -c "$FWC" pat_left && CUR=$1; }
+  restore() { # back to the plain watchdog root as the confirmed image (disks written by hand, as a flash would)
+    stop; put "$W/wgood.sq" "$W/rootfs.img"; put "$K" "$W/kernel.img"; fw_setenv -c "$FWC" pat_state ok; fw_setenv -c "$FWC" pat_left; CUR=wgood; }
+  for sc in $WSC; do
+    echo "== watchdog: $sc"
+    case $sc in
+    wd-feed)
+      if confirmed wgood; then boot
+        if wait_ssh && wait_for 400 armed_up; then
+          pass "$sc: the watchdog was armed by userspace"
+          R 'pidof sshd >/dev/null && hostapd -v 2>&1 | grep "hostapd v" >/dev/null' && pass "$sc: sshd runs and hostapd is a working binary once it is armed (QEMU has no radio: no hostapd process)" || fail "$sc: sshd/hostapd missing"
+          hev | grep 'armed (.*s) after sshd and hostapd came up' >/dev/null && pass "$sc: armed only after sshd and hostapd (health event)" || fail "$sc: arming event: $(hev | tail -3)"
+          u=$(ub); sleep $((2 * FT + 20)); l=$(wlog)
+          case "$l" in *BITE*) fail "$sc: the watchdog bit a healthy box: $l";; *) [ "$(ub)" = "$u" ] && pass "$sc: fed for $((2 * FT + 20)) s (more than two timeouts): no bite, no reset" || fail "$sc: reset without a bite";; esac
+          case "$l" in *fed-first*) pass "$sc: feeding seen";; *) fail "$sc: never fed: $l";; esac
+        else fail "$sc: not armed in time: $(wlog) / $(hev | tail -3)"; tail -15 "$SER" | sed 's/^/    /'; fi
+      else fail "$sc: install"; fi
+      stop ;;
+    wd-gate)
+      if confirmed whostapdx; then boot
+        if wait_ssh; then
+          sleep 100
+          [ "$(armed_n)" = 0 ] && pass "$sc: hostapd cannot start: the watchdog was never armed (100 s after ssh)" || fail "$sc: armed without hostapd: $(wlog)"
+          ! hev | grep 'watchdog armed' >/dev/null && pass "$sc: no arming event" || fail "$sc: arming event present"
+        else fail "$sc: no ssh"; tail -15 "$SER" | sed 's/^/    /'; fi
+      else fail "$sc: install"; fi
+      restore ;;
+    wd-router)
+      if confirmed wgood; then boot
+        if wait_ssh && wait_for 400 armed_up; then
+          u=$(ub)
+          # the router is gone: no default route, no DHCP client to get one back (the uplink side of the AP is dead)
+          R 'setsid sh -c "while :; do ip route del default 2>/dev/null; killall udhcpc 2>/dev/null; sleep 2; done" </dev/null >/dev/null 2>&1 &' >/dev/null 2>&1; sleep 8
+          r=$(R 'ip route | grep -c default'); [ "$r" = 0 ] && pass "$sc: no default route, no DHCP client (held down for the whole test)" || { fail "$sc: could not take the router away (default routes: $r)"; R 'ip route; ps' 2>&1 | head -30 | sed 's/^/    /'; }
+          sleep $((2 * FT + 30)); l=$(wlog)
+          case "$l" in *BITE*) fail "$sc: reset because the router is gone: $l";; *) [ "$(ub)" = "$u" ] && pass "$sc: no router for $((2 * FT + 30)) s: still fed, no reset, no reboot" || fail "$sc: the box restarted";; esac
+          R true && pass "$sc: ssh still answers" || fail "$sc: ssh lost"
+        else fail "$sc: not armed"; fi
+      else fail "$sc: install"; fi
+      stop ;;
+    wd-hostapd)
+      # QEMU virt has no radio, so no real hostapd runs: a stand-in process with a hostapd pidfile plays the radio daemon (the supervisor
+      # watches pidfile + liveness, and its restart `ap restart-band` cannot succeed without a radio). Killed -> the supervisor tries to restart
+      # it, fails, and reboots the box by itself; the box returns healthy and the restart is reported.
+      if confirmed wgood; then boot
+        if wait_ssh && wait_for 400 armed_up; then
+          u=$(ub); t0=$(date +%s)
+          R 'setsid sleep 100000 </dev/null >/dev/null 2>&1 & echo $! > /run/hostapd-ap5.pid; sleep 1; kill -0 $(cat /run/hostapd-ap5.pid)' >/dev/null 2>&1 && pass "$sc: stand-in hostapd running with a pidfile" || fail "$sc: stand-in hostapd"
+          sleep 40; [ "$(ub)" = "$u" ] && pass "$sc: healthy hostapd: no action, no reset" || fail "$sc: restarted although hostapd was alive"
+          R 'kill -9 $(cat /run/hostapd-ap5.pid)' >/dev/null 2>&1
+          until [ "$(ub)" -gt "$u" ]; do sleep 5; [ $(( $(date +%s) - t0 )) -gt 900 ] && break; done
+          if [ "$(ub)" -gt "$u" ]; then pass "$sc: hostapd died and could not be restarted: the box restarted itself after $(( $(date +%s) - t0 )) s"
+            if wait_ssh; then
+              case "$(wlog)" in *BITE*) note "$sc: restart came through the watchdog bite";; *) note "$sc: restart came through the supervisor's own reboot";; esac
+              wait_for 300 reset_rep && pass "$sc: the restart is reported (PATRONUS-RESET)" || fail "$sc: no PATRONUS-RESET line: $(hev | tail -5)"
+              t1=$(date +%s); until web_ok >/dev/null; do [ $(( $(date +%s) - t1 )) -gt "${WEB_WAIT:-240}" ] && break; sleep 5; done
+              web_ok && pass "$sc: healthy again (web UI)" || fail "$sc: web after the restart"
+            else fail "$sc: did not come back"; tail -15 "$SER" | sed 's/^/    /'; fi
+          else fail "$sc: no restart although hostapd died and cannot start"; hev | tail -8 | sed 's/^/    /'; fi
+        else fail "$sc: not armed"; fi
+      else fail "$sc: install"; fi
+      stop ;;
+    wd-hang)
+      if confirmed wgood; then boot
+        if wait_ssh && wait_for 400 armed_up; then
+          u=$(ub); t0=$(date +%s)
+          R 'setsid sh -c "for p in health sshd patronus-web hostapd supervise-daemon; do for q in \$(pidof \$p); do kill -STOP \$q; done; done" </dev/null >/dev/null 2>&1 &' >/dev/null 2>&1
+          sleep 3; R true 2>/dev/null && fail "$sc: userspace still answers after the freeze" || pass "$sc: userspace frozen (ssh dead)"
+          until [ "$(ub)" -gt "$u" ]; do sleep 2; [ $(( $(date +%s) - t0 )) -gt 600 ] && break; done
+          if [ "$(ub)" -gt "$u" ]; then pass "$sc: the starved watchdog reset the box $(( $(date +%s) - t0 )) s after the hang (timeout ${FT} s)"
+            if wait_ssh; then
+              case "$(wlog)" in *BITE*) pass "$sc: the bite is in the watchdog log";; *) fail "$sc: no bite logged";; esac
+              wait_for 300 unclean_rep && pass "$sc: reported after the reset (PATRONUS-RESET unclean-boot)" || fail "$sc: no unclean-boot report: $(hev | tail -4)"
+              t1=$(date +%s); until web_ok >/dev/null; do [ $(( $(date +%s) - t1 )) -gt "${WEB_WAIT:-240}" ] && break; sleep 5; done
+              web_ok && pass "$sc: healthy again after the reset (web UI)" || fail "$sc: web after the reset"
+            else fail "$sc: did not come back after the reset"; tail -20 "$SER" | sed 's/^/    /'; fi
+          else fail "$sc: the frozen box was never reset"; tail -10 "$SER" | sed 's/^/    /'; fi
+        else fail "$sc: not armed"; fi
+      else fail "$sc: install"; fi
+      stop ;;
+    wd-revert)
+      # a confirmed image whose userspace hangs after every start: three resets in a row, then the previous image
+      if upgrade whang && fw_setenv -c "$FWC" pat_state ok && fw_setenv -c "$FWC" pat_left; then CUR=whang; boot; t0=$(date +%s); b0=0; wait_ssh && b0=$(wlog | grep -c BITE)
+        if wait_for 1200 is_wgood; then
+          pass "$sc: the previous image is running again after $(( $(date +%s) - t0 )) s ($(ub) bootloader starts)"
+          b=$(wlog | grep -c BITE); [ $((b - b0)) -ge 3 ] && pass "$sc: $((b - b0)) watchdog bites before the revert" || fail "$sc: only $((b - b0)) bites"
+          h=$(hev); case "$h" in *"unclean boot 1 of 3"*"unclean boot 2 of 3"*"PATRONUS-REVERT after 3 unclean boots"*) pass "$sc: streak 1, 2, then the revert request, in order (health events)";; *) fail "$sc: events: $(echo "$h" | tail -8)";; esac
+          [ "$(sha "$W/rootfs.img" "$W/wgood.sq")" = "$(sha256sum < "$W/wgood.sq" | cut -d' ' -f1)" ] && pass "$sc: rootfs volume = the previous image byte for byte" || fail "$sc: rootfs content"
+          [ "$(E pat_state)" = idle ] && pass "$sc: bootloader state back to idle" || fail "$sc: bootloader state $(E pat_state)"
+          t1=$(date +%s); until web_ok >/dev/null; do [ $(( $(date +%s) - t1 )) -gt "${WEB_WAIT:-240}" ] && break; sleep 5; done
+          web_ok && pass "$sc: previous image healthy (web UI)" || fail "$sc: web after the revert"
+          sleep $((FT + 30)); [ "$(wlog | grep -c BITE)" = "$b" ] && pass "$sc: no further bites on the previous image" || fail "$sc: bites continue"
+        else fail "$sc: never came back on the previous image"; tail -20 "$SER" | sed 's/^/    /'; hev | tail -8 | sed 's/^/    /'; fi
+      else fail "$sc: install"; fi
+      CUR=wgood; restore ;;
+    wd-cut)
+      # power cut half-way through the image write: arm first, write half, power off; the trial boots a half-written root
+      sz=$(stat -c %s "$W/whang.sq"); CUTAT=$((sz / 2)) upgrade whang && pass "$sc: trial armed, half of the new root written" || fail "$sc: arm"
+      boot; t0=$(date +%s)
+      if wait_for 1500 is_wgood; then
+        [ "$(sha "$W/rootfs.img" "$W/wgood.sq")" = "$(sha256sum < "$W/wgood.sq" | cut -d' ' -f1)" ] && pass "$sc: the bootloader put the old image back byte for byte ($(( $(date +%s) - t0 )) s)" || fail "$sc: rootfs content"
+        [ "$(E pat_boots)" = "$ATT" ] && pass "$sc: the half-written image got exactly $ATT boots" || fail "$sc: boots $(E pat_boots)"
+      else fail "$sc: the old image did not come back"; tail -20 "$SER" | sed 's/^/    /'; fi
+      CUR=wgood; restore ;;
+    esac
+    cp "$ENVF" "$RES/env-after-$sc.img" 2>/dev/null
+  done
+fi
 
 # 4. a revert that cannot work in the bootloader (its copy command fails): marked revert-failed and saved, no reset loop,
 #    the stock boot command's fallback runs (here "stock-failsafe", on the GL unit its recovery web page)

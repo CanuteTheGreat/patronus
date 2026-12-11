@@ -1,0 +1,28 @@
+#!/bin/sh
+# fakewdt: a stand-in for the board's hardware watchdog in the QEMU gate (QEMU virt has none; the real qcom_wdt bite is proven on the unit).
+# /run/fakewdt is a FIFO the health supervisor opens like /dev/watchdog: opening arms it, any byte feeds it, 'V' before the close disarms
+# it (magic close), a close without 'V' leaves it armed, FAKEWDT_TIMEOUT s without a byte = the bite (sysrq b: an immediate reset like the
+# hardware's). Log: /data/fakewdt.log (survives the reset): "<uptime> armed|fed-first|disarmed|BITE".
+F=/run/fakewdt; L=/data/fakewdt.log; T=${FAKEWDT_TIMEOUT:-45}
+. /etc/patronus/fakewdt.conf 2>/dev/null
+up() { cut -d' ' -f1 /proc/uptime | cut -d. -f1; }
+say() { echo "$(up) $*" >> "$L" 2>/dev/null; echo "$(up) $*" >> /run/fakewdt.log; }
+rm -f "$F"; mkfifo "$F"; say boot
+while :; do
+  exec 9<"$F"                 # blocks until a writer opens: that is "open arms"
+  say armed; armed=1; magic=0; dl=$(( $(up) + T )); first=1
+  while [ "$armed" = 1 ]; do
+    b=$(timeout 2 dd bs=1 count=1 <&9 2>/dev/null)
+    if [ -n "$b" ]; then
+      [ "$first" = 1 ] && { say fed-first; first=0; }
+      if [ "$b" = V ]; then magic=1; else magic=0; fi
+      dl=$(( $(up) + T ))
+    else
+      # timeout or EOF (all writers closed): a disarmed device waits for the next open, an armed one runs down
+      if [ "$magic" = 1 ]; then say disarmed; armed=0; break; fi
+      sleep 1
+    fi
+    if [ "$(up)" -ge "$dl" ]; then say BITE; sync; echo b > /proc/sysrq-trigger; busybox reboot -f; sleep 60; fi
+  done
+  exec 9<&-
+done

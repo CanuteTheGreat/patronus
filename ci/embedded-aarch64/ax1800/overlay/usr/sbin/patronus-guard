@@ -44,7 +44,9 @@ CD=${GUARD_CONF_DIR:-/etc/patronus}
 : "${GUARD_WINDOW:=300}"           # s after the early boot for all checks to pass on a trial boot
 : "${GUARD_INTERVAL:=5}"           # s between check rounds (also the watchdog feed interval)
 : "${GUARD_PASS_ROUNDS:=2}"        # consecutive passing rounds needed to confirm
-: "${GUARD_CHECKS:=network ssh web hostapd}"
+: "${GUARD_CHECKS:=network ssh web hostapd}"   # `rustinion` is opt-in: a check that needs the uplink or the server would revert an image because the router is away
+: "${GUARD_RUSTINION:=auto}"        # auto: a recent successful Rustinion poll is required only on a unit that has the agent installed; require / off
+: "${GUARD_RUSTINION_AGE:=300}"     # s: how old the last successful poll may be
 : "${GUARD_NET_PING:=none}"        # network check: none = the unit's own address only (default: an absent router/uplink is not an image fault), gateway, or an address to ping
 : "${GUARD_PING_TIMEOUT:=2}"
 : "${GUARD_SSH_PORT:=22}"
@@ -52,7 +54,7 @@ CD=${GUARD_CONF_DIR:-/etc/patronus}
 : "${GUARD_WEB_TIMEOUT:=10}"
 : "${GUARD_HOSTAPD:=auto}"         # auto: binary must run; every configured radio must be up when Wi-Fi is on. require / off
 : "${GUARD_WATCHDOG:=1}"           # arm the hardware watchdog on trial boots (bootloader + userspace feeder)
-: "${GUARD_WATCHDOG_TIMEOUT:=30}"  # s, at most the board's maximum (qcom_wdt: 32)
+: "${GUARD_WATCHDOG_TIMEOUT:=30}"  # s of a SPINNING cpu (U-Boot, early kernel); the APCS counter runs ~7x slower with all CPUs idle (measured 2026-12-06)
 : "${GUARD_REBOOT_GRACE:=90}"      # s for a clean restart after a failed trial before a forced one
 : "${GUARD_EVENTS_KEEP:=50}"
 # --- board (boot-guard.board) ---
@@ -95,9 +97,12 @@ event() { # kind detail...: append to the event log the web UI turns into audit 
   k=$1; shift; mkdir -p "$GD"; n=$(( $(tail -n1 "$GD/events" 2>/dev/null | cut -d'|' -f1 || echo 0) + 1 ))
   printf '%s|%s|%s|%s\n' "$n" "$(now)" "$k" "$*" | tr -d '"\\' >> "$GD/events"
   # also into the kernel log: on the serial console and in the system log even when /data is lost
-  [ -w /dev/kmsg ] && echo "patronus-guard: $k: $*" > /dev/kmsg 2>/dev/null
+  # (a revert is reported from the early boot, before any syslog daemon: the kernel-log line is the one the log shipper sees)
+  pfx=; [ "$k" = reverted ] && pfx="PATRONUS-REVERT "
+  [ -w /dev/kmsg ] && echo "patronus-guard: ${pfx}$k: $*" > /dev/kmsg 2>/dev/null
   t=$(wc -l < "$GD/events"); [ "$t" -gt "$GUARD_EVENTS_KEEP" ] && { tail -n "$GUARD_EVENTS_KEEP" "$GD/events" > "$GD/events.new"; mv "$GD/events.new" "$GD/events"; }
-  sync; log "$k: $*"
+  # the syslog copy of a revert carries a fixed prefix the monitoring side can match (the stored event text stays as it was)
+  sync; case "$k" in reverted) log "PATRONUS-REVERT $k: $*";; *) log "$k: $*";; esac
 }
 
 # --- bootloader environment (u-boot-tools fw_printenv/fw_setenv) ---
@@ -283,6 +288,20 @@ c_hostapd() {
       for i in $(sed -n 's/^interface=//p; s/^bss=//p' "$f"); do [ -S "$HCTL/$i" ] || { echo "$i: not served (${f##*/})"; return 1; }; done; done
   fi
 }
+RUSTD=${GUARD_RUSTINION_DIR:-/data/rustinion}
+c_rustinion() { # the monitoring agent runs and has reached the server lately (only a unit that was enrolled before is held to it)
+  # poll_ok is refreshed every few seconds while the agent talks to the server. checkin_ok is NOT usable here: the agent's first check-in
+  # is stamped with the clock the box had before the first NTP step (the clock then jumps by a minute or more), so "checkin_ok since
+  # boot" is a false negative on a healthy unit (seen live on .10, 2026-12-06).
+  [ "$GUARD_RUSTINION" = off ] && return 0
+  hb=$RUSTD/heartbeat.json
+  if [ "$GUARD_RUSTINION" = auto ]; then [ -x "$RUSTD/rustinion" ] && [ -s "$hb" ] || return 0; fi
+  running rustinion || { echo "the Rustinion agent is not running"; return 1; }
+  n=$(date +%s); [ "$n" -gt 1700000000 ] || { echo "clock not set yet"; return 1; }
+  ok=$(sed -n 's/.*"poll_ok":\([0-9]*\).*/\1/p' "$hb" 2>/dev/null | head -1)
+  [ -n "$ok" ] || ok=$(sed -n 's/.*"checkin_ok":\([0-9]*\).*/\1/p' "$hb" 2>/dev/null | head -1)
+  [ -n "$ok" ] && [ "$ok" -ge $((n - GUARD_RUSTINION_AGE)) ] && [ "$ok" -le $((n + 120)) ] || { echo "the Rustinion agent has not reached the server in the last ${GUARD_RUSTINION_AGE}s"; return 1; }
+}
 checks() { # prints one line per check; exit 0 when all pass
   r=0; for c in $GUARD_CHECKS; do
     if o=$(c_$c 2>&1); then echo "$c ok"; else echo "$c FAIL ${o:-failed}"; r=1; fi; done; return $r; }
@@ -385,7 +404,10 @@ can-arm) can_arm "$2" "$3" ;;
 save-prev) save_prev ;;
 arm) arm "$2" ;;
 rollback)
-  [ -n "$(vid kernel_prev)" ] && [ -n "$(vid rootfs_prev)" ] || { echo "no previous image on flash"; exit 1; }
+  # the previous image's UBI volumes exist (GUARD_PREV_CHECK=env: boards whose copies are not UBI volumes - the QEMU gate's virtio disks - go by
+  # the sizes `arm` recorded in the bootloader environment)
+  if [ "${GUARD_PREV_CHECK:-ubi}" = env ]; then [ -n "$(genv pat_ksz)" ] && [ -n "$(genv pat_rsz)" ] || { echo "no previous image on flash"; exit 1; }
+  else [ -n "$(vid kernel_prev)" ] && [ -n "$(vid rootfs_prev)" ] || { echo "no previous image on flash"; exit 1; }; fi
   env_installed || { echo "bootloader script not installed"; exit 1; }
   senv "pat_state revert" "pat_new $(sed -n 's/^BUILD=//p' "$GUARD_RELEASE")" || exit 1
   event rollback-requested "previous image $(genv pat_prev) is restored at the next restart"; write_status ;;

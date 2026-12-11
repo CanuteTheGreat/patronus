@@ -1368,6 +1368,8 @@ else sk "caldata read-only case (running as root)"; fi
 chmod 755 "$CD/ro"
 
 # 4. patronus-flash / upgrade-install guards against synthetic images and a fake UBI
+t "upgrade-install: the install-time watchdog feeder exists only for a trial boot (the watchdog is armed by userspace otherwise)" sh -c "grep -q 'patronus.trial=\*)' $O/usr/libexec/patronus/upgrade-install && grep -q 'watchdog -t 5 -T 60 /dev/watchdog' $O/usr/libexec/patronus/upgrade-install"
+t "the install feeder runs from the RAM copy through the RAM musl loader (one from the old root pins the root volume: ubiblock -r busy)" sh -c "grep -q '/mnt/lib/ld-musl-.*--library-path /mnt/lib /mnt/bin/busybox watchdog' $O/usr/libexec/patronus/upgrade-install && ! grep -qE '^ *(command -v watchdog.*)?&? *watchdog -t' $O/usr/libexec/patronus/upgrade-install && [ \$(grep -n 'busybox watchdog' $O/usr/libexec/patronus/upgrade-install | cut -d: -f1) -gt \$(grep -n 'ln -sf busybox' $O/usr/libexec/patronus/upgrade-install | head -1 | cut -d: -f1) ]"
 if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
   F=$W/flash; mkdir -p "$F/bin" "$F/data"; LIB=$O/usr/libexec/patronus
   cat > "$F/bin/ubinfo" <<'EOF'
@@ -1553,6 +1555,8 @@ if command -v mkenvimage >/dev/null && command -v fw_printenv >/dev/null; then
   t "copy primitives are U-Boot ubi read/write of the prev/live volumes" sh -c "[ \"\$(fw_printenv -c $GR/fw_env.config -n pat_rd_r)\" = 'ubi read \${pat_ra} rootfs_prev \${pat_rsz}' ] && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_wr_k)\" = 'ubi write \${pat_ka} kernel \${pat_ksz}' ]"
   t "a revert that fails in the bootloader is marked revert-failed (both callers), never retried in a reset loop" sh -c "fw_printenv -c $GR/fw_env.config -n pat_boot | grep 'then run pat_revert; elif' >/dev/null && fw_printenv -c $GR/fw_env.config -n pat_trial | grep 'else setenv pat_state revert; run pat_save; run pat_revert; fi' >/dev/null && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_failed)\" = 'if test \"\${pat_state}\" = trial; then reset; fi' ]"
   t "watchdog: 30 s x 32768 Hz ticks, APCS WDT registers" sh -c "[ \"\$(fw_printenv -c $GR/fw_env.config -n pat_wdt_ticks)\" = 0xf0000 ] && fw_printenv -c $GR/fw_env.config -n pat_wdt | grep 'mw.l 0xb017008 1' >/dev/null"
+  t "no bootloader watchdog on an ordinary boot: only the trial boot arms it (userspace arms it after sshd+hostapd)" sh -c "! fw_printenv -c $GR/fw_env.config | grep -E 'pat_idle|open_timeout' >/dev/null"
+  t "the bootloader script is version 1 (unchanged from main: no rewrite of the bootloader script)" sh -c "[ \"\$(fw_printenv -c $GR/fw_env.config -n pat_ver)\" = 1 ]"
   cp $W/env.img $W/env.before; t "env-install again: nothing written (NAND wear)" env $GE sh "$G" env-install
   t "env-install is idempotent" cmp -s $W/env.img $W/env.before
   printf 'GUARD_WATCHDOG=0\nGUARD_ATTEMPTS=3\n' > $GC/boot-guard.conf
@@ -1561,6 +1565,17 @@ if command -v mkenvimage >/dev/null && command -v fw_printenv >/dev/null; then
   t "arm: trial with 3 boots, sizes in hex, previous build recorded" sh -c "env $GE sh '$G' arm host-new && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_state)\" = trial ] && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_left)\" = 3 ] && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_rsz)\" = 0x1036000 ] && [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_prev)\" = host-old ]"
   tn_msg "can-arm refuses while a trial runs" "still running" env $GE sh "$G" can-arm /dev/null /dev/null
   t "ok: confirm clears the trial and logs the event" sh -c "env $GE sh '$G' ok >/dev/null 2>&1; [ \"\$(fw_printenv -c $GR/fw_env.config -n pat_state)\" = ok ] && grep -q '|confirmed|' $W/gdata/boot-guard/events"
+  # Rustinion check (poll_ok based: the first check-in of a boot is stamped before the NTP clock step)
+  RD=$W/rustd; mkdir -p $RD; cp /bin/sleep $RD/rustinion; ( $RD/rustinion 300 & echo $! > $W/rust.pid ) >/dev/null 2>&1; : > $RD/heartbeat.json
+  rc() { env $GE GUARD_RUSTINION_DIR=$RD GUARD_CHECKS=rustinion sh "$G" check "$@"; }
+  now=$(date +%s)
+  printf '{"alive":%s,"checkin_ok":%s,"poll_ok":%s}' $now $((now - 4000)) $((now - 20)) > $RD/heartbeat.json
+  t "rustinion check: a recent poll_ok passes even when checkin_ok is old (clock-step false negative)" rc
+  printf '{"alive":%s,"checkin_ok":%s,"poll_ok":%s}' $now $now $((now - 4000)) > $RD/heartbeat.json
+  tn_msg "rustinion check: a stale poll_ok fails" "not reached the server" rc
+  kill "$(cat $W/rust.pid)" 2>/dev/null; sleep 0.2
+  if pgrep -x rustinion >/dev/null 2>&1; then sk "rustinion check: agent not running (a real rustinion process runs on this host)"; else tn_msg "rustinion check: agent not running fails" "not running" rc; fi
+  printf 'GUARD_RUSTINION=off\n' >> $GC/boot-guard.conf; t "rustinion check can be switched off" rc; sed -i '/GUARD_RUSTINION=off/d' $GC/boot-guard.conf
   t "status --json is valid JSON" sh -c "env $GE sh '$G' status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d[\"state\"]==\"ok\" and d[\"installed\"] and d[\"settings\"][\"attempts\"]==3, d'"
   t "env-remove restores the stock bootcmd and drops every pat_ variable" sh -c "env $GE sh '$G' env-remove && [ \"\$(fw_printenv -c $GR/fw_env.config -n bootcmd)\" = 'bootipq; ping 192.168.1.2; run lfq; bootipq; httpd 192.168.1.1; reset' ] && ! fw_printenv -c $GR/fw_env.config | grep '^pat_' >/dev/null"
   head -c 262144 /dev/zero > $W/env.img; cp $W/env.img $W/env.before

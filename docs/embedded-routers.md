@@ -2058,14 +2058,42 @@ Every 10 s it checks the SSH banner, the web port, whether `iw dev` still answer
 hostapd BSS reports `state=ENABLED`. After 3 failed rounds (6 for the radios) it restarts the owner (`rc-service` or
 `ap restart-band`), waits, and rechecks. When two restarts did not help, or the check cannot be fixed by a restart, it saves
 a snapshot and reboots. Reboots back off (5, 10, 20 min) and stop after 3 in 6 hours (loop breaker: it keeps restarting
-services and records `loop breaker` in the event log). The supervisor also arms and feeds `/dev/watchdog` (30 s) while its
-loop runs, and the trial-boot guard keeps priority (the supervisor takes the device over once the guard releases it).
-**Measured on a live GL-AX1800 (2026-12-06, kernel 6.12.120): the Linux `qcom_wdt` does not reset the box.** With the device
-open and unfed for 150 s at 30 s, and again for 60 s at 6 s, nothing happened (no `wdt_bark` interrupt, no reset), so
-recovery does not depend on it. A `reboot` that does not finish within 90 s is ended by `sysrq b` (after a bounded `sync`),
-the kernel reboots 1 s after a panic or oops (`kernel.panic=1`, `panic_on_oops=1`), and the supervisor's children never
-inherit the watchdog descriptor (a leaked descriptor kept the device busy for the next supervisor). A kernel that is hung
-without panicking can still only be recovered by power; the hardware path needs a board-level fix first.
+services and records `loop breaker` in the event log). The supervisor also arms and feeds `/dev/watchdog` (15 s timeout, fed every
+3 s, also between rounds and while it waits for a restart), and the trial-boot guard keeps priority (the supervisor takes the
+device over once the guard releases it). After 3 reboots in 6 h it still retries, once per hour (`HEALTH_LOOP_GAP`), so a box that
+never recovers is not left broken for good. Besides the SSH/web/radio checks it reboots on sustained memory exhaustion
+(`MemAvailable` under `HEALTH_MEM_MIN_KB` for `HEALTH_MEM_FAILS` rounds).
+
+**The hardware watchdog works (measured on a live GL-AX1800, 2026-12-06, kernel 6.12.120), with one trap.** Earlier text here said
+`qcom_wdt` does not reset the box; that came from tests that were too short. Starving the feeder resets the board and it boots
+again by itself in ~30 s (three runs). The APCS counter (`qcom,kpss-wdt` at 0xb017000, reads through a small module because the
+kernel has no `/dev/mem`) runs at about 32 kHz while a CPU is busy but only at ~4.5 kHz when every CPU is idle (counter values
+sampled with the feeder stopped: 3.6-4.5 k/s idle, the full rate under a 4-CPU load). A timeout of T s therefore bites after
+~T s for a spinning kernel (U-Boot, a panic loop, a spinlock) and after up to ~7 x T s for an idle deadlock. The `bark`
+interrupt never fires (`/proc/interrupts` stays 0); only the bite resets. Results on the board with the 15 s timeout: kernel
+spinning in panic with `panic=0`: reset 15 s after the last feed, back in 45 s total; supervisor frozen with an idle kernel:
+reset after 104 s (about 2 min including the 30 s boot); the immediate-bite programming (what `qcom_wdt_restart` does) resets
+at once. `bootstatus` stays 0 after a reset (the status register is lost), so a watchdog reset is recognised by elimination:
+the `running` marker is left behind and no `PATRONUS-RESET self-reboot` / guard event explains it.
+
+Armed when the AP is serving, not from the first second (section 12.24): `patronus-health` opens `/dev/watchdog` only once sshd answers
+with its banner and, when Wi-Fi is configured, hostapd runs and every BSS is enabled. Before that the bootloader's boot-count rollback
+is the safety net (trial boots), so an image that never gets going is reverted rather than reset in a loop. The bootloader does
+**not** arm the watchdog on ordinary boots (an earlier draft did, with `watchdog.open_timeout`; it is gone).
+
+Limits: (1) a hang between power-on and the arming point (U-Boot, the early boot, OpenRC before sshd/hostapd) is covered only on
+trial boots, by the bootloader's watchdog and boot count; on a confirmed image it waits for the next power cut; (2) the 30 s bootloader window and the 15 s
+runtime window are spinning-CPU times, the idle worst case is ~7x; (3) the stock kernel has no soft-lockup/hung-task detector
+(`CONFIG_SOFTLOCKUP_DETECTOR`, `DETECT_HUNG_TASK`, `PSTORE` are off), so a task hang with a running scheduler is judged only by the
+supervisor's checks; enabling them is a kernel rebuild (`ci/embedded-openwrt/patches/<kver>/config-ax1800`), not done here;
+(4) there is no pstore, so the cause of a reset is not in RAM: the `/data` checkpoint plus the event lines below are the record.
+
+Log lines for alerting (syslog tag `patronus-health` / `patronus-guard`, shipped by the Rustinion agent): `PATRONUS-RESET
+feed-stop` (a failure no restart fixed and the reboot policy refused: the supervisor stops feeding), `PATRONUS-REVERT after 3 unclean boots`
+(the previous image was requested), `PATRONUS-RESET
+unclean-boot` (previous boot ended without a clean stop: watchdog bite, kernel hang or power cut), `PATRONUS-RESET self-reboot: <why>`
+(the supervisor rebooted), `PATRONUS-RESET hard-reboot` (a shutdown hung and was ended by sysrq b), `PATRONUS-REVERT reverted: trial of <build>
+failed ...` (the bootloader restored the previous image).
 
 Evidence, all on `/data/patronus-health` (flash-wear-safe: written on state changes and before recovery actions, capped):
 `events.log` (32 KiB), `snapshot.0..2` (96 KiB each: load, memory, slabs, processes, fd counts, sockets, `iw dev`, hostapd
@@ -2147,3 +2175,38 @@ DHCP answering only after 2 minutes; power-on 25 s apart in both orders; radios 
 Each asserts ssh and both bands within 60 s of power-on, fallback-address reachability (the units ping each other without a router), a lease within 45 s of
 the router returning, hostapd never restarted by that, no self-reboot by the health supervisor, and the cut boot's trail in `previous.log`.
 Before the fix the same scenarios (hogs10 image of 2026-12-06, router absent, two units at once): no ssh and no hostapd on either unit in 480 s.
+
+### 12.24 Self-recovery: the watchdog is armed by a serving AP, a feed stop ends in a reset, repeated resets end in the previous image (2026-12-10, branch `ap-wdog/r3-land`)
+
+Rules (owner, 2026-12-10: "APs that recover by themselves"):
+
+1. **Armed only after sshd and hostapd are up.** `patronus-health` (`ci/embedded-common/health`) opens `/dev/watchdog` in the first round in
+   which port 22 answers `SSH-` and, with Wi-Fi configured (`AP_SSIDS` in `ap.env` and a radio present), hostapd runs and every BSS is
+   `ENABLED`. A boot that hangs before that is not a watchdog case: trial boots have the bootloader's own watchdog and boot count
+   (12.16); a confirmed image that never starts hostapd is simply not armed (the supervisor still restarts services and reboots on its
+   own policy).
+2. **Fed only while the LOCAL health holds.** The feeder runs every 3 s from the supervisor loop, which checks sshd's banner, the web
+   port, `iw dev`, every hostapd BSS and `MemAvailable`. Nothing in it looks at the router, the uplink, DHCP, the other AP or the
+   monitoring server (the Rustinion trial check of the first draft is opt-in now: `GUARD_CHECKS=... rustinion`). A failure that restarts cannot fix ends in
+   a reboot; when the reboot policy refuses it (back-off, loop breaker), the supervisor **stops feeding** (`PATRONUS-RESET feed-stop`) and the
+   board resets by itself (about 15 s for a spinning kernel, up to ~2 min idle, section 12.16 numbers). A healthy round feeds again.
+3. **N failed resets end in the previous image.** Each start that finds the `running` marker of a boot that did not stop cleanly
+   (watchdog bite, kernel hang, our own reboot, power cut) adds one to a per-build streak on `/data/patronus-health/unclean-boots`.
+   The third (`HEALTH_UNCLEAN_REVERT`) runs `patronus-guard rollback` (bootloader state `revert`, the kept `kernel_prev`/`rootfs_prev` are copied back
+   by U-Boot) and restarts: `PATRONUS-REVERT after 3 unclean boots`. 600 s of uninterrupted health with the watchdog armed
+   (`HEALTH_HOLD`) clears the streak; a different build starts at 0; trial boots are the bootloader's business. With no previous image the
+   supervisor does not starve the watchdog (no reset loop): software recovery only, `no-revert` marker. Three power cuts in a row
+   inside ten minutes of boot look the same as three hangs and also revert to the previous (known good) image.
+4. **The installer never depends on the feeder.** Installs run at the start of the next boot, before any service: no watchdog is armed
+   then, so none is fed. Only a TRIAL boot (bootloader-armed) that installs another image (`--no-rollback`) takes the device over, from the
+   RAM copy and through the RAM musl loader (`/mnt/lib/ld-musl-*.so.1 --library-path /mnt/lib /mnt/bin/busybox watchdog`): a feeder from the old
+   root pins its squashfs and stage2's `ubiblock -r` failed "still busy" (2026-12-10, ap-flash-now-1210). Its failure never fails the install,
+   and a power cut mid-write ends in the bootloader putting the previous image back (the trial is armed before anything is written).
+
+Tests: host (`ci/embedded-common/tests/health-test.sh`: arm gate with sshd down / hostapd missing / Wi-Fi off, feed stop and resume, the streak,
+its reset, no-previous-image); QEMU gate with a real U-Boot (`rollback-gate.sh`, OpenRC; QEMU virt has no watchdog, so the root carries
+`tests/wdog/fakewdt`, a FIFO that arms on open and resets the machine when no byte arrives for 45 s: the semantics, not the qcom_wdt hardware, which
+12.16 measured on the unit): `wd-feed` (armed after sshd+hostapd, fed for more than two timeouts, never bites), `wd-gate` (hostapd broken: never
+armed), `wd-router` (default route and DHCP client gone: still fed), `wd-hostapd` (killed: restarted, fed; unrestartable: the box reboots itself and returns),
+`wd-hang` (userspace stopped: the bite resets, `PATRONUS-RESET unclean-boot` reported), `wd-revert` (a confirmed image that hangs after every start:
+three bites, then the previous image, byte for byte), `wd-cut` (power cut half-way through the image write: the old image returns after the trial boots).
