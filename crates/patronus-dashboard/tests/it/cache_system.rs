@@ -169,15 +169,17 @@ async fn test_cache_clear() {
 
 #[tokio::test]
 async fn test_cache_stats() {
-    let cache: Cache<String, String> = Cache::new(Duration::from_millis(100));
+    let cache: Cache<String, String> = Cache::new(Duration::from_secs(2));
 
+    // Margins are wide on purpose: a loaded CI runner can oversleep by 100s of ms, which made the
+    // old 100/50/75 ms timings count extra expired entries.
     // Insert entries with different TTLs
     cache.insert("key1".to_string(), "value1".to_string()).await;
     cache
         .insert_with_ttl(
             "key2".to_string(),
             "value2".to_string(),
-            Duration::from_millis(50),
+            Duration::from_millis(100),
         )
         .await;
     cache.insert("key3".to_string(), "value3".to_string()).await;
@@ -188,7 +190,7 @@ async fn test_cache_stats() {
     assert_eq!(stats.expired_entries, 0);
 
     // Wait for key2 to expire
-    sleep(Duration::from_millis(75)).await;
+    sleep(Duration::from_millis(500)).await;
 
     // Get stats again
     let stats = cache.stats().await;
@@ -196,7 +198,7 @@ async fn test_cache_stats() {
     assert_eq!(stats.expired_entries, 1);
 
     // Wait for all to expire
-    sleep(Duration::from_millis(50)).await;
+    sleep(Duration::from_millis(2000)).await;
 
     let stats = cache.stats().await;
     assert_eq!(stats.total_entries, 3);
