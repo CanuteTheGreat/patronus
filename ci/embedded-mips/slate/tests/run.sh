@@ -317,6 +317,26 @@ t "fwmeta: the tar is still a valid tar" tar tf "$W/fw.tar"
 printf 'X' | dd of="$W/fw.tar" bs=1 seek=10 conv=notrunc 2>/dev/null
 tn "fwmeta: a corrupted image fails the CRC" python3 "$D/fwmeta.py" show "$W/fw.tar"
 
+
+# 4b. identity backup / auto-restore + no revert over a missing data volume
+I=$D/overlay/usr/libexec/patronus/identity
+IR=$W/iroot; ID=$W/idata
+reset_i() { rm -rf "$IR" "$ID"; mkdir -p "$IR/etc/hostapd" "$IR/etc/wpa_supplicant" "$IR/root/.ssh" "$ID"
+  printf 'ssid=TestNet\nwpa_passphrase=notarealkey\n' > "$IR/etc/hostapd/ap5.conf"; printf 'ssh-ed25519 AAAAfake owner\n' > "$IR/root/.ssh/authorized_keys"
+  printf 'network={\n ssid="up"\n psk="notarealkey"\n}\n' > "$IR/etc/wpa_supplicant/wpa_supplicant.conf"; }
+ie() { PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID "$I" "$@"; }
+reset_i
+t "identity: save is atomic and checksummed" sh -c "PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' save && [ -f $ID/identity/cur/MANIFEST ] && ls $ID/identity | grep -qv '^\\.new'"
+rm -f "$IR/etc/hostapd/ap5.conf"; : > "$IR/root/.ssh/authorized_keys"
+t "identity: restore puts back a missing hostapd conf and an emptied authorized_keys" sh -c "PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' restore && grep -q '^ssid=TestNet' $IR/etc/hostapd/ap5.conf && grep -q AAAAfake $IR/root/.ssh/authorized_keys"
+: > "$IR/etc/hostapd/ap5.conf"
+t "identity: an empty live file never replaces a good backup" sh -c "PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' save && PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' restore && grep -q '^ssid=TestNet' $IR/etc/hostapd/ap5.conf"
+printf 'corrupt' > "$ID/identity/cur/f/root__.ssh__authorized_keys"; : > "$IR/root/.ssh/authorized_keys"
+t "identity: a corrupt current generation falls back to prev" sh -c "PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' save; PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' restore; PATRONUS_IDENT_ROOT=$IR PATRONUS_IDENT_DATA=$ID '$I' status | grep -q ok"
+t "early boot restores the identity and flags a missing data volume" sh -c "grep -q 'identity restore' '$D/overlay/usr/libexec/patronus/early' && grep -q 'patronus-nodata' '$D/overlay/usr/libexec/patronus/early'"
+reset_g; touch "$W/run/patronus-nodata"
+t "guard: missing data volume is never reverted (identity stays)" sh -c "'$G' arm && [ ! -e $W/calls ] && grep -q DATA-MISSING $W/run/patronus-guard.state"
+
 # 6. nothing per-unit in the repo copy
 t "no unit secrets/addresses in the tooling" sh -c "! grep -rIlE 'wpa_passphrase=[^c]|psk=\"|^STA_MAC=[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}' '$D' --exclude=run.sh --exclude=wifi-follow-test.sh --exclude='*.example'"
 

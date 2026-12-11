@@ -1,0 +1,68 @@
+#!/bin/sh
+# patronus identity: atomic backup + automatic restore of the unit's identity (hostapd AP configs = SSID/PSK, the Wi-Fi uplink
+# wpa_supplicant.conf, and the owner's authorized_keys), so a wiped/empty /etc overlay never leaves the unit without them.
+#   save     (guard, once a boot is confirmed good) snapshot the LIVE files, but only files that look valid (never an empty one)
+#   restore  (early boot, right after the /etc overlay is up) put back any identity file that is missing or empty/invalid
+#   status
+# Backup = $DATA/identity/cur (+ prev = the generation before). A generation is built in a temp dir, checksummed (MANIFEST),
+# synced, then swapped in with renames: a power cut leaves cur or prev intact, never a half-written set.
+# Test hooks: PATRONUS_IDENT_ROOT (prefix of live paths), PATRONUS_IDENT_DATA.
+R=${PATRONUS_IDENT_ROOT:-}
+DATA=${PATRONUS_IDENT_DATA:-/data}
+B=$DATA/identity
+FILES="/etc/hostapd/ap5.conf /etc/hostapd/ap24.conf /etc/wpa_supplicant/wpa_supplicant.conf /root/.ssh/authorized_keys /etc/dropbear/authorized_keys"
+valid() { # path-in-file-system : content sanity per kind, empty is never valid
+  [ -s "$2" ] || return 1
+  case "$1" in
+    */hostapd/*.conf) grep -q '^ssid=' "$2" && grep -Eq '^(wpa_passphrase|wpa_psk|wpa_psk_file|sae_password)=' "$2" ;;
+    */wpa_supplicant.conf) grep -q 'ssid=' "$2" && grep -Eq '(psk|sae_password)=' "$2" ;;
+    */authorized_keys) grep -q '^[^#]' "$2" ;;
+    *) return 0 ;;
+  esac
+}
+gen_ok() { [ -f "$1/MANIFEST" ] && (cd "$1" && sha256sum -c MANIFEST >/dev/null 2>&1); }
+list() { # live files of the identity set (any hostapd conf counts, not only the two named ones)
+  for f in $FILES $(ls $R/etc/hostapd/*.conf 2>/dev/null | sed "s#^$R##"); do echo "$f"; done | sort -u
+}
+case "$1" in
+save)
+  mkdir -p "$B" || exit 1
+  N=$B/.new.$$; rm -rf "$B"/.new.* ; mkdir -p "$N/f" || exit 1
+  : > "$N/MANIFEST"; n=0
+  for f in $(list); do
+    [ -f "$R$f" ] || continue
+    valid "$f" "$R$f" || continue
+    k=$(echo "$f" | sed 's#^/##; s#/#__#g'); cp -p "$R$f" "$N/f/$k" || { rm -rf "$N"; exit 1; }
+    n=$((n+1)); echo "$f" >> "$N/INDEX"
+  done
+  # a generation with no valid identity must never replace a good one
+  [ "$n" -gt 0 ] || { rm -rf "$N"; echo "no valid identity files to save"; exit 0; }
+  # keep what a previous good backup had for files the live set lost: carry them over from cur
+  if gen_ok "$B/cur"; then
+    for f in $(cat "$B/cur/INDEX" 2>/dev/null); do
+      grep -qx "$f" "$N/INDEX" && continue
+      k=$(echo "$f" | sed 's#^/##; s#/#__#g'); [ -f "$B/cur/f/$k" ] && cp -p "$B/cur/f/$k" "$N/f/$k" && echo "$f" >> "$N/INDEX"
+    done
+  fi
+  (cd "$N" && sha256sum f/* INDEX > MANIFEST) || { rm -rf "$N"; exit 1; }
+  sync
+  if [ -d "$B/cur" ] && gen_ok "$B/cur"; then
+    cmp -s "$B/cur/MANIFEST" "$N/MANIFEST" && { rm -rf "$N"; echo "identity backup unchanged"; exit 0; }
+    rm -rf "$B/prev"; mv "$B/cur" "$B/prev" || { rm -rf "$N"; exit 1; }
+  else rm -rf "$B/cur"; fi
+  mv "$N" "$B/cur" || exit 1; sync; echo "identity saved ($n files)" ;;
+restore)
+  G=
+  gen_ok "$B/cur" && G=$B/cur || { gen_ok "$B/prev" && G=$B/prev; }
+  [ -n "$G" ] || { echo "identity: no usable backup"; exit 0; }
+  c=0
+  for f in $(cat "$G/INDEX"); do
+    valid "$f" "$R$f" && continue
+    k=$(echo "$f" | sed 's#^/##; s#/#__#g'); [ -f "$G/f/$k" ] || continue
+    mkdir -p "$(dirname "$R$f")"; t="$R$f.restore.$$"
+    cp -p "$G/f/$k" "$t" && mv -f "$t" "$R$f" && { echo "identity: restored $f"; c=$((c+1)); } || rm -f "$t"
+  done
+  [ "$c" -gt 0 ] && sync; echo "identity: $c restored" ;;
+status) for g in cur prev; do if gen_ok "$B/$g"; then echo "$g: ok ($(wc -l < $B/$g/INDEX) files)"; else echo "$g: none/invalid"; fi; done ;;
+*) sed -n '2,6p' "$0"; exit 2 ;;
+esac

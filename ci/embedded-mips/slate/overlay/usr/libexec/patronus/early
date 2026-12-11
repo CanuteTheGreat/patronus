@@ -25,7 +25,10 @@ has_vol() { ubinfo $UBI -N "$1" >/dev/null 2>&1 && return 0; for d in /sys/class
 mkdir -p /data
 if [ -c $UBI ]; then
   has_vol patronus_data || { has_vol rootfs_data && ubirmvol $UBI -N rootfs_data; ubimkvol $UBI -N patronus_data -s 24MiB >/tmp/ubimkvol.log 2>&1; mark created-patronus_data; }
-  mount -t ubifs ubi0:patronus_data /data || { mark NO-DATA; mount -t tmpfs -o size=8m tmpfs /data; }
+  # a failed mount is retried (UBI attach can lag after a power cut) before the empty tmpfs stand-in; the stand-in is flagged so the
+  # guard never reverts to stock OpenWrt over it and the identity (see `identity`) comes from the image's own /etc, not from nothing
+  for try in 1 2 3 4 5; do mount -t ubifs ubi0:patronus_data /data 2>/dev/null && break; sleep 3; done
+  mountpoint -q /data 2>/dev/null || grep -q ' /data ubifs' /proc/mounts || { mark NO-DATA; mount -t tmpfs -o size=8m tmpfs /data; : > /tmp/patronus-nodata; }
 else
   # QEMU supplies an ext4 disk explicitly. A NOR-only board has a JFFS2
   # rootfs_data partition from the kernel's squashfs split. Never format it.
@@ -36,13 +39,15 @@ else
     mark nor-data-mounted
   else
     mark NO-DATA
-    mount -t tmpfs -o size=8m tmpfs /data
+    mount -t tmpfs -o size=8m tmpfs /data; : > /tmp/patronus-nodata
   fi
 fi
 [ -f /data/.factory-reset ] && { rm -rf /data/overlay /data/tls /data/patronus-boot-logs /data/.factory-reset; mark factory-reset-done; }
 for d in etc var/lib root; do n=$(echo $d | tr / -); mkdir -p /data/overlay/$n /data/overlay/.work-$n
   mount -t overlay overlay -o lowerdir=/$d,upperdir=/data/overlay/$n,workdir=/data/overlay/.work-$n /$d || mark "NO-OVERLAY $d"; done
 mkdir -p /var/lib/patronus /var/lib/misc /data/tls
+# the unit's identity (SSID/PSK, uplink Wi-Fi, owner ssh keys): put back anything that came up missing/empty from the last good atomic backup
+[ -x /usr/libexec/patronus/identity ] && /usr/libexec/patronus/identity restore 2>&1 | while IFS= read -r l; do mark "$l"; done
 # package-managed login accounts of this image (owner account, keys): reconciled into the persisted /etc
 [ -x /usr/libexec/patronus/accounts-sync ] && /usr/libexec/patronus/accounts-sync 2>&1 | while IFS= read -r l; do mark "$l"; done
 [ -s /etc/hostname ] && hostname "$(head -n1 /etc/hostname)"   # the image's own /etc/hostname (UNIT_HOSTNAME in unit.conf, else the hw profile), or the user's later edit

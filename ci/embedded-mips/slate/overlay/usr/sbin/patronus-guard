@@ -23,18 +23,26 @@ DATA=${PATRONUS_GUARD_DATA:-/data}
 FLASH=${PATRONUS_FLASH:-/usr/sbin/patronus-flash}
 REBOOT=${PATRONUS_REBOOT:-}
 trial_commit() { [ -f $RUN/kernel-trial ] || return 0; $FLASH kernel-commit >> $RUN/patronus-guard.state 2>&1 && echo "trial kernel committed" >> $RUN/patronus-guard.state; }
+IDENT=${PATRONUS_IDENT:-/usr/libexec/patronus/identity}
+save_identity() { [ -x "$IDENT" ] && "$IDENT" save >> $RUN/patronus-guard.state 2>&1; return 0; }   # atomic snapshot of a boot that proved good
 restart_now() { # the systemd variant's /usr/sbin/reboot is systemctl, which only works under systemd
   if [ -n "$REBOOT" ]; then $REBOOT; elif [ -d /run/systemd/system ]; then systemctl reboot -f; else /bin/busybox reboot -f; fi; }
 case "$1" in
 arm)
   echo "$(date +%s) armed grace=${GRACE}s" > $RUN/patronus-guard.state
   sleep "$GRACE"
-  if [ -f $RUN/patronus-good ]; then echo "boot confirmed by operator" >> $RUN/patronus-guard.state; trial_commit; exit 0; fi
+  if [ -f $RUN/patronus-good ]; then echo "boot confirmed by operator" >> $RUN/patronus-guard.state; trial_commit; save_identity; exit 0; fi
+  # /data did not mount (early fell back to a tmpfs): the unit is running on the image's own identity. Reverting would replace it
+  # with a stale OpenWrt snapshot, so never revert over a missing data volume; stay up and say so.
+  if [ -f $RUN/patronus-nodata ]; then
+    echo "DATA-MISSING: /data is not mounted, not reverting (identity kept from the image); operator must look" >> $RUN/patronus-guard.state
+    logger -t patronus-guard "data volume missing: not reverting to stock OpenWrt" 2>/dev/null; exit 0
+  fi
   if [ -f $DATA/.guard-auto ] && [ -n "$GW" ] && netstat -ltn 2>/dev/null | grep -q ':22 '; then
     waited=0
     while :; do
       if ping -c3 -W3 "$GW" >/dev/null 2>&1; then
-        echo "auto: gateway + sshd ok${waited:+ (after ${waited}s of uplink wait)}" >> $RUN/patronus-guard.state; rm -f $DATA/.init-boot-attempts; touch $RUN/patronus-good; trial_commit; exit 0
+        echo "auto: gateway + sshd ok${waited:+ (after ${waited}s of uplink wait)}" >> $RUN/patronus-guard.state; rm -f $DATA/.init-boot-attempts; touch $RUN/patronus-good; trial_commit; save_identity; exit 0
       fi
       [ "$waited" -ge "$UPLINK_WAIT" ] && break
       [ "$waited" = 0 ] && { echo "UPLINK-WAIT: gateway $GW silent, sshd up: staying up to ${UPLINK_WAIT}s (not reverting a proven unit for a dead uplink)" >> $RUN/patronus-guard.state; logger -t patronus-guard "gateway silent but sshd up: waiting up to ${UPLINK_WAIT}s before any revert" 2>/dev/null; }
@@ -53,7 +61,7 @@ arm)
   cat /var/log/messages.0 /var/log/messages > $DATA/guard-log/syslog.txt 2>/dev/null; dmesg > $DATA/guard-log/dmesg.txt 2>/dev/null; sync
   $FLASH openwrt > $DATA/guard-log/flash.txt 2>&1 && { sync; sleep 2; restart_now; }
   ;;
-ok) rm -f $DATA/.init-boot-attempts; touch $RUN/patronus-good; echo "ok $(date +%s)" >> $RUN/patronus-guard.state; trial_commit; echo confirmed ;;
+ok) rm -f $DATA/.init-boot-attempts; touch $RUN/patronus-good; save_identity; echo "ok $(date +%s)" >> $RUN/patronus-guard.state; trial_commit; echo confirmed ;;
 auto) rm -f $DATA/.init-boot-attempts; touch $DATA/.guard-auto $RUN/patronus-good; sync; echo "unattended check enabled" ;;
 status) cat $RUN/patronus-guard.state 2>/dev/null; ls -l $RUN/patronus-good $DATA/.guard-auto $RUN/kernel-trial 2>/dev/null ;;
 *) sed -n '2,9p' "$0"; exit 2 ;;
