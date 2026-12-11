@@ -38,7 +38,10 @@ impl MtlsManager {
     pub fn get_tls_config(&self) -> Result<rustls::ServerConfig> {
         // In production: load certs and create TLS config
         use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-        Ok(rustls::ServerConfig::builder()
+        // Explicit provider: rustls::ServerConfig::builder() is deprecated (ambiguous default provider).
+        let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        Ok(rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
             .with_no_client_auth()
             .with_single_cert(
                 vec![CertificateDer::from(Vec::<u8>::new())],
