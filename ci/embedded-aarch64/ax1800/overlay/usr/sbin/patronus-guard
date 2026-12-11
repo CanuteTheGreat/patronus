@@ -404,7 +404,10 @@ can-arm) can_arm "$2" "$3" ;;
 save-prev) save_prev ;;
 arm) arm "$2" ;;
 rollback)
-  [ -n "$(vid kernel_prev)" ] && [ -n "$(vid rootfs_prev)" ] || { echo "no previous image on flash"; exit 1; }
+  # the previous image's UBI volumes exist (GUARD_PREV_CHECK=env: boards whose copies are not UBI volumes - the QEMU gate's virtio disks - go by
+  # the sizes `arm` recorded in the bootloader environment)
+  if [ "${GUARD_PREV_CHECK:-ubi}" = env ]; then [ -n "$(genv pat_ksz)" ] && [ -n "$(genv pat_rsz)" ] || { echo "no previous image on flash"; exit 1; }
+  else [ -n "$(vid kernel_prev)" ] && [ -n "$(vid rootfs_prev)" ] || { echo "no previous image on flash"; exit 1; }; fi
   env_installed || { echo "bootloader script not installed"; exit 1; }
   senv "pat_state revert" "pat_new $(sed -n 's/^BUILD=//p' "$GUARD_RELEASE")" || exit 1
   event rollback-requested "previous image $(genv pat_prev) is restored at the next restart"; write_status ;;

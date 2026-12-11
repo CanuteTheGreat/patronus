@@ -71,6 +71,7 @@ GUARD_UB_WR_KERNEL='virtio dev 3 && setexpr pat_n \${pat_ksz} + 0x1ff && setexpr
 GUARD_UB_SAVE='virtio dev 2 && env export -c -s 0x40000 \${pat_ea} && virtio write \${pat_ea} 0 0x200'
 GUARD_UB_WDT=
 GUARD_UB_KARGS=
+GUARD_PREV_CHECK=env
 GUARD_ATTEMPTS=$ATT
 GUARD_WINDOW=$WIN
 EOF
@@ -337,7 +338,7 @@ if [ "$WDOG" = 1 ]; then
     wd-revert)
       # a confirmed image whose userspace hangs after every start: three resets in a row, then the previous image
       if upgrade whang && fw_setenv -c "$FWC" pat_state ok && fw_setenv -c "$FWC" pat_left; then CUR=whang; boot; t0=$(date +%s); b0=0; wait_ssh && b0=$(wlog | grep -c BITE)
-        if wait_for 1800 is_wgood; then
+        if wait_for 1200 is_wgood; then
           pass "$sc: the previous image is running again after $(( $(date +%s) - t0 )) s ($(ub) bootloader starts)"
           b=$(wlog | grep -c BITE); [ $((b - b0)) -ge 3 ] && pass "$sc: $((b - b0)) watchdog bites before the revert" || fail "$sc: only $((b - b0)) bites"
           h=$(hev); case "$h" in *"unclean boot 1 of 3"*"unclean boot 2 of 3"*"PATRONUS-REVERT after 3 unclean boots"*) pass "$sc: streak 1, 2, then the revert request, in order (health events)";; *) fail "$sc: events: $(echo "$h" | tail -8)";; esac
