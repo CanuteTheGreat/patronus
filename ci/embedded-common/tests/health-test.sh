@@ -163,7 +163,7 @@ grep -q '^rollback' "$W/guard-calls" 2>/dev/null && [ -f "$W/reboots-called" ] &
 # healthy for HEALTH_HOLD clears the streak (a later single unclean boot starts at 1 again)
 rm -f "$W/state/events.log" "$W/state/running" "$W/state/unclean-boots" "$W/guard-calls" "$W/reboots-called"; rm -rf "$W/run/"*
 start_unclean x; start_unclean x
-rm -f "$W/state/running"; ( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=1 HEALTH_GUARD="$W/bin/patronus-guard" HEALTH_UNCLEAN_REVERT=3 HEALTH_HOLD=3; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" ); waitev 'streak cleared' 40; killd
+rm -f "$W/state/running"; rm -rf "$W/run/"*; ( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=1 HEALTH_GUARD="$W/bin/patronus-guard" HEALTH_UNCLEAN_REVERT=3 HEALTH_HOLD=3; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" ); waitev 'streak cleared' 40; killd
 [ ! -f "$W/state/unclean-boots" ] && grep -q 'unclean-boot streak cleared' "$W/state/events.log" && ok "unclean streak: cleared after the healthy hold" || { no "streak not cleared"; tail -5 "$W/state/events.log" >&2; }
 # a trial boot is not counted here; no previous image -> keep running, keep feeding
 rm -f "$W/state/events.log" "$W/state/unclean-boots" "$W/guard-calls" "$W/reboots-called"; rm -rf "$W/run/"*; : > "$W/no-trial-marker"
