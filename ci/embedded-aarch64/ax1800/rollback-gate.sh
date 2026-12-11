@@ -154,7 +154,10 @@ boot() { # start QEMU (U-Boot -> the env script -> Linux); resets (guest restart
     -display none -monitor none -serial file:"$SER" &
   QP=$!
 }
-stop() { [ -n "$QP" ] && { R sync >/dev/null 2>&1; kill $QP 2>/dev/null; wait $QP 2>/dev/null; }; QP=; }
+stop() { [ -n "$QP" ] && {
+  # watchdog scenarios: end a boot cleanly (supervisor stopped, unclean-boot streak cleared) so the next scenario does not inherit a streak
+  [ "${WDOG:-0}" = 1 ] && R 'rc-service patronus-health stop >/dev/null 2>&1; rm -f /data/patronus-health/unclean-boots /data/patronus-health/no-revert /data/patronus-health/running' >/dev/null 2>&1
+  R sync >/dev/null 2>&1; kill $QP 2>/dev/null; wait $QP 2>/dev/null; }; QP=; }
 wait_ssh() { t0=$(date +%s); until R true 2>/dev/null; do
   kill -0 $QP 2>/dev/null || return 1; [ $(( $(date +%s) - t0 )) -gt "$TMO" ] && return 1; sleep 5; done; }
 # guest state through ssh
@@ -340,7 +343,7 @@ if [ "$WDOG" = 1 ]; then
               web_ok && pass "$sc: healthy again after the reset (web UI)" || fail "$sc: web after the reset"
             else fail "$sc: did not come back after the reset"; tail -20 "$SER" | sed 's/^/    /'; fi
           else fail "$sc: the frozen box was never reset"; tail -10 "$SER" | sed 's/^/    /'; fi
-        else fail "$sc: not armed"; fi
+        else fail "$sc: not armed"; wlog | tail -6 | sed 's/^/    /'; hev | tail -8 | sed 's/^/    /'; fi
       else fail "$sc: install"; fi
       stop ;;
     wd-revert)
