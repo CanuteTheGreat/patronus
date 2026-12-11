@@ -67,6 +67,8 @@ feed() { [ "$WDT_OK" = 1 ] && [ -z "${NOFEED:-}" ] && [ -z "${STARVE:-}" ] && { 
 wdt_ready() {
   chk_tcp 22 || return 1
   case "$HEALTH_WIFI" in 0) return 0 ;; esac
+  # hostapd must at least run as a program (a broken binary is a broken image, as in the boot guard's check), and serve every BSS when Wi-Fi is configured
+  if command -v hostapd >/dev/null 2>&1; then case "$(timeout 5 hostapd -v 2>&1)" in *hostapd\ v*) ;; *) return 1 ;; esac; fi
   wifi_expected || return 0
   [ -f "$HR/hostapd-ap24.pid" ] || [ -f "$HR/hostapd-ap5.pid" ] || return 1
   for b in 24 5; do [ -f "$HR/hostapd-ap$b.pid" ] && { chk_band "$b" || return 1; }; done

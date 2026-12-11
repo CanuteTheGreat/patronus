@@ -20,8 +20,8 @@
 #   (tests/wdog/fakewdt: a FIFO that arms on open, is disarmed by 'V' + close and resets the machine, like the bite, when no byte arrives for
 #   FAKEWDT_TIMEOUT s; the real qcom_wdt bite is proven on the unit). Run in this order on a CONFIRMED image:
 #   wd-feed (armed only after sshd + hostapd, fed for several timeouts, never bites on a healthy box), wd-gate (hostapd broken from boot:
-#   never armed), wd-router (no default route, no DHCP client: still fed, no reset), wd-hostapd (hostapd killed: restarted, still fed;
-#   hostapd unrestartable: health reboots, the box comes back healthy), wd-hang (userspace stopped: the bite resets, unclean boot reported),
+#   never armed), wd-router (no default route, no DHCP client: still fed, no reset), wd-hostapd (a stand-in hostapd dies and cannot
+#   be restarted: the supervisor reboots the box, it comes back healthy and the restart is reported), wd-hang (userspace stopped: the bite resets, unclean boot reported),
 #   wd-revert (a confirmed image that hangs after every start: after 3 unclean boots the PREVIOUS image comes back), wd-cut (power cut
 #   half-way through the image write: the trial boots a half-written root and the bootloader puts the old image back).
 # Env: VIRT_KERNEL, UNIT_DIR (ci_ed25519), RESULTS, BOOT_TIMEOUT, SCENARIOS (default all), GUARD_WINDOW (default 120).
@@ -250,8 +250,8 @@ if [ "$WDOG" = 1 ]; then
     lim=$1; shift; t0=$(date +%s); until "$@" 2>/dev/null; do [ $(( $(date +%s) - t0 )) -gt "$lim" ] && return 1; sleep 4; done; }
   armed_n() { wlog | awk '/ boot$/{n=0} / armed$/{n++} END{print n+0}'; }   # armings since this boot's own marker
   armed_up() { [ "$(armed_n)" -ge 1 ]; }
-  hostapd_up() { R 'pidof hostapd' >/dev/null; }
-  is_wgood() { R 'grep -q BUILD=rbgate-wgood- /etc/patronus-release'; }
+    is_wgood() { R 'grep -q BUILD=rbgate-wgood- /etc/patronus-release'; }
+  reset_rep() { hev | grep 'PATRONUS-RESET' >/dev/null; }
   unclean_rep() { hev | grep 'PATRONUS-RESET unclean-boot' >/dev/null; }
   confirmed() { # root-name: that image installed as an already confirmed one; the running image is its rollback
     upgrade "$1" && fw_setenv -c "$FWC" pat_state ok && fw_setenv -c "$FWC" pat_left && CUR=$1; }
@@ -264,7 +264,7 @@ if [ "$WDOG" = 1 ]; then
       if confirmed wgood; then boot
         if wait_ssh && wait_for 400 armed_up; then
           pass "$sc: the watchdog was armed by userspace"
-          R 'pidof sshd >/dev/null && pidof hostapd >/dev/null' && pass "$sc: sshd and hostapd are running once it is armed" || fail "$sc: sshd/hostapd missing"
+          R 'pidof sshd >/dev/null && hostapd -v 2>&1 | grep "hostapd v" >/dev/null' && pass "$sc: sshd runs and hostapd is a working binary once it is armed (QEMU has no radio: no hostapd process)" || fail "$sc: sshd/hostapd missing"
           hev | grep 'armed (.*s) after sshd and hostapd came up' >/dev/null && pass "$sc: armed only after sshd and hostapd (health event)" || fail "$sc: arming event: $(hev | tail -3)"
           u=$(ub); sleep $((2 * FT + 20)); l=$(wlog)
           case "$l" in *BITE*) fail "$sc: the watchdog bit a healthy box: $l";; *) [ "$(ub)" = "$u" ] && pass "$sc: fed for $((2 * FT + 20)) s (more than two timeouts): no bite, no reset" || fail "$sc: reset without a bite";; esac
@@ -286,7 +286,8 @@ if [ "$WDOG" = 1 ]; then
         if wait_ssh && wait_for 400 armed_up; then
           u=$(ub)
           # the router is gone: no default route, no DHCP client to get one back (the uplink side of the AP is dead)
-          R 'ip route del default 2>/dev/null; kill $(pidof udhcpc) 2>/dev/null; ip route | grep -c default' | grep '^0' >/dev/null && pass "$sc: default route removed, DHCP client stopped" || fail "$sc: could not take the router away"
+          R 'setsid sh -c "while :; do ip route del default 2>/dev/null; killall udhcpc 2>/dev/null; sleep 2; done" </dev/null >/dev/null 2>&1 &' >/dev/null 2>&1; sleep 8
+          r=$(R 'ip route | grep -c default'); [ "$r" = 0 ] && pass "$sc: no default route, no DHCP client (held down for the whole test)" || { fail "$sc: could not take the router away (default routes: $r)"; R 'ip route; ps' 2>&1 | head -30 | sed 's/^/    /'; }
           sleep $((2 * FT + 30)); l=$(wlog)
           case "$l" in *BITE*) fail "$sc: reset because the router is gone: $l";; *) [ "$(ub)" = "$u" ] && pass "$sc: no router for $((2 * FT + 30)) s: still fed, no reset, no reboot" || fail "$sc: the box restarted";; esac
           R true && pass "$sc: ssh still answers" || fail "$sc: ssh lost"
@@ -294,20 +295,24 @@ if [ "$WDOG" = 1 ]; then
       else fail "$sc: install"; fi
       stop ;;
     wd-hostapd)
+      # QEMU virt has no radio, so no real hostapd runs: a stand-in process with a hostapd pidfile plays the radio daemon (the supervisor
+      # watches pidfile + liveness, and its restart `ap restart-band` cannot succeed without a radio). Killed -> the supervisor tries to restart
+      # it, fails, and reboots the box by itself; the box returns healthy and the restart is reported.
       if confirmed wgood; then boot
         if wait_ssh && wait_for 400 armed_up; then
-          u=$(ub); R 'kill -9 $(pidof hostapd)' >/dev/null 2>&1
-          if wait_for 400 hostapd_up; then
-            case "$(wlog)" in *BITE*) fail "$sc: bite while hostapd was being restarted";; *) [ "$(ub)" = "$u" ] && pass "$sc: hostapd killed: restarted by the supervisor, no reset, watchdog kept fed" || fail "$sc: the box restarted";; esac
-          else fail "$sc: hostapd did not come back"; hev | tail -8 | sed 's/^/    /'; fi
-          # hostapd that cannot be restarted: the supervisor gives up and reboots (feed stops / reboot), the box returns healthy
-          R 'printf "#!/bin/sh\nexit 1\n" > /tmp/fh; chmod 755 /tmp/fh; mount --bind /tmp/fh /usr/sbin/hostapd; kill -9 $(pidof hostapd)' >/dev/null 2>&1
-          t0=$(date +%s); u=$(ub); until [ "$(ub)" -gt "$u" ]; do sleep 5; [ $(( $(date +%s) - t0 )) -gt 900 ] && break; done
-          if [ "$(ub)" -gt "$u" ]; then pass "$sc: hostapd unrestartable: the box restarted by itself after $(( $(date +%s) - t0 )) s"
-            if wait_ssh && wait_for 400 hostapd_up; then pass "$sc: back with hostapd running"
-              hev | grep 'PATRONUS-RESET' >/dev/null && pass "$sc: the restart is reported (PATRONUS-RESET)" || fail "$sc: no PATRONUS-RESET line: $(hev | tail -5)"
-            else fail "$sc: did not come back healthy"; fi
-          else fail "$sc: no restart although hostapd cannot start"; hev | tail -8 | sed 's/^/    /'; fi
+          u=$(ub); t0=$(date +%s)
+          R 'setsid sleep 100000 </dev/null >/dev/null 2>&1 & echo $! > /run/hostapd-ap5.pid; sleep 1; kill -0 $(cat /run/hostapd-ap5.pid)' >/dev/null 2>&1 && pass "$sc: stand-in hostapd running with a pidfile" || fail "$sc: stand-in hostapd"
+          sleep 40; [ "$(ub)" = "$u" ] && pass "$sc: healthy hostapd: no action, no reset" || fail "$sc: restarted although hostapd was alive"
+          R 'kill -9 $(cat /run/hostapd-ap5.pid)' >/dev/null 2>&1
+          until [ "$(ub)" -gt "$u" ]; do sleep 5; [ $(( $(date +%s) - t0 )) -gt 900 ] && break; done
+          if [ "$(ub)" -gt "$u" ]; then pass "$sc: hostapd died and could not be restarted: the box restarted itself after $(( $(date +%s) - t0 )) s"
+            if wait_ssh; then
+              case "$(wlog)" in *BITE*) note "$sc: restart came through the watchdog bite";; *) note "$sc: restart came through the supervisor's own reboot";; esac
+              wait_for 300 reset_rep && pass "$sc: the restart is reported (PATRONUS-RESET)" || fail "$sc: no PATRONUS-RESET line: $(hev | tail -5)"
+              t1=$(date +%s); until web_ok >/dev/null; do [ $(( $(date +%s) - t1 )) -gt "${WEB_WAIT:-240}" ] && break; sleep 5; done
+              web_ok && pass "$sc: healthy again (web UI)" || fail "$sc: web after the restart"
+            else fail "$sc: did not come back"; tail -15 "$SER" | sed 's/^/    /'; fi
+          else fail "$sc: no restart although hostapd died and cannot start"; hev | tail -8 | sed 's/^/    /'; fi
         else fail "$sc: not armed"; fi
       else fail "$sc: install"; fi
       stop ;;
