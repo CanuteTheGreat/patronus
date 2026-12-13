@@ -796,6 +796,21 @@ mod tests {
     #[test]
     fn firmware_flow_runs_the_flash_tool_and_reports_its_verdict() {
         use std::os::unix::fs::PermissionsExt;
+        // A parallel test's fork can briefly hold the just-written tool's write fd open,
+        // so the first exec may fail with ETXTBSY (os error 26): retry that, nothing else.
+        let firmware_flash_in = |p: &FwPaths, op: &str| {
+            let mut r = super::firmware_flash_in(p, op);
+            for _ in 0..40 {
+                match &r {
+                    Err(e) if e.to_string().contains("Text file busy") => {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        r = super::firmware_flash_in(p, op);
+                    }
+                    _ => break,
+                }
+            }
+            r
+        };
         let d = tempfile::tempdir().unwrap();
         let tool = d.path().join("patronus-flash");
         // fake tool: refuses images that contain BAD, stages the rest like the real one (data/.upgrade/{ready,patronus-release})
