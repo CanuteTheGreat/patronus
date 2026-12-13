@@ -1003,6 +1003,81 @@ mod tests {
         assert!(!anti_lockout_ports().is_empty());
     }
 
+    /// The stored setting reaches `mgmt_only` (default on; `0`/`off` turns it off).
+    #[tokio::test]
+    async fn mgmt_only_reads_the_stored_setting() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        assert!(mgmt_only(&s).await);
+        s.save_system_config(MGMT_ONLY_KEY, "0").await.unwrap();
+        assert!(!mgmt_only(&s).await);
+        s.save_system_config(MGMT_ONLY_KEY, "1").await.unwrap();
+        assert!(mgmt_only(&s).await);
+    }
+
+    #[test]
+    fn vlan_device_name_blank_name_falls_back_and_roles_dedup() {
+        let v = |name: Option<&str>| BootVlan {
+            parent: "eth0".into(),
+            tag: 5,
+            name: name.map(String::from),
+        };
+        assert_eq!(v(None).device(), "eth0.5");
+        assert_eq!(v(Some("  ")).device(), "eth0.5");
+        assert_eq!(v(Some("")).device(), "eth0.5");
+        assert_eq!(v(Some("mgmtv")).device(), "mgmtv");
+        // role lists: blanks dropped, duplicates collapsed, single entry first
+        let b = Bootstrap::parse(
+            "[network]\nwan_interface='eth0'\nwan_interfaces=['eth0',' ','eth1','eth1']\n",
+        )
+        .unwrap();
+        assert_eq!(b.wan, vec!["eth0", "eth1"]);
+    }
+
+    /// Bond / VLAN validation edges: each accepted boundary value passes, each
+    /// neighbour is refused with its own words.
+    #[test]
+    fn bootstrap_validation_boundaries() {
+        let ok = |t: &str| Bootstrap::parse(t).unwrap().validate();
+        let err = |t: &str| ok(t).unwrap_err().to_string();
+        // a member may not share the bond's own name; a bad member name is refused
+        assert!(err("[[network.bond]]\nname='b0'\nmembers=['b0']\n").contains("not a valid port"));
+        assert!(err("[[network.bond]]\nname='b0'\nmembers=['a/b']\n").contains("not a valid port"));
+        ok("[[network.bond]]\nname='b0'\nmembers=['e0']\n").unwrap();
+        // lacp_rate: slow and fast pass (with 802.3ad), anything else is refused
+        for r in ["slow", "fast"] {
+            ok(&format!(
+                "[[network.bond]]\nname='b0'\nmembers=['e0']\nmode='802.3ad'\nlacp_rate='{r}'\n"
+            ))
+            .unwrap();
+        }
+        assert!(err(
+            "[[network.bond]]\nname='b0'\nmembers=['e0']\nmode='802.3ad'\nlacp_rate='x'\n"
+        )
+        .contains("slow or fast"));
+        // miimon: 1 and 10000 pass, 0 and 10001 are refused
+        for ms in [1, 10_000] {
+            ok(&format!(
+                "[[network.bond]]\nname='b0'\nmembers=['e0']\nmiimon={ms}\n"
+            ))
+            .unwrap();
+        }
+        for ms in [0, 10_001] {
+            assert!(err(&format!(
+                "[[network.bond]]\nname='b0'\nmembers=['e0']\nmiimon={ms}\n"
+            ))
+            .contains("miimon"));
+        }
+        // primary must be a member
+        ok("[[network.bond]]\nname='b0'\nmembers=['e0','e1']\nprimary='e1'\n").unwrap();
+        assert!(
+            err("[[network.bond]]\nname='b0'\nmembers=['e0','e1']\nprimary='e9'\n")
+                .contains("not a member")
+        );
+        // two devices with one name
+        assert!(err("[[network.bond]]\nname='b0'\nmembers=['e0']\n[[network.bond]]\nname='b0'\nmembers=['e1']\n")
+            .contains("two devices are named"));
+    }
+
     #[tokio::test]
     async fn ssh_port_reads_the_setting_and_falls_back_to_22() {
         let s = ConfigStore::open_in_memory().await.unwrap();

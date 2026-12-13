@@ -1521,6 +1521,56 @@ mod tests {
         assert!(!l.script.contains("ti_check"), "{}", l.script);
     }
 
+    /// The management-network drop is one filter rule in the report count, both
+    /// when user rules follow the system rules and when only system rules exist.
+    #[tokio::test]
+    async fn mgmt_drop_is_counted_as_one_filter_rule() {
+        for only_system in [false, true] {
+            let s = ConfigStore::open_in_memory().await.unwrap();
+            let b = Bootstrap {
+                wan: vec!["eth0".into()],
+                lan: vec!["eth1".into()],
+                mgmt: vec!["eth2".into()],
+                ..Default::default()
+            };
+            let existing: Vec<String> = ["eth0", "eth1", "eth2"].map(String::from).to_vec();
+            ensure_defaults(&s, Some(&b), &existing).await.unwrap();
+            if only_system {
+                for (r, o) in s.load_firewall_rules_with_origin().await.unwrap() {
+                    if o != RuleOrigin::System {
+                        s.delete_firewall_rule(r.id.unwrap()).await.unwrap();
+                    }
+                }
+            } else {
+                let user =
+                    FirewallRule::new("mine".into(), ChainType::Forward, FirewallAction::Drop);
+                s.save_firewall_rule(&user).await.unwrap();
+            }
+            let on = FirewallApplier.render_script(&s, false).await.unwrap();
+            assert!(
+                on.script.contains("Management network only"),
+                "{}",
+                on.script
+            );
+            s.save_system_config(patronus_config::defaults::MGMT_ONLY_KEY, "0")
+                .await
+                .unwrap();
+            let off = FirewallApplier.render_script(&s, false).await.unwrap();
+            assert!(
+                !off.script.contains("Management network only"),
+                "{}",
+                off.script
+            );
+            assert_eq!(
+                filter_count(&on),
+                filter_count(&off) + 1,
+                "only_system={only_system}: {:?} vs {:?}",
+                on.report,
+                off.report
+            );
+        }
+    }
+
     /// With nothing but system rules stored, the threat rules still land (at
     /// the end of the filter section), once.
     #[tokio::test]
