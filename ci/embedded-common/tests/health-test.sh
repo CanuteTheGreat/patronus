@@ -60,7 +60,8 @@ grep -q 'check tcp22 failing try=2 banner=none' "$W/state/events.log" && ok "fai
 # 3 unfixable: restarts exhausted -> reboot with snapshot
 rm -f "$W/ssh-up" "$W/fix-on-restart" "$W/restarts" "$W/run/"*; rounds 12
 [ -f "$W/reboots-called" ] && ok "unfixable failure ends in a reboot" || no "no reboot"
-sleep 1; [ "$(cat "$W/sysrq" 2>/dev/null)" = b ] && ok "a reboot that does not finish is ended by sysrq b" || no "no sysrq hard reboot"
+for _i in $(seq 1 30); do [ "$(cat "$W/sysrq" 2>/dev/null)" = b ] && break; sleep 1; done  # the background hard-reboot runs a real (bounded) sync first: slow on a loaded runner
+[ "$(cat "$W/sysrq" 2>/dev/null)" = b ] && ok "a reboot that does not finish is ended by sysrq b" || no "no sysrq hard reboot"
 grep -q 'reboot: tcp22' "$W/state/snapshot.0" && ok "snapshot taken before the reboot" || no "pre-reboot snapshot missing"
 [ "$(wc -l < "$W/state/reboots")" = 1 ] && ok "reboot recorded" || no "reboot history"
 
