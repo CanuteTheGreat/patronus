@@ -249,7 +249,7 @@ if [ "$result" = pass ]; then
   if [ "$SB_SIGNED" = 1 ]; then
     name=secureboot
     echo "::group::QEMU test $name (Secure Boot: no key refused, MokManager enrollment, SB off)"
-    with_deadline 2400 python3 -u "$HERE/secureboot-test.py" --iso "$ISO" --arch "$ARCH" --out "$EVI/$name" 2>&1 | tee "$EVI/test-$name.log" | tail -40
+    with_deadline 4200 python3 -u "$HERE/secureboot-test.py" --iso "$ISO" --arch "$ARCH" --out "$EVI/$name" 2>&1 | tee "$EVI/test-$name.log" | tail -40
     rc=${PIPESTATUS[0]}
     echo "::endgroup::"
     if [ "$rc" != 0 ]; then failed_list="$failed_list $name"; [ -z "$failed_step" ] && fail "qemu-$name" "$(grep -E '^\[FAIL\]' "$EVI/test-$name.log" | head -1)"; fi

@@ -72,6 +72,7 @@ class VM:
         code, _ = firmware(a.arch, sb)
         self.sock = sock_path(a.out, name)
         kvm = os.path.exists("/dev/kvm") and os.uname().machine == ("x86_64" if a.arch == "x86_64" else "aarch64")
+        self.kvm = kvm
         if a.arch == "x86_64":
             mach = ["-machine", "q35,smm=on" + (",accel=kvm" if kvm else ""), "-cpu", "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+cx16",
                     "-global", "driver=cfi.pflash01,property=secure,value=on"]
@@ -177,6 +178,13 @@ def fresh_vars(a, sb, name):
     return dst
 
 
+def installer_wait(vm):
+    """seconds to wait for the live installer's first screen: 300 s with KVM; under TCG (aarch64 on the arm64 CI hosts, loaded
+    ~11 on 8 cores) the signed-kernel boot + unsquashfs of the live image needs ~3x that (nightly 7402: SB-off installer came up
+    inside 300 s, the enroll boot on the same runner did not). The assertion itself is unchanged."""
+    return 300 if vm.kvm else 900
+
+
 def menu_to_kernel(vm, a, prefix):
     """GRUB menu reached -> serial-console submenu (s) -> text install (2) -> the kernel starts (the menu entries boot `quiet`,
     so the kernel's own Secure Boot line is not on the console; Secure Boot state is asserted where it is observable: the
@@ -236,7 +244,7 @@ def scen_enroll(a):
         if not mok_walk(vm, "enroll"):
             return
         menu_to_kernel(vm, a, "enroll-after-reboot")
-        ok = vm.expect(r"Choose the install type|install type|Enter an option", 300)
+        ok = vm.expect(r"Choose the install type|install type|Enter an option", installer_wait(vm))
         step("enroll-installer-up-under-secure-boot", ok, "the live installer runs (signed kernel, signed modules)")
         bad = re.search(r"Loading of unsigned module is rejected|bad shim signature", vm.text(0))
         step("enroll-no-signature-rejections", not bad, bad.group(0) if bad else "no unsigned module rejected, no bad kernel signature")
@@ -255,7 +263,7 @@ def scen_off(a):
     vm = VM(a, "sb-off", False, fresh_vars(a, False, "sb-off"))
     try:
         menu_to_kernel(vm, a, "off")
-        ok = vm.expect(r"Choose the install type|install type|Enter an option", 300)
+        ok = vm.expect(r"Choose the install type|install type|Enter an option", installer_wait(vm))
         step("off-installer-up", ok)
     finally:
         vm.stop()
