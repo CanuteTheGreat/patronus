@@ -307,7 +307,7 @@ t "guard S3: fresh flash NOT healthy, NO previous Patronus root -> stock OpenWrt
 reset_g; touch "$W/gdata/.guard-proven"
 t "guard S4: PROVEN image, no uplink (gateway silent), healthy locally -> stays, boot counter cleared" sh -c "FAKE_PING_RC=1 PATRONUS_GUARD_GW=192.0.2.1 '$G' arm && [ ! -e $W/calls ] && [ -f $W/run/patronus-good ] && grep -q 'proven image healthy' $W/run/patronus-guard.state"
 reset_g; touch "$W/gdata/.guard-proven"; echo "2 x" > "$W/gdata/.init-boot-attempts"
-t "guard S4b: proven + uplink gone for >600 s AND >12 h (grace 700, poll 100: simulated by never pinging) -> still stays, nothing flashed" sh -c "FAKE_PING_RC=1 PATRONUS_GUARD_GRACE=700 PATRONUS_GUARD_HPOLL=100 '$G' arm && [ ! -e $W/calls ] && [ ! -e $W/gdata/.init-boot-attempts ]"
+t "guard S4b: proven + uplink gone for >600 s AND >12 h (grace 700, poll 100: simulated by never pinging) -> still stays, nothing flashed" sh -c "mkdir -p $W/nosleep; printf '#!/bin/sh\nexit 0\n' > $W/nosleep/sleep; chmod +x $W/nosleep/sleep; PATH=$W/nosleep:\$PATH FAKE_PING_RC=1 PATRONUS_GUARD_GRACE=700 PATRONUS_GUARD_HPOLL=100 '$G' arm && [ ! -e $W/calls ] && [ ! -e $W/gdata/.init-boot-attempts ]"
 reset_g; touch "$W/gdata/.guard-auto"
 t "guard S4c: an older unit proven by .guard-auto is treated as proven (never reverted)" sh -c "FAKE_HEALTH_RC=0 '$G' arm && [ ! -e $W/calls ]"
 reset_g; touch "$W/gdata/.guard-proven"

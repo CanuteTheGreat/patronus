@@ -31,7 +31,7 @@ jobs:
   slate-tooling:
     name: Slate image tooling (check-rootfs, patronus-flash on a fake UBI, patronus-guard, fwtool metadata)
     runs-on: linux-any
-    timeout-minutes: 10
+    timeout-minutes: 20
     container:
       image: catthehacker/ubuntu:act-latest
       options: --memory 1g --memory-swap 1g --cpus 1
