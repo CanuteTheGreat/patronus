@@ -155,7 +155,10 @@ S
 chmod +x "$W/bin/patronus-guard"
 # stop the supervisor and wait until it is really gone (a TERM only takes effect once its current check finished)
 killd() { p=$(cat "$W/daemon.pid"); kill "$p" 2>/dev/null; i=0; while kill -0 "$p" 2>/dev/null && [ "$i" -lt 30 ]; do sleep 1; i=$((i+1)); done; }
-start_unclean() { echo "$1" > "$W/state/running"; ( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=1 HEALTH_GUARD="$W/bin/patronus-guard" HEALTH_GUARD_TRIAL="$W/no-trial" HEALTH_UNCLEAN_REVERT=3 HEALTH_HOLD=3; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" ); sleep 3; killd; }
+# the supervisor counts the boot a moment after it starts: wait for that event (up to 60 s) instead of a fixed 3 s, which a loaded runner outran (main run 7520)
+uc_count() { n=$(grep -c 'unclean boot [0-9]* of' "$W/state/events.log" 2>/dev/null); echo "${n:-0}"; }
+ucw() { i=0; while [ "$(uc_count)" -le "$1" ] && [ "$i" -lt 60 ]; do sleep 1; i=$((i+1)); done; }
+start_unclean() { c0=$(uc_count); echo "$1" > "$W/state/running"; ( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=1 HEALTH_GUARD="$W/bin/patronus-guard" HEALTH_GUARD_TRIAL="$W/no-trial" HEALTH_UNCLEAN_REVERT=3 HEALTH_HOLD=3; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" ); ucw "$c0"; sleep 2; killd; }
 rm -f "$W/state/events.log" "$W/state/running" "$W/state/unclean-boots" "$W/state/no-revert" "$W/guard-calls" "$W/reboots-called" "$W/no-prev"; rm -rf "$W/run/"*; : > "$W/ssh-up"
 start_unclean x; start_unclean x
 [ ! -f "$W/guard-calls" ] && [ ! -f "$W/reboots-called" ] && ok "unclean streak: two unclean boots do not revert" || no "reverted too early"
