@@ -101,7 +101,7 @@ apt-get install -y -qq slapd ldap-utils >/dev/null
 # lane N scenarios (OpenVPN, Squid, UPnP, DHCPv6-PD): installed here while DNS still works
 apt-get install -y -qq --no-install-recommends openvpn squid miniupnpc radvd isc-dhcp-server git udhcpc >/dev/null
 # lane J Kea DDNS (lane-j-kea-ddns*.sh): Kea DHCPv4 + its DDNS daemon, BIND as the external RFC 2136 server. Kea's DHCP binary is
-# parked under another name: with it on its path the DHCP applier's `auto` backend would pick Kea in every other lane (they run dnsmasq)
+# parked under another name: with it on its path the DHCP applier's auto backend would pick Kea in every other lane (they run dnsmasq)
 apt-get install -y -qq --no-install-recommends kea-dhcp4-server kea-dhcp-ddns-server bind9 >/dev/null
 mv /usr/sbin/kea-dhcp4 /usr/sbin/kea-dhcp4.parked
 apt-get install -y -qq --no-install-recommends miniupnpd-nftables >/dev/null 2>&1 || apt-get install -y -qq --no-install-recommends miniupnpd >/dev/null
