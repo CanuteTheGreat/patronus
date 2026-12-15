@@ -1,6 +1,6 @@
 # OpenWrt kernel patches dropped for exactly this kernel, one file name per line (build-owrt.sh removes them from the tag's tree before building).
 # Allowed reasons, checked with patch-survey.sh + the targets' kernel configs (2026-11-23):
-#  - the 6.12.121 stable kernel already contains the change (the patch applies in reverse):
+#  - the 6.12.122 stable kernel already contains the change (the patch applies in reverse):
 630-v6.14-PM-sleep-wakeirq-Introduce-device-managed-variant-of.patch
 732-v6.18-wifi-mt76-wed-use-proper-wed-reference-in-mt76-wed-d.patch
 780-12-v6.13-r8169-align-RTL8125-RTL8126-PHY-config-with-vendor-d.patch
@@ -40,3 +40,21 @@
 #  - 6.12.121 stable carries a different, newer fix for the same bug (tg3_init_one: test_dma_mask = DMA_BIT_MASK(31) for ASIC_REV_57766 with a
 #    fallback to persist_dma_mask), so OpenWrt's older 2024 pending patch conflicts and is superseded (verified in linux-6.12.121 tg3.c):
 791-tg3-Fix-DMA-allocations-on-57766-devices.patch
+#  - the context moved in 6.12.122 (stable touched drivers/net/dsa/b53) AND none of our kernels builds the driver (generic/config-6.12 has "# CONFIG_B53 is not set",
+#    qualcommax/ipq60xx, armsr/armv8 and ath79/nand do not enable it, and no kmods-*.list package selects kmod-dsa-b53; checked against each built target .config):
+611-04-v6.17-net-dsa-b53-add-support-for-FDB-operations-on-5325-5365.patch
+611-16-v6.18-net-dsa-b53-fix-reserved-register-access-in-b53_fdb_dump.patch
+611-18-v6.18-net-dsa-b53-properly-bound-ARL-searches-for-4-ARL-bin-chips.patch
+612-01-v6.19-net-dsa-b53-b53_arl_read-25-use-the-entry-for-comparision.patch
+612-02-v6.19-net-dsa-b53-move-reading-ARL-entries-into-their-own-function.patch
+612-03-v6.19-net-dsa-b53-move-writing-ARL-entries-into-their-own-functions.patch
+612-04-v6.19-net-dsa-b53-provide-accessors-for-accessing-ARL_SRCH_CTL.patch
+612-05-v6.19-net-dsa-b53-split-reading-search-entry-into-their-own-functions.patch
+612-06-v6.19-net-dsa-b53-move-ARL-entry-functions-into-ops-struct.patch
+612-07-v6.19-net-dsa-b53-add-support-for-5389-5397-5398-ARL-entry-format.patch
+612-08-v6.19-net-dsa-b53-add-support-for-bcm63xx-ARL-entry-format.patch
+613-02-v6.19-net-dsa-b53-fix-extracting-VID-from-entry-for-BCM5325-65.patch
+613-03-v6.19-net-dsa-b53-use-same-ARL-search-result-offset-for-BCM5325-65.patch
+613-04-v6.19-net-dsa-b53-fix-CPU-port-unicast-ARL-entries-for-BCM5325-65.patch
+613-05-v6.19-net-dsa-b53-fix-BCM5325-65-ARL-entry-multicast-port-masks.patch
+613-06-v6.19-net-dsa-b53-fix-BCM5325-65-ARL-entry-VIDs.patch
