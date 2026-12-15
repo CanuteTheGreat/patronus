@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import time
 
-from . import arch, hwprofile, initsys, luksroot, netvirt, portageperms, portableswap, secretcheck, sshunlock, testmachine, tpmunlock, updchan, zfsswap
+from . import answermatch, arch, hwprofile, initsys, luksroot, netlayout, netvirt, portageperms, portableswap, secretcheck, sshunlock, testmachine, tpmunlock, updchan, zfsswap
 
 LOG = "/var/log/live-installer.log"
 
@@ -393,6 +393,34 @@ def write_nm_wifi_profile(root, ssid, psk):
     return path
 
 
+def write_nm_wired_dhcp_profile(root):
+    """NetworkManager keyfile: DHCP on ANY wired adapter, whenever one shows up (no interface-name, lowest priority, so a specific profile wins).
+    A one-port machine is installed with NO network card (madammalkins 2026-12-08: the live system had none to carry over) and its USB adapter
+    is plugged in later: NetworkManager's own default profile for it came up as ipv4.method=link-local (169.254.x.x), the installed system was
+    never reachable. Mode 0600 or NM ignores the file."""
+    import uuid
+    d = os.path.join(root, "etc/NetworkManager/system-connections")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, "horcrux-wired-dhcp.nmconnection")
+    txt = ("[connection]\nid=Wired (DHCP, any adapter)\nuuid=%s\ntype=ethernet\nautoconnect=true\nautoconnect-priority=-10\n\n[ethernet]\n\n"
+           "[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n" % uuid.uuid4())
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(txt)
+    return path
+
+
+def has_nm_ethernet_profile(root):
+    d = os.path.join(root, "etc/NetworkManager/system-connections")
+    for f in (os.listdir(d) if os.path.isdir(d) else []):
+        try:
+            if re.search(r"(?m)^type=ethernet\s*$", open(os.path.join(d, f)).read()):
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def strip_pinned_interfaces(root):
     """drop `interface-name=` lines from every NM profile under root (carried-over profiles)"""
     d = os.path.join(root, "etc/NetworkManager/system-connections")
@@ -577,14 +605,30 @@ def find_answer_file(proj, cmdline):
             mnt = ANSWERS_MNT
             os.makedirs(mnt, exist_ok=True)
             if sh(["mount", "-o", "ro", dev.strip(), mnt])[0] == 0 or os.path.ismount(mnt):
-                for name in ("answer.toml", "answers.toml"):
-                    p = os.path.join(mnt, name)
+                # one medium for several machines (machines/<name>/answer.toml + [match]) or an answer file with [match]: pick THIS machine's
+                # entry; any other machine is refused here, before anything is written (answermatch.py)
+                try:
+                    sel = answermatch.select(mnt)
+                except (answermatch.Refused, answermatch.AlreadyInstalled):
+                    sh(["umount", mnt])
+                    raise
+                cands = [sel.answer] if sel else [os.path.join(mnt, n) for n in ("answer.toml", "answers.toml")]
+                for p in cands:
                     if os.path.exists(p):
                         shutil.copy(p, ANSWERS_COPY)
+                        try:
+                            os.chmod(ANSWERS_COPY, 0o600)          # it may hold the disk passphrase and password hashes
+                        except OSError:
+                            pass
+                        if sel and (sel.rel or sel.media() or "match" in sel.answers):
+                            try:
+                                answermatch.remember(dev.strip(), sel)   # for [media] consume after the install
+                            except OSError as e:
+                                print(f"AUTOINSTALL-MATCH cannot record the selected entry ({e}): it will not be consumed", flush=True)
                         # the answer file points at the volume's machine-profile bundle (source = "/run/answers-media/profile"): keep a
                         # copy of it where that path still resolves once the volume is unmounted
                         staged = None
-                        prof = os.path.join(mnt, "profile")
+                        prof = sel.profile if sel else os.path.join(mnt, "profile")
                         if os.path.isdir(prof):
                             staged = mnt + ".profile"
                             shutil.rmtree(staged, ignore_errors=True)
@@ -596,6 +640,7 @@ def find_answer_file(proj, cmdline):
                                 shutil.rmtree(staged, ignore_errors=True)    # still mounted: the bundle is readable in place
                             else:
                                 os.makedirs(mnt, exist_ok=True)
+                                shutil.rmtree(os.path.join(mnt, "profile"), ignore_errors=True)   # an earlier lookup (live sshd) left one
                                 shutil.move(staged, os.path.join(mnt, "profile"))
                         return ANSWERS_COPY
         time.sleep(2)
@@ -627,6 +672,7 @@ def default_config(profile):
     from . import updchan
     c["update_channel"] = updchan.default(profile)
     netvirt.defaults(c)
+    netlayout.ensure(c["mgmt"], profile)    # bond / VLAN keys of the management link (one untagged NIC by default)
     apply_encryption_policy(profile, c)
     return c
 
@@ -654,7 +700,7 @@ def apply_encryption_policy(profile, c, tpm_ok=None, sb=None):
 def _default_config(profile, fs, fs_why):
     return {
         "locale": "en_US.UTF-8", "keymap": "us", "timezone": "UTC",
-        "disks": [], "fs": fs, "fs_why": fs_why, "zfs_raid": "single", "zfs_pool": "rpool", "luks_passphrase": "",
+        "disks": [], "fs": fs, "fs_why": fs_why, "zfs_raid": "single", "zfs_pool": "rpool", "zfs_force_import": "auto", "luks_passphrase": "",
         "hostid": "", "kernel_cmdline": "",   # [disk] hostid (keep a pool's hostid) / [boot] kernel_cmdline (extra kernel args)
         "swap": "auto",              # auto (portable = hibernate swap, server = none) | none | hibernate  (portableswap.py)
         "desktop": {"enable": False, "user": "", "password": "", "password_hash": "", "autologin": False}, "hw": "auto",
@@ -735,6 +781,7 @@ def config_from_answers(profile, path):
         c["desktop"].update({k: de[k] for k in ("enable", "user", "password", "password_hash", "autologin") if k in de})
     c["hw"] = a.get("hardware", {}).get("profile", "auto")
     c["zfs_raid"] = d.get("zfs_raid", "single")
+    c["zfs_force_import"] = str(d.get("zfs_force_import", "auto")).strip().lower()    # auto | yes | no (be.conf ZFS_FORCE_IMPORT)
     if d.get("zfs_pool"):
         c["zfs_pool"] = str(d["zfs_pool"]).strip()
     enc = d.get("encryption", d.get("encrypt", False))
@@ -753,6 +800,7 @@ def config_from_answers(profile, path):
     # TEST ONLY (QEMU cannot be a T2 Mac): "skip" leaves out the T2 kernel and the apple-bce initramfs gate so the rest of the T2 layer
     # (packages, firmware capture, config) can be exercised in a VM. Never set by the installer UI or a machine profile.
     c["t2_kernel"] = str(g.get("t2_kernel", "auto"))
+    c["hw_layers"] = str(g.get("hw_layers", "auto"))     # "none": no hardware layers (TEST ONLY: answer-stick-test.py's no-network install on an Intel CI host)
     c["install_type"] = str(g.get("install_type", "server"))
     u = a.get("user", {})
     c["user_name"], c["user_fullname"] = u.get("name", ""), u.get("fullname", u.get("name", ""))
@@ -778,6 +826,12 @@ def config_from_answers(profile, path):
         if src.get("iface") == "none":
             c[sect]["iface"] = ""
             c[sect]["_none"] = True
+        if sect == "mgmt":
+            # link aggregation + VLAN tag: interfaces = [..] (more than one = a bond), [network.management.bond], vlan = <id>
+            c["answer_errors"] = netlayout.from_answers(src, c["mgmt"], profile)
+            if "interfaces" not in src and "iface" in src:
+                c["mgmt"]["ifaces"] = [src["iface"]] if src["iface"] not in ("", "auto", "none") else []
+            netlayout.ensure(c["mgmt"], profile)
     opt = n.get("opt", [])
     c["opt"] = [opt] if isinstance(opt, str) else [str(x) for x in opt]
     netvirt.from_answers(c, n)
@@ -802,7 +856,10 @@ def validate_config(profile, c, unattended=False, nic_names=None, require_secret
     if c.get("install_type", "server") != "server":
         from . import desktop            # the Desktop image variant (marker file) installs the desktop profile
         if not (c["install_type"] == "desktop" and desktop.available()):
-            errs.append(f"install_type {c['install_type']!r} is not available yet (only 'server')")
+            errs.append(f"install_type {c['install_type']!r}: this ISO installs a server; 'desktop' needs the Desktop (XFCE or GNOME) ISO "
+                        "(the only values are 'server' and 'desktop')")
+    if not c.get("timezone"):
+        errs.append("timezone is not set")
     bad_off = [x for x in c.get("services_off", []) if x not in profile.get("services_optional", [])]
     if bad_off:
         errs.append("services.disable may only name optional services: " + ", ".join(bad_off))
@@ -831,6 +888,8 @@ def validate_config(profile, c, unattended=False, nic_names=None, require_secret
         rp = zfsroot.raid_problem(c["zfs_raid"], len(set(c["disks"])))
         if rp:
             errs.append(rp)
+        if c.get("zfs_force_import", "auto") not in ("auto", "yes", "no"):
+            errs.append("zfs_force_import must be auto, yes or no")
         pp = zfsroot.pool_name_problem(zfsroot.pool_name(c))
         if pp:
             errs.append(pp)
@@ -888,6 +947,9 @@ def validate_config(profile, c, unattended=False, nic_names=None, require_secret
     if c["email"] and email_problem(c["email"]):
         errs.append("email: " + email_problem(c["email"]))
     nets = ["wan", "lan"] if profile["network_mode"] == "wan-lan" else ["mgmt"]
+    errs += list(c.get("answer_errors") or [])
+    if "mgmt" in nets:
+        errs += netlayout.problems(netlayout.ensure(c["mgmt"], profile))
     for s in nets:
         n = c[s]
         if n.get("mode") == "static":
@@ -1429,7 +1491,9 @@ class Installer:
     def cfg_finish_config(self):
         c, p = self.c, self.p
         self.write("/etc/live-installer/install-type", c["install_type"] + "\n")
-        self.write("/etc/motd", self.motd())
+        # The installed system's login text is owned by sys-apps/horcrux-motd (dynamic motd + pre-login banner). The live medium's motd is not
+        # in the image at all (the live session writes it into RAM at boot), but a stale copy from an older image must never survive an install.
+        self.run(["rm", "-f", "/etc/motd"], chroot=True, check=False)
         self.write("/etc/live-installer/installed", time.strftime("%FT%TZ", time.gmtime()) + "\n")
         if c.get("install_type", "server") != "desktop" and not c["root_hash"] and not c["root_password"] and has_login_user(c):
             # root stays locked: the console menu is reached by the administrator through sudo (etc/profile.d/console-menu.sh)
@@ -1553,11 +1617,6 @@ class Installer:
             from . import zfsroot
             zfsroot.ensure_initramfs_hostid(self)     # whichever step built the initramfs (or none did): it must hold the pool's hostid
 
-    def motd(self):
-        return (f"\n  {self.p['title']} (installed {time.strftime('%F')})\n"
-                f"  Web UI : {web_url(self.p, '<this-ip>')}   user: admin\n"
-                f"  SSH    : key-only for root{' (password login enabled by the installer)' if self.c['ssh_password_auth'] else ''}\n\n")
-
     def configure_network(self):
         c, p = self.c, self.p
         dh = ["# written by live-installer"]
@@ -1570,8 +1629,14 @@ class Installer:
             n = c[key]
             if not n.get("iface") or store_net:
                 continue
+            ifc = n["iface"]
+            if key == "mgmt":
+                netlayout.ensure(n, p)
+                ifc = netlayout.l3_iface(n) or ifc
+                self.configure_mgmt_link(n)
+                dh += [l for l in netlayout.render_dhcpcd(n).splitlines()]
             if n.get("mode") == "static":
-                dh += ["", f"interface {n['iface']}", f"static ip_address={n['address']}"]
+                dh += ["", f"interface {ifc}", f"static ip_address={n['address']}"]
                 if n.get("gateway"):
                     dh.append(f"static routers={n['gateway']}")
                 if n.get("dns"):
@@ -1588,6 +1653,8 @@ class Installer:
             # server / no NetworkManager: wpa_supplicant.conf holds the network, dhcpcd starts wpa_supplicant for the interface and does DHCP.
             # No iwd, no extra service on either init.
             write_wifi_profile(self.target, wifi["ssid"], wifi.get("psk", ""))
+        if initsys.installed(self, "NetworkManager") and c.get("mgmt", {}).get("mode") != "static" and not has_nm_ethernet_profile(self.target):
+            self.log("NetworkManager: " + write_nm_wired_dhcp_profile(self.target) + " (DHCP on any wired adapter, also one plugged in after the install)")
         n_pinned = strip_pinned_interfaces(self.target)
         if n_pinned:
             self.log(f"removed the pinned interface-name from {n_pinned} NetworkManager profile(s)")
@@ -1610,6 +1677,18 @@ class Installer:
             os.chown(path, st.st_uid, st.st_gid)
             os.chmod(path, st.st_mode & 0o7777)
         self.log(f"update channel: {ch} ({rel} [update])")
+
+    def configure_mgmt_link(self, n):
+        """bond / VLAN of the management link for the target's own network stack (layer 3 stays with dhcpcd, see netlayout.py);
+        desktop installs hand the whole link to NetworkManager. Also records the layout for the product (API, declarative export)."""
+        p = self.p
+        if not netlayout.is_plain(n):
+            self.log("management link: " + netlayout.describe(n))
+        for line in netlayout.write_target(self.target, n, initsys.target_init(self.target),
+                                           lambda cmd: self.run(cmd, chroot=True, check=False),
+                                           netlayout.default(p, "record").format(name=p.get("name", "horcrux")),
+                                           nm=self.c.get("install_type") == "desktop"):
+            self.log("management link: " + line)
 
     def write_roles(self):
         c = self.c
@@ -1710,7 +1789,7 @@ set timeout=3
 insmod ext2
 search --no-floppy --fs-uuid --set=root {boot_uuid}
 menuentry "{self.p['title']} (ZFS root)" {{
-    linux /vmlinuz-{kver} root=ZFS={zfsroot.pool_name(self.c)}/ROOT zfsforce=1 ro {extra}
+    linux /vmlinuz-{kver} root=ZFS={zfsroot.pool_name(self.c)}/ROOT{zfsroot.force_arg(self, kver)} ro {extra}
     initrd /initramfs-{kver}.img
 }}
 """
@@ -1754,7 +1833,7 @@ def plain_fstab_text(fs, root_uuid, boot_uuid, esp_uuid, efi=True):
     return "\n".join(lines) + "\n"
 
 
-TYPE_KEEP_GUI = {"server": False, "workstation": True, "desktop": True}
+TYPE_KEEP_GUI = {"server": False, "desktop": True}
 
 SSHD_DROPIN = "/etc/ssh/sshd_config.d/00-horcrux-installer.conf"
 
@@ -1772,7 +1851,7 @@ def sshd_hardening(password_auth):
 
 CONSOLE_OPEN_SYSCTL = "# live-installer: open console menu: only kernel errors on the console\nkernel.printk = 3 4 1 3\n"
 
-SYSCTL_HARDENING = """# live-installer: Server hardening (not applied to a Workstation install)
+SYSCTL_HARDENING = """# live-installer: Server hardening (not applied to a Desktop install)
 kernel.kptr_restrict = 2
 kernel.dmesg_restrict = 1
 kernel.unprivileged_bpf_disabled = 1
@@ -1799,6 +1878,22 @@ FIRSTBOOT = """#!/bin/sh
     sleep 2; n=$((n+2))
   done ) >/dev/null 2>&1 &
 """
+
+
+def login_rows(c, p):
+    """the 'how do I sign in' lines of the finish screen (GUI and text installer): what the installed system really has"""
+    user = c.get("user_name") or ""
+    if p.get("web_auth") == "pam" and user:
+        login = (user, "the password you set for this user (the web UI signs in system users)")
+    else:
+        login = ("admin", "the password you just set")
+    if c.get("root_password") or c.get("root_hash"):
+        console = "root  /  " + ("the root password you set" if user else "the same password")
+    elif user:
+        console = f"root is locked: sign in as {user} and use sudo"
+    else:
+        console = "root  /  the same password"
+    return [("Login", login[0] + "  /  " + login[1]), ("Console", console)]
 
 
 def web_url(p, host):

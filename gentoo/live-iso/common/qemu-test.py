@@ -1264,7 +1264,7 @@ class Runner:
     def qemu_args(self, iso, installed, nvars):
         a, A = self.a, ARCHS[ARCH]
         kvm, mach = self.accel()
-        args = [A["qemu"]] + mach + ["-smp", "2", "-m", str(a.mem), "-drive", f"file={self.disk},if=virtio,format=qcow2"]
+        args = [A["qemu"]] + mach + ["-smp", os.environ.get("QEMU_SMP", "2"), "-m", str(a.mem), "-drive", f"file={self.disk},if=virtio,format=qcow2"]
         if a.fs == "zfs" and a.zfs_raid == "mirror":
             args += ["-drive", f"file={self.disk2},if=virtio,format=qcow2"]
         if a.headless_gates:
@@ -1429,6 +1429,18 @@ class Runner:
                 # re-sent until GRUB shows it took it (a lost key let the countdown boot the graphical installer: run 2319)
                 key, want = {"tui": ("2", r"Install \(text mode\)"), "auto": ("4", r"Automated install"), "gui": ("1", r"Graphical install")}[a.flow]
                 ok, why = grub_serial_keys(vm, ["s", key], want)
+                if not ok and why.startswith("GRUB silent"):
+                    # GRUB went deaf to the UART on a loaded runner (nightly 13134 t3 server-openrc-x86_64 bios-cdrom-auto-ext4-dhcp-openconsole:
+                    # menu reached after 1 s, then 4 x '4' with no byte back; every other boot mode and night passed). Boot the ISO once more
+                    # from the same disk state; a second silent GRUB or any wrong entry still fails exactly as before.
+                    print(f"[WARN] grub-silent-retry {why}; restarting the VM once", flush=True)
+                    vm.p.kill()
+                    vm.p.wait()
+                    vm = VM("1-install", self.qemu_args(a.iso, False, nvars), a.out)
+                    kb = Kbd(vm, False)
+                    if vm.expect_raw(r"Serial console \(" + re.escape(ARCHS[a.arch]["serial"]), 120):
+                        time.sleep(2)
+                        ok, why = grub_serial_keys(vm, ["s", key], want)
                 self.step("grub-entry-chosen", ok, why)
                 self.step("kernel-boot-started", vm.expect_raw(init_cmds.BOOT_RE, 90))
             if a.flow == "auto":
@@ -1551,6 +1563,7 @@ class Runner:
         kb.key("TAB"); kb.key("TAB"); kb.key("ENTER", 1)
         if p == "horcrux":
             wait(r"\] Management network", "06-management-network")
+            kb.key("TAB")                                  # -> VLAN tag (one NIC: no 'Bond with' row; empty = untagged)
             kb.key("TAB")                                  # -> IP configuration
             if a.static_ip:
                 kb.key("RIGHT")                            # static
@@ -1732,11 +1745,13 @@ class Runner:
         q = " ".join("'" + x.replace("'", "'\\''") + "'" for x in args)
         return self.gsh(vm, f"/usr/libexec/live-installer-atspi {q}", timeout)
 
-    def gfocus(self, vm, name, tries=45):
-        """Tab until the widget whose accessible name starts with `name` has the keyboard focus (real keyboard navigation)"""
+    def gfocus(self, vm, name, tries=45, rx=None):
+        """Tab until the widget whose accessible name starts with `name` (or any of a tuple of alternatives) has the keyboard focus (real keyboard navigation).
+        `rx` adds a raw regex alternative (matched right after the `|` that starts the name)"""
+        alts = [re.escape(n) for n in ((name,) if isinstance(name, str) else name)] + ([rx] if rx else [])
         for i in range(tries):
             rc, out = self.atspi(vm, "focused")
-            if out and re.search(r"\|" + re.escape(name), out):
+            if out and re.search(r"\|(?:" + "|".join(alts) + ")", out):
                 return True
             self.gkey(vm, "tab", pause=0.3)
         return False
@@ -1773,10 +1788,16 @@ class Runner:
         pm = re.search(r"PAGES=([\w,]+)", pout or "")
         pages = pm.group(1).split(",") if pm else []
         netadv = "netadv" in pages
-        want = ["Next", "Abort", "High contrast", "Larger text", "Server (default)", "1  Keyboard", f"{len(pages) or 11}  Finish"]
+        # each entry: names of which ONE must exist. fd567c10 (2026-12-07): screens < 1500 px wide get the short toolbar labels
+        # (Contrast / Large text; the test guest is 1280x800) and the install type is the ISO's edition ("Server - this ISO",
+        # "Desktop (XFCE) - this ISO"), no longer "Server (default)"
+        want_any = [("Next",), ("Abort",), ("High contrast", "Contrast"), ("Larger text", "Large text"), ("Server - this ISO", "Server (default)"),
+                    ("1  Keyboard",), (f"{len(pages) or 11}  Finish",)]
+        want = [n for g in want_any for n in g]
         n, missing = 0, want
         for _ in range(10):                       # the toolkit registers with the accessibility bus a few seconds after the first frame
-            n, missing = self.gnames(vm, *want)
+            n, absent = self.gnames(vm, *want)
+            missing = [g[0] for g in want_any if all(x in absent for x in g)]
             if n > 40 and not missing:
                 break
             time.sleep(6)
@@ -1787,7 +1808,9 @@ class Runner:
         self.step("gui-atspi-tree", n > 40 and not missing, f"{n} accessible nodes; missing: {missing}")
         self.gshot(vm, "keyboard", "Language, keyboard and install type (Server default)")
         # timezone through the keyboard-only picker
-        ok = self.gfocus(vm, "UTC")
+        # the time zone button is named after the zone the installer detected (fd567c10: live zone, DHCP, network location of the
+        # CI host), so it is only "UTC" when nothing was detected on a server: accept UTC, the desktop prompt or any Area/Location zone
+        ok = self.gfocus(vm, ("UTC", "Choose your time zone"), rx=r"[A-Z][A-Za-z_]+/[A-Za-z0-9_+-]+")
         self.step("gui-keyboard-tab-navigation", ok, "Tab reaches the time zone button (AT-SPI reports the focused widget)")
         self.gkey(vm, "spc", pause=1)
         self.gtype(vm, "Berlin")
@@ -1888,10 +1911,10 @@ class Runner:
         if a.console_open:
             self.gfocus(vm, "Open console menu"); self.gkey(vm, "spc")
         self.gshot(vm, "hardening-advanced", "Hardening with Advanced options (risky options OFF by default, with warnings)")
-        for name, shot, desc in (("High contrast", "hardening-high-contrast", "High-contrast theme (accessibility switch, top right)"),
-                                 ("Larger text", "hardening-larger-text", "Larger text (accessibility switch, top right)")):
+        for name, shot, desc in ((("High contrast", "Contrast"), "hardening-high-contrast", "High-contrast theme (accessibility switch, top right)"),
+                                 (("Larger text", "Large text"), "hardening-larger-text", "Larger text (accessibility switch, top right)")):
             ok = self.gfocus(vm, name)
-            self.step(f"gui-a11y-{name.split()[0].lower()}-switch", ok, f"'{name}' reachable with the keyboard")
+            self.step(f"gui-a11y-{name[0].split()[0].lower()}-switch", ok, f"'{name[0]}' reachable with the keyboard")
             self.gkey(vm, "spc", pause=2)
             self.gshot(vm, shot, desc)
             self.gkey(vm, "spc", pause=2)
@@ -2141,7 +2164,13 @@ class Runner:
             else:
                 webpw = PW
                 how = "the password typed in the installer"
-            sc, code, resp = http(FWD_WEB, "/api/auth/login", "POST", {"username": P.get("web_user", "admin"), "password": webpw}, timeout=T(40))
+            # the first PAM login after boot under TCG can outlast one probe (aarch64 nightly 12642 secureboot-mok: 'read operation timed out',
+            # status 0 = no answer at all). Re-probe only on NO ANSWER (never on a 401, which counts toward the lockout); the 200 assertion stays.
+            for _try in range(3):
+                sc, code, resp = http(FWD_WEB, "/api/auth/login", "POST", {"username": P.get("web_user", "admin"), "password": webpw}, timeout=T(40))
+                if code != 0:
+                    break
+                time.sleep(5)
             self.step("web-login", code == 200 and (a.project == "patronus" or b"token" in resp or b"ticket" in resp), f"{how}: POST /api/auth/login -> {code} {resp[:60]!r}")
             if P.get("web_user"):
                 # no built-in admin, root and a wrong password are refused with the same 401; the old first-boot files do not exist
@@ -2171,6 +2200,17 @@ class Runner:
                     and not re.search(r"live|installer", kv.get("PRETTY_NAME", ""), re.I) and "git.canutethegreat.com" not in o \
                     and "sys-apps/horcrux-release" in o
                 self.step("installed-os-release-is-versioned-and-package-owned", good, kv.get("PRETTY_NAME", "?") + " | VARIANT_ID=" + kv.get("VARIANT_ID", "?") + " BUILD_ID=" + kv.get("BUILD_ID", "?"))
+            if a.project == "horcrux":
+                # installed-host login text: package-owned dynamic motd + pre-login banner, and none of the live medium's text
+                rc, o = ssh(FWD_SSH, self.key, "echo MOTD-BEGIN; cat /etc/motd 2>/dev/null; /usr/libexec/horcrux-motd; echo MOTD-END; echo ISSUE-BEGIN; cat /etc/issue.net; cat /etc/issue.d/*.issue; echo ISSUE-END; "
+                            "sshd -T 2>/dev/null | grep -i '^banner '; qfile -q /etc/issue.net /usr/libexec/horcrux-motd", timeout=60)
+                o = o if isinstance(o, str) else str(o)
+                motd = o.split("MOTD-BEGIN", 1)[-1].split("MOTD-END", 1)[0]
+                banner_ok = "Authorized use only. Activity on this system is logged and monitored." in o.split("ISSUE-BEGIN", 1)[-1].split("ISSUE-END", 1)[0]
+                good = banner_ok and re.search(r"(?im)^\s*banner\s+/etc/issue\.net\s*$", o) is not None and "sys-apps/horcrux-motd" in o \
+                    and re.search(r"Horcrux \S+", motd) and re.search(r"Role\s*:\s*(hypervisor|node)", motd) and "https://" in motd and re.search(r"https://\S+:\d+", motd) \
+                    and not re.search(r"live-installer|passwordless|sshd is OFF|Install to disk|<this-ip>", o)
+                self.step("installed-motd-and-ssh-banner-are-product-owned", bool(good), re.sub(r"\s+", " ", o)[:200])
             if a.flow == "gui":
                 self.gui_first_boot_shots(vm)
                 if a.hold_file:
@@ -2624,9 +2664,17 @@ class Runner:
         kernel (what the zfs module needs after every kernel update), (3) sys-fs/zfs carries USE="dist-kernel modules" so a kernel update rebuilds the module in the same transaction,
         (4) the disk encryption is exactly what the profile promises: Patronus = ZFS native encryption sealed to a working TPM 2.0 (unattended), else NO encryption."""
         a = self.a
+        # a background emerge (xfce: media-fonts/urw-fonts, nightly 12642 xfce-openrc-x86_64 luks-desktop-xfce, twice) has a -MERGING-<pkg>/CONTENTS in the VDB that vanishes when
+        # the merge completes; the DB matches the disk only once Portage is idle, so wait for that (bounded) and then run the same strict check
+        self._b64run("sh", "i=0; while [ $i -lt 90 ]; do if pgrep -x emerge >/dev/null || pgrep -f 'bin/emerge|ebuild.sh' >/dev/null || ls -d /var/db/pkg/*/-MERGING-* >/dev/null 2>&1; then sleep 10; i=$((i+1)); else break; fi; done; true", 1000)
+        # nightly 45432 t2 xfce: the hourly cron tick (:17) of the installed system's horcrux-autoupdate started `emerge -uDN @world` under the test and merged
+        # media-fonts/urw-fonts while the check walked /var/db/pkg (glob saw -MERGING-urw-fonts-*/CONTENTS, the merge renamed it away: FileNotFoundError).
+        # Hold the updater (the documented test-lab hold) and let a running emerge finish before the database is read.
+        rc, q = ssh(FWD_SSH, self.key, QUIESCE_UPDATER, timeout=int(T(3000)))
+        self.step("package-updater-held-and-idle-before-the-database-check", "QUIESCED" in q, re.sub(r"\s+", " ", q).strip()[:200])
         rc, o = self._b64run("python3", CONTENTS_CHECK)
         m = re.search(r"CONTENTS-MISSING (\d+) files", o)
-        self.step("package-contents-complete-no-missing-files", bool(m) and m.group(1) == "0" and "CONTENTS-PACKAGES" in o, re.sub(r"\s+", " ", o).strip()[:400])
+        self.step("package-contents-complete-no-missing-files", bool(m) and m.group(1) == "0" and "CONTENTS-PACKAGES" in o and "MERGING-LEFT 0" in o, re.sub(r"\s+", " ", o).strip()[:400])
         rc, o = self._b64run("sh", KMOD_CHECK, 600)
         self.step("kernel-module-builds-against-running-kernel", "KMOD-OK" in o, re.sub(r"\s+", " ", o).strip()[-300:])
         if a.fs == "zfs":
@@ -2732,6 +2780,7 @@ class Runner:
         rc, out = ssh(FWD_SSH, self.key, "echo KEYLOGIN-OK; sshd -T 2>/dev/null | grep -Ei '^(permitrootlogin|passwordauthentication) '; hostname; cat /etc/timezone; findmnt -no FSTYPE /; id -u")
         flat = out.strip().replace("\n", " | ")[:220]
         self.step("ssh-key-login-accepted", rc == 0 and "KEYLOGIN-OK" in out, flat)
+        ssh(FWD_SSH, self.key, HOLD_UPDATER)   # no cron-started update under the remaining (slow, TCG) gates
         if SECURE_BOOT == "mok":
             self.secure_boot_checks()
         HG.admin_tools_gate(lambda cmd, timeout=60: ssh(FWD_SSH, self.key, cmd, timeout=int(T(timeout))), self.step)
@@ -2806,13 +2855,36 @@ class Runner:
 
 
 # ---- shared storage gates (Portage database complete, kernel modules buildable): used by every project's server runs and by zfs-enc-test.py
+# horcrux-autoupdate (cron :17 hourly on the installed Horcrux systems) must not start under a running test: hold it, then wait for an emerge that is already running
+# nightly 12888 t1 server-openrc-aarch64: an update started before the hold was an `emerge -uDN @world` that SOURCE-built podman under TCG: still running after 45 min, then the
+# 3 h hard deadline killed the other test of the shard. The hold is taken as early as the first ssh login (HOLD_UPDATER); a run that started before it and is still compiling after
+# 10 min is stopped (never while a -MERGING- dir exists: a merge in progress is always allowed to finish), because the test is about the image, not about the updater's build.
+HOLD_UPDATER = "mkdir -p /run; : > /run/horcrux-autoupdate.hold"
+QUIESCE_UPDATER = r"""
+mkdir -p /run; : > /run/horcrux-autoupdate.hold
+busy() { pgrep -f '/[e]merge( |$)' >/dev/null 2>&1 || pgrep -f '[h]orcrux-autoupdate (cron|run)' >/dev/null 2>&1; }
+i=0; stopped=""
+while busy; do
+  i=$((i+1))
+  if [ $i -gt 120 ] && [ -z "$stopped" ] && ! ls -d /var/db/pkg/*/-MERGING-* >/dev/null 2>&1; then
+    pkill -TERM -f '[h]orcrux-autoupdate (cron|run)'; pkill -TERM -f '/[e]merge( |$)'; sleep 20
+    pkill -KILL -f '/[e]merge( |$)' >/dev/null 2>&1; stopped=" (a still-compiling update was stopped after 10 min)"
+  fi
+  [ $i -gt 540 ] && { echo "QUIESCE-TIMEOUT emerge still running after 45 min"; exit 0; }
+  sleep 5
+done
+echo "QUIESCED after $((i*5)) s$stopped"
+"""
+
 CONTENTS_CHECK = r"""
 import glob, os, collections, re
 # the ONLY files that may be missing: runtime state dirs Portage records with .keep markers. Intentional strips are removed from the CONTENTS records at build
 # time by common/vdb-prune.py (reviewed list); anything else missing here is a bug in the image (tar --exclude, a strip eating a toolchain file, ...).
 ALLOW_PREFIX = ("/var/log/", "/var/spool/", "/var/cache/", "/var/tmp/", "/run/", "/tmp/")
 miss = collections.OrderedDict(); n = 0; pk = 0
-for cf in sorted(glob.glob("/var/db/pkg/*/*/CONTENTS")):
+# an interrupted merge leaves /var/db/pkg/<cat>/-MERGING-<pf>: it is not an installed package (and is a failure of its own, reported below)
+left = sorted(glob.glob("/var/db/pkg/*/-MERGING-*"))
+for cf in sorted(glob.glob("/var/db/pkg/*/[!-]*/CONTENTS")):
     pkg = "/".join(cf.split("/")[-3:-1]); pk += 1
     for line in open(cf, errors="replace"):
         if line.startswith("obj "):
@@ -2831,6 +2903,7 @@ for cf in sorted(glob.glob("/var/db/pkg/*/*/CONTENTS")):
             continue
         miss.setdefault(pkg, []).append(path); n += 1
 print("CONTENTS-PACKAGES", pk)
+print("MERGING-LEFT", len(left), " ".join(left[:3]))
 print("CONTENTS-MISSING", n, "files in", len(miss), "packages")
 for p, m in sorted(miss.items(), key=lambda x: -len(x[1]))[:8]:
     print("  ", len(m), p, " ".join(m[:4]))
