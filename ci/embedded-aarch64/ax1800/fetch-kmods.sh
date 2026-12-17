@@ -10,7 +10,7 @@ mkdir -p "$C" "$R"
 grep -E "^$T " "$HERE/kmods.pin" | while read -r _ p sha; do
   f=$C/$p-$KMOD_VERSION.apk
   if ! { [ -f "$f" ] && echo "$sha  $f" | sha256sum -c - >/dev/null 2>&1; }; then
-    curl -fsSL -o "$f.part.$$" "$U/$p-$KMOD_VERSION.apk"; mv "$f.part.$$" "$f"
+    curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors -o "$f.part.$$" "$U/$p-$KMOD_VERSION.apk"; mv "$f.part.$$" "$f"
     echo "$sha  $f" | sha256sum -c - >/dev/null || { rm -f "$f"; echo "fetch-kmods: sha256 mismatch for $p ($T)" >&2; exit 1; }
   fi
   X=$(mktemp -d "${TMPDIR:-/tmp}/kmod.XXXXXX")

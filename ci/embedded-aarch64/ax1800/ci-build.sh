@@ -39,7 +39,8 @@ step "hostapd (Patronus package), trimmed OpenSSH, userland + OpenRC (Alpine pac
 bash "$H/stage-hostapd.sh"; bash "$H/stage-sshd.sh"; bash "$H/stage-rootfs.sh"; bash "$H/stage-openrc.sh"; bash "$H/pack.sh"
 
 step "OpenWrt parts (sha256-pinned)"
-eval "$(sh "$H/fetch-stock.sh" /cache/stock)"
+stock_env=$(sh "$H/fetch-stock.sh" /cache/stock) || { echo "fetch-stock failed" >&2; exit 1; }
+eval "$stock_env"
 export STOCK_ROOT STOCK_SYSUPGRADE
 mkdir -p /out/stock; cp "$VIRT_KERNEL" /out/stock/virt-kernel.bin
 # reference layout: OpenWrt's own factory.ubi for this board must pass the same layout check ours does
