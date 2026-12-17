@@ -6,6 +6,9 @@ set -uo pipefail
 cd /w
 T=mips-unknown-linux-musl; SYS=/usr/$T; P=/opt/pembed
 . /w/stock.env
+# the job unpacks the stock root and the NOR image (xz squashfs): the host unsquashfs needs xz (a rebuilt image without it died with
+# "Filesystem uses xz compression, this is unsupported by this version")
+mkdir -p /etc/portage/package.use; echo 'sys-fs/squashfs-tools xz lzma' > /etc/portage/package.use/squashfs-xz
 bash /w/stage-all.sh || exit 1
 for m in crossdev rootfs openssl rust; do [ -f /out/stage-$m.ok ] || { echo "stage $m failed"; exit 1; }; done
 # stage-all's `--keep-going` emerge silently drops wpa_supplicant, dropbear and mtd-utils on some days (the image once came out
@@ -36,6 +39,8 @@ curl -fsSL -o $P/$STOCK_NAME "$STOCK_URL" || exit 1
 echo "$STOCK_SHA256  $P/$STOCK_NAME" | sha256sum -c - || exit 1
 # what nor-ci.sh needs at job time: patronus' own host deps already present (nftnl for host build-deps)
 emerge -q --noreplace net-libs/libmnl net-libs/libnftnl 2>&1 | tail -3
+emerge -q --oneshot sys-fs/squashfs-tools 2>&1 | tail -3   # picks up the xz USE flag if stage-all built it before
+unsquashfs -help-all 2>&1 | grep -w xz >/dev/null || { echo "builder image: unsquashfs lacks xz"; exit 1; }
 command -v git mksquashfs unsquashfs python3 >/dev/null || { echo "missing git/squashfs-tools/python3"; exit 1; }
 rm -rf /var/cache/distfiles/* /tmp/* /var/tmp/portage 2>/dev/null
 touch /out/IMAGE-READY; echo IMAGE-READY
