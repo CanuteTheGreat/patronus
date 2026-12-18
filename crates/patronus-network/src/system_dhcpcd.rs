@@ -225,7 +225,10 @@ pub fn merge(conf: &str, owned: &[String]) -> String {
     if names.is_empty() {
         return kept.concat();
     }
-    let block = format!("{BEGIN}\nnoipv4ll\ndenyinterfaces {}\n{END}\n", names.join(" "));
+    let block = format!(
+        "{BEGIN}\nnoipv4ll\ndenyinterfaces {}\n{END}\n",
+        names.join(" ")
+    );
     let at = kept
         .iter()
         .position(|l| opens_scope(l))
@@ -337,7 +340,10 @@ mod tests {
     #[test]
     fn a_file_without_scopes_or_a_final_newline_and_hostile_names() {
         let m = merge("duid", &v(&["eth0", "a b", "wlan*", "", "x\ny"]));
-        assert_eq!(m, format!("duid\n{BEGIN}\nnoipv4ll\ndenyinterfaces eth0\n{END}\n"));
+        assert_eq!(
+            m,
+            format!("duid\n{BEGIN}\nnoipv4ll\ndenyinterfaces eth0\n{END}\n")
+        );
         assert_eq!(
             merge("", &v(&["eth0"])),
             format!("{BEGIN}\nnoipv4ll\ndenyinterfaces eth0\n{END}\n")
