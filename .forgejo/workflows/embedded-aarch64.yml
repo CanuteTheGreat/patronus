@@ -32,7 +32,9 @@ jobs:
   tooling:
     name: GL-AX1800 image tooling (check-rootfs, flash guards, UBI layout, NAND budget, profiles)
     runs-on: linux-any
-    timeout-minutes: 15
+    # the suite outgrew 15 min on one CPU: run 7833 passed every test up to health-test.sh (230 s alone on an idle host)
+    # and was cut at the limit; 40 min leaves room for a loaded runner
+    timeout-minutes: 40
     container:
       image: catthehacker/ubuntu:act-latest
       options: --memory 1g --memory-swap 1g --cpus 1
