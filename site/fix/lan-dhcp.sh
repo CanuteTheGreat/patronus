@@ -48,6 +48,12 @@ LAN=${LAN:-$TOML_LAN}
 [ -n "$LAN" ] || LAN=enp2s0
 [ -e "/sys/class/net/$LAN" ] || die "LAN port '$LAN' does not exist (ip -br link shows the ports; rerun with LAN=<name>)"
 [ "$LAN" != "$WAN" ] || die "LAN and WAN are the same port ($LAN)"
+# Never take over an uplink: a LAN port holding a DHCP lease (other than 169.254) is plugged into another router/modem.
+UP=$(ip -4 -o addr show dev "$LAN" | grep ' dynamic' | awk '{print $4}' | grep -v '^169\.254\.' | head -1 || true)
+if [ -n "$UP" ] && [ "${FORCE:-0}" != 1 ]; then
+  die "LAN port $LAN has $UP from a DHCP server, so it is plugged into a modem/router, not your LAN.
+Check which port each cable is in (ip -br -4 addr), then swap the cables or rerun with LAN=<the PC side port>."
+fi
 
 if [ -z "${LAN_ADDRESS:-}" ]; then
   LAN_ADDRESS=192.168.1.1/24
