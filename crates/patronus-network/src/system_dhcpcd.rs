@@ -10,6 +10,7 @@
 //!
 //! ```text
 //! # BEGIN patronus-managed
+//! noipv4ll
 //! denyinterfaces enp0s1 enp0s2
 //! # END patronus-managed
 //! ```
@@ -224,7 +225,7 @@ pub fn merge(conf: &str, owned: &[String]) -> String {
     if names.is_empty() {
         return kept.concat();
     }
-    let block = format!("{BEGIN}\ndenyinterfaces {}\n{END}\n", names.join(" "));
+    let block = format!("{BEGIN}\nnoipv4ll\ndenyinterfaces {}\n{END}\n", names.join(" "));
     let at = kept
         .iter()
         .position(|l| opens_scope(l))
@@ -267,6 +268,11 @@ pub fn denied(conf: &str) -> Vec<String> {
     let mut inside = false;
     let mut out = Vec::new();
     for l in conf.lines() {
+        // A legacy block below an interface was never effective. Release
+        // those ports from the live manager when moving it to global scope.
+        if opens_scope(l) {
+            break;
+        }
         let t = l.trim();
         if t == BEGIN {
             inside = true;
@@ -294,7 +300,7 @@ mod tests {
     #[test]
     fn the_block_goes_into_the_global_part_before_the_first_interface_scope() {
         let m = merge(INSTALLER, &v(&["enp0s2", "enp0s1", "enp0s2"]));
-        let block = format!("{BEGIN}\ndenyinterfaces enp0s1 enp0s2\n{END}\n");
+        let block = format!("{BEGIN}\nnoipv4ll\ndenyinterfaces enp0s1 enp0s2\n{END}\n");
         let (b, i) = (m.find(&block).unwrap(), m.find("interface enp0s2").unwrap());
         assert!(
             b < i,
@@ -319,6 +325,7 @@ mod tests {
         );
         // a block left at the END by an older build moves into the global part
         let old = format!("{INSTALLER}{BEGIN}\ndenyinterfaces enp0s1\n{END}\n");
+        assert!(denied(&old).is_empty());
         let fixed = merge(&old, &v(&["enp0s1"]));
         assert!(
             fixed.find(BEGIN).unwrap() < fixed.find("interface enp0s2").unwrap(),
@@ -330,15 +337,15 @@ mod tests {
     #[test]
     fn a_file_without_scopes_or_a_final_newline_and_hostile_names() {
         let m = merge("duid", &v(&["eth0", "a b", "wlan*", "", "x\ny"]));
-        assert_eq!(m, format!("duid\n{BEGIN}\ndenyinterfaces eth0\n{END}\n"));
+        assert_eq!(m, format!("duid\n{BEGIN}\nnoipv4ll\ndenyinterfaces eth0\n{END}\n"));
         assert_eq!(
             merge("", &v(&["eth0"])),
-            format!("{BEGIN}\ndenyinterfaces eth0\n{END}\n")
+            format!("{BEGIN}\nnoipv4ll\ndenyinterfaces eth0\n{END}\n")
         );
         // comments that merely mention interface do not open a scope
         let c = merge("# interface eth9 is special\nduid\n", &v(&["eth0"]));
         assert!(
-            c.ends_with(&format!("{BEGIN}\ndenyinterfaces eth0\n{END}\n")),
+            c.ends_with(&format!("{BEGIN}\nnoipv4ll\ndenyinterfaces eth0\n{END}\n")),
             "{c}"
         );
     }

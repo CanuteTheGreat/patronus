@@ -537,6 +537,15 @@ address the manager had leased replaces it with a permanent one (the manager's c
 `PUT /api/interfaces/system-dhcpcd`. Without a system dhcpcd (embedded tiers, containers) nothing changes: Patronus runs its own
 per-interface clients.
 
+**A LAN port never runs a DHCP client (`dhcp-lan:`).** The block also carries a global `noipv4ll`, so no port the manager leaves running ends on a
+169.254.x.x fallback. On every boot pass `patronus apply` checks the LAN-role port: when the store holds no addressing for it (the plain installer
+leaves the static address to the system dhcpcd config; an older image's manager may even have fallen back to 169.254) Patronus adopts the
+installer's `static ip_address` for that port from dhcpcd.conf, else a free `192.168.N.1/24`, makes it a static port (so it is denied to the manager and a
+stray 169.254 address is removed) and adds a default pool (`.100-.199`, or `.200-.249` when the router sits there) when the port has none.
+Ports that were set up (DHCP, static, none, disabled) and bridge/bond members are never touched. Proof: `ci/netlab/lane-n-dhcp-lan.sh` (real
+system dhcpcd manager, real udhcpc client, tcpdump of the Discover/Offer/Request/ACK, renewal, reboot). The console menu shows
+"LAN has no address" instead of a 169.254 Web UI URL.
+
 **Setup wizard.** It is all-or-nothing: if any step fails, the interface configuration is restored and re-applied, the completed flag
 stays unset, and the answer is one readable sentence ("Setup was not applied and nothing was changed. Configuring the WAN port ... failed: ...").
 

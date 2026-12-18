@@ -207,6 +207,9 @@ pub fn suggest_lan(ifs: &[serde_json::Value]) -> Option<serde_json::Value> {
             }
             let (ip, len) = a["address"].as_str()?.split_once('/')?;
             let ip: std::net::Ipv4Addr = ip.parse().ok()?;
+            if ip.is_link_local() {
+                return None;
+            }
             let len: u32 = len.parse().ok()?;
             (8..=29).contains(&len).then_some((ip, len))
         })
@@ -626,6 +629,7 @@ mod tests {
         let ifs = vec![
             json!({"name": "wan0", "role": "wan", "addresses": [{"address": "10.0.0.2/24", "dynamic": false}]}),
             json!({"name": "eth1", "role": null, "addresses": [{"address": "10.1.0.5/24", "dynamic": true}]}),
+            json!({"name": "enp2s0", "role": "lan", "addresses": [{"address": "169.254.40.168/16", "dynamic": false}]}),
             json!({"name": "eth2", "role": null, "addresses": [{"address": "fe80::1/64", "dynamic": false}]}),
         ];
         assert!(suggest_lan(&ifs).is_none());

@@ -187,6 +187,12 @@ pub async fn seed(store: &ConfigStore, bootstrap: Option<&Path>) -> anyhow::Resu
     if let Some(line) = super::firstboot::seed_lan(store, &path, b.as_ref()).await? {
         println!("{} first boot: {line}", "•".cyan());
     }
+    // every boot pass: a LAN port with no addressing of its own must not stay with the system dhcpcd (169.254.x.x)
+    match super::firstboot::heal_lan(store).await {
+        Ok(Some(line)) => println!("{} {line}", "•".cyan()),
+        Ok(None) => {}
+        Err(e) => println!("{} LAN addressing check failed: {e}", "!".yellow()),
+    }
     Ok(())
 }
 

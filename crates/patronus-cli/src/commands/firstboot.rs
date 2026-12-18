@@ -388,12 +388,237 @@ pub async fn seed_lan(
     Ok(Some(msg))
 }
 
+/// Opens a new scope in dhcpcd.conf (the lines after it apply to that interface only).
+fn dhcpcd_scope(line: &str) -> Option<&str> {
+    let mut w = line.split_whitespace();
+    match w.next() {
+        Some("interface") => Some(w.next().unwrap_or("")),
+        Some("profile" | "ssid" | "arping") => Some(""),
+        _ => None,
+    }
+}
+
+/// The static IPv4 address the installer's `/etc/dhcpcd.conf` gives `lan` (`interface X` + `static ip_address=A/N`).
+pub(crate) fn dhcpcd_static_v4(
+    conf: &str,
+    lan: &str,
+) -> Option<patronus_network::ipnetwork::IpNetwork> {
+    let mut inside = false;
+    for l in conf.lines() {
+        let t = l.trim();
+        if let Some(name) = dhcpcd_scope(t) {
+            inside = name == lan;
+            continue;
+        }
+        if inside {
+            if let Some(v) = t.strip_prefix("static ip_address=") {
+                if let Ok(n) = v.trim().parse::<patronus_network::ipnetwork::IpNetwork>() {
+                    if let std::net::IpAddr::V4(a) = n.ip() {
+                        if !a.is_link_local() && !a.is_loopback() && !a.is_unspecified() {
+                            return Some(n);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// First `192.168.N.1/24` that overlaps none of `taken` (N = 1 first: the usual router default).
+pub(crate) fn default_lan(
+    taken: &[patronus_network::ipnetwork::IpNetwork],
+) -> Option<patronus_network::ipnetwork::IpNetwork> {
+    (1..=254u8).find_map(|n| {
+        let c: patronus_network::ipnetwork::IpNetwork = format!("192.168.{n}.1/24").parse().ok()?;
+        (!taken
+            .iter()
+            .any(|t| t.contains(c.ip()) || c.contains(t.ip()) || t.network() == c.network()))
+        .then_some(c)
+    })
+}
+
+/// DHCP pool for a LAN prefix up to /29, away from the router's own address.
+pub(crate) fn pool_range(
+    lan: &patronus_network::ipnetwork::IpNetwork,
+) -> Option<(std::net::Ipv4Addr, std::net::Ipv4Addr)> {
+    let patronus_network::ipnetwork::IpNetwork::V4(n) = lan else {
+        return None;
+    };
+    if n.prefix() > 29 || n.ip().is_link_local() {
+        return None;
+    }
+    let size = 1u64 << (32 - n.prefix());
+    let base = u64::from(u32::from(n.network()));
+    let me = u64::from(u32::from(n.ip()));
+    let (mut lo, mut hi) = if size >= 256 {
+        (100, 199)
+    } else {
+        (size / 2, size - 2)
+    };
+    if me >= base + lo && me <= base + hi {
+        (lo, hi) = if size >= 256 { (200, 249) } else { (1, lo - 1) };
+    }
+    let at = |o: u64| std::net::Ipv4Addr::from((base + o) as u32);
+    Some((at(lo), at(hi)))
+}
+
+/// A LAN port that has the LAN role but no addressing of its own in the store (the plain installer leaves the static address to
+/// the system dhcpcd's config): Patronus takes it over at every boot pass. Without this the system dhcpcd runs DHCP on the port,
+/// falls back to 169.254.x.x and the LAN DHCP server has no subnet to serve.
+///
+/// The address is the installer's static one from dhcpcd.conf, else a free 192.168.N.1/24; a DHCP pool is added when the port has
+/// none. Ports the operator set up (DHCP, static, none, disabled), bridge/bond members and ports that do not exist are left alone.
+pub async fn heal_lan(store: &ConfigStore) -> anyhow::Result<Option<String>> {
+    let lans = store
+        .interfaces_with_role("lan")
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let Some(lan) = lans.first().cloned() else {
+        return Ok(None);
+    };
+    let mut cfg = NetConfig::load(store)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let member = cfg
+        .bonds
+        .iter()
+        .flat_map(|b| b.members.iter())
+        .chain(cfg.bridges.iter().flat_map(|b| b.members.iter()))
+        .any(|m| m == &lan);
+    let exists =
+        Path::new("/sys/class/net").join(&lan).exists() || cfg.virtual_names().contains(&lan);
+    if member || !exists {
+        return Ok(None);
+    }
+    if let Some(i) = cfg.iface(&lan) {
+        if !i.enabled || i.ipv4_mode != V4Mode::Unmanaged || !i.ipv4.is_empty() {
+            return Ok(None);
+        }
+    }
+    let conf_file = store
+        .load_system_config(patronus_network::system_dhcpcd::CONF_KEY)
+        .await
+        .ok()
+        .flatten()
+        .filter(|c| c.starts_with('/'))
+        .unwrap_or_else(|| patronus_network::system_dhcpcd::DEFAULT_CONF.to_string());
+    let conf = std::fs::read_to_string(conf_file).unwrap_or_default();
+    let (addr, why) = match dhcpcd_static_v4(&conf, &lan) {
+        Some(a) => (a, "the installer's static address"),
+        None => {
+            let mut taken: Vec<patronus_network::ipnetwork::IpNetwork> = cfg
+                .interfaces
+                .iter()
+                .filter(|i| i.name != lan)
+                .flat_map(|i| i.ipv4.iter().copied())
+                .collect();
+            if let Ok(o) = std::process::Command::new("ip")
+                .args(["-4", "-o", "addr", "show"])
+                .output()
+            {
+                for l in String::from_utf8_lossy(&o.stdout).lines() {
+                    let f: Vec<&str> = l.split_whitespace().collect();
+                    if f.get(1).is_some_and(|d| d.trim_end_matches(':') != lan) {
+                        if let Some(n) = f
+                            .iter()
+                            .position(|w| *w == "inet")
+                            .and_then(|p| f.get(p + 1))
+                        {
+                            if let Ok(n) = n.parse::<patronus_network::ipnetwork::IpNetwork>() {
+                                taken.push(n);
+                            }
+                        }
+                    }
+                }
+            }
+            match default_lan(&taken) {
+                Some(a) => (a, "the default LAN address"),
+                None => return Ok(None),
+            }
+        }
+    };
+    let i = cfg.iface_mut(&lan);
+    i.role = Some("lan".into());
+    i.ipv4_mode = V4Mode::Static;
+    i.ipv4 = vec![addr];
+    cfg.save(store).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut msg = format!("LAN {lan} had no address of its own: {addr} ({why})");
+    #[cfg(feature = "dhcp-server")]
+    {
+        let has_pool = patronus_network::dhcp::list_pools(store)
+            .await
+            .map(|p| p.iter().any(|p| p.interface == lan))
+            .unwrap_or(true);
+        if let (false, Some((st, en))) = (has_pool, pool_range(&addr)) {
+            let ip = addr.ip().to_string();
+            let pool = patronus_network::dhcp::PoolInput {
+                interface: lan.clone(),
+                enabled: true,
+                range_start: st.to_string(),
+                range_end: en.to_string(),
+                gateway: Some(ip.clone()),
+                dns_servers: Some(ip),
+                description: Some("first-boot default".into()),
+                ..Default::default()
+            }
+            .validate()
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            patronus_network::dhcp::upsert_pool(store, None, &pool)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            msg.push_str(&format!(", DHCP {st}-{en}"));
+        }
+    }
+    Ok(Some(msg))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn parse(t: &str) -> Section {
         toml::from_str::<File>(t).unwrap().firstboot
+    }
+
+    #[test]
+    fn installer_static_lan_address_is_read_from_dhcpcd_conf() {
+        let c = "hostname\npersistent\ninterface enp2s0\nstatic ip_address=192.168.7.1/24\ninterface enp3s0\nstatic ip_address=10.0.0.1/8\n";
+        assert_eq!(
+            dhcpcd_static_v4(c, "enp2s0").unwrap().to_string(),
+            "192.168.7.1/24"
+        );
+        assert_eq!(
+            dhcpcd_static_v4(c, "enp3s0").unwrap().to_string(),
+            "10.0.0.1/8"
+        );
+        assert!(dhcpcd_static_v4(c, "enp9s0").is_none());
+        assert!(dhcpcd_static_v4("interface a\nstatic ip_address=169.254.1.1/16\n", "a").is_none());
+    }
+
+    #[test]
+    fn default_lan_avoids_the_wan_subnet_and_the_pool_avoids_the_router() {
+        let t = |s: &str| s.parse::<patronus_network::ipnetwork::IpNetwork>().unwrap();
+        assert_eq!(default_lan(&[]).unwrap().to_string(), "192.168.1.1/24");
+        assert_eq!(
+            default_lan(&[t("192.168.1.77/24"), t("10.0.0.197/24")])
+                .unwrap()
+                .to_string(),
+            "192.168.2.1/24"
+        );
+        assert_eq!(
+            pool_range(&t("192.168.1.1/24")).unwrap(),
+            (
+                "192.168.1.100".parse().unwrap(),
+                "192.168.1.199".parse().unwrap()
+            )
+        );
+        assert_eq!(
+            pool_range(&t("10.77.0.120/24")).unwrap().0.to_string(),
+            "10.77.0.200"
+        );
+        assert!(pool_range(&t("192.168.1.1/30")).is_none());
+        assert!(pool_range(&t("169.254.4.1/16")).is_none());
     }
 
     #[test]
