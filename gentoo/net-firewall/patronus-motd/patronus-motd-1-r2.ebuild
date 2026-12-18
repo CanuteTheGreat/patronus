@@ -34,14 +34,18 @@ src_install() {
 
 pkg_postinst() {
 	# Not about the motd: this tiny package is on every installed Patronus (net-firewall/patronus depends on it), so it carries the one-shot
-	# binhost URL repair. Backblaze B2 (the old ctg binhost home) was suspended for good on 2026-12-16; the binhost is now
-	# https://binhost.canutethegreat.com. Re-point the binrepos.conf files a rootfs baked in; idempotent, never fails the merge.
-	local f n=0 old='https://f002.backblazeb2.com/file/ctg-binhost'
+	# binhost URL repair. The binhost is https://binhost.errant.solutions (public product infrastructure lives on errant.solutions).
+	# Backblaze B2 (suspended for good 2026-12-16) and the first home name binhost.canutethegreat.com (a temporary redirect until
+	# ~2027-03-17) are re-pointed in the binrepos.conf files a rootfs baked in; idempotent, never fails the merge.
+	local f n=0 old new='https://binhost.errant.solutions'
 	for f in "${EROOT}"/etc/portage/binrepos.conf/*.conf; do
-		[[ -f ${f} ]] && grep -q "${old}" "${f}" || continue
-		sed -i "s#${old}#https://binhost.canutethegreat.com#g" "${f}" && (( n++ ))
+		[[ -f ${f} ]] || continue
+		for old in 'https://f002.backblazeb2.com/file/ctg-binhost' 'https://binhost.canutethegreat.com'; do
+			grep -q "${old}" "${f}" || continue
+			sed -i "s#${old}#${new}#g" "${f}" && (( n++ ))
+		done
 	done
-	(( n )) && elog "binhost: ${n} binrepos.conf file(s) now point at https://binhost.canutethegreat.com"
+	(( n )) && elog "binhost: ${n} binrepos.conf file(s) now point at ${new}"
 	# take effect without a reboot and without touching a running session: write /etc/issue, empty a static /etc/motd, and ask sshd
 	# to re-read its configuration (SIGHUP keeps the open sessions). Never fails the merge.
 	if [[ -z ${ROOT} ]]; then
