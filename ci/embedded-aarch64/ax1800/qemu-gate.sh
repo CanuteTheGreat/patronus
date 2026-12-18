@@ -511,7 +511,10 @@ gap_address() { c=$(wapi https://127.0.0.1:$WEBP/api/device/address); g=$(cat "$
   o=$(R 'ip -4 -o addr show dev br-lan; grep "^AP_ADDR=" /etc/patronus/ap.env; cat /tmp/resolv.conf.auto'); has_all "$o" '10.0.2.78/24' 'AP_ADDR=10.0.2.78/24' 'nameserver 10.0.2.3' || { echo "confirmed: $o"; return 1; }
   # 3) back to DHCP (confirmed from the DHCP address)
   c=$(wapi -X PUT --connect-to 10.0.2.78:443:127.0.0.1:$WEBP2 -H "cookie: $(jar_cookie)" -d '{"mode":"dhcp","confirm_within":120}' https://10.0.2.78/api/device/address); [ "$c" = 200 ] || { echo "PUT dhcp: $c $(cat "$W/api.json")"; return 1; }
-  sleep 12; c=$(wapi -X POST --connect-to 10.0.2.15:443:127.0.0.1:$WEBP -H "cookie: $(jar_cookie)" https://10.0.2.15/api/device/address/confirm); [ "$c" = 200 ] || { echo "confirm dhcp: $c $(cat "$W/api.json")"; return 1; }
+  # the lease takes a few seconds (slirp's DHCP answers late on a loaded runner): until it is up the unit's "new" address is the
+  # link-local fallback and the product rightly refuses a confirm from 10.0.2.15; retry the confirm, the assertion stays (200 at the end)
+  sleep 12; i=0; while :; do c=$(wapi -X POST --connect-to 10.0.2.15:443:127.0.0.1:$WEBP -H "cookie: $(jar_cookie)" https://10.0.2.15/api/device/address/confirm); [ "$c" = 200 ] && break
+    i=$((i + 1)); [ $i -ge 12 ] && { echo "confirm dhcp: $c $(cat "$W/api.json")"; return 1; }; sleep 5; done
   RP=$SSHP; addr_wait_idle || return 1
   o=$(R 'ip -4 -o addr show dev br-lan; grep -c "^AP_ADDR=." /etc/patronus/ap.env'); case "$o" in *10.0.2.78*) echo "static left: $o"; return 1;; esac
   has_all "$o" '10.0.2.15/24' || { echo "dhcp: $o"; return 1; }; }
