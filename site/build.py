@@ -269,6 +269,10 @@ Older download names (for example <code>{CFG['key']}-daily-x86_64.iso</code>) st
     # release signing key + RFC 9116 security.txt (contact = the Errant Solutions security address, same as errant.solutions)
     shutil.copy(os.path.join(ROOT, "keys", "release-signing.asc"), os.path.join(DIST, "signing-key.asc"))
     write(".well-known/security.txt", security_txt(host))
+    # one-command fix scripts for installed routers (curl -fsSL https://<host>/fix/<name>.sh | sudo sh)
+    fixdir = os.path.join(ROOT, "site", "fix")
+    if os.path.isdir(fixdir):
+        shutil.copytree(fixdir, os.path.join(DIST, "fix"), dirs_exist_ok=True)
     write("security/index.html", page("security/", "Security", '<main class="wrap doc">' + md_to_html(open(os.path.join(ROOT, "SECURITY.md"), encoding="utf-8").read()) + '</main>', ""))
     write("robots.txt", f"User-agent: *\nAllow: /\n\nSitemap: https://{host}/sitemap.xml\n")
     # IndexNow (Bing, Yandex, Seznam, Naver) proof-of-ownership key file; .forgejo/scripts/indexnow.sh submits after each deploy
