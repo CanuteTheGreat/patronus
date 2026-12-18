@@ -27,6 +27,8 @@ pub struct DashboardTemplate {
     pub dhcp_leases: Option<usize>,
     /// Interfaces with their roles, WAN first.
     pub iface_rows: Vec<DashIface>,
+    /// Setup problems (cables or roles swapped, LAN without address, DHCP server down): shown as a banner above the tiles.
+    pub setup_alerts: Vec<DashAlert>,
     /// Live throughput per non-loopback interface (rate over a short sample window).
     pub traffic: Vec<DashTraffic>,
     /// The widgets to draw, in the viewer's order (`crate::dashboard`).
@@ -64,6 +66,18 @@ pub struct DashIface {
     pub role: String,
     pub up: bool,
     pub addrs: String,
+    /// `up 1000 Mb/s full` / `down` / `unknown`.
+    pub link: String,
+    pub mac: String,
+}
+
+/// One setup problem for the dashboard banner (plain words, the exact fix without quote characters).
+#[derive(Debug, Clone)]
+pub struct DashAlert {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub fix: String,
 }
 
 /// Firewall template
@@ -813,6 +827,7 @@ mod tests {
             internet_gw: String::new(),
             dhcp_leases: None,
             iface_rows: vec![],
+            setup_alerts: vec![],
             widgets: crate::dashboard::all_on(crate::dashboard::Viewer {
                 role: crate::auth::UserRole::Admin,
                 access_point: false,
@@ -845,6 +860,7 @@ mod tests {
             internet_gw: "10.0.2.2".into(),
             dhcp_leases: Some(3),
             iface_rows: vec![],
+            setup_alerts: vec![],
             widgets: crate::dashboard::all_on(crate::dashboard::Viewer {
                 role: crate::auth::UserRole::Admin,
                 access_point: false,
@@ -881,6 +897,7 @@ mod tests {
             internet_gw: String::new(),
             dhcp_leases: Some(7),
             iface_rows: vec![],
+            setup_alerts: vec![],
             widgets: crate::dashboard::all_on(crate::dashboard::Viewer {
                 role: crate::auth::UserRole::Admin,
                 access_point: false,
@@ -915,18 +932,23 @@ mod tests {
             internet_dev: String::new(),
             internet_gw: String::new(),
             dhcp_leases: None,
+            setup_alerts: vec![],
             iface_rows: vec![
                 DashIface {
                     name: "enp0s1".into(),
                     role: "WAN".into(),
                     up: true,
                     addrs: "10.0.2.15/24".into(),
+                    link: "up 1000 Mb/s full".into(),
+                    mac: "52:54:00:12:34:56".into(),
                 },
                 DashIface {
                     name: "enp0s3".into(),
                     role: String::new(),
                     up: false,
                     addrs: "none".into(),
+                    link: "down".into(),
+                    mac: String::new(),
                 },
             ],
             widgets: crate::dashboard::all_on(crate::dashboard::Viewer {
@@ -951,6 +973,25 @@ mod tests {
             "{h}"
         );
         assert!(h.contains("enp0s3") && h.contains("down"), "{h}");
+        // per-port link, speed and MAC are on the dashboard; no setup problem = no banner
+        assert!(h.contains("up 1000 Mb/s full") && h.contains("52:54:00:12:34:56"), "{h}");
+        assert!(!h.contains(r#"id="setup-alerts""#), "{h}");
+        // the swapped-roles warning is a banner with the exact fix
+        t.setup_alerts = vec![DashAlert {
+            id: "roles".into(),
+            title: "Cables or roles look swapped".into(),
+            detail: "The LAN port enp0s3 received an address from an upstream DHCP server".into(),
+            fix: "Swap the two network cables, then run: patronus doctor".into(),
+        }];
+        let b = t.render().unwrap();
+        assert!(
+            b.contains(r#"id="setup-alerts""#)
+                && b.contains(r#"role="alert""#)
+                && b.contains("Cables or roles look swapped")
+                && b.contains("patronus doctor"),
+            "{b}"
+        );
+        t.setup_alerts.clear();
         t.iface_rows.clear();
         assert!(!t.render().unwrap().contains("iface-role"));
         // Traffic tile: per-interface live rates.

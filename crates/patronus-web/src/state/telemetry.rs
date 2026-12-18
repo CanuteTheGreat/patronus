@@ -1454,6 +1454,8 @@ pub struct Watcher {
     state: AppState,
     prev: Option<BTreeMap<String, String>>,
     last_rev: Option<i64>,
+    /// Newest `setup_check` event (written by `patronus apply` / `patronus doctor`, which have no webhooks) already delivered.
+    last_setup: Option<i64>,
 }
 
 impl Watcher {
@@ -1462,6 +1464,42 @@ impl Watcher {
             state,
             prev: None,
             last_rev: None,
+            last_setup: None,
+        }
+    }
+
+    /// Deliver the setup problems the boot pass / doctor recorded. A web UI that starts while the box is still booting takes the
+    /// ones of the last 10 minutes (they were written before it could send anything); later it only takes what is new.
+    async fn deliver_setup_events(&mut self) {
+        let store = self.state.config_store.clone();
+        let kind = patronus_network::setup_check::EVENT_KIND;
+        let after = match self.last_setup {
+            Some(id) => id,
+            None => {
+                let booting = std::fs::read_to_string("/proc/uptime")
+                    .ok()
+                    .and_then(|u| u.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()))
+                    .is_some_and(|u| u < 900.0);
+                let all = events(&store, 0, Some(kind), 1000).await.unwrap_or_default();
+                let newest = all.last().map(|e| e.id).unwrap_or(0);
+                if booting {
+                    let cut = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0)
+                        - 600;
+                    for e in all.into_iter().filter(|e| e.ts >= cut) {
+                        deliver(store.clone(), e).await;
+                    }
+                }
+                self.last_setup = Some(newest);
+                return;
+            }
+        };
+        let fresh = events(&store, after, Some(kind), 100).await.unwrap_or_default();
+        for e in fresh {
+            self.last_setup = Some(e.id);
+            deliver(store.clone(), e).await;
         }
     }
 
@@ -1488,6 +1526,7 @@ impl Watcher {
             }
         }
         self.last_rev = rev.or(self.last_rev);
+        self.deliver_setup_events().await;
         for e in out.iter_mut() {
             match record(&store, e).await {
                 Ok(id) => e.id = id,

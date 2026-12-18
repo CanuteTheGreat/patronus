@@ -28,6 +28,9 @@
     .widget.dragging { opacity: 0.55; }
     .dash-hidden { margin-bottom: 1rem; padding: 0.75rem 1rem; background: var(--card-bg); border: 1px dashed var(--border); border-radius: 6px; color: var(--ink); }
     .dash-hidden ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0 0; padding: 0; }
+    .setup-alerts { margin-bottom: 1rem; }
+    .setup-alert { padding: 0.6rem 1rem; margin-bottom: 0.5rem; border: 1px solid var(--danger); border-left-width: 6px; border-radius: 6px; background: var(--card-bg); color: var(--ink); }
+    .setup-fix { font-family: monospace; }
     .dash-status { font-size: 0.85rem; color: var(--ink); }
     .dash-status.dash-error { color: var(--danger); font-weight: 600; }
     #activity-widget-table td, #activity-widget-table th { padding: 0.2rem 0.5rem; text-align: left; font-size: 0.85rem; }
@@ -39,6 +42,17 @@
     <h1 class="page-title">Dashboard</h1>
     <p class="page-subtitle">{{ system_info.hostname }} &middot; up {{ uptime }} &middot; {% if refresh_seconds > 0 %}refreshed every {{ refresh_seconds }} s{% else %}measured when this page loaded{% endif %}</p>
 </div>
+
+{% if !setup_alerts.is_empty() %}
+<div class="setup-alerts" role="alert" id="setup-alerts">
+    {% for a in setup_alerts %}
+    <div class="setup-alert" data-alert="{{ a.id }}">
+        <strong>{{ a.title }}.</strong> {{ a.detail }}.
+        {% if !a.fix.is_empty() %}<br><span class="setup-fix">{{ a.fix }}</span>{% endif %}
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
 
 <div class="dash-bar">
     <button type="button" id="dash-customize" aria-pressed="false" aria-controls="dash-grid">Customize</button>

@@ -8,6 +8,7 @@ pub mod bgp;
 pub mod captiveportal;
 pub mod config_merge;
 pub mod daemon;
+pub mod doctor;
 pub mod deploy;
 pub mod edge;
 pub mod firewall;
