@@ -34,7 +34,7 @@ class Motd(unittest.TestCase):
         self.assertRegex(d, r"(?m)^PrintMotd no$")
 
     def test_ebuild_installs_everything(self):
-        e = read(os.path.join(PKG, "patronus-motd-1-r2.ebuild"))
+        e = read(os.path.join(PKG, "patronus-motd-1-r3.ebuild"))
         for frag in ("/usr/libexec/patronus", "issue.net", "/etc/profile.d", "/etc/ssh/sshd_config.d", "newinitd", "patronus-motd.service"):
             self.assertIn(frag, e)
 
