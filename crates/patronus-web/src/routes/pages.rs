@@ -144,6 +144,17 @@ pub async fn dashboard(State(state): State<AppState>, user: crate::auth::AuthUse
         .ok()
         .and_then(|v| v.get("leases").and_then(|l| l.as_array()).map(|a| a.len()));
     let roles = state.interfaces.roles().await;
+    // the same checks as the console and `patronus doctor` (roles swapped, LAN without address, DHCP server down)
+    let report = patronus_network::setup_check::inspect_quick(&state.config_store).await;
+    let setup_alerts: Vec<crate::templates::DashAlert> = report
+        .failed()
+        .map(|f| crate::templates::DashAlert {
+            id: f.id.clone(),
+            title: f.title.clone(),
+            detail: f.detail.clone(),
+            fix: f.fix.clone(),
+        })
+        .collect();
     let mut iface_rows: Vec<crate::templates::DashIface> = interfaces
         .iter()
         .map(|i| crate::templates::DashIface {
@@ -154,6 +165,18 @@ pub async fn dashboard(State(state): State<AppState>, user: crate::auth::AuthUse
                 .unwrap_or_default(),
             up: i.state == "UP",
             addrs: i.ip_display.clone(),
+            link: report
+                .ports
+                .iter()
+                .find(|p| p.name == i.name)
+                .map(|p| p.link_text())
+                .unwrap_or_else(|| "unknown".into()),
+            mac: report
+                .ports
+                .iter()
+                .find(|p| p.name == i.name)
+                .map(|p| p.mac.clone())
+                .unwrap_or_default(),
         })
         .collect();
     // WAN first, then LAN, then other roles, then unassigned devices.
@@ -210,6 +233,7 @@ pub async fn dashboard(State(state): State<AppState>, user: crate::auth::AuthUse
         internet_gw: gw.1,
         dhcp_leases,
         iface_rows,
+        setup_alerts,
         traffic,
         widgets,
         hidden_widgets,

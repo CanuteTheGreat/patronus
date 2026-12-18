@@ -314,6 +314,8 @@ pub async fn run(opts: ApplyOptions) -> anyhow::Result<()> {
             &serde_json::to_value(&run).unwrap_or_default(),
         )
         .await;
+    // second line of defence: verify the LAN state, repair once, never stay silent (docs/SUPPORT-BUNDLE.md, `patronus doctor`)
+    super::doctor::boot_verify(&store, phases.as_deref()).await;
     store.close().await;
     if !run.ok() {
         let names: Vec<&str> = run.failures().iter().map(|o| o.applier).collect();

@@ -27,6 +27,7 @@ pub mod overlay;
 pub mod relay;
 pub mod routes;
 pub mod services;
+pub mod setup_check;
 pub mod supervise;
 pub mod sysauth;
 pub mod sysctl;

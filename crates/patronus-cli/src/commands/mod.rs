@@ -7,6 +7,7 @@ pub mod apwifi;
 pub mod bgp;
 pub mod captiveportal;
 pub mod daemon;
+pub mod doctor;
 pub mod deploy;
 pub mod edge;
 pub mod firewall;

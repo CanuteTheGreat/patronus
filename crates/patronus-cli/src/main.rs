@@ -61,6 +61,20 @@ enum Commands {
         dry_run: bool,
     },
 
+    /// Check the setup: roles, links, addresses, dhcpcd.conf, DHCP server, DNS, firewall, web UI. PASS or FAIL per item with
+    /// the exact fix; exits 1 when something fails.
+    Doctor {
+        /// Run the boot pass again (the same healing) before checking
+        #[arg(long)]
+        repair: bool,
+        /// Write the support bundle (tar.gz under /root, secrets redacted) and print its path
+        #[arg(long)]
+        bundle: bool,
+        /// Machine-readable result
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Device names pinned to the NICs' permanent MACs: the boot-time restore that gives a
     /// NIC on another PCI slot its name back, status, manual pin / unpin
     #[command(name = "nic-identity")]
@@ -1002,6 +1016,12 @@ async fn main() -> anyhow::Result<()> {
             })
             .await?;
         }
+
+        Commands::Doctor {
+            repair,
+            bundle,
+            json,
+        } => commands::doctor::run(cli.db, repair, bundle, json).await?,
 
         Commands::NicIdentity { action } => match action {
             NicIdentityCommands::Restore { boot } => {
