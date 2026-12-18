@@ -29,6 +29,12 @@ db_table = "web_users"
 config_paths = ["/etc/patronus", "/var/lib/patronus/config.db"]
 factory_reset_files = []
 reapply_services = ["patronus-firewall", "patronus-applyd"]
+# console option 16 (network status): the product's own doctor does the checking, the repair and the support bundle (the console calls it, it
+# does not re-implement it); the console reads the findings from setup_status_file and counts the LAN DHCP leases from lease_files
+repair_cmds = [["patronus", "doctor", "--repair"]]
+bundle_cmd = ["patronus", "doctor", "--bundle"]
+setup_status_file = "/run/patronus/setup-status.json"
+lease_files = ["/var/lib/kea/kea-leases4.csv", "/var/lib/misc/dnsmasq.leases"]
 
 # official logo, crop/scale only (branding/README.md); the installer GUI + boot menu read these
 logo_mark = "/usr/share/live-installer/branding/mark-256.png"
