@@ -10,7 +10,7 @@ comes from a repository the profile trusts for source installs (script/config-on
 Profile (schema 1), every key optional except schema and machine.hostname:
 
     schema = 1
-    [machine]   hostname = "box"  edition = "server"|"gnome-light"|"gnome"|"xfce"  timezone = "UTC"  locale = "en_US.UTF-8"  keymap = "us"
+    [machine]   hostname = "box"  edition = "server"|"gnome-light"|"gnome"|"xfce"|"kde"  timezone = "UTC"  locale = "en_US.UTF-8"  keymap = "us"
     [disk]      (used by the installer only: disks, filesystem, raid, encryption, swap)
     [[users]]   name = "alice"  fullname = ""  admin = true  groups = ["docker"]  ssh_keys = ["ssh-ed25519 ..."]  password_hash = "$6$..."
     [unlock]    ssh = true  ssh_keys = ["ssh-ed25519 ..."]  net_wait_s = 30   (opt-in remote ssh unlock of an encrypted install; docs/ISO-INSTALL.md)
@@ -51,7 +51,7 @@ SCHEMA = 1
 STATE = os.environ.get("HORCRUX_PROFILE_STATE", "/var/lib/horcrux/profile")
 GEN_DIR = STATE + "/generations"
 OWNED = "horcrux-profile"                       # file name used under /etc/portage/package.*/ and repos.conf/binrepos.conf
-EDITIONS = ("server", "gnome-light", "gnome", "xfce")
+EDITIONS = ("server", "gnome-light", "gnome", "xfce", "kde")
 # packages an edition adds on top of the ISO it is installed from (the full GNOME edition from the GNOME (light) ISO)
 EDITION_PACKAGES = {"gnome": ["gnome-base/gnome", "gnome-extra/horcrux-gnome-extras"]}
 # binary repositories an edition adds: desktop packages built under the GNOME ISO's own Portage profile, so their USE matches a desktop
@@ -690,7 +690,55 @@ def bzimage_release(path):
 DRACUT_KERNEL_TXN = "/etc/dracut.conf.d/00-horcrux-profile-kernel-install.conf"
 
 
-def kernel_transaction(sy, cmd, reinstall=(), mods="/lib/modules", pkg_args=("--usepkgonly", "--getbinpkg"), env=None):
+BINREPOS_DIR = "/etc/portage/binrepos.conf"
+
+
+class only_binrepos:
+    """context manager: for the block, Portage sees ONLY these binrepos (dicts with name/uri/priority), every other file of binrepos.conf/ is set aside.
+
+    Two binhosts that publish the same CPV + BUILD_ID for a module package (the stock lane's sys-fs/zfs-2.4.4-1 built against kernel-bin, the layer lane's
+    sys-fs/zfs-2.4.4-1 built against ITS kernel) are not told apart by `priority`: Portage took the stock lane's, whose zfs.ko sits under the stock
+    kernel only, and the layer's kernel got an initramfs without zfs.ko (live-iso gnome-light-openrc, 2026-12-05). The module package of a kernel layer
+    is therefore merged with the layer's own binhost alone."""
+
+    def __init__(self, sy, repos, d=None):
+        self.sy, self.repos, self.d, self.bak = sy, [r for r in repos if r], d or BINREPOS_DIR, None
+
+    def __enter__(self):
+        if self.sy.dry or not self.repos or not os.path.isdir(self.d):
+            return self
+        self.bak = self.d + ".horcrux-keep"
+        os.makedirs(self.bak, exist_ok=True)
+        for fn in os.listdir(self.d):
+            shutil.move(os.path.join(self.d, fn), os.path.join(self.bak, fn))
+        txt = ["# horcrux-profile: only while a kernel layer's module package is merged (the other binhosts are set aside)"]
+        for b in self.repos:
+            txt += [f"[{b['name']}]", f"sync-uri = {b['uri']}", f"priority = {int(b.get('priority', 10))}", ""]
+        with open(os.path.join(self.d, f"{OWNED}-kernel-only.conf"), "w") as f:
+            f.write("\n".join(txt))
+        return self
+
+    def __exit__(self, *exc):
+        if self.bak:
+            for fn in os.listdir(self.d):
+                os.remove(os.path.join(self.d, fn))
+            for fn in os.listdir(self.bak):
+                shutil.move(os.path.join(self.bak, fn), os.path.join(self.d, fn))
+            os.rmdir(self.bak)
+        return False
+
+
+def module_missing(mods, kernels, name="zfs.ko"):
+    """[kernel release] of `kernels` under `mods` that has no `name`(.xz/.zst/...) module file at all"""
+    out = []
+    for kr in kernels:
+        found = any(f == name or f.startswith(name + ".") for _r, _d, fs in os.walk(os.path.join(mods, kr)) for f in fs)
+        if not found:
+            out.append(kr)
+    return out
+
+
+def kernel_transaction(sy, cmd, reinstall=(), mods="/lib/modules", pkg_args=("--usepkgonly", "--getbinpkg"), env=None, binrepos=()):
     """emerge a transaction that brings a new dist-kernel (a hardware layer's kernel binhost) together with its ZFS module.
 
     The kernel's postinst builds an initramfs through installkernel/dracut BEFORE the zfs module package (sys-fs/zfs, USE=modules) for that kernel is merged (zfs-kmod depends on
@@ -720,8 +768,14 @@ def kernel_transaction(sy, cmd, reinstall=(), mods="/lib/modules", pkg_args=("--
                 sy.run(["eselect", "kernel", "set", f"linux-{kr}"], check=False)
         # only when this transaction brought a kernel: a later `apply` of an installed machine (profile edit) has nothing to re-merge
         if reinstall and (sy.dry or newk):
-            sy.run(["emerge", "--oneshot", *pkg_args, "--binpkg-respect-user-patches=n", "--quiet-build=y", "--with-bdeps=n", *reinstall],
-                   env={"PORTAGE_NICENESS": "10", **(env or {})})
+            with only_binrepos(sy, binrepos):
+                sy.run(["emerge", "--oneshot", *pkg_args, "--binpkg-respect-user-patches=n", "--quiet-build=y", "--with-bdeps=n", *reinstall],
+                       env={"PORTAGE_NICENESS": "10", **(env or {})})
+            if not sy.dry and "sys-fs/zfs" in reinstall:
+                none = module_missing(mods, [k for k in newk if os.path.isdir(os.path.join(mods, k, "kernel"))])
+                if none:
+                    raise RuntimeError("the kernel layer's sys-fs/zfs was merged but has no zfs.ko for " + ", ".join(none)
+                                       + ": a binary package built for another kernel was used instead of the layer lane's")
     finally:
         if not sy.dry and os.path.exists(DRACUT_KERNEL_TXN):
             os.remove(DRACUT_KERNEL_TXN)
@@ -859,7 +913,8 @@ def apply(mp, layers, sy, install=False, sync=True, emerge_args=(), offline=None
         kernel_layers = [lay for lay in layers if lay.get("kernel", {}).get("packages")]
         if kernel_layers:
             kernel_transaction(sy, base + atoms, sorted({a for lay in kernel_layers for a in lay["kernel"].get("reinstall", [])}),
-                               pkg_args=("--usepkgonly", "--getbinpkg=n") if off else ("--usepkgonly", "--getbinpkg"), env=pkg_env)
+                               pkg_args=("--usepkgonly", "--getbinpkg=n") if off else ("--usepkgonly", "--getbinpkg"), env=pkg_env,
+                               binrepos=[] if off else [lay["kernel"]["binrepo"] for lay in kernel_layers if lay["kernel"].get("binrepo")])
         else:
             sy.run(base + atoms, env={"PORTAGE_NICENESS": "10", **pkg_env})
     for a in prev.get("packages", []):

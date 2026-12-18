@@ -112,3 +112,5 @@ THIRD-PARTY-LICENSES.txt.gz
 !gentoo/live-iso/common/boot/secureboot/signing.crt
 !gentoo/live-iso/common/tests/fixtures/profiles/generic-xfce/secrets/
 !gentoo/live-iso/common/tests/fixtures/profiles/generic-xfce/secrets/wifi.psk
+!gentoo/live-iso/common/tests/fixtures/profiles/generic-kde/secrets/
+!gentoo/live-iso/common/tests/fixtures/profiles/generic-kde/secrets/wifi.psk

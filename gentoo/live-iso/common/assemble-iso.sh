@@ -33,7 +33,9 @@ if grep -qE '^[0-9.]+[[:space:]]+[0-9a-f]{12}$' "$ROOT/etc/hosts" 2>/dev/null; t
 echo "== squashfs"
 # Desktop image: 1 MiB blocks (xz sees 4x the context: ~4-6 % smaller) so it fits below the 2 GiB release-asset limit; slower random reads, fine for a live ISO
 SQFS_BLOCK=256K; grep -qx desktop "$ROOT/etc/live-iso-variant" 2>/dev/null && SQFS_BLOCK=1M
-[ "$SQFS_BLOCK" = 1M ] && { echo "== size breakdown (MB, uncompressed)"; du -xsm "$ROOT"/usr/* "$ROOT"/usr/lib/* "$ROOT"/usr/share/* "$ROOT"/opt/* "$ROOT"/var/* 2>/dev/null | sort -rn | head -40; }
+# x86_64 images of every variant too: the server-systemd image crossed 2 GiB (2152480768 B, nightly 13267 size gate) and 256K blocks leave no headroom; the other server ISOs sit within 20-70 MB of the limit
+case "${SQFS_BCJ:-}" in *x86*) SQFS_BLOCK=1M;; esac
+[ "$SQFS_BLOCK" = 1M ] && { echo "== size breakdown (MB, uncompressed)"; du -xsm "$ROOT"/usr/* "$ROOT"/usr/lib/* "$ROOT"/usr/share/* "$ROOT"/opt/* "$ROOT"/var/* 2>/dev/null | sort -rn | head -40 || true; }  # '|| true': head closing early SIGPIPEs du/sort -> pipefail+set -e killed build.sh silently (nightly 13370)
 # -mem: mksquashfs sizes its cache as 25 % of the HOST RAM (8 GiB on a 32 GiB arm64 runner) although the job runs in a 5-6 GiB cgroup: patronus run 800
 # (aarch64 daily, 2026-11-07) had it OOM-killed at 4.1 GB anon on nightly-arm64. 1 GiB is plenty for a streaming xz build; the image is byte-identical.
 mksquashfs "$ROOT" "$ISO/LiveOS/squashfs.img" -mem 1G ${SQUASH_COMP:--comp xz -b $SQFS_BLOCK $SQFS_BCJ} -no-progress -noappend 2>&1 | tail -3
@@ -67,7 +69,7 @@ search --no-floppy --label --set=root ${VOLID}
 set prefix=(\$root)/boot/grub
 configfile (\$root)/boot/grub/grub.cfg
 CFG
-MODS="chain part_gpt part_msdos fat iso9660 normal linux search search_label search_fs_file configfile all_video terminal gzio echo test font gfxterm gfxterm_background png video"
+MODS="chain part_gpt part_msdos fat iso9660 normal linux search search_label search_fs_file configfile all_video terminal gzio echo test font gfxterm gfxterm_background png video smbios"
 [ "$GRUB_SERIAL" = 1 ] && MODS="serial $MODS"
 if [ "$HAS_BIOS" = 1 ]; then
 echo "== grub BIOS"

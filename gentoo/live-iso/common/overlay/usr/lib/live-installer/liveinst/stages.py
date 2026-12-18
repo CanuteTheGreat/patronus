@@ -10,25 +10,40 @@ Stage ids (UI order): keymap, hostname, disk, extract, rootpass, desktop (only w
 that ships a desktop), netconfig, netadv (Patronus: bonds, VLANs, management network), services, hardening, use_flags, finish.  `extract` and `finish` have no form.  Disk and extract run first when installing
 (APPLY_ORDER); everything else writes into the extracted system.
 
-The install type (Server by default; Workstation is reserved for a future desktop profile) is part of
-the first stage and selects stage defaults through TYPE_DEFAULTS: a Workstation will keep the GUI
-stack, skip the server sysctl lock-down and use the desktop USE preset.
+The install type is part of the first stage and follows the ISO edition (iso_install_type): the Desktop (XFCE / GNOME)
+ISOs install the desktop profile, the Server ISO installs the server. No edition is announced as a future one:
+only what this ISO really installs is listed. TYPE_DEFAULTS holds what differs per type.
 """
+import os
 import re
 
+from . import netlayout as NL
 from . import portableswap, secretcheck, sshunlock, zfsroot
 from . import system as S
 
 ERASE_WORD = "ERASE"
 
-INSTALL_TYPES = [("server", "Server (default)"), ("workstation", "Workstation (coming soon)")]
-AVAILABLE_TYPES = ("server",)
+ISO_ROOT = os.environ.get("LIVEINST_ISO_ROOT", "/")        # tests point this at a fake image root
 
-# what differs per install type; a future Workstation only has to fill this in
+# what differs per install type
 TYPE_DEFAULTS = {
     "server": {"sysctl_hardening": True, "keep_gui": False, "use_preset": "recommended"},
-    "workstation": {"sysctl_hardening": False, "keep_gui": True, "use_preset": "recommended"},
+    "desktop": {"sysctl_hardening": False, "keep_gui": True, "use_preset": "recommended"},
 }
+
+
+def iso_install_type(root=None):
+    """(value, label, hint) of the one install type this ISO installs: 'desktop' on the XFCE/GNOME/KDE images (marker file of the
+    Desktop variant), 'server' on the Server image"""
+    from . import desktop, machineprofile
+    root = root or ISO_ROOT
+    if desktop.available(root):
+        ed = machineprofile.iso_edition(root)
+        name = {"xfce": "XFCE", "gnome": "GNOME", "kde": "KDE"}.get(ed, ed.upper())
+        return ("desktop", f"Desktop ({name}) - this ISO",
+                f"This is the {name} desktop edition: it installs the {name} desktop with a login user. For a headless server, boot the Server ISO.")
+    return ("server", "Server - this ISO",
+            "Headless appliance with hardened defaults. For a desktop (GNOME, KDE or XFCE), boot a Desktop ISO.")
 
 
 class Field:
@@ -75,6 +90,11 @@ class Ctx:
         self.efi = S.efi_boot() if efi is None else efi
         self.ram_mb = S.mem_mb() if ram_mb is None else ram_mb
         self.use_meta = None              # useflags.Meta, loaded lazily by the use_flags stage
+
+    ui = "tui"                            # "gui" when the GTK installer renders the stages (key hints differ: tap vs. Space/Enter)
+
+    def hint(self, tui, gui):
+        return gui if self.ui == "gui" else tui
 
     @property
     def wanlan(self):
@@ -146,6 +166,10 @@ class Stage:
     def fields(self, ctx):
         return []
 
+    def intro_text(self, ctx):
+        """the screen's intro line (a stage whose text depends on the edition overrides this)"""
+        return self.intro
+
     def commit(self, ctx, v):
         pass
 
@@ -161,31 +185,37 @@ class Stage:
 
 class KeymapStage(Stage):
     id, title, short = "keymap", "Language, keyboard and time zone", "Keyboard"
-    intro = "Choose the install type, then how the installed system should speak and tell time."
+    intro = "Which edition this ISO installs, and how the installed system should speak and tell time."
 
     def fields(self, ctx):
         c = ctx.c
+        it, label, hint = iso_install_type()
+        c["install_type"] = it            # follows the ISO edition (a machine profile naming another edition is refused earlier)
+        tzs = [(z, z) for z in S.timezones()]
+        if not c["timezone"]:             # a desktop whose zone could not be detected: the user must pick one, never a silent UTC
+            tzs = [("", "Choose your time zone...")] + tzs
+        src = c.get("tz_source", "")
+        how = ctx.hint("Enter opens a list; type to filter", "Tap to open the list; type to filter")
+        tzhint = {"": how, "default": "UTC is the default for a server. " + how,
+                  "unresolved": "Could not be detected: choose your time zone. " + how
+                  }.get(src, f"Detected from {src}; change it if it is wrong. " + how)
         return [
-            Field("install_type", "Install type", "choice", c["install_type"], INSTALL_TYPES,
-                  disabled=[v for v, _t in INSTALL_TYPES if v not in AVAILABLE_TYPES],
-                  hint="Server: headless appliance, hardened defaults. Workstation (desktop) is not available yet."),
+            Field("install_type", "Install type", "choice", it, [(it, label)], hint=hint),
             Field("locale", "Language", "list", c["locale"], S.LOCALES,
                   hint="Language of the installed system (the installer itself is English)"),
             Field("keymap", "Keyboard layout", "list", c["keymap"], [(k, k) for k in S.keymaps()]),
-            Field("timezone", "Time zone", "list", c["timezone"], [(z, z) for z in S.timezones()],
-                  hint="Enter opens a list; type to filter"),
+            Field("timezone", "Time zone", "list", c["timezone"], tzs, hint=tzhint),
         ]
 
     def validate(self, ctx, v):
-        if v["install_type"] not in AVAILABLE_TYPES:
-            return "The Workstation install type is not available yet; choose Server."
+        if not v.get("timezone"):
+            return "Choose your time zone (it could not be detected)."
         return None
 
     def commit(self, ctx, v):
         ctx.c.update({k: v[k] for k in ("install_type", "locale", "keymap", "timezone")})
-        from . import desktop
-        if desktop.available():          # the Desktop image variant installs the desktop profile (user page follows)
-            ctx.c["install_type"] = "desktop"
+        ctx.c["install_type"] = iso_install_type()[0]      # the Desktop image variant installs the desktop profile (user page follows)
+        ctx.c["tz_source"] = "chosen"
 
     def plan(self, ctx):
         c = ctx.c
@@ -393,6 +423,12 @@ class RootpassStage(Stage):
     intro = ("Create the administrator account (REQUIRED - there is no default account or password). "
              "Sign in to the console and to the web UI with this user.")
 
+    def intro_text(self, ctx):
+        if self._user_machine(ctx) and not self._pam_web(ctx):
+            return ("Root can stay locked: leave the password empty and sign in as the desktop user (created on the Desktop user screen), "
+                    "who uses sudo. Set a root password only if you want a separate root login.")
+        return self.intro
+
     def _pam_web(self, ctx):
         """the web UI signs in system users (PAM): ask for that user here (a desktop/Surface machine has its own user page)"""
         return bool(ctx.p.get("web_auth") == "pam") and not self._user_machine(ctx)
@@ -401,7 +437,7 @@ class RootpassStage(Stage):
         """a desktop/Surface install creates a sudo user: root then stays LOCKED unless a separate password is given"""
         try:
             from . import desktop
-            if desktop.available():
+            if desktop.available(ISO_ROOT):
                 return True
             hp, _hm = S.hwprofile.detect()
             return bool(hp and hp.get("defaults", {}).get("desktop"))
@@ -463,6 +499,9 @@ class RootpassStage(Stage):
             return [f"Create the administrator user {c['user_name']} (groups wheel + {ctx.p.get('web_admin_group', 'horcrux-admin')}): console and web UI login; no default account exists",
                     "Keep root locked (no root password): the administrator uses sudo; root cannot sign in to the web UI",
                     "Install " + (f"{len(c['ssh_keys'])} SSH key(s) for root" if c["ssh_keys"] else "no SSH key (console login only)")]
+        if not c["root_hash"] and not c["root_password"] and self._user_machine(ctx):
+            return ["Keep root locked (no root password): sign in as the desktop user and use sudo",
+                    "Install " + (f"{len(c['ssh_keys'])} SSH key(s) for root" if c["ssh_keys"] else "no SSH key (console login only)")]
         return [f"Set the root password ({who}); no default password exists",
                 "Install " + (f"{len(c['ssh_keys'])} SSH key(s) for root" if c["ssh_keys"] else "no SSH key (console login only)")]
 
@@ -484,9 +523,10 @@ class NetconfigStage(Stage):
             for i, o in enumerate(c.get("opt") or [], 1):
                 out.append(f"OPT{i} {o}: role only (address set later: console menu or web UI)")
         else:
-            n = c["mgmt"]
-            out.append(f"Management NIC {n['iface'] or '-'}: " + (f"{n['address']} gw {n['gateway']} dns {n['dns']}" if n["mode"] == "static" else "DHCP")
-                       + (" (Wi-Fi)" if c["wifi"] else ""))
+            n = NL.ensure(c["mgmt"], ctx.p)
+            link = NL.describe(n) if not NL.is_plain(n) else (n["iface"] or "-")
+            out.append(f"Management {link}: " + (f"{n['address']} gw {n['gateway']} dns {n['dns']}" if n["mode"] == "static" else "DHCP")
+                       + (f" on {NL.l3_iface(n)}" if not NL.is_plain(n) else "") + (" (Wi-Fi)" if c["wifi"] else ""))
         return out
 
 
@@ -517,7 +557,7 @@ class NetAdvStage(Stage):
         return [
             Field("use", "Set up a bond, VLANs, PPPoE or a management network", "check", NV.in_use(c)),
             Field("bond_members", "Bond (LAGG) member ports", "multi", list(b["members"]), wired, visible=use,
-                  hint="Space toggles a port. Two or more ports become bond0; leave all off for no bond", optional=True),
+                  hint=ctx.hint("Space toggles a port. ", "Tick the ports to bond. ") + "Two or more ports become bond0; leave all off for no bond", optional=True),
             Field("bond_mode", "Bond mode", "choice", b["mode"], NV.BOND_MODES, visible=has_bond),
             Field("bond_hash", "Transmit hash policy", "choice", b.get("hash") or NV.DEFAULT_HASH, NV.HASH_POLICIES, advanced=True,
                   visible=lambda v: has_bond(v) and v.get("bond_mode") != "active-backup"),
@@ -605,6 +645,55 @@ class NetAdvStage(Stage):
         pass                # written by the netconfig stage (Installer.write_roles -> netvirt.apply_bootstrap)
 
 
+# --------------------------------------------------------------------------
+# management link: bond (link aggregation) + VLAN tag - the same fields in the text and the graphical installer
+# --------------------------------------------------------------------------
+def _bonded(v):
+    return bool([x for x in (v.get("bond_with") or []) if x != v.get("iface")])
+
+
+def mgmt_link_fields(n, nics, profile=None):
+    """Fields after the NIC choice (key 'iface' in the same form, or the GUI's radio rows): extra NICs to bond, bond options, VLAN id"""
+    NL.ensure(n, profile)
+    b = n["bond"]
+    wired = [x for x in nics if not x.get("wifi")]
+    f = []
+    if len(wired) > 1:
+        f.append(Field("bond_with", "Bond with (link aggregation)", "multi", [x for x in n["ifaces"][1:]],
+                       [(x["name"], x["name"] + "  " + x.get("mac", "")) for x in wired], optional=True,
+                       hint="Tick more NICs to combine them with the management NIC into one bond (failover or LACP)"))
+        f.append(Field("bond_mode", "Bond mode", "list", b["mode"], [(m, NL.BOND_MODE_TEXT[m]) for m in NL.BOND_MODES], width=60,
+                       visible=_bonded, hint="802.3ad needs an LACP group on the switch; active-backup works everywhere"))
+        f.append(Field("bond_hash", "Transmit hash policy", "choice", b["xmit_hash_policy"], [(h, h) for h in NL.HASH_POLICIES],
+                       visible=lambda v: _bonded(v) and v.get("bond_mode") in NL.HASH_MODES, advanced=True))
+        f.append(Field("bond_lacp", "LACP rate", "choice", b["lacp_rate"], [("fast", "fast (1 s)"), ("slow", "slow (30 s)")],
+                       visible=lambda v: _bonded(v) and v.get("bond_mode") == "802.3ad", advanced=True))
+        f.append(Field("bond_miimon", "Link check interval (ms)", "text", str(b["miimon"]), width=8, visible=_bonded, advanced=True,
+                       validate=lambda v, a: None if str(v).strip().isdigit() and 1 <= int(v) <= NL.MIIMON_MAX
+                       else f"A number of milliseconds, 1-{NL.MIIMON_MAX}"))
+    f.append(Field("vlan", "VLAN tag", "text", str(n["vlan"]) if n["vlan"] else "", width=6, optional=True,
+                   hint="802.1Q VLAN id 1-4094 when the switch port only carries tagged frames; empty = untagged",
+                   validate=lambda v, a: None if not str(v).strip() or (str(v).strip().isdigit() and 1 <= int(v) <= 4094)
+                   else "VLAN id: a number 1-4094, or empty for untagged"))
+    return f
+
+
+def commit_mgmt_link(n, v, first, profile=None):
+    """form values -> management section (first = the chosen management NIC); returns the problems (empty = ok)"""
+    NL.ensure(n, profile)
+    members = [first] + [x for x in (v.get("bond_with") or []) if x != first] if first else []
+    n["iface"], n["ifaces"] = first, members
+    b = n["bond"]
+    if len(members) > 1:
+        b["mode"] = v.get("bond_mode") or b["mode"]
+        b["xmit_hash_policy"] = v.get("bond_hash") or b["xmit_hash_policy"]
+        b["lacp_rate"] = v.get("bond_lacp") or b["lacp_rate"]
+        if str(v.get("bond_miimon", "")).strip().isdigit():
+            b["miimon"] = int(v["bond_miimon"])
+    n["vlan"] = NL.vlan_int(str(v.get("vlan", "") or "").strip())
+    return NL.problems(n)
+
+
 class ServicesStage(Stage):
     id, title, short = "services", "Services", "Services"
     intro = "Choose which optional services start at boot. Required services are always enabled."
@@ -612,17 +701,20 @@ class ServicesStage(Stage):
     def optional(self, p):
         return [s for s in p.get("services_optional", []) if s in p["services"]]
 
-    def required(self, p):
-        return [s for s in p["services"] if s not in self.optional(p) and s != "sshd"]
+    def required(self, p, desktop_type=False):
+        """always-on services; on a desktop NetworkManager owns the network, so the server's dhcpcd/iwd are not among them"""
+        from . import desktop
+        gone = desktop.REPLACED if desktop_type else []
+        return [s for s in p["services"] if s not in self.optional(p) and s != "sshd" and s not in gone]
 
     def fields(self, ctx):
         p, c = ctx.p, ctx.c
         info = p.get("service_info", {})
         opts = [(s, f"{s} - {info.get(s, '')}".rstrip(" -")) for s in self.optional(p)]
-        f = [Field("req", "Always on", "info", ", ".join(self.required(p)) or "-")]
+        f = [Field("req", "Always on", "info", ", ".join(self.required(p, c.get("install_type") == "desktop")) or "-")]
         if opts:
             f.append(Field("opt", "Optional services", "multi", [s for s in self.optional(p) if s not in c["services_off"]], opts,
-                           hint="Space toggles the highlighted service (Left/Right moves)"))
+                           hint=ctx.hint("Space toggles the highlighted service (Left/Right moves)", "Untick a service to leave it off at boot")))
         else:
             f.append(Field("none", "There are no optional services for this product.", "label"))
         if S.updchan.enabled(p):
@@ -642,7 +734,9 @@ class ServicesStage(Stage):
         return None
 
     def plan(self, ctx):
-        on = [s for s in ctx.p["services"] if s not in ctx.c["services_off"] and s != "sshd"]
+        from . import desktop
+        gone = desktop.REPLACED if ctx.c.get("install_type") == "desktop" else []
+        on = [s for s in ctx.p["services"] if s not in ctx.c["services_off"] and s != "sshd" and s not in gone]
         out = ["Enable at boot: " + ", ".join(on)]
         if ctx.c["services_off"]:
             out.append("Left disabled: " + ", ".join(ctx.c["services_off"]))
@@ -841,13 +935,13 @@ class T2Stage(Stage):
 
 
 class GnomeStage(Stage):
-    """the Desktop image variant: a normal user for the GNOME session (backend: desktop.py, keys user_name / user_fullname / user_password / user_autologin)"""
+    """the Desktop image variant: a normal user for the desktop session (GNOME, KDE or XFCE) (backend: desktop.py, keys user_name / user_fullname / user_password / user_autologin)"""
     id, title, short = "gnome", "Desktop user", "Desktop user"
-    intro = "The desktop session needs a normal user account (GNOME does not log in as root)."
+    intro = "The desktop session needs a normal user account (the desktop never logs in as root)."
 
     def applies(self, ctx):
         from . import desktop
-        return desktop.available()
+        return desktop.available(ISO_ROOT)
 
     def fields(self, ctx):
         from . import desktop
@@ -873,7 +967,7 @@ class GnomeStage(Stage):
 
     def plan(self, ctx):
         c = ctx.c
-        return [f"Desktop image: GNOME session for the user {c.get('user_name') or '(not set)'}" + (" with automatic login" if c.get("user_autologin") else "")]
+        return [f"Desktop image: {iso_install_type()[1].split(' - ')[0]} session for the user {c.get('user_name') or '(not set)'}" + (" with automatic login" if c.get("user_autologin") else "")]
 
     def apply(self, inst):
         pass            # desktop.apply runs from Installer.profile_extras

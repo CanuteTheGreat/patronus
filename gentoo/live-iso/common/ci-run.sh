@@ -2,11 +2,19 @@
 # ci-run.sh daily|stable   -- run by .forgejo/workflows/live-iso-<variant>.yml, once per architecture (ARCH env; default = the host's):
 #   x86_64 on the kvm-x86_64 runner (KVM), aarch64 on the arm64 runner (native build, QEMU TCG: Graviton has no /dev/kvm).
 # build ISO -> QEMU boot/install/reboot/web tests (x86: UEFI+USB, BIOS+CD; arm64/riscv64: UEFI) -> publish only if ALL passed.
-# The outcome goes to the `daily-status-*` marker release and the job summary (~/.ctg/scripts/iso-status-watch.py reads the
+# The outcome goes to the `daily-status-*` marker release and the job summary (~/.hermes iso-status-watch reads the
 # marker), and a failed build/test/publish step FAILS THE RUN (exit 1, after the marker is written): a green run
 # must mean an image was built, tested and published (run 8637 was green while `dracut: Failed to find module zfs`).
 set -uo pipefail
 mode=${1:?daily|stable}
+# PHASE (2026-12-07, iso-speed): all (default: build+test+publish in this one process; v* tags, local runs) | build (unit tests + ISO build, writes
+# $HANDOFF/handoff.tar) | test (SHARD=i/N: one parallel slice of the QEMU test plan, writes $PHASE_OUT) | publish (merges the phase results, checks that
+# EVERY planned test ran and passed, SBOM, sign, publish, status marker). The nightly workflow runs build -> N test shards in parallel -> publish.
+PHASE=${PHASE:-all}; SHARD=${SHARD:-}
+case $PHASE in all|build|test|publish) ;; *) echo "::error::PHASE must be all|build|test|publish"; exit 1 ;; esac
+in_phase() { [ "$PHASE" = all ] || case ",$1," in *",$PHASE,"*) return 0 ;; esac; return 1; }
+WS=${GITHUB_WORKSPACE:-$PWD}
+HANDOFF=${HANDOFF:-$WS/handoff}; PHASE_OUT=${PHASE_OUT:-$WS/phase-out}; PARTS=${PARTS:-$WS/parts}
 HERE=$(cd "$(dirname "$0")" && pwd); cd "$HERE"
 . "$HERE/../project/project.env"
 case $(uname -m) in x86_64|amd64) HOST_ARCH=x86_64;; aarch64|arm64) HOST_ARCH=aarch64;; riscv64) HOST_ARCH=riscv64;; *) HOST_ARCH=$(uname -m);; esac
@@ -23,6 +31,30 @@ EVI=$OUT/evidence; rm -rf "$EVI"; mkdir -p "$EVI"
 T0=$(date +%s); sha=${GITHUB_SHA:-$(git rev-parse HEAD)}
 result=pass; failed_step=""; summary=""
 fail() { result=fail; failed_step=$1; summary="$1: $2"; echo "::error::$summary"; }
+PLANNING=0; PLAN=$OUT/plan.txt; MYTESTS=""; RAN=""
+# want NAME: should this process run test NAME? (PLANNING=1: record "<est. minutes> NAME" in $PLAN and say no; PHASE=test: only the shard's own tests)
+cost() {  # measured minutes per test on KVM (run 42276, loaded host), x6 under TCG (run 41936: 40-90 min installs, ~180 min zfs-enc): only used to balance the shards
+  local base f=1; { [ "$ARCH" = "$HOST_ARCH" ] && [ -e /dev/kvm ]; } || f=6
+  case $1 in
+    server-headless-zfs-enc) base=37 ;; zfs-enc-*|luks-*) base=31 ;; boot-modes-uefi) base=27 ;; boot-modes-bios) base=20 ;; grub-autoboot) base=18 ;;
+    answer-stick-one-port) base=22 ;; machine-profile) base=11 ;; secureboot) base=3 ;; gnome-vm-gate) base=15 ;; *zfs*|*secureboot*) base=13 ;; *gui*) base=14 ;; *fallback*) base=2 ;; *) base=7 ;;
+  esac
+  echo $(( base * f ))
+}
+want() {
+  if [ "$PLANNING" = 1 ]; then echo "$(cost "$1") $1" >> "$PLAN"; return 1; fi
+  if [ "$PHASE" = test ]; then case " $MYTESTS " in *" $1 "*) ;; *) return 1 ;; esac; fi
+  RAN="$RAN $1"; return 0
+}
+# write this phase's result + its (small) evidence for the publish job, then end the process
+phase_done() {   # phase_done NAME
+  mkdir -p "$PHASE_OUT"
+  ( cd "$EVI" && tar czf "$PHASE_OUT/evidence-$1.tgz" --exclude='target*.qcow2' --exclude='*.fd' --exclude='*.qmp' --exclude='*.raw' --exclude=test_key . )
+  python3 -c 'import json,sys;json.dump({"phase":sys.argv[1],"result":sys.argv[2],"failed_step":sys.argv[3],"summary":sys.argv[4],"ran":sys.argv[5].split(),"failed":sys.argv[6].split(),"build_s":int(sys.argv[7]),"test_s":int(sys.argv[8]),"started":int(sys.argv[9]),"stopped":int(sys.argv[10])},open(sys.argv[11],"w"))' \
+    "$1" "$result" "$failed_step" "$summary" "$RAN" "${failed_list:-}" "$BUILD_S" "$TEST_S" "$T0" "$(date +%s)" "$PHASE_OUT/phase-$1.json"
+  echo "phase $1: $result ${failed_step:+($failed_step)} -> $PHASE_OUT"
+  [ "$result" = pass ]; exit $?
+}
 # Always-run cleanup (normal end, `fail`, a crash, SIGTERM): the 20-40 GB QEMU evidence disks, OVMF NVRAM and answer
 # images go first (the evidence tgz below only keeps logs/screenshots/result.json), then, in CI, the whole output
 # dir (ISO ~1.5 GB, build logs: everything needed was already published or tarred). A local run that sets OUT keeps
@@ -47,18 +79,30 @@ if [ "${APT_DROP_PPAS:-1}" = 1 ]; then
     case $f in *.sources) rm -f "$f" ;; *) sed -i -E '/ppa\.launchpad(content)?\.net/d' "$f" ;; esac
   done
 fi
-host_deps() { apt-get update -qq && apt-get install -y -qq --no-install-recommends $QEMU_PKGS swtpm qemu-utils python3 curl ca-certificates openssh-client sshpass e2fsprogs openssl gnupg gpgv xorriso squashfs-tools gdisk dosfstools mtools binutils rsync >/dev/null; }
-host_deps || { echo "host deps failed, retrying in 20 s" >&2; sleep 20; host_deps; } || fail deps "apt install failed"
+host_deps() { apt-get update -qq && apt-get install -y -qq --no-install-recommends $QEMU_PKGS swtpm qemu-utils python3 curl ca-certificates openssh-client sshpass e2fsprogs openssl gnupg gpgv xorriso squashfs-tools gdisk dosfstools mtools binutils rsync fakeroot fdisk >/dev/null; }
+# An archive outage (archive.ubuntu.com answered 521 for ~20 min, run 32726) must not fail a 2 h daily: retry with backoff
+# (20/60/120/240 s), and skip apt entirely when the runner image already carries every tool.
+deps_present() { for c in qemu-img swtpm xorriso mksquashfs sgdisk mkfs.vfat mcopy sshpass rsync openssl gpgv curl python3 ssh fakeroot sfdisk debugfs; do command -v "$c" >/dev/null 2>&1 || return 1; done; command -v ${QEMU_BIN:-qemu-system-x86_64} >/dev/null 2>&1; }
+if [ "${HOST_DEPS_SKIP_IF_PRESENT:-1}" = 1 ] && deps_present; then
+  echo "host deps already present, skipping apt"
+else
+  host_deps_ok=0
+  for wait in 0 20 60 120 240; do
+    [ "$wait" -gt 0 ] && { echo "host deps failed, retrying in $wait s" >&2; sleep "$wait"; }
+    if host_deps; then host_deps_ok=1; break; fi
+  done
+  [ "$host_deps_ok" = 1 ] || fail deps "apt install failed"
+fi
 echo "::endgroup::"
 
 # stable gate: the repo's own CI must not be red on the tagged commit
-if [ "$result" = pass ] && [ "$mode" = stable ]; then
+if [ "$result" = pass ] && [ "$mode" = stable ] && in_phase build; then
   st=$(curl -fsS -H "Authorization: token ${FORGEJO_TOKEN:-}" "$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY/commits/$sha/status" 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin).get("state",""))' 2>/dev/null)
   echo "repo CI state on $sha: ${st:-unknown}"
   case "$st" in failure|error) fail stable-gate "repo CI is $st on the tagged commit; no stable ISO" ;; esac
 fi
 
-if [ "$result" = pass ]; then
+if [ "$result" = pass ] && in_phase build; then
   echo "::group::installer unit tests"
   bash "$HERE/../sync-common.sh" "${SYNC_MODE:---check}" || fail common-sync "shared live-installer copy is out of sync (see sync-common.sh)"
   python3 -m unittest discover -s "$HERE/tests" > "$EVI/unit-tests.log" 2>&1; ut_rc=$?
@@ -83,7 +127,7 @@ if [ "$result" = pass ]; then
 fi
 
 BUILD_S=0
-if [ "$result" = pass ]; then
+if [ "$result" = pass ] && in_phase build; then
   echo "::group::build ISO"
   t=$(date +%s)
   # Secure Boot: with the repo secret present the build MUST sign (SECUREBOOT=on fails the build otherwise); riscv64 has no signed shim
@@ -99,12 +143,34 @@ if [ "$result" = pass ]; then
 fi
 
 TEST_S=0
-if [ "$result" = pass ]; then
+if [ "$result" = pass ] && in_phase build; then
   size=$(stat -c %s "$ISO")
   [ "$size" -lt 2147483648 ] || fail size "ISO is $size bytes, over GitHub's 2 GiB per-release-asset limit (the ISO is delivered from the GitHub release)"
   ( cd "$OUT" && sha256sum -c "$(basename "$ISO").sha256" ) || fail checksum "sha256 mismatch"
 fi
-if [ "$result" = pass ]; then
+# the ISO must carry the signed Secure Boot chain whenever the signing key is configured (was checked after the QEMU matrix; the ISO is enough)
+if [ "$result" = pass ] && in_phase build && [ "$ARCH" = x86_64 ] && [ -n "${SECUREBOOT_SIGNING_KEY:-}" ] \
+   && ! xorriso -osirrox on -indev "$ISO" -ls / 2>/dev/null | grep -q ENROLL_THIS_KEY_IN_MOKMANAGER.cer; then
+  fail secureboot "SECUREBOOT_SIGNING_KEY is set but the ISO carries no signed boot chain"
+fi
+if [ "$PHASE" = build ]; then
+  if [ "$result" = pass ]; then   # everything publish/test need next to the ISO (.sha256, mgr/...), minus the evidence dir
+    mkdir -p "$HANDOFF"; ( cd "$OUT" && tar cf "$HANDOFF/handoff.tar" --exclude=./evidence --exclude=./plan.txt . )
+    ls -l "$HANDOFF/handoff.tar"
+  fi
+  phase_done build
+fi
+# test / publish: unpack the ISO the build job built
+ISO=""
+if [ "$PHASE" = test ] || [ "$PHASE" = publish ]; then
+  if [ -f "$HANDOFF/handoff.tar" ]; then
+    tar xf "$HANDOFF/handoff.tar" -C "$OUT" && rm -f "$HANDOFF/handoff.tar"
+    ISO=$(ls "$OUT"/*-"$suffix"-$ARCH.iso 2>/dev/null | head -1)
+    [ -n "$ISO" ] || [ "$PHASE" = publish ] || fail handoff "handoff.tar has no ISO"
+  elif [ "$PHASE" = test ]; then fail handoff "no $HANDOFF/handoff.tar: the build job's artifact did not arrive"; fi
+fi
+run_tests() {   # one pass over the whole test plan; PLANNING=1 only lists it (want), PHASE=test runs this shard's tests
+  failed_list=""
   t=$(date +%s)
   # Every run boots the guest with a conservative x86-64-v2 CPU model (qemu-test.py --cpu, default
   # qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+cx16), NEVER -cpu host: a binary built with target-cpu=native passed
@@ -189,10 +255,12 @@ if [ "$result" = pass ]; then
   if [ "$ARCH" = "$HOST_ARCH" ] && [ -e /dev/kvm ]; then DL_QEMU=2700; DL_ZFS=3600; DL_MODES=3000; else DL_QEMU=5400; DL_ZFS=10800; DL_MODES=10800; fi   # DL_ZFS under TCG 7200 -> 10800: systemd aarch64 run 3281 passed every step of the headless gate and was cut by the 7200 s deadline in its last stage (install alone 1446 s)
   # DL_MODES under TCG: boot-modes = 8 menu-mode boots + a ~1900 s base install + forensic + rescue boots; it hit the old 6000 s deadline on a loaded
   # arm64 runner (patronus run 783: all asserts passed up to 'rescue', then hard-deadline). Only the deadline moved; the job cap is 420 min.
+  # TCG guests get 4 vCPUs (MTTCG spreads them over the host cores; the unsquashfs/ZFS/xz work of an install is parallel): 2 was the KVM-era default
+  if [ "$DL_QEMU" = 5400 ] && [ -z "${QEMU_SMP:-}" ]; then export QEMU_SMP=4; fi
   with_deadline() { local s=$1; shift; QEMU_TEST_DEADLINE=$s timeout -k 30 $((s+180)) "$@"; }
   # zfs-enc-test.py with its hard deadline. A run that dies by SIGKILL (rc 137: exit status of a process killed from OUTSIDE the harness, which prints
   # [FAIL] hard-deadline and exits 124 on its own deadline/SIGTERM and prints a [FAIL]/FAILED STEPS line on every assertion) says nothing about the image:
-  # gnome-light run 2726 (rw-man-06, elastic kvm lane) lost the whole 60-min test ~27 min in, during the boot2 passphrase wait, with no [FAIL] at all, while
+  # gnome-light run 2726 (a CI build host, elastic kvm lane) lost the whole 60-min test ~27 min in, during the boot2 passphrase wait, with no [FAIL] at all, while
   # the identical hibernate/resume flow had passed 5 h earlier on the same image code. Such a kill is infrastructure (a runner/host action on the job's
   # processes): print what the job container's cgroup saw, then run the test ONCE more on a fresh disk. Assertion failures and deadline hits are never retried.
   # the opt-in remote (ssh) unlock gate (zfs-enc-test.py --ssh-unlock): OpenRC images only (the module is a dracut hook module for the scripted initramfs),
@@ -222,11 +290,12 @@ if [ "$result" = pass ]; then
   failed_list=""
   for entry in "${MATRIX[@]}"; do
     name=${entry%%|*}; args=${entry#*|}
+    want "$name" || continue
     echo "::group::QEMU test $name"
     # a ZFS install under TCG needs far more than the other runs (unsquashfs onto ZFS in an emulated aarch64 guest was at 41% after 85 min:
     # patronus runs 726/747): longer hard deadline for those entries (qemu-test.py scales the installer wait to match)
     dl=$DL_QEMU
-    if [ "$DL_QEMU" = 5400 ]; then case "$args" in *"--fs zfs"*|*"--mem 8192"*|*"--flow tui-vga"*) dl=12600 ;; esac; fi
+    if [ "$DL_QEMU" = 5400 ]; then case "$args" in *"--fs zfs"*|*"--mem 8192"*) dl=12600 ;; esac; fi
     with_deadline $dl python3 -u "$HERE/qemu-test.py" --iso "$ISO" --project "$PROJECT" --arch "$ARCH" --init "$INIT" $args --out "$EVI/$name" 2>&1 | tee "$EVI/test-$name.log" | tail -40
     rc=${PIPESTATUS[0]}
     echo "::endgroup::"
@@ -246,17 +315,32 @@ if [ "$result" = pass ]; then
     rm -f "$EVI/$name"/target*.qcow2 "$EVI/$name"/answers.img
     if [ "$rc" != 0 ]; then failed_list="$failed_list $name"; [ -z "$failed_step" ] && fail "qemu-$name" "$(grep -E '^\[FAIL\]' "$EVI/test-$name.log" | head -1)"; fi
   done
-  if [ "$SB_SIGNED" = 1 ]; then
+  if [ "$SB_SIGNED" = 1 ] && want secureboot; then
     name=secureboot
     echo "::group::QEMU test $name (Secure Boot: no key refused, MokManager enrollment, SB off)"
     with_deadline 2400 python3 -u "$HERE/secureboot-test.py" --iso "$ISO" --arch "$ARCH" --out "$EVI/$name" 2>&1 | tee "$EVI/test-$name.log" | tail -40
     rc=${PIPESTATUS[0]}
+    if [ "$rc" != 0 ]; then
+      # every [PASS]/[FAIL] line of the stage and the end of each serial log: `tail -40` above shows only the end, and a killed stage showed nothing
+      grep -a -E '^\[(PASS|FAIL)\]' "$EVI/test-$name.log" | cut -c1-400 || true
+      for f in "$EVI/$name"/*-serial.log; do [ -f "$f" ] && { echo "---- $(basename "$f") (last 40 lines) ----"; tail -n 40 "$f" | tr -d '\000' | cut -c1-300; }; done
+    fi
     echo "::endgroup::"
     if [ "$rc" != 0 ]; then failed_list="$failed_list $name"; [ -z "$failed_step" ] && fail "qemu-$name" "$(grep -E '^\[FAIL\]' "$EVI/test-$name.log" | head -1)"; fi
-  elif [ "$ARCH" = x86_64 ] && [ -n "${SECUREBOOT_SIGNING_KEY:-}" ]; then
-    fail secureboot "SECUREBOOT_SIGNING_KEY is set but the ISO carries no signed boot chain"
   fi
-  if [ "$PROJECT" = horcrux ] || { [ "$PROJECT" = patronus ] && [ "$ARCH" = x86_64 ]; }; then
+  if [ "$PROJECT" = horcrux ] && [ "$IMG_DE" != server ] && [ "$ARCH" = x86_64 ] && [ "$ARCH" = "$HOST_ARCH" ] && [ -e /dev/kvm ] && want answer-stick-one-port; then
+    # One-machine USB stick: install with no NIC, reboot into the encrypted
+    # internal disk, remove the stick, then unlock over a hot-plugged USB NIC.
+    # A second VM boots with different SMBIOS and checks answer consumption.
+    name=answer-stick-one-port
+    asm=""; [ "$INIT" = systemd ] && asm="--no-unlock"
+    echo "::group::QEMU test $name"
+    with_deadline 3000 python3 -u "$HERE/answer-stick-test.py" --iso "$ISO" --out "$EVI/$name" $asm 2>&1 | tee "$EVI/test-$name.log" | tail -40
+    rc=${PIPESTATUS[0]}
+    echo "::endgroup::"
+    if [ "$rc" != 0 ]; then grep -a -E '^\[(PASS|FAIL)\]' "$EVI/test-$name.log" | cut -c1-400 || true; failed_list="$failed_list $name"; [ -z "$failed_step" ] && fail "qemu-$name" "$(grep -E '^\[FAIL\]' "$EVI/test-$name.log" | head -1)"; fi
+  fi
+  if { [ "$PROJECT" = horcrux ] || { [ "$PROJECT" = patronus ] && [ "$ARCH" = x86_64 ]; }; } && want grub-autoboot; then
     # (both products boot an installed system with GRUB: Horcrux ships the menu scripts in sys-apps/horcrux-core, Patronus in net-firewall/patronus;
     # Patronus aarch64 runs under TCG with no time left in the job)
     # UNATTENDED BOOT: the installed system's boot-environment menu (horcrux-be grubcfg) booted by the image's OWN GRUB + kernel under UEFI with
@@ -272,7 +356,7 @@ if [ "$result" = pass ]; then
     echo "::endgroup::"
     if [ "$rc" != 0 ]; then failed_list="$failed_list $name"; [ -z "$failed_step" ] && fail "qemu-$name" "$(grep -E '^\[FAIL\]' "$EVI/test-$name.log" | head -1)"; fi
   fi
-  if [ "$IMG_DE" != server ] && [ "$ARCH" = x86_64 ]; then
+  if [ "$IMG_DE" != server ] && [ "$ARCH" = x86_64 ] && want zfs-enc-desktop-hibernate; then
     # encrypted ZFS desktop: passphrase on a USB keyboard at the VGA prompt, GDM greeter ASSERTED on the VGA console, boot-environment
     # rollback, then the portable hibernate flow (one passphrase, hibernate, power off, boot, resume: marker + process survive, scrub clean)
     name=zfs-enc-desktop-hibernate
@@ -281,7 +365,9 @@ if [ "$result" = pass ]; then
     echo "::endgroup::"
     rm -f "$EVI/$name"/target*.qcow2 "$EVI/$name"/answers.img
     if [ "$rc" != 0 ]; then failed_list="$failed_list $name"; [ -z "$failed_step" ] && fail "qemu-$name" "$(grep -E '^\[FAIL\]' "$EVI/test-$name.log" | head -1)"; fi
-    if [ "$IMG_DE" = xfce ]; then
+  fi
+  if [ "$IMG_DE" = xfce ] && [ "$ARCH" = x86_64 ] && want luks-desktop-xfce; then
+    if true; then
       # the portable XFS-on-LUKS2 desktop (what a 4 GB tablet gets): passphrase at boot #1 (serial) and #2 (USB keyboard), LightDM greeter on VGA with no session,
       # encrypted swap, root LOCKED (no root password in the answer file), no account password == the disk passphrase, no autologin, emerge @world resolves.
       # --mem 3800: the RAM of the Surface Pro 1 (3.8 GB); the guest must install and run the desktop there.
@@ -293,7 +379,23 @@ if [ "$result" = pass ]; then
       if [ "$rc" != 0 ]; then failed_list="$failed_list $name"; [ -z "$failed_step" ] && fail "qemu-$name" "$(grep -E '^\[FAIL\]' "$EVI/test-$name.log" | head -1)"; fi
     fi
   fi
-  if [ "$IMG_DE" = server ] && [ "$PROJECT" = horcrux ]; then
+  if [ "$IMG_DE" != server ] && [ "$IMG_DE" != xfce ] && [ "$IMG_DE" != kde ] && [ "$ARCH" = x86_64 ] && [ "$ARCH" = "$HOST_ARCH" ] && [ -e /dev/kvm ] && want gnome-vm-gate; then
+    # GNOME desktop VM gate (GNOME images only: it logs in through GDM's greeter; the xfce ISO has LightDM, luks-desktop-xfce; the KDE ISO has SDDM, zfs-enc-desktop-hibernate): ONE unattended install of this ISO, then the attach-mode GNOME tests on the booted system through the real GDM greeter
+    # (QMP keys) and the real NetworkManager: gnome-vm-gate.py --tests (session-lifecycle: gnome-session-lifecycle-test.py --cycles 1, incl. the
+    # X11 UI-scale checks of gnome-session-openrc >= 50.0-r4). Runs on every GNOME desktop ISO, OpenRC and systemd (INIT from the image name).
+    name=gnome-vm-gate
+    echo "::group::QEMU test $name"
+    with_deadline $DL_QEMU python3 -u "$HERE/gnome-vm-gate.py" --iso "$ISO" --project "$PROJECT" --init "$INIT" --tests "${GNOME_VM_TESTS:-session-lifecycle}" --out "$EVI/$name" 2>&1 | tee "$EVI/test-$name.log" | tail -200
+    rc=${PIPESTATUS[0]}
+    echo "::endgroup::"
+    rm -f "$EVI/$name"/install/target*.qcow2 "$EVI/$name"/install/answers.img
+    if [ "$rc" != 0 ]; then failed_list="$failed_list $name"; [ -z "$failed_step" ] && fail "qemu-$name" "$(grep -aE '^\[FAIL\]|^RESULT gnome-vm-gate' "$EVI/test-$name.log" | head -1)"; fi
+  fi
+  # ONE encrypted-ZFS headless gate per architecture per night under TCG (iso-speed 2026-12-07: ~2.4 h of emulation each): the openrc image runs it (it also carries the
+  # ssh-unlock gate); the systemd aarch64 image skips it. Still covered: systemd + encrypted ZFS + serial reboot on x86_64 KVM (same dracut/zfs code, nightly),
+  # and arm64 boot/initramfs/ZFS-unlock on the openrc aarch64 gate; the systemd aarch64 image keeps its auto-install, ZFS-mirror, Secure Boot, grub-autoboot and boot-modes runs.
+  # Set ZFS_GATE_EVERY_IMAGE=1 to run it anyway.
+  if [ "$IMG_DE" = server ] && [ "$PROJECT" = horcrux ] && { [ "$INIT" = openrc ] || [ -e /dev/kvm ] || [ -n "${ZFS_GATE_EVERY_IMAGE:-}" ]; } && want server-headless-zfs-enc; then
     # HEADLESS SERVER GATE (server-first, both architectures): encrypted-ZFS answer-file install, then a REBOOT into the installed system on the SERIAL console only
     # (no VGA, no USB keyboard) with the NIC link down at boot (late network), months-off RTC on every boot, and the same regression gates as the desktop:
     # chrony steps the clock, package-contents-complete, kernel module builds, zfs module dist-kernel rule, shadow reuse, no autologin, web UI reachable,
@@ -309,12 +411,13 @@ if [ "$result" = pass ]; then
     rm -f "$EVI/$name"/target*.qcow2 "$EVI/$name"/answers.img
     if [ "$rc" != 0 ]; then failed_list="$failed_list $name"; [ -z "$failed_step" ] && fail "qemu-$name" "$(grep -E '^\[FAIL\]' "$EVI/test-$name.log" | head -1)"; fi
   fi
-  if [ "$PROJECT" = horcrux ] && [ "$ARCH" = x86_64 ] && [ -e /dev/kvm ]; then
+  if [ "$PROJECT" = horcrux ] && [ "$ARCH" = x86_64 ] && [ -e /dev/kvm ] && want machine-profile; then
     # ONE ISO, ANY MACHINE: this stock ISO + a machine profile (tests/fixtures/profiles) = the machine, from binary packages, no image build.
     # Server ISO: the generic server profile. GNOME ISO: a laptop profile on a simulated Apple T2 Mac (hardware layer + firmware read from a
     # synthetic Mac EFI partition) with the REAL T2 kernel installed from the binhost lane amd64/t2 and booted (--real-t2-kernel: no TEST-ONLY t2_kernel = skip). Install wall time is a gate (< 30 min). Branch runs bundle the branch's overlay (not published yet).
     name=machine-profile; prof=generic-server; margs=""
     if [ "$IMG_DE" = xfce ]; then prof=generic-xfce; margs="--desktop"
+    elif [ "$IMG_DE" = kde ]; then prof=generic-kde; margs="--desktop"
     elif [ "$IMG_DE" != server ]; then prof=generic-desktop; margs="--desktop --fake-t2 --real-t2-kernel"; fi
     movl=""
     if [ "${GITHUB_REF_TYPE:-}" = branch ] && [ -n "${GITHUB_REF_NAME:-}" ] && [ "${GITHUB_REF_NAME}" != main ]; then movl="--dev-overlay $(cd "$HERE/../../.." && pwd)/gentoo"; fi
@@ -330,6 +433,7 @@ if [ "$result" = pass ]; then
     for fw in uefi bios; do
       [ $fw = bios ] && [ "${HAS_BIOS:-1}" = 0 ] && continue
       name=boot-modes-$fw; media=usb; [ $fw = bios ] && media=cdrom
+      want "$name" || continue
       echo "::group::QEMU test $name"
       with_deadline $DL_MODES python3 -u "$HERE/boot-modes-test.py" --iso "$ISO" --project "$PROJECT" --arch "$ARCH" --init "$INIT" --mode $fw --media $media ${NO_MEMTEST:+--no-memtest} --out "$EVI/$name" 2>&1 | tee "$EVI/test-$name.log" | tail -40
       rc=${PIPESTATUS[0]}
@@ -341,14 +445,70 @@ if [ "$result" = pass ]; then
   # Product gates beyond the shared QEMU matrix (e.g. a vmtest scenario driving the installed system): <project>/ci-gates.sh is SOURCED here with
   # $ISO, $EVI, $HERE, $PROJECT, $ARCH, with_deadline, failed_list and fail() in scope; it appends a failing gate to failed_list and calls fail like
   # the matrix loop above. Horcrux has none.
-  if [ -f "$HERE/../project/ci-gates.sh" ] && [ -z "$VARIANT" ]; then . "$HERE/../project/ci-gates.sh"; fi
+  if [ -f "$HERE/../project/ci-gates.sh" ] && [ -z "$VARIANT" ] && want ci-gates; then . "$HERE/../project/ci-gates.sh"; fi
   TEST_S=$(( $(date +%s)-t ))
+}
+if [ "$result" = pass ] && [ -n "$ISO" ]; then
+  case $PHASE in
+    all) PLANNING=0; run_tests ;;
+    test|publish)
+      PLANNING=1; : > "$PLAN"; run_tests >/dev/null 2>&1; PLANNING=0; TEST_S=0
+      if [ "$PHASE" = test ]; then
+        si=${SHARD%/*}; sn=${SHARD#*/}
+        case "$si$sn" in ''|*[!0-9]*) fail shard "SHARD=i/N required for PHASE=test (got '$SHARD')" ;; esac
+        if [ "$result" = pass ]; then
+          MYTESTS=$(LC_ALL=C sort -rn "$PLAN" | awk -v i="$si" -v n="$sn" '{ b=1; for (k=2;k<=n;k++) if (load[k]<load[b]) b=k; load[b]+=$1; if (b==i) printf "%s ", $2 }')
+          echo "shard $SHARD of $(wc -l < "$PLAN") planned tests (est. min): ${MYTESTS:-none}"
+          run_tests
+        fi
+      fi ;;
+  esac
 fi
+[ "$PHASE" != test ] || phase_done "t${SHARD%/*}"
 # SBOM (CycloneDX JSON) of the TESTED image: the Portage package database read back out of the ISO's own squashfs, plus every Rust
 # package of Cargo.lock (licenses from `cargo metadata`, run in a throwaway rust container; best effort: without it the Rust
 # components carry name/version/sha256 only). Published next to the ISO and signed (publish-github.sh); no SBOM = no publish.
+# PHASE=publish: merge what the build job and every test shard reported. A green publish needs ALL phases present and green AND every test of the
+# plan (re-derived here from the ISO) to have been run by some shard: a shard that never reported or a test that no shard picked up fails the run.
+if [ "$PHASE" = publish ]; then
+  echo "::group::merge phase results"
+  mkdir -p "$OUT/phases"
+  for d in "$PARTS"/*/; do
+    [ -d "$d" ] || continue
+    for t in "$d"evidence-*.tgz; do [ -f "$t" ] && tar xzf "$t" -C "$EVI"; done
+    for j in "$d"phase-*.json; do [ -f "$j" ] && cp "$j" "$OUT/phases/"; done
+  done
+  agg=$(python3 - "$OUT/phases" "${EXPECT_SHARDS:-0}" "$PLAN" "${ISO:+plan}" <<'PY'
+import glob, json, os, sys
+d, n, plan, have_plan = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+ph = {}
+for f in glob.glob(d + "/phase-*.json"):
+    j = json.load(open(f)); ph[j["phase"]] = j
+bad = []
+if "build" not in ph: bad.append(("build", "the build job reported nothing (runner lost or job cancelled)"))
+for k in range(1, n + 1):
+    if "t%d" % k not in ph: bad.append(("qemu-shard-%d" % k, "test shard %d/%d reported nothing (runner lost or job cancelled)" % (k, n)))
+for name in sorted(ph):
+    j = ph[name]
+    if j["result"] != "pass": bad.append((j["failed_step"] or name, j["summary"] or ("phase %s failed" % name)))
+if have_plan and os.path.exists(plan) and not bad:
+    planned = {l.split()[1] for l in open(plan) if l.strip()}
+    ran = set(); [ran.update(j["ran"]) for j in ph.values()]
+    miss = sorted(planned - ran)
+    if miss: bad.append(("coverage", "planned tests no shard ran: " + " ".join(miss)))
+b = ph.get("build", {}).get("build_s", 0)
+t = max([j.get("test_s", 0) for j in ph.values()] or [0])
+print("BUILD_S=%d TEST_S=%d" % (b, t))
+for step, msg in bad: print("FAIL\t%s\t%s" % (step, msg.replace("\n", " ")))
+PY
+)
+  echo "$agg" | cut -c1-300
+  eval "$(echo "$agg" | grep -E '^BUILD_S=')"
+  while IFS=$'\t' read -r _ step msg; do [ -n "$step" ] && { [ "$result" = pass ] && fail "$step" "$msg"; }; done < <(echo "$agg" | grep -P '^FAIL\t')
+  echo "::endgroup::"
+fi
 SBOM_FILE=""
-if [ "$result" = pass ]; then
+if [ "$result" = pass ] && in_phase publish; then
   echo "::group::SBOM"
   REPO_ROOT=$(cd "$HERE/../../.." && pwd)
   SBOM_FILE=$OUT/$(basename "$ISO" .iso).cdx.json

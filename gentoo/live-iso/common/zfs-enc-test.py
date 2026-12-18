@@ -14,6 +14,8 @@ Phases (UEFI, USB stick, unattended answer file with encryption=true):
      (QMP send-key) at the VGA prompt (screenshot saved), the system boots into the ROLLED-BACK boot environment: the change is gone.
   4. --desktop: GDM + GNOME Wayland session processes are running and the login screen is on the VGA console (screenshot).
      XFCE edition (ISO name horcrux-xfce-*, or --de xfce): LightDM + its GTK greeter instead, no user session before the login.
+     KDE edition (ISO name horcrux-kde-*, or --de kde): SDDM + its Wayland (kwin_wayland) greeter, no user session before the login, and the
+     kwallet-pam login wallet stack (sddm + sddm-autologin PAM lines) intact.
   --fs xfs-luks: the portable XFS-on-LUKS2 layout instead of ZFS (encrypted LVM swap, root LOCKED, no root password in the answer file): passphrase
      typed on the serial console at boot #1 and on the USB keyboard at boot #2, then the same desktop checks.
   --ssh-unlock: the OPT-IN remote unlock ([unlock] ssh = true in the answer file, dracut module horcrux-sshunlock): the boot WAITS at the prompt (nothing
@@ -73,7 +75,7 @@ class ZRun(qt.Runner):
         super().__init__(ns)
         self.z = a
         self.luks = getattr(a, "fs", "zfs") == "xfs-luks"
-        self.de = getattr(a, "de", "") or ("xfce" if "-xfce-" in os.path.basename(a.iso) else "gnome")
+        self.de = getattr(a, "de", "") or next((d for d in ("xfce", "kde") if f"-{d}-" in os.path.basename(a.iso)), "gnome")
         self.no_ps2 = False
         self.vga_only = False
 
@@ -197,13 +199,15 @@ class ZRun(qt.Runner):
                 time.sleep(3)
                 rc, o = qt.ssh(qt.FWD_SSH, self.key, "echo up")
                 if rc == 0 and "up" in o:
+                    qt.ssh(qt.FWD_SSH, self.key, qt.HOLD_UPDATER)   # no cron-started update under the remaining (slow, TCG) gates
                     return True
             time.sleep(4)
         return False
 
     def sh(self, cmd, timeout=None):
         # the default scales with the emulation factor: under TCG a command that takes 20 s on KVM (systemctl list-unit-files, qfile) needs minutes
-        return qt.ssh(qt.FWD_SSH, self.key, cmd, timeout=int(qt.T(60)) if timeout is None else timeout)
+        # an explicit timeout is a KVM-speed budget too: scale it by the emulation factor (run 42756: zfsforce_checks' 120 s expired on the aarch64 TCG guest after the rollback boot -> three bogus [FAIL]s from `None` output)
+        return qt.ssh(qt.FWD_SSH, self.key, cmd, timeout=int(qt.T(60)) if timeout is None else int(qt.T(timeout)))
 
     def sh_until(self, cmd, ok, label, tries=4, pause=20):
         """`sh` for a status query that can answer empty or late while an emulated guest is still busy (systemd's manager answers `systemctl list-unit-files`
@@ -391,7 +395,7 @@ class ZRun(qt.Runner):
                 while vm.alive() and time.time() - t < 90:
                     time.sleep(1)
                 return
-            m = vm.expect_raw(r"(?i)(encrypted zfs password|enter passphrase|password for rpool|disk passphrase)[^\n]*", 420)
+            m = vm.expect_raw(r"(?i)(encrypted zfs password|enter passphrase|password for rpool|disk passphrase(?! also works))[^\n]*", 420)
             self.step("boot1-passphrase-prompt", m, m.group(0).decode(errors="replace").strip() if m else "no prompt (system booted without asking?)")
             time.sleep(1)
             vm.send(PASSPHRASE + "\r")
@@ -494,6 +498,7 @@ class ZRun(qt.Runner):
         open(f"{a.out}/debug-boot1.txt", "w").write(dbg)
         rc, o = self.sh("findmnt -no SOURCE /; findmnt -no FSTYPE /boot; findmnt -no FSTYPE /boot/efi; cat /proc/cmdline")
         self.step("root-on-zfs-boot-environment", "rpool/ROOT/horcrux" in o and "ext4" in o and "vfat" in o, o.replace("\n", " | ")[:200])
+        self.zfsforce_checks()
         rc, o = self.sh("swapon --noheadings --show=NAME,TYPE; echo ---; zfs list -H -t volume; true")
         self.step("no-swap-on-zfs", "zd" not in o.split("---")[0] and "/dev/zvol" not in o, f"swap: {o.split('---')[0].strip() or 'none (zram-init not in image)'}")
         rc, o = self.sh("ls /lib/firmware/brcm 2>/dev/null | grep -ci apple; true")
@@ -568,6 +573,57 @@ class ZRun(qt.Runner):
                "/var/lib/libvirt/hxbe-vm.qcow2": "libvirt-vm-disk-written-after-the-pre-upgrade-snapshot",
                "/home/hxbe-user-data": "user-data-written-after-the-pre-upgrade-snapshot"}
 
+    # --- zfsforce=1 is off on an installed system: the pool is imported by a matching host id, and a pool another host still has imported is REFUSED
+    ZFS_FORCE_PROBE = r"""
+echo CMDLINE=$(cat /proc/cmdline)
+echo CFG_FORCE=$(grep -c zfsforce /boot/grub/grub.cfg)
+echo CONF=$(grep -h '^ZFS_FORCE_IMPORT' /etc/horcrux/be.conf)
+horcrux-be import-policy | sed 's/^/POLICY /'
+echo SYSID=$(od -An -tu4 -N4 /etc/hostid | tr -d ' ')
+echo POOLID=$(zdb -C rpool 2>/dev/null | sed -n 's/^ *hostid: *//p' | head -1)
+echo INITRDID=$(lsinitrd -f etc/hostid /boot/initramfs-$(uname -r).img 2>/dev/null | od -An -tu4 -N4 | tr -d ' ')
+echo STATUS_HOSTID_NOTICE=$(zpool status rpool 2>&1 | grep -ci 'hostid')
+echo DRACUT_MODULE_KNOWS_FORCE=$(grep -rl zfsforce /usr/lib/dracut/modules.d/*zfs*/ 2>/dev/null | wc -l)
+"""
+    # a pool left ACTIVE by another host id (a shared disk, a pool moved between machines): a plain import (what the initramfs does without
+    # zfsforce=1) must fail and say why; only -f takes it over. The image is copied while the pool is imported, so its labels still say "in use".
+    ZFS_FOREIGN_PROBE = r"""
+d=/var/tmp/hxforeign; zpool export -f hxforeign 2>/dev/null; rm -rf $d; mkdir -p $d/a $d/b || exit 1
+cp -p /etc/hostid $d/hostid.save; truncate -s 128M $d/a/v
+P=/sys/module/spl/parameters/spl_hostid; old=$(cat $P 2>/dev/null || echo 0)
+# "another host" for the ONE second the pool is created: 0xdeadbeef in /etc/hostid and in the SPL parameter, whichever this ZFS reads; both restored at once
+printf '\357\276\255\336' > /etc/hostid; echo 3735928559 > $P 2>/dev/null
+zpool create -f -O mountpoint=none hxforeign $d/a/v >$d/create.log 2>&1; crc=$?
+cp -p $d/hostid.save /etc/hostid; echo $old > $P 2>/dev/null
+[ $crc = 0 ] || { echo CREATE-FAILED; cat $d/create.log; exit 0; }
+cp --sparse=always $d/a/v $d/b/v
+zpool export -f hxforeign
+cmp /etc/hostid $d/hostid.save && echo HOSTID-RESTORED
+zpool import -d $d/b 2>&1 | sed 's/^/LIST /'
+zpool import -d $d/b -N hxforeign >$d/plain.log 2>&1; echo PLAIN_RC=$?; sed 's/^/PLAIN /' $d/plain.log
+zpool import -d $d/b -N -f hxforeign >$d/force.log 2>&1; echo FORCE_RC=$?; sed 's/^/FORCE /' $d/force.log
+zpool export -f hxforeign 2>/dev/null; rm -rf $d; echo CLEANED
+"""
+
+    def zfsforce_checks(self):
+        rc, o = self.sh(self.ZFS_FORCE_PROBE, timeout=120)
+        kv = dict(l.split("=", 1) for l in o.splitlines() if re.match(r"^[A-Z_]+=", l))
+        cmd = kv.get("CMDLINE", "")
+        policy = [l for l in o.splitlines() if l.startswith("POLICY ")]
+        ok = ("zfsforce" not in cmd and kv.get("CFG_FORCE") == "0" and kv.get("CONF", "").endswith('"auto"') and policy
+              and all("no force" in l for l in policy if "be-" in l))
+        self.step("boot-entries-do-not-force-the-pool-import", bool(ok), f"cmdline={cmd!r} grub.cfg zfsforce lines={kv.get('CFG_FORCE')} {kv.get('CONF')} :: " + " | ".join(policy)[:300])
+        same = kv.get("SYSID") and kv.get("SYSID") == kv.get("POOLID") == kv.get("INITRDID") and kv.get("SYSID") != "0"
+        self.step("hostid-consistent-system-pool-initramfs", bool(same) and kv.get("STATUS_HOSTID_NOTICE") == "0",
+                  f"/etc/hostid={kv.get('SYSID')} pool={kv.get('POOLID')} initramfs={kv.get('INITRDID')} zpool-status-hostid-notice-lines={kv.get('STATUS_HOSTID_NOTICE')}")
+        self.step("dracut-zfs-module-gates-the-force-on-the-cmdline", kv.get("DRACUT_MODULE_KNOWS_FORCE", "0") not in ("", "0"), f"files naming zfsforce: {kv.get('DRACUT_MODULE_KNOWS_FORCE')}")
+        rc, o = self.sh(self.ZFS_FOREIGN_PROBE, timeout=300)
+        kv = dict(l.split("=", 1) for l in o.splitlines() if re.match(r"^[A-Z_]+=", l))
+        plain = "\n".join(l for l in o.splitlines() if l.startswith(("LIST ", "PLAIN ")))
+        refused = kv.get("PLAIN_RC") not in (None, "0") and re.search(r"(?i)in use|another system|hostid", plain) is not None
+        self.step("foreign-hostid-pool-refused-without-force", bool(refused) and "HOSTID-RESTORED" in o, f"plain import rc={kv.get('PLAIN_RC')} :: " + re.sub(r"\s+", " ", plain)[:300])
+        self.step("foreign-hostid-pool-imports-only-with-force", kv.get("FORCE_RC") == "0" and "CLEANED" in o, f"zpool import -f rc={kv.get('FORCE_RC')}")
+
     def probe_upgrade_and_rollback(self):
         """install probe 1.0, then UPGRADE it to 2.0 through emerge (the Portage bashrc hook must snapshot the boot environment by itself),
         write VM + user data, then `horcrux-be rollback` with no argument (= boot the previous version)"""
@@ -620,7 +676,7 @@ class ZRun(qt.Runner):
             self.probe_upgrade_and_rollback()
             rc, o = self.sh("echo CHANGE > /root/marker-after-snapshot && "
                             "horcrux-be rollback --name rolledback && horcrux-be list && zpool get -H -o value bootfs rpool && "
-                            "grep -c 'be-rolledback' /boot/grub/grub.cfg && grep -Eq 'console=tty(S0|AMA0)' /boot/grub/grub.cfg")
+                            "grep -c 'be-rolledback' /boot/grub/grub.cfg && grep -Eq 'console=tty(S0|AMA0)' /boot/grub/grub.cfg", timeout=int(qt.T(300)))   # clone + grub-mkconfig: > 180 s under TCG (run 42434, systemd aarch64)
             self.step("rollback-boot-environment-created", rc == 0 and "rpool/ROOT/rolledback" in o, o.strip().replace("\n", " | ")[-300:])
             self.sh("cat /boot/grub/grub.cfg > /root/grub.cfg.copy")
             return
@@ -676,10 +732,10 @@ class ZRun(qt.Runner):
     # regression gates as the desktop. Everything below runs over ssh/serial; nothing needs VGA, a USB keyboard or a GPU, so it works under x86_64 KVM and
     # aarch64 TCG alike.
     # display-stack packages that must not be on a server (the live-only graphical installer stack is removed by the installer; a few non-GUI LIBRARIES live in
-    # x11-libs/x11-misc because Portage categorises them there: libpciaccess + pixman are qemu/libvirt dependencies, shared-mime-info is data)
+    # x11-libs/x11-misc because Portage categorises them there: libpciaccess + pixman are qemu/libvirt dependencies, libdrm is a GPU-access library that sys-process/criu (container checkpoint, VIDEO_CARDS amdgpu) depends on since criu-4.1 (no display server), shared-mime-info is data)
     DISPLAY_RE = (r"^(gui-libs|gui-wm|x11-base|x11-libs|x11-misc|x11-apps|x11-drivers|x11-themes|x11-terms|gnome-base|gnome-extra|kde-[a-z]+|xfce-[a-z]+|dev-qt|"
                   r"media-libs/(mesa|libglvnd|libepoxy)|x11-wm|www-client|media-video/(pipewire|wireplumber)|sys-auth/(seatd|elogind)|net-misc/networkmanager)/")
-    DISPLAY_ALLOW = ("x11-libs/libpciaccess", "x11-libs/pixman", "x11-misc/shared-mime-info", "x11-apps/bdftopcf", "x11-base/xorg-proto")   # bdftopcf: font compiler, build dependency of media-fonts/terminus-font (the console font); xorg-proto: header-only build dependency (no server, no library) that the default --with-bdeps=y world update installs
+    DISPLAY_ALLOW = ("x11-libs/libpciaccess", "x11-libs/libdrm", "x11-libs/pixman", "x11-misc/shared-mime-info", "x11-apps/bdftopcf", "x11-base/xorg-proto")   # bdftopcf: font compiler, build dependency of media-fonts/terminus-font (the console font); xorg-proto: header-only build dependency (no server, no library) that the default --with-bdeps=y world update installs
     CORE_PKGS = ("sys-apps/horcrux-core", "net-misc/horcrux-time", "net-misc/horcrux-chrony-nm", "sys-apps/horcrux-firstboot", "sys-apps/horcrux-backup", "net-misc/chrony")
 
     def public_image_checks(self):
@@ -851,7 +907,7 @@ class ZRun(qt.Runner):
                 time.sleep(1)
                 vm.qmp("human-monitor-command", **{"command-line": "set_link n0 off"})
                 self.step("late-network-link-down-from-the-start", True, f"set_link n0 off right after QEMU start; up again in {a.late_network} s (wall clock)")
-            m = vm.expect_raw(r"(?i)(encrypted zfs password|enter passphrase|password for rpool|disk passphrase)[^\n]*", 420)
+            m = vm.expect_raw(r"(?i)(encrypted zfs password|enter passphrase|password for rpool|disk passphrase(?! also works))[^\n]*", 420)
             self.step("boot2-passphrase-prompt-on-serial", m, m.group(0).decode(errors="replace").strip() if m else "no prompt")
             time.sleep(1)
             vm.send(PASSPHRASE + "\r")
@@ -859,7 +915,20 @@ class ZRun(qt.Runner):
                 time.sleep(a.late_network)
                 vm.qmp("human-monitor-command", **{"command-line": "set_link n0 on"})
             up = self.wait_ssh(timeout=600 if a.late_network else 420)
-            self.step("boot2-ssh-after-serial-passphrase-reboot", up, "installed system rebooted and reachable")
+            detail = "installed system rebooted and reachable"
+            if not up:
+                # nightlies 12888 and 13164 (server-openrc-x86_64) failed here with no evidence (the serial log is not uploaded): say whether QEMU is
+                # still alive and what the guest's console last showed after the passphrase (stuck unlock, no DHCP lease, sshd down, reset loop)
+                try:
+                    vm.p.wait(timeout=30)
+                except Exception:
+                    pass
+                if not vm.alive():
+                    detail += " | " + self.vm_death_report(vm, "boot2-ssh-after-serial-passphrase-reboot")
+                else:
+                    detail += " | QEMU still running; ssh banner on the forward: " + repr(qt.ssh_banner(qt.FWD_SSH)[:60]) + qt.serial_tail(vm, 60)
+                print("[DIAG] boot2-ssh-after-serial-passphrase-reboot: " + detail, flush=True)
+            self.step("boot2-ssh-after-serial-passphrase-reboot", up, detail)
             if not up:
                 return
             rc, o = self.sh("zpool get -H -o value bootfs rpool; findmnt -no SOURCE /; test -e /root/marker-after-snapshot && echo MARKER || echo NOMARKER")
@@ -899,7 +968,7 @@ class ZRun(qt.Runner):
         if usb:
             return self.vga_stable(vm, label)
         # consume the match: after a reboot an OLD prompt still in the serial buffer must not count as the new one (the passphrase would be typed too early)
-        return bool(vm.expect_raw(r"(?i)(encrypted zfs password|enter passphrase|password for rpool|disk passphrase)[^\n]*", 420))
+        return bool(vm.expect_raw(r"(?i)(encrypted zfs password|enter passphrase|password for rpool|disk passphrase(?! also works))[^\n]*", 420))
 
     def console_unlock(self, vm, usb, label):
         if usb:
@@ -1375,9 +1444,12 @@ class ZRun(qt.Runner):
     def package_contents_check(self):
         """gringotts 2026-11-03: the image strip deleted 444 packages' dev files and the unpack dropped every dir named `dev`: a package database that lies, so no
         file-level repair and no kernel-module rebuild. FAIL if any installed package has a missing CONTENTS file (beyond the runtime-state allowlist above)."""
+        # nightly 45604 t2 xfce luks-desktop: the installed system's horcrux-autoupdate was merging dev-python/mako under the walk (CONTENTS vanished between glob and open): hold it and let a running emerge finish first
+        rc, q = self.sh(qt.QUIESCE_UPDATER, timeout=3000)
+        self.step("package-updater-held-and-idle-before-the-database-check", "QUIESCED" in q, re.sub(r"\s+", " ", q).strip()[:200])
         rc, o = self.sh(self._b64sh("python3", self.CONTENTS_CHECK), timeout=300)
         m = re.search(r"CONTENTS-MISSING (\d+) files", o)
-        self.step("package-contents-complete-no-missing-files", bool(m) and m.group(1) == "0" and "CONTENTS-PACKAGES" in o, re.sub(r"\s+", " ", o).strip()[:400])
+        self.step("package-contents-complete-no-missing-files", bool(m) and m.group(1) == "0" and "CONTENTS-PACKAGES" in o and "MERGING-LEFT 0" in o, re.sub(r"\s+", " ", o).strip()[:400])
 
     def kmod_build_check(self):
         """a kernel module builds against the RUNNING kernel's build tree (what the zfs module needs after every kernel update: kernel tree + compiler + libelf/openssl)"""
@@ -1404,11 +1476,23 @@ class ZRun(qt.Runner):
         self.step("gdm-login-starts-one-keyring-daemon-after-elogind", "OK keyring PAM" in o and "rc=0" in o and "SLL=0" in o and "GDM=3" in o and "PASSWD=1" in o
                   and "gnome-extra/horcrux-gnome-defaults" in o, re.sub(r"\s+", " ", o)[:300])
 
+    def kwallet_pam_checks(self):
+        """KDE edition: an SDDM password login must open the login wallet (kwallet-pam: auth + session lines in sddm and sddm-autologin, the session
+        line after the system-login include so /run/user/UID exists), with the helper and the autostart that start kwallet at the session."""
+        rc, o = self.sh("/usr/libexec/horcrux-kwallet-pam check; echo rc=$?; qfile /usr/libexec/horcrux-kwallet-pam /usr/bin/horcrux-kwallet-status; "
+                        "echo SDDM_SESS=$(grep -c 'pam_kwallet5.so.*auto_start' /etc/pam.d/sddm); "
+                        "test -x /usr/libexec/pam_kwallet_init && echo INIT-OK")
+        self.step("sddm-login-opens-the-kwallet-wallet", "rc=0" in o and "INIT-OK" in o and "SDDM_SESS=1" in o
+                  and "app-misc/horcrux-kde-defaults" in o, re.sub(r"\s+", " ", o)[:300])
+
     def desktop_checks(self, vm=None):
         end = time.time() + qt.T(240)
         o = ""
         while time.time() < end:
-            if self.de == "xfce":
+            if self.de == "kde":
+                rc, o = self.sh("pgrep -x sddm >/dev/null && echo GDM; pgrep -af 'sddm-greeter|kwin_wayland' | grep -v pgrep >/dev/null && echo SHELL; pgrep -x NetworkManager >/dev/null && echo NM; "
+                                + init_cmds.running_list_sh("sddm|display-manager|elogind|logind|NetworkManager|dbus") + "; id owner")
+            elif self.de == "xfce":
                 rc, o = self.sh("pgrep -x lightdm >/dev/null && echo GDM; pgrep -f lightdm-gtk-greeter >/dev/null && echo SHELL; pgrep -x NetworkManager >/dev/null && echo NM; "
                                 + init_cmds.running_list_sh("lightdm|display-manager|elogind|logind|NetworkManager|dbus") + "; id owner")
             else:
@@ -1417,8 +1501,8 @@ class ZRun(qt.Runner):
             if "GDM" in o and "SHELL" in o:
                 break
             time.sleep(6)
-        dm = "lightdm" if self.de == "xfce" else "gdm"
-        self.step(f"desktop-{dm}-and-{'greeter' if self.de == 'xfce' else 'gnome-shell'}-running", "GDM" in o and "SHELL" in o, o.strip().replace("\n", " | ")[:300])
+        dm = {"xfce": "lightdm", "kde": "sddm"}.get(self.de, "gdm")
+        self.step(f"desktop-{dm}-and-{'greeter' if self.de in ('xfce', 'kde') else 'gnome-shell'}-running", "GDM" in o and "SHELL" in o, o.strip().replace("\n", " | ")[:300])
         if not ("GDM" in o and "SHELL" in o):
             qt.dm_diag(self.sh, dm)
         qt.greeter_no_session_gate(self.sh, self.step, "owner", dm, wait=60)            # OWNER RULE: after the disk unlock the greeter shows, no user session exists before a greeter login
@@ -1426,7 +1510,9 @@ class ZRun(qt.Runner):
         qt.HG.portage_group_gate(self.sh, self.step, "owner", wait=int(qt.T(300)))       # the desktop user is an administrator: portage group, equery + eix (owner 2026-11-17)
         if getattr(self.z, "public", False):
             self.public_image_checks()
-        if self.de != "xfce":
+        if self.de == "kde":
+            self.kwallet_pam_checks()
+        elif self.de != "xfce":
             self.keyring_pam_checks()
         self.clock_checks()
         self.toolchain_check()
@@ -1465,7 +1551,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--desktop", action="store_true")
     ap.add_argument("--fs", choices=["zfs", "xfs-luks"], default="zfs", help="root file system: encrypted ZFS (default) or the portable XFS-on-LUKS2 layout (root locked, no root password in the answer file)")
-    ap.add_argument("--de", choices=["", "gnome", "xfce"], default="", help="desktop environment of the ISO (default: from its file name)")
+    ap.add_argument("--de", choices=["", "gnome", "xfce", "kde"], default="", help="desktop environment of the ISO (default: from its file name)")
     ap.add_argument("--server", action="store_true", help="HEADLESS SERVER gate (server-first): serial console + ssh only, no VGA/USB keyboard path; the same checks as the desktop run "
                     "(months-off RTC, late network, package-contents-complete, kernel-module build, zfs module dist-kernel rule, shadow reuse, no autologin, reboot into the installed system) "
                     "plus: no display stack installed, web UI answers, core packages present, nothing personal. Runs on x86_64 (KVM) and aarch64 (TCG).")

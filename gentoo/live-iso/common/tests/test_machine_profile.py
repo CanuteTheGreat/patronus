@@ -108,7 +108,7 @@ Use --autounmask-write to write changes to config files
         self.assertFalse(any("hunter2" in e for e in errs))
 
     def test_bad_values(self):
-        bad = {"schema": 2, "machine": {"hostname": "-x", "edition": "kde"}, "users": [{"name": "root"}],
+        bad = {"schema": 2, "machine": {"hostname": "-x", "edition": "cinnamon"}, "users": [{"name": "root"}],
                "software": {"packages": ["not an atom"]}, "binrepos": [{"name": "x", "uri": "http://plain"}],
                "files": [{"path": "/boot/x", "content": "", "source": "bundle:y"}], "wifi": [{"ssid": "n", "psk": "short"}]}
         errs = " | ".join(E.problems(bad))
@@ -527,6 +527,79 @@ class KernelLayerTransaction(unittest.TestCase):
             self.assertFalse(seen[-1])
 
 
+class KernelLayerModulePackage(unittest.TestCase):
+    """live-iso gnome-light-openrc 2026-12-05: the stock lane published the same sys-fs/zfs-2.4.4-1 as the T2 lane, Portage ignored `priority` and merged the
+    stock one (zfs.ko under the stock kernel only): the T2 kernel's initramfs had no zfs.ko"""
+    REPOS = [{"name": "ctg-binhost-t2", "uri": "https://x.invalid/amd64/t2", "priority": 9000}]
+
+    def test_only_the_layers_binhost_is_visible_while_the_module_package_is_merged(self):
+        with tempfile.TemporaryDirectory() as d:
+            bd = os.path.join(d, "binrepos.conf")
+            os.makedirs(bd)
+            for fn in ("gentoo.conf", "horcrux-profile.conf"):
+                open(os.path.join(bd, fn), "w").write(fn)
+            sy = E.Sys(log=lambda *a: None)
+            with E.only_binrepos(sy, self.REPOS, d=bd):
+                self.assertEqual(os.listdir(bd), ["horcrux-profile-kernel-only.conf"])
+                txt = open(os.path.join(bd, "horcrux-profile-kernel-only.conf")).read()
+                self.assertIn("[ctg-binhost-t2]", txt)
+                self.assertIn("sync-uri = https://x.invalid/amd64/t2", txt)
+                self.assertNotIn("gentoo", txt.replace("# horcrux-profile", ""))
+            self.assertEqual(sorted(os.listdir(bd)), ["gentoo.conf", "horcrux-profile.conf"])
+            self.assertEqual(open(os.path.join(bd, "gentoo.conf")).read(), "gentoo.conf")
+            self.assertFalse(os.path.exists(bd + ".horcrux-keep"))
+
+    def test_binrepos_come_back_when_the_emerge_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            bd = os.path.join(d, "binrepos.conf")
+            os.makedirs(bd)
+            open(os.path.join(bd, "gentoo.conf"), "w").write("x")
+            with self.assertRaises(RuntimeError):
+                with E.only_binrepos(E.Sys(log=lambda *a: None), self.REPOS, d=bd):
+                    raise RuntimeError("emerge failed")
+            self.assertEqual(os.listdir(bd), ["gentoo.conf"])
+
+    def test_no_layer_binrepo_leaves_the_config_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            bd = os.path.join(d, "binrepos.conf")
+            os.makedirs(bd)
+            open(os.path.join(bd, "gentoo.conf"), "w").write("x")
+            with E.only_binrepos(E.Sys(log=lambda *a: None), [], d=bd):
+                self.assertEqual(os.listdir(bd), ["gentoo.conf"])
+
+    def test_module_missing_names_the_kernel_without_zfs_ko(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "6.18.65-gentoo-dist-bin", "extra"))
+            open(os.path.join(d, "6.18.65-gentoo-dist-bin", "extra", "zfs.ko.xz"), "w").close()
+            os.makedirs(os.path.join(d, "6.18.65-gentoo-dist-t2", "kernel"))
+            open(os.path.join(d, "6.18.65-gentoo-dist-t2", "kernel", "nzfs.ko"), "w").close()      # not zfs.ko
+            self.assertEqual(E.module_missing(d, ["6.18.65-gentoo-dist-bin", "6.18.65-gentoo-dist-t2"]), ["6.18.65-gentoo-dist-t2"])
+
+    def test_a_zfs_reinstall_that_leaves_the_new_kernel_without_zfs_ko_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            mods = os.path.join(d, "modules")
+            conf = os.path.join(d, "dracut.conf")
+            cmds = []
+
+            class SY(E.Sys):
+                def run(self, cmd, check=True, capture=False, env=None):
+                    cmds.append(list(cmd))
+                    if cmd[:2] == ["emerge", "sys-kernel/gentoo-kernel"]:
+                        os.makedirs(os.path.join(mods, "6.18.65-gentoo-dist-t2", "kernel"))
+                    return "x86_64-pc-linux-gnu" if cmd[:2] == ["portageq", "envvar"] else 0
+
+            os.makedirs(mods)
+            old = E.DRACUT_KERNEL_TXN
+            E.DRACUT_KERNEL_TXN = conf
+            try:
+                with self.assertRaises(RuntimeError) as cm:
+                    E.kernel_transaction(SY(log=lambda *a: None), ["emerge", "sys-kernel/gentoo-kernel"], ["sys-fs/zfs"], mods=mods)
+            finally:
+                E.DRACUT_KERNEL_TXN = old
+            self.assertIn("6.18.65-gentoo-dist-t2", str(cm.exception))
+            self.assertFalse([c for c in cmds if c and c[0] == "dracut"])
+
+
 class KernelTransactionLater(unittest.TestCase):
     def test_second_apply_without_new_kernel_does_not_remerge_the_module(self):
         with tempfile.TemporaryDirectory() as d:
@@ -574,6 +647,27 @@ class KernelPreflightWaits(unittest.TestCase):
             return "CPV: sys-kernel/gentoo-kernel-6.18.64_p1\nCPV: sys-fs/zfs-kmod-2.3.9\n"
         self.assertEqual(MP.kernel_preflight(self.Inst(), self.LAY, wait_s=60, sleep=lambda s: None, fetch=fetch), [])
         self.assertEqual(len(calls), 3)
+
+    def test_offline_kernel_preflight_uses_only_local_index(self):
+        def network_must_not_be_used(uri):
+            self.fail(f"offline kernel check tried {uri}")
+
+        with tempfile.TemporaryDirectory() as bundle:
+            inst = self.Inst()
+            inst.c = {
+                "machine_profile": {"offline": {"dir": "bundle:offline"}},
+                "machine_profile_dir": bundle,
+            }
+            pkgdir = os.path.join(bundle, "offline", "binpkgs")
+            os.makedirs(pkgdir)
+            with open(os.path.join(pkgdir, "Packages"), "w") as index:
+                index.write("CPV: sys-kernel/gentoo-kernel-6.18.64_p1\n")
+            bad = MP.kernel_preflight(inst, self.LAY, fetch=network_must_not_be_used)
+            self.assertEqual(len(bad), 1)
+            self.assertIn("sys-fs/zfs-kmod is missing from the offline package index", bad[0])
+            with open(os.path.join(pkgdir, "Packages"), "a") as index:
+                index.write("CPV: sys-fs/zfs-kmod-2.3.9\n")
+            self.assertEqual(MP.kernel_preflight(inst, self.LAY, fetch=network_must_not_be_used), [])
 
     def test_unreachable_is_not_unpublished(self):
         def fetch(uri):

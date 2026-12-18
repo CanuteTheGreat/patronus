@@ -10,7 +10,7 @@ bug, a strip that eats /usr/src or a toolchain header) stays visible and fails t
 Every pattern here must match a deletion made in the Dockerfile strips (gnome-light / gringotts / setup-rootfs.sh). Adding a pattern is a review
 decision: it means "a user of the installed system does not need this, and re-emerging the package brings it back".
 
-usage: vdb-prune.py [--groups core,dev[,desktop-size][,gringotts-fw]] [ROOT]   (default groups: core,dev)
+usage: vdb-prune.py [--groups core,dev[,desktop-size][,kde-size][,gringotts-fw]] [ROOT]   (default groups: core,dev)
 """
 import glob
 import os
@@ -42,6 +42,12 @@ GROUPS = {
     r"^/usr/share/fonts/noto/Noto[^/]*(Condensed|SemiBold|Extra)[^/]*\.tt[fc]$",   # what media-fonts/noto[-extra] leaves out
     r"^/usr/share/fonts/noto-cjk/Noto(Sans|Serif)CJK-(Thin|Light|ExtraLight|DemiLight|SemiBold|Black)\.ttc$",
   ],
+  # the KDE edition (the only desktop that needs it: it carries Firefox + a full Plasma stack and must still fit below 2 GiB on both inits):
+  # of Noto CJK only Sans Regular and Sans Bold stay (CJK UI text renders; Serif and Sans Medium are ~90 MB of fonts that barely compress)
+  "kde-size": [
+    r"^/usr/share/fonts/noto-cjk/NotoSerifCJK-[A-Za-z]+\.ttc$",
+    r"^/usr/share/fonts/noto-cjk/NotoSansCJK-Medium\.ttc$",
+  ],
   # the private gringotts image also drops firmware of hardware that laptop does not have
   "gringotts-fw": [
     r"^/(usr/)?lib/firmware/(nvidia|amdgpu|radeon|mediatek|ath10k|ath11k|ath12k|rtw89|brcm|qca)/",
@@ -68,6 +74,7 @@ def main():
     root = args[0] if args else "/"
     dropped = 0
     pkgs = 0
+    slimmed = []      # cat/pkg-ver of every package that lost development files: horcrux-restore-dev gives them back before a source build needs them
     for cf in glob.glob(os.path.join(root, "var/db/pkg/*/*/CONTENTS")):
         keep, changed = [], False
         with open(cf, errors="surrogateescape") as f:
@@ -80,9 +87,16 @@ def main():
                 keep.append(line)
         if changed:
             pkgs += 1
+            slimmed.append("/".join(cf.split("/")[-3:-1]))
             with open(cf + ".new", "w", errors="surrogateescape") as f:
                 f.writelines(keep)
             os.replace(cf + ".new", cf)
+    if any(g in groups for g in ("dev",)) and slimmed:
+        d = os.path.join(root, "usr/share/horcrux")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "pruned-dev.list"), "w") as f:
+            f.write("# packages whose development files (headers, static libraries) the image strip removed: see /usr/sbin/horcrux-restore-dev\n")
+            f.write("\n".join(sorted(slimmed)) + "\n")
     print(f"vdb-prune: dropped {dropped} CONTENTS entries of intentionally stripped files in {pkgs} packages")
 
 
