@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import time
 
-from . import answermatch, arch, hwprofile, initsys, luksroot, netdiag, netlayout, netvirt, portageperms, portableswap, secretcheck, sshunlock, testmachine, tpmunlock, updchan, zfsswap
+from . import answermatch, arch, hwprofile, incomplete, initsys, luksroot, netdiag, netlayout, netvirt, portageperms, portableswap, secretcheck, sshunlock, testmachine, tpmunlock, updchan, zfsswap
 
 LOG = "/var/log/live-installer.log"
 
@@ -99,6 +99,19 @@ def password_strength(pw):
     return f"{word} ({score}/100)"
 
 
+def password_hint(pw):
+    """non-blocking warning for a password that looks typed with Caps Lock on or that a console may not be able to type again (installer QA H-07).
+    A serial/SSH terminal cannot see the Caps Lock key, so the only signal is the text itself."""
+    if not pw:
+        return ""
+    if any(ord(ch) > 127 for ch in pw):
+        return "Non-ASCII characters: the boot-time prompts and a serial console may use another layout. Prefer plain ASCII."
+    letters = [ch for ch in pw if ch.isalpha()]
+    if len(letters) >= 4 and not any(ch.islower() for ch in letters):
+        return "No lower-case letters: is Caps Lock on? Passwords are case-sensitive."
+    return ""
+
+
 GENERIC_HOSTNAMES = {"surface-pro", "surface", "localhost", "gentoo", "ubuntu", "debian"}
 
 
@@ -114,15 +127,37 @@ def hostname_problem(h):
     return None
 
 
+def _unusable_address_problem(a):
+    """addresses a tired admin types by mistake that can never be a host's own address (QA 2026-12-18: 169.254.5.5/16 was accepted as the
+    management address, the same dead address a real user ended up with after DHCP failed)"""
+    if a.is_link_local:
+        return "169.254.x.x is the self-assigned 'no DHCP answered' range and is not reachable. Use a real address from your network."
+    if a.is_loopback or a.is_multicast or a.is_unspecified or a.is_reserved:
+        return f"{a} cannot be a host address. Use an address from your own network."
+    return None
+
+
 def cidr_problem(v):
+    v = v if v is not None else ""
+    if v != v.strip():
+        return "Remove the space before or after the address."
+    if "/" not in v:
+        return f"Add the prefix length after the address, for example {v or '192.168.1.10'}/24 (the /24 is the netmask)."
+    if re.search(r"/\d+\.\d+\.\d+\.\d+$", v):
+        return "Write the netmask as a prefix length, for example /24 instead of /255.255.255.0."
     try:
         i = ipaddress.ip_interface(v)
     except ValueError:
         return "Use CIDR notation, e.g. 192.168.1.10/24"
     if i.version != 4:
         return "Only IPv4 static addresses are supported here."
+    bad = _unusable_address_problem(i.ip)
+    if bad:
+        return bad
     if i.network.prefixlen > 30:
         return "Prefix length must be 30 or smaller."
+    if i.network.prefixlen < 8:
+        return "Prefix length must be 8 or larger (a /24 is typical); a very short prefix would send all traffic to this port."
     if i.ip == i.network.network_address or i.ip == i.network.broadcast_address:
         return "That is the network/broadcast address."
     return None
@@ -135,10 +170,15 @@ def ip_problem(v, inside=None):
         return "Not a valid IP address."
     if inside:
         try:
-            if a not in ipaddress.ip_interface(inside).network:
-                return f"Gateway must be inside {ipaddress.ip_interface(inside).network}."
+            iface = ipaddress.ip_interface(inside)
         except ValueError:
-            pass
+            return None
+        if a not in iface.network:
+            return f"Gateway must be inside {iface.network}."
+        if a == iface.ip:
+            return "The gateway cannot be this machine's own address: enter the router's address."
+        if a == iface.network.network_address or a == iface.network.broadcast_address:
+            return f"{a} is the network/broadcast address, not a router. Enter the router's address."
     return None
 
 
@@ -198,10 +238,13 @@ def list_disks(include_live=False):
         return []
     live = live_disk_name()
     disks = []
+    list_disks.too_small = []
     for d in json.loads(out).get("blockdevices", []):
         if d.get("type") != "disk" or d["name"].startswith(("loop", "ram", "zram", "sr", "fd", "nbd")):
             continue
         if int(d.get("size") or 0) < 2 * 1000**3:
+            if d["name"] != live:             # a disk that is not offered says so (QA P-10: a 1 GB disk next to a 20 GB one vanished silently)
+                list_disks.too_small.append(f"{d.get('path') or '/dev/' + d['name']} ({fmt_size(int(d.get('size') or 0))})")
             continue
         if d["name"] == live and not include_live:
             continue
@@ -221,11 +264,25 @@ def list_disks(include_live=False):
             parts.append({"path": c.get("path") or "/dev/" + c["name"], "size": int(c.get("size") or 0),
                           "fstype": c.get("fstype") or "", "label": c.get("label") or "",
                           "partlabel": c.get("partlabel") or ""})
+        if not parts and d.get("fstype"):
+            # a file system (or LUKS / RAID / LVM / ZFS member) written straight onto the whole disk has no partition table: it used to be shown as
+            # "no partitions - looks empty" right above the ERASE prompt (installer QA 2026-12-18)
+            parts.append({"path": d.get("path") or "/dev/" + d["name"], "size": int(d.get("size") or 0), "fstype": d["fstype"],
+                          "label": d.get("label") or "", "partlabel": "(whole disk, no partition table)"})
         model = (d.get("model") or "").strip() or "(unknown model)"
         disks.append({"path": d.get("path") or "/dev/" + d["name"], "name": d["name"], "size": int(d.get("size") or 0),
                       "model": model, "kind": kind, "removable": str(d.get("rm")) in ("1", "True", "true"),
-                      "parts": parts})
+                      "parts": parts, "interrupted": incomplete.is_interrupted(d.get("path") or "/dev/" + d["name"])})
     return disks
+
+
+list_disks.too_small = []
+
+
+def too_small_note():
+    """one sentence naming the disks list_disks() left out for being under 2 GB ('' when none)"""
+    t = getattr(list_disks, "too_small", [])
+    return ("Not offered, smaller than 2 GB: " + ", ".join(t) + ".") if t else ""
 
 
 NIC_SKIP = ("lo", "veth", "docker", "br-", "virbr", "bond", "dummy", "sit", "tun", "tap", "ifb", "gre", "wg")
@@ -724,6 +781,8 @@ def _default_config(profile, fs, fs_why):
         "install_type": "server",
         "user_name": "", "user_fullname": "", "user_hash": "", "user_password": "", "user_autologin": False,
         "services_off": [], "ssh_enabled": True,
+        # host security role (stages.RoleStage, profile occlumency_role): server | occlumency; applied by `horcrux role apply` on the first boot
+        "role": "server", "role_accept_network_loss": False, "role_host_owned": [],
         "sysctl_hardening": bool(profile.get("sysctl_hardening", True)),
         "use": {"preset": "recommended", "flags": {}},
         # UEFI Secure Boot (secureboot.py): auto = shim + signed GRUB/kernel whenever the image is signed; machine key for updates
@@ -760,6 +819,15 @@ def config_from_answers(profile, path):
         c["ssh_password_auth"] = bool(h["ssh_password_auth"])
     if "console_menu_open" in h:
         c["console_open"] = bool(h["console_menu_open"])
+    ro = a.get("role", {})
+    if ro:
+        c["role"] = str(ro.get("name", "server")).lower()
+        if c["role"] not in ("server", "occlumency"):
+            raise InstallError(f"answer file: [role] name {c['role']!r} must be server or occlumency")
+        if c["role"] == "occlumency" and not profile.get("occlumency_role"):
+            raise InstallError("answer file: [role] name = \"occlumency\" is not offered by this product")
+        c["role_accept_network_loss"] = bool(ro.get("accept_network_loss", False))
+        c["role_host_owned"] = [str(x) for x in ro.get("host_owned", [])]
     sv = a.get("services", {})
     c["services_off"] = list(sv.get("disable", []))
     u = a.get("use_flags", {})
@@ -1062,6 +1130,22 @@ def _disk_is_removable(dev):
 # --------------------------------------------------------------------------
 # the installer
 # --------------------------------------------------------------------------
+# first-boot hook (horcrux-firstboot runs /usr/libexec/horcrux-firstboot.d/* once the network is up; a failing hook never stops the first boot)
+FIRSTBOOT_ROLE_HOOK = """#!/bin/sh
+# Occlumency role requested at install time: install the role packages and apply it (snapshot first). Runs once.
+[ -e /var/lib/horcrux/role-applied ] && exit 0
+grep -Eq '^role[[:space:]]*=[[:space:]]*"occlumency"' /etc/horcrux/role.toml 2>/dev/null || exit 0
+emaint sync -r horcrux >/dev/null 2>&1 || true      # the image's overlay copy predates the role packages
+if horcrux role apply --fresh-install --emerge; then
+	mkdir -p /var/lib/horcrux; date -u > /var/lib/horcrux/role-applied
+	echo "Occlumency role applied: reboot to claim the devices (then: horcrux role resume)"
+else
+	echo "Occlumency role NOT applied: see 'horcrux role status' and 'horcrux role preflight'; the host stays a normal server"
+	exit 1
+fi
+"""
+
+
 class InstallError(Exception):
     pass
 
@@ -1161,14 +1245,50 @@ class Installer:
         self.prog(100, "Done")
 
     # per-stage entry points (stages.Stage.apply calls stage_<id>)
+    def release_stale_target(self):
+        """an earlier attempt that was interrupted (Ctrl+C in the copy step, installer restarted) leaves the target mounted and the LUKS volume
+        open; mkfs then fails with '/dev/vda2 is mounted; will not make a filesystem here' (installer QA 2026-12-18, Patronus P-25).
+        Release exactly what this installer mounted before touching the disk."""
+        try:
+            mounted = [l.split()[1] for l in open("/proc/mounts") if l.split()[1] == self.target or l.split()[1].startswith(self.target + "/")]
+        except OSError:
+            mounted = []
+        if mounted:
+            self.log(f"releasing {len(mounted)} mount(s) left by an interrupted earlier install attempt")
+            self.run(["umount", "-R", "-l", self.target], check=False)
+        if os.path.exists(f"/dev/mapper/{luksroot.MAPPER}"):
+            self.log(f"closing the encrypted volume {luksroot.MAPPER} left by an interrupted earlier install attempt")
+            self.run(["cryptsetup", "close", luksroot.MAPPER], check=False)
+
+    def eix_update(self):
+        """build eix's cache, but only from a tree it can read. The image ships an EMPTY ::gentoo (it is fetched by the machine-profile step): with
+        no tree eix sources every ::horcrux ebuild itself, which cannot inherit the ::gentoo eclasses, and printed a red "ebuild failed ...
+        python-single-r1.eclass could not be found by inherit()" block per package while the install still said "successful" (installer QA
+        2026-12-18, H-41). Whatever eix says is captured: one plain line is logged instead of the raw failures."""
+        T = self.target
+        if not os.path.exists(f"{T}/usr/bin/eix-update"):
+            return
+        if not os.path.exists(f"{T}/var/db/repos/gentoo/profiles/categories"):
+            self.log("package search index (eix): not built yet, the Gentoo tree is fetched later (it is built after the first sync)")
+            return
+        out = []
+        rc = self.run(["eix-update", "-q"], chroot=True, check=False, line_cb=out.append)
+        text = "".join(out)
+        if rc != 0 or "could not be found by inherit" in text or "ebuild failed" in text:
+            self.log("warning: the package search index (eix) could not be built; run eix-update once the system is on the network")
+
     def stage_disk(self):
+        self.release_stale_target()
         portableswap.resolve(self)       # portable (battery / laptop chassis / desktop / Surface) = hibernate swap, server = none
         self.prog(2, "Partitioning")
         self.partition()
+        incomplete.mark(self)            # from here on the disk says "installation not finished" (power cut, H-30..H-32) until finish()
         self.prog(8, "Creating file systems")
         self.mkfs()
         self.prog(12, "Mounting")
         self.mount()
+        if self.efi:
+            incomplete.esp_notice(self, self.target + "/boot/efi")
 
     def stage_extract(self):
         self.prog(14, "Copying the system (this takes a few minutes)")
@@ -1200,6 +1320,25 @@ class Installer:
         if testmachine.requested(self.c):
             testmachine.install_payload(self)         # watchdog + never-suspend from the first boot (a lab machine must never need a power-cycle)
 
+    def stage_role(self):
+        self.cfg_role()
+
+    def cfg_role(self):
+        """role = occlumency: write the REQUEST (role.toml) and a first-boot hook; `horcrux role apply --fresh-install --emerge` does the rest
+        on the first boot, when the network is up (it takes the boot environment snapshot, installs @horcrux-occlumency, writes the claim list
+        for the hardware it runs on and rebuilds the initramfs; the reboot is the owner's). The installer itself changes nothing else."""
+        c = self.c
+        if c.get("role", "server") != "occlumency":
+            return
+        if c.get("fs") != "zfs":
+            raise InstallError("the Occlumency role needs the ZFS file system (boot environments are its rollback)")
+        lines = ['role = "occlumency"', 'source = "installer"', f"accept_network_loss = {str(bool(c.get('role_accept_network_loss'))).lower()}",
+                 "lock_modules = false"]
+        ho = ", ".join('"' + x.replace('"', "") + '"' for x in c.get("role_host_owned", []))
+        lines.append(f"host_owned = [{ho}]")
+        self.write("/etc/horcrux/role.toml", "# written by the installer (docs/OCCLUMENCY.md)\n" + "\n".join(lines) + "\n")
+        self.write("/usr/libexec/horcrux-firstboot.d/50-occlumency-role", FIRSTBOOT_ROLE_HOOK, mode=0o755)
+
     def stage_kernel(self):
         self.prog(86, "Kernel line")
         from . import kernelline
@@ -1214,6 +1353,7 @@ class Installer:
         self.prog(88, "Machine profile and hardware support (binary packages)")
         from . import machineprofile
         machineprofile.stage(self)
+        self.eix_update()                     # the profile step fetched the Gentoo tree: now the index can be built (skipped when it did not)
 
     def stage_finish(self):
         self.cfg_finish_config()
@@ -1403,8 +1543,7 @@ class Installer:
             desktop.create_user(self)
         # eix answers only from its cache: build it now so `eix` works for the administrator from the first login (the post-sync
         # hooks of eix and horcrux-firstboot refresh it once the tree is synced)
-        if os.path.exists(f"{T}/usr/bin/eix-update"):
-            self.run(["eix-update", "-q"], chroot=True, check=False)
+        self.eix_update()
         # legacy first-boot web password file (products whose web UI keeps its own accounts, e.g. Patronus)
         pf = p.get("admin_password_file")
         if c["web_password"] and pf:
@@ -1421,6 +1560,12 @@ class Installer:
         # live-only services are not wanted on the installed system
         for s_ in ("live-installer",):
             initsys.disable(self, s_, "default")
+        # the live image's dracut config (dmsquash-live, hostonly=no) must not stay: every kernel update on the installed system would build a
+        # live-ISO initramfs. The zfs module is added by 06-zfs.conf, the machine's own settings by the other dracut.conf.d files.
+        try:
+            os.remove(os.path.join(self.target, "etc/dracut.conf.d/live.conf"))
+        except OSError:
+            pass
         if initsys.target_init(self.target) == "systemd":
             # live-image-only systemd settings: the live tty1 program (getty@tty1 drop-in) and the in-RAM journal
             for f in (initsys.GETTY_DROPIN_DIR + "/00-live.conf", "etc/systemd/journald.conf.d/50-live.conf"):
@@ -1470,6 +1615,15 @@ class Installer:
         (initsys.enable if c["ssh_enabled"] else initsys.disable)(self, "sshd", "default")
         if c["sysctl_hardening"]:
             self.write("/etc/sysctl.d/90-live-installer-hardening.conf", SYSCTL_HARDENING)
+        # a server has no OpenRC user services: pam_openrc would start user.<admin> at the first console login and print a failure (H-25)
+        if c.get("install_type", "server") != "desktop" and initsys.target_init(T) == "openrc":
+            pam = T + initsys.PAM_SYSTEM_LOGIN
+            if os.path.exists(pam):
+                with open(pam) as f:
+                    cur = f.read()
+                new_text = initsys.pam_openrc_off(cur)
+                if new_text != cur:
+                    self.write(initsys.PAM_SYSTEM_LOGIN, new_text)
         # post-install console menu: login first (default) or OPNsense-style open console
         if c.get("console_open"):
             self.write("/etc/live-installer/console-open", "1\n")
@@ -1807,8 +1961,10 @@ class Installer:
             if sb:
                 secureboot.finish(self)
         else:
+            incomplete.release(self)      # grub-install keeps boot code that is already there: take the notice out for the moment
             for disk in c["disks"]:
                 self.run(["grub-install", "--target=i386-pc", disk], chroot=True)
+            incomplete.park(self)         # grub-install replaced the notice: until the last step a cut must still say "not finished"
         if self.luks():
             return self.bootloader_luks(L)
         fsfix = fsuuid(L[4]) if not self.zfs() else ""
@@ -1862,6 +2018,7 @@ menuentry "{self.p['title']} (ZFS root)" {{
             rtc.sync(self.log)
         except Exception as e:  # never fail an install over the clock
             self.log(f"rtc: skipped ({e})")
+        incomplete.write_done_marker(self)
         self.run("sync", check=False)
         for d in ("dev", "proc", "sys"):
             self.run(["umount", "-R", "-l", f"{T}/{d}"], check=False)
@@ -1873,6 +2030,7 @@ menuentry "{self.p['title']} (ZFS root)" {{
             self.run(["umount", "-R", T], check=False)
         if self.luks():
             luksroot.finish_stage(self)
+        incomplete.clear(self)            # the very last act: the disk no longer says "not finished"
         self.log("install finished")
 
 

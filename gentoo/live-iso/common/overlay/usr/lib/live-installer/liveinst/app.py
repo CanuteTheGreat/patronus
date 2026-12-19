@@ -83,13 +83,18 @@ def s_disk(t, st, step):
     disks = st.ctx.disks if st.dry else S.list_disks()
     st.ctx.disks = disks
     if not disks:
-        message(t, "No disk found", "No usable internal disk (>= 2 GB) was found. If the disk is behind a RAID/VMD "
-                "controller, switch the firmware to AHCI mode. The installer will exit to a shell.", "err")
+        message(t, "No disk found", "No usable internal disk (>= 2 GB) was found. " + (S.too_small_note() + " " if S.too_small_note() else "")
+                + "If the disk is behind a RAID/VMD controller, switch the firmware to AHCI mode. The installer will exit to a shell.", "err")
         raise Abort()
     mirror = stage.multi_disk(c)
     need = stage.need_disks(c)
     intro = (stage.intro.split(".")[0] + ". ") + (f"Select the disks for the ZFS {c['zfs_raid']} (at least {need})." if mirror else "Select the disk to install to.") + \
             " Everything on a selected disk will be ERASED. The live USB stick is not listed."
+    if S.too_small_note():
+        intro += " " + S.too_small_note()
+    for d in disks:                 # a power cut left this disk half-installed (H-30..H-32): say exactly what to do, on top of the list
+        if d.get("interrupted"):
+            intro += f" NOTE: an earlier install on {d['path']} was NOT finished, so that disk cannot boot. Select it and install again."
     sel = [d for d in c["disks"] if any(x["path"] == d for x in disks)]
     while True:
         b, sel = run_disk_picker(t, step, "Target disk" + ("s" if mirror else ""), intro, disks, sel, mirror, S.fmt_size)
@@ -526,6 +531,8 @@ def summary_lines(st):
         out.append(("Update channel", c.get("update_channel") or S.updchan.default(p)))
     out.append(("SSH", ("off" if not c["ssh_enabled"] else (("key" if c["ssh_keys"] else "no key") + (", PASSWORD login ON" if c["ssh_password_auth"] else ", password login off")))))
     out.append(("Hardening", "sysctl " + ("on" if c["sysctl_hardening"] else "off") + "; console menu " + ("OPEN (no login)" if c["console_open"] else "after root login")))
+    if ST.BY_ID["role"].applies(st.ctx):
+        out.append(("Role", ST.BY_ID["role"].plan(st.ctx)[0]))
     out.append(("Software", ST.BY_ID["use_flags"].plan(st.ctx)[0]))
     return out
 
@@ -540,6 +547,9 @@ def s_summary(t, st, step):
     b, _v = run_form(t, step, "Summary - ready to install", "Review the settings. Nothing has been written yet.", f,
                      buttons=("Back", "Install"), validate_all=check)
     return "back" if b == "Back" else "next"
+
+
+INTERRUPT_NOTE = "Ctrl+C ignored: the installation cannot be stopped safely, please wait"
 
 
 def s_install(t, st, step):
@@ -572,17 +582,23 @@ def s_install(t, st, step):
     t.scr.nodelay(True)            # never block in a curses read while the worker runs
     last, last_draw = None, 0.0
     while not state["done"]:
-        snap = (state["pct"], state["note"], len(state["lines"]))
-        # repaint only on change (a serial line is slow) and at most ~3x per second; the heartbeat
-        # repaint every 5 s also un-sticks a terminal that missed a frame
-        if (snap != last and time.time() - last_draw > 0.3) or time.time() - last_draw > 5:
-            progress_screen(t, step, "Installing", state["pct"], state["lines"], state["note"])
-            last, last_draw = snap, time.time()
         try:
-            t.scr.get_wch()        # drain stray key presses
-        except curses.error:
-            pass
-        time.sleep(0.15)
+            snap = (state["pct"], state["note"], len(state["lines"]))
+            # repaint only on change (a serial line is slow) and at most ~3x per second; the heartbeat
+            # repaint every 5 s also un-sticks a terminal that missed a frame
+            if (snap != last and time.time() - last_draw > 0.3) or time.time() - last_draw > 5:
+                progress_screen(t, step, "Installing", state["pct"], state["lines"], state["note"])
+                last, last_draw = snap, time.time()
+            try:
+                t.scr.get_wch()        # drain stray key presses
+            except curses.error:
+                pass
+            time.sleep(0.15)
+        except KeyboardInterrupt:
+            # Ctrl+C used to raise a traceback here, restart the wizard at step 1 and leave /mnt/target mounted while the copy kept running
+            # (installer QA 2026-12-18, Patronus P-25). The installation cannot be stopped safely: say so and keep waiting.
+            state["note"] = INTERRUPT_NOTE
+            log(INTERRUPT_NOTE)
     t.scr.nodelay(False)
     t.scr.timeout(-1)
     progress_screen(t, step, "Installing", state["pct"], state["lines"], state["note"])
@@ -640,6 +656,8 @@ def flow(profile, st=None):
     else:
         scr += [s_rootpass] + desk + [s_mgmt]
     scr += [s_stage("services"), s_stage("hardening")]
+    if st is not None and ST.BY_ID["role"].applies(st.ctx):
+        scr += [s_stage("role")]
     if ST.BY_ID["kernel"].applies(ST.Ctx(profile, {})):
         scr += [s_stage("kernel")]
     scr += [s_use, s_summary, s_install, s_done]
@@ -885,5 +903,5 @@ def main(argv=None):
             S.sh("reboot")
         return 0
     if r == "abort":
-        print("\nInstaller aborted. You are on the live system; run 'live-installer' to start again.")
+        print("\nInstaller aborted. You are on the live system. To start the installer again, type: live-installer")
     return 0

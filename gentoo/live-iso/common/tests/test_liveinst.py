@@ -517,8 +517,11 @@ class ConsoleMenuFlows(unittest.TestCase):
             # no cable on any fake port: the option 1 probe must not touch the runner's real eth0 (a CI container has one with carrier)
             CM.S.carrier = lambda n: False
             CM.S.list_nics, CM.S.bring_up, CM.S.nic_line = (lambda: nics), (lambda n: None), (lambda n: n["name"])
+            # hermetic: a container has a real eth0 with carrier, which made role_check warn ("no DHCP server") and eat the "n" answers (nightly 14568)
+            CM.S.carrier = lambda n: False
             CM.S.sh = lambda cmd, timeout=60: (calls.append(cmd), (0, ""))[1]
             CM.time.sleep = lambda s: None
+            CM.S.carrier = lambda n: False          # not the CI host's real /sys/class/net: a live link with no upstream DHCP would raise the swapped-cable prompt
 
             class R:
                 returncode, stdout, stderr = 0, "interface eth2 -> OPT1\n", ""
@@ -527,6 +530,7 @@ class ConsoleMenuFlows(unittest.TestCase):
             it = iter(["1", "2", "3", "n", "n"])           # WAN eth0, LAN eth1, OPT1 eth2, no more OPT, addresses later
             out = io.StringIO()
             c = CM.Console(prof, inp=lambda prompt="": next(it), out=out, root=root)
+            c.probe_all = lambda nics_: {}
             c.assign()
             t = open(root + "etc/patronus/patronus.toml").read()
             self.assertEqual(CM.read_roles(t), ("eth0", "eth1"))
@@ -627,7 +631,7 @@ def tiny_meta():
 
 class Stages(unittest.TestCase):
     def test_stage_ids_and_orders(self):
-        self.assertEqual(ST.UI_ORDER, ["keymap", "hostname", "disk", "extract", "rootpass", "desktop", "t2", "gnome", "netconfig", "netadv", "services", "hardening", "kernel", "use_flags", "machine", "finish"])
+        self.assertEqual(ST.UI_ORDER, ["keymap", "hostname", "disk", "extract", "rootpass", "desktop", "t2", "gnome", "netconfig", "netadv", "services", "hardening", "role", "kernel", "use_flags", "machine", "finish"])
         self.assertEqual(sorted(ST.APPLY_ORDER), sorted(ST.UI_ORDER))
         self.assertEqual(ST.APPLY_ORDER[:2], ["disk", "extract"], "disks first, then the image, then everything that writes into it")
 

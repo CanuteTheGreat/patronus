@@ -105,7 +105,9 @@ class InstallerUserCreation(unittest.TestCase):
 
     def test_installer_builds_the_eix_cache(self):
         s = open(os.path.join(COMMON, "overlay", "usr", "lib", "live-installer", "liveinst", "system.py")).read()
-        self.assertRegex(s, r'os\.path\.exists\(f"\{T\}/usr/bin/eix-update"\):\s*\n\s*self\.run\(\["eix-update", "-q"\], chroot=True, check=False\)')
+        # still built for the administrator, but only from a Gentoo tree that exists (installer-qa2 H-41: no red ebuild failures without one)
+        self.assertRegex(s, r'os\.path\.exists\(f"\{T\}/usr/bin/eix-update"\):\s*\n\s*return\n(.|\n)*?self\.run\(\["eix-update", "-q"\], chroot=True, check=False, line_cb=out\.append\)')
+        self.assertIn("self.eix_update()", s)
 
     def test_eix_is_in_every_image(self):
         atoms = [l.split("#")[0].strip() for l in open(os.path.join(COMMON, "packages.txt"))]
@@ -241,7 +243,7 @@ class SafetyNetPackage(unittest.TestCase):
 
     def test_firstboot_indexes_eix_before_the_done_marker(self):
         f = open(os.path.join(REPO, "gentoo", "sys-apps", "horcrux-firstboot", "files", "horcrux-firstboot")).read()
-        self.assertLess(f.index("eix-update -q"), f.rindex("> \"$DONE_MARKER\"\n"))
+        self.assertLess(f.index("eix-update -q"), f.rindex("atomic_write \"$DONE_MARKER\""))   # the done marker is written atomically since the resumable first boot (13a6c453)
         self.assertTrue(glob.glob(os.path.join(REPO, "gentoo", "sys-apps", "horcrux-firstboot", "horcrux-firstboot-1-r*.ebuild"))
                         or any(int(re.search(r"-r(\d+)\.ebuild$", p).group(1)) > 4
                                for p in glob.glob(os.path.join(REPO, "gentoo", "sys-apps", "horcrux-firstboot", "horcrux-firstboot-1-r*.ebuild"))))

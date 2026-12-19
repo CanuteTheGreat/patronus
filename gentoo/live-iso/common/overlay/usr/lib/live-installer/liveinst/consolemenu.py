@@ -5,6 +5,7 @@ Plain line-oriented text: identical on the VGA console and on a serial line. Sta
 installer was told to open the console menu), `console-menu` runs it by hand.
 """
 import datetime
+import ipaddress
 import json
 import os
 import re
@@ -133,6 +134,45 @@ def read_opts(text):
     return re.findall(r'"([^"]+)"', m.group(1)) if m else []
 
 
+def subnet_clash(addr, others):
+    """(name, cidr) of the first port in `others` [(name, cidr)] whose network overlaps addr's, else None. Two ports on one subnet leave the box
+    with two connected routes for it: whichever the kernel prefers wins and the other side stops working (QA P-05, P-18)."""
+    try:
+        mine = ipaddress.ip_interface(addr).network
+    except ValueError:
+        return None
+    for name, cidr in others:
+        try:
+            if ipaddress.ip_interface(cidr).network.overlaps(mine):
+                return name, cidr
+        except ValueError:
+            continue
+    return None
+
+
+def port_problems(roles, opts, ports):
+    """plain-word findings about the ports of a WAN/LAN box (QA P-01/P-12/P-13/P-18/P-27/P-28). roles = (wan, lan), opts = [optional ports],
+    ports = [{"name", "link" (bool), "ip" (CIDR or "")}]. Pure, so it is unit tested."""
+    wan, lan = roles
+    out = []
+    by = {p["name"]: p for p in ports}
+    w, l = by.get(wan), by.get(lan)
+    if w and w["link"] and (not w["ip"] or w["ip"].startswith("169.254.")):
+        out.append(f"The WAN port {wan} has no address (no DHCP answer on it). Check the cable to the upstream router; if it is plugged into "
+                   f"{lan or 'the other port'}, the cables or roles are swapped: option 1 assigns the ports again.")
+    for p in ports:
+        if p["name"] in (wan, lan) or p["name"] in opts:
+            continue
+        if p["link"]:
+            out.append(f"Port {p['name']} has a cable but no role (it is neither WAN nor LAN) and is not used. Option 1 gives it a role.")
+    if w and l and w["ip"] and l["ip"] and not w["ip"].startswith("169.254."):
+        c = subnet_clash(l["ip"], [(wan, w["ip"])])
+        if c:
+            out.append(f"The LAN {l['ip']} overlaps the WAN {w['ip']} (same network): LAN clients and the upstream cannot both work. "
+                       "Option 2 on the LAN port sets another LAN address.")
+    return out
+
+
 def console_items(profile, taken):
     """the product's own console-menu items (profile `console_items`, a list of tables: key, title, run = argv, optional
     show = argv run first (e.g. a list to choose from), ask = a prompt whose answer replaces {answer} in run/then,
@@ -224,6 +264,15 @@ class Console:
             raise
         v = (v or "").strip()
         return v or default
+
+    def choice(self, prompt, letters, default):
+        """one-letter answer that must be one of `letters` (Enter = default). A tired admin typing 2 or x for (s)tatic used to get DHCP with no
+        message (installer QA 2026-12-18); now it asks again and names the keys."""
+        while True:
+            v = self.ask(prompt, default).lower()[:1]
+            if v in letters:
+                return v
+            self.say(f"Type one of: {', '.join(letters)} (or just press Enter for {default}).")
 
     def yes(self, prompt, default=False):
         v = self.ask(prompt + (" [Y/n]" if default else " [y/N]")).lower()
@@ -409,8 +458,24 @@ class Console:
                     break
 
     # -- 9 status ---------------------------------------------------------------
+    def web_login_text(self):
+        """who can sign in to the web UI: the real user names when the product signs in system users (PAM), else the built-in admin.
+        QA 2026-12-18: option 9 said 'login: admin' on installs whose only account is the one the admin chose (admin is a reserved name)."""
+        if self.p.get("web_auth") != "pam":
+            return "admin"
+        grp = self.p.get("web_admin_group", "horcrux-admin")
+        names = []
+        try:
+            for line in open(self.root + "etc/group"):
+                f = line.rstrip("\n").split(":")
+                if len(f) >= 4 and f[0] in (grp, "wheel"):
+                    names += [u for u in f[3].split(",") if u and u not in names]
+        except OSError:
+            pass
+        return ", ".join(names) if names else f"a system user in the {grp} group"
+
     def status(self):
-        self.say(f"Web UI : {self.web_url()}   login: admin")
+        self.say(f"Web UI : {self.web_url()}   login: {self.web_login_text()}")
         self.say(f"Host   : {S.read('/etc/hostname')}   up: {S.sh('uptime -p')[1].strip()}   kernel {os.uname().release}")
         for svc in self.p.get("services", []):
             rc, o = S.sh(self.svc_cmd("status", svc))
@@ -513,7 +578,8 @@ class Console:
         time.sleep(1)
         probes = self.probe_all(nics) if probe else {}
         for i, n in enumerate(nics, 1):
-            self.say(f"  {i}) {S.nic_line(n)}{self.probe_note(n['name'], probes)}")
+            role = self.role_map().get(n["name"]) if self.p["network_mode"] == "wan-lan" else ""
+            self.say(f"  {i}) {S.nic_line(n)}{self.probe_note(n['name'], probes)}" + (f"   [{role}]" if role else ""))
         extra = "  d) detect by unplug/replug" if allow_detect else ""
         if allow_none:
             extra += "  n) none"
@@ -638,11 +704,16 @@ class Console:
         nic = next((n for n in S.list_nics() if n["name"] == nm), None)
         if nic and nic["wifi"] and self.yes(f"{nm} is Wi-Fi. (Re)connect to a network?", not S.nic_ip(nm)):
             self.wifi(nm)
-        mode = self.ask("IP configuration: (d)hcp or (s)tatic", "d").lower()[:1]
+        mode = self.choice("IP configuration: (d)hcp or (s)tatic", "ds", "d")
         if mode == "s":
             while True:
                 addr = self.ask("IP address/prefix (e.g. 192.168.1.50/24)")
                 e = S.cidr_problem(addr)
+                if not e:
+                    others = [(n["name"], S.nic_ip(n["name"])) for n in S.list_nics() if n["name"] != nm and S.nic_ip(n["name"])]
+                    c = subnet_clash(addr, others)
+                    if c:
+                        e = f"{c[0]} already uses {c[1]} (same network as {addr}). Choose an address in a different network."
                 if not e:
                     break
                 self.say(e)
@@ -664,7 +735,7 @@ class Console:
             cfg = ("static", addr, gw, dns)
         else:
             cfg = ("dhcp", "", "", "")
-        v6 = {"a": "auto", "s": "static", "n": "none"}.get(self.ask("IPv6: (a)uto (router advertisements / DHCPv6), (s)tatic or (n)one", "a").lower()[:1], "auto")
+        v6 = {"a": "auto", "s": "static", "n": "none"}[self.choice("IPv6: (a)uto (router advertisements / DHCPv6), (s)tatic or (n)one", "asn", "a")]
         v6a = ""
         while v6 == "static":
             v6a = self.ask("IPv6 address/prefix (e.g. 2001:db8::2/64)")
@@ -811,6 +882,9 @@ class Console:
                     lan_up = next((r for r in st.get("ports", []) if r["name"] == roles[1] and r.get("upstream")), None)
                     if lan_up:
                         out.append(f"The LAN port {roles[1]} is receiving an upstream DHCP offer: the cables may be swapped.")
+            if self.p["network_mode"] == "wan-lan":
+                ports = [{"name": n["name"], "link": bool(S.carrier(n["name"])), "ip": S.nic_ip(n["name"])} for n in S.list_nics()]
+                out += [x for x in port_problems(self.roles(), self.opts(), ports) if x not in out]
             st = ND.load_state(self.root + ND.STATE_FILE.lstrip("/"))
             out += [x for x in st.get("problems", []) if x not in out]
             bad = ND.dhcpcd_problems(S.read(self.root + "etc/dhcpcd.conf"), self.lan_ports())
@@ -1167,7 +1241,7 @@ class Console:
         subprocess.run(["ping", "-c", "4", "-W", "2", h])
 
     def shell(self):
-        self.say("Root shell. Type 'exit' to return to the console menu.")
+        self.say("Root shell. Type exit to return to the console menu.")
         env = dict(os.environ, CONSOLE_MENU_INNER="1")
         subprocess.run(["/bin/bash", "-l"], env=env)
 
