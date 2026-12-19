@@ -1090,6 +1090,7 @@ pub struct Loaded {
     pub rpz_wild: bool,
 }
 
+#[cfg(feature = "segmentation")]
 pub(crate) fn load_cached_pub(env: &LanEnv, l: &List) -> Option<Loaded> {
     load_cached(env, l)
 }
