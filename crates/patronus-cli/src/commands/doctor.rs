@@ -106,13 +106,18 @@ pub async fn boot_verify(store: &ConfigStore, phases: Option<&[Phase]>) {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         r = sc::inspect(store).await;
         r.findings
-        .retain(|f| BOOT_IDS.contains(&f.id.as_str()) || f.id == "firewall");
+            .retain(|f| BOOT_IDS.contains(&f.id.as_str()) || f.id == "firewall");
     }
     sc::write_status(&r);
     announce(store, &r).await;
 }
 
-pub async fn run(db: Option<PathBuf>, repair: bool, bundle: bool, json: bool) -> anyhow::Result<()> {
+pub async fn run(
+    db: Option<PathBuf>,
+    repair: bool,
+    bundle: bool,
+    json: bool,
+) -> anyhow::Result<()> {
     let store = apply::open_store(db.as_deref()).await?;
     let mut r = sc::inspect(&store).await;
     if repair && !r.ok() {
@@ -258,7 +263,10 @@ pub fn make_bundle(r: &Report, dest: &Path) -> anyhow::Result<PathBuf> {
         "/var/log/patronus-dnsmasq.log",
     ] {
         if let Ok(t) = std::fs::read_to_string(p) {
-            put(&format!("files/{}", p.trim_start_matches('/')), &tail(&t, 400))?;
+            put(
+                &format!("files/{}", p.trim_start_matches('/')),
+                &tail(&t, 400),
+            )?;
         }
     }
     let cmds: [(&str, &str); 12] = [
@@ -339,6 +347,9 @@ mod tests {
             .output()
             .unwrap();
         let l = String::from_utf8_lossy(&l.stdout);
-        assert!(l.contains("/cmd/doctor.txt") && l.contains("/cmd/ip-addr.txt"), "{l}");
+        assert!(
+            l.contains("/cmd/doctor.txt") && l.contains("/cmd/ip-addr.txt"),
+            "{l}"
+        );
     }
 }

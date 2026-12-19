@@ -222,7 +222,11 @@ pub fn parse_addrs(text: &str) -> Vec<(String, Addr)> {
             continue;
         };
         let dev = dev.trim_end_matches(':').to_string();
-        let Some(ip) = cidr.split('/').next().and_then(|s| s.parse::<Ipv4Addr>().ok()) else {
+        let Some(ip) = cidr
+            .split('/')
+            .next()
+            .and_then(|s| s.parse::<Ipv4Addr>().ok())
+        else {
             continue;
         };
         // a configured address lives forever; a lease has a finite valid_lft (or the dynamic flag)
@@ -251,7 +255,11 @@ pub fn proc_ports(text: &str, tcp: bool) -> Vec<u16> {
         if tcp && f[3] != "0A" {
             continue; // only LISTEN
         }
-        if let Some(p) = f[1].rsplit(':').next().and_then(|h| u16::from_str_radix(h, 16).ok()) {
+        if let Some(p) = f[1]
+            .rsplit(':')
+            .next()
+            .and_then(|h| u16::from_str_radix(h, 16).ok())
+        {
             if !out.contains(&p) {
                 out.push(p);
             }
@@ -261,7 +269,9 @@ pub fn proc_ports(text: &str, tcp: bool) -> Vec<u16> {
 }
 
 fn read_trim(p: &str) -> Option<String> {
-    std::fs::read_to_string(p).ok().map(|s| s.trim().to_string())
+    std::fs::read_to_string(p)
+        .ok()
+        .map(|s| s.trim().to_string())
 }
 
 /// Ports that are worth showing: every NIC with a device behind it (physical or virtual-hardware), plus every port that has a role.
@@ -275,7 +285,9 @@ pub async fn read_ports(roles: &[(String, String)], cmd: &dyn Cmd) -> Vec<Port> 
     if let Ok(rd) = std::fs::read_dir("/sys/class/net") {
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().to_string();
-            let dev = std::path::Path::new("/sys/class/net").join(&n).join("device");
+            let dev = std::path::Path::new("/sys/class/net")
+                .join(&n)
+                .join("device");
             if n != "lo" && (dev.exists() || roles.iter().any(|(r, _)| *r == n)) {
                 names.push(n);
             }
@@ -340,12 +352,16 @@ pub async fn read_live(roles: &[(String, String)], inp: &Inputs) -> Live {
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
     // is an upstream DHCP server on the LAN port? (our own addresses are not "upstream")
-    let ours: Vec<Ipv4Addr> = ports.iter().flat_map(|p| p.addrs.iter().map(|a| a.ip)).collect();
-    let mut foreign_dhcp = Vec::new();
-    for p in ports
+    let ours: Vec<Ipv4Addr> = ports
         .iter()
-        .filter(|p| inp.lans.contains(&p.name) && !inp.dhcp_client_ports.contains(&p.name) && p.link != Some(false))
-    {
+        .flat_map(|p| p.addrs.iter().map(|a| a.ip))
+        .collect();
+    let mut foreign_dhcp = Vec::new();
+    for p in ports.iter().filter(|p| {
+        inp.lans.contains(&p.name)
+            && !inp.dhcp_client_ports.contains(&p.name)
+            && p.link != Some(false)
+    }) {
         let (dev, mac, ours) = (p.name.clone(), p.mac.clone(), ours.clone());
         let hit = tokio::task::spawn_blocking(move || {
             probe_dhcp(&dev, &mac, &ours, std::time::Duration::from_secs(5)).map(|s| (dev, s))
@@ -386,7 +402,11 @@ pub fn build_discover(mac: [u8; 6], xid: u32) -> Vec<u8> {
 
 /// The server identifier (option 54, else siaddr) of a DHCPOFFER with this xid.
 pub fn parse_offer(p: &[u8], xid: u32) -> Option<Ipv4Addr> {
-    if p.len() < 241 || p[0] != 2 || p[4..8] != xid.to_be_bytes() || p[236..240] != [99, 130, 83, 99] {
+    if p.len() < 241
+        || p[0] != 2
+        || p[4..8] != xid.to_be_bytes()
+        || p[236..240] != [99, 130, 83, 99]
+    {
         return None;
     }
     let (mut i, mut kind, mut sid) = (240, 0u8, None);
@@ -417,7 +437,10 @@ pub fn parse_offer(p: &[u8], xid: u32) -> Option<Ipv4Addr> {
 }
 
 fn parse_mac(s: &str) -> Option<[u8; 6]> {
-    let v: Vec<u8> = s.split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
+    let v: Vec<u8> = s
+        .split(':')
+        .filter_map(|h| u8::from_str_radix(h, 16).ok())
+        .collect();
     <[u8; 6]>::try_from(v).ok()
 }
 
@@ -465,7 +488,12 @@ pub fn udp68_payload(p: &[u8]) -> Option<&[u8]> {
 /// Ask for an address on `dev` and return the first server that is not `ours`. Blocking; call from `spawn_blocking`. Needs root.
 /// Raw packet socket on purpose: a client without an address sends from 0.0.0.0, and the offer of a server on another subnet (the
 /// swapped-cable case) would be dropped by reverse-path filtering and by the firewall before a UDP socket could see it.
-pub fn probe_dhcp(dev: &str, mac: &str, ours: &[Ipv4Addr], wait: std::time::Duration) -> Option<Ipv4Addr> {
+pub fn probe_dhcp(
+    dev: &str,
+    mac: &str,
+    ours: &[Ipv4Addr],
+    wait: std::time::Duration,
+) -> Option<Ipv4Addr> {
     struct Fd(i32);
     impl Drop for Fd {
         fn drop(&mut self) {
@@ -481,7 +509,10 @@ pub fn probe_dhcp(dev: &str, mac: &str, ours: &[Ipv4Addr], wait: std::time::Dura
     let proto = i32::from((libc::ETH_P_IP as u16).to_be());
     let fd = unsafe { libc::socket(libc::AF_PACKET, libc::SOCK_DGRAM, proto) };
     if fd < 0 {
-        eprintln!("dhcp probe on {dev}: socket: {}", std::io::Error::last_os_error());
+        eprintln!(
+            "dhcp probe on {dev}: socket: {}",
+            std::io::Error::last_os_error()
+        );
         return None;
     }
     let fd = Fd(fd);
@@ -491,7 +522,10 @@ pub fn probe_dhcp(dev: &str, mac: &str, ours: &[Ipv4Addr], wait: std::time::Dura
     sll.sll_ifindex = ifindex as i32;
     let sz = std::mem::size_of::<libc::sockaddr_ll>() as u32;
     if unsafe { libc::bind(fd.0, &sll as *const _ as *const libc::sockaddr, sz) } < 0 {
-        eprintln!("dhcp probe on {dev}: bind: {}", std::io::Error::last_os_error());
+        eprintln!(
+            "dhcp probe on {dev}: bind: {}",
+            std::io::Error::last_os_error()
+        );
         return None;
     }
     let mut dst = sll;
@@ -515,7 +549,10 @@ pub fn probe_dhcp(dev: &str, mac: &str, ours: &[Ipv4Addr], wait: std::time::Dura
                 )
             };
             if r < 0 {
-                eprintln!("dhcp probe on {dev}: send: {}", std::io::Error::last_os_error());
+                eprintln!(
+                    "dhcp probe on {dev}: send: {}",
+                    std::io::Error::last_os_error()
+                );
             }
             next_send = std::time::Instant::now() + std::time::Duration::from_millis(1200);
         }
@@ -596,7 +633,10 @@ pub fn dhcpcd_layout_problems(conf: &str, owned: &[String]) -> Vec<String> {
     }
     // a leftover ignored line is harmless once the global part does the job: only report it while it is all that is there
     if misplaced && !out.is_empty() {
-        out.push("a denyinterfaces line sits after an interface line, where dhcpcd ignores it".to_string());
+        out.push(
+            "a denyinterfaces line sits after an interface line, where dhcpcd ignores it"
+                .to_string(),
+        );
     }
     out
 }
@@ -617,7 +657,11 @@ pub fn check_roles(inp: &Inputs, live: &Live) -> Finding {
         let Some(lease) = p.upstream_lease() else {
             continue;
         };
-        let wan = inp.wans.first().map(String::as_str).unwrap_or("the WAN port");
+        let wan = inp
+            .wans
+            .first()
+            .map(String::as_str)
+            .unwrap_or("the WAN port");
         let wan_state = inp
             .wans
             .iter()
@@ -657,13 +701,16 @@ pub fn check_roles(inp: &Inputs, live: &Live) -> Finding {
             continue;
         }
         let wan_dead = inp.wans.iter().all(|w| {
-            live.ports
-                .iter()
-                .find(|p| &p.name == w)
-                .is_none_or(|p| p.link == Some(false) || p.upstream_lease().is_none() && !p.has_usable_addr())
+            live.ports.iter().find(|p| &p.name == w).is_none_or(|p| {
+                p.link == Some(false) || p.upstream_lease().is_none() && !p.has_usable_addr()
+            })
         });
         if wan_dead {
-            let wan = inp.wans.first().map(String::as_str).unwrap_or("the WAN port");
+            let wan = inp
+                .wans
+                .first()
+                .map(String::as_str)
+                .unwrap_or("the WAN port");
             return Finding::fail(
                 "roles",
                 "Cables or roles look swapped",
@@ -792,7 +839,9 @@ pub fn nft_allows_dhcp(nft: &str, lans: &[String]) -> bool {
             && !l.contains("daddr")
             && !l.contains("ct state")
             && !l.contains("meta ")
-            && l.split("accept").next().is_some_and(|m| !m.contains(" tcp ") && !m.contains(" udp ") && !m.contains(" icmp"));
+            && l.split("accept").next().is_some_and(|m| {
+                !m.contains(" tcp ") && !m.contains(" udp ") && !m.contains(" icmp")
+            });
         dhcp_port || blanket
     })
 }
@@ -978,15 +1027,17 @@ pub async fn record_event(
     if dup.is_some() {
         return Ok(false);
     }
-    sqlx::query("INSERT INTO system_events (ts, kind, subject, severity, detail) VALUES (?,?,?,?,?)")
-        .bind(now)
-        .bind(EVENT_KIND)
-        .bind(subject)
-        .bind(severity)
-        .bind(detail)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    sqlx::query(
+        "INSERT INTO system_events (ts, kind, subject, severity, detail) VALUES (?,?,?,?,?)",
+    )
+    .bind(now)
+    .bind(EVENT_KIND)
+    .bind(subject)
+    .bind(severity)
+    .bind(detail)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -1165,7 +1216,12 @@ mod tests {
         let mut i = inputs();
         i.dhcp_client_ports = vec!["enp2s0".into()];
         let live = Live {
-            ports: vec![port("enp2s0", "lan", true, vec![addr("10.0.2.15/24", true)])],
+            ports: vec![port(
+                "enp2s0",
+                "lan",
+                true,
+                vec![addr("10.0.2.15/24", true)],
+            )],
             ..Default::default()
         };
         assert!(check_roles(&i, &live).ok);
@@ -1184,7 +1240,10 @@ mod tests {
         let f = check_roles(&inputs(), &live);
         assert!(!f.ok, "{f:?}");
         assert!(f.detail.contains("10.0.2.2") && f.fix.contains("Swap the two network cables"));
-        assert!(check_dhcp_conflict(&inputs(), &live).ok, "the swap is reported once");
+        assert!(
+            check_dhcp_conflict(&inputs(), &live).ok,
+            "the swap is reported once"
+        );
         // WAN fine: not a swap, but two DHCP servers on one LAN
         live.ports[0] = port("enp1s0", "wan", true, vec![addr("10.0.2.15/24", true)]);
         assert!(check_roles(&inputs(), &live).ok);
@@ -1219,9 +1278,16 @@ mod tests {
         let l = o.len() - 8;
         o.truncate(l);
         o.extend_from_slice(&[53, 1, 2, 54, 4, 10, 0, 2, 2, 255]);
-        assert_eq!(parse_offer(&o, 0x1234_5678), Some("10.0.2.2".parse().unwrap()));
+        assert_eq!(
+            parse_offer(&o, 0x1234_5678),
+            Some("10.0.2.2".parse().unwrap())
+        );
         assert_eq!(parse_offer(&o, 1), None);
-        assert_eq!(parse_offer(&d, 0x1234_5678), None, "a request is not an offer");
+        assert_eq!(
+            parse_offer(&d, 0x1234_5678),
+            None,
+            "a request is not an offer"
+        );
     }
 
     #[test]
@@ -1240,7 +1306,12 @@ mod tests {
     #[test]
     fn link_local_lan_is_no_address() {
         let live = Live {
-            ports: vec![port("enp2s0", "lan", true, vec![addr("169.254.3.4/16", false)])],
+            ports: vec![port(
+                "enp2s0",
+                "lan",
+                true,
+                vec![addr("169.254.3.4/16", false)],
+            )],
             ..Default::default()
         };
         let f = check_lan_address(&inputs(), &live);
@@ -1252,13 +1323,21 @@ mod tests {
     #[test]
     fn dhcpcd_layout_catches_the_installer_mistakes() {
         let own = vec!["enp2s0".to_string()];
-        assert!(dhcpcd_layout_problems("noipv4ll\ndenyinterfaces enp2s0\ninterface enp2s0\nstatic ip_address=1.1.1.1/24\n", &own).is_empty());
-        let bad = "duid\ninterface enp2s0\nstatic ip_address=192.168.1.1/24\ndenyinterfaces enp2s0\n";
+        assert!(dhcpcd_layout_problems(
+            "noipv4ll\ndenyinterfaces enp2s0\ninterface enp2s0\nstatic ip_address=1.1.1.1/24\n",
+            &own
+        )
+        .is_empty());
+        let bad =
+            "duid\ninterface enp2s0\nstatic ip_address=192.168.1.1/24\ndenyinterfaces enp2s0\n";
         let p = dhcpcd_layout_problems(bad, &own);
         assert_eq!(p.len(), 3, "{p:?}");
         assert!(dhcpcd_layout_problems(bad, &[]).is_empty());
         let fixed = "noipv4ll\ndenyinterfaces enp2s0\ninterface enp2s0\nstatic ip_address=192.168.1.1/24\ndenyinterfaces enp2s0\n";
-        assert!(dhcpcd_layout_problems(fixed, &own).is_empty(), "an ignored leftover line is harmless");
+        assert!(
+            dhcpcd_layout_problems(fixed, &own).is_empty(),
+            "an ignored leftover line is harmless"
+        );
         assert!(dhcpcd_layout_problems("noipv4ll\ndenyinterfaces enp*\n", &own).is_empty());
     }
 
@@ -1272,7 +1351,9 @@ mod tests {
         assert!(!check_dhcp_firewall(&i, &live).ok);
         live.nft = "table inet patronus {\n chain input {\n  iifname enp2s0 udp dport { 67, 68 } accept\n }\n}\n".into();
         assert!(check_dhcp_firewall(&i, &live).ok);
-        live.nft = "table inet patronus {\n chain input {\n  iifname enp2s0 udp dport 67 accept\n }\n}\n".into();
+        live.nft =
+            "table inet patronus {\n chain input {\n  iifname enp2s0 udp dport 67 accept\n }\n}\n"
+                .into();
         assert!(check_dhcp_firewall(&i, &live).ok);
         live.nft = "table inet patronus {\n chain input {\n  tcp dport 22 accept\n }\n}\n".into();
         assert!(!check_dhcp_firewall(&i, &live).ok);
@@ -1295,12 +1376,20 @@ mod tests {
     #[test]
     fn rendered_text_has_no_quote_characters() {
         let live = Live {
-            ports: vec![port("enp2s0", "lan", true, vec![addr("169.254.3.4/16", false)])],
+            ports: vec![port(
+                "enp2s0",
+                "lan",
+                true,
+                vec![addr("169.254.3.4/16", false)],
+            )],
             ..Default::default()
         };
         let r = evaluate(&inputs(), &live);
         let t = render_text(&r);
-        assert!(!t.contains('\'') && !t.contains('"') && !t.contains('`'), "{t}");
+        assert!(
+            !t.contains('\'') && !t.contains('"') && !t.contains('`'),
+            "{t}"
+        );
         assert!(!t.contains("169.254"), "{t}");
         assert!(t.contains("FAIL") && t.contains("PASS"));
         for l in r.console_lines() {

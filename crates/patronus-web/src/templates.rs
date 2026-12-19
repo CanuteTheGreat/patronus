@@ -974,7 +974,10 @@ mod tests {
         );
         assert!(h.contains("enp0s3") && h.contains("down"), "{h}");
         // per-port link, speed and MAC are on the dashboard; no setup problem = no banner
-        assert!(h.contains("up 1000 Mb/s full") && h.contains("52:54:00:12:34:56"), "{h}");
+        assert!(
+            h.contains("up 1000 Mb/s full") && h.contains("52:54:00:12:34:56"),
+            "{h}"
+        );
         assert!(!h.contains(r#"id="setup-alerts""#), "{h}");
         // the swapped-roles warning is a banner with the exact fix
         t.setup_alerts = vec![DashAlert {

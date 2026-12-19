@@ -1478,9 +1478,15 @@ impl Watcher {
             None => {
                 let booting = std::fs::read_to_string("/proc/uptime")
                     .ok()
-                    .and_then(|u| u.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()))
+                    .and_then(|u| {
+                        u.split_whitespace()
+                            .next()
+                            .and_then(|v| v.parse::<f64>().ok())
+                    })
                     .is_some_and(|u| u < 900.0);
-                let all = events(&store, 0, Some(kind), 1000).await.unwrap_or_default();
+                let all = events(&store, 0, Some(kind), 1000)
+                    .await
+                    .unwrap_or_default();
                 let newest = all.last().map(|e| e.id).unwrap_or(0);
                 if booting {
                     let cut = std::time::SystemTime::now()
@@ -1496,7 +1502,9 @@ impl Watcher {
                 return;
             }
         };
-        let fresh = events(&store, after, Some(kind), 100).await.unwrap_or_default();
+        let fresh = events(&store, after, Some(kind), 100)
+            .await
+            .unwrap_or_default();
         for e in fresh {
             self.last_setup = Some(e.id);
             deliver(store.clone(), e).await;
