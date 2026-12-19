@@ -60,6 +60,9 @@ pub enum ResourceKind {
     /// Settings of a signed plugin: `metadata.name` is the plugin, `spec` is
     /// `{setting: value}` (validated against the plugin's own schema).
     PluginSettings,
+    /// Per-group DNS filtering policy: which lists apply, rules, who uses it
+    /// (`spec` is a free-form object, see docs/DNS-FILTERING.md "Per-group filtering").
+    DnsPolicy,
 }
 
 /// Resource metadata
@@ -446,7 +449,8 @@ impl ConfigParser {
                 | ResourceKind::IpsecRoadWarrior
                 | ResourceKind::User
                 | ResourceKind::Group
-                | ResourceKind::PluginSettings,
+                | ResourceKind::PluginSettings
+                | ResourceKind::DnsPolicy,
                 ResourceSpec::Generic(v),
             ) if v.is_object() => {}
             _ => {

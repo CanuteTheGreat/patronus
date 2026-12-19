@@ -154,6 +154,11 @@ that are not finished are listed separately under
   counts, an allow list (name, wildcard, regular expression) and a query log
   with Block and Allow buttons; routers with little RAM get the same lists as
   dnsmasq entries, capped by the board (docs/DNS-FILTERING.md). [C1204]
+- Per-group DNS filtering: a policy chooses which lists filter a device (none, standard = the global selection and the
+  default, strict, or your own), a device's policy beats its group's, every list is loaded once however many policies use
+  it, and a client is followed across DHCP leases and IPv6 addresses without restarting Unbound; the page has a "test this
+  device" lookup that names the list that blocked a name; the dnsmasq router tier filters for everyone and says so
+  (docs/DNS-FILTERING.md, "Per-group filtering"). [C1385]
 - The NTP page serves time to the LAN with chrony; dynamic DNS publishes
   the WAN address to a provider and re-checks it every 5 minutes. [C26]
 - Inbound access survives a failover to a backup line behind carrier-grade

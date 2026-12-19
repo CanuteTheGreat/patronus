@@ -30,8 +30,11 @@ seg_upgrade_checks() { # DB LABEL
   [ "$(sqlite3 "$db" "SELECT count(*) FROM seg_devices")" = 0 ] || nl_fail "$2: the upgrade invented segmentation devices"
   [ "$(sqlite3 "$db" "SELECT count(*) FROM seg_groups WHERE name IN ('home','quarantine') AND builtin=1")" = 2 ] \
     || nl_fail "$2: built-in groups (home, quarantine) not seeded"
-  [ "$(sqlite3 "$db" "SELECT count(*) FROM seg_time_policies") $(sqlite3 "$db" "SELECT count(*) FROM seg_dns_policies") $(sqlite3 "$db" "SELECT count(*) FROM seg_wifi_networks")" = "0 0 0" ] \
+  [ "$(sqlite3 "$db" "SELECT count(*) FROM seg_time_policies") $(sqlite3 "$db" "SELECT count(*) FROM seg_dns_policies WHERE builtin=0") $(sqlite3 "$db" "SELECT count(*) FROM seg_wifi_networks")" = "0 0 0" ] \
     || nl_fail "$2: policies/networks appeared out of nowhere"
+  # the per-group DNS filtering built-ins (migration 1385) are seeded, and only they: none / standard / strict
+  [ "$(sqlite3 "$db" "SELECT group_concat(name) FROM (SELECT name FROM seg_dns_policies WHERE builtin=1 ORDER BY name)")" = "none,standard,strict" ] \
+    || nl_fail "$2: built-in DNS policies (none, standard, strict) not seeded: $(sqlite3 "$db" 'SELECT name, builtin FROM seg_dns_policies')"
   # The upgrade must leave the setting exactly as the store had it: absent for a store that predates
   # the feature (v0.1.0 layout), and whatever the previous release itself seeded or the user chose
   # when that release already had it (a fresh install of the previous release gets it on).

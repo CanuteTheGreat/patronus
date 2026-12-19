@@ -102,6 +102,47 @@ mod dns_impl {
             Ok(())
         }
 
+        /// Policies with their effective lists, devices with the policy that answers them and how.
+        pub async fn dnspol_overview(&self) -> anyhow::Result<serde_json::Value> {
+            let env = patronus_network::lan::LanEnv::system();
+            let set = patronus_network::dns::settings(&self.store)
+                .await
+                .map_err(e)?;
+            let mode = set.effective_mode(&env).to_string();
+            patronus_network::dnspolicy::overview(&self.store, &env, &mode)
+                .await
+                .map_err(e)
+        }
+
+        /// What a name resolves to for a device/address/policy, and why.
+        pub async fn dnspol_test(
+            &self,
+            t: patronus_network::dnspolicy::Target,
+            name: &str,
+            qtype: &str,
+        ) -> anyhow::Result<serde_json::Value> {
+            let env = patronus_network::lan::LanEnv::system();
+            patronus_network::dnspolicy::explain(&self.store, &env, &t, name, qtype)
+                .await
+                .map_err(e)
+        }
+
+        /// The policy of every device that has none.
+        pub async fn dnspol_set_default(&self, policy: i64) -> anyhow::Result<()> {
+            let _g = self.edit.lock().await;
+            let what = "default DNS policy";
+            let before = seg_dns::default_policy(&self.store).await.map_err(e)?;
+            let snap = self.begin(what).await?;
+            seg_dns::set_default_policy(&self.store, policy)
+                .await
+                .map_err(e)?;
+            if let Err(err) = self.commit(what, snap, &["dns"]).await {
+                let _ = seg_dns::set_default_policy(&self.store, before.id).await;
+                return Err(err);
+            }
+            Ok(())
+        }
+
         pub async fn seg_dns_overview(&self) -> anyhow::Result<serde_json::Value> {
             let s = &*self.store;
             let policies = seg_dns::list_policies(s).await.map_err(e)?;
@@ -154,6 +195,56 @@ mod dns_impl {
         v
     }
 
+    /// Follow the devices: when a lease changes hands or an IPv6 address shows up for a device of a
+    /// group with a DNS policy, re-map it. The resolver re-reads its config and keeps its cache
+    /// (`unbound-control reload_keep_cache`), no restart. Changes are batched: at most one re-read
+    /// per `PATRONUS_DNSMAP_MIN_SECS` (default 10).
+    pub fn spawn_dns_client_mapper(store: Arc<ConfigStore>, lan: Arc<LanManager>) {
+        tokio::spawn(async move {
+            let secs = std::env::var("PATRONUS_DNSMAP_TICK_SECS")
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+                .filter(|s| *s > 0)
+                .unwrap_or(5);
+            let min_gap = std::env::var("PATRONUS_DNSMAP_MIN_SECS")
+                .ok()
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(10);
+            let mut t = tokio::time::interval(std::time::Duration::from_secs(secs));
+            let env = patronus_network::lan::LanEnv::system();
+            let (mut last_apply, mut pending) = (0i64, false);
+            let mut last_err = String::new();
+            loop {
+                t.tick().await;
+                // nothing assigned: nothing to follow (and no `ip neigh` every few seconds)
+                if !patronus_network::dnspolicy::policies_differ(&store).await && !pending {
+                    continue;
+                }
+                match patronus_network::dnspolicy::refresh_map(&store, &env).await {
+                    Ok(changed) => {
+                        last_err.clear();
+                        pending |= changed;
+                    }
+                    Err(err) => {
+                        if last_err != err.to_string() {
+                            tracing::error!("DNS client map: {err}");
+                            last_err = err.to_string();
+                        }
+                        continue;
+                    }
+                }
+                let now = chrono::Utc::now().timestamp();
+                if pending && now - last_apply >= min_gap {
+                    pending = false;
+                    last_apply = now;
+                    if let Err(err) = lan.reapply("dns").await {
+                        tracing::warn!("DNS client map re-apply: {err}");
+                    }
+                }
+            }
+        });
+    }
+
     /// Last collector pass (for the status card).
     pub static LAST_INGEST: Mutex<Option<(i64, seg_dns::IngestStats)>> = Mutex::new(None);
 
@@ -200,7 +291,7 @@ mod dns_impl {
 }
 
 #[cfg(feature = "dns")]
-pub use dns_impl::{spawn_dns_log_collector, LAST_INGEST};
+pub use dns_impl::{spawn_dns_client_mapper, spawn_dns_log_collector, LAST_INGEST};
 
 // ---------------------------------------------------------------------------
 // parental time limits

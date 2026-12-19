@@ -585,6 +585,8 @@ mod dns_routes {
         pub blocked: Vec<BlockView>,
         pub ddns: Vec<DdnsView>,
         pub error: String,
+        /// per-group filtering policies exist (feature `segmentation`)
+        pub seg: bool,
     }
 
     pub async fn page(State(state): State<AppState>) -> Response {
@@ -686,6 +688,7 @@ mod dns_routes {
                 })
                 .collect(),
             error,
+            seg: cfg!(feature = "segmentation"),
         };
         render(t)
     }

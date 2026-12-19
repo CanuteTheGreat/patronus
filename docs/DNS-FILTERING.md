@@ -2,7 +2,8 @@
 
 The DNS page (DNS > Filter lists) blocks ads, trackers, malware and phishing names for the whole LAN with free,
 community-maintained lists. Claim C1204 in the README; proof in `ci/netlab/lane-s-dns-filter.sh` (real Unbound, real
-dnsmasq, real queries) and `ci/netlab/lane-s-dns-filter-ui.sh` (the page in Firefox).
+dnsmasq, real queries) and `ci/netlab/lane-s-dns-filter-ui.sh` (the page in Firefox). Per-group filtering (claim C1385) is
+proven by `ci/netlab/lane-s-dns-groups.sh` and `ci/netlab/lane-s-dns-groups-ui.sh`.
 
 ## What you get
 
@@ -103,6 +104,88 @@ existing `POST /api/dns/blocklist`.
 RPZ action per list (`action`): empty = the zone's own policy; `nxdomain`, `nodata`, `drop`, `passthru` or `disabled`
 (`disabled` logs and counts the hit but does not block: an "alert only" mode for a new list).
 
+## Per-group filtering
+
+"Some devices need heavy filtering, some need none." A **DNS policy** says which lists filter a device. Every group and
+every device can have one (a device's own policy beats its group's); a device with neither gets the **default policy**.
+
+### Policies
+
+| Policy | Filters with | Notes |
+|---|---|---|
+| `none` | nothing: no catalog list, no allow list, no hand-made block list | the device is never blocked by anything global |
+| `standard` | the global selection of this page (the lists that are switched on) | the default policy for every device |
+| `strict` | Hagezi Pro++, Hagezi TIF mini and Phishing Army, plus the family preset (adult and malware lists, safe search, DoH canary names) | the lists are subscribed switched off the first time a device uses it |
+| yours | `global`, `none`, or `custom`: the lists you tick (any subscribed list or catalog entry), optionally the family preset, your own block/allow/override rules and extra block-list URLs | |
+
+The three built-in policies cannot be deleted or renamed; `strict` can be edited. The default policy is a setting
+(`dns.default_policy`, a policy name; **Default policy** on the page).
+
+### How it works (Unbound, standard tier)
+
+- **One zone per list, loaded once.** Each list is one `rpz:` zone with `tags: "p1 p3"`: the policies whose lists include
+  it. Every client carries the tag of its policy (`access-control-tag`, `define-tag`). A zone nobody in use needs is not
+  loaded at all. Measured in the lab (`lane-s-dns-groups.sh`): a 120,000-name list used by Standard and a strict policy
+  is one zone; Unbound's memory did not grow when the second policy started to use it.
+- **A client is mapped by the address it has now**: its reserved IPv4, the IPv4 of its DHCP lease, and the IPv6
+  addresses the neighbour table shows for its MAC (only enrolled devices with a policy are mapped; link-local addresses
+  are skipped). The mapper task (`PATRONUS_DNSMAP_TICK_SECS`, default 5 s; one re-read per `PATRONUS_DNSMAP_MIN_SECS`,
+  default 10 s) rewrites the mapping when a lease or an address changes. The resolver re-reads its config with
+  `unbound-control reload_keep_cache`: no restart, the cache stays. Clients nobody mapped (not enrolled) get the default
+  policy, so the default also covers a new device until you enrol it.
+- **Rules, family preset and extra URLs** are the existing per-policy `view:` (device segmentation, "DNS policy"). A
+  policy that only follows the global selection needs no view. A policy's own **allow rules** also get an RPZ passthru
+  zone of their own, so they beat that policy's lists.
+- Devices with a policy that filters are redirected to the router's resolver (port 53) and refused DNS-over-TLS (853),
+  IPv4 and IPv6. A `none` policy is left alone. DoH cannot be blocked reliably.
+- **Test this device** (DNS > Filtering policies) asks the resolver as that device would be asked, from a loopback
+  address bound to its policy, and names the list or rule that decided (`/api/dns-policy/test`).
+- Blocked answers are counted per policy (`dnsf_policy_hits`), next to the per-list counts. Answers given in the second between a mapping change and unbound re-reading it are counted for the new policy; the counts are for orientation, not billing. Unbound keeps an RPZ zone's tags across a reload, so a change in which policies use a list restarts unbound once (cold cache); moving a client or a group between policies that already use the lists does not.
+
+### Router tier (dnsmasq): filters for everyone
+
+The dnsmasq forwarder has one `address=` set for every client, and no way to scope it by client. Per-group filtering needs
+two or more resolver instances plus client steering, which does not fit the RAM of the boards that run the router tier (a
+128 MB board already has its name limit cut to 90,000). So on the router tier **every device gets the global selection**,
+whatever its policy: the DNS page says so in the Filtering policies card, and the applier warns when a group or device has
+a policy. Switch DNS to resolver mode (Unbound) for per-group filtering. The lane proves both sides.
+
+### Setting it up
+
+1. DNS > Filter lists: subscribe to the lists you want (that is `standard`).
+2. DNS > Filtering policies: pick a policy for each group or device in "Who gets which policy" (or create one; tick the
+   lists it should use).
+3. Check it with **Test this device**.
+
+### GitOps
+
+```yaml
+apiVersion: patronus.firewall/v1
+kind: DnsPolicy
+metadata: {name: kids}
+spec:
+  description: Kids' devices
+  lists_mode: custom          # global | none | custom
+  lists: [hagezi-pro-plus, phishing-army]
+  family: true                # safe search + adult lists
+  use_allow: true
+  rules:                      # authoritative: what is not listed is removed
+    - {action: block, domain: games.example}
+    - {action: allow, domain: school.example}
+  groups: [kids]              # authoritative: groups that use it
+  devices: []
+  default: false
+```
+Removing the file deletes a policy of your own; a built-in one goes back to what it ships as.
+
+### API
+
+`GET /api/dns-policy/overview` (policies with their effective lists, blocked counts, devices with the policy that answers
+them and the addresses mapped), `GET /api/dns-policy/test?device=ID|ip=ADDR|policy=ID&name=NAME[&type=A|AAAA]`,
+`POST /api/dns-policy/default {"policy_id": N}`; policies, rules and assignments are the existing
+`/api/segmentation/dns/policies`, `.../rules` and `/api/segmentation/dns/assign`. Tables: `seg_dns_policies`
+(`lists_mode`, `use_allow`, `builtin`), `seg_dns_policy_lists`; measured: `dnsf_clientmap`, `dnsf_policy_hits`.
+
 ## Packaging
 
 USE=dns (and USE=unbound for the resolver). `net-dns/unbound` must be >= 1.13 (RPZ logging and action overrides) and
@@ -112,9 +195,9 @@ its output to `/var/log/unbound/unbound.log`; under OpenRC unbound writes the fi
 
 ## Limits, said once
 
-- RPZ applies to every client of the resolver. Per-device and per-group policies (device segmentation) keep their own
-  views and block lists; the RPZ lists are not repeated inside those views.
-- Unbound reloads (restarts) when a zone changed, about 3 s for 150,000 names; queries during the restart are retried by
-  clients.
+- Without per-group policies RPZ applies to every client of the resolver. With them, a zone applies to the clients whose
+  policy uses its list (see "Per-group filtering").
+- Unbound re-reads its config (`unbound-control reload_keep_cache`: no restart, the cache stays) when a zone, a policy or
+  a client mapping changed; only a change of the listen addresses or upstreams restarts it.
 - A list changes only at its refresh time; "Refresh all now" downloads at once.
 - The query log stores answers (rcode) and the list that blocked a query, not the query's answers.

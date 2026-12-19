@@ -147,7 +147,7 @@ def main():
                 tables = p2.evaluate(
                     """() => [...document.querySelectorAll('.dnsf-scroll')].map(s => ({ok: s.scrollWidth >= s.clientWidth, tab: s.getAttribute('tabindex') === '0', role: s.getAttribute('role') === 'region'}))"""
                 )
-                check(len(tables) == 5 and all(t["tab"] and t["role"] for t in tables), "%s %s: five scroll regions, each focusable and labelled" % (tag, scheme))
+                check(len(tables) >= 5 and all(t["tab"] and t["role"] for t in tables), "%s %s: the scroll regions (%d), each focusable and labelled" % (tag, scheme, len(tables)))
                 bg = p2.evaluate("() => getComputedStyle(document.body).backgroundColor")
                 lum = sum(int(x) for x in bg[bg.index("(") + 1:bg.index(")")].split(",")[:3]) / 3
                 check((lum < 90) == (scheme == "dark"), "%s %s: the page follows the colour scheme (%s)" % (tag, scheme, bg))
