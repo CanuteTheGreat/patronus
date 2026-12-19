@@ -22,11 +22,11 @@ class Netfix(unittest.TestCase):
         self.assertEqual(read(os.path.join(PKG, "files", "net", "live-netfix.service")), read(os.path.join(COMMON, "usr/lib/systemd/system/live-netfix.service")))
 
     def test_the_ebuild_installs_and_enables_both_inits(self):
-        e = read(os.path.join(PKG, "patronus-motd-1-r3.ebuild"))
+        e = read(os.path.join(PKG, "patronus-motd-1-r4.ebuild"))
         for w in ("net/netdiag.py", "net/netfix.py", "net/consolemenu.py", "live-netfix.initd", "live-netfix.service", "rc-update -q add live-netfix boot",
                   "multi-user.target.wants/live-netfix.service", "liveinst.netfix"):
             self.assertIn(w, e)
-        self.assertFalse(os.path.exists(os.path.join(PKG, "patronus-motd-1-r2.ebuild")))
+        self.assertFalse(os.path.exists(os.path.join(PKG, "patronus-motd-1-r3.ebuild")))
 
 
 if __name__ == "__main__":
