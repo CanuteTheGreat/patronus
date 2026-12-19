@@ -1,0 +1,13 @@
+#!/usr/bin/python3
+# patronus-be: ZFS boot environments (snapshot / rollback / kernels). `horcrux-be`, the name older installs and scripts know, is a symlink to this.
+# The package's copy of the program (net-firewall/patronus ships it, so `emerge` updates it) wins over the installer's own copy, which is written once.
+import os
+import sys
+
+if os.path.exists("/usr/lib/patronus-be/be.py"):
+    sys.path.insert(0, "/usr/lib/patronus-be")
+    from be import main
+else:
+    sys.path.insert(0, "/usr/lib/live-installer")
+    from liveinst.be import main
+sys.exit(main())

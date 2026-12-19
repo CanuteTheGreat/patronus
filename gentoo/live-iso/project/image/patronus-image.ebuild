@@ -102,6 +102,15 @@ src_install() {
 		newins guest-agent/guest-tools.conf guest-tools.conf
 	fi
 
+	# boot environments (ZFS installs): the tool is patronus-be; horcrux-be stays as a symlink so older scripts and the kernel-install hook of an
+	# existing install keep working. The program (be.py, one copy with the installer's) lives here so `emerge` updates it on installed routers (Portage replaces the installer's plain /usr/bin/horcrux-be file with the symlink).
+	if [[ -f be/be.py && -f be/patronus-be ]]; then
+		insinto /usr/lib/patronus-be
+		doins be/be.py
+		dobin be/patronus-be
+		dosym patronus-be /usr/bin/horcrux-be
+	fi
+
 	for f in files/*.service files/*.timer; do
 		[[ -e ${f} ]] || continue
 		case ${f##*/} in patronus-dashboard.*) continue ;; esac
@@ -216,6 +225,7 @@ pkg_postinst() {
 			fi
 		done
 	fi
+	[[ -e ${EROOT}/usr/bin/patronus-be ]] && elog "Boot environments: patronus-be list|snapshot|rollback."
 	elog "Patronus ${PVR} installed. Update later with the normal Gentoo workflow:"
 	elog "  emerge --sync && emerge -avuUND --with-bdeps=y @world     (docs/UPDATING.md)"
 	elog "Changed defaults of /etc/patronus/*.toml are merged into your files automatically (patronus-cli config merge --status); there is nothing to etc-update there."

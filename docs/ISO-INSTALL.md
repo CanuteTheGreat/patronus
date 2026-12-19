@@ -20,7 +20,7 @@ Always verify: `sha256sum -c patronus-server-openrc-daily-x86_64.iso.sha256` (ru
 
 ### Image names
 
-`<product>-<desktop-env or "server">-<init>-<channel>-<arch>.iso` (one scheme for Horcrux and Patronus, defined in `gentoo/live-iso/common/image-name.sh`): Patronus ships `server` images (no desktop, a firewall appliance) with `openrc` or `systemd`, channel `daily` or a release tag, arch `x86_64` or `aarch64`.
+`<product>-<desktop-env or "server">-<init>-<channel>-<arch>.iso` (one scheme for every Errant Solutions image, defined in `gentoo/live-iso/common/image-name.sh`): Patronus ships `server` images (no desktop, a firewall appliance) with `openrc` or `systemd`, channel `daily` or a release tag, arch `x86_64` or `aarch64`.
 Old names keep working: the product-domain URL of `patronus-daily-<arch>.iso` (and its `.sha256` / `-test-evidence.tgz`) and of `patronus-<tag>-<arch>.iso` answers **301** to the new name.
 
 | old name | new name |
@@ -331,7 +331,7 @@ keeps the box reachable. Installer unit tests: `gentoo/live-iso/common/tests/tes
 
 ## File system and disk encryption
 
-Owner rule for Patronus and Horcrux installers: **ZFS is the default root file system, XFS the automatic fallback, ext4 only a manual choice.**
+Owner rule for the installer: **ZFS is the default root file system, XFS the automatic fallback, ext4 only a manual choice.**
 
 | situation | what the installer proposes |
 |---|---|
@@ -344,8 +344,7 @@ The disk page shows *why* it proposed its choice ("XFS instead of ZFS: only 4.0 
 (no swap partition, no swap file, no swap zvol): compressed RAM (zram) is the only swap, on every file system.
 
 **ZFS layout.** ESP/BIOS-boot + `/boot` (ext4, GRUB reads it; ZFS cannot be read by GRUB when encrypted) + the pool. Datasets are
-boot-environment friendly: `rpool/ROOT/horcrux` is the root boot environment (the dataset and tool keep the shared installer's name; `patronus-be` is an alias of
-`horcrux-be`), `home`, `var/log`, `var/lib/*` are shared datasets. `horcrux-be snapshot|create|rollback|activate` manages boot environments; every
+boot-environment friendly: `rpool/ROOT/patronus` is the root boot environment (installs made before the dataset took this name keep their original dataset name; the menu always shows Patronus), `home`, `var/log`, `var/lib/*` are shared datasets. `patronus-be snapshot|create|rollback|activate` manages boot environments; every
 `emerge` run first takes an automatic snapshot, and kernels are kept per boot environment in `/boot/be/<name>/` with a static `grub.cfg`.
 ZFS uses lz4/zstd compression, `ashift=12`, autotrim.
 
@@ -551,9 +550,9 @@ stays unset, and the answer is one readable sentence ("Setup was not applied and
 
 ## Shared installer source
 
-`build/live-iso/common` in Horcrux is the master; Patronus `gentoo/live-iso/common` is a vendored copy.
-`sync-common.sh --write-hash` (Horcrux, after editing) records `common/TREE.sha256`; `sync-common.sh --from <horcrux checkout>`
-(Patronus) copies it. CI runs `--check` in both repos (and `--upstream` in Patronus) before the unit tests, so hand edits or a
+The shared installer's master copy lives in the sibling Errant Solutions project (`build/live-iso/common`); `gentoo/live-iso/common` here is a vendored copy.
+`sync-common.sh --write-hash` (in the master, after editing) records `common/TREE.sha256`; `sync-common.sh --from <master checkout>`
+(here) copies it. Anything product-specific (command names such as `patronus-be`, titles) comes from `/etc/live-installer/profile.toml`, never from common/. CI runs `--check` in both repos (and `--upstream` in Patronus) before the unit tests, so hand edits or a
 stale copy are caught.
 
 ## Known gaps

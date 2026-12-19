@@ -21,7 +21,7 @@ files in lockdown, so with Secure Boot on the boot menu is the plain text menu (
 The project certificate: `O=Errant Solutions, CN=Errant Solutions Secure Boot Signing 2026`,
 SHA-256 fingerprint `3A:01:89:A4:34:1D:94:13:63:03:E2:51:26:EB:6A:64:4D:C0:E6:84:9A:CE:8C:EC:E7:E8:AC:17:D2:5E:E0:CE`.
 It ships on every medium as `ENROLL_THIS_KEY_IN_MOKMANAGER.cer` and in the source tree as
-`gentoo/live-iso/common/boot/secureboot/signing.crt`. Patronus and Horcrux use the same certificate, so enrolling it once
+`gentoo/live-iso/common/boot/secureboot/signing.crt`. All Errant Solutions images use the same certificate, so enrolling it once
 covers both.
 
 ## First boot of the ISO with Secure Boot on (one time)
@@ -60,7 +60,7 @@ the installer's last page, then **Reboot**. Skipping it is safe: the system stil
 install prints a warning while the key is not enrolled, and `mokutil --import /etc/secureboot/machine.der` queues
 it again. Boot environments keep older kernels as automatic fallbacks.
 
-Multi-disk ZFS installs copy the signed ESP files to every disk (`horcrux-boot-sync`), each pointing at its own `/boot` copy.
+Multi-disk ZFS installs copy the signed ESP files to every disk (the boot-sync helper), each pointing at its own `/boot` copy.
 
 ### Configuration
 

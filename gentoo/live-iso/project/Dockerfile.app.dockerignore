@@ -5,3 +5,5 @@ gentoo/iso
 **/target
 !gentoo/live-iso/common/check-cpu-baseline.py
 !gentoo/live-iso/project/image/patronus-image.ebuild
+!gentoo/live-iso/project/be/patronus-be
+!gentoo/live-iso/common/overlay/usr/lib/live-installer/liveinst/be.py

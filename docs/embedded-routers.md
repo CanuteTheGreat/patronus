@@ -1185,7 +1185,7 @@ smaller set and is unchanged.
 
 Web login on the router tier reads `/etc/passwd`, `/etc/group` and `/etc/shadow` in-process (`PATRONUS_AUTH_BACKEND=shadow` in
 `embedded.env`, enforced by `check-rootfs.sh`) instead of going through `pam_unix`. Reason: the image's libc is musl, whose
-`crypt()` cannot check yescrypt (`$y$`), the hash Gentoo, Debian and Fedora write, so a password copied from a Horcrux or
+`crypt()` cannot check yescrypt (`$y$`), the hash Gentoo, Debian and Fedora write, so a password copied from a Debian, Fedora or
 Gentoo host was refused. The shadow backend verifies md5-crypt, sha256/512-crypt, bcrypt and yescrypt in pure Rust (the
 RustCrypto `yescrypt` crate; a `$y$j9T$` hash needs about 16 MiB while it is checked, inside the root broker, one at a time).
 Locked, empty, expired, damaged and unknown-scheme hashes never verify. Unit tests use hashes made by libxcrypt's `crypt(3)`;

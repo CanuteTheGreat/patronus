@@ -24,7 +24,7 @@ OV_URI=${OV_URI:-git@git.canutethegreat.com:CanuteTheGreat/patronus-overlay.git}
 KEEP=${KEEP:-3}
 RELTAG=${RELTAG:-daily}
 # paths whose change changes the shipped product
-PRODUCT_PATHS=(crates Cargo.toml Cargo.lock gentoo/net-firewall gentoo/net-misc gentoo/acct-user gentoo/acct-group gentoo/sec-keys gentoo/live-iso/project)
+PRODUCT_PATHS=(crates Cargo.toml Cargo.lock gentoo/net-firewall gentoo/net-misc gentoo/acct-user gentoo/acct-group gentoo/sec-keys gentoo/live-iso/project gentoo/live-iso/common/overlay/usr/lib/live-installer/liveinst/be.py)
 
 ver() { sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1; }
 overlay_fetch() { # prints the overlay tip commit (empty when the repository is unreachable)

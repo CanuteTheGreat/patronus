@@ -18,6 +18,7 @@ RUN --mount=type=cache,target=/cache/target --mount=type=cache,target=/usr/local
     python3 gentoo/live-iso/common/check-cpu-baseline.py $P/payload/bin/patronus-cli $P/payload/bin/patronus-web $P/payload/bin/patronus-install; \
     ver=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1); [ -n "$ver" ]; \
     cp -a gentoo/net-firewall/patronus/files/. $P/payload/files/; \
+    mkdir -p $P/payload/be; cp gentoo/live-iso/project/be/patronus-be gentoo/live-iso/common/overlay/usr/lib/live-installer/liveinst/be.py $P/payload/be/; \
     cp -a gentoo/acct-group gentoo/acct-user gentoo/sec-keys $P/repo/; \
     cp -a gentoo/net-misc $P/repo/; \
     cp -a gentoo/net-firewall/patronus-motd $P/repo/net-firewall/; \
