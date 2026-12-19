@@ -78,6 +78,7 @@ nochars() { # plain words only: no quote characters, no link-local address in an
   if grep -q "[\`'\"]" "$NL_T/doctor.out"; then cat "$NL_T/doctor.out"; nl_fail "$1: doctor output has a quote or backtick character"; fi
   if grep -q '169\.254' "$NL_T/doctor.out"; then cat "$NL_T/doctor.out"; nl_fail "$1: doctor output shows a 169.254 address"; fi
 }
+wan_nocarrier() { [[ "$(R ip link show $NL_WAN_IF)" == *NO-CARRIER* ]]; }
 nl_events() { sqlite3 "$DB" "select detail from system_events where kind='setup_check' and subject='$1'"; }
 box_up() { # a fresh kernel (every daemon of the old boot is gone), dhcpcd manager first (it provides net), nothing on the LAN port yet
   pkill -x dnsmasq 2>/dev/null || true; pkill -x unbound 2>/dev/null || true; pkill -x dhcpcd 2>/dev/null || true
@@ -126,7 +127,7 @@ ISP ip link set up0 down
 C ip addr add 10.77.0.1/24 dev lan0
 C bash -c "exec -a nl-upstream-dhcp dnsmasq --conf-file=/dev/null --no-ping --no-daemon --no-resolv --no-hosts --user=root --bind-interfaces --interface=lan0 --listen-address=10.77.0.1 --except-interface=lo --port=0 --dhcp-range=10.77.0.50,10.77.0.60,1h --dhcp-option=3,10.77.0.1 --pid-file=/tmp/nl-upstream-dhcp.pid --dhcp-leasefile=/tmp/nl-upstream-dhcp.leases" >"$NL_T/nl-upstream-dhcp.log" 2>&1 &
 sleep 1
-for _ in $(seq 1 50); do R ip link show $NL_WAN_IF | grep -q 'NO-CARRIER' && break; sleep 0.2; done
+for _ in $(seq 1 50); do wan_nocarrier && break; sleep 0.2; done
 doctor
 want "FAIL  Cables or roles look swapped" "swapped cables"
 want "Swap the two network cables so the internet cable is in $NL_WAN_IF and your own network is in $NL_LAN_IF" "swapped cables"
@@ -140,14 +141,14 @@ nl_ok "swapped cables: doctor says so with the exact fix, the roles stay as they
 rm -f /run/patronus/setup-status.json; sqlite3 "$DB" "delete from system_events"
 late_pass || true
 grep -q "Cables or roles look swapped" "$NL_OUT" || { cat "$NL_OUT"; nl_fail "the boot pass was silent about the swapped cables"; }
-nl_events roles | grep -q "Cables or roles look swapped" || nl_fail "the boot pass recorded no event for the swapped cables"
+[[ "$(nl_events roles)" == *"Cables or roles look swapped"* ]] || nl_fail "the boot pass recorded no event for the swapped cables"
 [ -s /run/patronus/setup-status.json ] && grep -q '"roles"' /run/patronus/setup-status.json || nl_fail "boot pass wrote no status for the console"
 nl_ok "swapped cables: the boot pass says so on its own and records the event"
 # the user fixes it (cables back): doctor is happy again
 pkill -f 'nl-upstream-dhcp' 2>/dev/null || true
 C ip addr del 10.77.0.1/24 dev lan0
 ISP ip link set up0 up
-for _ in $(seq 1 50); do R ip link show $NL_WAN_IF | grep -q 'NO-CARRIER' || break; sleep 0.2; done
+for _ in $(seq 1 50); do wan_nocarrier || break; sleep 0.2; done
 doctor
 want "PASS  WAN and LAN roles match what the ports see" "cables back"
 nl_ok "cables back: PASS again"
