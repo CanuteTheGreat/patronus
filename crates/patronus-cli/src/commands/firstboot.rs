@@ -425,6 +425,23 @@ pub(crate) fn dhcpcd_static_v4(
     None
 }
 
+/// A permanent (not DHCP-leased, not link-local) IPv4 address from `ip -4 -o addr show dev <lan>` output: somebody already
+/// configured the port, so Patronus keeps that address instead of inventing one.
+pub(crate) fn kernel_static_v4(ip_out: &str) -> Option<patronus_network::ipnetwork::IpNetwork> {
+    ip_out.lines().find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        let n: patronus_network::ipnetwork::IpNetwork = f
+            .get(f.iter().position(|w| *w == "inet")? + 1)?
+            .parse()
+            .ok()?;
+        let std::net::IpAddr::V4(a) = n.ip() else {
+            return None;
+        };
+        (!a.is_link_local() && !a.is_loopback() && !f.contains(&"dynamic") && !f.contains(&"host"))
+            .then_some(n)
+    })
+}
+
 /// First `192.168.N.1/24` that overlaps none of `taken` (N = 1 first: the usual router default).
 pub(crate) fn default_lan(
     taken: &[patronus_network::ipnetwork::IpNetwork],
@@ -504,8 +521,18 @@ pub async fn heal_lan(store: &ConfigStore) -> anyhow::Result<Option<String>> {
         .filter(|c| c.starts_with('/'))
         .unwrap_or_else(|| patronus_network::system_dhcpcd::DEFAULT_CONF.to_string());
     let conf = std::fs::read_to_string(conf_file).unwrap_or_default();
+    let kernel = std::process::Command::new("ip")
+        .args(["-4", "-o", "addr", "show", "dev", &lan])
+        .output()
+        .ok()
+        .and_then(|o| kernel_static_v4(&String::from_utf8_lossy(&o.stdout)));
+    let mut adopted_kernel = false;
     let (addr, why) = match dhcpcd_static_v4(&conf, &lan) {
         Some(a) => (a, "the installer's static address"),
+        None if kernel.is_some() => {
+            adopted_kernel = true;
+            (kernel.unwrap(), "the address already on the port")
+        }
         None => {
             let mut taken: Vec<patronus_network::ipnetwork::IpNetwork> = cfg
                 .interfaces
@@ -550,7 +577,7 @@ pub async fn heal_lan(store: &ConfigStore) -> anyhow::Result<Option<String>> {
             .await
             .map(|p| p.iter().any(|p| p.interface == lan))
             .unwrap_or(true);
-        if let (false, Some((st, en))) = (has_pool, pool_range(&addr)) {
+        if let (false, false, Some((st, en))) = (has_pool, adopted_kernel, pool_range(&addr)) {
             let ip = addr.ip().to_string();
             let pool = patronus_network::dhcp::PoolInput {
                 interface: lan.clone(),
@@ -594,6 +621,19 @@ mod tests {
         );
         assert!(dhcpcd_static_v4(c, "enp9s0").is_none());
         assert!(dhcpcd_static_v4("interface a\nstatic ip_address=169.254.1.1/16\n", "a").is_none());
+    }
+
+    #[test]
+    fn a_permanent_kernel_address_is_kept() {
+        let out = "2: eth1    inet 192.168.50.1/24 brd 192.168.50.255 scope global eth1\\       valid_lft forever preferred_lft forever\n";
+        assert_eq!(
+            kernel_static_v4(out).unwrap().to_string(),
+            "192.168.50.1/24"
+        );
+        let leased =
+            "2: eth1    inet 10.0.0.9/24 brd 10.0.0.255 scope global dynamic noprefixroute eth1\n";
+        assert!(kernel_static_v4(leased).is_none());
+        assert!(kernel_static_v4("2: eth1    inet 169.254.4.2/16 scope link eth1\n").is_none());
     }
 
     #[test]
