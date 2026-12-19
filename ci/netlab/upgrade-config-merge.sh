@@ -112,8 +112,10 @@ cmp -s "$(ls "$ST"/backups/patronus.toml.*.bak | head -1)" "$NL_T/live-before.to
 cmp -s "$BASE/patronus.toml" "$NEW/patronus.toml" || nl_fail "the merge base is not the new default"
 nl_ok "timestamped backup of the pre-update file; the new default is the next merge's base"
 nl_api_ok "System page report" GET /system/config-merge
-nl_json "$NL_OUT" "d['summary']" | grep -q '^configuration updated: [0-9]* keys added, [0-9]* kept, 0 conflicts$' || nl_fail "summary: $(cat "$NL_OUT")"
-nl_json "$NL_OUT" "[f['outcome']['diff'] for f in d['files']]" | grep -q 'enabled = false' || nl_fail "no diff in the report"
+SUMMARY=$(nl_json "$NL_OUT" "d['summary']")
+[[ $SUMMARY =~ ^configuration\ updated:\ [0-9]+\ keys\ added,\ [0-9]+\ kept,\ 0\ conflicts$ ]] || nl_fail "summary: $(cat "$NL_OUT")"
+DIFFS=$(nl_json "$NL_OUT" "[f['outcome']['diff'] for f in d['files']]")
+[[ $DIFFS == *'enabled = false'* ]] || nl_fail "no diff in the report"
 nl_ok "System page API: $(nl_json "$NL_OUT" "d['summary']"), with the diff"
 
 echo "=== 2. revert restores the files from before the update"
