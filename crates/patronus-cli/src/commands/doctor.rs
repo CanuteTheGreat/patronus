@@ -66,7 +66,7 @@ pub async fn boot_verify(store: &ConfigStore, phases: Option<&[Phase]>) {
     {
         return;
     }
-    let mut r = sc::inspect(store).await;
+    let mut r = sc::inspect_boot(store).await;
     r.findings
         .retain(|f| BOOT_IDS.contains(&f.id.as_str()) || f.id == "firewall");
     if r.repairable() {
@@ -104,7 +104,7 @@ pub async fn boot_verify(store: &ConfigStore, phases: Option<&[Phase]>) {
         }
         // daemons and addresses need a moment
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        r = sc::inspect(store).await;
+        r = sc::inspect_boot(store).await;
         r.findings
             .retain(|f| BOOT_IDS.contains(&f.id.as_str()) || f.id == "firewall");
     }

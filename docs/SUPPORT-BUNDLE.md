@@ -25,7 +25,7 @@ the two cables (or console option 1 to change roles).
 ## Boot pass
 
 At the end of every `patronus apply` that includes the services phase (not the early pass that defers daemons) Patronus runs the
-same checks, repairs once when something repairable fails (heal_lan, interfaces, firewall, daemons), checks again, and for what
+LAN and firewall checks, repairs once when something repairable fails (heal_lan, interfaces, firewall, daemons), checks again, and for what
 is still wrong it
 
 1. prints the line on the console (`/dev/console`, prefixed `patronus:`) and into the boot log,
@@ -33,6 +33,10 @@ is still wrong it
    otherwise `warning`; the same row is not written twice within an hour). `patronus-web` delivers these rows through the
    notification channels,
 3. writes `/run/patronus/setup-status.json`.
+
+Every boot checks LAN leases. When no WAN has both a usable address and a working link, boot also sends
+DHCP DISCOVER on connected LAN ports to detect swapped cables. With a working WAN the boot pass skips
+active discovery and omits the competing-server check. Run `patronus doctor` for a full scan.
 
 ## `/run/patronus/setup-status.json` (read by the console and the web UI)
 

@@ -108,8 +108,8 @@ pub struct Inputs {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Live {
     pub ports: Vec<Port>,
-    /// Some process has udp port 67 open.
-    pub udp67: bool,
+    /// Local IPv4 bindings from ss, including an optional %device.
+    pub dhcp_bindings: Vec<String>,
     /// Some process has port 53 open (udp or tcp).
     pub port53: bool,
     /// Listening tcp ports.
@@ -329,8 +329,51 @@ pub async fn read_ports(roles: &[(String, String)], cmd: &dyn Cmd) -> Vec<Port> 
         .collect()
 }
 
-/// Snapshot of the machine.
-pub async fn read_live(roles: &[(String, String)], inp: &Inputs) -> Live {
+async fn dhcp_bindings(inp: &Inputs) -> Vec<String> {
+    if inp.pool_ifaces.is_empty() {
+        return Vec::new();
+    }
+    // /proc/net/udp loses SO_BINDTODEVICE. A server bound to the WAN
+    // or just one LAN must not mask a missing listener on another LAN.
+    let text = SystemCmd
+        .run(
+            "ss",
+            &crate::linkstate::argv(&["-H", "-4", "-lun", "sport", "=", ":67"]),
+        )
+        .await
+        .unwrap_or_default();
+    text.lines()
+        .filter_map(|line| {
+            line.split_whitespace()
+                .nth(3)?
+                .strip_suffix(":67")
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+fn serves_port(binding: &str, dev: &str, ports: &[Port]) -> bool {
+    let (ip, bound) = binding.split_once('%').unwrap_or((binding, dev));
+    bound == dev
+        && (ip == "*"
+            || ip == "0.0.0.0"
+            || ports
+                .iter()
+                .any(|p| p.name == dev && p.addrs.iter().any(|a| Some(a.ip) == ip.parse().ok())))
+}
+
+fn wan_unavailable(inp: &Inputs, ports: &[Port]) -> bool {
+    inp.wans.iter().all(|w| {
+        ports
+            .iter()
+            .find(|p| &p.name == w)
+            .is_none_or(|p| p.link == Some(false) || !p.has_usable_addr())
+    })
+}
+
+/// Boot needs active discovery only when it can establish a swap. Doctor
+/// also looks for competing servers with a healthy WAN.
+async fn read_live(roles: &[(String, String)], inp: &Inputs, boot: bool) -> Live {
     let cmd = SystemCmd;
     let ports = read_ports(roles, &cmd).await;
     let udp = std::fs::read_to_string("/proc/net/udp").unwrap_or_default();
@@ -357,8 +400,10 @@ pub async fn read_live(roles: &[(String, String)], inp: &Inputs) -> Live {
         .flat_map(|p| p.addrs.iter().map(|a| a.ip))
         .collect();
     let mut foreign_dhcp = Vec::new();
+    let discover = !boot || wan_unavailable(inp, &ports);
     for p in ports.iter().filter(|p| {
-        inp.lans.contains(&p.name)
+        discover
+            && inp.lans.contains(&p.name)
             && !inp.dhcp_client_ports.contains(&p.name)
             && p.link != Some(false)
     }) {
@@ -374,7 +419,7 @@ pub async fn read_live(roles: &[(String, String)], inp: &Inputs) -> Live {
     Live {
         foreign_dhcp,
         ports,
-        udp67: udp_ports.contains(&67),
+        dhcp_bindings: dhcp_bindings(inp).await,
         port53: udp_ports.contains(&53) || tcp_listen.contains(&53),
         tcp_listen,
         nft,
@@ -700,12 +745,7 @@ pub fn check_roles(inp: &Inputs, live: &Live) -> Finding {
         if !inp.lans.contains(lan) || inp.dhcp_client_ports.contains(lan) {
             continue;
         }
-        let wan_dead = inp.wans.iter().all(|w| {
-            live.ports.iter().find(|p| &p.name == w).is_none_or(|p| {
-                p.link == Some(false) || p.upstream_lease().is_none() && !p.has_usable_addr()
-            })
-        });
-        if wan_dead {
+        if wan_unavailable(inp, &live.ports) {
             let wan = inp
                 .wans
                 .first()
@@ -801,7 +841,19 @@ pub fn check_dhcp_server(inp: &Inputs, live: &Live) -> Finding {
     if inp.pool_ifaces.is_empty() {
         return Finding::pass("dhcp-server", "No DHCP pool is configured");
     }
-    if live.udp67 {
+    let missing: Vec<_> = inp
+        .pool_ifaces
+        .iter()
+        .filter(|dev| {
+            dev.starts_with('@')
+                || !live
+                    .dhcp_bindings
+                    .iter()
+                    .any(|b| serves_port(b, dev, &live.ports))
+        })
+        .cloned()
+        .collect();
+    if missing.is_empty() {
         Finding::pass("dhcp-server", "DHCP server is listening")
     } else {
         Finding::fail(
@@ -809,7 +861,7 @@ pub fn check_dhcp_server(inp: &Inputs, live: &Live) -> Finding {
             "DHCP server is not running",
             format!(
                 "A DHCP pool exists for {} but nothing listens on udp port 67, so LAN clients get no address",
-                inp.pool_ifaces.join(" ")
+                missing.join(" ")
             ),
             "Run: patronus doctor --repair",
             true,
@@ -819,30 +871,59 @@ pub fn check_dhcp_server(inp: &Inputs, live: &Live) -> Finding {
 
 /// Firewall input for DHCP: an accept rule for udp 67 (or 67-68), or the blanket "LAN may reach the firewall itself" accept for a LAN port
 /// (`iifname "lan0" accept`, the default rule), which lets the DHCP request in too.
-pub fn nft_allows_dhcp(nft: &str, lans: &[String]) -> bool {
-    nft.lines().any(|l| {
-        let l = l.trim();
-        if !l.contains("accept") {
-            return false;
-        }
-        let dhcp_port = l.contains("udp")
-            && (l.contains("dport 67")
-                || l.contains("dport { 67")
-                || l.contains("67-68")
-                || l.contains(" 67,")
-                || l.contains(", 67"));
-        // blanket accept for the interface: nothing between the interface match and `accept`
-        let blanket = l.starts_with("iifname ")
-            && lans.iter().any(|n| l.contains(&format!("\"{n}\"")))
-            && !l.contains("dport")
-            && !l.contains("saddr")
-            && !l.contains("daddr")
-            && !l.contains("ct state")
-            && !l.contains("meta ")
-            && l.split("accept").next().is_some_and(|m| {
-                !m.contains(" tcp ") && !m.contains(" udp ") && !m.contains(" icmp")
-            });
-        dhcp_port || blanket
+pub fn nft_allows_dhcp(nft: &str, devices: &[String]) -> bool {
+    devices.iter().all(|dev| {
+        let mut input = false;
+        nft.lines().any(|line| {
+            let line = line.trim();
+            if line.starts_with("chain ") {
+                input = line == "chain input {";
+            } else if line == "}" {
+                input = false;
+            } else if line.contains("hook input ") {
+                input = true;
+            }
+            let rule = line.split(" comment ").next().unwrap_or_default();
+            if !input || !rule.ends_with(" accept") {
+                return false;
+            }
+            let bound = rule.split_once("iifname ").map(|(_, tail)| tail);
+            if let Some(tail) = bound {
+                let names = tail
+                    .strip_prefix('{')
+                    .and_then(|s| s.split_once('}').map(|(names, _)| names))
+                    .unwrap_or_else(|| tail.split_whitespace().next().unwrap_or_default());
+                if !names
+                    .split(',')
+                    .any(|name| name.trim().trim_matches('"') == dev)
+                {
+                    return false;
+                }
+            }
+            if let Some((_, ports)) = rule.split_once("udp dport ") {
+                let ports = ports.split('}').next().unwrap_or_default();
+                return ports
+                    .split([',', ' ', '{'])
+                    .any(|p| matches!(p, "67" | "67-68"));
+            }
+            // The default LAN rule accepts all traffic from this device.
+            bound.is_some()
+                && rule.starts_with("iifname ")
+                && ![
+                    "dport",
+                    "saddr",
+                    "daddr",
+                    "ct state",
+                    "meta ",
+                    " tcp ",
+                    " udp ",
+                    " icmp",
+                    "ip protocol",
+                    "ip6 ",
+                ]
+                .iter()
+                .any(|s| rule.contains(s))
+        })
     })
 }
 
@@ -859,7 +940,7 @@ pub fn check_dhcp_firewall(inp: &Inputs, live: &Live) -> Finding {
             true,
         );
     }
-    if nft_allows_dhcp(&live.nft, &inp.lans) {
+    if nft_allows_dhcp(&live.nft, &inp.pool_ifaces) {
         Finding::pass("dhcp-firewall", "Firewall lets DHCP requests in")
     } else {
         Finding::fail(
@@ -1067,18 +1148,28 @@ pub async fn read_inputs(store: &patronus_config::ConfigStore) -> Inputs {
     }
     static_ports.retain(|n| lans.contains(n));
     #[cfg(feature = "dhcp")]
-    let pool_ifaces: Vec<String> = crate::dhcp::list_pools(store)
-        .await
-        .map(|p| {
-            let mut v: Vec<String> = p
-                .iter()
-                .filter(|p| p.enabled)
-                .map(|p| p.interface.clone())
-                .collect();
-            v.dedup();
-            v
-        })
-        .unwrap_or_default();
+    let pool_ifaces: Vec<String> = {
+        // Match the applier: a role may cover several devices, but the
+        // pool belongs to the one with the matching subnet.
+        let pools = crate::dhcp::list_pools(store).await.unwrap_or_default();
+        let mut devices = Vec::new();
+        if pools.iter().any(|p| p.enabled) {
+            let addrs = crate::lan::LanEnv::system().addrs().unwrap_or_default();
+            let resolved = crate::dhcp::resolve_pools(store, &addrs, &mut Default::default())
+                .await
+                .unwrap_or_default();
+            for pool in pools.iter().filter(|p| p.enabled) {
+                let dev = resolved
+                    .iter()
+                    .find(|r| r.pool.id == pool.id)
+                    .map_or(&pool.interface, |r| &r.dev);
+                devices.push(dev.clone());
+            }
+            devices.sort();
+            devices.dedup();
+        }
+        devices
+    };
     #[cfg(not(feature = "dhcp"))]
     let pool_ifaces: Vec<String> = Vec::new();
     let conf_file = store
@@ -1115,7 +1206,6 @@ pub async fn inspect_quick(store: &patronus_config::ConfigStore) -> Report {
     let inp = read_inputs(store).await;
     let roles = store.interface_roles().await.unwrap_or_default();
     let ports = read_ports(&roles, &SystemCmd).await;
-    let udp = std::fs::read_to_string("/proc/net/udp").unwrap_or_default();
     // the web user cannot probe: take the last verify's probe result (this boot only, at most 6 hours old, root wrote it)
     let seen = std::fs::read_to_string(STATUS_FILE)
         .ok()
@@ -1125,7 +1215,7 @@ pub async fn inspect_quick(store: &patronus_config::ConfigStore) -> Report {
         .unwrap_or_default();
     let live = Live {
         ports: ports.clone(),
-        udp67: proc_ports(&udp, false).contains(&67),
+        dhcp_bindings: dhcp_bindings(&inp).await,
         foreign_dhcp: seen.clone(),
         ..Default::default()
     };
@@ -1145,10 +1235,23 @@ pub async fn inspect_quick(store: &patronus_config::ConfigStore) -> Report {
 
 /// Snapshot + checks.
 pub async fn inspect(store: &patronus_config::ConfigStore) -> Report {
+    inspect_with_mode(store, false).await
+}
+
+pub async fn inspect_boot(store: &patronus_config::ConfigStore) -> Report {
+    inspect_with_mode(store, true).await
+}
+
+async fn inspect_with_mode(store: &patronus_config::ConfigStore, boot: bool) -> Report {
     let inp = read_inputs(store).await;
     let roles = store.interface_roles().await.unwrap_or_default();
-    let live = read_live(&roles, &inp).await;
-    evaluate(&inp, &live)
+    let live = read_live(&roles, &inp, boot).await;
+    let mut report = evaluate(&inp, &live);
+    if boot && !wan_unavailable(&inp, &live.ports) {
+        // Never publish a PASS for discovery we skipped.
+        report.findings.retain(|f| f.id != "lan-dhcp-conflict");
+    }
+    report
 }
 
 #[cfg(test)]
@@ -1225,6 +1328,26 @@ mod tests {
             ..Default::default()
         };
         assert!(check_roles(&i, &live).ok);
+    }
+
+    #[test]
+    fn boot_discovery_requires_no_working_wan() {
+        let mut i = inputs();
+        let mut ports = vec![port(
+            "enp1s0",
+            "wan",
+            true,
+            vec![addr("203.0.113.2/24", false)],
+        )];
+        assert!(!wan_unavailable(&i, &ports));
+        ports[0].link = Some(false);
+        assert!(wan_unavailable(&i, &ports));
+        ports[0].link = Some(true);
+        ports[0].addrs = vec![addr("169.254.1.2/16", false)];
+        assert!(wan_unavailable(&i, &ports));
+        i.wans.push("wan2".into());
+        ports.push(port("wan2", "wan", true, vec![addr("10.0.2.2/24", true)]));
+        assert!(!wan_unavailable(&i, &ports));
     }
 
     #[test]
@@ -1346,7 +1469,15 @@ mod tests {
         let i = inputs();
         let mut live = Live::default();
         assert!(!check_dhcp_server(&i, &live).ok);
-        live.udp67 = true;
+        live.dhcp_bindings = vec!["0.0.0.0%wan0".into()];
+        assert!(!check_dhcp_server(&i, &live).ok);
+        live.dhcp_bindings = vec!["0.0.0.0%enp2s0".into()];
+        assert!(check_dhcp_server(&i, &live).ok);
+        let mut two = i.clone();
+        two.pool_ifaces.push("lan2".into());
+        assert!(!check_dhcp_server(&two, &live).ok);
+        live.dhcp_bindings = vec!["0.0.0.0".into()];
+        assert!(check_dhcp_server(&two, &live).ok);
         assert!(check_dhcp_server(&i, &live).ok);
         assert!(!check_dhcp_firewall(&i, &live).ok);
         live.nft = "table inet patronus {\n chain input {\n  iifname enp2s0 udp dport { 67, 68 } accept\n }\n}\n".into();
@@ -1356,6 +1487,8 @@ mod tests {
                 .into();
         assert!(check_dhcp_firewall(&i, &live).ok);
         live.nft = "table inet patronus {\n chain input {\n  tcp dport 22 accept\n }\n}\n".into();
+        assert!(!check_dhcp_firewall(&i, &live).ok);
+        live.nft = "chain forward {\n udp dport 67 accept\n}\nchain input {\n iifname wan0 udp dport 67 accept\n iifname enp2s0 udp dport 670 accept\n}".into();
         assert!(!check_dhcp_firewall(&i, &live).ok);
         // the default rule: LAN may reach the firewall itself
         live.nft = "table inet patronus {\n chain input {\n  iifname \"enp2s0\" tcp dport { 22, 443 } accept\n  iifname \"enp2s0\" accept comment \"Default\"\n }\n}\n".into();
