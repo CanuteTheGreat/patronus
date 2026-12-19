@@ -122,6 +122,9 @@ src_install() {
 
 	insinto /etc/patronus
 	doins files/patronus.toml files/web-auth.toml
+	# the same defaults, outside CONFIG_PROTECT: the base/theirs of the configuration merge on the next update (config_merge)
+	insinto /usr/share/patronus/defaults
+	doins files/patronus.toml files/web-auth.toml
 	# web login = system users: the "patronus" PAM service mirrors the system login
 	pamd_mimic_system patronus auth account
 
@@ -152,6 +155,18 @@ src_install() {
 #   emerge --usepkgonly --oneshot =net-firewall/patronus-<previous>      puts it back (dispatch-conf keeps the previous config revisions)
 # Best effort: a failure here never blocks the update.
 pkg_preinst() {
+	# Configuration merge base (docs/UPDATING.md "Configuration files"): the defaults of the version about to be replaced are what the
+	# NEW defaults are merged against. Shell, not the old binary: it predates `config merge`. No copy = a system from before this
+	# mechanism: the new binary knows the defaults those shipped.
+	if [[ -z ${ROOT} || ${ROOT} == / ]]; then
+		local _f
+		for _f in patronus.toml web-auth.toml; do
+			if [[ -f ${EROOT}/usr/share/patronus/defaults/${_f} && ! -f ${EROOT}/var/lib/patronus/config-base/${_f} ]]; then
+				mkdir -p "${EROOT}/var/lib/patronus/config-base" \
+					&& cp -p "${EROOT}/usr/share/patronus/defaults/${_f}" "${EROOT}/var/lib/patronus/config-base/${_f}" || true
+			fi
+		done
+	fi
 	[[ -n ${REPLACING_VERSIONS} ]] || return 0
 	[[ -z ${ROOT} || ${ROOT} == / ]] || return 0
 	type -P quickpkg >/dev/null || return 0
@@ -170,6 +185,23 @@ pkg_preinst() {
 # Also (re)writes Portage's own configuration for the update channel (repos.conf for the overlay etc.): every installed system, whichever
 # image it came from, then syncs/updates with plain `emerge`.
 pkg_postinst() {
+	# Merge the new shipped defaults into the live files (new keys added, the administrator's values kept, keys the new version no longer
+	# reads commented out; timestamped backup, validated, atomic; resolves the ._cfg files Portage left). Never replaces the file in use,
+	# never fails the merge of the package: a rejected merge leaves the file as it was and says so (patronus-cli config merge --dry-run).
+	# Before the service restart below, so the web service reads the merged file. An image build (ROOT set) only records the base.
+	if [[ -z ${ROOT} || ${ROOT} == / ]]; then
+		if [[ -x ${EPREFIX}/usr/bin/patronus-cli ]]; then
+			"${EPREFIX}"/usr/bin/patronus-cli config merge --quiet --version "${PVR}" \
+				|| ewarn "the configuration merge left a file unchanged: run 'patronus-cli config merge --dry-run' (docs/UPDATING.md)"
+		fi
+	else
+		local _g
+		for _g in patronus.toml web-auth.toml; do
+			[[ -f ${EROOT}/usr/share/patronus/defaults/${_g} && ! -f ${EROOT}/var/lib/patronus/config-base/${_g} ]] \
+				&& mkdir -p "${EROOT}/var/lib/patronus/config-base" \
+				&& cp -p "${EROOT}/usr/share/patronus/defaults/${_g}" "${EROOT}/var/lib/patronus/config-base/${_g}"
+		done
+	fi
 	if [[ -z ${ROOT} || ${ROOT} == / ]]; then
 		if [[ -x ${EPREFIX}/usr/bin/patronus-cli ]]; then
 			"${EPREFIX}"/usr/bin/patronus-cli update configure \
@@ -186,4 +218,5 @@ pkg_postinst() {
 	fi
 	elog "Patronus ${PVR} installed. Update later with the normal Gentoo workflow:"
 	elog "  emerge --sync && emerge -avuUND --with-bdeps=y @world     (docs/UPDATING.md)"
+	elog "Changed defaults of /etc/patronus/*.toml are merged into your files automatically (patronus-cli config merge --status); there is nothing to etc-update there."
 }

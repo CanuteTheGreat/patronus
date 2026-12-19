@@ -682,6 +682,88 @@ pub async fn put_update_channel(
     Json(json!({ "ok": true, "effective": eff, "portage": portage })).into_response()
 }
 
+/// GET /api/system/config-merge (admins) -- what the last update did to the
+/// files in /etc/patronus: keys added, kept, conflicts, the diff, the backup.
+/// `summary` is the line the System page shows.
+pub async fn get_config_merge(State(state): State<AppState>, _admin: AdminUser) -> Response {
+    let v = match state
+        .system
+        .system_op("config_merge_status", serde_json::Value::Null)
+        .await
+    {
+        Ok(v) => v,
+        // no broker / not root: read what this process can read (the files say nothing when unreadable)
+        Err(_) => patronus_config::config_merge_files::status(
+            std::path::Path::new("/"),
+            env!("CARGO_PKG_VERSION"),
+        ),
+    };
+    Json(v).into_response()
+}
+
+/// POST /api/system/config-merge/revert (admins) -- restore the files the last
+/// merge changed from the backups it took (body `{"file": "patronus.toml"}`
+/// limits it to one file).
+pub async fn revert_config_merge(
+    State(state): State<AppState>,
+    admin: AdminUser,
+    body: Option<Json<serde_json::Value>>,
+) -> Response {
+    let file = body
+        .as_ref()
+        .and_then(|b| b.0.get("file"))
+        .and_then(|f| f.as_str())
+        .map(str::to_string);
+    if let Some(f) = &file {
+        if !patronus_config::config_merge_files::FILES.contains(&f.as_str()) {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Invalid file {f:?}: {}",
+                    patronus_config::config_merge_files::FILES.join(", ")
+                ),
+            );
+        }
+    }
+    let _ = state
+        .config_store
+        .snapshot(
+            &admin.session.username,
+            "before restoring the configuration files of the last update",
+        )
+        .await;
+    match state
+        .system
+        .system_op("config_merge_revert", json!({ "file": file }))
+        .await
+    {
+        Ok(v) => {
+            let _ = state
+                .config_store
+                .audit(
+                    &admin.session.username,
+                    "revert",
+                    "config-merge",
+                    file.as_deref(),
+                    &serde_json::Value::Null,
+                )
+                .await;
+            Json(v).into_response()
+        }
+        Err(e) => {
+            let m = e.to_string();
+            let code = if m.contains("Invalid") {
+                StatusCode::BAD_REQUEST
+            } else if m.contains("needs root") {
+                StatusCode::NOT_IMPLEMENTED
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            error(code, m)
+        }
+    }
+}
+
 /// POST /api/system/reboot and /api/system/shutdown (admins; the box goes
 /// down a few seconds after the answer).
 async fn power(state: AppState, action: &str, force: bool) -> Response {
@@ -1468,6 +1550,8 @@ pub fn router() -> axum::Router<AppState> {
             "/system/updates/channel",
             get(get_update_channel).put(put_update_channel),
         )
+        .route("/system/config-merge", get(get_config_merge))
+        .route("/system/config-merge/revert", post(revert_config_merge))
         .route("/system/factory-reset", post(factory_reset))
         .route("/system/capture", post(capture))
         .route("/system/diag", post(diag))

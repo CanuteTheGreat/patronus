@@ -821,6 +821,35 @@ enum ConfigCommands {
         #[arg(long)]
         no_apply: bool,
     },
+    /// Merge the new package's shipped defaults into /etc/patronus/*.toml
+    /// (new keys added, your values kept, obsolete keys commented out; backup
+    /// first, nothing changes if the result is invalid; resolves ._cfg files)
+    Merge {
+        /// Show the report and the diff, change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Restore the files from the backups the last merge took
+        #[arg(long, conflicts_with_all = ["dry_run", "status", "snapshot_base"])]
+        revert: bool,
+        /// Show the last merge
+        #[arg(long, conflicts_with_all = ["dry_run", "snapshot_base"])]
+        status: bool,
+        /// (pkg_preinst) remember the installed defaults as the merge base
+        #[arg(long, conflicts_with = "dry_run")]
+        snapshot_base: bool,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+        /// Only the summary lines
+        #[arg(long)]
+        quiet: bool,
+        /// Package version for the notes written into the files
+        #[arg(long)]
+        version: Option<String>,
+        /// Root of the system to merge (an image build / ROOT install)
+        #[arg(long, default_value = "/")]
+        root: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1084,6 +1113,25 @@ async fn main() -> anyhow::Result<()> {
         }
 
         Commands::Config { action } => match action {
+            ConfigCommands::Merge {
+                dry_run,
+                revert,
+                status,
+                snapshot_base,
+                json,
+                quiet,
+                version,
+                root,
+            } => commands::config_merge::run(commands::config_merge::Opts {
+                dry_run,
+                revert,
+                status,
+                snapshot_base,
+                json,
+                quiet,
+                root: &root,
+                version,
+            })?,
             ConfigCommands::Revisions => apply::list_revisions(cli.db.as_deref()).await?,
             ConfigCommands::Rollback { id } => {
                 apply::rollback(

@@ -1680,6 +1680,59 @@ async fn updates_report_honestly_and_power_needs_an_admin() {
 }
 
 #[tokio::test]
+async fn config_merge_report_is_admin_only_and_revert_refuses_bad_input() {
+    let t = setup().await;
+    let c = t.admin().await;
+    let (s, b) = t
+        .call(&c, Method::GET, "/api/system/config-merge", None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert!(
+        b["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("configuration updated: "),
+        "{b}"
+    );
+    assert!(b["files"].is_array());
+    // an unknown file name is refused before anything is touched
+    let (s, _) = t
+        .call(
+            &c,
+            Method::POST,
+            "/api/system/config-merge/revert",
+            Some(json!({"file": "../../etc/shadow"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // an operator may neither read the diff nor restore files
+    let (s, _) = t
+        .call(
+            &c,
+            Method::POST,
+            "/api/system/users",
+            Some(json!({"username":"viewer3","password":"Viewer-Passw0rd-3","role":"operator"})),
+        )
+        .await;
+    assert!(s.is_success());
+    let (_, vc, _) = t.login("viewer3", "Viewer-Passw0rd-3", None).await;
+    let vc = vc.unwrap();
+    let (s, _) = t
+        .call(&vc, Method::GET, "/api/system/config-merge", None)
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = t
+        .call(
+            &vc,
+            Method::POST,
+            "/api/system/config-merge/revert",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn update_channel_is_typed_validated_and_admin_only() {
     let t = setup().await;
     let c = t.admin().await;

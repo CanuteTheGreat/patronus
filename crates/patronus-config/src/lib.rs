@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub mod accounts;
 pub mod applier;
 pub mod apply;
+pub mod config_merge;
+pub mod config_merge_files;
 pub mod dashboard;
 pub mod declarative;
 pub mod defaults;

@@ -290,15 +290,23 @@ if grep -qx 'sys-fs/zfs-kmod' "$pw" 2>/dev/null; then
 fi
 "#;
 
+/// After the emerge (whatever it returned): merge the new shipped defaults into the live /etc/patronus
+/// files, so an update never leaves a `._cfg` file nobody merges and never replaces the file in use
+/// (the package's pkg_postinst already did it; this is the same idempotent step for the paths where that
+/// did not run, and it reports in the job log). Its failure never changes the job's exit status.
+const CONFIG_MERGE_STEP: &str = "\
+if command -v patronus-cli >/dev/null 2>&1; then \
+patronus-cli config merge || echo 'patronus-update: the configuration merge left a file unchanged (see above); run patronus-cli config merge --dry-run'; \
+fi; ";
+
 fn apply_script(scope: &str) -> String {
-    match scope {
-        "patronus" => format!(
-            "{BOOT_GUARD}emerge --oneshot --update --quiet-build {PATRONUS_ATOM}"
-        ),
+    let emerge = match scope {
+        "patronus" => format!("{BOOT_GUARD}emerge --oneshot --update --quiet-build {PATRONUS_ATOM}"),
         _ => format!(
             "{BOOT_GUARD}{ZFS24_MIGRATE}emerge --update --changed-use --newuse --deep --with-bdeps=y --quiet-build @world"
         ),
-    }
+    };
+    format!("{emerge}; rc=$?; {CONFIG_MERGE_STEP}exit $rc")
 }
 
 /// The result of the last finished check job (what is pending).
@@ -596,6 +604,15 @@ fn firmware_flash(op: &str) -> Result<Value> {
 // entry point
 // ---------------------------------------------------------------------------
 
+/// Root of the system whose /etc/patronus is merged (`/`; tests pass `root`).
+fn merge_root(params: &Value) -> PathBuf {
+    params
+        .get("root")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/"))
+}
+
 /// Run one operation as the current (root) user. `params` carries
 /// `scope` (`patronus`|`world`) and `sync` (bool) for updates.
 pub fn handle(action: &str, params: &Value) -> Result<Value> {
@@ -739,6 +756,37 @@ pub fn handle_in(dir: &Path, action: &str, params: &Value) -> Result<Value> {
             let state = crate::supervise::NetPaths::default().state_dir;
             crate::packages::spawn_emerge(&state, job, comp, act)?;
             Ok(json!({"ok": true, "job": job}))
+        }
+        // configuration merge (docs/UPDATING.md): what the last update did to /etc/patronus, and the restore button
+        "config_merge_status" => Ok(patronus_config::config_merge_files::status(
+            &merge_root(params),
+            env!("CARGO_PKG_VERSION"),
+        )),
+        "config_merge_revert" => {
+            let rs = patronus_config::config_merge_files::revert(
+                &merge_root(params),
+                env!("CARGO_PKG_VERSION"),
+                params.get("file").and_then(Value::as_str),
+                chrono::Utc::now(),
+            );
+            if rs.is_empty() {
+                return Err(Error::Config(
+                    "Invalid: the last merge changed no file, there is nothing to restore".into(),
+                ));
+            }
+            let mut done = Vec::new();
+            for (name, r) in rs {
+                match r {
+                    Ok(o) => done.push(json!({"file": name, "restored_from": o.backup})),
+                    Err(e) => return Err(Error::Config(format!("{name}: {e}"))),
+                }
+            }
+            let mut v = patronus_config::config_merge_files::status(
+                &merge_root(params),
+                env!("CARGO_PKG_VERSION"),
+            );
+            v["reverted"] = json!(done);
+            Ok(v)
         }
         "update_status" => Ok(json!({
             "portage": has_portage(),
@@ -963,6 +1011,55 @@ Total: 4 packages (1 upgrade, 1 new, 1 reinstall), Size of downloads: 120 KiB\n"
         let ok = run(0);
         assert!(ok.status.success());
         assert!(String::from_utf8_lossy(&ok.stdout).contains("EMERGE-RAN"));
+    }
+
+    #[test]
+    fn apply_merges_the_config_after_the_emerge_and_keeps_the_emerge_exit_status() {
+        let d = tempfile::tempdir().unwrap();
+        let w = |n: &str, body: &str| {
+            use std::os::unix::fs::PermissionsExt;
+            let p = d.path().join(n);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        w("blkid", "exit 1");
+        w("qfile", "exit 1");
+        w("portageq", "echo none");
+        w("patronus-cli", "echo \"CLI:$*\"; exit ${MERGE_RC:-0}");
+        let run = |emerge_rc: i32, merge_rc: i32| {
+            w("emerge", &format!("echo EMERGE-RAN; exit {emerge_rc}"));
+            let o = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(apply_script("patronus"))
+                .env(
+                    "PATH",
+                    format!("{}:{}", d.path().display(), std::env::var("PATH").unwrap()),
+                )
+                .env("MERGE_RC", merge_rc.to_string())
+                .output()
+                .unwrap();
+            (
+                o.status.code().unwrap(),
+                String::from_utf8_lossy(&o.stdout).into_owned(),
+            )
+        };
+        let (rc, out) = run(0, 0);
+        assert_eq!(rc, 0, "{out}");
+        assert!(
+            out.find("EMERGE-RAN").unwrap() < out.find("CLI:config merge").unwrap(),
+            "{out}"
+        );
+        // a failed emerge still merges what was installed, and its status is the job's
+        let (rc, out) = run(7, 0);
+        assert_eq!(rc, 7, "{out}");
+        assert!(out.contains("CLI:config merge"), "{out}");
+        // a rejected merge is reported in the log and never fails a successful update
+        let (rc, out) = run(0, 1);
+        assert_eq!(rc, 0, "{out}");
+        assert!(
+            out.contains("configuration merge left a file unchanged"),
+            "{out}"
+        );
     }
 
     #[test]

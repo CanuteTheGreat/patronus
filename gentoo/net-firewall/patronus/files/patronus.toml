@@ -53,13 +53,8 @@ listen_addr = "0.0.0.0"
 enabled = false
 forwarders = ["8.8.8.8", "8.8.4.4", "1.1.1.1"]
 
-[dhcp]
-# DHCP server configuration
-enabled = false
-# range_start = "192.168.1.100"
-# range_end = "192.168.1.200"
-# gateway = "192.168.1.1"
-# lease_time = 86400
+# DHCP is not configured here: the DHCP server (pool, gateway, lease time) lives in the config store
+# (web UI, LAN page); a [dhcp] section in this file was never read.
 
 [vpn.wireguard]
 enabled = false

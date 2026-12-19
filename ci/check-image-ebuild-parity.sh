@@ -30,6 +30,16 @@ grep -q 'patronus-cli update configure' "$E" || bad "$E does not write the updat
 grep -q 'dev-vcs/git' "$E" || bad "$E does not depend on dev-vcs/git (the overlay sync of an installed system needs it)"
 grep -q "quickpkg" "$E" || bad "$E keeps no rollback binary package of the replaced version"
 grep -q 'try-restart' "$E" && grep -q -e '--ifstarted restart' "$E" || bad "$E does not restart the web service and apply daemon after an upgrade (both inits)"
+# configuration merge (docs/UPDATING.md "Configuration files"): the image ebuild (= the published package) ships the defaults outside
+# CONFIG_PROTECT, records the merge base in pkg_preinst and merges in pkg_postinst before the service restart; the 9999 ebuild does the same
+for e in "$E" gentoo/net-firewall/patronus/patronus-9999.ebuild; do
+  grep -q '/usr/share/patronus/defaults' "$e" || bad "$e does not install the shipped defaults under /usr/share/patronus/defaults (the merge's theirs/base)"
+  grep -q 'patronus-cli config merge' "$e" || bad "$e does not run patronus-cli config merge in pkg_postinst"
+  grep -q 'var/lib/patronus/config-base' "$e" || bad "$e does not record the merge base in pkg_preinst"
+done
+if awk '/^pkg_postinst/{p=1} p&&/\/patronus-cli"? config merge/&&!m{m=NR} p&&/try-restart/&&!r{r=NR} END{exit !(m && r && m<r)}' "$E"; then :; else bad "$E: the config merge must run before the services restart in pkg_postinst"; fi
+grep -q 'config merge' crates/patronus-network/src/sysops.rs || bad "the web UI / CLI update job (sysops apply_script) does not run the config merge"
+! grep -q '^\[dhcp\]' $F/patronus.toml || bad "$F/patronus.toml has a [dhcp] section again: nothing reads it (the merge comments it out on existing systems)"
 [ -x ci/payload-publish.sh ] && [ -f .forgejo/workflows/payload-nightly.yml ] || bad "ci/payload-publish.sh or .forgejo/workflows/payload-nightly.yml is missing"
 
 D=$P/Dockerfile.app

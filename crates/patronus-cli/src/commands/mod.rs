@@ -6,6 +6,7 @@ pub mod applyd;
 pub mod apwifi;
 pub mod bgp;
 pub mod captiveportal;
+pub mod config_merge;
 pub mod daemon;
 pub mod deploy;
 pub mod edge;

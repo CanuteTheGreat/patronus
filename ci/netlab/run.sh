@@ -54,6 +54,10 @@ cp "$BIN/patronus-web" "$OUT/patronus-web"
 for s in "$@"; do cp "$s" "$OUT/"; done
 cp ci/netlab/lib.sh "$OUT/"
 cp -r ci/netlab/fixtures "$OUT/"
+# upgrade-config-merge.sh: the shipped config templates and the image ebuild whose merge shell it runs
+mkdir -p "$OUT/src/gentoo/net-firewall/patronus/files" "$OUT/src/gentoo/live-iso/project/image"
+cp gentoo/net-firewall/patronus/files/patronus.toml gentoo/net-firewall/patronus/files/web-auth.toml "$OUT/src/gentoo/net-firewall/patronus/files/"
+cp gentoo/live-iso/project/image/patronus-image.ebuild "$OUT/src/gentoo/live-iso/project/image/"
 # lane T UI scenario drives this Playwright script
 cp ci/guest-page-e2e.py "$OUT/"
 # lane U UI scenario (dashboard widgets, activity page, port test) drives this Playwright script (+ the vendored axe-core)

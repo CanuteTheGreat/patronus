@@ -38,6 +38,10 @@ case "$out" in *"USE changes are necessary"*|*"keyword changes are necessary"*|*
 # 4. config protection, services, boot
 cp=$(portageq envvar CONFIG_PROTECT 2>/dev/null); case "$cp" in *"/etc"*) ok "CONFIG_PROTECT covers /etc" ;; *) fail "CONFIG_PROTECT does not cover /etc ($cp)" ;; esac
 chk "etc-update or dispatch-conf is installed" sh -c 'command -v etc-update || command -v dispatch-conf'
+# configuration merge: the shipped defaults are installed unprotected, the CLI can merge them, and no ._cfg file of ours is waiting
+chk "patronus config merge exists in the installed CLI" sh -c 'patronus-cli config merge --help | grep -q dry-run'
+chk "shipped defaults are installed (/usr/share/patronus/defaults/patronus.toml)" test -s /usr/share/patronus/defaults/patronus.toml
+chk "no unmerged ._cfg file of /etc/patronus" sh -c '! ls /etc/patronus/._cfg????_*.toml >/dev/null 2>&1'
 chk "installkernel + dracut present (kernel updates regenerate initramfs and boot entries)" sh -c 'qlist -I sys-kernel/installkernel && qlist -I sys-kernel/dracut'
 chk "kernel postinst hook for the boot entries" test -x /etc/kernel/postinst.d/91-patronus-boot-entry
 exit $rc

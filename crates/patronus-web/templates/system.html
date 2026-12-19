@@ -642,6 +642,23 @@ async function fwFeedDownload() {
 </div>
 
 {% if is_admin %}
+<div class="card" id="config-merge-card">
+    <div class="card-header"><h2 class="card-title">Configuration files after an update</h2></div>
+    <p class="text-sm text-muted">An update never replaces the files in <span class="mono">/etc/patronus</span> that you edited: the new
+        defaults are merged into them (new settings added, your values kept, settings the new version no longer reads commented out),
+        a backup is taken first and nothing changes if the result is not valid. The same on the console:
+        <span class="mono">patronus-cli config merge --dry-run</span>.</p>
+    <p id="config-merge-summary" class="text-sm"></p>
+    <ul id="config-merge-conflicts" class="text-sm" style="display:none"></ul>
+    <p>
+        <button class="btn btn-sm btn-secondary" id="config-merge-diff-btn" style="display:none" onclick="toggleConfigMergeDiff()">Show changes</button>
+        <button class="btn btn-sm btn-danger" id="config-merge-revert" style="display:none" onclick="revertConfigMerge()">Restore the files from before the update</button>
+    </p>
+    <pre class="mono" id="config-merge-diff" style="display:none;max-height:24em;overflow:auto"></pre>
+</div>
+{% endif %}
+
+{% if is_admin %}
 <div class="card" id="auth-servers">
     <div class="card-header"><h2 class="card-title">External login (RADIUS)</h2></div>
     <p class="text-sm text-muted">People whose account is on a RADIUS server can log in here with those credentials
@@ -760,7 +777,49 @@ async function fwFeedDownload() {
             cell(tr, p.atom); cell(tr, p.from || 'new'); cell(tr, p.version); cell(tr, p.kind); tb.appendChild(tr); }
         const log = document.getElementById('updates-log');
         log.style.display = job.log_tail ? '' : 'none'; log.textContent = job.log_tail || '';
-        if (job.state === 'running') setTimeout(loadUpdates, 4000);
+        if (job.state === 'running') setTimeout(loadUpdates, 4000); else loadConfigMerge();
+    }
+    async function loadConfigMerge() {
+        const card = document.getElementById('config-merge-card');
+        if (!card) return;
+        const v = await getJson('/api/system/config-merge');
+        if (!v) return;
+        const files = v.files || [];
+        const outs = files.map(f => f.outcome).filter(o => o);
+        const sum = document.getElementById('config-merge-summary');
+        const pend = files.filter(f => f.cfg_pending).length;
+        if (!outs.length) {
+            sum.textContent = 'No configuration merge has run on this system yet.' + (pend ? ' ' + pend + ' file(s) are waiting for one: run patronus-cli config merge.' : '');
+        } else {
+            const last = outs.map(o => o.at).sort().pop();
+            sum.textContent = v.summary + ' (' + fmtTs(Date.parse(last) / 1000) + ').' + (pend ? ' ' + pend + ' new default(s) still waiting: run patronus-cli config merge.' : '');
+        }
+        const cl = document.getElementById('config-merge-conflicts'); cl.textContent = '';
+        const rejected = outs.filter(o => o.status === 'rejected');
+        const items = [];
+        for (const o of outs) {
+            for (const c of o.report.conflicts) items.push('Conflict in ' + o.file.split('/').pop() + ': ' + c.key + ' is ' + c.ours + ' (kept); the default changed from ' + c.base + ' to ' + c.theirs + '.');
+            for (const r of o.report.removed) items.push(o.file.split('/').pop() + ': ' + r.key + ' is no longer read by this version and is commented out.');
+        }
+        for (const o of rejected) items.push(o.message);
+        for (const t of items) { const li = document.createElement('li'); li.textContent = t; cl.appendChild(li); }
+        cl.style.display = items.length ? '' : 'none';
+        const changed = outs.filter(o => o.backup && !o.reverted);
+        document.getElementById('config-merge-revert').style.display = changed.length ? '' : 'none';
+        const diffs = outs.map(o => o.diff).filter(d => d);
+        const dp = document.getElementById('config-merge-diff');
+        dp.textContent = diffs.join('\n');
+        document.getElementById('config-merge-diff-btn').style.display = diffs.length ? '' : 'none';
+        if (!diffs.length) dp.style.display = 'none';
+    }
+    function toggleConfigMergeDiff() {
+        const dp = document.getElementById('config-merge-diff');
+        dp.style.display = dp.style.display === 'none' ? '' : 'none';
+    }
+    async function revertConfigMerge() {
+        if (!confirm('Restore the configuration files from the backups taken before the last update? Settings you changed since then in those files are lost (a backup of the current files is kept).')) return;
+        const j = await post('/api/system/config-merge/revert', {});
+        if (j) loadConfigMerge();
     }
     async function updateJob(kind, body) {
         const j = await post('/api/system/updates/' + kind, body);
