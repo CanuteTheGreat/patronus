@@ -348,7 +348,7 @@ pub async fn read_live(roles: &[(String, String)], inp: &Inputs) -> Live {
     {
         let (dev, mac, ours) = (p.name.clone(), p.mac.clone(), ours.clone());
         let hit = tokio::task::spawn_blocking(move || {
-            probe_dhcp(&dev, &mac, &ours, std::time::Duration::from_secs(3)).map(|s| (dev, s))
+            probe_dhcp(&dev, &mac, &ours, std::time::Duration::from_secs(5)).map(|s| (dev, s))
         })
         .await
         .ok()
@@ -421,33 +421,119 @@ fn parse_mac(s: &str) -> Option<[u8; 6]> {
     <[u8; 6]>::try_from(v).ok()
 }
 
-/// Ask for an address on `dev` and return the first server that is not `ours`. Blocking; call from `spawn_blocking`. Needs root
-/// (port 68, SO_BINDTODEVICE); any socket error means no answer.
+fn ip_checksum(h: &[u8]) -> u16 {
+    let mut sum: u32 = 0;
+    for c in h.chunks(2) {
+        sum += u32::from(u16::from_be_bytes([c[0], *c.get(1).unwrap_or(&0)]));
+    }
+    while sum >> 16 != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !(sum as u16)
+}
+
+/// IPv4 + UDP (68 -> 67, source 0.0.0.0, destination 255.255.255.255) around a DHCP payload, like a client without an address sends it.
+pub fn frame_discover(payload: &[u8]) -> Vec<u8> {
+    let total = 20 + 8 + payload.len();
+    let mut f = vec![0u8; 20];
+    f[0] = 0x45;
+    f[2..4].copy_from_slice(&(total as u16).to_be_bytes());
+    f[6] = 0x40; // don't fragment
+    f[8] = 64;
+    f[9] = 17;
+    f[16..20].copy_from_slice(&[255, 255, 255, 255]);
+    let c = ip_checksum(&f);
+    f[10..12].copy_from_slice(&c.to_be_bytes());
+    f.extend_from_slice(&68u16.to_be_bytes());
+    f.extend_from_slice(&67u16.to_be_bytes());
+    f.extend_from_slice(&((8 + payload.len()) as u16).to_be_bytes());
+    f.extend_from_slice(&[0, 0]); // UDP checksum 0 = none
+    f.extend_from_slice(payload);
+    f
+}
+
+/// The DHCP payload of an IPv4 packet that is UDP to port 68.
+pub fn udp68_payload(p: &[u8]) -> Option<&[u8]> {
+    if p.len() < 28 || p[0] >> 4 != 4 || p[9] != 17 {
+        return None;
+    }
+    let ihl = usize::from(p[0] & 15) * 4;
+    let u = p.get(ihl..ihl + 8)?;
+    (u16::from_be_bytes([u[2], u[3]]) == 68).then(|| &p[ihl + 8..])
+}
+
+/// Ask for an address on `dev` and return the first server that is not `ours`. Blocking; call from `spawn_blocking`. Needs root.
+/// Raw packet socket on purpose: a client without an address sends from 0.0.0.0, and the offer of a server on another subnet (the
+/// swapped-cable case) would be dropped by reverse-path filtering and by the firewall before a UDP socket could see it.
 pub fn probe_dhcp(dev: &str, mac: &str, ours: &[Ipv4Addr], wait: std::time::Duration) -> Option<Ipv4Addr> {
-    use socket2::{Domain, Protocol, Socket, Type};
+    struct Fd(i32);
+    impl Drop for Fd {
+        fn drop(&mut self) {
+            unsafe { libc::close(self.0) };
+        }
+    }
     let mac = parse_mac(mac)?;
-    let sock = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).ok()?;
-    sock.set_reuse_address(true).ok()?;
-    sock.set_broadcast(true).ok()?;
-    sock.bind_device(Some(dev.as_bytes())).ok()?;
-    sock.bind(&std::net::SocketAddr::from((Ipv4Addr::UNSPECIFIED, 68)).into()).ok()?;
+    let cdev = std::ffi::CString::new(dev).ok()?;
+    let ifindex = unsafe { libc::if_nametoindex(cdev.as_ptr()) };
+    if ifindex == 0 {
+        return None;
+    }
+    let proto = i32::from((libc::ETH_P_IP as u16).to_be());
+    let fd = unsafe { libc::socket(libc::AF_PACKET, libc::SOCK_DGRAM, proto) };
+    if fd < 0 {
+        eprintln!("dhcp probe on {dev}: socket: {}", std::io::Error::last_os_error());
+        return None;
+    }
+    let fd = Fd(fd);
+    let mut sll: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
+    sll.sll_family = libc::AF_PACKET as u16;
+    sll.sll_protocol = (libc::ETH_P_IP as u16).to_be();
+    sll.sll_ifindex = ifindex as i32;
+    let sz = std::mem::size_of::<libc::sockaddr_ll>() as u32;
+    if unsafe { libc::bind(fd.0, &sll as *const _ as *const libc::sockaddr, sz) } < 0 {
+        eprintln!("dhcp probe on {dev}: bind: {}", std::io::Error::last_os_error());
+        return None;
+    }
+    let mut dst = sll;
+    dst.sll_halen = 6;
+    dst.sll_addr[..6].copy_from_slice(&[0xff; 6]);
     let xid = (chrono_now() as u32) ^ std::process::id().rotate_left(16);
-    let to: socket2::SockAddr = std::net::SocketAddr::from((Ipv4Addr::BROADCAST, 67)).into();
+    let frame = frame_discover(&build_discover(mac, xid));
     let end = std::time::Instant::now() + wait;
     let mut next_send = std::time::Instant::now();
-    let mut buf = [std::mem::MaybeUninit::<u8>::uninit(); 1500];
+    let mut buf = [0u8; 2048];
     while std::time::Instant::now() < end {
         if std::time::Instant::now() >= next_send {
-            let _ = sock.send_to(&build_discover(mac, xid), &to);
+            let r = unsafe {
+                libc::sendto(
+                    fd.0,
+                    frame.as_ptr().cast(),
+                    frame.len(),
+                    0,
+                    &dst as *const _ as *const libc::sockaddr,
+                    sz,
+                )
+            };
+            if r < 0 {
+                eprintln!("dhcp probe on {dev}: send: {}", std::io::Error::last_os_error());
+            }
             next_send = std::time::Instant::now() + std::time::Duration::from_millis(1200);
         }
-        sock.set_read_timeout(Some(std::time::Duration::from_millis(300))).ok()?;
-        if let Ok((n, _)) = sock.recv_from(&mut buf) {
-            let pkt: Vec<u8> = buf[..n].iter().map(|b| unsafe { b.assume_init() }).collect();
-            if let Some(sid) = parse_offer(&pkt, xid) {
-                if !ours.contains(&sid) {
-                    return Some(sid);
-                }
+        let mut pfd = libc::pollfd {
+            fd: fd.0,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        if unsafe { libc::poll(&mut pfd, 1, 300) } <= 0 {
+            continue;
+        }
+        let n = unsafe { libc::recv(fd.0, buf.as_mut_ptr().cast(), buf.len(), 0) };
+        if n <= 0 {
+            continue;
+        }
+        if let Some(sid) = udp68_payload(&buf[..n as usize]).and_then(|d| parse_offer(d, xid)) {
+            if !ours.contains(&sid) {
+                return Some(sid);
             }
         }
     }
@@ -508,7 +594,8 @@ pub fn dhcpcd_layout_problems(conf: &str, owned: &[String]) -> Vec<String> {
             missing.join(" ")
         ));
     }
-    if misplaced {
+    // a leftover ignored line is harmless once the global part does the job: only report it while it is all that is there
+    if misplaced && !out.is_empty() {
         out.push("a denyinterfaces line sits after an interface line, where dhcpcd ignores it".to_string());
     }
     out
@@ -683,20 +770,30 @@ pub fn check_dhcp_server(inp: &Inputs, live: &Live) -> Finding {
     }
 }
 
-/// Firewall input for DHCP: the ruleset must mention udp port 67 (or 67-68) in an accept rule.
-pub fn nft_allows_dhcp(nft: &str) -> bool {
+/// Firewall input for DHCP: an accept rule for udp 67 (or 67-68), or the blanket "LAN may reach the firewall itself" accept for a LAN port
+/// (`iifname "lan0" accept`, the default rule), which lets the DHCP request in too.
+pub fn nft_allows_dhcp(nft: &str, lans: &[String]) -> bool {
     nft.lines().any(|l| {
         let l = l.trim();
-        l.contains("accept")
-            && l.contains("udp")
+        if !l.contains("accept") {
+            return false;
+        }
+        let dhcp_port = l.contains("udp")
             && (l.contains("dport 67")
                 || l.contains("dport { 67")
-                || l.contains(", 67")
                 || l.contains("67-68")
-                || l.contains("{ 67, 68 }")
-                || l.contains("dport 67-68")
                 || l.contains(" 67,")
-                || l.contains("dport { 67,"))
+                || l.contains(", 67"));
+        // blanket accept for the interface: nothing between the interface match and `accept`
+        let blanket = l.starts_with("iifname ")
+            && lans.iter().any(|n| l.contains(&format!("\"{n}\"")))
+            && !l.contains("dport")
+            && !l.contains("saddr")
+            && !l.contains("daddr")
+            && !l.contains("ct state")
+            && !l.contains("meta ")
+            && l.split("accept").next().is_some_and(|m| !m.contains(" tcp ") && !m.contains(" udp ") && !m.contains(" icmp"));
+        dhcp_port || blanket
     })
 }
 
@@ -713,15 +810,15 @@ pub fn check_dhcp_firewall(inp: &Inputs, live: &Live) -> Finding {
             true,
         );
     }
-    if nft_allows_dhcp(&live.nft) {
+    if nft_allows_dhcp(&live.nft, &inp.lans) {
         Finding::pass("dhcp-firewall", "Firewall lets DHCP requests in")
     } else {
         Finding::fail(
             "dhcp-firewall",
             "Firewall blocks DHCP",
-            "No input rule accepts udp ports 67 and 68, so LAN clients cannot ask for an address",
-            "Run: patronus doctor --repair",
-            true,
+            "No input rule accepts udp ports 67 and 68 from the LAN, so LAN clients cannot ask for an address",
+            "In the web UI open Firewall and add a rule that accepts udp ports 67 and 68 arriving on the LAN port, then run: patronus doctor",
+            false,
         )
     }
 }
@@ -1096,6 +1193,23 @@ mod tests {
     }
 
     #[test]
+    fn raw_frame_is_a_valid_broadcast_from_zero() {
+        let d = build_discover([2, 0, 0, 0, 0, 9], 7);
+        let f = frame_discover(&d);
+        assert_eq!(f[0], 0x45);
+        assert_eq!(&f[12..16], &[0, 0, 0, 0]);
+        assert_eq!(&f[16..20], &[255, 255, 255, 255]);
+        assert_eq!(ip_checksum(&f[..20]), 0, "header checksum verifies");
+        assert_eq!(&f[22..24], &67u16.to_be_bytes());
+        // what a server sends back (to port 68) is found by udp68_payload
+        let mut r = f.clone();
+        r[20..22].copy_from_slice(&67u16.to_be_bytes());
+        r[22..24].copy_from_slice(&68u16.to_be_bytes());
+        assert_eq!(udp68_payload(&r), Some(&d[..]));
+        assert_eq!(udp68_payload(&f), None);
+    }
+
+    #[test]
     fn discover_and_offer_round_trip() {
         let d = build_discover([2, 0, 0, 0, 0, 9], 0x1234_5678);
         assert_eq!(d[0], 1);
@@ -1143,6 +1257,8 @@ mod tests {
         let p = dhcpcd_layout_problems(bad, &own);
         assert_eq!(p.len(), 3, "{p:?}");
         assert!(dhcpcd_layout_problems(bad, &[]).is_empty());
+        let fixed = "noipv4ll\ndenyinterfaces enp2s0\ninterface enp2s0\nstatic ip_address=192.168.1.1/24\ndenyinterfaces enp2s0\n";
+        assert!(dhcpcd_layout_problems(fixed, &own).is_empty(), "an ignored leftover line is harmless");
         assert!(dhcpcd_layout_problems("noipv4ll\ndenyinterfaces enp*\n", &own).is_empty());
     }
 
@@ -1159,6 +1275,12 @@ mod tests {
         live.nft = "table inet patronus {\n chain input {\n  iifname enp2s0 udp dport 67 accept\n }\n}\n".into();
         assert!(check_dhcp_firewall(&i, &live).ok);
         live.nft = "table inet patronus {\n chain input {\n  tcp dport 22 accept\n }\n}\n".into();
+        assert!(!check_dhcp_firewall(&i, &live).ok);
+        // the default rule: LAN may reach the firewall itself
+        live.nft = "table inet patronus {\n chain input {\n  iifname \"enp2s0\" tcp dport { 22, 443 } accept\n  iifname \"enp2s0\" accept comment \"Default\"\n }\n}\n".into();
+        assert!(check_dhcp_firewall(&i, &live).ok);
+        // a blanket accept on another port does not count
+        live.nft = "table inet patronus {\n chain input {\n  iifname \"enp9s0\" accept\n  iifname \"enp2s0\" tcp dport 22 accept\n }\n}\n".into();
         assert!(!check_dhcp_firewall(&i, &live).ok);
     }
 
