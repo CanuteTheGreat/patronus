@@ -117,6 +117,18 @@ pub mod agent {
         !st.confirmed || st.bad_rounds > 0
     }
 
+    /// A one-way outage lets authenticated traffic from the failed uplink
+    /// move WireGuard back between probes. At the usual 15 s interval only
+    /// one probe fits inside a 20 s trial. Re-pin and probe several times
+    /// while the trial is open, then resume the dashboard cadence.
+    fn probe_interval(interval: u64, st: &PeerSteer, endpoints: usize) -> u64 {
+        if endpoints > 1 && !st.confirmed {
+            interval.min(ENDPOINT_PATIENCE / 5)
+        } else {
+            interval
+        }
+    }
+
     /// Next steering decision for one peer given what we observe.
     /// `hs` = unix time of the latest handshake (0 = never), `n` = number of
     /// endpoints. Returns true when the endpoint index changed.
@@ -519,6 +531,7 @@ pub mod agent {
         let mut reports = Vec::new();
         let mut view = Vec::new();
         let mut steered = false;
+        let mut next = interval;
         // ping first: it also triggers the handshake of a fresh peer
         let mut pings: BTreeMap<String, (f64, Option<f64>)> = BTreeMap::new();
         let mut probe_armed = BTreeSet::new();
@@ -593,6 +606,7 @@ pub mod agent {
                     steered = true;
                     tracing::warn!(site = %site, endpoint = ?eps.get(s.idx), "switching endpoint");
                 }
+                next = probe_interval(next, s, eps.len());
             }
             let idx = st.steer.get(&site).map(|s| s.idx).unwrap_or(0);
             let age = (hts > 0).then(|| t.saturating_sub(hts));
@@ -629,7 +643,7 @@ pub mod agent {
         st.generation = cfg["generation"].as_str().unwrap_or("").to_string();
         st.peers = view;
         st.last_sync = t;
-        Ok(interval)
+        Ok(next)
     }
 
     pub async fn run(db: Option<PathBuf>, once: bool) -> Result<()> {
@@ -728,6 +742,25 @@ pub mod agent {
                 ..Default::default()
             };
             assert!(!steer(&mut one, 1, 0, 9999, false));
+        }
+
+        #[test]
+        fn an_endpoint_trial_gets_multiple_probes_before_rotation() {
+            let mut peer = PeerSteer {
+                since: 100,
+                ..Default::default()
+            };
+            assert!(steer(&mut peer, 2, 0, 121, false));
+            assert_eq!(probe_interval(15, &peer, 1), 15);
+            let retry = probe_interval(15, &peer, 2);
+            // Even with a lost round and a two-second probe cost there
+            // must be time to try again before the trial is abandoned.
+            assert!(2 * (retry + 2) < ENDPOINT_PATIENCE);
+            assert!(!steer(&mut peer, 2, 100, 121 + retry + 2, false));
+            assert!(should_reassert(&peer));
+            assert!(!steer(&mut peer, 2, 100, 121 + 2 * (retry + 2), true));
+            assert_eq!(peer.idx, 1);
+            assert_eq!(probe_interval(15, &peer, 2), 15);
         }
 
         #[test]
