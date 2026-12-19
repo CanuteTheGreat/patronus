@@ -32,6 +32,18 @@ grep -q "quickpkg" "$E" || bad "$E keeps no rollback binary package of the repla
 grep -q 'try-restart' "$E" && grep -q -e '--ifstarted restart' "$E" || bad "$E does not restart the web service and apply daemon after an upgrade (both inits)"
 [ -x ci/payload-publish.sh ] && [ -f .forgejo/workflows/payload-nightly.yml ] || bad "ci/payload-publish.sh or .forgejo/workflows/payload-nightly.yml is missing"
 
+# the boot-environment tool is patronus-be (horcrux-be only a symlink to it), installed by the image ebuild from the staged payload (an installed router gets
+# it through a normal emerge update) and by both source ebuilds; the Docker build context must contain the two files the payload stage copies
+grep -q 'dobin be/patronus-be' "$E" && grep -q 'dosym patronus-be /usr/bin/horcrux-be' "$E" || bad "$E does not install patronus-be (+ the horcrux-be compatibility symlink)"
+for e in gentoo/net-firewall/patronus/patronus-9999.ebuild gentoo/net-firewall/patronus/patronus-0.2.0.ebuild; do
+  grep -q 'dobin .*patronus-be' "$e" && grep -q 'dosym patronus-be /usr/bin/horcrux-be' "$e" || bad "$e does not install patronus-be (+ the horcrux-be symlink)"
+done
+[ -x $P/be/patronus-be ] || bad "$P/be/patronus-be is missing or not executable"
+for f in '!gentoo/live-iso/project/be/patronus-be' '!gentoo/live-iso/common/overlay/usr/lib/live-installer/liveinst/be.py'; do
+  grep -qxF "$f" $P/Dockerfile.app.dockerignore || bad "$P/Dockerfile.app.dockerignore does not re-include ${f#!} (the payload stage copies it)"
+done
+[ ! -e $P/overlay/usr/bin/patronus-be ] || bad "$P/overlay/usr/bin/patronus-be: the command is owned by the package (image ebuild), not the overlay"
+
 D=$P/Dockerfile.app
 grep -q '/usr/share/patronus-image' "$D" || bad "$D does not stage the payload under /usr/share/patronus-image"
 if grep -Eq '^COPY .*(\.initd|\.service|\.confd|patronus\.toml|web-auth\.toml)' "$D"; then

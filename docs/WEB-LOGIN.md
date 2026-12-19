@@ -31,8 +31,8 @@ logged). Mechanisms, in `patronus_network::sysauth`:
 * **Shadow files** (embedded MIPS / OpenWrt-style tier, no PAM): pure Rust
   over `/etc/passwd`, `/etc/group`, `/etc/shadow`. Verifies md5-crypt
   (`$1$`, busybox), sha256/512-crypt (`$5$`/`$6$`), bcrypt and yescrypt
-  (`$y$`, the Gentoo/Debian/Fedora default, so a hash copied from a
-  Horcrux host works unchanged). Locked (`!`, `*`), empty and expired
+  (`$y$`, the Gentoo/Debian/Fedora default, so a hash copied from another
+  Gentoo host works unchanged). Locked (`!`, `*`), empty and expired
   accounts never verify; a damaged hash fails closed. `PATRONUS_AUTH_ETC` points the same code
   at another directory.
 * **Container image** (no root broker): accounts are passwd/group/shadow

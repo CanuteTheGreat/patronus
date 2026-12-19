@@ -588,6 +588,12 @@ src_install() {
 	insinto /etc/conf.d
 	newins "${FILESDIR}/patronus-boot-entry.confd" patronus-boot-entry
 	fperms 0700 /etc/patronus/tls
+
+	# boot environments (ZFS installs): patronus-be, with the old horcrux-be name kept as a symlink (see live-iso/project/image/patronus-image.ebuild)
+	insinto /usr/lib/patronus-be
+	doins "${S}"/gentoo/live-iso/common/overlay/usr/lib/live-installer/liveinst/be.py
+	dobin "${S}"/gentoo/live-iso/project/be/patronus-be
+	dosym patronus-be /usr/bin/horcrux-be
 }
 
 pkg_postinst() {
