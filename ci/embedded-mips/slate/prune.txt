@@ -73,3 +73,6 @@ usr/sbin/ubihealthd
 usr/sbin/ubiscan
 sbin/tc
 usr/share/bash-completion
+usr/lib/libnl-nf-3.so*
+usr/lib/libnl-xfrm-3.so*
+usr/lib/libnl-idiag-3.so*
