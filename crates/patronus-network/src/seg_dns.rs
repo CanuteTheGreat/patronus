@@ -27,6 +27,7 @@
 //! the applier says so instead of pretending.
 
 use crate::dns;
+use crate::dnsfilter;
 use crate::lan::{self, LanEnv};
 use patronus_config::applier::ApplyReport;
 use patronus_config::store::ConfigStore;
@@ -34,7 +35,7 @@ use patronus_core::{Error, Result};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 /// unbound log file (read by patronus-web).
@@ -88,7 +89,17 @@ pub struct Policy {
     pub log_queries: bool,
     pub log_retention_days: i64,
     pub inherit_global: bool,
+    /// which catalog lists apply: `global` (the Filter lists selection), `none`, `custom` (`lists`)
+    pub lists_mode: String,
+    /// the global allow list applies
+    pub use_allow: bool,
+    /// shipped policy (none, standard, strict): cannot be renamed or deleted
+    pub builtin: bool,
+    /// list names of a `custom` policy
+    pub lists: Vec<String>,
 }
+
+pub const LISTS_MODES: &[&str] = &["global", "none", "custom"];
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PolicyInput {
@@ -108,6 +119,14 @@ pub struct PolicyInput {
     pub log_retention_days: Option<i64>,
     #[serde(default)]
     pub inherit_global: Option<bool>,
+    /// `global` | `none` | `custom`
+    #[serde(default)]
+    pub lists_mode: Option<String>,
+    #[serde(default)]
+    pub use_allow: Option<bool>,
+    /// list names (a `custom` policy); each must be a subscribed list or a catalog id
+    #[serde(default)]
+    pub lists: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -132,8 +151,10 @@ pub struct RuleInput {
 pub struct Client {
     pub device_id: i64,
     pub name: String,
-    pub ip: Ipv4Addr,
+    pub ip: IpAddr,
     pub policy_id: i64,
+    /// reserved | lease | neighbour
+    pub source: String,
 }
 
 fn split_urls(s: &str) -> Vec<String> {
@@ -161,11 +182,25 @@ fn row_policy(r: &sqlx::sqlite::SqliteRow) -> Policy {
         log_queries: r.get::<i64, _>("log_queries") != 0,
         log_retention_days: r.get("log_retention_days"),
         inherit_global: r.get::<i64, _>("inherit_global") != 0,
+        lists_mode: r.get("lists_mode"),
+        use_allow: r.get::<i64, _>("use_allow") != 0,
+        builtin: r.get::<i64, _>("builtin") != 0,
+        lists: Vec::new(),
     }
 }
 
 const POLICY_COLS: &str =
-    "id, name, description, block_mode, blocklist_urls, family, log_queries, log_retention_days, inherit_global";
+    "id, name, description, block_mode, blocklist_urls, family, log_queries, log_retention_days, inherit_global, lists_mode, use_allow, builtin";
+
+async fn policy_lists(store: &ConfigStore, id: i64) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT list_name FROM seg_dns_policy_lists WHERE policy_id = ? ORDER BY list_name",
+    )
+    .bind(id)
+    .fetch_all(store.pool()?)
+    .await
+    .map_err(lan::db_err("list DNS policy lists"))
+}
 
 pub async fn list_policies(store: &ConfigStore) -> Result<Vec<Policy>> {
     let rows = sqlx::query(&format!(
@@ -174,7 +209,11 @@ pub async fn list_policies(store: &ConfigStore) -> Result<Vec<Policy>> {
     .fetch_all(store.pool()?)
     .await
     .map_err(lan::db_err("list DNS policies"))?;
-    Ok(rows.iter().map(row_policy).collect())
+    let mut out: Vec<Policy> = rows.iter().map(row_policy).collect();
+    for p in &mut out {
+        p.lists = policy_lists(store, p.id).await?;
+    }
+    Ok(out)
 }
 
 pub async fn get_policy(store: &ConfigStore, id: i64) -> Result<Option<Policy>> {
@@ -185,7 +224,11 @@ pub async fn get_policy(store: &ConfigStore, id: i64) -> Result<Option<Policy>> 
     .fetch_optional(store.pool()?)
     .await
     .map_err(lan::db_err("get DNS policy"))?;
-    Ok(r.as_ref().map(row_policy))
+    let mut p = r.as_ref().map(row_policy);
+    if let Some(p) = p.as_mut() {
+        p.lists = policy_lists(store, p.id).await?;
+    }
+    Ok(p)
 }
 
 fn check_input(i: &PolicyInput, creating: bool) -> Result<()> {
@@ -209,6 +252,18 @@ fn check_input(i: &PolicyInput, creating: bool) -> Result<()> {
             dns::check_url(&url)?;
         }
     }
+    if let Some(m) = &i.lists_mode {
+        if !LISTS_MODES.contains(&m.as_str()) {
+            return Err(lan::invalid(format!(
+                "lists mode {m:?} (global, none or custom)"
+            )));
+        }
+    }
+    if let Some(l) = &i.lists {
+        if l.len() > 64 {
+            return Err(lan::invalid("at most 64 lists per policy"));
+        }
+    }
     if let Some(d) = i.log_retention_days {
         if !(1..=365).contains(&d) {
             return Err(lan::invalid("log retention must be 1..365 days"));
@@ -218,14 +273,59 @@ fn check_input(i: &PolicyInput, creating: bool) -> Result<()> {
     Ok(())
 }
 
+/// `lists_mode` and `inherit_global` are one switch for the user: the global block lists
+/// (catalog and manual list) apply exactly when the policy follows the global selection.
+fn mode_and_inherit(i: &PolicyInput, cur: Option<&Policy>) -> (String, bool) {
+    let mode = i
+        .lists_mode
+        .clone()
+        .or_else(|| cur.map(|c| c.lists_mode.clone()))
+        .unwrap_or_else(|| "global".into());
+    let inherit = match (&i.lists_mode, i.inherit_global) {
+        (Some(_), None) => mode == "global",
+        (_, Some(v)) => v,
+        (None, None) => cur.map(|c| c.inherit_global).unwrap_or(true),
+    };
+    (mode, inherit)
+}
+
+async fn save_lists(store: &ConfigStore, id: i64, lists: &[String]) -> Result<()> {
+    let mut names: Vec<String> = lists
+        .iter()
+        .map(|n| n.trim().to_ascii_lowercase())
+        .collect();
+    names.retain(|n| !n.is_empty());
+    names.sort();
+    names.dedup();
+    for n in &names {
+        crate::dnsfilter::ensure_list(store, n).await?;
+    }
+    let pool = store.pool()?;
+    sqlx::query("DELETE FROM seg_dns_policy_lists WHERE policy_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(lan::db_err("clear DNS policy lists"))?;
+    for n in &names {
+        sqlx::query("INSERT INTO seg_dns_policy_lists (policy_id, list_name) VALUES (?, ?)")
+            .bind(id)
+            .bind(n)
+            .execute(pool)
+            .await
+            .map_err(lan::db_err("save DNS policy lists"))?;
+    }
+    Ok(())
+}
+
 pub async fn create_policy(store: &ConfigStore, i: &PolicyInput) -> Result<i64> {
     check_input(i, true)?;
     let name = i.name.clone().unwrap_or_default();
     let urls = split_urls(i.blocklist_urls.as_deref().unwrap_or("")).join("\n");
+    let (mode, inherit) = mode_and_inherit(i, None);
     let r = sqlx::query(
         "INSERT INTO seg_dns_policies (name, description, block_mode, blocklist_urls, family,
-            log_queries, log_retention_days, inherit_global, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?)",
+            log_queries, log_retention_days, inherit_global, updated_at, lists_mode, use_allow, builtin)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,0)",
     )
     .bind(&name)
     .bind(&i.description)
@@ -234,12 +334,25 @@ pub async fn create_policy(store: &ConfigStore, i: &PolicyInput) -> Result<i64> 
     .bind(i64::from(i.family.unwrap_or(false)))
     .bind(i64::from(i.log_queries.unwrap_or(false)))
     .bind(i.log_retention_days.unwrap_or(7))
-    .bind(i64::from(i.inherit_global.unwrap_or(true)))
+    .bind(i64::from(inherit))
     .bind(lan::now())
+    .bind(&mode)
+    .bind(i64::from(i.use_allow.unwrap_or(mode != "none")))
     .execute(store.pool()?)
     .await
     .map_err(|e| lan::unique_err(e, &name))?;
-    Ok(r.last_insert_rowid())
+    let id = r.last_insert_rowid();
+    if let Some(l) = &i.lists {
+        if let Err(e) = save_lists(store, id, l).await {
+            // an unknown list must not leave a half-made policy behind
+            let _ = sqlx::query("DELETE FROM seg_dns_policies WHERE id = ?")
+                .bind(id)
+                .execute(store.pool()?)
+                .await;
+            return Err(e);
+        }
+    }
+    Ok(id)
 }
 
 pub async fn update_policy(store: &ConfigStore, id: i64, i: &PolicyInput) -> Result<()> {
@@ -247,14 +360,18 @@ pub async fn update_policy(store: &ConfigStore, id: i64, i: &PolicyInput) -> Res
     let cur = get_policy(store, id)
         .await?
         .ok_or_else(|| Error::Config(format!("DNS policy {id} not found")))?;
-    let name = i.name.clone().unwrap_or(cur.name);
+    if cur.builtin && i.name.as_ref().is_some_and(|n| *n != cur.name) {
+        return Err(lan::invalid("a built-in policy cannot be renamed"));
+    }
+    let (mode, inherit) = mode_and_inherit(i, Some(&cur));
+    let name = i.name.clone().unwrap_or_else(|| cur.name.clone());
     let urls = match &i.blocklist_urls {
         Some(u) => split_urls(u).join("\n"),
         None => cur.blocklist_urls.join("\n"),
     };
     sqlx::query(
         "UPDATE seg_dns_policies SET name=?, description=?, block_mode=?, blocklist_urls=?, family=?,
-            log_queries=?, log_retention_days=?, inherit_global=?, updated_at=? WHERE id=?",
+            log_queries=?, log_retention_days=?, inherit_global=?, updated_at=?, lists_mode=?, use_allow=? WHERE id=?",
     )
     .bind(&name)
     .bind(i.description.clone().or(cur.description))
@@ -263,22 +380,64 @@ pub async fn update_policy(store: &ConfigStore, id: i64, i: &PolicyInput) -> Res
     .bind(i64::from(i.family.unwrap_or(cur.family)))
     .bind(i64::from(i.log_queries.unwrap_or(cur.log_queries)))
     .bind(i.log_retention_days.unwrap_or(cur.log_retention_days))
-    .bind(i64::from(i.inherit_global.unwrap_or(cur.inherit_global)))
+    .bind(i64::from(inherit))
     .bind(lan::now())
+    .bind(&mode)
+    .bind(i64::from(i.use_allow.unwrap_or(cur.use_allow)))
     .bind(id)
     .execute(store.pool()?)
     .await
     .map_err(|e| lan::unique_err(e, &name))?;
+    if let Some(l) = &i.lists {
+        save_lists(store, id, l).await?;
+    }
     Ok(())
+}
+
+/// The policy of devices that have none: setting `dns.default_policy` (a name), `standard` if unset.
+pub async fn default_policy(store: &ConfigStore) -> Result<Policy> {
+    let want = lan::setting_or(store, "dns.default_policy", "standard").await?;
+    let all = list_policies(store).await?;
+    all.iter()
+        .find(|p| p.name == want)
+        .or_else(|| all.iter().find(|p| p.name == "standard"))
+        .cloned()
+        .ok_or_else(|| Error::Config("the built-in policy 'standard' is missing".into()))
+}
+
+pub async fn set_default_policy(store: &ConfigStore, id: i64) -> Result<()> {
+    let p = get_policy(store, id)
+        .await?
+        .ok_or_else(|| Error::Config(format!("DNS policy {id} not found")))?;
+    // answers given so far were given under the old default: count them there
+    if default_policy(store).await.is_ok_and(|d| d.id != id) {
+        dnsfilter::flush_counts(store, &lan::LanEnv::system()).await;
+    }
+    lan::set_setting(store, "dns.default_policy", &p.name).await
 }
 
 /// Deleting a policy detaches it from every group and device.
 pub async fn delete_policy(store: &ConfigStore, id: i64) -> Result<()> {
+    let cur = get_policy(store, id).await?;
+    if let Some(c) = &cur {
+        if c.builtin {
+            return Err(lan::invalid(format!(
+                "the built-in policy {} cannot be deleted",
+                c.name
+            )));
+        }
+        if default_policy(store).await.is_ok_and(|d| d.id == id) {
+            return Err(lan::invalid(
+                "this policy is the default for every device: pick another default first",
+            ));
+        }
+    }
     let pool = store.pool()?;
     for sql in [
         "UPDATE seg_groups SET dns_policy_id = NULL WHERE dns_policy_id = ?",
         "UPDATE seg_devices SET dns_policy_id = NULL WHERE dns_policy_id = ?",
         "DELETE FROM seg_dns_rules WHERE policy_id = ?",
+        "DELETE FROM seg_dns_policy_lists WHERE policy_id = ?",
     ] {
         sqlx::query(sql)
             .bind(id)
@@ -416,7 +575,10 @@ pub async fn assignment(store: &ConfigStore, kind: &str, id: i64) -> Result<Opti
         .map(Option::flatten)
 }
 
-/// Active devices with an effective DNS policy (their own, else their group's).
+/// The devices the resolver must answer with a policy of their own: every active device with an
+/// explicit policy (its own, else its group's), at each address it is known by: its reserved IPv4
+/// (now) and what the mapper last learned from DHCP leases and the neighbour table
+/// (`dnsf_clientmap`, see `dnspolicy`).
 pub async fn clients(store: &ConfigStore) -> Result<Vec<Client>> {
     let rows = sqlx::query(
         "SELECT d.id, d.name, d.ip4, COALESCE(d.dns_policy_id, g.dns_policy_id)
@@ -428,17 +590,47 @@ pub async fn clients(store: &ConfigStore) -> Result<Vec<Client>> {
     .fetch_all(store.pool()?)
     .await
     .map_err(lan::db_err("list DNS clients"))?;
-    Ok(rows
+    let mut out: Vec<Client> = rows
         .iter()
         .filter_map(|r| {
             Some(Client {
                 device_id: r.get(0),
                 name: r.get(1),
-                ip: r.get::<String, _>(2).trim().parse().ok()?,
+                ip: IpAddr::V4(r.get::<String, _>(2).trim().parse().ok()?),
                 policy_id: r.get(3),
+                source: "reserved".into(),
             })
         })
-        .collect())
+        .collect();
+    // learned addresses, only for devices that still carry an explicit policy
+    let learned = sqlx::query(
+        "SELECT m.ip, m.device_id, m.name, m.source,
+                COALESCE(d.dns_policy_id, g.dns_policy_id)
+         FROM dnsf_clientmap m
+         JOIN seg_devices d ON d.id = m.device_id AND d.state = 'active'
+         JOIN seg_groups g ON g.id = d.group_id
+         WHERE COALESCE(d.dns_policy_id, g.dns_policy_id) IS NOT NULL
+         ORDER BY m.ip",
+    )
+    .fetch_all(store.pool()?)
+    .await
+    .map_err(lan::db_err("list learned DNS clients"))?;
+    for r in &learned {
+        let Ok(ip) = r.get::<String, _>(0).parse::<IpAddr>() else {
+            continue;
+        };
+        if out.iter().any(|c| c.ip == ip) {
+            continue;
+        }
+        out.push(Client {
+            device_id: r.get(1),
+            name: r.get(2),
+            ip,
+            policy_id: r.get(4),
+            source: r.get(3),
+        });
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -457,12 +649,31 @@ pub struct Resolved {
     pub overrides: BTreeMap<String, Vec<IpAddr>>,
     /// safe-search: name -> CNAME target
     pub cnames: BTreeMap<String, String>,
-    pub clients: Vec<Ipv4Addr>,
+    pub clients: Vec<IpAddr>,
+    /// the policy of every client without one: the served networks map to its view
+    pub default: bool,
+}
+
+impl Resolved {
+    /// Does the policy need an unbound view? Only the DEFAULT policy, when it follows the global selection
+    /// and adds nothing, does not: everybody it covers is answered by the global zones anyway. Any other
+    /// policy keeps its view (view-first falls back to the global zones), so a device that was given a
+    /// plain policy is visibly pinned to it, whatever its group has.
+    pub fn needs_view(&self) -> bool {
+        !(self.default
+            && self.inherit_global
+            && self.blocks.is_empty()
+            && self.allows.is_empty()
+            && self.overrides.is_empty()
+            && self.cnames.is_empty())
+    }
 }
 
 /// What a view that does not fall back to the global zones must repeat.
 #[derive(Debug, Clone, Default)]
 pub struct Globals {
+    /// networks the resolver serves (`access-control: NET allow`): the default policy's view maps them
+    pub nets: Vec<String>,
     pub kind: String,
     pub hosts: Vec<dns::HostOverride>,
     pub domains: Vec<dns::DomainOverride>,
@@ -508,10 +719,20 @@ pub fn render_extra(rs: &[Resolved], g: &Globals, logfile: Option<&str>) -> Extr
         ));
     }
     for r in rs {
+        if !r.needs_view() {
+            continue;
+        }
         let v = view_name(&r.name);
+        if r.default {
+            for n in &g.nets {
+                x.server
+                    .push_str(&format!("    access-control-view: {n} \"{v}\"\n"));
+            }
+        }
         for c in &r.clients {
+            let bits = if c.is_ipv4() { 32 } else { 128 };
             x.server
-                .push_str(&format!("    access-control-view: {c}/32 \"{v}\"\n"));
+                .push_str(&format!("    access-control-view: {c}/{bits} \"{v}\"\n"));
         }
         x.views.push_str(&format!("\nview:\n    name: \"{v}\"\n"));
         // zones of this view, one entry per name (unbound rejects duplicates):
@@ -561,6 +782,11 @@ pub fn render_extra(rs: &[Resolved], g: &Globals, logfile: Option<&str>) -> Extr
         for a in &r.allows {
             zones.insert(a.clone(), "transparent");
         }
+        // unbound treats a view without any local zone as "no view" and answers from the global
+        // zones: a marker zone keeps the view (and so "no global block list") in force
+        if zones.is_empty() && copy_global {
+            zones.insert("policy.patronus.invalid".to_string(), "transparent");
+        }
         for (z, k) in &zones {
             x.views.push_str(&format!("    local-zone: \"{z}.\" {k}\n"));
         }
@@ -572,7 +798,7 @@ pub fn render_extra(rs: &[Resolved], g: &Globals, logfile: Option<&str>) -> Extr
 }
 
 /// Splice the views into a rendered unbound.conf: server lines go to the end
-/// of the `server:` clause (before `remote-control:`), views to the end.
+/// of the `server:` clause, views to the end of the file.
 pub fn splice(conf: &str, x: &Extra) -> String {
     if x.server.is_empty() && x.views.is_empty() {
         return conf.to_string();
@@ -581,14 +807,7 @@ pub fn splice(conf: &str, x: &Extra) -> String {
     if x.server.contains("use-syslog: no") {
         conf = conf.replace("    use-syslog: yes\n", "");
     }
-    let marker = "\nremote-control:";
-    let mut out = match conf.find(marker) {
-        Some(i) => {
-            let (a, b) = conf.split_at(i);
-            format!("{a}\n{}{b}", x.server.trim_end_matches('\n'))
-        }
-        None => format!("{conf}\n{}", x.server),
-    };
+    let mut out = dnsfilter::add_server_lines(&conf, &x.server);
     if !out.ends_with('\n') {
         out.push('\n');
     }
@@ -598,10 +817,11 @@ pub fn splice(conf: &str, x: &Extra) -> String {
 
 /// Per-device DNS enforcement: devices with a policy cannot bypass the
 /// resolver with a hard-coded server (redirected) or DNS-over-TLS (refused).
-pub fn render_enforce(clients: &[Ipv4Addr]) -> String {
+pub fn render_enforce(clients: &[IpAddr]) -> String {
     let t = format!("inet {ENFORCE_TABLE}");
     let mut s = format!("add table {t}\n");
     s.push_str(&format!("add set {t} policed_v4 {{ type ipv4_addr; }}\n"));
+    s.push_str(&format!("add set {t} policed_v6 {{ type ipv6_addr; }}\n"));
     s.push_str(&format!(
         "add chain {t} prerouting {{ type nat hook prerouting priority -102; policy accept; }}\n"
     ));
@@ -609,27 +829,60 @@ pub fn render_enforce(clients: &[Ipv4Addr]) -> String {
         "add chain {t} forward {{ type filter hook forward priority -12; policy accept; }}\n"
     ));
     s.push_str(&format!(
-        "flush chain {t} prerouting\nflush chain {t} forward\nflush set {t} policed_v4\n"
+        "flush chain {t} prerouting\nflush chain {t} forward\nflush set {t} policed_v4\nflush set {t} policed_v6\n"
     ));
-    if !clients.is_empty() {
-        let ips: Vec<String> = clients.iter().map(|c| c.to_string()).collect();
-        s.push_str(&format!(
-            "add element {t} policed_v4 {{ {} }}\n",
-            ips.join(", ")
-        ));
+    for (fam, set) in [("ip", "policed_v4"), ("ip6", "policed_v6")] {
+        let ips: Vec<String> = clients
+            .iter()
+            .filter(|c| c.is_ipv4() == (fam == "ip"))
+            .map(|c| c.to_string())
+            .collect();
+        if ips.is_empty() {
+            continue;
+        }
+        s.push_str(&format!("add element {t} {set} {{ {} }}\n", ips.join(", ")));
         for proto in ["udp", "tcp"] {
             s.push_str(&format!(
-                "add rule {t} prerouting ip saddr @policed_v4 fib daddr type != local {proto} dport 53 counter redirect to :53 comment \"DNS policy\"\n"
+                "add rule {t} prerouting {fam} saddr @{set} fib daddr type != local {proto} dport 53 counter redirect to :53 comment \"DNS policy\"\n"
             ));
         }
         s.push_str(&format!(
-            "add rule {t} forward ip saddr @policed_v4 tcp dport 853 counter reject with tcp reset comment \"DNS policy: no DoT\"\n"
+            "add rule {t} forward {fam} saddr @{set} tcp dport 853 counter reject with tcp reset comment \"DNS policy: no DoT\"\n"
         ));
         s.push_str(&format!(
-            "add rule {t} forward ip saddr @policed_v4 udp dport 853 counter drop comment \"DNS policy: no DoT\"\n"
+            "add rule {t} forward {fam} saddr @{set} udp dport 853 counter drop comment \"DNS policy: no DoT\"\n"
         ));
     }
     s
+}
+
+/// Clients whose policy filters anything (a `none` policy without rules is left alone: it asks for
+/// no filtering, so redirecting its DNS would only get in the way).
+pub async fn enforced(store: &ConfigStore) -> Result<Vec<IpAddr>> {
+    let policies: HashMap<i64, Policy> = list_policies(store)
+        .await?
+        .into_iter()
+        .map(|p| (p.id, p))
+        .collect();
+    let mut out = Vec::new();
+    let mut has_rules: HashMap<i64, bool> = HashMap::new();
+    for c in clients(store).await? {
+        let Some(p) = policies.get(&c.policy_id) else {
+            continue;
+        };
+        let rules = match has_rules.get(&p.id) {
+            Some(v) => *v,
+            None => {
+                let v = !list_rules(store, p.id).await?.is_empty();
+                has_rules.insert(p.id, v);
+                v
+            }
+        };
+        if p.lists_mode != "none" || p.family || !p.blocklist_urls.is_empty() || rules {
+            out.push(c.ip);
+        }
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -655,9 +908,7 @@ pub async fn resolve(
     rep: &mut ApplyReport,
 ) -> Result<Vec<Resolved>> {
     let cl = clients(store).await?;
-    if cl.is_empty() {
-        return Ok(Vec::new());
-    }
+    let default = default_policy(store).await?;
     let policies: HashMap<i64, Policy> = list_policies(store)
         .await?
         .into_iter()
@@ -666,6 +917,7 @@ pub async fn resolve(
     let fam = family_lists(store).await;
     let mut out = Vec::new();
     let mut ids: Vec<i64> = cl.iter().map(|c| c.policy_id).collect();
+    ids.push(default.id);
     ids.sort();
     ids.dedup();
     for id in ids {
@@ -675,6 +927,7 @@ pub async fn resolve(
             block_mode: p.block_mode.clone(),
             inherit_global: p.inherit_global,
             log: p.log_queries,
+            default: id == default.id,
             ..Resolved::default()
         };
         let mut urls = p.blocklist_urls.clone();
@@ -719,6 +972,8 @@ pub async fn resolve(
             .filter(|c| c.policy_id == id)
             .map(|c| c.ip)
             .collect();
+        // the "test this device" lookups of the web UI come from a loopback address of the policy
+        r.clients.push(IpAddr::V4(crate::dnspolicy::probe_ip(id)));
         out.push(r);
     }
     Ok(out)
@@ -743,7 +998,7 @@ pub async fn augment(
 
 /// Install the enforcement table (best effort: the resolver config is the
 /// source of truth; a missing `nft` is reported, not fatal).
-pub fn apply_enforce(clients: &[Ipv4Addr], rep: &mut ApplyReport) {
+pub fn apply_enforce(clients: &[IpAddr], rep: &mut ApplyReport) {
     let script = render_enforce(clients);
     match run_nft(&script) {
         Ok(()) => rep.applied(format!(
@@ -1328,6 +1583,7 @@ mod tests {
         p.allows.insert("ads.example".into());
         p.clients = vec!["10.0.0.20".parse().unwrap()];
         let g = Globals {
+            nets: vec![],
             kind: "always_nxdomain".into(),
             blocked: ["ads.example".to_string(), "bad.example".to_string()].into(),
             hosts: vec![dns::HostOverride {
@@ -1360,6 +1616,7 @@ mod tests {
     fn logging_switches_unbound_from_syslog_to_a_file() {
         let mut p = res("kids");
         p.log = true;
+        p.blocks.insert("games.example".into());
         p.clients = vec!["10.0.0.12".parse().unwrap()];
         let x = render_extra(&[p], &Globals::default(), Some(UNBOUND_LOG));
         let conf = "server:\n    verbosity: 1\n    use-syslog: yes\n    port: 53\n\nremote-control:\n    control-enable: yes\n";

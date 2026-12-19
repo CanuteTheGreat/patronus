@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::Row;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::net::IpAddr;
 use std::path::Path;
 
 pub const LISTS_DIR: &str = "/var/lib/patronus/dnsbl/lists";
@@ -808,6 +809,46 @@ pub async fn update_list(store: &ConfigStore, id: i64, i: &ListInput) -> Result<
     Ok(())
 }
 
+/// A list a policy names must exist: the subscribed row, or a catalog entry that is added switched
+/// off ("used by policies only": loaded for them, not part of the global selection).
+pub async fn ensure_list(store: &ConfigStore, name: &str) -> Result<()> {
+    let name = name.trim().to_ascii_lowercase();
+    if list_lists(store).await?.iter().any(|l| l.name == name) {
+        return Ok(());
+    }
+    if catalog_entry(&name).is_none() {
+        return Err(invalid(format!(
+            "list {name:?}: not a subscribed list or a catalog id"
+        )));
+    }
+    add_list(
+        store,
+        &ListInput {
+            catalog: Some(name),
+            enabled: Some(false),
+            ..Default::default()
+        },
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Names of the lists custom policies pick (loaded even when not enabled globally).
+pub async fn policy_list_names(store: &ConfigStore) -> BTreeSet<String> {
+    let Ok(pool) = store.pool() else {
+        return BTreeSet::new();
+    };
+    sqlx::query_scalar::<_, String>(
+        "SELECT DISTINCT l.list_name FROM seg_dns_policy_lists l
+         JOIN seg_dns_policies p ON p.id = l.policy_id WHERE p.lists_mode = 'custom'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .collect()
+}
+
 pub async fn delete_list(store: &ConfigStore, id: i64) -> Result<()> {
     let n = sqlx::query("DELETE FROM dnsf_lists WHERE id = ?")
         .bind(id)
@@ -956,7 +997,7 @@ pub async fn request_refresh(store: &ConfigStore, id: Option<i64>) -> Result<()>
 // fetching
 // ---------------------------------------------------------------------------
 
-fn list_path(env: &LanEnv, id: i64, ext: &str) -> std::path::PathBuf {
+pub(crate) fn list_path(env: &LanEnv, id: i64, ext: &str) -> std::path::PathBuf {
     env.path(LISTS_DIR).join(format!("{id}.{ext}"))
 }
 
@@ -1049,6 +1090,9 @@ pub struct Loaded {
     pub rpz_wild: bool,
 }
 
+pub(crate) fn load_cached_pub(env: &LanEnv, l: &List) -> Option<Loaded> {
+    load_cached(env, l)
+}
 fn load_cached(env: &LanEnv, l: &List) -> Option<Loaded> {
     let body = std::fs::read(list_path(env, l.id, "raw")).ok()?;
     let body = String::from_utf8_lossy(&body);
@@ -1070,6 +1114,20 @@ pub struct Zone {
     pub file: String,
     pub log_name: String,
     pub action: String,
+    /// unbound RPZ `tags:`: only clients carrying one of these tags are subject to the zone
+    /// (empty = every client). Set by `dnspolicy` for per-group filtering.
+    pub tags: Vec<String>,
+}
+
+/// Per-group filtering: the unbound tags that scope the RPZ zones to policies and the clients that
+/// carry them (`define-tag`, `access-control-tag`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Tagging {
+    pub define: Vec<String>,
+    /// served network -> tag (the default policy's, for clients nobody mapped)
+    pub nets: Vec<(String, String)>,
+    /// client address -> tag
+    pub clients: Vec<(IpAddr, String)>,
 }
 
 #[derive(Default)]
@@ -1085,6 +1143,8 @@ pub struct Prepared {
     pub log_queries: bool,
     /// the resolver log is read (lists enabled, query log on, or a manual block list)
     pub tail: bool,
+    /// per-group filtering is active: zones carry tags and clients are tagged
+    pub tagging: Option<Tagging>,
 }
 
 impl Prepared {
@@ -1093,7 +1153,7 @@ impl Prepared {
     }
 }
 
-fn write_if_changed(path: &Path, content: &str) -> std::io::Result<bool> {
+pub(crate) fn write_if_changed(path: &Path, content: &str) -> std::io::Result<bool> {
     use std::os::unix::fs::PermissionsExt;
     if std::fs::read_to_string(path).ok().as_deref() == Some(content) {
         return Ok(false);
@@ -1120,11 +1180,37 @@ pub async fn prepare(
     write: bool,
     rep: &mut ApplyReport,
 ) -> Result<Prepared> {
+    prepare_with(
+        store,
+        env,
+        mode,
+        null_mode,
+        fetch_now,
+        write,
+        &BTreeSet::new(),
+        rep,
+    )
+    .await
+}
+
+/// [`prepare`] that also loads the lists named in `extra` even when they are not enabled globally
+/// (lists a per-group policy picks).
+#[allow(clippy::too_many_arguments)]
+pub async fn prepare_with(
+    store: &ConfigStore,
+    env: &LanEnv,
+    mode: &str,
+    null_mode: bool,
+    fetch_now: bool,
+    write: bool,
+    extra: &BTreeSet<String>,
+    rep: &mut ApplyReport,
+) -> Result<Prepared> {
     let settings = filter_settings(store).await?;
     let lists: Vec<List> = list_lists(store)
         .await?
         .into_iter()
-        .filter(|l| l.enabled)
+        .filter(|l| l.enabled || extra.contains(&l.name))
         .collect();
     let allow_rows = list_allow(store).await?;
     let allow = Allow::compile(&allow_rows);
@@ -1249,6 +1335,7 @@ pub async fn prepare(
                 file: file.to_string_lossy().into_owned(),
                 log_name: l.name.clone(),
                 action: l.action.clone(),
+                tags: Vec::new(),
             });
         }
         all_names.push((l.name.clone(), loaded.names));
@@ -1299,6 +1386,7 @@ pub async fn prepare(
                     file: file.to_string_lossy().into_owned(),
                     log_name: "allow".into(),
                     action: String::new(),
+                    tags: Vec::new(),
                 },
             );
         }
@@ -1419,17 +1507,61 @@ pub fn splice_unbound(conf: &str, p: &Prepared) -> String {
             if !zn.action.is_empty() {
                 z.push_str(&format!("    rpz-action-override: {}\n", zn.action));
             }
-        }
-        let marker = "\nremote-control:";
-        conf = match conf.find(marker) {
-            Some(i) => {
-                let (a, b) = conf.split_at(i);
-                format!("{a}{z}{b}")
+            if !zn.tags.is_empty() {
+                z.push_str(&format!("    tags: \"{}\"\n", zn.tags.join(" ")));
             }
-            None => format!("{conf}{z}"),
-        };
+        }
+        // a clause of its own: appended, never inside the `server:` clause
+        if !conf.ends_with('\n') {
+            conf.push('\n');
+        }
+        conf.push_str(&z);
+    }
+    if let Some(t) = &p.tagging {
+        let mut s = format!("    define-tag: \"{}\"\n", t.define.join(" "));
+        for (net, tag) in &t.nets {
+            s.push_str(&format!("    access-control-tag: {net} \"{tag}\"\n"));
+        }
+        for (ip, tag) in &t.clients {
+            let bits = if ip.is_ipv4() { 32 } else { 128 };
+            s.push_str(&format!("    access-control-tag: {ip}/{bits} \"{tag}\"\n"));
+        }
+        conf = add_server_lines(&conf, &s);
     }
     conf
+}
+
+/// Insert lines at the end of the `server:` clause of a rendered unbound.conf (before the next
+/// clause header), whatever clauses (`remote-control:`, `rpz:`, `forward-zone:`) follow it.
+pub fn add_server_lines(conf: &str, lines: &str) -> String {
+    if lines.is_empty() {
+        return conf.to_string();
+    }
+    let mut at = conf.len();
+    let mut pos = 0usize;
+    let mut in_server = false;
+    for l in conf.split_inclusive('\n') {
+        // a clause header: not indented, not a comment, ends with ':' (`server:`, `rpz:`, ...)
+        let t = l.trim_end();
+        if !l.starts_with([' ', '\t', '#', '\n']) && t.ends_with(':') && !t.contains(' ') {
+            if in_server {
+                at = pos;
+                break;
+            }
+            in_server = t == "server:";
+        }
+        pos += l.len();
+    }
+    let (a, b) = conf.split_at(at);
+    // before the blank lines that separate the clauses, so the layout stays as rendered
+    let body = a.trim_end_matches('\n');
+    let gap = &a[body.len()..];
+    let mut out = body.to_string();
+    out.push('\n');
+    out.push_str(lines.trim_end_matches('\n'));
+    out.push_str(if gap.is_empty() { "\n" } else { gap });
+    out.push_str(b);
+    out
 }
 
 /// dnsmasq lines: blocked names (`address=`), allowed domains under a blocked parent,
@@ -1637,6 +1769,49 @@ impl Attributor {
     }
 }
 
+/// client address -> policy name, for the per-policy counters. Test lookups of the web UI (the
+/// loopback probe addresses) are not counted.
+#[derive(Default)]
+pub struct PolicyOf {
+    map: HashMap<String, String>,
+    default: String,
+}
+
+impl PolicyOf {
+    pub fn of(&self, client: &str) -> Option<&str> {
+        if client.starts_with("127.77.") {
+            return None;
+        }
+        Some(
+            self.map
+                .get(client)
+                .map(String::as_str)
+                .unwrap_or(self.default.as_str()),
+        )
+        .filter(|p| !p.is_empty())
+    }
+}
+
+pub async fn client_policies(store: &ConfigStore) -> PolicyOf {
+    let mut out = PolicyOf {
+        default: lan::setting_or(store, "dns.default_policy", "standard")
+            .await
+            .unwrap_or_else(|_| "standard".into()),
+        ..PolicyOf::default()
+    };
+    if let Ok(pool) = store.pool() {
+        if let Ok(rows) = sqlx::query("SELECT ip, policy FROM dnsf_clientmap")
+            .fetch_all(pool)
+            .await
+        {
+            for r in rows {
+                out.map.insert(r.get(0), r.get(1));
+            }
+        }
+    }
+    out
+}
+
 const MAX_READ: u64 = 8 * 1024 * 1024;
 
 fn inode_of(m: &std::fs::Metadata) -> i64 {
@@ -1647,7 +1822,23 @@ fn inode_of(m: &std::fs::Metadata) -> i64 {
 /// Read what the resolver appended to `path` since the last call: per-list
 /// counters and recent blocked names always, the query log when `dns.log_queries`
 /// is on. Safe across restarts (offset in `dnsf_log_pos`) and log rotation.
+/// Counts what the resolver logged so far under the CURRENT client -> policy mapping. Called before
+/// the mapping changes, so answers are counted for the policy that was in force when they were given
+/// (the periodic tailer would otherwise attribute lines it reads late to the new policy).
+pub async fn flush_counts(store: &ConfigStore, env: &LanEnv) {
+    if !wants_tail(store).await {
+        return;
+    }
+    let mut attr = Attributor::default();
+    if attr.refresh(store, env).await.is_ok() {
+        let _ = ingest(store, Path::new(UNBOUND_LOG), &attr).await;
+    }
+}
+
+static INGEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub async fn ingest(store: &ConfigStore, path: &Path, attr: &Attributor) -> Result<IngestStats> {
+    let _one_reader = INGEST_LOCK.lock().await;
     use std::io::{Read, Seek, SeekFrom};
     let mut stats = IngestStats::default();
     let Ok(meta) = std::fs::metadata(path) else {
@@ -1694,10 +1885,16 @@ pub async fn ingest(store: &ConfigStore, path: &Path, attr: &Attributor) -> Resu
     let mut pending: HashMap<(String, String, String), String> = HashMap::new();
     let mut last_dm: Option<(String, String, String)> = None; // dnsmasq: last query
     let mut hits: BTreeMap<(String, i64), i64> = BTreeMap::new();
+    let mut phits: BTreeMap<(String, i64), i64> = BTreeMap::new();
     let mut recent: BTreeMap<(String, String), (i64, i64)> = BTreeMap::new();
+    // which policy answers which client: the mapper's table, the default policy for everyone else
+    let pmap = client_policies(store).await;
     let mut tx = pool.begin().await.map_err(db_err("begin log batch"))?;
-    let mut count_block = |list: &str, qname: &str, ts: i64| {
+    let mut count_block = |list: &str, qname: &str, ts: i64, client: &str| {
         *hits.entry((list.to_string(), ts / 86400)).or_default() += 1;
+        if let Some(pol) = pmap.of(client) {
+            *phits.entry((pol.to_string(), ts / 86400)).or_default() += 1;
+        }
         let e = recent
             .entry((qname.to_string(), list.to_string()))
             .or_insert((ts, 0));
@@ -1717,7 +1914,7 @@ pub async fn ingest(store: &ConfigStore, path: &Path, attr: &Attributor) -> Resu
                 qname,
                 qtype,
             } => {
-                count_block(&list, &qname, t);
+                count_block(&list, &qname, t, &client);
                 stats.blocked += 1;
                 if pending.len() > 4096 {
                     pending.clear();
@@ -1729,7 +1926,7 @@ pub async fn ingest(store: &ConfigStore, path: &Path, attr: &Attributor) -> Resu
                 qname,
                 qtype,
             } => {
-                count_block(MANUAL_LIST, &qname, t);
+                count_block(MANUAL_LIST, &qname, t, &client);
                 stats.blocked += 1;
                 if pending.len() > 4096 {
                     pending.clear();
@@ -1771,7 +1968,12 @@ pub async fn ingest(store: &ConfigStore, path: &Path, attr: &Attributor) -> Resu
             }
             LogEvent::DnsmasqBlocked { qname } => {
                 let list = attr.owner(&qname).unwrap_or(MANUAL_LIST).to_string();
-                count_block(&list, &qname, t);
+                let who = last_dm
+                    .as_ref()
+                    .filter(|(_, q, _)| *q == qname)
+                    .map(|(c, _, _)| c.clone())
+                    .unwrap_or_default();
+                count_block(&list, &qname, t, &who);
                 stats.blocked += 1;
                 if log_queries {
                     if let Some((client, q, qtype)) = last_dm.take().filter(|(_, q, _)| *q == qname)
@@ -1805,6 +2007,18 @@ pub async fn ingest(store: &ConfigStore, path: &Path, attr: &Attributor) -> Resu
         .execute(&mut *tx)
         .await
         .map_err(db_err("count blocked answers"))?;
+    }
+    for ((policy, day), n) in phits {
+        sqlx::query(
+            "INSERT INTO dnsf_policy_hits (policy, day, blocked) VALUES (?,?,?)
+             ON CONFLICT(policy, day) DO UPDATE SET blocked = blocked + excluded.blocked",
+        )
+        .bind(&policy)
+        .bind(day)
+        .bind(n)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err("count blocked answers per policy"))?;
     }
     for ((domain, list), (ts, n)) in recent {
         sqlx::query(
@@ -1876,6 +2090,12 @@ pub async fn prune(store: &ConfigStore) -> Result<()> {
         .execute(pool)
         .await
         .map_err(db_err("prune counters"))?;
+    sqlx::query("DELETE FROM dnsf_policy_hits WHERE day < ? / 86400 - ?")
+        .bind(t)
+        .bind(HITS_RETENTION_DAYS)
+        .execute(pool)
+        .await
+        .map_err(db_err("prune policy counters"))?;
     sqlx::query(
         "DELETE FROM dnsf_recent WHERE rowid NOT IN
          (SELECT rowid FROM dnsf_recent ORDER BY last_seen DESC LIMIT ?)",
@@ -2079,6 +2299,7 @@ pub fn truncate_if_big(path: &Path, limit: u64) {
 pub async fn wants_tail(store: &ConfigStore) -> bool {
     let lists = list_lists(store).await.unwrap_or_default();
     lists.iter().any(|l| l.enabled)
+        || !policy_list_names(store).await.is_empty()
         || lan::flag(
             &lan::setting_or(store, "dns.log_queries", "0")
                 .await
@@ -2097,14 +2318,18 @@ pub async fn refresh_due(store: &ConfigStore) -> Result<bool> {
     let st = statuses(store).await?;
     let t = now();
     let env = LanEnv::system();
-    Ok(lists.iter().filter(|l| l.enabled).any(|l| {
-        due(
-            st.get(&l.id),
-            settings.refresh_hours,
-            t,
-            list_path(&env, l.id, "raw").exists(),
-        )
-    }))
+    let extra = policy_list_names(store).await;
+    Ok(lists
+        .iter()
+        .filter(|l| l.enabled || extra.contains(&l.name))
+        .any(|l| {
+            due(
+                st.get(&l.id),
+                settings.refresh_hours,
+                t,
+                list_path(&env, l.id, "raw").exists(),
+            )
+        }))
 }
 
 // ---------------------------------------------------------------------------
@@ -2274,12 +2499,14 @@ mod tests {
                     file: "/a".into(),
                     log_name: "allow".into(),
                     action: String::new(),
+                    tags: Vec::new(),
                 },
                 Zone {
                     name: "patronus-list-1.rpz.".into(),
                     file: "/b".into(),
                     log_name: "stevenblack".into(),
                     action: "disabled".into(),
+                    tags: Vec::new(),
                 },
             ],
             ..Default::default()
@@ -2293,7 +2520,10 @@ mod tests {
                 || c.contains("zonefile: \"/a\"\n\nrpz:")
         );
         assert!(c.contains("rpz-log-name: \"stevenblack\"\n    rpz-action-override: disabled"));
-        assert!(c.find("rpz:").unwrap() < c.find("remote-control:").unwrap());
+        assert!(
+            c.contains("\nrpz:\n    name: \"patronus-allow.rpz.\""),
+            "{c}"
+        );
         // no module-config line at all (plain recursor): iterator becomes respip + iterator
         let c = splice_unbound(
             "server:\n    verbosity: 1\n    use-syslog: yes\n    qname-minimisation: yes\n",
@@ -2302,6 +2532,66 @@ mod tests {
         assert!(c.contains("module-config: \"respip iterator\""));
         // nothing to do without zones or the query log
         assert_eq!(splice_unbound(conf, &Prepared::default()), conf);
+    }
+
+    #[test]
+    fn tags_scope_zones_and_clients_inside_the_server_clause() {
+        let conf = "server:\n    verbosity: 1\n    use-syslog: yes\n    qname-minimisation: yes\n    module-config: \"iterator\"\n    access-control: 10.0.0.0/24 allow\n\nremote-control:\n    control-enable: yes\n\nforward-zone:\n    name: \".\"\n";
+        let p = Prepared {
+            zones: vec![Zone {
+                name: "patronus-list-1.rpz.".into(),
+                file: "/b".into(),
+                log_name: "oisd".into(),
+                action: String::new(),
+                tags: vec!["p1".into(), "p3".into()],
+            }],
+            tagging: Some(Tagging {
+                define: vec!["p1".into(), "p2".into(), "p3".into()],
+                nets: vec![("10.0.0.0/24".into(), "p1".into())],
+                clients: vec![
+                    ("10.0.0.9".parse().unwrap(), "p2".into()),
+                    ("fd00::9".parse().unwrap(), "p2".into()),
+                ],
+            }),
+            ..Default::default()
+        };
+        let c = splice_unbound(conf, &p);
+        assert!(c.contains("    tags: \"p1 p3\"\n"), "{c}");
+        for want in [
+            "define-tag: \"p1 p2 p3\"",
+            "access-control-tag: 10.0.0.0/24 \"p1\"",
+            "access-control-tag: 10.0.0.9/32 \"p2\"",
+            "access-control-tag: fd00::9/128 \"p2\"",
+        ] {
+            assert!(c.contains(want), "missing {want} in\n{c}");
+        }
+        // tag lines belong to the server clause: before remote-control, never after an rpz clause
+        let at = |n: &str| c.find(n).unwrap();
+        assert!(at("define-tag") < at("remote-control:"));
+        assert!(at("access-control-tag: fd00::9/128") < at("remote-control:"));
+        assert!(at("rpz:") > at("forward-zone:"));
+    }
+
+    #[test]
+    fn server_lines_land_before_the_next_clause() {
+        let c = "server:\n    a: 1\n# comment:\nrpz:\n    name: \"x\"\n";
+        let o = add_server_lines(c, "    b: 2\n");
+        assert_eq!(
+            o,
+            "server:\n    a: 1\n# comment:\n    b: 2\nrpz:\n    name: \"x\"\n"
+        );
+        assert_eq!(
+            add_server_lines("server:\n    a: 1\n", "    b: 2\n"),
+            "server:\n    a: 1\n    b: 2\n"
+        );
+        // the rendered file starts with a comment header: the lines still go INSIDE `server:`
+        assert_eq!(
+            add_server_lines(
+                "# Managed\n#\nserver:\n    a: 1\n\nremote-control:\n    c: 1\n",
+                "    b: 2\n"
+            ),
+            "# Managed\n#\nserver:\n    a: 1\n    b: 2\n\nremote-control:\n    c: 1\n"
+        );
     }
 
     #[test]

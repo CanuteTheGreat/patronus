@@ -1095,6 +1095,7 @@ impl DnsApplier {
         &self,
         store: &ConfigStore,
         fetch: bool,
+        anchor: bool,
         rep: &mut ApplyReport,
     ) -> Result<(String, bool)> {
         let s = settings(store).await?;
@@ -1104,17 +1105,23 @@ impl DnsApplier {
         let allow = crate::dnsfilter::Allow::compile(&crate::dnsfilter::list_allow(store).await?);
         blocked.retain(|n| !allow.matches(n));
         // catalog lists, threat-intel zones in RPZ format (one `rpz:` zone each)
-        let prep = crate::dnsfilter::prepare(
+        #[cfg(feature = "segmentation")]
+        let extra = crate::dnspolicy::extra_lists(store).await;
+        #[cfg(not(feature = "segmentation"))]
+        let extra = std::collections::BTreeSet::new();
+        #[allow(unused_mut)]
+        let mut prep = crate::dnsfilter::prepare_with(
             store,
             &self.env,
             "resolver",
             s.block_mode == "null",
             fetch,
             fetch,
+            &extra,
             rep,
         )
         .await?;
-        let dnssec = s.dnssec && (!fetch || self.ensure_anchor(rep));
+        let dnssec = s.dnssec && (!fetch || anchor && self.ensure_anchor(rep));
         let mut hosts = list_hosts(store).await?;
         let domains = list_domains(store).await?;
         // local domain: static-mapping hostnames are local-data (lease
@@ -1133,12 +1140,16 @@ impl DnsApplier {
             }
         }
         let conf = render_unbound(&s, &sv.addrs, &sv.nets, &hosts, &domains, &blocked, dnssec);
+        // per-group filtering: scope the RPZ zones to the policies, tag the clients
+        #[cfg(feature = "segmentation")]
+        crate::dnspolicy::apply_plan(store, &self.env, &conf, &mut prep, fetch, rep).await?;
         let conf = crate::dnsfilter::splice_unbound(&conf, &prep);
         let zones_changed = prep.zones_changed;
         // per-device / per-group DNS policy views (device segmentation)
         #[cfg(feature = "segmentation")]
         {
             let globals = crate::seg_dns::Globals {
+                nets: sv.nets.clone(),
                 kind: s.block_mode.clone(),
                 hosts,
                 domains,
@@ -1162,7 +1173,6 @@ impl DnsApplier {
         store: &ConfigStore,
         rep: &mut ApplyReport,
     ) -> Result<()> {
-        let cl = crate::seg_dns::clients(store).await.unwrap_or_default();
         if self.env.check_configs {
             let log = std::path::Path::new(crate::seg_dns::UNBOUND_LOG);
             if let Some(dir) = log.parent() {
@@ -1182,7 +1192,7 @@ impl DnsApplier {
                 );
             }
             // an empty set removes the redirect of devices that lost their policy
-            let ips: Vec<std::net::Ipv4Addr> = cl.iter().map(|c| c.ip).collect();
+            let ips = crate::seg_dns::enforced(store).await.unwrap_or_default();
             if !ips.is_empty() || crate::seg_dns::enforce_table_exists() {
                 crate::seg_dns::apply_enforce(&ips, rep);
             }
@@ -1258,6 +1268,79 @@ impl DnsApplier {
     }
 }
 
+/// unbound.conf without what per-group filtering owns: the tag and view lines of the `server:`
+/// clause and the `rpz:` / `view:` clauses.
+fn strip_policy_sections(conf: &str) -> String {
+    let mut out = String::new();
+    let mut skipping = false;
+    for l in conf.lines().filter(|l| !l.trim().is_empty()) {
+        let t = l.trim();
+        let header = !l.starts_with([' ', '\t', '#']) && t.ends_with(':') && !t.is_empty();
+        if header {
+            skipping = t == "rpz:" || t == "view:";
+        }
+        if skipping
+            || t.starts_with("define-tag:")
+            || t.starts_with("access-control-tag:")
+            || t.starts_with("access-control-view:")
+            || t.starts_with("module-config:")
+        {
+            continue;
+        }
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
+}
+
+/// Do two renderings differ only in the per-group sections?
+pub fn policy_only_change(before: &str, after: &str) -> bool {
+    !before.is_empty()
+        && strip_policy_sections(before) == strip_policy_sections(after)
+        && rpz_clauses(before) == rpz_clauses(after)
+}
+
+/// The `rpz:` clauses (zone name, file, tags) in file order. Unbound 1.19 keeps a zone's tags (and
+/// its file) across `reload`/`reload_keep_cache`, so a change in any of them needs a restart;
+/// client tags and views are re-read fine (proven by lane-s-dns-groups.sh).
+fn rpz_clauses(conf: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut in_rpz = false;
+    for l in conf.lines() {
+        if l.starts_with("rpz:") {
+            in_rpz = true;
+            out.push(String::new());
+        } else if !l.starts_with([' ', '\t']) && !l.trim().is_empty() {
+            in_rpz = false;
+        } else if in_rpz {
+            if let Some(last) = out.last_mut() {
+                last.push_str(l.trim());
+                last.push('|');
+            }
+        }
+    }
+    out
+}
+
+/// Make the running unbound re-read its config without restarting it. A test environment has no
+/// daemon: the fake service control reloads (= restart, as logged).
+fn reload_keep_cache(env: &LanEnv) -> std::result::Result<(), String> {
+    if !env.check_configs {
+        return env.services.reload("unbound").map_err(|e| e.to_string());
+    }
+    let bin = crate::supervise::which("unbound-control")
+        .ok_or_else(|| "unbound-control is not installed".to_string())?;
+    let o = std::process::Command::new(bin)
+        .args(["-s", "/run/unbound.ctl", "reload_keep_cache"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
+    }
+}
+
 #[async_trait]
 impl Applier for DnsApplier {
     fn name(&self) -> &'static str {
@@ -1266,6 +1349,34 @@ impl Applier for DnsApplier {
 
     fn phase(&self) -> Phase {
         Phase::Services
+    }
+
+    #[cfg(feature = "segmentation")]
+    fn resource_kinds(&self) -> &'static [patronus_config::ResourceKind] {
+        &[patronus_config::ResourceKind::DnsPolicy]
+    }
+
+    #[cfg(feature = "segmentation")]
+    async fn upsert_resource(
+        &self,
+        store: &ConfigStore,
+        config: &patronus_config::DeclarativeConfig,
+    ) -> Result<()> {
+        let v = patronus_config::declarative::spec_value(config)?;
+        crate::dnspolicy::gitops_upsert(store, &config.metadata.name, v).await
+    }
+
+    #[cfg(feature = "segmentation")]
+    async fn delete_resource(
+        &self,
+        store: &ConfigStore,
+        kind: &patronus_config::ResourceKind,
+        name: &str,
+    ) -> Result<()> {
+        if *kind != patronus_config::ResourceKind::DnsPolicy {
+            return Err(Error::Config("resource kind for the dns applier".into()));
+        }
+        crate::dnspolicy::gitops_delete(store, name).await
     }
 
     async fn apply(&self, store: &ConfigStore) -> Result<ApplyReport> {
@@ -1281,7 +1392,22 @@ impl Applier for DnsApplier {
                         .into(),
                 ));
             }
-            let (conf, zones_changed) = self.unbound_conf(store, true, &mut rep).await?;
+            // which device answers on which address now (leases, IPv6 neighbours): before the render
+            #[cfg(feature = "segmentation")]
+            let _ = crate::dnspolicy::refresh_map(store, env).await;
+            let (conf, zones_changed) = self.unbound_conf(store, true, true, &mut rep).await?;
+            // unbound-checkconf rejects a logfile whose directory is missing (first enable of logging,
+            // e.g. a policy that needs per-policy counts): make it before the check, not after
+            if env.check_configs && conf.contains("logfile:") {
+                if let Some(dir) = std::path::Path::new(crate::dnsfilter::UNBOUND_LOG).parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                    if let Ok(Some(u)) = nix::unistd::User::from_name("unbound") {
+                        let _ = nix::unistd::chown(dir, Some(u.uid), Some(u.gid));
+                    }
+                }
+            }
+            let before = std::fs::read_to_string(env.path(UNBOUND_CONF)).unwrap_or_default();
+            let after = conf.clone();
             let changed = lan::install(
                 env,
                 &ManagedFile {
@@ -1302,25 +1428,39 @@ impl Applier for DnsApplier {
             lan::sync_dnsmasq(store, env, &mut rep).await?;
             self.share_dnsmasq_log();
             // a refreshed list changes a zone file, not the config: reload then too
-            lan::reconcile(
-                env,
-                "unbound",
-                true,
-                changed || zones_changed,
-                UNBOUND_CONF,
-                &mut rep,
-            )?;
+            // Only the per-group sections (tags, views, RPZ zones) differ, or a list was refreshed:
+            // unbound re-reads its config and keeps its cache (`unbound-control reload_keep_cache`),
+            // no restart, no cold cache. Anything else (listen addresses, upstreams) restarts.
+            let soft = changed && policy_only_change(&before, &after);
+            if soft && env.services.is_running("unbound") {
+                match reload_keep_cache(env) {
+                    Ok(()) => rep.applied("unbound re-read its config (cache kept)"),
+                    Err(e) => {
+                        rep.warn(format!(
+                            "unbound-control reload_keep_cache: {e}; restarting"
+                        ));
+                        env.services.restart("unbound")?;
+                    }
+                }
+                lan::reconcile(env, "unbound", true, false, UNBOUND_CONF, &mut rep)?;
+            } else {
+                lan::reconcile(
+                    env,
+                    "unbound",
+                    true,
+                    changed || zones_changed,
+                    UNBOUND_CONF,
+                    &mut rep,
+                )?;
+            }
         } else {
             lan::reconcile(env, "unbound", false, false, UNBOUND_CONF, &mut rep)?;
             #[cfg(feature = "segmentation")]
-            if !crate::seg_dns::clients(store)
-                .await
-                .unwrap_or_default()
-                .is_empty()
-            {
+            if crate::dnspolicy::policies_differ(store).await {
                 rep.warn(
-                    "per-device DNS policies need DNS mode \"resolver\" (Unbound): the dnsmasq \
-                     forwarder has no per-client views, so they are NOT enforced"
+                    "per-group DNS filtering needs DNS mode \"resolver\" (Unbound): the dnsmasq \
+                     forwarder (router tier) has one set of block lists and filters for EVERY \
+                     device, so the policies are NOT enforced"
                         .to_string(),
                 );
             }
@@ -1359,7 +1499,7 @@ impl Applier for DnsApplier {
         let mode = s.effective_mode(&self.env);
         let mut out = format!("# DNS mode: {mode}\n");
         if mode == "resolver" {
-            let (c, _) = self.unbound_conf(store, false, &mut rep).await?;
+            let (c, _) = self.unbound_conf(store, false, false, &mut rep).await?;
             out.push_str(&format!("## {UNBOUND_CONF} (unbound)\n{c}"));
         } else if let Some(d) = lan::render_dnsmasq(store, &self.env, &mut rep).await? {
             out.push_str(&format!("## {} (dnsmasq)\n{d}", lan::DNSMASQ_CONF));
@@ -1408,6 +1548,25 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn only_the_per_group_sections_differ_means_a_soft_reload() {
+        let a = "server:\n    port: 53\n    module-config: \"iterator\"\n    access-control: 10.0.0.0/24 allow\n\nremote-control:\n    control-enable: yes\n\nrpz:\n    name: \"x.\"\n    tags: \"p1\"\n";
+        let b = "server:\n    port: 53\n    module-config: \"respip iterator\"\n    access-control: 10.0.0.0/24 allow\n    define-tag: \"p1\"\n    access-control-tag: 10.0.0.0/24 \"p1\"\n\nremote-control:\n    control-enable: yes\n\nrpz:\n    name: \"x.\"\n    tags: \"p1\"\n";
+        assert!(policy_only_change(a, b));
+        let c = b.replace("port: 53", "port: 5353");
+        assert!(
+            !policy_only_change(a, &c),
+            "a changed listen port needs a restart"
+        );
+        // unbound keeps a zone's tags across a reload: a changed zone tag set restarts
+        let d = b.replace("tags: \"p1\"", "tags: \"p1 p2\"");
+        assert!(!policy_only_change(a, &d), "a zone's tags changed");
+        assert!(
+            !policy_only_change("", b),
+            "no previous config: first start"
+        );
     }
 
     #[tokio::test]

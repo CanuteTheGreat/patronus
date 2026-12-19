@@ -173,8 +173,63 @@ async fn status(State(s): State<AppState>) -> Response {
     .into_response()
 }
 
+async fn pol_overview(State(s): State<AppState>) -> Response {
+    match s.lan.dnspol_overview().await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct TestQ {
+    device: Option<i64>,
+    ip: Option<String>,
+    policy: Option<i64>,
+    name: String,
+    #[serde(rename = "type")]
+    qtype: Option<String>,
+}
+
+async fn pol_test(State(s): State<AppState>, Query(q): Query<TestQ>) -> Response {
+    let ip = match q.ip.as_deref().filter(|v| !v.is_empty()) {
+        Some(v) => match v.parse() {
+            Ok(a) => Some(a),
+            Err(_) => return err("Invalid address"),
+        },
+        None => None,
+    };
+    let t = patronus_network::dnspolicy::Target {
+        device: q.device,
+        ip,
+        policy: q.policy,
+    };
+    match s
+        .lan
+        .dnspol_test(t, &q.name, q.qtype.as_deref().unwrap_or("A"))
+        .await
+    {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct DefaultPolicy {
+    policy_id: i64,
+}
+
+async fn pol_default(State(s): State<AppState>, Json(d): Json<DefaultPolicy>) -> Response {
+    match s.lan.dnspol_set_default(d.policy_id).await {
+        Ok(()) => ok(),
+        Err(e) => err(e),
+    }
+}
+
 pub fn router() -> axum::Router<AppState> {
     axum::Router::new()
+        .route("/dns-policy/overview", get(pol_overview))
+        .route("/dns-policy/test", get(pol_test))
+        .route("/dns-policy/default", post(pol_default))
         .route("/segmentation/dns/policies", get(overview).post(create))
         .route("/segmentation/dns/policies/:id", put(update).delete(remove))
         .route("/segmentation/dns/policies/:id/rules", post(add_rule))

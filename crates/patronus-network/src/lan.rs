@@ -63,6 +63,7 @@ pub const LAN_TABLES: &[&str] = &[
     // device segmentation: DNS policies (c2); rules after their policies
     "seg_dns_policies",
     "seg_dns_rules",
+    "seg_dns_policy_lists",
     "openvpn_clients",
     "openvpn_pki",
     "ids_rules",

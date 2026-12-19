@@ -118,6 +118,10 @@ const NON_CONFIG_TABLES: &[&str] = &[
     "dnsf_recent",
     "dnsf_querylog",
     "dnsf_log_pos",
+    // per-group DNS filtering: the client-address -> policy mapping the mapper last applied and the
+    // blocked answers per policy and day (measured, rebuilt from leases/neighbours)
+    "dnsf_clientmap",
+    "dnsf_policy_hits",
     // IDS/IPS (lane j): the last download of each rule set, the alert history (retention by
     // `ids.alert_retention_days` / `ids.alert_max_rows`), the eve.json read position and the
     // "update now" request: measured or fetched data, never part of a backup or a rollback

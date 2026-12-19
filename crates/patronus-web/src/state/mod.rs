@@ -246,7 +246,10 @@ pub async fn startup(db: Option<std::path::PathBuf>) -> anyhow::Result<AppState>
         seg::spawn_time_ticker(store.clone());
         seg::spawn_timeup_portal(store.clone());
         #[cfg(feature = "dns")]
-        seg::spawn_dns_log_collector(store.clone());
+        {
+            seg::spawn_dns_log_collector(store.clone());
+            seg::spawn_dns_client_mapper(store.clone(), state.lan.clone());
+        }
     }
     // DNS filter lists: scheduled refresh, per-list counters and the DNS query log
     #[cfg(feature = "dns")]

@@ -1,0 +1,242 @@
+<style>
+    .dnsp-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+    .dnsp-chip { display: inline-block; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line-strong); font-size: 0.8em; background: var(--card-bg); }
+    .dnsp-chip.none { color: var(--muted); font-style: italic; }
+    .dnsp-warn { border: 1px solid var(--line-strong); border-left: 4px solid var(--warn-fg, #b26a00); padding: 8px 10px; border-radius: 4px; margin: 6px 0 10px; font-size: 0.9em; }
+    .dnsp-warn.ok { border-left-color: var(--ok-fg, #2e7d32); }
+    fieldset.dnsp-lists { border: 1px solid var(--line-strong); border-radius: 4px; padding: 6px 10px; margin: 0; max-width: 100%; min-width: 0; }
+    fieldset.dnsp-lists legend { font-size: 0.8em; color: var(--muted); padding: 0 4px; }
+    fieldset.dnsp-lists label { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; margin-right: 12px; font-size: 0.85em; color: inherit; }
+    .dnsp-result { border: 1px solid var(--line-strong); border-radius: 4px; padding: 8px 10px; margin: 8px 0; background: var(--card-bg); overflow-wrap: anywhere; }
+    .dnsp-result .verdict { font-weight: 700; }
+    .dnsp-result .verdict.blocked { color: var(--bad-fg); }
+    .dnsp-result .verdict.allowed, .dnsp-result .verdict.unfiltered { color: var(--ok-fg, #2e7d32); }
+    table.dnsf#dnsp-policies, table.dnsf#dnsp-who { min-width: 640px; }
+</style>
+
+<div class="card" id="dnsp-card">
+    <div class="card-header"><h2 class="card-title">Filtering policies (per group and device)</h2></div>
+    <p class="dnsf-status" id="dnsp-msg" role="status" aria-live="polite"></p>
+    <div class="dnsp-warn" id="dnsp-scope" role="note"></div>
+    <p class="dnsf-note">A policy decides which lists filter a device: <b>none</b> filters nothing (not even the lists above),
+        <b>standard</b> is the selection above, <b>strict</b> adds stricter lists and the family preset. A device uses its own policy,
+        else its group's, else the default. Every list is loaded once, however many policies use it.</p>
+
+    <form class="dnsf-inline" id="dnsp-default-form">
+        <label>Default policy (devices with no group or device policy)
+            <select name="policy" id="dnsp-default"></select></label>
+        <button class="btn btn-primary btn-sm" type="submit">Set default</button>
+    </form>
+
+    <p class="dnsf-note dnsf-swipe">Swipe the table sideways to see every column.</p>
+    <div class="dnsf-scroll" tabindex="0" role="region" aria-label="Filtering policies">
+        <table class="dnsf" id="dnsp-policies">
+            <thead><tr><th>Policy</th><th>Filters with</th><th>Used by</th><th class="num">Blocked today / 7 days</th><th><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+
+    <form class="dnsf-inline" id="dnsp-form">
+        <input type="hidden" name="id">
+        <label>Name<input name="name" required pattern="[a-z0-9_\-]{1,32}" placeholder="kids"></label>
+        <label>Block lists
+            <select name="lists_mode" id="dnsp-mode">
+                <option value="global">the global selection</option>
+                <option value="none">none (no filtering)</option>
+                <option value="custom">these lists only</option>
+            </select></label>
+        <label>Family preset (safe search, adult lists)
+            <select name="family"><option value="false">no</option><option value="true">yes</option></select></label>
+        <label>Allow list applies
+            <select name="use_allow"><option value="true">yes</option><option value="false">no</option></select></label>
+        <fieldset class="dnsp-lists" id="dnsp-lists" hidden><legend>Lists of this policy</legend></fieldset>
+        <button class="btn btn-primary btn-sm" type="submit" id="dnsp-save">Create policy</button>
+        <button class="btn btn-secondary btn-sm" type="button" id="dnsp-cancel" hidden>Cancel edit</button>
+    </form>
+</div>
+
+<div class="card" id="dnsp-who-card">
+    <div class="card-header"><h2 class="card-title">Who gets which policy</h2></div>
+    <p class="dnsf-note">One choice per group or device. <b>Follow the group</b> means the device takes its group's policy; a group with
+        <b>default</b> takes the default policy. Dynamic (DHCP) devices and IPv6 addresses follow the device: its addresses are re-learned
+        every few seconds and the resolver re-reads its mapping without restarting.</p>
+    <p class="dnsf-note dnsf-swipe">Swipe the table sideways to see every column.</p>
+    <div class="dnsf-scroll" tabindex="0" role="region" aria-label="Policy of each group and device">
+        <table class="dnsf" id="dnsp-who">
+            <thead><tr><th>Group / device</th><th>Policy</th><th>Answered with</th><th>Addresses</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card" id="dnsp-test-card">
+    <div class="card-header"><h2 class="card-title">Test this device</h2></div>
+    <p class="dnsf-note">Asks the resolver as the device would be asked and says which rule or list decided. It does not need the device to be online.</p>
+    <form class="dnsf-inline" id="dnsp-test-form">
+        <label>Device<select name="device" id="dnsp-test-device"></select></label>
+        <label>or a client address<input name="ip" placeholder="192.168.50.23 or fd00::23" aria-label="Client address"></label>
+        <label>Name<input name="name" required placeholder="ads.example.com" aria-label="Name to look up"></label>
+        <label>Type<select name="type"><option>A</option><option>AAAA</option></select></label>
+        <button class="btn btn-primary btn-sm" type="submit">Look up</button>
+    </form>
+    <div class="dnsp-result" id="dnsp-result" role="status" aria-live="polite" hidden></div>
+</div>
+
+<script>
+(function () {
+    const $ = (s) => document.querySelector(s);
+    const api = '/api/dns-policy';
+    let D = null, CAT = [];
+    function el(tag, attrs, ...kids) {
+        const e = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs || {})) {
+            if (k === 'class') e.className = v; else if (k === 'text') e.textContent = v; else e.setAttribute(k, v);
+        }
+        for (const k of kids) if (k != null) e.append(k);
+        return e;
+    }
+    function say(text, bad) { const m = $('#dnsp-msg'); m.textContent = text || ''; m.className = 'dnsf-status ' + (bad ? 'bad' : 'ok'); }
+    async function call(method, url, body) {
+        const r = await fetch(url, {method, credentials: 'same-origin',
+            headers: body ? {'content-type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+        let j = null; try { j = await r.json(); } catch (_) {}
+        if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+        return j;
+    }
+    async function act(label, fn) {
+        say(label + '…');
+        try { await fn(); await load(); say('Done: ' + label, false); }
+        catch (e) { say('Not applied: ' + e.message, true); }
+    }
+    const fmt = (n) => Number(n || 0).toLocaleString('en-US');
+    const pname = (id) => { const p = D.policies.find((x) => x.id === id); return p ? p.name : '?'; };
+
+    function chips(p) {
+        const w = el('div', {class: 'dnsp-chips'});
+        if (p.lists_mode === 'none' && !p.family && !(p.blocklist_urls || []).length) w.append(el('span', {class: 'dnsp-chip none', text: 'nothing: no filtering'}));
+        else {
+            if (p.lists_mode === 'global') w.append(el('span', {class: 'dnsp-chip', text: 'global selection'}));
+            for (const n of (p.lists_mode === 'custom' ? p.lists : p.effective_lists)) w.append(el('span', {class: 'dnsp-chip', text: n}));
+            if (p.family) w.append(el('span', {class: 'dnsp-chip', text: 'family + safe search'}));
+            if (p.lists_mode !== 'none' && p.use_allow) w.append(el('span', {class: 'dnsp-chip', text: 'allow list'}));
+        }
+        return w;
+    }
+
+    function policySelect(value, opts, onchange, label) {
+        const s = el('select', {'aria-label': label});
+        for (const [v, t] of opts) s.append(el('option', {value: v, text: t}));
+        s.value = value; s.addEventListener('change', () => onchange(s.value));
+        return s;
+    }
+
+    function render() {
+        const sc = $('#dnsp-scope');
+        sc.textContent = D.scope_note;
+        sc.className = 'dnsp-warn' + (D.per_group ? ' ok' : '');
+        const ds = $('#dnsp-default'); ds.replaceChildren();
+        for (const p of D.policies) ds.append(el('option', {value: p.id, text: p.name}));
+        ds.value = D.default_policy;
+
+        const tb = $('#dnsp-policies tbody'); tb.replaceChildren();
+        for (const p of D.policies) {
+            const used = [];
+            if (p.is_default) used.push('default');
+            if (p.groups.length) used.push('groups: ' + p.groups.join(', '));
+            if (p.devices.length) used.push('devices: ' + p.devices.join(', '));
+            const ed = el('button', {class: 'btn btn-secondary btn-sm', type: 'button', text: 'Edit'});
+            ed.addEventListener('click', () => edit(p));
+            const rm = el('button', {class: 'btn btn-danger btn-sm', type: 'button', text: 'Delete'});
+            rm.disabled = p.builtin || p.is_default;
+            rm.addEventListener('click', () => { if (confirm('Delete the policy ' + p.name + '? Its groups and devices fall back to the default.')) act('deleting ' + p.name, () => call('DELETE', '/api/segmentation/dns/policies/' + p.id)); });
+            tb.append(el('tr', {},
+                el('td', {}, el('b', {text: p.name}), p.builtin ? el('span', {class: 'dnsf-pill', text: 'built in'}) : null, el('br'), el('span', {class: 'text-muted', text: p.description || ''})),
+                el('td', {}, chips(p)),
+                el('td', {text: (used.join('; ') || 'nobody') + ' (' + p.clients + ' address(es))'}),
+                el('td', {class: 'num', text: fmt(p.blocked_today) + ' / ' + fmt(p.blocked_7d)}),
+                el('td', {}, el('div', {class: 'dnsf-row-actions'}, ed, rm))));
+        }
+
+        const wb = $('#dnsp-who tbody'); wb.replaceChildren();
+        const popts = (first) => [[first[0], first[1]]].concat(D.policies.map((p) => [String(p.id), p.name]));
+        for (const g of D.groups) {
+            const sel = policySelect(g.policy == null ? '' : String(g.policy), popts(['', 'default (' + pname(D.default_policy) + ')']),
+                (v) => act('policy of group ' + g.name, () => call('POST', '/api/segmentation/dns/assign', {kind: 'group', id: g.id, policy_id: v === '' ? null : Number(v)})), 'DNS policy of group ' + g.name);
+            wb.append(el('tr', {}, el('td', {}, el('b', {text: 'group ' + g.name})), el('td', {}, sel), el('td', {text: ''}), el('td', {text: ''})));
+            for (const d of D.devices.filter((x) => x.group_id === g.id && x.state !== 'revoked')) {
+                const gp = g.policy == null ? pname(D.default_policy) + ' (default)' : pname(g.policy);
+                const dsel = policySelect(d.own_policy == null ? '' : String(d.own_policy), popts(['', 'follow the group (' + gp + ')']),
+                    (v) => act('policy of ' + d.name, () => call('POST', '/api/segmentation/dns/assign', {kind: 'device', id: d.id, policy_id: v === '' ? null : Number(v)})), 'DNS policy of device ' + d.name);
+                const addrs = d.addresses.map((a) => a.ip + ' (' + a.source + ')').join(', ');
+                wb.append(el('tr', {}, el('td', {text: '  ' + d.name}), el('td', {}, dsel),
+                    el('td', {text: d.effective_name + ' - from the ' + d.from}), el('td', {class: 'mono', text: addrs || 'none learned yet'})));
+            }
+        }
+        if (!D.groups.length) wb.append(el('tr', {}, el('td', {colspan: 4, class: 'empty', text: 'No group yet: add devices on the Segmentation page.'})));
+
+        const ts = $('#dnsp-test-device'); const keep = ts.value; ts.replaceChildren(el('option', {value: '', text: '(use the address)'}));
+        for (const d of D.devices.filter((x) => x.state !== 'revoked')) ts.append(el('option', {value: d.id, text: d.name + ' (' + d.group + ')'}));
+        ts.value = keep;
+    }
+
+    function listBoxes(checked) {
+        const fs = $('#dnsp-lists'); fs.replaceChildren(el('legend', {text: 'Lists of this policy'}));
+        const names = new Map();
+        for (const l of D.lists) names.set(l.name, l.name);
+        for (const c of CAT) if (!names.has(c.id)) names.set(c.id, c.id + ' (catalog)');
+        for (const [n, label] of names) {
+            const cb = el('input', {type: 'checkbox', value: n, name: 'list'});
+            cb.checked = checked.includes(n);
+            fs.append(el('label', {}, cb, ' ' + label));
+        }
+    }
+    function modeChanged() { $('#dnsp-lists').hidden = $('#dnsp-mode').value !== 'custom'; }
+    function edit(p) {
+        const f = $('#dnsp-form');
+        f.id.value = p.id; f.name.value = p.name; f.name.readOnly = p.builtin;
+        f.lists_mode.value = p.lists_mode; f.family.value = String(p.family); f.use_allow.value = String(p.use_allow);
+        listBoxes(p.lists); modeChanged();
+        $('#dnsp-save').textContent = 'Save ' + p.name; $('#dnsp-cancel').hidden = false;
+        f.scrollIntoView({block: 'nearest'}); f.name.focus();
+    }
+    function reset() { const f = $('#dnsp-form'); f.reset(); f.id.value = ''; f.name.readOnly = false; listBoxes([]); modeChanged(); $('#dnsp-save').textContent = 'Create policy'; $('#dnsp-cancel').hidden = true; }
+
+    $('#dnsp-mode').addEventListener('change', modeChanged);
+    $('#dnsp-cancel').addEventListener('click', reset);
+    $('#dnsp-form').addEventListener('submit', (ev) => {
+        ev.preventDefault(); const f = ev.target;
+        const body = {name: f.name.value, lists_mode: f.lists_mode.value, family: f.family.value === 'true', use_allow: f.use_allow.value === 'true'};
+        if (f.lists_mode.value === 'custom') body.lists = Array.from(f.querySelectorAll('input[name=list]:checked')).map((c) => c.value);
+        const id = f.id.value;
+        act((id ? 'saving ' : 'creating ') + body.name, async () => {
+            if (id) await call('PUT', '/api/segmentation/dns/policies/' + id, body); else await call('POST', '/api/segmentation/dns/policies', body);
+            reset();
+        });
+    });
+    $('#dnsp-default-form').addEventListener('submit', (ev) => { ev.preventDefault();
+        act('default policy', () => call('POST', api + '/default', {policy_id: Number($('#dnsp-default').value)})); });
+    $('#dnsp-test-form').addEventListener('submit', async (ev) => {
+        ev.preventDefault(); const f = ev.target; const out = $('#dnsp-result'); out.hidden = false; out.replaceChildren(el('span', {text: 'Looking up…'}));
+        const q = new URLSearchParams({name: f.name.value, type: f.type.value});
+        if (f.device.value) q.set('device', f.device.value); else if (f.ip.value) q.set('ip', f.ip.value);
+        try {
+            const r = await call('GET', api + '/test?' + q);
+            const who = r.who && r.who.name ? r.who.name : (r.who && r.who.ip ? r.who.ip : 'this client');
+            out.replaceChildren(
+                el('div', {}, el('span', {class: 'verdict ' + r.verdict, text: r.verdict === 'blocked' ? 'Blocked' : r.verdict === 'unfiltered' ? 'Not filtered' : r.verdict === 'allowed' ? 'Allowed' : r.verdict}),
+                    el('span', {text: ': ' + r.name + ' for ' + who})),
+                el('div', {text: 'Policy ' + r.policy.name + ' - ' + r.how + '.'}),
+                el('div', {text: 'Why: ' + r.why}),
+                r.live ? el('div', {class: 'mono', text: r.live.error ? 'Resolver: ' + r.live.error : 'Resolver answered ' + r.live.rcode + (r.live.answers.length ? ': ' + r.live.answers.join(', ') : ' (no records)')}) : el('div', {class: 'text-muted', text: 'The resolver is not answering here, so only the rules were checked.'}));
+        } catch (e) { out.replaceChildren(el('span', {class: 'dnsf-err', text: 'Not applied: ' + e.message})); }
+    });
+
+    async function load() {
+        D = await call('GET', api + '/overview');
+        try { CAT = (await call('GET', '/api/dns-filter')).catalog || []; } catch (_) { CAT = []; }
+        render();
+    }
+    load().then(reset).catch((e) => say('Could not load the policies: ' + e.message, true));
+    setInterval(() => { if (!document.hidden && !$('#dnsp-form').id.value) load().catch(() => {}); }, 30000);
+})();
+</script>
