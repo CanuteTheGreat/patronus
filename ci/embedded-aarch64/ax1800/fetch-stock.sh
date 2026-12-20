@@ -5,7 +5,7 @@ set -eu
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/stock.pin"
 D=$(readlink -f "${1:-${STOCK_CACHE:-./stock-cache}}"); mkdir -p "$D"
 get() { f=$D/$1; if ! { [ -f "$f" ] && echo "$3  $f" | sha256sum -c - >/dev/null 2>&1; }; then
-  curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors -o "$f.part" "$2"; mv "$f.part" "$f"
+  curl -fsSL --retry 12 --retry-delay 15 --retry-max-time 360 --retry-all-errors -o "$f.part" "$2"; mv "$f.part" "$f"
   echo "$3  $f" | sha256sum -c - >&2 || { rm -f "$f"; echo "fetch-stock: sha256 mismatch for $1" >&2; exit 1; }; fi; }
 get "$OWRT_SYSUPGRADE" "$OWRT_SYSUPGRADE_URL" "$OWRT_SYSUPGRADE_SHA256"
 get "$OWRT_VIRT_KERNEL" "$OWRT_VIRT_KERNEL_URL" "$OWRT_VIRT_KERNEL_SHA256"
