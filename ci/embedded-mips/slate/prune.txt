@@ -76,3 +76,17 @@ usr/share/bash-completion
 usr/lib/libnl-nf-3.so*
 usr/lib/libnl-xfrm-3.so*
 usr/lib/libnl-idiag-3.so*
+usr/bin/lsns
+usr/bin/prlimit
+usr/bin/fincore
+usr/bin/uuidparse
+usr/bin/chmem
+usr/bin/ipcmk
+usr/bin/uclampset
+usr/bin/mcookie
+sbin/lnstat
+sbin/ifstat-iproute2
+sbin/swaplabel
+sbin/capsh
+usr/sbin/resizepart
+usr/sbin/partx
