@@ -230,7 +230,10 @@ nl_apply "$DB" || { cat "$NL_OUT"; nl_fail "apply after the move failed"; }
 [ "$(hostapd_pid)" = "$PID0" ] && [ "$(ap_chan)" = "$NEWCH" ] || nl_fail "the next apply restarted the radio after a CSA"
 nl_ok "hostapd's files follow the live channel: the next apply finds nothing to do"
 ev=$(hist_events)
-case "$ev" in start,sample,sample,move) ;; *) nl_fail "history after the move: $ev";; esac
+# the channel service may log a legitimate "stay" on its own timer while the kernel still lists the stale neighbours
+# (the 25 s wait above), so the number of "stay" entries is timing-dependent; the start/sample/sample/move order is the assertion
+evn=$(printf '%s' "$ev" | sed -e 's/,stay//g')
+case "$evn" in start,sample,sample,move) ;; *) nl_fail "history after the move: $ev";; esac
 sqlite3 "$DB" "SELECT reason FROM seg_wifi_chan_history WHERE event='move'" | grep 'by CSA' >/dev/null || nl_fail "the move is not recorded as CSA"
 [ "$(sqlite3 "$DB" "SELECT requested_at IS NULL FROM seg_wifi_chan_state WHERE network_id=$NID")" = 1 ] || nl_fail "the re-check request was not cleared"
 nl_api GET /segmentation/wifi
