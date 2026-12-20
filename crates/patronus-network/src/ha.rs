@@ -394,6 +394,7 @@ pub async fn settings(store: &ConfigStore) -> Result<Settings> {
             .filter(|v| (10..=3600).contains(v))
             .unwrap_or(d.rejoin_timeout),
         standby: match g("standby").as_deref().map(str::trim) {
+            Some(crate::ha_standby::VRRP) => crate::ha_standby::VRRP.to_string(),
             Some(crate::ha_standby::PASSIVE) => crate::ha_standby::PASSIVE.to_string(),
             _ => d.standby,
         },
@@ -516,8 +517,13 @@ pub async fn save_settings(store: &ConfigStore, i: &SettingsInput) -> Result<Set
     if let Some(v) = &i.standby {
         s.standby = match v.trim() {
             crate::ha_standby::OFF | "" => crate::ha_standby::OFF.to_string(),
+            crate::ha_standby::VRRP => crate::ha_standby::VRRP.to_string(),
             crate::ha_standby::PASSIVE => crate::ha_standby::PASSIVE.to_string(),
-            other => return Err(invalid(format!("standby {other:?}: off or passive"))),
+            other => {
+                return Err(invalid(format!(
+                    "standby {other:?}: off or passive or vrrp"
+                )))
+            }
         };
     }
     if s.is_passive() && crate::ha_sync::sync_settings(store).await?.push {
@@ -1555,7 +1561,7 @@ mod tests {
         .await
         .unwrap_err()
         .to_string();
-        assert!(e.contains("off or passive"), "{e}");
+        assert!(e.contains("off or passive or vrrp"), "{e}");
         assert!(settings(&s).await.unwrap().is_passive());
         // back to off
         let off = save_settings(
@@ -1771,6 +1777,40 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "! mine\n");
+    }
+
+    #[tokio::test]
+    async fn service_owner_requires_master_running_and_address() {
+        let t = testutil::env(&["usr/sbin/keepalived"]);
+        let s = testutil::store().await;
+        save_settings(
+            &s,
+            &SettingsInput {
+                enabled: Some(true),
+                standby: Some("vrrp".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(settings(&s).await.unwrap().standby, "vrrp");
+        std::fs::create_dir_all(t.env.path("/run/patronus")).unwrap();
+        std::fs::write(t.env.path(STATE_FILE), "MASTER 1").unwrap();
+        t.services
+            .running
+            .lock()
+            .unwrap()
+            .insert("keepalived".into());
+        assert!(!crate::ha_standby::owns_vips(&s, &t.env).await);
+        save_vip(&s, None, &vip_in("gw", "192.168.50.1/24"))
+            .await
+            .unwrap();
+        assert!(crate::ha_standby::owns_vips(&s, &t.env).await);
+        std::fs::write(t.env.path(STATE_FILE), "FAULT 2").unwrap();
+        assert!(!crate::ha_standby::owns_vips(&s, &t.env).await);
+        std::fs::write(t.env.path(STATE_FILE), "MASTER 3").unwrap();
+        t.services.running.lock().unwrap().clear();
+        assert!(!crate::ha_standby::owns_vips(&s, &t.env).await);
     }
 
     #[tokio::test]

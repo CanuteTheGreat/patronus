@@ -1,0 +1,31 @@
+#!/bin/sh
+# Forced SSH export on the owner, polling import on the idle member.
+set -eu
+umask 077
+state=/run/patronus/ha-state
+leases=/var/lib/misc/dnsmasq.leases
+role() { read -r current epoch < "$state" && [ "$current" = "$1" ]; }
+backup() { role BACKUP && ! pgrep -x dnsmasq >/dev/null; }
+case "${1:-}" in
+export)
+    role MASTER && pgrep -x dnsmasq >/dev/null || exit 1
+    cat "$leases"
+    role MASTER
+    ;;
+pull)
+    backup || exit 1
+    mkdir -p /var/lib/misc
+    tmp=$(mktemp "$leases.XXXXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    timeout -k 1 2 ssh -n -T -oBatchMode=yes -oStrictHostKeyChecking=yes \
+        -F /etc/patronus/ha-lease-ssh peer export >"$tmp"
+    [ -s "$tmp" ] && [ "$(wc -c < "$tmp")" -le 4194304 ] || exit 1
+    awk '$1=="duid" && NF==2 {next}
+         NF!=5 || $1!~/^[0-9]+$/ || $3!~/^[0-9a-fA-F:.]+$/ {exit 1}' "$tmp"
+    backup || exit 1
+    if ! cmp -s "$tmp" "$leases"; then
+        mv -f "$tmp" "$leases"
+    fi
+    ;;
+*) exit 2 ;;
+esac

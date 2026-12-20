@@ -109,7 +109,7 @@ RDEPEND="
 	)
 	|| ( net-misc/iputils sys-apps/busybox )
 	multiwan? ( sys-apps/iproute2 )
-	ha? ( sys-cluster/keepalived net-firewall/conntrack-tools )
+	ha? ( net-misc/openssh sys-process/procps sys-cluster/keepalived net-firewall/conntrack-tools )
 	syslog? ( app-admin/rsyslog )
 	igmp? ( net-misc/igmpproxy )
 	mdns? ( net-dns/avahi )
@@ -324,6 +324,9 @@ src_compile() {
 }
 
 src_install() {
+	if use ha; then
+		dobin "${FILESDIR}/patronus-ha-leases"
+	fi
 	# The workspace root Cargo.toml is a virtual manifest (no [package]
 	# section) -- cargo_src_install defaults to `cargo install --path ./`,
 	# which dies with "found a virtual manifest ... instead of a package

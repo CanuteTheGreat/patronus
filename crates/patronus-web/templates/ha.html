@@ -45,7 +45,7 @@
         <label>Sync connection states <input type="checkbox" name="sync"></label>
         <label>Sync interface (device or @opt1) <input name="sync_interface" data-keep-empty="1"></label>
         <label>Peer address on the sync interface <input name="sync_peer" data-keep-empty="1"></label>
-        <label>Standby mode <select name="standby"><option value="off">off: serve normally</option><option value="passive">passive: receive and store the configuration, serve nothing, never take over</option></select></label>
+        <label>Standby mode <select name="standby"><option value="off">off: serve normally</option><option value="vrrp">vrrp: serve while MASTER owns all VIPs</option><option value="passive">passive: receive and store the configuration, serve nothing, never take over</option></select></label>
         <label>Enter maintenance mode by itself before an upgrade, update or restart <input type="checkbox" name="auto_maintenance" checked></label>
         <label>Seconds to wait for the other node to take over (5-3600) <input name="handoff_timeout" type="number" min="5" max="3600" value="60"></label>
         <label>Seconds the other node is watched before maintenance starts (2-60) <input name="peer_check_secs" type="number" min="2" max="60" value="4"></label>
@@ -121,7 +121,7 @@
             f['peer_check_secs'].value = s.peer_check_secs; f['rejoin_timeout'].value = s.rejoin_timeout;
         }
         f['sync'].checked = s.sync; f['sync_interface'].value = s.sync_interface || ''; f['sync_peer'].value = s.sync_peer || '';
-        f['standby'].value = s.standby === 'passive' ? 'passive' : 'off';
+        f['standby'].value = ["passive", "vrrp"].includes(s.standby) ? s.standby : "off";
         const sb = document.getElementById('ha-standby-banner');
         sb.style.display = s.standby === 'passive' ? '' : 'none';
         document.getElementById('ha-standby-held').textContent = 'Held: ' + ((d.standby && d.standby.held) || []).join(', ') + '.';

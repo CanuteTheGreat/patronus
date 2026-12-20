@@ -173,7 +173,7 @@ impl SysctlApplier {
     /// Everything to write, in order: stored keys, then derived ones.
     pub async fn desired(&self, store: &ConfigStore) -> Result<Vec<(String, String)>> {
         let mut v = store.load_sysctls().await?;
-        if crate::ha_standby::passive(store).await {
+        if crate::ha_standby::held_for(store, "sysctl").await {
             // HA passive standby: whatever the sysctls table says, this node forwards nothing
             for key in crate::ha_standby::FORWARDING_KEYS {
                 match v.iter_mut().find(|(k, _)| k == key) {
@@ -274,7 +274,7 @@ impl Applier for SysctlApplier {
             }
         }
         self.packet_steering(store, &mut report).await;
-        if crate::ha_standby::passive(store).await {
+        if crate::ha_standby::held_for(store, "sysctl").await {
             report.applied("IP forwarding held off (HA passive standby)");
         }
         if errors.is_empty() {

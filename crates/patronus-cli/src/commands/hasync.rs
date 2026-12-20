@@ -29,9 +29,9 @@ pub enum HaSyncCommands {
         /// on or off
         state: String,
     },
-    /// Target side: passive standby (receive and store, serve nothing) or off
+    /// Member service policy: passive, vrrp or off
     Standby {
-        /// passive or off
+        /// passive, vrrp or off
         mode: String,
     },
     /// Create an OPERATOR API key for the peer; the token is printed once, alone, on stdout
@@ -72,9 +72,10 @@ pub fn on_off(s: &str) -> anyhow::Result<bool> {
 
 pub fn standby_mode(s: &str) -> anyhow::Result<&'static str> {
     match s.trim() {
+        "vrrp" => Ok(ha_standby::VRRP),
         "passive" => Ok(ha_standby::PASSIVE),
         "off" => Ok(ha_standby::OFF),
-        other => bail!("{other:?}: passive or off"),
+        other => bail!("{other:?}: passive, vrrp or off"),
     }
 }
 
@@ -114,7 +115,14 @@ pub async fn run(action: HaSyncCommands, db: Option<PathBuf>) -> anyhow::Result<
             let hs = ha::settings(&store).await.map_err(e)?;
             let st = ha_sync::status(&store).await.map_err(e)?;
             let pin = web_sync::own_pin_store(&store).await;
+            let owner = patronus_network::ha_standby::owns_vips(
+                &store,
+                &patronus_network::lan::LanEnv::system(),
+            )
+            .await;
             let doc = json!({
+                "vrrp_enabled": hs.enabled,
+                "owns_vips": owner,
                 "standby": hs.standby,
                 "sync": s,
                 "has_api_key": !s.api_key.is_empty(),
@@ -124,6 +132,7 @@ pub async fn run(action: HaSyncCommands, db: Option<PathBuf>) -> anyhow::Result<
             if json {
                 println!("{}", serde_json::to_string_pretty(&doc)?);
             } else {
+                println!("VRRP enabled: {}  owns VIPs: {}", hs.enabled, owner);
                 println!("standby:      {}", hs.standby);
                 println!("push (source): {}", if s.push { "on" } else { "off" });
                 println!("accept (target): {}", if s.accept { "on" } else { "off" });
@@ -306,6 +315,7 @@ mod tests {
         assert!(on_off("maybe").is_err());
         assert_eq!(standby_mode("passive").unwrap(), "passive");
         assert_eq!(standby_mode("off").unwrap(), "off");
+        assert_eq!(standby_mode("vrrp").unwrap(), "vrrp");
         assert!(standby_mode("active").is_err());
         assert_eq!(
             key_from(&mut "pat_abc123\n".as_bytes()).unwrap(),

@@ -123,3 +123,63 @@ with an access-point change.
 
 Measurements go into a log next to this page; a case that fails is fixed in the product and re-run, never
 waived.
+
+### Isolated WAN fence test (development only)
+
+The optional host package `net-firewall/patronus-wan-fence` installs a manual
+filter primitive. It installs no boot service and makes no network changes
+at install time. On a dedicated test bridge run `patronus-wan-fence TAP_A TAP_B none`
+before attaching either guest. With the same ordered tap names, select
+`a`, `b` or `none` in a single nftables transaction. The bridge prerouting
+hook blocks standby MAC learning and postrouting blocks traffic to the standby.
+The table is host-wide and supports one pair. The caller must verify the tap
+mapping and serialize decisions. A failed transaction retains the previous
+owner. Never grant guests permission to invoke this helper.
+
+The experimental host process `patronus-wan-arbiter TAP_A TAP_B /absolute/observer`
+locks a single pair, closes both ports at startup and on orderly shutdown.
+The host can inhibit grants and request a fenced shutdown by creating
+`/run/patronus-wan-arbiter.stop`. Remove it only before a deliberate restart.
+It requires two consecutive matching observations before enabling a port.
+The trusted host observer must report exactly one owner (a or b). Ambiguous,
+failed or missing observations revoke the grant. A killed or frozen arbiter
+can leave the last filter installed. The test observer reads network namespaces
+and cannot inspect Horcrux guests. No production observer or boot service ships.
+
+Run `sudo ci/netlab/lane-g-ha-wan.sh` on a disposable Linux VM with keepalived,
+bridge nftables, iproute2, dnsmasq, ISC dhclient, ping, coreutils and util-linux.
+Two real VRRP peers share a simulated modem. The test cuts and restores A's
+LAN link, checking VIP ownership, port exclusion and DHCPv4 at each transition.
+Both WAN interfaces stay up to stress the filter. This does not exercise
+Patronus guest services, delegated prefixes or end-to-end client connectivity.
+Keep the passive guard until boot ordering, rollback and full rehearsal pass.
+
+While Wi-Fi remains passed through to alpha, bravo has cable only. If cable
+fails while alpha is unavailable, bravo has no Internet fallback.
+
+### VRRP service policy (opt-in, lab validation)
+
+Build both nodes from the same revision with Gentoo USE=ha. Configure the
+member addresses, CARP VIPs, sync link, conntrackd FTFW peer and VRRP before
+selecting `patronus ha-sync standby vrrp`. Keep applyd running. This mode
+leaves keepalived and conntrackd under the HA applier. The existing notify
+hook commits the external connection cache on MASTER. The broker checks
+MASTER, daemon state and actual ownership of every resolved CARP VIP. It
+reapplies the firewall and client services on role changes, disabling
+forwarding first on loss and enabling it last on promotion. Management
+filtering stays installed on both members. Check `patronus ha-sync status`
+and verify conntrackd receive counters on both peers.
+
+For dnsmasq configure a root-owned 0600 SSH config at
+`/etc/patronus/ha-lease-ssh` on each member, with Host peer pointing to
+the other management address, a dedicated IdentityFile, IdentitiesOnly yes,
+and a pinned UserKnownHostsFile. Restrict each corresponding authorized key
+to the peer address with `restrict,command="/usr/bin/patronus-ha-leases export"`.
+The idle BACKUP pulls nonempty snapshots and checks role and daemon state
+again before atomic replacement. Empty or invalid snapshots retain the last
+copy. Check file freshness before handoff. This is asynchronous and can lose
+recent allocations. It does not replicate Kea databases or ISP client state.
+
+The default netlab job runs the WAN lane and lease transfer regression.
+Do not enable this on the house pair until production fencing, WAN identity
+including DHCPv6-PD, independent rollback and live service checks are rehearsed.

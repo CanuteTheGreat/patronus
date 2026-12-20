@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 /// The `lan_settings` key.
 pub const KEY: &str = "ha.standby";
+pub const VRRP: &str = "vrrp";
 pub const OFF: &str = "off";
 pub const PASSIVE: &str = "passive";
 
@@ -94,6 +95,43 @@ pub async fn passive(store: &ConfigStore) -> bool {
         lan::get_setting(store, KEY).await,
         Ok(Some(v)) if v.trim() == PASSIVE
     )
+}
+
+/// A notification alone is insufficient after a crash or a partial VIP move.
+pub async fn owns_vips(store: &ConfigStore, env: &LanEnv) -> bool {
+    let Ok(settings) = crate::ha::settings(store).await else {
+        return false;
+    };
+    if !settings.enabled
+        || settings.maintenance
+        || !env.services.is_running("keepalived")
+        || !std::fs::read_to_string(env.path(crate::ha::STATE_FILE))
+            .is_ok_and(|s| s.split_whitespace().next() == Some("MASTER"))
+    {
+        return false;
+    }
+    let Ok((vips, _, warnings)) = crate::ha::resolve_vips(store).await else {
+        return false;
+    };
+    let Ok(addrs) = env.addrs() else { return false };
+    warnings.is_empty()
+        && !vips.is_empty()
+        && vips.iter().all(|v| {
+            addrs
+                .iter()
+                .any(|a| a.ifname == v.dev && a.addr == v.net.ip())
+        })
+}
+
+pub async fn held_for(store: &ConfigStore, name: &str) -> bool {
+    match lan::get_setting(store, KEY).await {
+        Err(_) => true,
+        Ok(Some(mode)) if mode.trim() == VRRP => {
+            name != "ha" && !owns_vips(store, &LanEnv::system()).await
+        }
+        Ok(Some(mode)) => mode.trim() == PASSIVE,
+        Ok(None) => false,
+    }
 }
 
 /// Settings an applier's empty configuration needs so that its default does not switch something
@@ -177,7 +215,7 @@ impl Applier for Held {
     }
 
     async fn apply(&self, store: &ConfigStore) -> Result<ApplyReport> {
-        if !passive(store).await {
+        if !held_for(store, self.inner.name()).await {
             return self.inner.apply(store).await;
         }
         let name = self.inner.name();
@@ -201,7 +239,7 @@ impl Applier for Held {
     }
 
     async fn render(&self, store: &ConfigStore) -> Result<String> {
-        if passive(store).await {
+        if held_for(store, self.inner.name()).await {
             Ok(format!("# {HELD_REPORT}\n"))
         } else {
             self.inner.render(store).await
@@ -290,6 +328,18 @@ mod tests {
 
     fn services() -> Arc<dyn ServiceControl> {
         Arc::new(RecordingServices::default())
+    }
+
+    #[tokio::test]
+    async fn election_without_ownership_keeps_only_control_plane() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        lan::set_setting(&s, KEY, VRRP).await.unwrap();
+        assert!(!held_for(&s, "ha").await);
+        for name in ["dhcp", "dns", "wireguard", "sysctl"] {
+            assert!(held_for(&s, name).await);
+        }
+        set_passive(&s, true).await;
+        assert!(held_for(&s, "ha").await);
     }
 
     #[tokio::test]

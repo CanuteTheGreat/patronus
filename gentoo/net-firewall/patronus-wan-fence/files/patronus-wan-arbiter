@@ -1,0 +1,29 @@
+#!/bin/sh
+# One trusted host observer returning a, b, or none for the entire pair.
+set -eu
+[ "$#" = 3 ] || exit 2
+case "$3" in /*) ;; *) exit 2;; esac
+exec 9>/run/patronus-wan-arbiter.lock
+flock -n 9 || exit 1
+fence="$(dirname "$0")/patronus-wan-fence"
+select_port() { "$fence" "$1" "$2" "$3"; }
+select_port "$1" "$2" none
+trap 'select_port "$1" "$2" none' EXIT
+trap 'exit 0' TERM INT HUP
+owner=none
+previous=none
+stop=/run/patronus-wan-arbiter.stop
+while [ ! -e "$stop" ]; do
+    sample=$(timeout -k 1 1 "$3") || sample=none
+    case "$sample" in a|b) ;; *) sample=none;; esac
+    if [ "$owner" != none ] && [ "$sample" != "$owner" ]; then
+        select_port "$1" "$2" none
+        owner=none
+    fi
+    if [ "$owner" = none ] && [ "$sample" != none ] && [ "$sample" = "$previous" ]; then
+        select_port "$1" "$2" "$sample"
+        owner=$sample
+    fi
+    previous=$sample
+    sleep 0.1
+done

@@ -17,6 +17,68 @@ pub async fn run(
     let store = open_store(db.as_deref()).await?;
     let socket = socket.unwrap_or_else(patronus_network::applyd::socket_path);
     let reg = registry();
+    // Recheck live addresses even when notify was lost. Do not restart HA itself.
+    let role_registry = registry();
+    let role_store = open_store(db.as_deref()).await?;
+    let role_socket = socket.clone();
+    tokio::spawn(async move {
+        use patronus_network::{applyd, ha_standby as standby, lan};
+        let mut applied = None;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            match lan::get_setting(&role_store, standby::KEY).await {
+                Ok(Some(mode)) if mode.trim() == standby::VRRP => {}
+                Err(_) => continue,
+                _ => {
+                    applied = None;
+                    continue;
+                }
+            }
+            let master = standby::owns_vips(&role_store, &lan::LanEnv::system()).await;
+            if applied == Some(false)
+                && !master
+                && std::path::Path::new("/etc/patronus/ha-lease-ssh").is_file()
+            {
+                let synced = tokio::task::spawn_blocking(|| {
+                    std::process::Command::new("/usr/bin/patronus-ha-leases")
+                        .arg("pull")
+                        .status()
+                        .is_ok_and(|s| s.success())
+                })
+                .await
+                .unwrap_or(false);
+                if !synced {
+                    tracing::warn!("HA lease transfer unavailable");
+                }
+            }
+            if applied == Some(master) {
+                continue;
+            }
+            applied = None;
+            let mut ok = true;
+            let mut names = vec!["sysctl", "firewall"];
+            names.extend(standby::HELD.iter().copied().filter(|n| *n != "ha"));
+            if master {
+                names.remove(0);
+                names.push("sysctl");
+            }
+            for name in names {
+                if role_registry.by_name(name).is_none() {
+                    continue;
+                }
+                if applyd::request(&role_socket, name).await.is_err() {
+                    tracing::warn!("HA transition failed for {name}");
+                    ok = false;
+                    if master {
+                        break;
+                    }
+                }
+            }
+            if ok {
+                applied = Some(master);
+            }
+        }
+    });
     if let Some(ddns) = reg.by_name("ddns") {
         let store = open_store(db.as_deref()).await?;
         tokio::spawn(async move {

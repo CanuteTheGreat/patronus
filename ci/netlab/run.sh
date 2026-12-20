@@ -52,6 +52,9 @@ cp "$BIN/patronus-web" "$OUT/patronus-web"
 # lane K (SD-WAN edge) runs a real dashboard
 [ -f "$BIN/patronus-dashboard" ] && cp "$BIN/patronus-dashboard" "$OUT/patronus-dashboard"
 for s in "$@"; do cp "$s" "$OUT/"; done
+mkdir -p "$OUT/gentoo/net-firewall"
+cp -r gentoo/net-firewall/patronus-wan-fence "$OUT/gentoo/net-firewall/"
+bash ci/netlab/ha-leases-test.sh
 cp ci/netlab/lib.sh "$OUT/"
 cp -r ci/netlab/fixtures "$OUT/"
 # upgrade-config-merge.sh: the shipped config templates and the image ebuild whose merge shell it runs
@@ -94,7 +97,7 @@ rm -f /etc/apt/sources.list.d/*ppa*.list /etc/apt/sources.list.d/*ppa*.sources
 # scenarios start what they test, in their own namespaces)
 printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d
 for i in 1 2 3; do apt-get update -qq && break; [ "\$i" = 3 ] && exit 1; sleep 15; done
-apt-get install -y -qq nftables iproute2 curl python3 dnsmasq-base conntrack sqlite3 iputils-ping tcpdump traceroute openssh-server openssh-client busybox >/dev/null
+apt-get install -y -qq nftables keepalived isc-dhcp-client iproute2 curl python3 dnsmasq-base conntrack sqlite3 iputils-ping tcpdump traceroute openssh-server openssh-client busybox >/dev/null
 # lane J feature scenarios: rsyslog (syslog), softflowd (NetFlow), igmpproxy, avahi-daemon (mDNS), tayga + unbound
 # (NAT64/DNS64), xl2tpd + ppp (L2TP), suricata (IDS/IPS), frr (BGP/OSPF)
 apt-get install -y -qq --no-install-recommends rsyslog softflowd igmpproxy tayga unbound xl2tpd ppp suricata frr avahi-daemon >/dev/null

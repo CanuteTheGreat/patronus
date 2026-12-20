@@ -1,0 +1,33 @@
+#!/bin/sh
+# Host-side, single pair. Only the trusted host arbiter may select the owner.
+# Install before attaching guest taps. Never invoke directly from VRRP guests.
+set -eu
+[ "$#" = 3 ] || { echo "usage: $0 TAP_A TAP_B a|b|none" >&2; exit 2; }
+export LC_ALL=C
+for tap in "$1" "$2"; do
+    case "$tap" in ''|*[!a-zA-Z0-9_.-]*) exit 2;; esac
+    [ "${#tap}" -le 15 ] || exit 2
+done
+[ "$1" != "$2" ] || exit 2
+case "$3" in
+    a) blocked="\"$2\"" ;;
+    b) blocked="\"$1\"" ;;
+    none) blocked="\"$1\", \"$2\"" ;;
+    *) exit 2 ;;
+esac
+# One transaction. Reject ingress before the bridge learns the shared MAC.
+# Also block host-originated and forwarded egress to the standby.
+exec nft -f - <<RULES
+table bridge patronus_wan_fence
+delete table bridge patronus_wan_fence
+table bridge patronus_wan_fence {
+    chain ingress_guard {
+        type filter hook prerouting priority -400; policy accept;
+        iifname { $blocked } counter drop
+    }
+    chain egress_guard {
+        type filter hook postrouting priority -400; policy accept;
+        oifname { $blocked } counter drop
+    }
+}
+RULES
