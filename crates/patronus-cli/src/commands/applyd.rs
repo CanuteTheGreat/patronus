@@ -56,7 +56,7 @@ pub async fn run(
             }
             applied = None;
             let mut ok = true;
-            let mut names = vec!["sysctl", "firewall"];
+            let mut names = vec!["sysctl", "interfaces", "routes", "firewall"];
             names.extend(standby::HELD.iter().copied().filter(|n| *n != "ha"));
             if master {
                 names.remove(0);

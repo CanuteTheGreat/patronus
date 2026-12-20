@@ -1298,9 +1298,19 @@ impl InterfacesApplier {
         Ok(true)
     }
 
+    // Modify only the planning copy. Preserve the shared MAC, IAID, DUID
+    // and PD settings in the store for the next promotion.
+    fn hold_wan(cfg: &mut NetConfig) {
+        for i in &mut cfg.interfaces {
+            if i.role.as_deref() == Some("wan") {
+                i.enabled = false;
+            }
+        }
+    }
+
     /// Store config + kernel state -> plan.
     pub async fn compute(&self, store: &ConfigStore) -> Result<(NetConfig, KernelState, Plan)> {
-        let cfg = NetConfig::load(store).await?;
+        let mut cfg = NetConfig::load(store).await?;
         let kernel = KernelState::read(self.cmd.as_ref()).await?;
         // structural checks only: a NIC missing at boot is a warning, not a
         // reason to leave every other interface unconfigured
@@ -1321,6 +1331,14 @@ impl InterfacesApplier {
             names.push(p.parent.clone());
         }
         cfg.validate(&names)?;
+        if crate::lan::get_setting(store, crate::ha_standby::KEY)
+            .await?
+            .as_deref()
+            == Some(crate::ha_standby::VRRP)
+            && crate::ha_standby::held_for(store, "interfaces").await
+        {
+            Self::hold_wan(&mut cfg);
+        }
         let mut managed = BTreeSet::new();
         let mut running = BTreeSet::new();
         for svc in [dhcp_client::SERVICE, crate::PPPOE_SERVICE] {
@@ -1596,6 +1614,22 @@ mod applier_tests {
             !l.iter()
                 .any(|x| x.contains("addr del") || x.contains("addr add")),
             "{l:?}"
+        );
+    }
+
+    #[test]
+    fn vrrp_backup_drops_only_the_cable_port() {
+        let mut c = NetConfig::default();
+        c.iface_mut("eth0").ipv4_mode = V4Mode::Dhcp;
+        c.iface_mut("eth0").role = Some("wan".into());
+        c.iface_mut("eth1").role = Some("lan".into());
+        InterfacesApplier::hold_wan(&mut c);
+        assert!(c.iface_mut("eth1").enabled);
+        let k = KernelState::parse(LINKS, "[]").unwrap();
+        let ops = lines(&run(&c, &k, &[(dhcp_client::SERVICE, "eth0")]));
+        assert!(
+            ops.iter().any(|s| s == "ip link set dev eth0 down"),
+            "{ops:?}"
         );
     }
 

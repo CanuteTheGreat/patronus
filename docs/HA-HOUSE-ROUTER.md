@@ -165,7 +165,7 @@ selecting `patronus ha-sync standby vrrp`. Keep applyd running. This mode
 leaves keepalived and conntrackd under the HA applier. The existing notify
 hook commits the external connection cache on MASTER. The broker checks
 MASTER, daemon state and actual ownership of every resolved CARP VIP. It
-reapplies the firewall and client services on role changes, disabling
+reapplies the WAN interface, routes, firewall and client services on role changes, disabling
 forwarding first on loss and enabling it last on promotion. Management
 filtering stays installed on both members. Check `patronus ha-sync status`
 and verify conntrackd receive counters on both peers.
@@ -183,3 +183,10 @@ recent allocations. It does not replicate Kea databases or ISP client state.
 The default netlab job runs the WAN lane and lease transfer regression.
 Do not enable this on the house pair until production fencing, WAN identity
 including DHCPv6-PD, independent rollback and live service checks are rehearsed.
+
+For the published image package enable USE=ha to pull the runtime daemons.
+The cable interface must be the physical `wan` role on each node. Provision
+the same MAC and DHCP identity fields separately in each member store.
+During standby the interface plan disables that role without modifying the
+stored identity. This requires Patronus-managed DHCP clients. Keep the host
+tap fence in place independently of guest state.

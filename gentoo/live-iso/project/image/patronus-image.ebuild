@@ -53,7 +53,9 @@ fi
 RESTRICT="strip mirror"
 QA_PREBUILT="usr/bin/patronus-cli usr/bin/patronus-web usr/bin/patronus-install usr/bin/horcrux-guest-agent"
 
+IUSE="ha"
 RDEPEND="
+	ha? ( net-misc/openssh sys-process/procps sys-cluster/keepalived net-firewall/conntrack-tools )
 	dev-vcs/git
 	acct-user/patronus
 	acct-group/patronus
@@ -89,6 +91,7 @@ src_install() {
 	local f n
 
 	dobin bin/patronus-cli bin/patronus-web bin/patronus-install
+	dobin files/patronus-ha-leases
 	dosym patronus-cli /usr/bin/patronus
 
 	# Horcrux guest agent (x86_64 images; staged by the application stage): the host asks it about hibernate readiness and runs
