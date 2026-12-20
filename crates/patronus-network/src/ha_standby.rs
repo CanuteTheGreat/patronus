@@ -97,7 +97,13 @@ pub async fn passive(store: &ConfigStore) -> bool {
     )
 }
 
+#[cfg(not(feature = "ha"))]
+pub async fn owns_vips(_store: &ConfigStore, _env: &LanEnv) -> bool {
+    false
+}
+
 /// A notification alone is insufficient after a crash or a partial VIP move.
+#[cfg(feature = "ha")]
 pub async fn owns_vips(store: &ConfigStore, env: &LanEnv) -> bool {
     let Ok(settings) = crate::ha::settings(store).await else {
         return false;

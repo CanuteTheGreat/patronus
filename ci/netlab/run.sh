@@ -55,6 +55,7 @@ for s in "$@"; do cp "$s" "$OUT/"; done
 mkdir -p "$OUT/gentoo/net-firewall"
 cp -r gentoo/net-firewall/patronus-wan-fence "$OUT/gentoo/net-firewall/"
 bash ci/netlab/ha-leases-test.sh
+python3 ci/netlab/ha-observer-test.py
 cp ci/netlab/lib.sh "$OUT/"
 cp -r ci/netlab/fixtures "$OUT/"
 # upgrade-config-merge.sh: the shipped config templates and the image ebuild whose merge shell it runs

@@ -144,7 +144,7 @@ It requires two consecutive matching observations before enabling a port.
 The trusted host observer must report exactly one owner (a or b). Ambiguous,
 failed or missing observations revoke the grant. A killed or frozen arbiter
 can leave the last filter installed. The test observer reads network namespaces
-and cannot inspect Horcrux guests. No production observer or boot service ships.
+and cannot inspect Horcrux guests. The separate host observer below needs a verified tap map. No boot service ships.
 
 Run `sudo ci/netlab/lane-g-ha-wan.sh` on a disposable Linux VM with keepalived,
 bridge nftables, iproute2, dnsmasq, ISC dhclient, ping, coreutils and util-linux.
@@ -190,3 +190,12 @@ the same MAC and DHCP identity fields separately in each member store.
 During standby the interface plan disables that role without modifying the
 stored identity. This requires Patronus-managed DHCP clients. Keep the host
 tap fence in place independently of guest state.
+
+The host helper `patronus-wan-observe` sends an ARP request on an untagged
+LAN bridge and checks ingress tap and sender MAC for 250 ms. Its root-owned
+`/etc/patronus-wan-observe.json` contains `bridge`, `source` (the host LAN
+IPv4), `vip`, and objects `a` and `b` each containing the LAN `tap` and
+`mac`. The arbiter arguments are the corresponding **WAN** taps in the same
+order. This requires distinct LAN MACs and no VRRP virtual MAC. Revalidate
+tap identity after VM recreation. Packet fixtures cover conflicting replies,
+not bridge delivery or boot sequencing. Keep the passive guard in production.

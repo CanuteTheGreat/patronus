@@ -8,9 +8,10 @@ S="${WORKDIR}"
 LICENSE="GPL-3+"
 SLOT="0"
 KEYWORDS="~amd64 ~arm64"
-RDEPEND="net-firewall/nftables sys-apps/util-linux sys-apps/coreutils"
+RDEPEND="dev-lang/python net-firewall/nftables sys-apps/util-linux sys-apps/coreutils"
 
 src_install() {
 	dosbin "${FILESDIR}/patronus-wan-fence"
 	dosbin "${FILESDIR}/patronus-wan-arbiter"
+	dosbin "${FILESDIR}/patronus-wan-observe"
 }
