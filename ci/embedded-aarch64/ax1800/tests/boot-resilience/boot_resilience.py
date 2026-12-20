@@ -85,7 +85,12 @@ class Net:
         """watch until `seconds` after the first power-on; returns per unit: first probe (ssh_at wall s from its power-on), the probe after the
         first LIMIT s, the last probe, lease_at (wall s from power-on) and the time the unit first had a 10.77.5.x address"""
         stagger = stagger or [0] * self.n; t0 = time.time(); seen = {i: {} for i in range(self.n)}
-        while time.time() - t0 < seconds:
+        # TCG guests boot in 60-105 s depending on the runner's load: a window sized for a quick boot ended before the first ssh probe of a slow one
+        # ('ssh reachable [never]'). Past `seconds`, keep watching (cap +150 s) while a powered-on unit has not answered yet, and 30 s after the last first answer.
+        def settling():
+            if KVM or time.time() - t0 >= seconds + 150: return False
+            return any(i in self.on and ("first" not in seen[i] or time.time() - self.on[i] < seen[i]["ssh_at"] + 30) for i in range(self.n))
+        while time.time() - t0 < seconds or settling():
             el = time.time() - t0
             for i in range(self.n):
                 if i not in self.on and el >= stagger[i]: self.power_on(i)
