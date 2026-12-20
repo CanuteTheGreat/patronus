@@ -40,7 +40,7 @@ chmod +x "$work/lease"
 ip link add lan type bridge
 ip link set lan up
 start_peer() {
-    ip netns exec "$1" keepalived -n -l -P -f "$work/$1.conf" -p "$work/$1.pid" -r "$work/$1.vrrp" >"$work/$1.log" 2>&1 &
+    ip netns exec "$1" keepalived -n -l -P -f "$work/$1.conf" -p "$work/$1.pid" -r "$work/$1.vrrp" -b "$work/$1.bfd" -c "$work/$1.checkers" >"$work/$1.log" 2>&1 &
 }
 for member in a b; do
     if [[ $member == a ]]; then id=8 priority=200 peer=9; else id=9 priority=100 peer=8; fi
