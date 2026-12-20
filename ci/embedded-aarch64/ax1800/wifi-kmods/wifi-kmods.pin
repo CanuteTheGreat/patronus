@@ -1,6 +1,6 @@
 # Wi-Fi modules of the GL-AX1800 image, rebuilt by build-kmods.sh from sdk.pin + patches/ (docs 12.20).
 # Bump = run build-kmods.sh with a new TAG in sdk.pin, upload the tar, change these lines (fetch.sh checks the sha256,
 # the MANIFEST's kernel release and every module's vermagic against the stock modules it replaces).
-WIFI_KMODS_TAG=25.12.6-k122-aql1-ssr1
-WIFI_KMODS_URL=https://git.canutethegreat.com/api/packages/CanuteTheGreat/generic/patronus-wifi-kmods/25.12.6-k122-aql1-ssr1/wifi-kmods-25.12.6-k122-aql1-ssr1.tar
-WIFI_KMODS_SHA256=fdf57b0ae163ea6393f591070935f4f0a960a63b6dfb1f4a79794c72b7488f1d
+WIFI_KMODS_TAG=25.12.6-k123-aql1-ssr1
+WIFI_KMODS_URL=https://git.canutethegreat.com/api/packages/CanuteTheGreat/generic/patronus-wifi-kmods/25.12.6-k123-aql1-ssr1/wifi-kmods-25.12.6-k123-aql1-ssr1.tar
+WIFI_KMODS_SHA256=481299246f293450246700ec06aa7128e5f7b003ca2baa9350a6effed9e78aea
