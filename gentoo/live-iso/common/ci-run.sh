@@ -161,7 +161,7 @@ if [ "$PHASE" = build ]; then
   phase_done build
 fi
 # test / publish: unpack the ISO the build job built
-ISO=""
+ISO=${ISO:-}   # PHASE=all: keep the ISO the build step above just made (resetting it skipped every test and the SBOM got --from-iso "")
 if [ "$PHASE" = test ] || [ "$PHASE" = publish ]; then
   if [ -f "$HANDOFF/handoff.tar" ]; then
     tar xf "$HANDOFF/handoff.tar" -C "$OUT" && rm -f "$HANDOFF/handoff.tar"
