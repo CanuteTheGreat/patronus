@@ -33,6 +33,128 @@ use sqlx::Row;
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
+const SITE: &str = "/etc/patronus/ha-fence.site";
+const FENCE: &str = crate::ha_fence_ctl::CONF_FILE;
+const SUPERVISOR: &str = "patronus-ha-fence";
+
+fn install_fence(env: &LanEnv, text: &str) -> Result<bool> {
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let path = env.path(FENCE);
+    let io = |e: std::io::Error| Error::Service(format!("fence configuration: {e}"));
+    if path.try_exists().map_err(io)? {
+        let m = std::fs::symlink_metadata(&path).map_err(io)?;
+        if !m.is_file() || !lan::is_managed(env, FENCE) {
+            return Err(Error::Config(
+                "refusing to replace unmanaged fence configuration".into(),
+            ));
+        }
+        if m.mode() & 0o777 == 0o600
+            && m.uid() == 0
+            && std::fs::read_to_string(&path).map_err(io)? == text
+        {
+            return Ok(false);
+        }
+    }
+    let tmp = path.with_extension(format!("new-{}", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .map_err(io)?;
+    if let Err(e) = file
+        .write_all(text.as_bytes())
+        .and_then(|_| file.sync_all())
+        .and_then(|_| std::fs::rename(&tmp, &path))
+    {
+        let _ = std::fs::remove_file(tmp);
+        return Err(io(e));
+    }
+    Ok(true)
+}
+
+/// Only root supplies commands and credentials. Never interpolate store text into shell hooks.
+fn render_fence(site: &str, local: IpAddr, peer: &str) -> Result<(String, String, String)> {
+    let peer = peer
+        .parse::<std::net::Ipv4Addr>()
+        .map_err(|_| Error::Config("invalid fence peer".into()))?;
+    if !local.is_ipv4() || local == peer {
+        return Err(Error::Config("need distinct IPv4 sync endpoints".into()));
+    }
+    let mut seen = BTreeSet::new();
+    for line in site
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let (key, _) = line
+            .split_once('=')
+            .ok_or_else(|| Error::Config("invalid fence binding".into()))?;
+        if !matches!(
+            key.trim(),
+            "node"
+                | "wan_dev"
+                | "lan_dev"
+                | "wan_mac"
+                | "lan_mac"
+                | "secret"
+                | "v4"
+                | "v6_ll"
+                | "pd_wanted"
+                | "ready_pd"
+                | "quiet_probe"
+                | "wan_up_cmd"
+                | "wan_down_cmd"
+                | "services_up"
+                | "services_down"
+        ) || !seen.insert(key.trim())
+        {
+            return Err(Error::Config("unknown or duplicate fence binding".into()));
+        }
+    }
+    let text = format!(
+        "# {}\n{site}\nlisten={local}\npeer={peer}\nmanaged_start=1\n",
+        lan::MARKER
+    );
+    let c = crate::ha_fence_ctl::Conf::parse(&text)
+        .map_err(|_| Error::Config("incomplete fence binding".into()))?;
+    let dev = |s: &str| {
+        !s.is_empty()
+            && s.len() < 16
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+    };
+    let mac = |s: &str| {
+        s.split(':').count() == 6
+            && s.split(':')
+                .all(|b| b.len() == 2 && u8::from_str_radix(b, 16).is_ok())
+    };
+    if !dev(&c.lan_dev)
+        || !dev(&c.wan_dev)
+        || c.lan_dev == c.wan_dev
+        || !mac(&c.lan_mac)
+        || !mac(&c.wan_mac)
+        || c.secret.len() < 32
+        || c.node.is_empty()
+        || c.quiet_probe.is_empty()
+        || (c.pd_wanted && c.ready_pd.is_empty())
+        || [
+            &c.wan_up_cmd,
+            &c.wan_down_cmd,
+            &c.services_up,
+            &c.services_down,
+        ]
+        .iter()
+        .any(|s| s.is_empty())
+    {
+        return Err(Error::Config(
+            "unsafe fence binding or missing role hook".into(),
+        ));
+    }
+    Ok((text, c.wan_dev, c.lan_dev))
+}
+
 pub const KEEPALIVED_CONF: &str = "/etc/keepalived/keepalived.conf";
 pub const KEEPALIVED_BIN: &str = "/usr/sbin/keepalived";
 pub const CONNTRACKD_CONF: &str = "/etc/conntrackd/conntrackd.conf";
@@ -1038,7 +1160,7 @@ impl HaApplier {
         &self,
         store: &ConfigStore,
         rep: &mut ApplyReport,
-    ) -> Result<Option<(String, Option<String>)>> {
+    ) -> Result<Option<(String, Option<String>, Option<String>)>> {
         let s = settings(store).await?;
         let (carp, _alias, warnings) = resolve_vips(store).await?;
         for w in warnings {
@@ -1051,7 +1173,50 @@ impl HaApplier {
             .unwrap_or_default()
             .trim()
             .to_string();
-        let track = self.tracked(store).await;
+        let mut track = self.tracked(store).await;
+        let mut binding = None;
+        let path = self.env.path(SITE);
+        if path
+            .try_exists()
+            .map_err(|e| Error::Config(e.to_string()))?
+        {
+            use std::os::unix::fs::MetadataExt;
+            let meta =
+                std::fs::symlink_metadata(&path).map_err(|e| Error::Config(e.to_string()))?;
+            if !meta.is_file()
+                || meta.uid() != 0
+                || meta.mode() & 0o077 != 0
+                || !s.sync
+                || s.preempt
+                || s.standby != crate::ha_standby::VRRP
+            {
+                return Err(Error::Config(
+                    "fencing requires a root-only site file, state sync, VRRP standby mode and nopreempt"
+                        .into(),
+                ));
+            }
+            let site = std::fs::read_to_string(path).map_err(|e| Error::Config(e.to_string()))?;
+            let devs =
+                lan::resolve_iface(store, s.sync_interface.as_deref().unwrap_or_default()).await?;
+            let local = devs
+                .first()
+                .and_then(|d| self.own_addr(d, false, &[]))
+                .ok_or_else(|| Error::Config("no fence sync address".into()))?;
+            let (text, wan, lan) =
+                render_fence(&site, local, s.sync_peer.as_deref().unwrap_or_default())?;
+            if carp.iter().any(|v| v.dev != lan) || devs.contains(&wan) {
+                return Err(Error::Config(
+                    "fence requires all VRRP instances on its LAN and independent sync".into(),
+                ));
+            }
+            // A fenced standby's WAN is intentionally down. Tracking it would hold VRRP in FAULT.
+            track.retain(|d| d != &wan);
+            binding = Some(text);
+        } else if lan::is_managed(&self.env, FENCE) {
+            return Err(Error::Config(
+                "missing fence binding: disable HA before removing fencing".into(),
+            ));
+        }
         // a resumed/superseded member advertises the lowest priority and never preempts
         let fence = std::fs::read_to_string(self.env.path(crate::ha_fence::FENCE_FILE))
             .map(|t| crate::ha_fence::State::parse(&t))
@@ -1086,7 +1251,7 @@ impl HaApplier {
         } else {
             None
         };
-        Ok(Some((ka, ct)))
+        Ok(Some((ka, ct, binding)))
     }
 }
 
@@ -1104,7 +1269,15 @@ impl Applier for HaApplier {
         let mut rep = ApplyReport::default();
         // alias addresses do not depend on the HA switch
         self.sync_aliases(store, &mut rep).await?;
-        let Some((ka, ct)) = self.build(store, &mut rep).await? else {
+        let Some((ka, ct, binding)) = self.build(store, &mut rep).await? else {
+            if lan::is_managed(&self.env, FENCE) {
+                self.env.services.disable(SUPERVISOR)?;
+                if self.env.services.is_running(SUPERVISOR) {
+                    self.env.services.stop(SUPERVISOR)?;
+                }
+                std::fs::remove_file(self.env.path(FENCE))
+                    .map_err(|e| Error::Service(e.to_string()))?;
+            }
             // HA off / nothing to share: stop what we started, leave the rest alone
             lan::retire(
                 &self.env,
@@ -1175,6 +1348,18 @@ impl Applier for HaApplier {
         if changed {
             rep.applied(format!("wrote {KEEPALIVED_CONF}"));
         }
+        if let Some(text) = binding {
+            self.env.services.disable("keepalived")?;
+            if self.env.services.is_running("keepalived") {
+                self.env.services.stop("keepalived")?;
+            }
+            let updated = install_fence(&self.env, &text)?;
+            if changed || updated || !self.env.services.is_running(SUPERVISOR) {
+                self.env.services.restart(SUPERVISOR)?;
+                rep.applied("started HA fence supervisor");
+            }
+            return Ok(rep);
+        }
         if changed && self.env.services.is_running("keepalived") {
             if self.reload_keepalived() {
                 rep.applied("keepalived reloaded (SIGHUP, no address flap)");
@@ -1199,7 +1384,7 @@ impl Applier for HaApplier {
         let mut rep = ApplyReport::default();
         Ok(match self.build(store, &mut rep).await? {
             None => "# high availability is off\n".to_string(),
-            Some((ka, ct)) => {
+            Some((ka, ct, _)) => {
                 let mut o = format!(
                     "## {KEEPALIVED_CONF}\n{ka}\n## {NOTIFY_SCRIPT}\n{}",
                     render_notify()
@@ -1223,7 +1408,9 @@ impl Applier for HaApplier {
                 .any(|a| a.ifname == v.dev && a.addr == v.net.ip())
         };
         let (state, since) = read_state(&self.env);
-        let running = self.env.services.is_running("keepalived");
+        let supervised = self.env.services.is_running(SUPERVISOR);
+        let running = self.env.services.is_running("keepalived")
+            || (supervised && self.env.path("/run/keepalived.pid").exists());
         let adverts = if s.enabled && running {
             self.advert_counter().await
         } else {
@@ -1250,7 +1437,9 @@ impl Applier for HaApplier {
             "maintenance": s.maintenance,
             "state": if s.enabled && !carp.is_empty() { state } else { Value::Null },
             "since": since,
-            "keepalived": self.env.services.is_running("keepalived"),
+            "keepalived": running,
+            "fence_running": supervised,
+            "fence_ready": supervised && self.env.path(crate::ha_fence_ctl::READY).is_file(),
             "conntrackd": self.env.services.is_running("conntrackd"),
             "vips": vips,
             "peer": s.peer,
@@ -1804,6 +1993,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fenced_apply_starts_only_the_supervisor_and_waits_for_lease() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // Site bindings are accepted only from root, as on the appliance.
+        if !nix::unistd::Uid::effective().is_root() {
+            return;
+        }
+        let t = testutil::env(&["usr/sbin/keepalived", "usr/sbin/conntrackd"]);
+        let a = HaApplier::new(t.env.clone());
+        let s = testutil::store().await;
+        save_vip(&s, None, &vip_in("gw", "192.168.50.1/24"))
+            .await
+            .unwrap();
+        save_settings(
+            &s,
+            &SettingsInput {
+                enabled: Some(true),
+                standby: Some("vrrp".into()),
+                preempt: Some(false),
+                sync: Some(true),
+                sync_interface: Some("rtr-opt1".into()),
+                sync_peer: Some("192.168.60.2".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let path = t.env.path(SITE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path,"node=a\nwan_dev=rtr-wan\nlan_dev=rtr-lan\nwan_mac=02:00:00:00:00:01\nlan_mac=02:00:00:00:00:02\nsecret=01234567890123456789012345678901\nquiet_probe=/probe\nwan_up_cmd=/up\nwan_down_cmd=/down\nservices_up=/start\nservices_down=/stop").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        a.apply(&s).await.unwrap();
+        a.apply(&s).await.unwrap();
+        assert_eq!(
+            log(&t)
+                .iter()
+                .filter(|l| *l == "restart patronus-ha-fence")
+                .count(),
+            1
+        );
+        assert!(!log(&t).iter().any(|l| l == "restart keepalived"));
+        assert!(!testutil::read(&t, KEEPALIVED_CONF).contains("rtr-wan"));
+        assert_eq!(
+            std::fs::metadata(t.env.path(FENCE)).unwrap().mode() & 0o777,
+            0o600
+        );
+        assert!(testutil::read(&t, FENCE).contains("listen=192.168.60.1"));
+        assert!(!a.render(&s).await.unwrap().contains("secret="));
+        std::fs::create_dir_all(t.env.path("/run/patronus")).unwrap();
+        std::fs::write(t.env.path(STATE_FILE), "MASTER 1").unwrap();
+        assert!(!crate::ha_standby::owns_vips(&s, &t.env).await);
+        std::fs::write(t.env.path(crate::ha_fence_ctl::READY), "ready").unwrap();
+        assert!(crate::ha_standby::owns_vips(&s, &t.env).await);
+    }
+
+    #[tokio::test]
     async fn service_owner_requires_master_running_and_address() {
         let t = testutil::env(&["usr/sbin/keepalived"]);
         let s = testutil::store().await;
@@ -1893,4 +2137,14 @@ mod tests {
         assert_eq!(st["state"], "MASTER");
         assert_eq!(st["since"], 1700000000);
     }
+}
+
+#[test]
+fn fence_requires_independent_evidence_and_protects_derived_fields() {
+    let site = "node=a\nwan_dev=eth1\nlan_dev=eth0\nwan_mac=02:00:00:00:00:01\nlan_mac=02:00:00:00:00:02\nsecret=01234567890123456789012345678901\nquiet_probe=/probe\nwan_up_cmd=/up\nwan_down_cmd=/down\nservices_up=/start\nservices_down=/stop";
+    let render = |s: &str| render_fence(s, "192.0.2.1".parse().unwrap(), "192.0.2.2");
+    assert!(render(site).unwrap().0.contains("managed_start=1"));
+    assert!(render(&site.replace("/probe", "")).is_err());
+    assert!(render(&format!("{site}\npeer=192.0.2.3")).is_err());
+    assert!(render(&site.replace("eth1", "eth0")).is_err());
 }

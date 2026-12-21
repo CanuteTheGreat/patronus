@@ -55,7 +55,7 @@ QA_PREBUILT="usr/bin/patronus-cli usr/bin/patronus-web usr/bin/patronus-install 
 
 IUSE="ha"
 RDEPEND="
-	ha? ( net-misc/openssh sys-process/procps sys-cluster/keepalived net-firewall/conntrack-tools )
+	ha? ( net-misc/iputils net-misc/openssh sys-process/procps sys-cluster/keepalived net-firewall/conntrack-tools )
 	dev-vcs/git
 	acct-user/patronus
 	acct-group/patronus
