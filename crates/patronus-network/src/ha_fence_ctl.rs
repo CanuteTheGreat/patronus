@@ -117,6 +117,11 @@ pub struct PeerTracker {
     started: u64,
     fence_ms: u64,
     last: Option<(u64, PeerMsg)>,
+    /// when this member became VRRP master (continuously). "Released" needs a peer message that
+    /// arrived after that claim, from a peer that is not itself claiming master: two members
+    /// booting at once both go VRRP master for a moment and each would otherwise take the other's
+    /// pre-claim "WAN down" message as proof.
+    claim: Option<u64>,
 }
 
 impl PeerTracker {
@@ -125,6 +130,16 @@ impl PeerTracker {
             started: now,
             fence_ms,
             last: None,
+            claim: None,
+        }
+    }
+
+    /// Tell the tracker whether we are VRRP master now (call once per tick, before `view`).
+    pub fn set_master(&mut self, now: u64, master: bool) {
+        match (master, self.claim) {
+            (true, None) => self.claim = Some(now),
+            (false, Some(_)) => self.claim = None,
+            _ => {}
         }
     }
 
@@ -139,7 +154,10 @@ impl PeerTracker {
             Some((t, m)) if now.saturating_sub(*t) < FRESH_MS => PeerView {
                 generation: Some(m.generation),
                 is_master: m.phase == Phase::Owner && m.master,
-                released: m.wan_down && m.phase != Phase::Owner,
+                released: m.wan_down
+                    && m.phase != Phase::Owner
+                    && !m.master
+                    && self.claim.is_none_or(|c| *t > c),
                 dead_on_every_path: false,
             },
             Some((t, m)) => PeerView {
@@ -766,6 +784,7 @@ pub fn run(conf: Conf) -> Result<(), String> {
             at != 0 && now.saturating_sub(at) < PROBE_VALID_MS
         };
         let vrrp = vrrp_role();
+        tracker.set_master(now, vrrp == Vrrp::Master);
         if vrrp != last_role {
             log(&format!("VRRP {vrrp:?}"));
             last_role = vrrp;
@@ -965,6 +984,41 @@ mod tests {
         t.record(400, owner);
         let v = t.view(500, true);
         assert!(!v.released && v.is_master && !v.dead_on_every_path);
+    }
+
+    #[test]
+    fn simultaneous_claims_are_not_proof_for_either_side() {
+        let mut t = PeerTracker::new(0, 1500);
+        let backup = PeerMsg {
+            node: "b".into(),
+            seq: 1,
+            generation: 0,
+            phase: Phase::Backup,
+            master: false,
+            wan_down: true,
+        };
+        // the pre-claim message of a peer that is about to claim as well
+        t.record(100, backup.clone());
+        t.set_master(120, true);
+        assert!(!t.view(130, true).released, "pre-claim message is no proof");
+        // the peer claimed too: still no proof
+        t.record(
+            150,
+            PeerMsg {
+                master: true,
+                ..backup.clone()
+            },
+        );
+        assert!(!t.view(160, true).released);
+        // the peer yielded: a message after our claim, master=false, is the proof
+        t.record(250, PeerMsg { seq: 3, ..backup });
+        assert!(t.view(260, true).released);
+        t.set_master(300, false);
+        t.set_master(310, true);
+        assert!(
+            !t.view(320, true).released,
+            "a new claim needs a new message"
+        );
     }
 
     #[test]
