@@ -1,0 +1,35 @@
+#!/bin/busybox sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+set -e
+insmod /nfnetlink.ko
+insmod /nf_tables.ko
+insmod /sch_netem.ko
+cat /sys/devices/system/clocksource/clocksource0/current_clocksource
+t=$(date +%s)
+end=$(date -u -d "@$((t+5))" '+%Y-%m-%d %T')
+echo "deadline=$((t+5))"
+cat >/rules <<NFT
+table netdev gate {
+ chain tx {
+  type filter hook egress device "eth0" priority 0; policy drop;
+  meta time < "$end" counter accept
+  counter drop
+ }
+}
+NFT
+nft -f /rules
+ip addr add 198.51.100.10/24 dev eth0
+ip link set eth0 up
+if grep -qw queued /proc/cmdline; then
+    /bin/tc.real qdisc add dev eth0 root netem delay 150ms
+fi
+ping -i 0.05 198.51.100.1 >/dev/null &
+while :; do
+    echo "clock=$(date +%s) $(cat /proc/uptime)"
+    nft list chain netdev gate tx | grep counter
+    sleep 1
+done

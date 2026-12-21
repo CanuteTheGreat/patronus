@@ -129,6 +129,13 @@ pub async fn owns_vips(store: &ConfigStore, env: &LanEnv) -> bool {
         })
 }
 
+/// Read the mode once per WAN plan. Use the same normalization as the service
+/// wrappers and propagate store errors instead of planning an active interface.
+pub(crate) async fn hold_vrrp_wan(store: &ConfigStore) -> Result<bool> {
+    let mode = lan::get_setting(store, KEY).await?;
+    Ok(mode.as_deref().map(str::trim) == Some(VRRP) && !owns_vips(store, &LanEnv::system()).await)
+}
+
 pub async fn held_for(store: &ConfigStore, name: &str) -> bool {
     match lan::get_setting(store, KEY).await {
         Err(_) => true,
@@ -334,6 +341,19 @@ mod tests {
 
     fn services() -> Arc<dyn ServiceControl> {
         Arc::new(RecordingServices::default())
+    }
+
+    #[tokio::test]
+    async fn vrrp_wan_hold_matches_services_without_local_ownership() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        assert!(!hold_vrrp_wan(&s).await.unwrap());
+        for mode in [VRRP, " vrrp\n"] {
+            lan::set_setting(&s, KEY, mode).await.unwrap();
+            assert!(held_for(&s, "dhcp").await);
+            assert!(hold_vrrp_wan(&s).await.unwrap());
+        }
+        lan::set_setting(&s, KEY, OFF).await.unwrap();
+        assert!(!hold_vrrp_wan(&s).await.unwrap());
     }
 
     #[tokio::test]

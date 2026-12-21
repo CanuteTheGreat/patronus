@@ -222,3 +222,44 @@ The round 5 initramfs raises both WAN links and runs a separate role
 script. It is useful for reproducing the hazard but cannot validate
 Patronus boot or service ordering. Do not remove the passive guard on
 the strength of those timings.
+
+### Why an expiring guest rule cannot authorize takeover
+
+The isolated KVM test used a default-drop nftables netdev egress chain
+on the WAN, with one absolute five-second `meta time` allowance and no
+renewal. The pause lasted eight seconds. With QMP stop/cont and
+kvm-clock the tap received 63 frames after resume. With SIGSTOP/SIGCONT
+and TSC, a 150 ms guest netem queue released three previously accepted
+echo requests after resume even though the clock advanced and the rule
+dropped new traffic. A timeout set has the same downstream queue problem.
+Even without a qdisc backlog a CPU could stop between check and transmit.
+A guest clock test alone cannot establish wire exclusivity.
+
+Reproduce on a disposable x86 KVM lab machine with a matching bootable
+kernel, built-in virtio networking, zstd-compressed nfnetlink, nf_tables
+and sch_netem modules, static BusyBox, glibc, nft, tc, ip, tcpdump, Python,
+cpio and QEMU. From the repository root run
+
+```sh
+sudo bash ci/netlab/frozen-wan/probe.sh monitor kvm-clock plain
+sudo bash ci/netlab/frozen-wan/probe.sh signal tsc queued
+```
+
+These are opt-in negative controls outside container netlab. Each prints
+the guest counters and post-resume frames. A nonzero frame count exits 1.
+A missing summary means the experiment did not complete. Zero in one
+trial does not qualify a platform. Neither trial exercises router software.
+
+For a shared WAN, keep the candidate down until authenticated release or
+verified isolation. During a freeze this can mean an outage. Separate
+member MACs can support independent leases where the provider permits
+them. Check DHCPv4, DUID/IAID, delegated prefix and return routing before
+relying on that mode. Different MACs neither silence the old transmitter
+nor guarantee preservation of the public address or existing NAT sessions.
+
+An optional site integration could disable the old switch port or power
+off the old member through a management controller. Verify the target,
+isolation and continued inhibition across restart before granting ownership.
+A successful request alone, a VM pause, or an inconclusive response cannot
+grant it. No such integration is required for cooperative release. Do not
+arm a timer that blindly reactivates the previous owner during a partition.

@@ -1342,11 +1342,7 @@ impl InterfacesApplier {
             names.push(p.parent.clone());
         }
         cfg.validate(&names)?;
-        let held = crate::lan::get_setting(store, crate::ha_standby::KEY)
-            .await?
-            .as_deref()
-            == Some(crate::ha_standby::VRRP)
-            && crate::ha_standby::held_for(store, "interfaces").await;
+        let held = crate::ha_standby::hold_vrrp_wan(store).await?;
         if held {
             Self::hold_wan(&mut cfg);
         }
