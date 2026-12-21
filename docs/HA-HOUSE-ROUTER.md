@@ -316,7 +316,7 @@ to keepalived. Config: `/etc/patronus/ha-fence.conf` (key=value: `node`,
   phase to `/var/lib/patronus/ha-fence`.
 - **Proof to bring it up.** A VRRP master brings the WAN up only with a fresh
   peer message saying "WAN down, not owner" (peer released), or with the sync
-  link silent for the fence timeout (default 1.5 s) and the optional WAN quiet
+  link silent for the fence timeout (default 1.5 s) and the WAN quiet
   probe confirming no frame of the shared MAC (peer dead on every path). The
   allowance is in place before the link goes up.
 - **Resume watchdog.** Each tick compares monotonic time with the RTC (a paused
@@ -340,7 +340,31 @@ to keepalived. Config: `/etc/patronus/ha-fence.conf` (key=value: `node`,
   `HAF1 node seq gen phase master wan_down tag`, `tag` = truncated SHA-256 of
   the shared secret and the body. A message older than 600 ms proves nothing.
 
-Known limits: the peer-dead path needs a WAN observation (`quiet_probe`, for
-example an ARP probe from a third port) to be strong; without one it rests on
-sync silence plus VRRP silence. A site that needs zero stale frames adds a
-switch port or power fence on top.
+### Apply-managed fencing on Gentoo
+
+Build with `USE="ha cli nftables"`. Keep the distribution keepalived unit
+disabled. The HA applier starts `patronus-ha-fence` through OpenRC or systemd.
+The controller lowers the WAN, installs both gates, binds the sync socket and
+clears stale role state before starting keepalived. The normal boot apply
+starts the supervisor, so do not separately enable a second copy at boot.
+
+Select VRRP standby mode, disable preemption, configure conntrack sync and
+put all protected VIPs on the gated LAN. Install a root-owned mode 0600
+`/etc/patronus/ha-fence.site` on each member. This file contains privileged
+shell hooks. Never accept its contents from a peer or a web request. Use
+one key=value per line. Supply distinct node names, wan_dev, lan_dev,
+wan_mac, lan_mac, secret (at least 32 random characters shared by the pair),
+v4 and v6_ll for announcements, quiet_probe, wan_up_cmd, wan_down_cmd,
+services_up and services_down. With pd_wanted=1 also set ready_pd.
+Hooks must return promptly. Start the DHCP client separately from services
+that depend on its lease. The quiet probe must succeed only after independent
+observation of a silent WAN. Missing evidence blocks timeout promotion.
+
+Apply derives listen and peer from the configured sync interface and peer.
+It writes the generated file atomically with mode 0600. The render preview
+omits credentials and hooks. The gated WAN is excluded from link tracking.
+The service appliers require the supervisor, lease readiness, MASTER and
+every VIP. To retire a managed binding, disable HA first. The WAN remains
+fenced until an operator has verified the other member is offline and
+explicitly restored single-router networking. A site requiring zero stale
+frames also needs an independent switch or power fence.

@@ -4,7 +4,7 @@
 //!   sync link ten times a second (`HAF1 node seq gen phase master wan_down tag`). The tracker
 //!   turns what it hears into a [`PeerView`]: *released* needs a fresh message saying the peer's
 //!   WAN is down and it is not owner; *dead on every path* needs the sync link silent for the
-//!   fence timeout AND the optional WAN quiet probe to say the peer's WAN is silent.
+//!   fence timeout AND the WAN quiet probe to say the peer's WAN is silent.
 //! * [`Controller::step`]: pure. Inputs (time, VRRP role, peer view, carrier, readiness) in,
 //!   ordered [`Action`]s out. WAN down always comes first.
 //! * [`run`]: the loop (`patronus ha-fence run`): 50 ms ticks, renews the in-kernel egress
@@ -20,6 +20,7 @@ use std::net::UdpSocket;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+pub const READY: &str = "/run/patronus/ha-fence-ready";
 pub const CONF_FILE: &str = "/etc/patronus/ha-fence.conf";
 pub const PEER_PORT: u16 = 3781;
 pub const TICK_MS: u64 = 50;
@@ -131,7 +132,7 @@ impl PeerTracker {
         self.last = Some((now, m));
     }
 
-    /// `quiet`: the WAN quiet probe (or `true` when none is configured) says the peer's WAN
+    /// `quiet`: the WAN quiet probe (false when none is configured) says the peer's WAN
     /// carries no frames of the shared MAC.
     pub fn view(&self, now: u64, quiet: bool) -> PeerView {
         match &self.last {
@@ -386,6 +387,7 @@ impl Controller {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conf {
+    pub managed_start: bool,
     pub node: String,
     pub wan_dev: String,
     pub wan_mac: String,
@@ -429,6 +431,7 @@ impl Conf {
         let req = |k: &str| m.get(k).cloned().ok_or_else(|| format!("{k} is required"));
         let opt = |k: &str, d: &str| m.get(k).cloned().unwrap_or_else(|| d.to_string());
         Ok(Self {
+            managed_start: opt("managed_start", "0") == "1",
             node: req("node")?,
             wan_dev: req("wan_dev")?,
             wan_mac: req("wan_mac")?,
@@ -658,8 +661,12 @@ impl Drop for Sniffer {
 
 /// Run the controller until killed. Returns only on a fatal setup error.
 pub fn run(conf: Conf) -> Result<(), String> {
+    let _ = std::fs::remove_file(READY);
     let t0 = Instant::now();
     let mono = || t0.elapsed().as_millis() as u64;
+    if !wan_link(&conf.wan_dev, false) {
+        return Err("cannot set the WAN down".into());
+    }
     // egress gates first: nothing leaves the WAN or advertises VRRP until allowed
     for ruleset in [
         f::render_gate(&conf.wan_dev),
@@ -673,11 +680,8 @@ pub fn run(conf: Conf) -> Result<(), String> {
             return Err("cannot install the egress gate".into());
         }
     }
-    // the WAN is down before anything else, a booting member is a backup
-    if !wan_link(&conf.wan_dev, false) {
-        return Err("cannot set the WAN down".into());
-    }
-    let _ = std::fs::write(f::PRIO_FILE, "0\n");
+    std::fs::create_dir_all("/run/patronus").map_err(|e| e.to_string())?;
+    std::fs::write(f::PRIO_FILE, "0\n").map_err(|e| e.to_string())?;
     log("BOOT_WAN_DOWN");
     let persisted = read_trim(&conf.state_file)
         .map(|t| State::parse(&t))
@@ -688,6 +692,23 @@ pub fn run(conf: Conf) -> Result<(), String> {
     let sock = UdpSocket::bind(format!("{}:{}", conf.listen, PEER_PORT))
         .map_err(|e| format!("bind sync socket: {e}"))?;
     sock.set_nonblocking(true).map_err(|e| e.to_string())?;
+    if conf.managed_start {
+        let src = std::fs::read_to_string(&conf.keepalived_conf).map_err(|e| e.to_string())?;
+        let out = if c.st.phase == Phase::Superseded {
+            f::superseded_conf(&src)
+        } else {
+            src
+        };
+        std::fs::write("/run/patronus/ha-keepalived.conf", out).map_err(|e| e.to_string())?;
+        match std::fs::remove_file(crate::ha::STATE_FILE) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.to_string()),
+        }
+        if !sh(&conf.keepalived_start) {
+            return Err("keepalived start failed".into());
+        }
+    }
     let dest = format!("{}:{}", conf.peer, PEER_PORT);
     let mut tracker = PeerTracker::new(mono(), conf.fence_timeout_ms);
     let (mut seq, mut last_send) = (0u64, 0u64);
@@ -702,7 +723,10 @@ pub fn run(conf: Conf) -> Result<(), String> {
     loop {
         let tick_start = Instant::now();
         let now = mono();
-        while let Ok((n, _)) = sock.recv_from(&mut buf) {
+        while let Ok((n, source)) = sock.recv_from(&mut buf) {
+            if source.to_string() != dest {
+                continue;
+            }
             if let Some(m) = std::str::from_utf8(&buf[..n])
                 .ok()
                 .and_then(|t| PeerMsg::parse(t, &conf.secret))
@@ -719,7 +743,7 @@ pub fn run(conf: Conf) -> Result<(), String> {
         // the optional WAN observer probe (runs off-thread: it may block for seconds). A success
         // counts for PROBE_VALID_MS, a failure clears it at once.
         let silent = if conf.quiet_probe.is_empty() {
-            true
+            false
         } else {
             if tracker.silent_for_fence(now)
                 && now.saturating_sub(probe_started) > 500
@@ -764,13 +788,18 @@ pub fn run(conf: Conf) -> Result<(), String> {
         for act in c.step(&inp) {
             match act {
                 Action::WanDown => {
-                    wan_link(&conf.wan_dev, false);
+                    if !wan_link(&conf.wan_dev, false) {
+                        return Err("WAN demotion failed".into());
+                    }
+                    let _ = std::fs::remove_file(READY);
                     sniffer = None;
                     sh_bg(&conf.wan_down_cmd);
                     log(&format!("WAN_DOWN phase={:?}", c.st.phase));
                 }
                 Action::WanUp => {
-                    wan_link(&conf.wan_dev, true);
+                    if !wan_link(&conf.wan_dev, true) {
+                        return Err("WAN promotion failed".into());
+                    }
                     log(&format!("WAN_UP gen={}", c.st.generation));
                     probe_ok_at.store(0, SeqCst);
                     // the quiet clock starts at link-up: frames of the old owner can only be heard now
@@ -789,6 +818,8 @@ pub fn run(conf: Conf) -> Result<(), String> {
                     if !nft(&s) {
                         // cannot renew: fail closed
                         wan_link(&conf.wan_dev, false);
+                        let _ = std::fs::remove_file(READY);
+                        return Err("egress gate renewal failed".into());
                     }
                 }
                 Action::StopKeepalived => {
@@ -831,10 +862,16 @@ pub fn run(conf: Conf) -> Result<(), String> {
                     log("ANNOUNCE");
                 }
                 Action::ServicesStart => {
-                    sh(&conf.services_up);
+                    std::fs::write(READY, "ready\n").map_err(|e| e.to_string())?;
+                    if !conf.services_up.is_empty() && !sh(&conf.services_up) {
+                        let _ = std::fs::remove_file(READY);
+                        wan_link(&conf.wan_dev, false);
+                        return Err("owner service hook failed".into());
+                    }
                     log("SERVICES_UP");
                 }
                 Action::ServicesStop => {
+                    let _ = std::fs::remove_file(READY);
                     sh(&conf.services_down);
                     log("SERVICES_DOWN");
                 }

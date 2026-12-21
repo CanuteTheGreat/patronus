@@ -53,6 +53,7 @@ IUSE="
 "
 
 REQUIRED_USE="
+	ha? ( cli nftables )
 	|| ( nftables iptables )
 	|| ( systemd openrc )
 	dns? ( || ( unbound bind dnsmasq ) )
@@ -109,7 +110,7 @@ RDEPEND="
 	)
 	|| ( net-misc/iputils sys-apps/busybox )
 	multiwan? ( sys-apps/iproute2 )
-	ha? ( net-misc/openssh sys-process/procps sys-cluster/keepalived net-firewall/conntrack-tools )
+	ha? ( net-misc/iputils net-misc/openssh sys-process/procps sys-cluster/keepalived net-firewall/conntrack-tools )
 	syslog? ( app-admin/rsyslog )
 	igmp? ( net-misc/igmpproxy )
 	mdns? ( net-dns/avahi )
@@ -464,6 +465,7 @@ src_install() {
 		systemd_dounit "${FILESDIR}/patronus-nic-names.service"
 		# root apply broker (lanes C, D) + per-interface DHCP client / pppd
 		systemd_dounit "${FILESDIR}/patronus-applyd.service"
+		use ha && systemd_dounit "${FILESDIR}/patronus-ha-fence.service"
 		# second boot pass: interfaces, routes and daemons once the network is up
 		systemd_dounit "${FILESDIR}/patronus-services.service"
 		use gitops && systemd_dounit "${FILESDIR}/patronus-gitops.service"
@@ -487,6 +489,7 @@ src_install() {
 		newinitd "${FILESDIR}/patronus-firewall.initd" patronus-firewall
 		newinitd "${FILESDIR}/patronus-nic-names.initd" patronus-nic-names
 		newinitd "${FILESDIR}/patronus-applyd.initd" patronus-applyd
+		use ha && newinitd "${FILESDIR}/patronus-ha-fence.initd" patronus-ha-fence
 		newinitd "${FILESDIR}/patronus-services.initd" patronus-services
 		use gitops && newinitd "${FILESDIR}/patronus-gitops.initd" patronus-gitops
 		newinitd "${FILESDIR}/patronus-ztp.initd" patronus-ztp

@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+description="Patronus HA WAN fence and VRRP supervisor"
+command=/usr/bin/patronus
+command_args="ha-fence run"
+supervisor=supervise-daemon
+respawn_delay=1
+
+depend() {
+    need localmount
+    after patronus-firewall
+}
+
+start_pre() {
+    checkpath --directory --mode 0755 /run/patronus || return 1
+    test -r /etc/patronus/ha-fence.conf
+}
+
+stop_pre() {
+    ip link set dev "$(sed -n 's/^wan_dev=//p' /etc/patronus/ha-fence.conf)" down
+}
+
+stop_post() {
+    pkill -x keepalived || :
+    stop_pre
+}

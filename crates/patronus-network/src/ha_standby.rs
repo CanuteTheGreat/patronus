@@ -111,9 +111,15 @@ pub async fn owns_vips(store: &ConfigStore, env: &LanEnv) -> bool {
     let Ok(settings) = crate::ha::settings(store).await else {
         return false;
     };
+    let active = if env.path(crate::ha_fence_ctl::CONF_FILE).exists() {
+        env.services.is_running("patronus-ha-fence")
+            && env.path(crate::ha_fence_ctl::READY).is_file()
+    } else {
+        env.services.is_running("keepalived")
+    };
     if !settings.enabled
         || settings.maintenance
-        || !env.services.is_running("keepalived")
+        || !active
         || !std::fs::read_to_string(env.path(crate::ha::STATE_FILE))
             .is_ok_and(|s| s.split_whitespace().next() == Some("MASTER"))
     {
