@@ -91,6 +91,11 @@ has "boot (full): issue text" "$(cat "$W/b/etc/issue")" "Patronus full tier"
 has "boot: issue keeps agetty escapes" "$(cat "$W/b/etc/issue")" '\n  \l'
 has "boot: issue carries the notice" "$(cat "$W/b/etc/issue")" "$BANNER"
 lacks "boot: old template gone" "$(cat "$W/b/etc/issue")" '\s \m \r'
+# boot on the live installer medium: its own static motd stays (the live session marks itself with /run/live-installer/mode)
+mkdir -p "$W/l/etc" "$W/l/run/live-installer"; echo live > "$W/l/run/live-installer/mode"; echo 'Install to disk : live-installer' > "$W/l/etc/motd"; echo '\n' > "$W/l/etc/issue"
+PATRONUS_MOTD_ROOT=$W/l sh "$M" boot
+has "boot (live medium): the live motd is kept" "$(cat "$W/l/etc/motd")" "live-installer"
+has "boot (live medium): issue still written" "$(cat "$W/l/etc/issue")" "Patronus full tier"
 # boot, embedded: /etc/issue is the image's symlink, the runtime copy is written
 mkdir -p "$W/e/etc" "$W/e/run"; ln -s /run/patronus/issue "$W/e/etc/issue"; : > "$W/e/etc/motd"
 PATRONUS_MOTD_ROOT=$W/e sh "$M" boot

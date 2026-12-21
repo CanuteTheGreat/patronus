@@ -142,8 +142,13 @@ case "${1:-motd}" in
     if [ -L "$R/etc/issue" ] || [ ! -w "$R/etc" ]; then dst=$R/run/patronus/issue; else dst=$R/etc/issue; fi
     render_issue > "$dst.new" && mv -f "$dst.new" "$dst"
     if [ -w "$R/etc" ]; then
-      [ -L "$R/etc/motd" ] && rm -f "$R/etc/motd"
-      [ ! -s "$R/etc/motd" ] || : > "$R/etc/motd"
+      # The live installer medium keeps its own static /etc/motd (how to install, root has no password, sshd is off): the session lives in
+      # RAM and the installed host's emptied motd is for the installed system, never for the medium (boot-modes live-keeps-its-own-motd).
+      # /run/live-installer/mode exists only while the live session runs; an installed system never has it.
+      if [ ! -e "$R/run/live-installer/mode" ]; then
+        [ -L "$R/etc/motd" ] && rm -f "$R/etc/motd"
+        [ ! -s "$R/etc/motd" ] || : > "$R/etc/motd"
+      fi
     fi
     ;;
   *) echo "usage: patronus-motd motd|issue|boot" >&2; exit 2 ;;
