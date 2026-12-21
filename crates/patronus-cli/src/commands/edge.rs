@@ -60,6 +60,10 @@ pub mod agent {
     /// Rounds in a row without a single ping answer after which a confirmed
     /// endpoint is treated as dead.
     pub const DEAD_ROUNDS: u32 = 3;
+    /// Probe rounds without an answer after which a failback trial of the
+    /// preferred endpoint is abandoned (traffic is on the trial endpoint, so a
+    /// dead preferred uplink must not hold it for the whole patience).
+    pub const TRIAL_ROUNDS: u32 = 2;
 
     fn failback_every() -> u64 {
         std::env::var("PATRONUS_EDGE_FAILBACK_SECS")
@@ -86,6 +90,10 @@ pub mod agent {
         /// consecutive rounds without any ping answer while confirmed
         #[serde(default)]
         pub bad_rounds: u32,
+        /// the live WireGuard endpoint may not be `idx` (a failed failback
+        /// trial just returned to it): re-pin it before the next probe
+        #[serde(default)]
+        pub repin: bool,
     }
 
     #[derive(Debug, Default, Serialize, Deserialize)]
@@ -114,7 +122,7 @@ pub mod agent {
 
     /// Whether the agent re-pins the configured endpoint before probing.
     pub fn should_reassert(st: &PeerSteer) -> bool {
-        !st.confirmed || st.bad_rounds > 0
+        !st.confirmed || st.bad_rounds > 0 || st.repin
     }
 
     /// A one-way outage lets authenticated traffic from the failed uplink
@@ -122,7 +130,7 @@ pub mod agent {
     /// one probe fits inside a 20 s trial. Re-pin and probe several times
     /// while the trial is open, then resume the dashboard cadence.
     fn probe_interval(interval: u64, st: &PeerSteer, endpoints: usize) -> u64 {
-        if endpoints > 1 && !st.confirmed {
+        if endpoints > 1 && (!st.confirmed || should_reassert(st)) {
             interval.min(ENDPOINT_PATIENCE / 5)
         } else {
             interval
@@ -142,6 +150,14 @@ pub mod agent {
         if ping_ok || (hs >= st.since && hs > 0) {
             st.confirmed = true;
             st.prev_idx = None;
+            st.repin = false;
+        }
+        // A failback trial of the preferred endpoint carries the live traffic:
+        // two silent probe rounds are enough to go back to the endpoint that worked.
+        let mut abandon_trial = false;
+        if !st.confirmed && st.prev_idx.is_some() {
+            st.bad_rounds = if ping_ok { 0 } else { st.bad_rounds + 1 };
+            abandon_trial = st.bad_rounds >= TRIAL_ROUNDS;
         }
         if st.confirmed {
             st.bad_rounds = if ping_ok { 0 } else { st.bad_rounds + 1 };
@@ -152,10 +168,15 @@ pub mod agent {
                 st.since = 0;
             }
         }
-        if !st.confirmed && n > 1 && now.saturating_sub(st.since) > ENDPOINT_PATIENCE {
+        if !st.confirmed
+            && n > 1
+            && (abandon_trial || now.saturating_sub(st.since) > ENDPOINT_PATIENCE)
+        {
             st.idx = match st.prev_idx.take() {
                 Some(p) => {
                     st.confirmed = true; // the previous endpoint was working
+                    st.repin = true; // WireGuard may have roamed onto the dead trial endpoint
+                    st.bad_rounds = 0;
                     p
                 }
                 None => (st.idx + 1) % n,
@@ -555,12 +576,35 @@ pub mod agent {
                         }
                     }
                 }
-                let out = run_cmd(
-                    "ping",
-                    &["-n", "-c", "3", "-W", "1", "-i", "0.2", "-I", WG_IF, ip],
-                )
-                .unwrap_or_default();
-                pings.insert(site.to_string(), parse_ping(&out));
+                let probe = || {
+                    run_cmd(
+                        "ping",
+                        &["-n", "-c", "3", "-W", "1", "-i", "0.2", "-I", WG_IF, ip],
+                    )
+                    .unwrap_or_default()
+                };
+                let mut result = parse_ping(&probe());
+                // A confirmed peer that answered nothing may just have been
+                // roamed onto the dead uplink by a late packet from it: pin
+                // the endpoint we steer to and probe again in the same round,
+                // instead of leaving traffic on the dead path for another round.
+                if result.0 >= 100.0 && !probe_armed.contains(site) {
+                    if let Some(s) = st.steer.get(site).filter(|s| s.confirmed) {
+                        if let Some(eps) = p["endpoints"].as_array().filter(|v| v.len() > 1) {
+                            if let (Some(key), Some(ep)) = (
+                                p["public_key"].as_str(),
+                                eps.get(s.idx).and_then(|x| x["address"].as_str()),
+                            ) {
+                                if run_cmd("wg", &["set", WG_IF, "peer", key, "endpoint", ep])
+                                    .is_ok()
+                                {
+                                    result = parse_ping(&probe());
+                                }
+                            }
+                        }
+                    }
+                }
+                pings.insert(site.to_string(), result);
             }
         }
         let hs = parse_handshakes(
@@ -801,6 +845,10 @@ pub mod agent {
             // no handshake on it within the patience: back to the one that worked
             assert!(steer(&mut s, 2, 1090, 1125, false));
             assert_eq!((s.idx, s.confirmed), (1, true));
+            assert!(should_reassert(&s), "the restored endpoint is pinned again");
+            // ...and the pin is dropped once it answers
+            assert!(!steer(&mut s, 2, 1090, 1130, true));
+            assert!(!should_reassert(&s));
             // a successful trial sticks
             let mut t = PeerSteer {
                 idx: 1,
@@ -811,6 +859,27 @@ pub mod agent {
             assert!(steer(&mut t, 2, 1090, 1100, true));
             assert!(!steer(&mut t, 2, 1105, 1110, true));
             assert_eq!((t.idx, t.confirmed, t.prev_idx), (0, true, None));
+        }
+
+        #[test]
+        fn a_failback_trial_of_a_dead_preferred_endpoint_is_abandoned_after_two_silent_rounds() {
+            let mut s = PeerSteer {
+                idx: 1,
+                since: 1000,
+                confirmed: true,
+                ..Default::default()
+            };
+            assert!(steer(&mut s, 2, 1500, 1100, true));
+            assert_eq!((s.idx, s.prev_idx), (0, Some(1)));
+            assert!(
+                !steer(&mut s, 2, 1090, 1104, false),
+                "one lost round is tolerated"
+            );
+            assert!(
+                steer(&mut s, 2, 1090, 1108, false),
+                "second one goes back, long before the patience"
+            );
+            assert_eq!((s.idx, s.confirmed, s.repin), (1, true, true));
         }
 
         #[test]
