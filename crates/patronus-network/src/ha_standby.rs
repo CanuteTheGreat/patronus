@@ -347,7 +347,7 @@ mod tests {
     async fn vrrp_wan_hold_matches_services_without_local_ownership() {
         let s = ConfigStore::open_in_memory().await.unwrap();
         assert!(!hold_vrrp_wan(&s).await.unwrap());
-        for mode in [VRRP, " vrrp\n"] {
+        for mode in [VRRP, " vrrp "] {
             lan::set_setting(&s, KEY, mode).await.unwrap();
             assert!(held_for(&s, "dhcp").await);
             assert!(hold_vrrp_wan(&s).await.unwrap());
