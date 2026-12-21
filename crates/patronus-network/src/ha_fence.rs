@@ -207,7 +207,7 @@ impl PeerQuiet {
     /// Quiet for `QUIET_MS` (or never heard) as of `now_ms`.
     pub fn confirmed(&self, now_ms: u64) -> bool {
         self.last_frame
-            .map_or(true, |t| now_ms.saturating_sub(t) >= QUIET_MS)
+            .is_none_or(|t| now_ms.saturating_sub(t) >= QUIET_MS)
     }
 }
 
