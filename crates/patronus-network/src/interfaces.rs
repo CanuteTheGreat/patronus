@@ -1308,6 +1308,17 @@ impl InterfacesApplier {
         }
     }
 
+    // Don't wait for DHCP client shutdown or unrelated LAN changes before
+    // dropping the shared port. Keep the remaining operations in plan order.
+    fn wan_down_first(cfg: &NetConfig, plan: &mut Plan) {
+        plan.ops.sort_by_key(|op| {
+            !matches!(op, Op::Ip(args) if matches!(args.as_slice(),
+                [link, set, dev, name, down] if link == "link" && set == "set"
+                && dev == "dev" && down == "down"
+                && cfg.iface(name).is_some_and(|i| i.role.as_deref() == Some("wan"))))
+        });
+    }
+
     /// Store config + kernel state -> plan.
     pub async fn compute(&self, store: &ConfigStore) -> Result<(NetConfig, KernelState, Plan)> {
         let mut cfg = NetConfig::load(store).await?;
@@ -1331,12 +1342,12 @@ impl InterfacesApplier {
             names.push(p.parent.clone());
         }
         cfg.validate(&names)?;
-        if crate::lan::get_setting(store, crate::ha_standby::KEY)
+        let held = crate::lan::get_setting(store, crate::ha_standby::KEY)
             .await?
             .as_deref()
             == Some(crate::ha_standby::VRRP)
-            && crate::ha_standby::held_for(store, "interfaces").await
-        {
+            && crate::ha_standby::held_for(store, "interfaces").await;
+        if held {
             Self::hold_wan(&mut cfg);
         }
         let mut managed = BTreeSet::new();
@@ -1359,7 +1370,7 @@ impl InterfacesApplier {
         let sysctl = move |p: &str| std::fs::read_to_string(root.join(p)).ok();
         let paths = self.sup.paths.clone();
         let delegate_dhcp = self.delegates_dhcp(store).await;
-        let p = plan(&PlanInput {
+        let mut p = plan(&PlanInput {
             cfg: &cfg,
             kernel: &kernel,
             managed: &managed,
@@ -1370,6 +1381,9 @@ impl InterfacesApplier {
             paths: &paths,
             delegate_dhcp,
         });
+        if held {
+            Self::wan_down_first(&cfg, &mut p);
+        }
         Ok((cfg, kernel, p))
     }
 
@@ -1626,11 +1640,13 @@ mod applier_tests {
         InterfacesApplier::hold_wan(&mut c);
         assert!(c.iface_mut("eth1").enabled);
         let k = KernelState::parse(LINKS, "[]").unwrap();
-        let ops = lines(&run(&c, &k, &[(dhcp_client::SERVICE, "eth0")]));
-        assert!(
-            ops.iter().any(|s| s == "ip link set dev eth0 down"),
-            "{ops:?}"
-        );
+        let mut plan = run(&c, &k, &[(dhcp_client::SERVICE, "eth0")]);
+        plan.ops
+            .insert(0, ip(&["link", "set", "dev", "eth1", "down"]));
+        InterfacesApplier::wan_down_first(&c, &mut plan);
+        let ops = lines(&plan);
+        assert_eq!(ops[0], "ip link set dev eth0 down");
+        assert_eq!(ops[1], "ip link set dev eth1 down");
     }
 
     #[test]
