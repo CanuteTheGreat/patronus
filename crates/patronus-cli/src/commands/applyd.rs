@@ -6,6 +6,7 @@
 //! every gateway once a second and moves the default route when a gateway
 //! group member goes down or comes back (lane E).
 
+mod transition;
 use super::apply::{open_store, registry};
 use std::path::PathBuf;
 
@@ -56,13 +57,7 @@ pub async fn run(
             }
             applied = None;
             let mut ok = true;
-            let mut names = vec!["sysctl", "interfaces", "routes", "firewall"];
-            names.extend(standby::HELD.iter().copied().filter(|n| *n != "ha"));
-            if master {
-                names.remove(0);
-                names.push("sysctl");
-            }
-            for name in names {
+            for name in transition::order(master, standby::HELD) {
                 if role_registry.by_name(name).is_none() {
                     continue;
                 }

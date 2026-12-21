@@ -166,7 +166,7 @@ leaves keepalived and conntrackd under the HA applier. The existing notify
 hook commits the external connection cache on MASTER. The broker checks
 MASTER, daemon state and actual ownership of every resolved CARP VIP. It
 reapplies the WAN interface, routes, firewall and client services on role changes, disabling
-forwarding first on loss and enabling it last on promotion. Management
+the WAN first on loss, then forwarding, and enabling forwarding last on promotion. Management
 filtering stays installed on both members. Check `patronus ha-sync status`
 and verify conntrackd receive counters on both peers.
 
@@ -199,3 +199,26 @@ IPv4), `vip`, and objects `a` and `b` each containing the LAN `tap` and
 order. This requires distinct LAN MACs and no VRRP virtual MAC. Revalidate
 tap identity after VM recreation. Packet fixtures cover conflicting replies,
 not bridge delivery or boot sequencing. Keep the passive guard in production.
+
+### Frozen owner and the release requirement (2026-12-20)
+
+The current VRRP checks are local. A paused member cannot run a demotion
+hook. Its NIC retains its administrative state, and it may resume between
+the last ownership check and a transmit. Neither a failed ARP probe nor
+expiry of all peer heartbeats revokes this ability. The backup's own
+carrier reports only its local link. Even a disconnected peer port may
+reconnect with the old configuration.
+
+For a portable cooperative handoff, require an authenticated release bound
+to this ownership generation. The old owner must first lower WAN, verify
+it is down, stop serving clients and durably inhibit reacquisition before
+acknowledging. Reboot must preserve that inhibition. Simultaneous startup
+must not let two candidates exchange releases and both activate. A timeout
+without proof must leave the candidate down. Automatic recovery from an
+unresponsive owner requires independent enforcement that survives resume.
+A rollback timer is subject to the same ownership rule.
+
+The round 5 initramfs raises both WAN links and runs a separate role
+script. It is useful for reproducing the hazard but cannot validate
+Patronus boot or service ordering. Do not remove the passive guard on
+the strength of those timings.
