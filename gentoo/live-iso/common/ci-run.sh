@@ -160,8 +160,9 @@ if [ "$PHASE" = build ]; then
   fi
   phase_done build
 fi
-# test / publish: unpack the ISO the build job built
-ISO=${ISO:-}   # PHASE=all: keep the ISO the build step above just made (resetting it skipped every test and the SBOM got --from-iso "")
+# test / publish: unpack the ISO the build job built. Only those phases start empty: PHASE=all (single-variant workflows, dispatches)
+# keeps the ISO the build step just made; resetting it here skipped the whole QEMU matrix AND the SBOM (`--from-iso ""`: 2026-12-21 run 15116).
+case $PHASE in test|publish) ISO="" ;; esac
 if [ "$PHASE" = test ] || [ "$PHASE" = publish ]; then
   if [ -f "$HANDOFF/handoff.tar" ]; then
     tar xf "$HANDOFF/handoff.tar" -C "$OUT" && rm -f "$HANDOFF/handoff.tar"
