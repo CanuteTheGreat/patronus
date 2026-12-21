@@ -26,6 +26,9 @@ use patronus_config::store::ConfigStore;
 use patronus_core::{Error, Result};
 use std::sync::Arc;
 
+/// keepalived atomically replaces this file on each notification.
+pub const STATE_FILE: &str = "/run/patronus/ha-state";
+
 /// The `lan_settings` key.
 pub const KEY: &str = "ha.standby";
 pub const VRRP: &str = "vrrp";

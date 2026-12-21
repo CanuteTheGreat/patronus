@@ -24,7 +24,8 @@ pub async fn run(
     let role_socket = socket.clone();
     tokio::spawn(async move {
         use patronus_network::{applyd, ha_standby as standby, lan};
-        let mut applied = None;
+        let mut applied: Option<(bool, transition::Notification)> = None;
+        let state = std::path::Path::new(standby::STATE_FILE);
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             match lan::get_setting(&role_store, standby::KEY).await {
@@ -35,10 +36,12 @@ pub async fn run(
                     continue;
                 }
             }
+            let notification = transition::Notification::pin(state);
             let master = standby::owns_vips(&role_store, &lan::LanEnv::system()).await;
-            if applied == Some(false)
-                && !master
-                && std::path::Path::new("/etc/patronus/ha-lease-ssh").is_file()
+            let unchanged = applied
+                .as_ref()
+                .is_some_and(|(role, previous)| *role == master && previous.current(state, master));
+            if unchanged && !master && std::path::Path::new("/etc/patronus/ha-lease-ssh").is_file()
             {
                 let synced = tokio::task::spawn_blocking(|| {
                     std::process::Command::new("/usr/bin/patronus-ha-leases")
@@ -52,12 +55,16 @@ pub async fn run(
                     tracing::warn!("HA lease transfer unavailable");
                 }
             }
-            if applied == Some(master) {
+            if unchanged {
                 continue;
             }
             applied = None;
             let mut ok = true;
             for name in transition::order(master, standby::HELD) {
+                if master && !notification.current(state, true) {
+                    ok = false;
+                    break;
+                }
                 if role_registry.by_name(name).is_none() {
                     continue;
                 }
@@ -69,8 +76,8 @@ pub async fn run(
                     }
                 }
             }
-            if ok {
-                applied = Some(master);
+            if ok && notification.current(state, master) {
+                applied = Some((master, notification));
             }
         }
     });

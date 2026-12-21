@@ -38,7 +38,7 @@ pub const KEEPALIVED_BIN: &str = "/usr/sbin/keepalived";
 pub const CONNTRACKD_CONF: &str = "/etc/conntrackd/conntrackd.conf";
 pub const CONNTRACKD_BIN: &str = "/usr/sbin/conntrackd";
 pub const NOTIFY_SCRIPT: &str = "/etc/patronus/ha-notify.sh";
-pub const STATE_FILE: &str = "/run/patronus/ha-state";
+pub const STATE_FILE: &str = crate::ha_standby::STATE_FILE;
 /// keepalived writes its per-instance advert counters here on SIGUSR2
 pub const STATS_FILE: &str = "/run/patronus/keepalived.stats";
 pub const SYNC_PORT: u16 = 3780;
