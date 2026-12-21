@@ -293,9 +293,11 @@ mod tests {
     /// r8 fail run: a resumed higher-priority alpha demoted bravo despite nopreempt.
     #[test]
     fn resumed_member_advertises_lowest_priority_and_no_preempt() {
-        let mut s = Settings::default();
-        s.priority = 160;
-        s.preempt = true;
+        let s = Settings {
+            priority: 160,
+            preempt: true,
+            ..Default::default()
+        };
         let owner = State {
             phase: Phase::Owner,
             generation: 1,
