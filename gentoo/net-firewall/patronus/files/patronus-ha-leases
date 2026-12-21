@@ -4,7 +4,16 @@ set -eu
 umask 077
 state=/run/patronus/ha-state
 leases=/var/lib/misc/dnsmasq.leases
-role() { read -r current epoch < "$state" && [ "$current" = "$1" ]; }
+# keepalived publishes each notification by rename. Pin its inode so a
+# BACKUP -> MASTER -> BACKUP cycle in one second still invalidates a pull.
+exec 8<"$state"
+read -r initial stamp <&8
+role() {
+    [ "$initial" = "$1" ] && [ -n "$stamp" ] &&
+        read -r current epoch < "$state" &&
+        [ "$current" = "$initial" ] && [ "$epoch" = "$stamp" ] &&
+        [ "$state" -ef /proc/self/fd/8 ]
+}
 backup() { role BACKUP && ! pgrep -x dnsmasq >/dev/null; }
 case "${1:-}" in
 export)
@@ -24,6 +33,7 @@ pull)
          NF!=5 || $1!~/^[0-9]+$/ || $3!~/^[0-9a-fA-F:.]+$/ {exit 1}' "$tmp"
     backup || exit 1
     if ! cmp -s "$tmp" "$leases"; then
+        role BACKUP || exit 1
         mv -f "$tmp" "$leases"
     fi
     ;;
