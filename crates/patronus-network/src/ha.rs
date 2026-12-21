@@ -1038,8 +1038,12 @@ impl HaApplier {
             .trim()
             .to_string();
         let track = self.tracked(store).await;
+        // a resumed/superseded member advertises the lowest priority and never preempts
+        let fence = std::fs::read_to_string(self.env.path(crate::ha_fence::FENCE_FILE))
+            .map(|t| crate::ha_fence::State::parse(&t))
+            .unwrap_or_default();
         let ka = render_keepalived(
-            &s,
+            &crate::ha_fence::effective_settings(&s, &fence),
             &carp,
             if hostname.is_empty() {
                 "patronus"

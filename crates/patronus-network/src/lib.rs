@@ -101,6 +101,8 @@ pub mod shaping;
 #[cfg(feature = "ha")]
 pub mod ha;
 #[cfg(feature = "ha")]
+pub mod ha_fence;
+#[cfg(feature = "ha")]
 pub mod ha_maint;
 pub mod ha_standby;
 #[cfg(feature = "ha")]
