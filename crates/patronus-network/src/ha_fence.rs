@@ -23,6 +23,8 @@
 use crate::ha::{Settings, MAINTENANCE_PRIORITY};
 
 pub const FENCE_FILE: &str = "/var/lib/patronus/ha-fence";
+/// keepalived `track_file`: priority delta the controller writes (owner priority - configured)
+pub const PRIO_FILE: &str = "/run/patronus/ha-prio";
 /// Egress allowance lifetime. The controller renews it well inside this.
 pub const DEFAULT_WINDOW_MS: u32 = 450;
 /// A tick gap this long (or a wall-clock jump) means the member was not running.
@@ -147,6 +149,11 @@ impl State {
                 phase: Phase::Backup,
                 generation: g,
             },
+            // the peer is gone on every path: nobody is left to have superseded us
+            (Phase::Superseded, _) if peer.dead_on_every_path => Self {
+                phase: Phase::Backup,
+                ..self
+            },
             _ => self,
         }
     }
@@ -255,6 +262,68 @@ pub fn render_gate(wan_dev: &str) -> String {
     )
 }
 
+/// Egress gate for the VRRP device: VRRP adverts leave only while the controller keeps renewing
+/// the `vrrp` allowance. A resumed member whose keepalived still believes it is MASTER cannot
+/// advertise (and demote the real master) before the controller has run.
+pub fn render_vrrp_gate(lan_dev: &str) -> String {
+    format!(
+        "table netdev patronus_ha_vrrp {{\n\
+         \x20set vrrp {{ type ether_addr; flags timeout; }}\n\
+         \x20chain tx {{\n\
+         \x20\x20type filter hook egress device \"{lan_dev}\" priority 0; policy accept;\n\
+         \x20\x20ip protocol 112 ether saddr != @vrrp drop\n\
+         \x20\x20ip6 nexthdr 112 ether saddr != @vrrp drop\n\
+         \x20}}\n}}\n"
+    )
+}
+
+/// VRRP priority an OWNER advertises: it tracks the ownership generation, so the newer owner
+/// always outranks a stale one that wakes up still believing it is master (a master yields to a
+/// higher advertised priority; nopreempt does not help there). Configured priorities only decide
+/// the first election. Saturates below the "address owner" value 255.
+pub fn owner_priority(generation: u64) -> u8 {
+    100u64.saturating_add(generation).min(254) as u8
+}
+
+/// The same keepalived.conf with every `priority` line set to `prio`.
+pub fn with_priority(conf: &str, prio: u8) -> String {
+    let mut o = String::new();
+    for l in conf.lines() {
+        if l.trim().starts_with("priority ") {
+            let ind = &l[..l.len() - l.trim_start().len()];
+            o.push_str(&format!("{ind}priority {prio}\n"));
+        } else {
+            o.push_str(l);
+            o.push('\n');
+        }
+    }
+    o
+}
+
+/// keepalived.conf of a superseded member: lowest priority, no preempt.
+pub fn superseded_conf(conf: &str) -> String {
+    let mut o = String::new();
+    let mut have_np = false;
+    for l in conf.lines() {
+        let t = l.trim();
+        if t == "nopreempt" {
+            have_np = true;
+        }
+        if t.starts_with("priority ") {
+            let ind = &l[..l.len() - l.trim_start().len()];
+            o.push_str(&format!("{ind}priority {MAINTENANCE_PRIORITY}\n"));
+            if !have_np && !conf.lines().any(|x| x.trim() == "nopreempt") {
+                o.push_str(&format!("{ind}nopreempt\n"));
+                have_np = true;
+            }
+            continue;
+        }
+        o.push_str(l);
+        o.push('\n');
+    }
+    o
+}
+
 /// Renewal script run every ~50 ms by the controller while it is owner.
 pub fn render_renew(mac: &str, window_ms: u32, l2: bool) -> String {
     let mut o = format!(
@@ -276,6 +345,17 @@ pub fn announce_commands(wan_dev: &str, v4: &str, v6_ll: &str) -> Vec<Vec<String
         s(&["arping", "-U", "-c", "2", "-I", wan_dev, v4]),
         s(&["ndisc6", "--unsolicited", "-c", "2", v6_ll, wan_dev]),
     ]
+}
+
+/// Renewal of the VRRP allowance (the LAN device's MAC).
+pub fn render_renew_vrrp(lan_mac: &str, window_ms: u32, open: bool) -> String {
+    let mut o = "flush set netdev patronus_ha_vrrp vrrp\n".to_string();
+    if open {
+        o.push_str(&format!(
+            "add element netdev patronus_ha_vrrp vrrp {{ {lan_mac} timeout {window_ms}ms }}\n"
+        ));
+    }
+    o
 }
 
 #[cfg(test)]
@@ -439,5 +519,49 @@ mod tests {
                 ..Default::default()
             }
         ));
+    }
+
+    #[test]
+    fn superseded_member_with_a_dead_peer_recovers_as_backup() {
+        let st = State {
+            phase: Phase::Superseded,
+            generation: 3,
+        }
+        .on_resync(PeerView {
+            dead_on_every_path: true,
+            ..Default::default()
+        });
+        assert_eq!(st.phase, Phase::Backup);
+    }
+
+    #[test]
+    fn superseded_conf_lowers_priority_and_forces_nopreempt() {
+        let c = "vrrp_instance X {\n    priority 160\n    advert_int 1\n}\n";
+        let o = superseded_conf(c);
+        assert!(o.contains("priority 1\n") && o.contains("nopreempt"));
+        assert!(!o.contains("160"));
+        let c2 = "vrrp_instance X {\n priority 160\n nopreempt\n}\n";
+        assert_eq!(superseded_conf(c2).matches("nopreempt").count(), 1);
+    }
+
+    #[test]
+    fn vrrp_gate_drops_adverts_without_the_allowance() {
+        let g = render_vrrp_gate("eth0");
+        assert!(g.contains("ip protocol 112 ether saddr != @vrrp drop"));
+        assert!(
+            render_renew_vrrp("02:00:00:00:01:02", 450, false)
+                .lines()
+                .count()
+                == 1
+        );
+        assert!(render_renew_vrrp("02:00:00:00:01:02", 450, true).contains("timeout 450ms"));
+    }
+
+    #[test]
+    fn newer_owner_outranks_a_stale_one() {
+        assert!(owner_priority(2) > owner_priority(1));
+        assert_eq!(owner_priority(10_000), 254);
+        let c = with_priority("a {\n  priority 160\n  nopreempt\n}\n", owner_priority(2));
+        assert!(c.contains("priority 102\n") && c.contains("nopreempt"));
     }
 }

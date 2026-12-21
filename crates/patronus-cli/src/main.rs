@@ -291,6 +291,13 @@ enum Commands {
         action: EdgeCommands,
     },
 
+    /// HA WAN self-fencing controller (USE=ha)
+    #[cfg(feature = "ha")]
+    HaFence {
+        #[command(subcommand)]
+        action: commands::hafence::HaFenceCommands,
+    },
+
     /// HA configuration sync and passive standby, headless (USE=ha)
     #[cfg(all(feature = "ha", feature = "web"))]
     HaSync {
@@ -1013,6 +1020,11 @@ async fn main() -> anyhow::Result<()> {
 
         Commands::Edge { action } => {
             edge::handle_edge_command(action, cli.db).await?;
+        }
+
+        #[cfg(feature = "ha")]
+        Commands::HaFence { action } => {
+            commands::hafence::run(action)?;
         }
 
         #[cfg(all(feature = "ha", feature = "web"))]

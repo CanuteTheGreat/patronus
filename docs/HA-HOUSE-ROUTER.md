@@ -293,3 +293,54 @@ the platform. This experiment has no peer or generation journal. Never
 use it as authorization to promote. Production also needs fresh ownership
 proof before reactivation, including after a restart. Keep the passive
 guard until the packaged pair passes the full service and rollback tests.
+
+### The ha-fence controller (`patronus ha-fence run`, 2026-12-21)
+
+WAN exclusivity is a Patronus feature, not a host feature: it works on bare
+metal, any hypervisor and Horcrux alike, with no host fence. The controller
+(`ha_fence_ctl.rs`, decision core in `ha_fence.rs`) runs on every member next
+to keepalived. Config: `/etc/patronus/ha-fence.conf` (key=value: `node`,
+`wan_dev`, `wan_mac`, `lan_dev`, `lan_mac`, `peer`, `listen`, `secret`, optional
+`fence_timeout_ms`, `quiet_probe`, `wan_up_cmd`/`wan_down_cmd` (the DHCP client),
+`services_up`/`services_down`, `keepalived_*`).
+
+- **Gates first.** At start it installs two nftables egress gates and sets the
+  WAN down. `patronus_ha_fence` drops everything from the WAN unless the
+  shared MAC is in a timed allowance; ARP and neighbor advertisements need a
+  further `l2` allowance. `patronus_ha_vrrp` drops VRRP adverts from the LAN
+  device unless the controller keeps its allowance renewed (50 ms tick, 450 ms
+  window). A controller that stops fails closed.
+- **WAN down first.** The keepalived notify script takes the WAN down on any
+  state but MASTER before it does anything else (`ha-notify.sh`, rendered by
+  `render_notify`). The controller drops it again on demotion and renders the
+  phase to `/var/lib/patronus/ha-fence`.
+- **Proof to bring it up.** A VRRP master brings the WAN up only with a fresh
+  peer message saying "WAN down, not owner" (peer released), or with the sync
+  link silent for the fence timeout (default 1.5 s) and the optional WAN quiet
+  probe confirming no frame of the shared MAC (peer dead on every path). The
+  allowance is in place before the link goes up.
+- **Resume watchdog.** Each tick compares monotonic time with the RTC (a paused
+  guest's system clock stands still, its RTC does not). A jump makes the member
+  `superseded`: WAN down, services stop, keepalived restarts at priority 1 with
+  nopreempt, and it only becomes a plain backup after a re-sync with the peer's
+  generation (or when the peer is dead on every path).
+- **Newer owner outranks a stale one.** An owner's VRRP priority is
+  `100 + generation` through a keepalived `vrrp_track_file`
+  (`/run/patronus/ha-prio`, no reload: a reload drops the VIP). A resumed old
+  master still believing it is MASTER advertises a lower priority than the real
+  one and yields. The configured priority only decides the first election.
+- **Silent L2, announce, readiness.** The new master announces (gratuitous ARP,
+  unsolicited NA) only after the old owner has been quiet 300 ms on the WAN
+  (raw AF_PACKET listener on the shared MAC). Services (DHCP server, DNS,
+  WireGuard, probes) start only as owner with WAN up and a ready lease (v4, and
+  the PD when wanted).
+- **Master WAN carrier loss.** Carrier gone for 2 s after bring-up: WAN down,
+  keepalived stopped so the peer takes over, restarted as a backup 10 s later.
+- **Peer sync protocol.** UDP port 3781 on the sync link, every 100 ms:
+  `HAF1 node seq gen phase master wan_down tag`, `tag` = truncated SHA-256 of
+  the shared secret and the body. A message older than 600 ms proves nothing.
+
+Known limits: the peer-dead path needs a WAN observation (`quiet_probe`, for
+example an ARP probe from a third port) to be strong; without one it rests on
+sync silence plus VRRP silence. A site that needs zero stale frames adds a
+switch port or power fence on top.

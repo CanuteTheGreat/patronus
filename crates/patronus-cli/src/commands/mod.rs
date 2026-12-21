@@ -17,6 +17,8 @@ pub mod firstboot;
 pub mod gitops;
 #[cfg(feature = "guest")]
 pub mod guest;
+#[cfg(feature = "ha")]
+pub mod hafence;
 #[cfg(all(feature = "ha", feature = "web"))]
 pub mod hasync;
 #[cfg(feature = "uci-import")]

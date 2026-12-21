@@ -618,6 +618,11 @@ pub fn render_keepalived(
         "global_defs {{\n    router_id {}\n    enable_script_security\n    script_user root\n    stats_file {STATS_FILE}\n}}\n\n",
         dev_ident(router_id)
     ));
+    // ha-fence: the controller writes the priority delta of the current owner generation here
+    o.push_str(&format!(
+        "vrrp_track_file ha_owner_prio {{\n    file {}\n    weight 1\n}}\n\n",
+        crate::ha_fence::PRIO_FILE
+    ));
     let mut names = Vec::new();
     for ((dev, vrid, v6), g) in &groups {
         let name = format!(
@@ -654,6 +659,7 @@ pub fn render_keepalived(
                 ));
             }
         }
+        o.push_str("    track_file {\n        ha_owner_prio weight 1\n    }\n");
         if !track.is_empty() {
             o.push_str("    track_interface {\n");
             for t in track {
@@ -751,6 +757,13 @@ pub fn render_notify() -> String {
         "#!/bin/sh
 # {marker} (HA). keepalived calls: ha-notify.sh GROUP|INSTANCE NAME STATE PRIORITY
 STATE=\"$3\"
+# WAN exclusivity (ha-fence): any role but MASTER takes the shared-MAC WAN down FIRST, before
+# anything else runs; the controller then decides whether it may come back up
+FENCE={fence_conf}
+if [ \"$STATE\" != MASTER ] && [ -r \"$FENCE\" ]; then
+    WAN=$(sed -n 's/^wan_dev=//p' \"$FENCE\")
+    [ -n \"$WAN\" ] && ip link set dev \"$WAN\" down
+fi
 DIR=/run/patronus
 mkdir -p \"$DIR\"
 printf '%s %s\\n' \"$STATE\" \"$(date +%s)\" > \"$DIR/ha-state.tmp\" && mv \"$DIR/ha-state.tmp\" \"$DIR/ha-state\"
@@ -766,6 +779,7 @@ logger -t patronus-ha \"HA state: $STATE\" 2>/dev/null
 exit 0
 ",
         marker = lan::MARKER,
+        fence_conf = crate::ha_fence_ctl::CONF_FILE,
         ct_bin = CONNTRACKD_BIN,
         ct_conf = CONNTRACKD_CONF,
     )
@@ -1376,6 +1390,12 @@ mod tests {
             assert!(c.contains(want), "{want}: {c}");
         }
         let n = render_notify();
+        let first_down = n.find("ip link set dev").expect("WAN down hook");
+        assert!(
+            first_down < n.find("ha-state.tmp").unwrap(),
+            "WAN down comes first"
+        );
+        assert!(n.contains("\"$STATE\" != MASTER"));
         assert!(
             n.starts_with("#!/bin/sh")
                 && n.contains(" -c; ")
