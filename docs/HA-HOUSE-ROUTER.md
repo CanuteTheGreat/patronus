@@ -263,3 +263,33 @@ isolation and continued inhibition across restart before granting ownership.
 A successful request alone, a VM pause, or an inconclusive response cannot
 grant it. No such integration is required for cooperative release. Do not
 arm a timer that blindly reactivates the previous owner during a partition.
+
+### Automatic takeover qualification
+
+The service target is automatic takeover of a frozen or dead master.
+Allow a bounded queued burst on resume. Require both WAN admin-down
+and the last old-owner transmission strictly before one second from
+resume. Record the first-to-last span as well. A single late frame has
+zero span and still fails. Check for a second lease, persistent ARP/ND
+conflicts and loss of service on the new master. Monitor both LAN VRRP
+and WAN traffic. A stale high-priority advertisement can demote the new
+master even with nopreempt. A single old frame can move the shared MAC
+back to the wrong switch port. External isolation remains optional for
+sites requiring zero stale frames.
+
+Run the guarded single-guest experiment on an isolated KVM lab host with
+the dependencies above and a guest RTC that advances across pause.
+
+```sh
+sudo env GUARDED=1 bash ci/netlab/frozen-wan/probe.sh monitor kvm-clock queued
+sudo env GUARDED=1 bash ci/netlab/frozen-wan/probe.sh signal tsc plain
+```
+
+The experiment renews a 450 ms nftables allowance and drops the link
+on an RTC discontinuity. Host polling bounds shutdown from before the
+resume command through observation of the serial marker. A missing RTC,
+a clock that pauses with the guest or missing evidence cannot qualify
+the platform. This experiment has no peer or generation journal. Never
+use it as authorization to promote. Production also needs fresh ownership
+proof before reactivation, including after a restart. Keep the passive
+guard until the packaged pair passes the full service and rollback tests.

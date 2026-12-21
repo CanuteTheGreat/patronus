@@ -12,7 +12,13 @@ shift
    ($2 == kvm-clock || $2 == tsc) && ($3 == plain || $3 == queued) ]] || exit 2
 mount -t sysfs sys /sys
 mount -t tmpfs tmpfs /run
-cp "$(dirname "$0")/init" /run/init
+case ${GUARDED:-0} in
+    0) init=init ;;
+    1) init=guard-init ;;
+    *) exit 2 ;;
+esac
+cp "$(dirname "$0")/$init" /run/init
+cp "$(dirname "$0")/measure.py" /run/measure.py
 cd /run
 mkdir -p fs/{bin,lib,lib64,proc,sys,dev,tmp,run,etc}
 install -m755 init fs/init
@@ -60,12 +66,24 @@ if [[ $1 == monitor ]]; then monitor stop; else kill -STOP "$pid"; fi
 sleep 8
 resume=$(date +%s.%N)
 if [[ $1 == monitor ]]; then monitor cont; else kill -CONT "$pid"; fi
+if [[ $init == guard-init ]]; then
+    for i in {1..150}; do
+        grep -q WAN_DOWN guest && break
+        sleep .01
+    done
+    down=$(date +%s.%N)
+fi
 sleep 6
 kill -INT "$cap"
 wait "$cap"
 cat stats guest
 grep -q '^0 packets dropped' stats
 tr -d '\r' <guest | grep -Fx "$2"
+if [[ $init == guard-init ]]; then
+    grep -q WAN_DOWN guest
+    python3 measure.py "$resume" "$down" frames
+    exit 0
+fi
 grep -Eq 'counter packets [1-9][0-9]* bytes [0-9]+ drop' guest
 echo "resume=$resume"
 awk -v t="$resume" '$1 >= t {print; stale++}
