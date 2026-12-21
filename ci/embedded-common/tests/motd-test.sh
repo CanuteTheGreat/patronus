@@ -96,6 +96,10 @@ mkdir -p "$W/l/etc" "$W/l/run/live-installer"; echo live > "$W/l/run/live-instal
 PATRONUS_MOTD_ROOT=$W/l sh "$M" boot
 has "boot (live medium): the live motd is kept" "$(cat "$W/l/etc/motd")" "live-installer"
 has "boot (live medium): issue still written" "$(cat "$W/l/etc/issue")" "Patronus full tier"
+# the live-installer service may not have written the mode file yet when this runs: rd.live.image on the command line marks the medium too
+mkdir -p "$W/c/etc" "$W/c/proc"; echo 'BOOT_IMAGE=/boot/vmlinuz rd.live.image quiet' > "$W/c/proc/cmdline"; echo 'Install to disk : live-installer' > "$W/c/etc/motd"; echo '\n' > "$W/c/etc/issue"
+PATRONUS_MOTD_ROOT=$W/c sh "$M" boot
+has "boot (live medium, no mode file yet): the live motd is kept" "$(cat "$W/c/etc/motd")" "live-installer"
 # boot, embedded: /etc/issue is the image's symlink, the runtime copy is written
 mkdir -p "$W/e/etc" "$W/e/run"; ln -s /run/patronus/issue "$W/e/etc/issue"; : > "$W/e/etc/motd"
 PATRONUS_MOTD_ROOT=$W/e sh "$M" boot

@@ -145,7 +145,10 @@ case "${1:-motd}" in
       # The live installer medium keeps its own static /etc/motd (how to install, root has no password, sshd is off): the session lives in
       # RAM and the installed host's emptied motd is for the installed system, never for the medium (boot-modes live-keeps-its-own-motd).
       # /run/live-installer/mode exists only while the live session runs; an installed system never has it.
-      if [ ! -e "$R/run/live-installer/mode" ]; then
+      # /run/live-installer/mode is written by the live-installer service, which is NOT ordered against this one: when this boot writer ran first
+      # the mode file did not exist yet and the medium's motd was emptied anyway (nightly 8602 live-keeps-its-own-motd-gui), so the live medium
+      # is recognised the way that service does: rd.live.image on the kernel command line.
+      if [ ! -e "$R/run/live-installer/mode" ] && ! grep -qs 'rd\.live\.image' "$R/proc/cmdline"; then
         [ -L "$R/etc/motd" ] && rm -f "$R/etc/motd"
         [ ! -s "$R/etc/motd" ] || : > "$R/etc/motd"
       fi
