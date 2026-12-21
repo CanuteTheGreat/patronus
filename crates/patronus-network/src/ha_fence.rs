@@ -182,7 +182,10 @@ impl Watchdog {
             Some((m, w)) => {
                 let dm = mono_ms.saturating_sub(m);
                 let dw = wall_ms.saturating_sub(w);
-                dm > RESUME_GAP_MS || dw > RESUME_GAP_MS || wall_ms < w || dw.abs_diff(dm) > RESUME_GAP_MS
+                dm > RESUME_GAP_MS
+                    || dw > RESUME_GAP_MS
+                    || wall_ms < w
+                    || dw.abs_diff(dm) > RESUME_GAP_MS
             }
             None => false,
         };
