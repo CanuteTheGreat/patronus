@@ -156,7 +156,8 @@ pub fn run(dev: &str, mac: &str, window_ms: u64) -> Result<Tally, String> {
             _ => {}
         }
         sock.drain(|f, out| classify(f, out, &mac, &mut t));
-        if t.shared > 0 || listen_from.is_some_and(|l| l.elapsed() >= Duration::from_millis(window_ms))
+        if t.shared > 0
+            || listen_from.is_some_and(|l| l.elapsed() >= Duration::from_millis(window_ms))
         {
             break;
         }
@@ -167,7 +168,10 @@ pub fn run(dev: &str, mac: &str, window_ms: u64) -> Result<Tally, String> {
     }
     match judge(t) {
         Verdict::Quiet => Ok(t),
-        Verdict::OwnerSeen => Err(format!("frame of the shared MAC heard ({} frames)", t.shared)),
+        Verdict::OwnerSeen => Err(format!(
+            "frame of the shared MAC heard ({} frames)",
+            t.shared
+        )),
         Verdict::Deaf => Err("heard nothing at all: the listener cannot be trusted".into()),
     }
 }

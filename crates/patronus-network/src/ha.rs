@@ -1594,11 +1594,36 @@ mod tests {
             rv("gw", "eth1", "192.168.50.254/24", 51),
             rv("gw6", "eth1", "fd00::1/64", 52),
         ];
-        let c = render_keepalived_with(&settings_on(), &vips, "x", &[], &|_, v6| if v6 { None } else { Some("192.168.50.2".parse().unwrap()) }, false).unwrap();
+        let c = render_keepalived_with(
+            &settings_on(),
+            &vips,
+            "x",
+            &[],
+            &|_, v6| {
+                if v6 {
+                    None
+                } else {
+                    Some("192.168.50.2".parse().unwrap())
+                }
+            },
+            false,
+        )
+        .unwrap();
         assert!(!c.contains("vrrp_sync_group"), "{c}");
-        assert_eq!(c.matches("notify /etc/patronus/ha-notify.sh").count(), 2, "{c}");
+        assert_eq!(
+            c.matches("notify /etc/patronus/ha-notify.sh").count(),
+            2,
+            "{c}"
+        );
         assert!(c.contains("track_file {"), "{c}");
-        let g = render_keepalived(&settings_on(), &vips, "x", &[], &|_, v6| if v6 { None } else { Some("192.168.50.2".parse().unwrap()) }).unwrap();
+        let g = render_keepalived(&settings_on(), &vips, "x", &[], &|_, v6| {
+            if v6 {
+                None
+            } else {
+                Some("192.168.50.2".parse().unwrap())
+            }
+        })
+        .unwrap();
         assert!(g.contains("vrrp_sync_group PATRONUS"), "{g}");
     }
 
@@ -1609,7 +1634,14 @@ mod tests {
         s.peer = None;
         s.maintenance = true;
         s.preempt = false;
-        let c = render_keepalived(&s, &vips, "x", &[], &|_, v6| if v6 { None } else { Some("192.168.50.2".parse().unwrap()) }).unwrap();
+        let c = render_keepalived(&s, &vips, "x", &[], &|_, v6| {
+            if v6 {
+                None
+            } else {
+                Some("192.168.50.2".parse().unwrap())
+            }
+        })
+        .unwrap();
         assert!(
             c.contains(&format!("priority {MAINTENANCE_PRIORITY}")),
             "{c}"
@@ -2095,7 +2127,8 @@ mod tests {
         assert!(!testutil::read(&t, KEEPALIVED_CONF).contains("vrrp_sync_group"));
         assert!(testutil::read(&t, KEEPALIVED_CONF).contains("notify /etc/patronus/ha-notify.sh"));
         // VRRP follows only the LAN a fenced member serves, never a spare or held uplink
-        assert!(testutil::read(&t, KEEPALIVED_CONF).contains("track_interface {\n        rtr-lan\n    }"));
+        assert!(testutil::read(&t, KEEPALIVED_CONF)
+            .contains("track_interface {\n        rtr-lan\n    }"));
         assert_eq!(
             std::fs::metadata(t.env.path(FENCE)).unwrap().mode() & 0o777,
             0o600

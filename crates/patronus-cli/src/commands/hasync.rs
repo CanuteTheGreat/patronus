@@ -151,15 +151,17 @@ fn overlay_iface(
         .ok_or_else(|| anyhow!("interface entry without a name"))?
         .to_string();
     let mut cur = serde_json::to_value(cfg.iface_mut(&name).clone())?;
-    let obj = cur.as_object_mut().ok_or_else(|| anyhow!("interface row"))?;
+    let obj = cur
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("interface row"))?;
     for (k, v) in patch {
         if !obj.contains_key(k) {
             bail!("interface {name}: unknown key {k:?}");
         }
         obj.insert(k.clone(), v.clone());
     }
-    *cfg.iface_mut(&name) = serde_json::from_value(cur)
-        .map_err(|x| anyhow!("interface {name}: {x}"))?;
+    *cfg.iface_mut(&name) =
+        serde_json::from_value(cur).map_err(|x| anyhow!("interface {name}: {x}"))?;
     Ok(name)
 }
 
@@ -169,7 +171,8 @@ async fn configure(
     password_stdin: bool,
     dry_run: bool,
 ) -> anyhow::Result<()> {
-    let text = std::fs::read_to_string(&spec).with_context(|| format!("read {}", spec.display()))?;
+    let text =
+        std::fs::read_to_string(&spec).with_context(|| format!("read {}", spec.display()))?;
     let spec: Spec = serde_json::from_str(&text).context("spec")?;
     let mut ha_in = spec.ha;
     if password_stdin {
@@ -178,27 +181,53 @@ async fn configure(
         let w = ha_in.get_or_insert_with(Default::default);
         w.password = Some(line.trim().to_string());
     }
-    let mut cfg = patronus_network::netconf::NetConfig::load(store).await.map_err(e)?;
+    let mut cfg = patronus_network::netconf::NetConfig::load(store)
+        .await
+        .map_err(e)?;
     let before = cfg.clone();
     let mut names = Vec::new();
     for p in &spec.interfaces {
         names.push(overlay_iface(&mut cfg, p)?);
     }
     let mut existing: Vec<String> = std::fs::read_dir("/sys/class/net")
-        .map(|d| d.filter_map(|x| x.ok()).map(|x| x.file_name().to_string_lossy().to_string()).collect())
+        .map(|d| {
+            d.filter_map(|x| x.ok())
+                .map(|x| x.file_name().to_string_lossy().to_string())
+                .collect()
+        })
         .unwrap_or_default();
     existing.extend(before.interfaces.iter().map(|i| i.name.clone()));
     cfg.validate(&existing).map_err(e)?;
     let changed: Vec<&String> = names
         .iter()
-        .filter(|n| before.interfaces.iter().find(|i| &i.name == *n) != cfg.interfaces.iter().find(|i| &i.name == *n))
+        .filter(|n| {
+            before.interfaces.iter().find(|i| &i.name == *n)
+                != cfg.interfaces.iter().find(|i| &i.name == *n)
+        })
         .collect();
-    println!("interfaces changed: {}", if changed.is_empty() { "none".into() } else { changed.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") });
+    println!(
+        "interfaces changed: {}",
+        if changed.is_empty() {
+            "none".into()
+        } else {
+            changed
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    );
     let have = ha::list_vips(store).await.map_err(e)?;
     for v in &spec.vips {
-        let name = v.name.clone().ok_or_else(|| anyhow!("vip without a name"))?;
+        let name = v
+            .name
+            .clone()
+            .ok_or_else(|| anyhow!("vip without a name"))?;
         let id = have.iter().find(|h| h.name == name).map(|h| h.id);
-        println!("vip {name}: {}", if id.is_some() { "update" } else { "add" });
+        println!(
+            "vip {name}: {}",
+            if id.is_some() { "update" } else { "add" }
+        );
     }
     if let Some(h) = &ha_in {
         let mut shown = serde_json::to_value(h)?;
@@ -213,7 +242,10 @@ async fn configure(
         println!("dry run: nothing written");
         return Ok(());
     }
-    store.snapshot("cli", "before ha-sync configure").await.map_err(e)?;
+    store
+        .snapshot("cli", "before ha-sync configure")
+        .await
+        .map_err(e)?;
     cfg.save(store).await.map_err(e)?;
     for v in &spec.vips {
         let name = v.name.clone().unwrap_or_default();

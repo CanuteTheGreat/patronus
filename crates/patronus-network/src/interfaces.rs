@@ -1360,7 +1360,8 @@ impl InterfacesApplier {
             names.push(p.parent.clone());
         }
         cfg.validate(&names)?;
-        let held = crate::ha_standby::hold_vrrp_wan(store).await? && !crate::ha_standby::fence_owner_behind_gate();
+        let held = crate::ha_standby::hold_vrrp_wan(store).await?
+            && !crate::ha_standby::fence_owner_behind_gate();
         if held {
             Self::hold_wan(&mut cfg);
         }
@@ -1570,9 +1571,26 @@ mod applier_tests {
     fn a_held_fence_wan_keeps_its_link_state_but_other_links_still_go_down() {
         let mut p = Plan {
             ops: vec![
-                Op::Ip(vec!["link".into(), "set".into(), "dev".into(), "ens19".into(), "down".into()]),
-                Op::Ip(vec!["link".into(), "set".into(), "dev".into(), "wlan0".into(), "down".into()]),
-                Op::Ip(vec!["addr".into(), "flush".into(), "dev".into(), "ens19".into()]),
+                Op::Ip(vec![
+                    "link".into(),
+                    "set".into(),
+                    "dev".into(),
+                    "ens19".into(),
+                    "down".into(),
+                ]),
+                Op::Ip(vec![
+                    "link".into(),
+                    "set".into(),
+                    "dev".into(),
+                    "wlan0".into(),
+                    "down".into(),
+                ]),
+                Op::Ip(vec![
+                    "addr".into(),
+                    "flush".into(),
+                    "dev".into(),
+                    "ens19".into(),
+                ]),
             ],
             warnings: vec![],
         };

@@ -105,12 +105,12 @@ pub mod ha_fence;
 #[cfg(feature = "ha")]
 pub mod ha_fence_ctl;
 #[cfg(feature = "ha")]
-pub mod ha_wan_quiet;
-#[cfg(feature = "ha")]
 pub mod ha_maint;
 pub mod ha_standby;
 #[cfg(feature = "ha")]
 pub mod ha_sync;
+#[cfg(feature = "ha")]
+pub mod ha_wan_quiet;
 
 pub mod svc;
 pub mod v6follow;
