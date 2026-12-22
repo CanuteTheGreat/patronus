@@ -319,12 +319,26 @@ pub fn with_priority(conf: &str, prio: u8) -> String {
     o
 }
 
-/// keepalived.conf of a superseded member: lowest priority, no preempt.
+/// keepalived.conf of a superseded member: lowest priority, no preempt, and held in FAULT.
+///
+/// Priority 1 alone is not enough: with no live master a superseded member still wins an instance
+/// election at priority 1 (cold boot of both members, the other instance already led by the peer),
+/// and the peer, running `nopreempt`, can never take that instance back. The split (one instance
+/// per member) leaves nobody with the whole VIP set and no owner. A failing track script keeps every
+/// instance of a superseded member in FAULT: it advertises nothing, never becomes master, and the
+/// peer wins every election. The controller replaces this file (restart) when the member re-syncs.
 pub fn superseded_conf(conf: &str) -> String {
     let mut o = String::new();
     let mut have_np = false;
+    let mut script_done = false;
     for l in conf.lines() {
         let t = l.trim();
+        // after global_defs (script_user / enable_script_security must be known when the script is
+        // parsed, or keepalived silently disables it), before the first instance
+        if !script_done && l.starts_with("vrrp_instance") {
+            o.push_str("vrrp_script patronus_superseded {\n    script \"/bin/false\"\n    interval 1\n    fall 1\n    init_fail\n}\n\n");
+            script_done = true;
+        }
         if t == "nopreempt" {
             have_np = true;
         }
@@ -335,6 +349,9 @@ pub fn superseded_conf(conf: &str) -> String {
                 o.push_str(&format!("{ind}nopreempt\n"));
                 have_np = true;
             }
+            o.push_str(&format!(
+                "{ind}track_script {{\n{ind}    patronus_superseded\n{ind}}}\n"
+            ));
             continue;
         }
         o.push_str(l);
@@ -559,6 +576,10 @@ mod tests {
         let o = superseded_conf(c);
         assert!(o.contains("priority 1\n") && o.contains("nopreempt"));
         assert!(!o.contains("160"));
+        assert!(o.find("vrrp_script").unwrap() < o.find("vrrp_instance").unwrap());
+        // held in FAULT: the failing script is defined once and tracked by the instance
+        assert_eq!(o.matches("vrrp_script patronus_superseded").count(), 1);
+        assert!(o.contains("track_script {\n") && o.contains("init_fail"));
         let c2 = "vrrp_instance X {\n priority 160\n nopreempt\n}\n";
         assert_eq!(superseded_conf(c2).matches("nopreempt").count(), 1);
     }
