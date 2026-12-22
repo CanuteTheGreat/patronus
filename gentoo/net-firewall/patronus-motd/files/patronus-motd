@@ -151,6 +151,9 @@ case "${1:-motd}" in
       if [ ! -e "$R/run/live-installer/mode" ] && ! grep -qs 'rd\.live\.image' "$R/proc/cmdline"; then
         [ -L "$R/etc/motd" ] && rm -f "$R/etc/motd"
         [ ! -s "$R/etc/motd" ] || : > "$R/etc/motd"
+        # the installer removes the live medium's motd from the target: an installed system has an EMPTY /etc/motd, never a missing one
+        # (installed-firstrun issue-live-and-motd-empty greps it)
+        [ -e "$R/etc/motd" ] || : > "$R/etc/motd"
       fi
     fi
     ;;

@@ -87,6 +87,10 @@ mkdir -p "$W/b/etc" "$W/b/run"; echo 'old static  Web UI : https://<this-ip>:844
 PATRONUS_MOTD_ROOT=$W/b sh "$M" boot
 [ ! -L "$W/b/etc/issue" ] && ok "boot (full): /etc/issue stays a regular file" || no "boot (full): issue became a link"
 [ ! -s "$W/b/etc/motd" ] && ok "boot: static motd emptied" || no "boot: motd not emptied"
+# the installer deletes the live medium's motd from the target: boot leaves an installed system an EMPTY /etc/motd, never a missing one
+mkdir -p "$W/n/etc" "$W/n/run"; echo '\n' > "$W/n/etc/issue"
+PATRONUS_MOTD_ROOT=$W/n sh "$M" boot
+[ -f "$W/n/etc/motd" ] && [ ! -s "$W/n/etc/motd" ] && ok "boot: a missing motd becomes an empty file" || no "boot: missing motd not created"
 has "boot (full): issue text" "$(cat "$W/b/etc/issue")" "Patronus full tier"
 has "boot: issue keeps agetty escapes" "$(cat "$W/b/etc/issue")" '\n  \l'
 has "boot: issue carries the notice" "$(cat "$W/b/etc/issue")" "$BANNER"
