@@ -138,7 +138,24 @@ struct Spec {
     vips: Vec<ha::VipInput>,
     #[serde(default)]
     ha: Option<ha::SettingsInput>,
+    /// system_config values that are tied to a member's own address (only keys in `MEMBER_KEYS`)
+    #[serde(default)]
+    system_config: std::collections::BTreeMap<String, String>,
+    /// Forwarding sysctls (only `ha_standby::FORWARDING_KEYS`): a member that may become the
+    /// router must forward when it owns the VIPs, whatever its stand-alone store said. The
+    /// standby hold still forces them to 0 while it does not own the VIPs.
+    #[serde(default)]
+    sysctls: std::collections::BTreeMap<String, String>,
+    /// Router advertisements: configuration sync does not carry them, and the member that takes
+    /// over must advertise itself (a client keeps the old router's link-local address as its
+    /// default gateway until a new RA arrives).
+    #[serde(default)]
+    ra: Vec<patronus_network::ra::RaInput>,
 }
+
+/// system_config keys a member spec may set: the management listener follows the member's own
+/// address, not the shared VIP (a backup does not hold the VIP, so sshd could not bind it).
+const MEMBER_KEYS: &[&str] = &["ssh.listen"];
 
 /// Overlay the keys of `patch` onto the stored interface row (new row when absent).
 fn overlay_iface(
@@ -217,6 +234,32 @@ async fn configure(
                 .join(", ")
         }
     );
+    for k in spec.system_config.keys() {
+        if !MEMBER_KEYS.contains(&k.as_str()) {
+            return Err(anyhow!(
+                "system_config key {k} is not allowed in a member spec"
+            ));
+        }
+    }
+    for (k, v) in &spec.system_config {
+        println!("system_config {k}: {v}");
+    }
+    for r in &spec.ra {
+        r.validate().map_err(e)?;
+        println!(
+            "ra {}: {}",
+            r.interface,
+            r.mode.as_deref().unwrap_or("slaac")
+        );
+    }
+    for (k, v) in &spec.sysctls {
+        if !ha_standby::FORWARDING_KEYS.contains(&k.as_str()) || !matches!(v.as_str(), "0" | "1") {
+            return Err(anyhow!(
+                "sysctl {k}={v} is not allowed in a member spec (forwarding keys, 0 or 1)"
+            ));
+        }
+        println!("sysctl {k}: {v}");
+    }
     let have = ha::list_vips(store).await.map_err(e)?;
     for v in &spec.vips {
         let name = v
@@ -254,6 +297,28 @@ async fn configure(
     }
     if let Some(h) = &ha_in {
         ha::save_settings(store, h).await.map_err(e)?;
+    }
+    for (k, v) in &spec.system_config {
+        store.save_system_config(k, v).await.map_err(e)?;
+    }
+    if !spec.ra.is_empty() {
+        let have = patronus_network::ra::list(store).await.map_err(e)?;
+        for r in &spec.ra {
+            let cfg = r.validate().map_err(e)?;
+            let id = have
+                .iter()
+                .find(|h| h.interface == cfg.interface)
+                .map(|h| h.id);
+            patronus_network::ra::upsert(store, id, &cfg)
+                .await
+                .map_err(e)?;
+        }
+    }
+    for (k, v) in &spec.sysctls {
+        store
+            .set_sysctl(k, v, patronus_config::RuleOrigin::User)
+            .await
+            .map_err(e)?;
     }
     println!("store updated; run `patronus apply` to put it in force");
     Ok(())

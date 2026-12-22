@@ -1260,9 +1260,17 @@ impl HaApplier {
             ));
         }
         // a resumed/superseded member advertises the lowest priority and never preempts
-        let fence = std::fs::read_to_string(self.env.path(crate::ha_fence::FENCE_FILE))
-            .map(|t| crate::ha_fence::State::parse(&t))
-            .unwrap_or_default();
+        // With the fence controller the phase is its business (it rewrites the file it starts
+        // keepalived from, see `superseded_conf`): rendering it in here would change the file on
+        // every phase change and make the next apply restart the controller, which demotes a
+        // running owner.
+        let fence = if binding.is_some() {
+            crate::ha_fence::State::default()
+        } else {
+            std::fs::read_to_string(self.env.path(crate::ha_fence::FENCE_FILE))
+                .map(|t| crate::ha_fence::State::parse(&t))
+                .unwrap_or_default()
+        };
         let ka = render_keepalived_with(
             &crate::ha_fence::effective_settings(&s, &fence),
             &carp,

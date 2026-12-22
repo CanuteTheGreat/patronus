@@ -548,6 +548,24 @@ fn wan_link(dev: &str, up: bool) -> bool {
         .unwrap_or(false)
 }
 
+/// `pkill` returns before keepalived has left: a start in that window is refused ("another
+/// process has pid file /run/keepalived.pid locked") and the member would stay without VRRP.
+/// Bounded wait, the controller tick must not stall for long.
+fn wait_keepalived_gone(max: Duration) {
+    let end = Instant::now() + max;
+    while Instant::now() < end {
+        let running = Command::new("pgrep")
+            .args(["-x", "keepalived"])
+            .stdout(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !running {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn conf_priority(path: &str) -> Option<u8> {
     std::fs::read_to_string(path)
         .ok()?
@@ -807,6 +825,9 @@ pub fn run(conf: Conf) -> Result<(), String> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(e) => return Err(e.to_string()),
         }
+        // a restart of this service (maintenance on/off, an apply) leaves the old keepalived
+        // still exiting: a start now would be refused on its pid file and VRRP would stay off
+        wait_keepalived_gone(Duration::from_secs(5));
         if !sh(&conf.keepalived_start) {
             return Err("keepalived start failed".into());
         }
@@ -942,7 +963,14 @@ pub fn run(conf: Conf) -> Result<(), String> {
                     let _ = std::fs::write("/run/patronus/ha-keepalived.conf", out);
                     sh(&conf.keepalived_stop);
                     clear_ha_state();
-                    sh(&conf.keepalived_start);
+                    // the old daemon needs about a second to leave and a start before that is
+                    // refused on its pid file: wait off the tick (a stalled tick would look like
+                    // a resume to the watchdog and renew nothing)
+                    let start = conf.keepalived_start.clone();
+                    std::thread::spawn(move || {
+                        wait_keepalived_gone(Duration::from_secs(5));
+                        sh(&start);
+                    });
                     log(&format!("KEEPALIVED_START superseded={superseded}"));
                 }
                 Action::SetPriority(p) => {

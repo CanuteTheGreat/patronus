@@ -22,6 +22,9 @@ stop_pre() {
 }
 
 stop_post() {
-    pkill -x keepalived || :
+    if pkill -x keepalived; then
+        # the daemon needs about a second to leave: wait, or the next start finds its pid file locked
+        for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x keepalived >/dev/null || break; sleep 0.5; done
+    fi
     stop_pre
 }
