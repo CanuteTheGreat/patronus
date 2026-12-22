@@ -65,6 +65,11 @@ pub struct PeerView {
     pub released: bool,
     /// no sync/LAN/WAN contact for the fence timeout, with its WAN carrier and ARP gone
     pub dead_on_every_path: bool,
+    /// the peer is alive (fresh message) and itself superseded: neither of us owns the WAN
+    pub superseded: bool,
+    /// ... and the peer wins the tie between two superseded members (higher generation, then
+    /// the lower node name)
+    pub peer_wins_tie: bool,
 }
 
 impl State {
@@ -149,6 +154,20 @@ impl State {
                 phase: Phase::Backup,
                 generation: g,
             },
+            // both members came back superseded (a power cut after a hand-over, two restarts):
+            // nobody holds the WAN and nobody can re-sync with a master. The one that wins the
+            // tie returns as a plain backup (its WAN is down, so nothing can overlap) and the
+            // normal VRRP election and release proof take over.
+            (Phase::Superseded, Some(g))
+                if peer.superseded
+                    && !peer.is_master
+                    && (self.generation > g || (self.generation == g && !peer.peer_wins_tie)) =>
+            {
+                Self {
+                    phase: Phase::Backup,
+                    ..self
+                }
+            }
             // the peer is gone on every path: nobody is left to have superseded us
             (Phase::Superseded, _) if peer.dead_on_every_path => Self {
                 phase: Phase::Backup,
@@ -563,5 +582,31 @@ mod tests {
         assert_eq!(owner_priority(10_000), 254);
         let c = with_priority("a {\n  priority 160\n  nopreempt\n}\n", owner_priority(2));
         assert!(c.contains("priority 102\n") && c.contains("nopreempt"));
+    }
+
+    #[test]
+    fn two_superseded_members_do_not_wait_for_each_other_forever() {
+        let peer = |g: u64, wins: bool| PeerView {
+            generation: Some(g),
+            superseded: true,
+            peer_wins_tie: wins,
+            ..Default::default()
+        };
+        let me = State {
+            phase: Phase::Superseded,
+            generation: 5,
+        };
+        // higher generation wins whatever the names say
+        assert_eq!(me.on_resync(peer(4, true)).phase, Phase::Backup);
+        assert_eq!(me.on_resync(peer(6, false)).phase, Phase::Superseded);
+        // equal generations: the peer wins when its name sorts first, so only one of the two comes back
+        assert_eq!(me.on_resync(peer(5, false)).phase, Phase::Backup);
+        assert_eq!(me.on_resync(peer(5, true)).phase, Phase::Superseded);
+        // a peer that is not superseded changes nothing here (the master/dead rules apply)
+        let calm = PeerView {
+            generation: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(me.on_resync(calm).phase, Phase::Superseded);
     }
 }

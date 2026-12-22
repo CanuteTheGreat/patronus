@@ -122,6 +122,8 @@ pub struct PeerTracker {
     /// booting at once both go VRRP master for a moment and each would otherwise take the other's
     /// pre-claim "WAN down" message as proof.
     claim: Option<u64>,
+    /// this member's node name (tie-break between two superseded members)
+    own_node: String,
 }
 
 impl PeerTracker {
@@ -131,7 +133,12 @@ impl PeerTracker {
             fence_ms,
             last: None,
             claim: None,
+            own_node: String::new(),
         }
+    }
+
+    pub fn set_own_node(&mut self, node: &str) {
+        self.own_node = node.to_string();
     }
 
     /// Tell the tracker whether we are VRRP master now (call once per tick, before `view`).
@@ -159,12 +166,15 @@ impl PeerTracker {
                     && !m.master
                     && self.claim.is_none_or(|c| *t > c),
                 dead_on_every_path: false,
+                superseded: m.phase == Phase::Superseded,
+                peer_wins_tie: m.node.as_str() < self.own_node.as_str(),
             },
             Some((t, m)) => PeerView {
                 generation: Some(m.generation),
                 is_master: false,
                 released: false,
                 dead_on_every_path: now.saturating_sub(*t) >= self.fence_ms && quiet,
+                ..Default::default()
             },
             None => PeerView {
                 dead_on_every_path: now.saturating_sub(self.started) >= self.fence_ms && quiet,
@@ -834,6 +844,7 @@ pub fn run(conf: Conf) -> Result<(), String> {
     }
     let dest = format!("{}:{}", conf.peer, PEER_PORT);
     let mut tracker = PeerTracker::new(mono(), conf.fence_timeout_ms);
+    tracker.set_own_node(&conf.node);
     let (mut seq, mut last_send) = (0u64, 0u64);
     let mut sniffer: Option<Sniffer> = None;
     let mut quiet = f::PeerQuiet::default();
