@@ -1,0 +1,7 @@
+
+  Patronus (Gentoo-based firewall live / installer)
+  ----------------------------------------
+  Install to disk : live-installer              (guided installer)
+  Live console    : root is passwordless here (physical access only); sshd is OFF
+  Wi-Fi           : iwctl   (then: station wlan0 connect <ssid>)
+  After installing: https://<ip>  sign in with the user name and password you chose in the installer
