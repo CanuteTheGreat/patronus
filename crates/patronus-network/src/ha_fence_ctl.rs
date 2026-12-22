@@ -34,6 +34,11 @@ pub const PROBE_VALID_MS: u64 = 3000;
 pub const CARRIER_GRACE_MS: u64 = 2000;
 /// After a carrier-loss hand-over keepalived is restarted (as a backup) this much later.
 pub const CARRIER_RETRY_MS: u64 = 10_000;
+/// No-owner watchdog: both members alive and talking, neither holding the WAN, for this long
+/// means VRRP is stuck (a split or stalled election). The pair then breaks the tie itself:
+/// the winner restarts keepalived clean, the loser is held out (superseded) until the winner
+/// owns the WAN. Documented bound in docs/HA-HOUSE-ROUTER.md ("No-owner recovery").
+pub const NO_OWNER_MS: u64 = 15_000;
 
 // ---------------------------------------------------------------------------
 // peer-view sync protocol
@@ -168,6 +173,7 @@ impl PeerTracker {
                 dead_on_every_path: false,
                 superseded: m.phase == Phase::Superseded,
                 peer_wins_tie: m.node.as_str() < self.own_node.as_str(),
+                alive_no_owner: m.wan_down && m.phase != Phase::Owner,
             },
             Some((t, m)) => PeerView {
                 generation: Some(m.generation),
@@ -263,6 +269,8 @@ pub struct Controller {
     vrrp_open: bool,
     carrier_fault: bool,
     fault_since: u64,
+    /// since when both members have been alive without anybody owning the WAN
+    stalled_since: Option<u64>,
 }
 
 impl Controller {
@@ -278,6 +286,48 @@ impl Controller {
             vrrp_open: true,
             carrier_fault: false,
             fault_since: 0,
+            stalled_since: None,
+        }
+    }
+
+    /// The no-owner watchdog (see [`NO_OWNER_MS`]). Safe by construction: it never raises the WAN and
+    /// never writes an Owner phase. The WAN still only comes up through `on_master` with the peer's
+    /// released proof; this only decides who competes for VRRP mastership again.
+    fn no_owner_watchdog(&mut self, i: &Inputs, a: &mut Vec<Action>) {
+        let owner_here = self.st.phase == Phase::Owner && self.wan_up;
+        let stalled = !owner_here && i.peer.alive_no_owner;
+        match (stalled, self.stalled_since) {
+            (true, None) => self.stalled_since = Some(i.now),
+            (false, Some(_)) => self.stalled_since = None,
+            _ => {}
+        }
+        let Some(since) = self.stalled_since else {
+            return;
+        };
+        if i.now.saturating_sub(since) < NO_OWNER_MS {
+            return;
+        }
+        self.stalled_since = Some(i.now); // one attempt per NO_OWNER_MS
+        let win = match (self.st.phase, i.peer.superseded) {
+            (Phase::Superseded, false) => false,
+            (Phase::Superseded, true) => !i.peer.peer_wins_tie,
+            (_, true) => true,
+            (_, false) => !i.peer.peer_wins_tie,
+        };
+        self.carrier_fault = false;
+        self.vrrp_open = true;
+        if win {
+            if self.st.phase == Phase::Superseded {
+                self.st.phase = Phase::Backup;
+            }
+            a.push(Action::Persist(self.st));
+            a.push(Action::ClearPriority);
+            a.push(Action::StartKeepalived { superseded: false });
+        } else {
+            self.st.phase = Phase::Superseded;
+            a.push(Action::Persist(self.st));
+            a.push(Action::SetPriority(crate::ha::MAINTENANCE_PRIORITY));
+            a.push(Action::StartKeepalived { superseded: true });
         }
     }
 
@@ -378,6 +428,7 @@ impl Controller {
             }
             Vrrp::Unknown => {}
         }
+        self.no_owner_watchdog(i, &mut a);
         // 3. announce once the old owner is quiet
         if self.wan_up && !self.announced && i.quiet && self.st.phase == Phase::Owner {
             self.announced = true;
@@ -539,6 +590,20 @@ fn nft(script: &str) -> bool {
 }
 
 /// Forget the keepalived state files (the aggregate and the per-instance ones) before a restart.
+/// The superseded hold script ([`f::HOLD_SCRIPT`]) must exist, be root-owned and not writable by others
+/// before any keepalived that references it starts, or keepalived disables the track script.
+fn ensure_hold_script() {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::create_dir_all("/run/patronus");
+    if std::fs::read_to_string(f::HOLD_SCRIPT).ok().as_deref() != Some(f::HOLD_SCRIPT_BODY) {
+        let tmp = format!("{}.tmp", f::HOLD_SCRIPT);
+        if std::fs::write(&tmp, f::HOLD_SCRIPT_BODY).is_ok() {
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700));
+            let _ = std::fs::rename(&tmp, f::HOLD_SCRIPT);
+        }
+    }
+}
+
 fn clear_ha_state() {
     let _ = std::fs::remove_file("/run/patronus/ha-state");
     if let Ok(d) = std::fs::read_dir("/run/patronus") {
@@ -609,10 +674,51 @@ fn log(msg: &str) {
     let _ = std::io::stdout().flush();
 }
 
+/// The member's VRRP role. Fenced members run ungrouped instances; the notify script publishes each
+/// instance's state in `ha-inst.<name>` and an aggregate in `ha-state`. The instance files are the
+/// ground truth: the aggregate is derived from them here on every tick, so a stale or lost
+/// `ha-state` (two notify processes racing) can never hide a member that really is MASTER.
 fn vrrp_role() -> Vrrp {
+    let conf = read_trim("/run/patronus/ha-keepalived.conf").unwrap_or_default();
+    if let Some(v) =
+        aggregate_instances(&conf, |n| read_trim(&format!("/run/patronus/ha-inst.{n}")))
+    {
+        return v;
+    }
     read_trim("/run/patronus/ha-state")
         .and_then(|s| s.split_whitespace().next().map(Vrrp::parse))
         .unwrap_or(Vrrp::Unknown)
+}
+
+/// MASTER only when every instance of the (ungrouped) keepalived conf is MASTER, FAULT if any is
+/// FAULT, else BACKUP. `None` when the conf has a sync group (keepalived aggregates itself, `ha-state`
+/// is authoritative), no instances, or no instance has reported yet. Mirrors the notify script.
+pub fn aggregate_instances(conf: &str, state_of: impl Fn(&str) -> Option<String>) -> Option<Vrrp> {
+    if conf.lines().any(|l| l.starts_with("vrrp_sync_group")) {
+        return None;
+    }
+    let names: Vec<&str> = conf
+        .lines()
+        .filter_map(|l| l.strip_prefix("vrrp_instance "))
+        .filter_map(|r| r.split_whitespace().next())
+        .collect();
+    let states: Vec<Option<String>> = names.iter().map(|n| state_of(n)).collect();
+    if names.is_empty() || states.iter().all(|s| s.is_none()) {
+        return None;
+    }
+    let mut agg = Vrrp::Master;
+    for s in &states {
+        match s.as_deref() {
+            Some("MASTER") => {}
+            Some("FAULT") => agg = Vrrp::Fault,
+            _ => {
+                if agg != Vrrp::Fault {
+                    agg = Vrrp::Backup
+                }
+            }
+        }
+    }
+    Some(agg)
 }
 
 fn v4_ready(dev: &str) -> bool {
@@ -822,6 +928,7 @@ pub fn run(conf: Conf) -> Result<(), String> {
     let sock = UdpSocket::bind(format!("{}:{}", conf.listen, PEER_PORT))
         .map_err(|e| format!("bind sync socket: {e}"))?;
     sock.set_nonblocking(true).map_err(|e| e.to_string())?;
+    ensure_hold_script();
     if conf.managed_start {
         let src = std::fs::read_to_string(&conf.keepalived_conf).map_err(|e| e.to_string())?;
         let out = if c.st.phase == Phase::Superseded {
@@ -964,6 +1071,7 @@ pub fn run(conf: Conf) -> Result<(), String> {
                     log("KEEPALIVED_STOP");
                 }
                 Action::StartKeepalived { superseded } => {
+                    ensure_hold_script();
                     let src = std::fs::read_to_string(&conf.keepalived_conf).unwrap_or_default();
                     let out = if superseded {
                         f::superseded_conf(&src)
@@ -1268,6 +1376,183 @@ mod tests {
             generation: 5,
         });
         assert_eq!(c.st.phase, Phase::Superseded);
+    }
+
+    fn stalled_peer(superseded: bool, wins: bool) -> PeerView {
+        PeerView {
+            generation: Some(2),
+            superseded,
+            peer_wins_tie: wins,
+            alive_no_owner: true,
+            ..Default::default()
+        }
+    }
+
+    /// gp5 (Dec 22): alpha Backup, bravo Superseded, both VRRP BACKUP (state files stuck), nobody owned the WAN
+    /// until the scripted rollback. The pair must break it by itself within NO_OWNER_MS + one election.
+    #[test]
+    fn no_owner_stalemate_is_broken_by_the_winner_restarting_vrrp_clean() {
+        let mut c = Controller::new(State {
+            phase: Phase::Backup,
+            generation: 2,
+        });
+        let peer = stalled_peer(true, false); // bravo superseded, we are alpha (< bravo)
+        let mut t = 100;
+        // quiet until the bound is reached
+        while t < 100 + NO_OWNER_MS {
+            let a = c.step(&inp(t, Vrrp::Backup, peer));
+            assert!(
+                !a.contains(&Action::StartKeepalived { superseded: false }),
+                "too early at {t}"
+            );
+            t += 50;
+        }
+        let a = c.step(&inp(t, Vrrp::Backup, peer));
+        assert!(
+            a.contains(&Action::StartKeepalived { superseded: false }),
+            "{a:?}"
+        );
+        assert!(a.contains(&Action::ClearPriority));
+        assert!(
+            !a.contains(&Action::WanUp),
+            "recovery never raises the WAN itself"
+        );
+        assert_eq!(c.st.phase, Phase::Backup);
+        // the clean restart makes us VRRP master; the superseded peer is released: the normal proof path
+        let rel = PeerView {
+            generation: Some(2),
+            released: true,
+            superseded: true,
+            alive_no_owner: true,
+            ..Default::default()
+        };
+        // (ticks stay 50 ms apart: a longer gap would look like a pause to the resume watchdog)
+        let mut t2 = t;
+        while t2 < t + 4000 {
+            t2 += 50;
+            c.step(&inp(t2, Vrrp::Backup, rel));
+        }
+        let a = c.step(&inp(t2 + 50, Vrrp::Master, rel));
+        assert!(a.contains(&Action::WanUp), "{a:?}");
+        assert_eq!(c.st.phase, Phase::Owner);
+        assert_eq!(c.st.generation, 3);
+    }
+
+    #[test]
+    fn no_owner_loser_is_held_out_and_can_never_own() {
+        let mut c = Controller::new(State {
+            phase: Phase::Backup,
+            generation: 2,
+        });
+        let peer = stalled_peer(false, true); // the peer is a plain backup and wins the name tie
+        let mut a = vec![];
+        let mut t = 0;
+        while t <= NO_OWNER_MS + 100 {
+            a = c.step(&inp(t, Vrrp::Backup, peer));
+            t += 50;
+        }
+        let all: Vec<_> = a.clone();
+        assert_eq!(c.st.phase, Phase::Superseded, "{all:?}");
+        // even as VRRP master a superseded member never raises the WAN
+        let a = c.step(&inp(t + 50, Vrrp::Master, released()));
+        assert!(!a.contains(&Action::WanUp));
+        assert_eq!(c.st.phase, Phase::Superseded);
+    }
+
+    #[test]
+    fn no_owner_timer_resets_when_somebody_owns_or_the_peer_is_silent() {
+        let mut c = Controller::new(State::default());
+        let mut t = 0;
+        let silent = PeerView::default(); // no fresh message: nothing is known, no recovery
+        while t <= 3 * NO_OWNER_MS {
+            let a = c.step(&inp(t, Vrrp::Backup, silent));
+            assert!(!a.contains(&Action::StartKeepalived { superseded: false }));
+            assert!(!a.contains(&Action::StartKeepalived { superseded: true }));
+            t += 100;
+        }
+        // an owner on the peer resets the clock
+        let mut c = Controller::new(State::default());
+        let mut peer = stalled_peer(false, false);
+        for k in 0..(NO_OWNER_MS / 100 - 5) {
+            c.step(&inp(k * 100, Vrrp::Backup, peer));
+        }
+        peer.alive_no_owner = false;
+        c.step(&inp(NO_OWNER_MS, Vrrp::Backup, peer));
+        peer.alive_no_owner = true;
+        let a = c.step(&inp(NO_OWNER_MS + 100, Vrrp::Backup, peer));
+        assert!(
+            !a.contains(&Action::StartKeepalived { superseded: false }),
+            "clock restarted"
+        );
+    }
+
+    #[test]
+    fn no_owner_both_superseded_one_of_them_wins_the_tie() {
+        let mut lo = Controller::new(State {
+            phase: Phase::Superseded,
+            generation: 2,
+        });
+        let mut hi = Controller::new(State {
+            phase: Phase::Superseded,
+            generation: 2,
+        });
+        let (plo, phi) = (stalled_peer(true, false), stalled_peer(true, true));
+        let (mut wlo, mut whi) = (false, false);
+        let mut t = 0;
+        while t <= NO_OWNER_MS + 200 {
+            wlo |= lo
+                .step(&inp(t, Vrrp::Fault, plo))
+                .contains(&Action::StartKeepalived { superseded: false });
+            whi |= hi
+                .step(&inp(t, Vrrp::Fault, phi))
+                .contains(&Action::StartKeepalived { superseded: false });
+            t += 50;
+        }
+        assert!(wlo ^ whi, "exactly one restarts clean (lo={wlo}, hi={whi})");
+    }
+
+    #[test]
+    fn role_comes_from_the_instance_files_not_a_stale_aggregate() {
+        let conf = "vrrp_instance PAT_ens18_51 {\n}\nvrrp_instance PAT_ens18_52_6 {\n}\n";
+        let st = |a: &'static str, b: &'static str| {
+            move |n: &str| match n {
+                "PAT_ens18_51" => Some(a.to_string()),
+                "PAT_ens18_52_6" => Some(b.to_string()),
+                _ => None,
+            }
+        };
+        // the Dec 22 lab state: both instances MASTER while ha-state said BACKUP
+        assert_eq!(
+            aggregate_instances(conf, st("MASTER", "MASTER")),
+            Some(Vrrp::Master)
+        );
+        assert_eq!(
+            aggregate_instances(conf, st("MASTER", "BACKUP")),
+            Some(Vrrp::Backup)
+        );
+        assert_eq!(
+            aggregate_instances(conf, st("MASTER", "FAULT")),
+            Some(Vrrp::Fault)
+        );
+        assert_eq!(
+            aggregate_instances(conf, st("BACKUP", "FAULT")),
+            Some(Vrrp::Fault)
+        );
+        assert_eq!(
+            aggregate_instances(conf, |_| None),
+            None,
+            "nothing reported yet: unknown"
+        );
+        let one = |n: &str| (n == "PAT_ens18_51").then(|| "MASTER".to_string());
+        assert_eq!(
+            aggregate_instances(conf, one),
+            Some(Vrrp::Backup),
+            "a missing instance is BACKUP"
+        );
+        assert_eq!(
+            aggregate_instances("vrrp_sync_group G {\n}\n", st("MASTER", "MASTER")),
+            None
+        );
     }
 
     #[test]

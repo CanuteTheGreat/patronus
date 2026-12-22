@@ -336,6 +336,27 @@ to keepalived. Config: `/etc/patronus/ha-fence.conf` (key=value: `node`,
   the PD when wanted).
 - **Master WAN carrier loss.** Carrier gone for 2 s after bring-up: WAN down,
   keepalived stopped so the peer takes over, restarted as a backup 10 s later.
+- **No-owner recovery (2026-12-22).** The lab found a state in which both
+  members are alive and VRRP is healthy but nobody owns the WAN (alpha `backup`,
+  bravo `superseded`, no internet; 1 failback in ~13-27). Cause: keepalived runs
+  one notify process per instance at the same moment and the old script
+  aggregated the member state from a snapshot; the slower process published
+  last, so a member whose two instances were both MASTER kept a stale `BACKUP`
+  in `ha-state` for good. Two fixes: `ha-notify.sh` now records, aggregates
+  and publishes inside one `flock` section, and the controller no longer
+  trusts `ha-state` for fenced (ungrouped) members: it derives MASTER / FAULT /
+  BACKUP from the per-instance files every tick (`aggregate_instances`).
+  Belt and braces for any other cause (a crashed keepalived, a stuck
+  election): a **no-owner watchdog**. When both members are alive on the sync
+  link, neither holds the WAN and neither message says owner for
+  `NO_OWNER_MS` = **15 s**, the pair breaks the tie by itself: the winner (the
+  non-superseded member, else the lower node name) restarts keepalived clean, the
+  loser is held out as `superseded` (FAULT-held, priority 1) until the winner
+  owns. It never raises the WAN and never writes an owner phase: the WAN still
+  comes up only through the normal VRRP master + peer-released proof, so it
+  cannot create two owners. **Stated bound:** with both members running and in
+  contact over the sync link, a state without a WAN owner ends within **30 s**
+  (15 s detection + keepalived restart + VRRP election + release proof); one retry per 15 s while the cause persists.
 - **Peer sync protocol.** UDP port 3781 on the sync link, every 100 ms:
   `HAF1 node seq gen phase master wan_down tag`, `tag` = truncated SHA-256 of
   the shared secret and the body. A message older than 600 ms proves nothing.

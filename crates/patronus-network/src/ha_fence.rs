@@ -70,6 +70,9 @@ pub struct PeerView {
     /// ... and the peer wins the tie between two superseded members (higher generation, then
     /// the lower node name)
     pub peer_wins_tie: bool,
+    /// the peer is alive (fresh message) and does NOT hold the WAN: its WAN is down and it is not
+    /// owner. While this and our own "not owner" hold together, nobody owns the WAN.
+    pub alive_no_owner: bool,
 }
 
 impl State {
@@ -319,6 +322,14 @@ pub fn with_priority(conf: &str, prio: u8) -> String {
     o
 }
 
+/// The always-failing check that keeps a superseded member's instances in FAULT. A script of its own
+/// under /run/patronus, written by the controller before keepalived starts: keepalived (2.3.x, with
+/// `enable_script_security`) silently DISABLES a track script whose path crosses a symlink, and on a
+/// merged-/usr system `/bin/false` is `/usr/bin/false` behind the `/bin` symlink ("Disabling track
+/// script ... due to insecure"): the FAULT hold never worked there (kingscross lab, Dec 22).
+pub const HOLD_SCRIPT: &str = "/run/patronus/ha-superseded-check.sh";
+pub const HOLD_SCRIPT_BODY: &str = "#!/bin/sh\nexit 1\n";
+
 /// keepalived.conf of a superseded member: lowest priority, no preempt, and held in FAULT.
 ///
 /// Priority 1 alone is not enough: with no live master a superseded member still wins an instance
@@ -336,7 +347,7 @@ pub fn superseded_conf(conf: &str) -> String {
         // after global_defs (script_user / enable_script_security must be known when the script is
         // parsed, or keepalived silently disables it), before the first instance
         if !script_done && l.starts_with("vrrp_instance") {
-            o.push_str("vrrp_script patronus_superseded {\n    script \"/bin/false\"\n    interval 1\n    fall 1\n    init_fail\n}\n\n");
+            o.push_str(&format!("vrrp_script patronus_superseded {{\n    script \"{HOLD_SCRIPT}\"\n    interval 1\n    fall 1\n    init_fail\n}}\n\n"));
             script_done = true;
         }
         if t == "nopreempt" {
@@ -580,6 +591,11 @@ mod tests {
         // held in FAULT: the failing script is defined once and tracked by the instance
         assert_eq!(o.matches("vrrp_script patronus_superseded").count(), 1);
         assert!(o.contains("track_script {\n") && o.contains("init_fail"));
+        assert!(
+            o.contains(&format!("script \"{HOLD_SCRIPT}\"")),
+            "own script, not a path through the /bin symlink: {o}"
+        );
+        assert!(!o.contains("/bin/false"));
         let c2 = "vrrp_instance X {\n priority 160\n nopreempt\n}\n";
         assert_eq!(superseded_conf(c2).matches("nopreempt").count(), 1);
     }

@@ -915,21 +915,32 @@ mkdir -p \"$DIR\"
 # fenced members run ungrouped instances (a sync group makes keepalived ignore the generation
 # priority's weight): the member's state is MASTER only when every instance is, FAULT if any is
 KA=$DIR/ha-keepalived.conf
-if [ -r \"$KA\" ] && ! grep -q '^vrrp_sync_group' \"$KA\"; then
-    printf '%s\\n' \"$STATE\" > \"$DIR/ha-inst.$NAME\"
-    AGG=MASTER
-    for N in $(sed -n 's/^vrrp_instance \\([^ ]*\\) .*/\\1/p' \"$KA\"); do
-        S=$(cat \"$DIR/ha-inst.$N\" 2>/dev/null || echo BACKUP)
-        case \"$S\" in
-            MASTER) ;;
-            FAULT) AGG=FAULT ;;
-            *) [ \"$AGG\" = FAULT ] || AGG=BACKUP ;;
-        esac
-    done
-    STATE=$AGG
-fi
-printf '%s %s\\n' \"$STATE\" \"$(date +%s)\" > \"$DIR/ha-state.tmp\" && mv \"$DIR/ha-state.tmp\" \"$DIR/ha-state\"
-chmod 644 \"$DIR/ha-state\"
+# keepalived runs one notify process per instance, at the same moment: record + aggregate + publish
+# must be ONE critical section, or the process that computed from an older snapshot publishes last
+# and a member whose instances are all MASTER stays 'BACKUP' for good (kingscross lab, Dec 22:
+# nobody owned the WAN until a rollback). flock serialises them; without flock (not expected on
+# Gentoo, util-linux is in @system) the unlocked path is the old behaviour.
+STATE=$(
+    {{
+        command -v flock >/dev/null 2>&1 && flock 9
+        if [ -r \"$KA\" ] && ! grep -q '^vrrp_sync_group' \"$KA\"; then
+            printf '%s\\n' \"$STATE\" > \"$DIR/ha-inst.$NAME\"
+            AGG=MASTER
+            for N in $(sed -n 's/^vrrp_instance \\([^ ]*\\) .*/\\1/p' \"$KA\"); do
+                S=$(cat \"$DIR/ha-inst.$N\" 2>/dev/null || echo BACKUP)
+                case \"$S\" in
+                    MASTER) ;;
+                    FAULT) AGG=FAULT ;;
+                    *) [ \"$AGG\" = FAULT ] || AGG=BACKUP ;;
+                esac
+            done
+            STATE=$AGG
+        fi
+        printf '%s %s\\n' \"$STATE\" \"$(date +%s)\" > \"$DIR/ha-state.tmp\" && mv \"$DIR/ha-state.tmp\" \"$DIR/ha-state\"
+        chmod 644 \"$DIR/ha-state\"
+        printf '%s' \"$STATE\"
+    }} 9>\"$DIR/ha-notify.lock\"
+)
 if [ -x {ct_bin} ] && grep -q '^Sync' {ct_conf} 2>/dev/null; then
     CT=\"{ct_bin} -C {ct_conf}\"
     case \"$STATE\" in
@@ -1690,6 +1701,69 @@ mod tests {
             "{n}"
         );
         assert!(n.contains("/run/patronus"));
+    }
+
+    /// Dec 22 (kingscross lab, 1 in ~13 failbacks): keepalived runs one notify process per instance at the
+    /// same moment. The old script aggregated from a snapshot and the slower process published last, so a member
+    /// with every instance MASTER stayed BACKUP and nobody owned the WAN. Deterministic: the first process
+    /// sleeps between computing and publishing; the second starts 0.1 s later and finishes first.
+    #[test]
+    fn concurrent_notify_processes_cannot_publish_a_stale_aggregate() {
+        use std::process::{Command, Stdio};
+        if Command::new("sh")
+            .arg("-c")
+            .arg("command -v flock")
+            .stdout(Stdio::null())
+            .status()
+            .map(|s| !s.success())
+            .unwrap_or(true)
+        {
+            eprintln!("flock not installed: skipped");
+            return;
+        }
+        let d = std::env::temp_dir().join(format!("kx-notify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let dir = d.to_string_lossy().to_string();
+        std::fs::write(
+            d.join("ha-keepalived.conf"),
+            "vrrp_instance A {\n}\nvrrp_instance B {\n}\n",
+        )
+        .unwrap();
+        let mut script = render_notify()
+            .replace("DIR=/run/patronus", &format!("DIR={dir}"))
+            .replace(
+                &format!("FENCE={}", crate::ha_fence_ctl::CONF_FILE),
+                "FENCE=/nonexistent",
+            )
+            .replace(&format!("[ -x {CONNTRACKD_BIN} ]"), "false");
+        // widen the window between computing the aggregate and publishing it, for instance A only
+        assert!(script.contains("printf '%s %s\\n'"), "{script}");
+        script = script.replace(
+            "printf '%s %s\\n'",
+            "{ [ \"$NAME\" = A ] && sleep 0.4; }; printf '%s %s\\n'",
+        );
+        let path = d.join("notify.sh");
+        std::fs::write(&path, script).unwrap();
+        let run = |name: &str| {
+            Command::new("sh")
+                .args([path.to_str().unwrap(), "INSTANCE", name, "MASTER", "150"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut a = run("A");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let mut b = run("B");
+        a.wait().unwrap();
+        b.wait().unwrap();
+        let state = std::fs::read_to_string(d.join("ha-state")).unwrap();
+        assert!(
+            state.starts_with("MASTER "),
+            "both instances are MASTER, published: {state}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
