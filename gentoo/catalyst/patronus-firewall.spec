@@ -62,7 +62,7 @@ stage3/packages:
     # Utilities
     app-admin/sudo
     app-editors/vim
-    app-editors/nano
+    app-editors/neovim
     sys-process/htop
     sys-apps/pciutils
     sys-apps/usbutils
