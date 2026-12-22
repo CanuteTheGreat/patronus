@@ -1308,6 +1308,24 @@ impl InterfacesApplier {
         }
     }
 
+    /// The WAN device named by an installed fence binding (None without HA fencing).
+    fn fence_wan_dev() -> Option<String> {
+        std::fs::read_to_string("/etc/patronus/ha-fence.conf")
+            .ok()?
+            .lines()
+            .find_map(|l| l.strip_prefix("wan_dev=").map(|d| d.trim().to_string()))
+            .filter(|d| !d.is_empty())
+    }
+
+    /// Remove the plan's `ip link set dev DEV down` for the fence-controlled WAN.
+    fn keep_fence_link(dev: &str, plan: &mut Plan) {
+        plan.ops.retain(|op| {
+            !matches!(op, Op::Ip(args) if matches!(args.as_slice(),
+                [link, set, d, name, down] if link == "link" && set == "set"
+                && d == "dev" && name == dev && down == "down"))
+        });
+    }
+
     // Don't wait for DHCP client shutdown or unrelated LAN changes before
     // dropping the shared port. Keep the remaining operations in plan order.
     fn wan_down_first(cfg: &NetConfig, plan: &mut Plan) {
@@ -1342,7 +1360,7 @@ impl InterfacesApplier {
             names.push(p.parent.clone());
         }
         cfg.validate(&names)?;
-        let held = crate::ha_standby::hold_vrrp_wan(store).await?;
+        let held = crate::ha_standby::hold_vrrp_wan(store).await? && !crate::ha_standby::fence_owner_behind_gate();
         if held {
             Self::hold_wan(&mut cfg);
         }
@@ -1378,6 +1396,13 @@ impl InterfacesApplier {
             delegate_dhcp,
         });
         if held {
+            // The fence controller owns the admin state of its WAN: the independent quiet probe
+            // (and the passive sniffer) need the link up while this member is a held standby, and
+            // the egress gates already keep a non-owner silent. Drift repair must not take the
+            // link down under them every cycle.
+            if let Some(dev) = Self::fence_wan_dev() {
+                Self::keep_fence_link(&dev, &mut p);
+            }
             Self::wan_down_first(&cfg, &mut p);
         }
         Ok((cfg, kernel, p))
@@ -1540,6 +1565,20 @@ mod applier_tests {
         ));
         assert!(!already_gone(&add, "Error: ipv4: Address not found."));
         assert!(!already_gone(&del, "Operation not permitted"));
+    }
+    #[test]
+    fn a_held_fence_wan_keeps_its_link_state_but_other_links_still_go_down() {
+        let mut p = Plan {
+            ops: vec![
+                Op::Ip(vec!["link".into(), "set".into(), "dev".into(), "ens19".into(), "down".into()]),
+                Op::Ip(vec!["link".into(), "set".into(), "dev".into(), "wlan0".into(), "down".into()]),
+                Op::Ip(vec!["addr".into(), "flush".into(), "dev".into(), "ens19".into()]),
+            ],
+            warnings: vec![],
+        };
+        InterfacesApplier::keep_fence_link("ens19", &mut p);
+        assert_eq!(p.ops.len(), 2, "{:?}", p.ops);
+        assert!(!p.ops.iter().any(|o| matches!(o, Op::Ip(a) if a.last().map(String::as_str) == Some("down") && a.contains(&"ens19".to_string()))));
     }
     use crate::linkstate::KernelState;
     use crate::netconf::BridgeConfig;

@@ -29,6 +29,13 @@ pub enum HaSyncCommands {
         /// on or off
         state: String,
     },
+    /// Planned hand-over without a web login: `on` makes this member advertise the lowest priority so the peer
+    /// takes the VIPs (and, with the fence controller, the WAN); `off` gives the priority back (nopreempt: the
+    /// peer stays master). Writes the store and applies only the HA applier. The caller watches `ha-fence status`.
+    Maintenance {
+        /// on or off
+        state: String,
+    },
     /// Member service policy: passive, vrrp or off
     Standby {
         /// passive, vrrp or off
@@ -53,6 +60,21 @@ pub enum HaSyncCommands {
     Push {
         /// on or off
         state: String,
+    },
+    /// Apply a member's interface, virtual-IP and HA settings from a JSON file, through the typed store functions
+    /// (no web login). Writes the store only; run `patronus apply` afterwards. Idempotent: unknown keys are refused.
+    Configure {
+        /// JSON: {"interfaces":[{"name":"ens18","ipv4":["192.0.2.8/24"]}],"vips":[{"name":"gw","interface":"@lan",
+        /// "address":"192.0.2.1/24","vrid":51,"mode":"carp"}],"ha":{"enabled":false,"priority":150}}. Interface
+        /// objects overlay the stored row (only the keys given change).
+        #[arg(long)]
+        spec: PathBuf,
+        /// the VRRP password (1-8 chars) comes from stdin, never from the file or argv
+        #[arg(long)]
+        password_stdin: bool,
+        /// print what would change, write nothing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Push once now through the code the web pusher uses
     PushNow {
@@ -107,9 +129,112 @@ async fn apply_standby(store: &ConfigStore) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Spec {
+    #[serde(default)]
+    interfaces: Vec<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default)]
+    vips: Vec<ha::VipInput>,
+    #[serde(default)]
+    ha: Option<ha::SettingsInput>,
+}
+
+/// Overlay the keys of `patch` onto the stored interface row (new row when absent).
+fn overlay_iface(
+    cfg: &mut patronus_network::netconf::NetConfig,
+    patch: &serde_json::Map<String, serde_json::Value>,
+) -> anyhow::Result<String> {
+    let name = patch
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| anyhow!("interface entry without a name"))?
+        .to_string();
+    let mut cur = serde_json::to_value(cfg.iface_mut(&name).clone())?;
+    let obj = cur.as_object_mut().ok_or_else(|| anyhow!("interface row"))?;
+    for (k, v) in patch {
+        if !obj.contains_key(k) {
+            bail!("interface {name}: unknown key {k:?}");
+        }
+        obj.insert(k.clone(), v.clone());
+    }
+    *cfg.iface_mut(&name) = serde_json::from_value(cur)
+        .map_err(|x| anyhow!("interface {name}: {x}"))?;
+    Ok(name)
+}
+
+async fn configure(
+    store: &ConfigStore,
+    spec: PathBuf,
+    password_stdin: bool,
+    dry_run: bool,
+) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(&spec).with_context(|| format!("read {}", spec.display()))?;
+    let spec: Spec = serde_json::from_str(&text).context("spec")?;
+    let mut ha_in = spec.ha;
+    if password_stdin {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        let w = ha_in.get_or_insert_with(Default::default);
+        w.password = Some(line.trim().to_string());
+    }
+    let mut cfg = patronus_network::netconf::NetConfig::load(store).await.map_err(e)?;
+    let before = cfg.clone();
+    let mut names = Vec::new();
+    for p in &spec.interfaces {
+        names.push(overlay_iface(&mut cfg, p)?);
+    }
+    let mut existing: Vec<String> = std::fs::read_dir("/sys/class/net")
+        .map(|d| d.filter_map(|x| x.ok()).map(|x| x.file_name().to_string_lossy().to_string()).collect())
+        .unwrap_or_default();
+    existing.extend(before.interfaces.iter().map(|i| i.name.clone()));
+    cfg.validate(&existing).map_err(e)?;
+    let changed: Vec<&String> = names
+        .iter()
+        .filter(|n| before.interfaces.iter().find(|i| &i.name == *n) != cfg.interfaces.iter().find(|i| &i.name == *n))
+        .collect();
+    println!("interfaces changed: {}", if changed.is_empty() { "none".into() } else { changed.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") });
+    let have = ha::list_vips(store).await.map_err(e)?;
+    for v in &spec.vips {
+        let name = v.name.clone().ok_or_else(|| anyhow!("vip without a name"))?;
+        let id = have.iter().find(|h| h.name == name).map(|h| h.id);
+        println!("vip {name}: {}", if id.is_some() { "update" } else { "add" });
+    }
+    if let Some(h) = &ha_in {
+        let mut shown = serde_json::to_value(h)?;
+        if let Some(o) = shown.as_object_mut() {
+            if o.remove("password").is_some() {
+                o.insert("password".into(), json!("(set)"));
+            }
+        }
+        println!("ha: {shown}");
+    }
+    if dry_run {
+        println!("dry run: nothing written");
+        return Ok(());
+    }
+    store.snapshot("cli", "before ha-sync configure").await.map_err(e)?;
+    cfg.save(store).await.map_err(e)?;
+    for v in &spec.vips {
+        let name = v.name.clone().unwrap_or_default();
+        let id = have.iter().find(|h| h.name == name).map(|h| h.id);
+        ha::save_vip(store, id, v).await.map_err(e)?;
+    }
+    if let Some(h) = &ha_in {
+        ha::save_settings(store, h).await.map_err(e)?;
+    }
+    println!("store updated; run `patronus apply` to put it in force");
+    Ok(())
+}
+
 pub async fn run(action: HaSyncCommands, db: Option<PathBuf>) -> anyhow::Result<()> {
     let store = open_store(db.as_deref()).await?;
     match action {
+        HaSyncCommands::Configure {
+            spec,
+            password_stdin,
+            dry_run,
+        } => configure(&store, spec, password_stdin, dry_run).await?,
         HaSyncCommands::Status { json } => {
             let s = ha_sync::sync_settings(&store).await.map_err(e)?;
             let hs = ha::settings(&store).await.map_err(e)?;
@@ -171,6 +296,27 @@ pub async fn run(action: HaSyncCommands, db: Option<PathBuf>) -> anyhow::Result<
                 "configuration sync accept: {}",
                 if v { "on" } else { "off" }
             );
+        }
+        HaSyncCommands::Maintenance { state } => {
+            let on = match state.as_str() {
+                "on" => true,
+                "off" => false,
+                _ => return Err(anyhow!("state must be on or off")),
+            };
+            ha::save_settings(
+                &store,
+                &ha::SettingsInput {
+                    maintenance: Some(on),
+                    maintenance_auto: Some(false),
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(e)?;
+            if let Some(a) = registry().by_name("ha") {
+                a.apply(&store).await.map_err(|x| anyhow!("ha: {x}"))?;
+            }
+            println!("HA maintenance: {state}");
         }
         HaSyncCommands::Standby { mode } => {
             let m = standby_mode(&mode)?;

@@ -528,6 +528,18 @@ fn nft(script: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Forget the keepalived state files (the aggregate and the per-instance ones) before a restart.
+fn clear_ha_state() {
+    let _ = std::fs::remove_file("/run/patronus/ha-state");
+    if let Ok(d) = std::fs::read_dir("/run/patronus") {
+        for e in d.flatten() {
+            if e.file_name().to_string_lossy().starts_with("ha-inst.") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
 fn wan_link(dev: &str, up: bool) -> bool {
     Command::new("ip")
         .args(["link", "set", "dev", dev, if up { "up" } else { "down" }])
@@ -677,6 +689,78 @@ impl Drop for Sniffer {
     }
 }
 
+/// Non-blocking raw packet socket on one device (listen only; nothing is ever sent through it).
+pub struct RawListener {
+    fd: i32,
+}
+
+impl RawListener {
+    pub fn open(dev: &str) -> Option<Self> {
+        let name = std::ffi::CString::new(dev).ok()?;
+        // SAFETY: plain libc socket calls on a descriptor we own; closed in Drop.
+        unsafe {
+            let idx = libc::if_nametoindex(name.as_ptr());
+            if idx == 0 {
+                return None;
+            }
+            let fd = libc::socket(
+                libc::AF_PACKET,
+                libc::SOCK_RAW | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+                (libc::ETH_P_ALL as u16).to_be() as i32,
+            );
+            if fd < 0 {
+                return None;
+            }
+            let mut sll: libc::sockaddr_ll = std::mem::zeroed();
+            sll.sll_family = libc::AF_PACKET as u16;
+            sll.sll_protocol = (libc::ETH_P_ALL as u16).to_be();
+            sll.sll_ifindex = idx as i32;
+            if libc::bind(
+                fd,
+                &sll as *const _ as *const libc::sockaddr,
+                std::mem::size_of::<libc::sockaddr_ll>() as u32,
+            ) < 0
+            {
+                libc::close(fd);
+                return None;
+            }
+            Some(Self { fd })
+        }
+    }
+
+    /// Hand every pending frame to `f(frame, outgoing)`.
+    pub fn drain(&self, mut f: impl FnMut(&[u8], bool)) {
+        let mut buf = [0u8; 2048];
+        for _ in 0..512 {
+            // SAFETY: recvfrom into a local buffer, sockaddr_ll zeroed and sized.
+            let (n, pkttype) = unsafe {
+                let mut sll: libc::sockaddr_ll = std::mem::zeroed();
+                let mut len = std::mem::size_of::<libc::sockaddr_ll>() as u32;
+                let n = libc::recvfrom(
+                    self.fd,
+                    buf.as_mut_ptr() as *mut _,
+                    buf.len(),
+                    0,
+                    &mut sll as *mut _ as *mut libc::sockaddr,
+                    &mut len,
+                );
+                (n, sll.sll_pkttype)
+            };
+            if n < 0 {
+                break;
+            }
+            f(&buf[..n as usize], pkttype == libc::PACKET_OUTGOING);
+        }
+    }
+}
+
+impl Drop for RawListener {
+    fn drop(&mut self) {
+        // SAFETY: fd is ours.
+        unsafe { libc::close(self.fd) };
+    }
+}
+
 /// Run the controller until killed. Returns only on a fatal setup error.
 pub fn run(conf: Conf) -> Result<(), String> {
     let _ = std::fs::remove_file(READY);
@@ -764,6 +848,7 @@ pub fn run(conf: Conf) -> Result<(), String> {
             false
         } else {
             if tracker.silent_for_fence(now)
+                && c.st.phase != Phase::Owner
                 && now.saturating_sub(probe_started) > 500
                 && !probe_running.swap(true, SeqCst)
             {
@@ -843,7 +928,7 @@ pub fn run(conf: Conf) -> Result<(), String> {
                 }
                 Action::StopKeepalived => {
                     sh(&conf.keepalived_stop);
-                    let _ = std::fs::remove_file("/run/patronus/ha-state");
+                    clear_ha_state();
                     log("KEEPALIVED_STOP");
                 }
                 Action::StartKeepalived { superseded } => {
@@ -856,7 +941,7 @@ pub fn run(conf: Conf) -> Result<(), String> {
                     let _ = std::fs::create_dir_all("/run/patronus");
                     let _ = std::fs::write("/run/patronus/ha-keepalived.conf", out);
                     sh(&conf.keepalived_stop);
-                    let _ = std::fs::remove_file("/run/patronus/ha-state");
+                    clear_ha_state();
                     sh(&conf.keepalived_start);
                     log(&format!("KEEPALIVED_START superseded={superseded}"));
                 }

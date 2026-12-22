@@ -4,6 +4,8 @@ command=/usr/bin/patronus
 command_args="ha-fence run"
 supervisor=supervise-daemon
 respawn_delay=1
+output_log=/var/log/patronus/ha-fence.log
+error_log=/var/log/patronus/ha-fence.log
 
 depend() {
     need localmount

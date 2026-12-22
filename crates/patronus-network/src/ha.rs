@@ -720,6 +720,22 @@ pub fn render_keepalived(
     track: &[String],
     local_for: &dyn Fn(&str, bool) -> Option<IpAddr>,
 ) -> Result<String> {
+    render_keepalived_with(s, vips, router_id, track, local_for, true)
+}
+
+/// `grouped=false` (ha-fence): no `vrrp_sync_group`. keepalived ignores a tracked file's weight for
+/// an instance in a sync group and puts the instance into FAULT for ANY non-zero value
+/// ("ignoring weight from tracked file due to SYNC group"), which is exactly what the generation
+/// priority needs to write. Each instance carries the notify script instead; the script
+/// aggregates the instance states (MASTER only when every instance is) like the group did.
+pub fn render_keepalived_with(
+    s: &Settings,
+    vips: &[ResolvedVip],
+    router_id: &str,
+    track: &[String],
+    local_for: &dyn Fn(&str, bool) -> Option<IpAddr>,
+    grouped: bool,
+) -> Result<String> {
     let prio = if s.maintenance {
         MAINTENANCE_PRIORITY
     } else {
@@ -793,7 +809,14 @@ pub fn render_keepalived(
         for v in g {
             o.push_str(&format!("        {} dev {}\n", v.net, v.dev));
         }
-        o.push_str("    }\n}\n\n");
+        o.push_str("    }\n");
+        if !grouped {
+            o.push_str(&format!("    notify {NOTIFY_SCRIPT}\n"));
+        }
+        o.push_str("}\n\n");
+    }
+    if !grouped {
+        return Ok(o.trim_end().to_string() + "\n");
     }
     o.push_str("vrrp_sync_group PATRONUS {\n    group {\n");
     for n in &names {
@@ -879,6 +902,7 @@ pub fn render_notify() -> String {
         "#!/bin/sh
 # {marker} (HA). keepalived calls: ha-notify.sh GROUP|INSTANCE NAME STATE PRIORITY
 STATE=\"$3\"
+NAME=\"$2\"
 # WAN exclusivity (ha-fence): any role but MASTER takes the shared-MAC WAN down FIRST, before
 # anything else runs; the controller then decides whether it may come back up
 FENCE={fence_conf}
@@ -888,6 +912,22 @@ if [ \"$STATE\" != MASTER ] && [ -r \"$FENCE\" ]; then
 fi
 DIR=/run/patronus
 mkdir -p \"$DIR\"
+# fenced members run ungrouped instances (a sync group makes keepalived ignore the generation
+# priority's weight): the member's state is MASTER only when every instance is, FAULT if any is
+KA=$DIR/ha-keepalived.conf
+if [ -r \"$KA\" ] && ! grep -q '^vrrp_sync_group' \"$KA\"; then
+    printf '%s\\n' \"$STATE\" > \"$DIR/ha-inst.$NAME\"
+    AGG=MASTER
+    for N in $(sed -n 's/^vrrp_instance \\([^ ]*\\) .*/\\1/p' \"$KA\"); do
+        S=$(cat \"$DIR/ha-inst.$N\" 2>/dev/null || echo BACKUP)
+        case \"$S\" in
+            MASTER) ;;
+            FAULT) AGG=FAULT ;;
+            *) [ \"$AGG\" = FAULT ] || AGG=BACKUP ;;
+        esac
+    done
+    STATE=$AGG
+fi
 printf '%s %s\\n' \"$STATE\" \"$(date +%s)\" > \"$DIR/ha-state.tmp\" && mv \"$DIR/ha-state.tmp\" \"$DIR/ha-state\"
 chmod 644 \"$DIR/ha-state\"
 if [ -x {ct_bin} ] && grep -q '^Sync' {ct_conf} 2>/dev/null; then
@@ -1209,8 +1249,10 @@ impl HaApplier {
                     "fence requires all VRRP instances on its LAN and independent sync".into(),
                 ));
             }
-            // A fenced standby's WAN is intentionally down. Tracking it would hold VRRP in FAULT.
-            track.retain(|d| d != &wan);
+            // A fenced standby's WAN is intentionally down, and a spare uplink (a passthrough Wi-Fi
+            // radio with no carrier) is none of VRRP's business: tracking either holds VRRP in
+            // FAULT. The fence controller owns every WAN decision; VRRP follows only the LAN.
+            track.retain(|d| d == &lan);
             binding = Some(text);
         } else if lan::is_managed(&self.env, FENCE) {
             return Err(Error::Config(
@@ -1221,7 +1263,7 @@ impl HaApplier {
         let fence = std::fs::read_to_string(self.env.path(crate::ha_fence::FENCE_FILE))
             .map(|t| crate::ha_fence::State::parse(&t))
             .unwrap_or_default();
-        let ka = render_keepalived(
+        let ka = render_keepalived_with(
             &crate::ha_fence::effective_settings(&s, &fence),
             &carp,
             if hostname.is_empty() {
@@ -1231,6 +1273,7 @@ impl HaApplier {
             },
             &track,
             &|dev, v6| self.own_addr(dev, v6, &carp),
+            binding.is_none(),
         )?;
         let ct = if s.sync {
             let spec = s.sync_interface.clone().unwrap_or_default();
@@ -1546,13 +1589,27 @@ mod tests {
     }
 
     #[test]
+    fn ungrouped_render_puts_notify_on_every_instance_and_has_no_sync_group() {
+        let vips = [
+            rv("gw", "eth1", "192.168.50.254/24", 51),
+            rv("gw6", "eth1", "fd00::1/64", 52),
+        ];
+        let c = render_keepalived_with(&settings_on(), &vips, "x", &[], &|_, v6| if v6 { None } else { Some("192.168.50.2".parse().unwrap()) }, false).unwrap();
+        assert!(!c.contains("vrrp_sync_group"), "{c}");
+        assert_eq!(c.matches("notify /etc/patronus/ha-notify.sh").count(), 2, "{c}");
+        assert!(c.contains("track_file {"), "{c}");
+        let g = render_keepalived(&settings_on(), &vips, "x", &[], &|_, v6| if v6 { None } else { Some("192.168.50.2".parse().unwrap()) }).unwrap();
+        assert!(g.contains("vrrp_sync_group PATRONUS"), "{g}");
+    }
+
+    #[test]
     fn maintenance_mode_and_nopreempt_change_the_advert() {
         let vips = [rv("gw", "eth1", "192.168.50.254/24", 51)];
         let mut s = settings_on();
         s.peer = None;
         s.maintenance = true;
         s.preempt = false;
-        let c = render_keepalived(&s, &vips, "x", &[], &|_, _| None).unwrap();
+        let c = render_keepalived(&s, &vips, "x", &[], &|_, v6| if v6 { None } else { Some("192.168.50.2".parse().unwrap()) }).unwrap();
         assert!(
             c.contains(&format!("priority {MAINTENANCE_PRIORITY}")),
             "{c}"
@@ -2034,6 +2091,11 @@ mod tests {
         );
         assert!(!log(&t).iter().any(|l| l == "restart keepalived"));
         assert!(!testutil::read(&t, KEEPALIVED_CONF).contains("rtr-wan"));
+        // a sync group would make keepalived ignore the generation priority's weight (FAULT)
+        assert!(!testutil::read(&t, KEEPALIVED_CONF).contains("vrrp_sync_group"));
+        assert!(testutil::read(&t, KEEPALIVED_CONF).contains("notify /etc/patronus/ha-notify.sh"));
+        // VRRP follows only the LAN a fenced member serves, never a spare or held uplink
+        assert!(testutil::read(&t, KEEPALIVED_CONF).contains("track_interface {\n        rtr-lan\n    }"));
         assert_eq!(
             std::fs::metadata(t.env.path(FENCE)).unwrap().mode() & 0o777,
             0o600

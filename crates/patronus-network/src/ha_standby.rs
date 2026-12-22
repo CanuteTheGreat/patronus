@@ -145,6 +145,29 @@ pub(crate) async fn hold_vrrp_wan(store: &ConfigStore) -> Result<bool> {
     Ok(mode.as_deref().map(str::trim) == Some(VRRP) && !owns_vips(store, &LanEnv::system()).await)
 }
 
+/// True while the ha-fence controller has made this member the WAN owner and its egress gate is
+/// installed. The owner's WAN must come up through the product's own interface plan (the DHCP
+/// client instance, the MAC and the IAID are created by the applier, not by a site hook), before
+/// the VIPs, READY and the services that depend on its lease can exist. A stale owner record
+/// without the gate (a reboot) never counts: the gate tables only exist while a controller
+/// installed them.
+#[cfg(not(feature = "ha"))]
+pub fn fence_owner_behind_gate() -> bool {
+    false
+}
+
+#[cfg(feature = "ha")]
+pub fn fence_owner_behind_gate() -> bool {
+    let owner = std::fs::read_to_string(crate::ha_fence::FENCE_FILE)
+        .map(|t| crate::ha_fence::State::parse(&t).phase == crate::ha_fence::Phase::Owner)
+        .unwrap_or(false);
+    owner
+        && std::process::Command::new("nft")
+            .args(["list", "table", "netdev", "patronus_ha_fence"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+}
+
 pub async fn held_for(store: &ConfigStore, name: &str) -> bool {
     match lan::get_setting(store, KEY).await {
         Err(_) => true,
