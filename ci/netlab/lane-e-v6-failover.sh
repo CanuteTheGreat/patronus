@@ -309,7 +309,15 @@ scenario() { # BACKEND: failover, withdrawn prefix, failback
   wait_for "[${be}] the client's address of the lost prefix is deprecated (stays unused)" 10 client_p1_deprecated
   # settled: more connections never carry the wrong source into the backup's provider filter
   d1=$(bcp38_drops nl-isp2); d1=${d1:-0}
-  for _ in 1 2 3 4 5 6; do client_uses "$P2" || fail "[${be}] connection through the backup failed"; done
+  # a connection that gets no answer at all (one 3 s curl timeout on a loaded shared runner, run 8862 dnsmasq) is retried up to 3 times;
+  # a connection that DOES arrive from any source other than the backup's prefix fails at once, and the provider's source-filter drop
+  # counter below still has to stay flat, so a real wrong-source regression is not masked
+  for _ in 1 2 3 4 5 6; do
+    s=""
+    for try in 1 2 3; do s=$(v6_src) && [ -n "$s" ] && break; s=""; sleep 1; done
+    [ -n "$s" ] || fail "[${be}] connection through the backup failed (no answer after 3 tries)"
+    case "$s" in "$P2"*) ;; *) fail "[${be}] connection through the backup came from $s, not the backup's prefix" ;; esac
+  done
   [ "$(bcp38_drops nl-isp2)" = "$d1" ] || fail "[${be}] the backup's provider dropped packets with a foreign source after the prefix had moved"
   nl_ok "[${be}] six more connections: all from the backup's prefix, none dropped by the provider's source filter"
 
