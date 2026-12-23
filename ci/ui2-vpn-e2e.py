@@ -347,6 +347,12 @@ def run(pw, bname):
     ssecs = int(re.match(r"(\d+)", lastc).group(1)) * (60 if "min" in lastc else 1) if re.match(r"\d+", lastc) else -999
     fig("site last contact (seconds, within 25 s)", ssecs, sage, ok=abs(ssecs - sage) <= 25)
     fig("site address (their VPN address)", page.locator("[data-testid=site-row]").locator("td").nth(3).inner_text().strip(), sips.split()[-1] if sips.split() else "", ok=page.locator("[data-testid=site-row]").locator("td").nth(3).inner_text().strip() in sips)
+    page.locator("[data-testid=site-row]").locator("[data-testid=site-edit]").click()
+    page.wait_for_selector("[data-testid=site-edit-drawer]")
+    page.fill("#x-nets", "192.168.7.0/24, 192.168.8.0/24")
+    page.click("[data-testid=site-edit-save]")
+    page.wait_for_selector("[data-testid=site-edit-drawer]", state="detached", timeout=15000)
+    check("site-to-site: editing the networks reaches the real interface", "192.168.8.0/24" in rsh("wg show wg0 allowed-ips"), rsh("wg show wg0 allowed-ips"))
     if bname == "chromium":
         three(page, "vpn-sites")
     page.locator("[data-testid=site-row]").locator("[data-testid=site-del]").click()
@@ -374,6 +380,13 @@ def run(pw, bname):
     fig("IPsec remote address", "203.0.113.10" in irow, "203.0.113.10" in out)
     fig("IPsec remote network", "192.168.60.0/24" in irow, "192.168.60.0/24" in out)
     fig("IPsec local network loaded into strongSwan", "192.168.50.0/24" in out, True)
+    page.locator("[data-testid=site-row]").locator("[data-testid=site-edit]").click()
+    page.wait_for_selector("[data-testid=site-edit-drawer]")
+    page.fill("#x-nets", "192.168.61.0/24")
+    page.click("[data-testid=site-edit-save]")
+    page.wait_for_selector("[data-testid=site-edit-drawer]", state="detached", timeout=30000)
+    rc, out2 = sh("swanctl --list-conns 2>&1", 30)
+    check("IPsec: editing their network reaches strongSwan", "192.168.61.0/24" in out2, out2[-300:])
     if bname == "chromium":
         three(page, "vpn-sites-ipsec")
     page.locator("[data-testid=site-row]").locator("[data-testid=site-del]").click()
