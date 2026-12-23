@@ -45,7 +45,20 @@ struct SvcTemplate {
     blurb: String,
 }
 
-async fn page(Path(slug): Path<String>, me: crate::auth::AuthUser) -> Response {
+async fn page(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    Path(slug): Path<String>,
+    me: crate::auth::AuthUser,
+) -> Response {
+    #[cfg(feature = "ui-v2")]
+    if (slug == "l2tp" || slug == "openvpn")
+        && crate::ui2::wants(&state, &headers, &uri, Some(&me.session)).await
+    {
+        return axum::response::Redirect::to(&format!("/vpn/other#{slug}")).into_response();
+    }
+    let _ = (&state, &headers, &uri);
     let Some(m) = patronus_network::svc::find(&slug) else {
         if slug == "guest" {
             let ap = crate::routes::api::wifi::role() == crate::routes::api::setup::DeviceRole::Ap;

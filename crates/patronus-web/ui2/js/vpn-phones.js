@@ -13,7 +13,7 @@
   }
   function warn(d) {
     var h = '';
-    if (d.wan && d.wan.private) h += P.banner('warn', ic('alert', 'sm') + '<span><b>The internet address of this router (' + esc(d.wan.address) + ') is a private one.</b> A phone away from home cannot reach it directly: this router is probably behind another router or a carrier. Forward UDP from that router, or use the <a href="/vpn?ui=1">inbound relay</a>.</span>');
+    if (d.wan && d.wan.private) h += P.banner('warn', ic('alert', 'sm') + '<span><b>The internet address of this router (' + esc(d.wan.address) + ') is a private one.</b> A phone away from home cannot reach it directly: this router is probably behind another router or a carrier. Forward UDP from that router, or use the <a href="/vpn/relay">relay</a>.</span>');
     if (d.wg_error) h += P.banner('bad', ic('alert', 'sm') + '<span>Live state is not available: ' + esc(d.wg_error) + '. The table shows what is configured, not who is connected.</span>');
     return h;
   }
@@ -33,8 +33,7 @@
     h += cards(d);
     if (!d.devices.length) h += '<div class="card">' + P.empty('qr', 'No phones or laptops yet', 'Add one and scan a QR code with the WireGuard app. The router makes the keys, the address and the firewall rules for you.', V.canModify() ? '<a class="btn pri" href="/vpn/add">Add a phone or laptop</a>' : '') + '</div>';
     else h += '<div class="tw"><table class="stack" data-testid="devices"><thead><tr><th>Device</th><th>Status</th><th>VPN address</th><th class="hp">Can reach</th><th class="hp">Last contact</th><th class="hp num">Sent / received by the device</th><th></th></tr></thead><tbody>' + d.devices.map(function (x) { return row(x, d.now); }).join('') + '</tbody></table></div>';
-    if (d.wg_sites.length) h += '<div class="hint" style="margin-top:10px">' + d.wg_sites.length + ' other WireGuard peer' + (d.wg_sites.length > 1 ? 's' : '') + ' (added with their own key, for example another router) are not listed here. They are old-screen items for now: <a href="/vpn?ui=1">open the previous VPN page</a>.</div>';
-    h += '<div class="hint" style="margin-top:10px">Site-to-site tunnels, IPsec, OpenVPN, L2TP and the relay are on the <a href="/vpn?ui=1">previous VPN page</a> until their new pages land. Changes here are live at once.</div>';
+    if (d.wg_sites.length) h += '<div class="hint" style="margin-top:10px">' + d.wg_sites.length + ' other WireGuard peer' + (d.wg_sites.length > 1 ? 's' : '') + ' (another router, or a device with its own key) are on <a href="/vpn/sites">Site-to-site</a>.</div>';
     root.innerHTML = h; P.table.label(root);
   }
   function find(id) { return last && last.devices.filter(function (x) { return String(x.id) === String(id); })[0]; }
