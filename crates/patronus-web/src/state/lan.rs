@@ -462,7 +462,9 @@ mod dhcp_impl {
             let what = format!("DHCP pool on {}", p.interface);
             let snap = self.begin(&what).await?;
             let id = dhcp::upsert_pool(&self.store, id, &p).await.map_err(e)?;
-            self.commit(&what, snap, &["dhcp"]).await?;
+            // a pool also makes the router that network's resolver and opens DHCP/DNS to it in the firewall
+            self.commit(&what, snap, &["dhcp", "dns", "firewall"])
+                .await?;
             Ok(id)
         }
 
@@ -471,7 +473,7 @@ mod dhcp_impl {
             let what = format!("delete DHCP pool {id}");
             let snap = self.begin(&what).await?;
             dhcp::delete_pool(&self.store, id).await.map_err(e)?;
-            self.commit(&what, snap, &["dhcp"]).await
+            self.commit(&what, snap, &["dhcp", "dns", "firewall"]).await
         }
 
         pub async fn add_static(&self, pool_id: i64, i: dhcp::StaticInput) -> anyhow::Result<i64> {
