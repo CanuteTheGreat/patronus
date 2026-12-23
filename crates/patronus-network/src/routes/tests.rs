@@ -359,6 +359,7 @@ fn wlan_with(up: bool, oper: &str, dynamic_lease: bool) -> KernelState {
             addrs: vec![crate::linkstate::KAddr {
                 net: "10.42.0.106/24".parse().unwrap(),
                 dynamic: dynamic_lease,
+                noprefixroute: false,
                 scope: "global".into(),
             }],
             ..Default::default()
@@ -2156,4 +2157,73 @@ async fn failback_ramp_is_validated_and_stored() {
             .failback_ramp,
         60
     );
+}
+
+#[tokio::test]
+async fn a_failed_over_wan_loses_its_tracked_connections_and_only_those() {
+    let s = store().await;
+    save_gateway(&s, None, &gi("WAN1", "@wan").validated().unwrap())
+        .await
+        .unwrap();
+    let mut g2 = gi("WAN2", "@opt1");
+    g2.monitor_ip = Some("9.9.9.9".into());
+    save_gateway(&s, None, &g2.validated().unwrap())
+        .await
+        .unwrap();
+    let prober = Arc::new(FakeProber(Mutex::new(BTreeMap::from([
+        ("198.51.100.1".parse().unwrap(), 2.0),
+        ("9.9.9.9".parse().unwrap(), 30.0),
+    ]))));
+    let cmd = Arc::new(FakeCmd {
+        addrs: r#"[
+ {"ifindex":2,"ifname":"wan1","addr_info":[{"family":"inet","local":"198.51.100.2","prefixlen":24,"scope":"global"}]},
+ {"ifindex":3,"ifname":"wan2","addr_info":[{"family":"inet","local":"203.0.113.2","prefixlen":24,"scope":"global"}]}
+]"#
+        .into(),
+        ..fake()
+    });
+    let mut m = Monitor::new(
+        Arc::new(CountingApplier::default()),
+        cmd.clone(),
+        prober.clone(),
+    );
+    for _ in 0..3 {
+        m.tick(&s).await.unwrap();
+    }
+    let flushes = |c: &FakeCmd| -> Vec<String> {
+        c.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.starts_with("conntrack"))
+            .cloned()
+            .collect()
+    };
+    assert!(flushes(&cmd).is_empty(), "nothing failed yet");
+    // WAN1 goes silent
+    prober
+        .0
+        .lock()
+        .unwrap()
+        .remove(&"198.51.100.1".parse().unwrap());
+    for _ in 0..6 {
+        m.tick(&s).await.unwrap();
+    }
+    assert_eq!(m.states()["WAN1"].state, GwState::Down);
+    let f = flushes(&cmd);
+    assert!(
+        f.contains(&"conntrack -D --reply-dst 198.51.100.2".to_string())
+            && f.contains(&"conntrack -D --dst 198.51.100.2".to_string()),
+        "{f:?}"
+    );
+    assert!(
+        f.iter().all(|l| !l.contains("203.0.113.2")),
+        "the working WAN2 keeps its flows: {f:?}"
+    );
+    // once, at the transition, not on every tick
+    let n = f.len();
+    for _ in 0..3 {
+        m.tick(&s).await.unwrap();
+    }
+    assert_eq!(flushes(&cmd).len(), n);
 }

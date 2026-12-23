@@ -483,12 +483,32 @@ impl<'a> Planner<'a> {
         if self.created.contains(master) {
             return;
         }
+        // Only ports Patronus could have enslaved itself: a radio (hostapd adds its access-point interface to the bridge on its own)
+        // and the virtual ports of other owners (VM taps, container veths, tunnels) are not ours to release. Taking them out of
+        // the bridge stopped the access point forwarding after any interface edit (audit 2026-12-22, HP-033).
         let extra: Vec<String> = self
             .inp
             .kernel
             .links
             .values()
             .filter(|l| l.master.as_deref() == Some(master) && !members.contains(&l.name))
+            .filter(|l| {
+                !l.wireless
+                    && !matches!(
+                        l.kind.as_deref(),
+                        Some(
+                            "veth"
+                                | "tun"
+                                | "tap"
+                                | "wlan"
+                                | "macvtap"
+                                | "vxlan"
+                                | "gre"
+                                | "gretap"
+                                | "wireguard"
+                        )
+                    )
+            })
             .map(|l| l.name.clone())
             .collect();
         for e in extra {
@@ -568,20 +588,25 @@ impl<'a> Planner<'a> {
         v6: bool,
         keep_dynamic: bool,
     ) {
-        let have: Vec<(ipnetwork::IpNetwork, bool)> = self
+        // (address, dynamic, replace): `replace` = must be added again to be ours. A DHCP lease (finite lifetime) and, for IPv4, a
+        // `noprefixroute` address (dhcpcd's own `static ip_address=`) both leave the connected route to dhcpcd: it vanishes at
+        // dhcpcd's next config reload or carrier event while the address stays, and the LAN subnet is then unreachable.
+        let have: Vec<(ipnetwork::IpNetwork, bool, bool)> = self
             .klink(dev)
             .map(|k| {
                 if v6 {
-                    k.v6_global().map(|a| (a.net, a.dynamic)).collect()
+                    k.v6_global()
+                        .map(|a| (a.net, a.dynamic, a.dynamic))
+                        .collect()
                 } else {
                     k.v4()
                         .filter(|a| a.scope != "host")
-                        .map(|a| (a.net, a.dynamic))
+                        .map(|a| (a.net, a.dynamic, a.dynamic || a.noprefixroute))
                         .collect()
                 }
             })
             .unwrap_or_default();
-        for (a, dynamic) in &have {
+        for (a, dynamic, _) in &have {
             // lane G: HA virtual IPs / aliases are the HA applier's
             let foreign = self
                 .inp
@@ -594,9 +619,9 @@ impl<'a> Planner<'a> {
             }
         }
         for a in want {
-            match have.iter().find(|(h, _)| h == a) {
+            match have.iter().find(|(h, _, _)| h == a) {
                 None => self.push(ip(&["addr", "add", &a.to_string(), "dev", dev])),
-                Some((_, true)) => {
+                Some((_, _, true)) => {
                     // The address is there but it is a DHCP lease (finite lifetime, added `noprefixroute` by dhcpcd, which also
                     // owned the connected route): a static entry must be permanent and carry its own prefix route. Taking an
                     // interface over from a DHCP client used to leave exactly this address behind, and the gateway route then
@@ -1685,6 +1710,28 @@ mod applier_tests {
     }
 
     #[test]
+    fn a_static_address_dhcpcd_added_with_noprefixroute_is_added_again() {
+        // dhcpcd's `static ip_address=` entry: permanent but noprefixroute, the connected route is dhcpcd's (proto dhcp) and goes
+        // when dhcpcd reloads its config at the next carrier event (audit HP-004: LAN subnet unreachable, replies left by the WAN).
+        let addrs = r#"[
+ {"ifindex":2,"ifname":"eth0","addr_info":[{"family":"inet","local":"10.0.0.5","prefixlen":24,"scope":"global","noprefixroute":true,"valid_life_time":4294967295}]}
+]"#;
+        let k = KernelState::parse(LINKS, addrs).unwrap();
+        let mut c = NetConfig::default();
+        let i = c.iface_mut("eth0");
+        i.ipv4_mode = V4Mode::Static;
+        i.ipv4 = vec!["10.0.0.5/24".parse().unwrap()];
+        let l = lines(&run(&c, &k, &[]));
+        let del = l
+            .iter()
+            .position(|x| x == "ip addr del 10.0.0.5/24 dev eth0");
+        let add = l
+            .iter()
+            .position(|x| x == "ip addr add 10.0.0.5/24 dev eth0");
+        assert!(del.is_some() && add.is_some() && del < add, "{l:?}");
+    }
+
+    #[test]
     fn vrrp_backup_drops_only_the_cable_port() {
         let mut c = NetConfig::default();
         c.iface_mut("eth0").ipv4_mode = V4Mode::Dhcp;
@@ -1808,6 +1855,39 @@ mod applier_tests {
         );
         c.bonds[0].enabled = false;
         assert_eq!(InterfacesApplier::owned_interfaces(&c, true), vec!["eth2"]);
+    }
+
+    #[test]
+    fn an_interface_apply_does_not_pull_foreign_ports_out_of_a_bridge() {
+        // br0 is ours with one configured member (eth2). hostapd's radio (wlan0), a VM's tap (a veth here) and a stale physical
+        // port (eth1) are all enslaved to it. Only the stale physical port is ours to release (audit HP-033: the access point
+        // left its bridge and stopped forwarding after any interface edit).
+        let links = r#"[
+ {"ifindex":4,"ifname":"eth2","flags":["UP"],"mtu":1500,"operstate":"UP","link_type":"ether","master":"br0"},
+ {"ifindex":3,"ifname":"eth1","flags":["UP"],"mtu":1500,"operstate":"UP","link_type":"ether","master":"br0"},
+ {"ifindex":7,"ifname":"wlan0","flags":["UP"],"mtu":1500,"operstate":"UP","link_type":"ether","master":"br0"},
+ {"ifindex":8,"ifname":"vnet0","flags":["UP"],"mtu":1500,"operstate":"UP","link_type":"ether","master":"br0","linkinfo":{"info_kind":"veth"}},
+ {"ifindex":9,"ifname":"br0","flags":["UP"],"mtu":1500,"operstate":"UP","link_type":"ether","ifalias":"patronus","linkinfo":{"info_kind":"bridge","info_data":{"stp_state":0}}}
+]"#;
+        let mut k = KernelState::parse(links, "[]").unwrap();
+        k.links.get_mut("wlan0").unwrap().wireless = true;
+        let mut c = NetConfig::default();
+        c.bridges.push(BridgeConfig {
+            name: "br0".into(),
+            stp: false,
+            members: vec!["eth2".into()],
+            enabled: true,
+            description: None,
+        });
+        let l = lines(&run(&c, &k, &[]));
+        assert!(
+            l.contains(&"ip link set dev eth1 nomaster".to_string()),
+            "{l:?}"
+        );
+        assert!(
+            !l.iter().any(|x| x.contains("wlan0") || x.contains("vnet0")),
+            "foreign ports must stay in the bridge: {l:?}"
+        );
     }
 
     #[test]

@@ -689,13 +689,28 @@ struct Served {
     nets: Vec<String>,
 }
 
+/// Devices of the enabled DHCP pools (their interface spec resolved).
+async fn dhcp_served_devices(store: &ConfigStore) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in crate::dhcp::list_pools(store).await.unwrap_or_default() {
+        if p.enabled {
+            out.extend(
+                lan::resolve_iface(store, &p.interface)
+                    .await
+                    .unwrap_or_default(),
+            );
+        }
+    }
+    out
+}
+
 async fn served(
     store: &ConfigStore,
     env: &LanEnv,
     s: &DnsSettings,
     rep: &mut ApplyReport,
 ) -> Result<Served> {
-    let all = env.addrs()?;
+    let mut all = env.addrs()?;
     let mut devs = Vec::new();
     for spec in &s.interfaces {
         let d = lan::resolve_iface(store, spec).await?;
@@ -706,8 +721,39 @@ async fn served(
         }
         devs.extend(d);
     }
+    // a network the router hands addresses to (a DHCP pool, e.g. a new VLAN) is told to use the router as its resolver: serve it
+    devs.extend(dhcp_served_devices(store).await);
     devs.sort();
     devs.dedup();
+    // addresses the store gives these ports that are not on them yet (first boot pass before the network is up, a fresh install):
+    // `ip-freebind` lets unbound listen on them anyway. Without this a fresh install's resolver served loopback only until a manual apply.
+    for ic in crate::netconf::NetConfig::load(store)
+        .await
+        .map(|c| c.interfaces)
+        .unwrap_or_default()
+        .iter()
+        .filter(|i| i.enabled && devs.contains(&i.name))
+    {
+        let configured = ic
+            .ipv4
+            .iter()
+            .filter(|_| ic.ipv4_mode == crate::netconf::V4Mode::Static)
+            .chain(
+                ic.ipv6
+                    .iter()
+                    .filter(|_| ic.ipv6_mode == crate::netconf::V6Mode::Static),
+            );
+        for n in configured {
+            let a = lan::IfAddr {
+                ifname: ic.name.clone(),
+                addr: n.ip(),
+                prefix: n.prefix(),
+            };
+            if !all.contains(&a) {
+                all.push(a);
+            }
+        }
+    }
     let mine: Vec<&lan::IfAddr> = all
         .iter()
         .filter(|a| devs.contains(&a.ifname))
@@ -746,7 +792,11 @@ pub fn render_unbound(
     dnssec: bool,
 ) -> String {
     let mut c = lan::header("#", "Unbound DNS resolver");
+    // query logging (`log_queries`): Unbound writes one line per query to syslog; it was only honoured in forwarder mode (dnsmasq)
     c.push_str("server:\n    verbosity: 1\n    use-syslog: yes\n");
+    if s.log_queries {
+        c.push_str("    log-queries: yes\n    log-replies: yes\n");
+    }
     c.push_str("    chroot: \"\"\n    username: \"unbound\"\n    directory: \"/etc/unbound\"\n");
     c.push_str(
         "    pidfile: \"/run/unbound.pid\"\n    port: 53\n    do-ip4: yes\n    do-ip6: yes\n",
@@ -1567,6 +1617,31 @@ mod tests {
             !policy_only_change("", b),
             "no previous config: first start"
         );
+    }
+
+    #[tokio::test]
+    async fn query_logging_reaches_unbound_in_resolver_mode() {
+        // audit SV-036: log_queries was stored and accepted but only dnsmasq (forwarder mode) honoured it
+        let t = testutil::env(&[UNBOUND_BIN, lan::DNSMASQ_BIN]);
+        std::fs::create_dir_all(t.env.path("/var/lib/unbound")).unwrap();
+        std::fs::write(t.env.path(UNBOUND_ANCHOR), "x").unwrap();
+        let s = testutil::store().await;
+        seed(&s).await;
+        let a = DnsApplier::new(t.env.clone());
+        a.apply(&s).await.unwrap();
+        assert!(!read(&t, UNBOUND_CONF).contains("log-queries"));
+        save_settings(
+            &s,
+            &DnsSettingsInput {
+                log_queries: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        a.apply(&s).await.unwrap();
+        let c = read(&t, UNBOUND_CONF);
+        assert!(c.contains("log-queries: yes"), "{c}");
     }
 
     #[tokio::test]
