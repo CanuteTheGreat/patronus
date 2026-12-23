@@ -233,12 +233,13 @@ impl Applier for L2tpApplier {
             Error::Service(
                 "the L2TP server needs xl2tpd, which is not installed (emerge net-dialup/xl2tpd, USE=l2tp)"
                     .into(),
-            )
+            ).tag_missing("xl2tpd")
         })?;
         if which("pppd").is_none() {
             return Err(Error::Service(
                 "the L2TP server needs pppd (emerge net-dialup/ppp)".into(),
-            ));
+            )
+            .tag_missing("ppp"));
         }
         if write_atomic(&self.secrets, &merge_secrets(&existing, &u), 0o600)? {
             rep.applied(format!(

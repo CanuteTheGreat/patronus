@@ -179,6 +179,15 @@ pub fn traceroute_spec(params: &Value) -> Result<ToolSpec> {
     })
 }
 
+/// "bin is not installed": an install offer when a catalog component provides it.
+fn missing_tool(bin: &str) -> Error {
+    let msg = format!("{bin} is not installed on this system");
+    match crate::packages::component_for_binary(bin) {
+        Some(id) => Error::missing_program(id, msg),
+        None => Error::Service(msg),
+    }
+}
+
 /// Run `bin argv..` under `timeout`; stdout+stderr lines and the exit code.
 fn run_tool(bin: &str, spec: &ToolSpec) -> Result<Value> {
     // the real tool, else the busybox applet (embedded tiers link the
@@ -186,8 +195,7 @@ fn run_tool(bin: &str, spec: &ToolSpec) -> Result<Value> {
     let (path, applet) = match which(bin) {
         Some(p) => (p, None),
         None => (
-            which("busybox")
-                .ok_or_else(|| Error::Service(format!("{bin} is not installed on this system")))?,
+            which("busybox").ok_or_else(|| missing_tool(bin))?,
             Some(bin),
         ),
     };

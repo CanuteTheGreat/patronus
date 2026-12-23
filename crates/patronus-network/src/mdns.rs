@@ -163,6 +163,7 @@ impl Applier for MdnsApplier {
                  net-dns/avahi, USE=mdns)"
                     .into(),
             )
+            .tag_missing("avahi")
         })?;
         // avahi-daemon keeps its pid file there and refuses to start without it
         let _ = std::fs::create_dir_all("/run/avahi-daemon");

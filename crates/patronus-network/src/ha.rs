@@ -1364,14 +1364,16 @@ impl Applier for HaApplier {
                 "high availability needs keepalived but /usr/sbin/keepalived is not installed \
                  (emerge sys-cluster/keepalived, USE=ha keepalived)"
                     .into(),
-            ));
+            )
+            .tag_missing("keepalived"));
         }
         if ct.is_some() && !self.env.has_binary(CONNTRACKD_BIN) {
             return Err(Error::Service(
                 "state sync needs conntrackd but /usr/sbin/conntrackd is not installed \
                  (emerge net-firewall/conntrack-tools)"
                     .into(),
-            ));
+            )
+            .tag_missing("conntrackd"));
         }
         lan::ensure_dir(&self.env, "/etc/patronus", 0o750, None);
         lan::ensure_dir(&self.env, "/etc/keepalived", 0o755, None);

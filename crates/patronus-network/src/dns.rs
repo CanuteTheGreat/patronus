@@ -1390,7 +1390,8 @@ impl Applier for DnsApplier {
                     "DNS resolver mode needs Unbound but /usr/sbin/unbound is not installed \
                      (emerge net-dns/unbound, USE=unbound) - or switch DNS to forwarder mode"
                         .into(),
-                ));
+                )
+                .tag_missing("unbound"));
             }
             // which device answers on which address now (leases, IPv6 neighbours): before the render
             #[cfg(feature = "segmentation")]

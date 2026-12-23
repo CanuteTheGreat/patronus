@@ -708,7 +708,8 @@ impl Applier for IpsecApplier {
                 "IPsec needs strongSwan but /usr/sbin/swanctl is not installed \
                  (emerge net-vpn/strongswan, USE=ipsec)"
                     .into(),
-            ));
+            )
+            .tag_missing("strongswan"));
         }
         if rw_on {
             // CA, server and client certificates (openssl) before charon needs them

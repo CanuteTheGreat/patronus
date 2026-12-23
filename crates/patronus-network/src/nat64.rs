@@ -200,6 +200,7 @@ impl Applier for Nat64Applier {
                 "NAT64 needs tayga, which is not installed (emerge net-proxy/tayga, USE=nat64)"
                     .into(),
             )
+            .tag_missing("tayga")
         })?;
         if s.b("dns64") {
             let dns = lan::setting_or(store, "dns.mode", "auto").await?;

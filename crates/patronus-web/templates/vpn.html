@@ -143,7 +143,8 @@
     <p class="empty" id="ipsec-not-built">This Patronus is built without IPsec. Rebuild with <code>USE=ipsec</code>
         (emerge net-firewall/patronus; pulls in net-vpn/strongswan) to manage tunnels here.</p>
     {% else if !ipsec_unavailable.is_empty() %}
-    <p class="empty" id="ipsec-unavailable">IPsec cannot be configured here: {{ ipsec_unavailable }}.</p>
+    <p class="empty" id="ipsec-unavailable">IPsec cannot be configured here: {{ ipsec_unavailable }}.
+        {% if ipsec_unavailable.contains("strongSwan") %}<button type="button" class="btn btn-primary btn-sm" data-install-component="strongswan">Install strongSwan now</button>{% endif %}</p>
     <div data-pkg="strongswan" id="ipsec-pkg"></div>
     {% else %}
     <p class="text-sm text-muted">Pre-shared-key IKEv2 tunnels run by strongSwan (<code>/etc/swanctl/conf.d/patronus.conf</code>).

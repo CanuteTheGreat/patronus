@@ -70,6 +70,10 @@ pub async fn list_wg_peers(State(state): State<AppState>) -> Response {
 pub async fn list_ipsec_tunnels(State(state): State<AppState>) -> Response {
     let s = state.vpn.snapshot().await;
     match s.ipsec_error {
+        Some(e) if e.contains("is not installed") => unavailable(format!(
+            "{}strongswan] cannot read IPsec state: {e}",
+            patronus_core::error::MISSING_PROGRAM_TAG
+        )),
         Some(e) => unavailable(format!("cannot read IPsec state: {e}")),
         None => Json(s.ipsec_tunnels).into_response(),
     }

@@ -104,6 +104,7 @@ pub fn render_options(p: &PppoeConfig, plugin: &str) -> String {
 pub fn spec(p: &PppoeConfig, paths: &NetPaths) -> Result<DaemonSpec> {
     let pppd = which("pppd").ok_or_else(|| {
         Error::Network("pppd is not installed (net-dialup/ppp, USE=pppoe)".into())
+            .tag_missing("ppp")
     })?;
     let opts = paths
         .state_dir

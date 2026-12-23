@@ -401,6 +401,22 @@ impl Supervisor {
     }
 
     async fn start_direct(&self, spec: &DaemonSpec) -> Result<()> {
+        // a daemon whose package is not installed is a "install it" answer, not an opaque spawn failure
+        if let Some(prog) = spec.argv.first() {
+            let present = if prog.contains('/') {
+                std::path::Path::new(prog).exists()
+            } else {
+                which(prog).is_some()
+            };
+            if !present {
+                if let Some(id) = crate::packages::component_for_binary(prog) {
+                    return Err(Error::missing_program(
+                        id,
+                        format!("{} needs {prog}, which is not installed", spec.service),
+                    ));
+                }
+            }
+        }
         std::fs::create_dir_all(&self.paths.run_dir).map_err(io(self.paths.run_dir.display()))?;
         let log = self.paths.logfile(spec.service, &spec.instance);
         // Detach through a shell that exits at once: the daemon is

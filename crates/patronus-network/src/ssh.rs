@@ -560,7 +560,8 @@ impl Applier for SshApplier {
                 "the SSH server settings need OpenSSH but /usr/sbin/sshd is not installed \
                  (emerge net-misc/openssh)"
                     .into(),
-            ));
+            )
+            .tag_missing("openssh"));
         }
         let s = settings(store).await?;
         let (ctx, warnings) = self.ctx(store, &s).await?;

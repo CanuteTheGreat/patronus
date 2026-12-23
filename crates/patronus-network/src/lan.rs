@@ -851,7 +851,8 @@ pub async fn sync_dnsmasq(store: &ConfigStore, env: &LanEnv, rep: &mut ApplyRepo
                     "dnsmasq is needed for this configuration but /usr/sbin/dnsmasq is not \
                      installed (emerge net-dns/dnsmasq, USE=dnsmasq or USE=dhcp)"
                         .into(),
-                ));
+                )
+                .tag_missing("dnsmasq"));
             }
             if let Some(dir) = env.path(DNSMASQ_LEASES).parent() {
                 let _ = std::fs::create_dir_all(dir);

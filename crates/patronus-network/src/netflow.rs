@@ -141,6 +141,7 @@ impl Applier for NetflowApplier {
                  net-analyzer/softflowd, USE=netflow)"
                     .into(),
             )
+            .tag_missing("softflowd")
         })?;
         let devs = lan::resolve_iface(store, &s.s("interface")).await?;
         if devs.is_empty() {

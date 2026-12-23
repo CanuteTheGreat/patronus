@@ -505,7 +505,8 @@ impl Applier for SyslogApplier {
                 "syslog forwarding needs rsyslog but /usr/sbin/rsyslogd is not installed \
                  (emerge app-admin/rsyslog, USE=syslog)"
                     .into(),
-            ));
+            )
+            .tag_missing("rsyslog"));
         }
         let main = std::fs::read_to_string(self.env.path("/etc/rsyslog.conf")).unwrap_or_default();
         if !t.is_empty() && !includes_dropins(&main) {

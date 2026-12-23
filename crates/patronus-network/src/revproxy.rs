@@ -963,7 +963,7 @@ impl Applier for RevProxyApplier {
             Error::Service(
                 "the reverse proxy needs haproxy, which is not installed (emerge net-proxy/haproxy, USE=reverse-proxy)"
                     .into(),
-            )
+            ).tag_missing("haproxy")
         })?;
         let conf = self.sup.paths.state_dir.join("haproxy.cfg");
         let cand = self.sup.paths.state_dir.join("haproxy.cfg.candidate");

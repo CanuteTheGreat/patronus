@@ -173,7 +173,8 @@ pub async fn ensure_pki(store: &ConfigStore) -> Result<()> {
         return Err(Error::Service(
             "the OpenVPN server needs openssl and openvpn (emerge net-vpn/openvpn, USE=openvpn)"
                 .into(),
-        ));
+        )
+        .tag_missing("openvpn"));
     }
     let clients = client_names(store).await?;
     let missing_client = {
@@ -422,8 +423,9 @@ impl Applier for OpenVpnApplier {
         }
         pool(&s.s("tunnel_net"))?;
         ensure_pki(store).await?;
-        let bin =
-            which("openvpn").ok_or_else(|| Error::Service("openvpn is not installed".into()))?;
+        let bin = which("openvpn").ok_or_else(|| {
+            Error::Service("openvpn is not installed".into()).tag_missing("openvpn")
+        })?;
         let dir = self.sup.paths.state_dir.join("openvpn");
         let ccd = dir.join("ccd");
         std::fs::create_dir_all(&ccd)

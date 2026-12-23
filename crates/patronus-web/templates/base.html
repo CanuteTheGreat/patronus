@@ -1138,6 +1138,88 @@
         draw();
     })();
     </script>
+    <script>
+    // One place for "this needs a program that is not installed": any API answer 424 {code:"missing_program"}
+    // opens a dialog that says what is missing, installs it from the signed binary packages with progress and
+    // the real result, then repeats the request that failed. A button with data-install-component does the same.
+    (function () {
+        const orig = window.fetch.bind(window);
+        let busy = null;
+        function el(tag, attrs, text) { const e = document.createElement(tag); Object.assign(e, attrs || {}); if (text) e.textContent = text; return e; }
+        function offer(info) {
+            if (busy) return busy;
+            busy = new Promise(resolve => {
+                const dlg = el('dialog', {className: 'card', id: 'install-dialog'});
+                dlg.setAttribute('aria-labelledby', 'install-title');
+                dlg.style.cssText = 'max-width:34rem;width:92%;padding:1.2rem;border:1px solid var(--border,#8884);border-radius:8px';
+                const h = el('h3', {id: 'install-title'}, (info.title || info.component) + ' is not installed');
+                const msg = el('p', {}, info.error || '');
+                const out = el('pre', {}); out.style.cssText = 'display:none;max-height:12rem;overflow:auto;font-size:.8rem;white-space:pre-wrap';
+                const status = el('p', {}); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+                const row = el('div'); row.style.cssText = 'display:flex;gap:.5rem;justify-content:flex-end;margin-top:.8rem';
+                const go = el('button', {type: 'button', className: 'btn btn-primary'}, 'Install now');
+                const no = el('button', {type: 'button', className: 'btn btn-secondary'}, info.installable ? 'Not now' : 'Close');
+                if (info.installable) row.append(go);
+                row.append(no);
+                dlg.append(h, msg);
+                if (info.installable) dlg.append(el('p', {className: 'text-sm text-muted'}, 'It is installed from the signed binary packages (about a minute on a normal connection). Nothing else changes.'));
+                else dlg.append(el('p', {className: 'text-sm text-muted'}, 'This system cannot install packages from here. Install it with your package manager, then try again.'));
+                dlg.append(status, out, row);
+                document.body.append(dlg);
+                let done = false;
+                const close = ok => { if (done) return; done = true; dlg.close(); dlg.remove(); busy = null; resolve(ok); };
+                no.onclick = () => close(false);
+                dlg.addEventListener('cancel', e => { if (!done) { e.preventDefault(); if (!go.disabled) close(false); } });
+                go.onclick = async () => {
+                    go.disabled = true; no.disabled = true; status.textContent = 'Starting the install...';
+                    try {
+                        const r = await orig(info.install.url, {method: info.install.method || 'POST', credentials: 'same-origin'});
+                        const j = await r.json().catch(() => ({}));
+                        if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+                        for (let i = 0; i < 1800; i++) {
+                            await new Promise(x => setTimeout(x, 2000));
+                            const sr = await orig('/api/packages/jobs/' + j.job, {credentials: 'same-origin'});
+                            const sj = await sr.json().catch(() => ({}));
+                            if (!sr.ok) throw new Error(sj.error || ('HTTP ' + sr.status));
+                            status.textContent = sj.result || sj.status;
+                            if (sj.tail) { out.style.display = ''; out.textContent = sj.tail; out.scrollTop = out.scrollHeight; }
+                            if (sj.status !== 'running') {
+                                if (sj.status === 'ok' && sj.installed !== false) { status.textContent = (info.title || info.component) + ' is installed. Repeating your request...'; setTimeout(() => close(true), 600); return; }
+                                throw new Error(sj.result || 'install failed');
+                            }
+                        }
+                        throw new Error('the install is taking very long; see the Packages page');
+                    } catch (e) {
+                        status.textContent = 'Not installed: ' + e.message;
+                        no.disabled = false; no.textContent = 'Close'; go.disabled = false; go.textContent = 'Try again';
+                    }
+                };
+                dlg.showModal(); (info.installable ? go : no).focus();
+            });
+            return busy;
+        }
+        window.fetch = async function (input, init) {
+            const res = await orig(input, init);
+            if (res.status !== 424) return res;
+            // reads never open the dialog (a page that only looks must not interrupt); the page shows the message
+            const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+            if (method === 'GET' || method === 'HEAD') return res;
+            let info = null;
+            try { info = await res.clone().json(); } catch (e) { return res; }
+            if (!info || info.code !== 'missing_program') return res;
+            const again = await offer(info);
+            return again ? orig(input, init) : res;
+        };
+        document.addEventListener('click', ev => {
+            const b = ev.target.closest && ev.target.closest('[data-install-component]');
+            if (!b) return;
+            const id = b.getAttribute('data-install-component');
+            offer({component: id, title: b.textContent.replace(/^Install\s+/, '').replace(/\s+now$/, ''), installable: true,
+                   error: 'It is needed for this page and is not installed on this router.',
+                   install: {method: 'POST', url: '/api/packages/components/' + encodeURIComponent(id) + '/install'}}).then(ok => { if (ok) location.reload(); });
+        });
+    })();
+    </script>
     {% block extra_scripts %}{% endblock %}
     <script>
     // Tables that scroll sideways on a narrow screen must be reachable by keyboard (WCAG 2.1.1): give a scrolling

@@ -72,6 +72,19 @@ pub fn strongswan_blocker(installed: bool) -> Option<String> {
     ))
 }
 
+/// A refusal because strongSwan is missing carries the missing-program tag, so the API
+/// answers "install it" (424) instead of a bare failure.
+fn tag_if_missing_strongswan(why: String) -> String {
+    if why.starts_with("IPsec needs strongSwan") {
+        format!(
+            "{}strongswan] {why}",
+            patronus_core::error::MISSING_PROGRAM_TAG
+        )
+    } else {
+        why
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     WireGuard,
@@ -176,7 +189,7 @@ impl TunnelsManager {
         let applier = self.applier(k)?.clone();
         if k == Kind::Ipsec {
             if let Some(why) = self.ipsec_unavailable() {
-                anyhow::bail!(why);
+                anyhow::bail!(tag_if_missing_strongswan(why));
             }
         }
         let _g = self.edit.lock().await;
@@ -220,7 +233,7 @@ impl TunnelsManager {
         let a = self.applier(k)?.clone();
         if k == Kind::Ipsec {
             if let Some(why) = self.ipsec_unavailable() {
-                anyhow::bail!(why);
+                anyhow::bail!(tag_if_missing_strongswan(why));
             }
         }
         let _g = self.edit.lock().await;

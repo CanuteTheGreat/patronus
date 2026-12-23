@@ -332,6 +332,14 @@ async fn vpn_reads_the_system_and_refuses_to_fake_writes() {
     let (s, body) = a.call(Method::GET, "/api/vpn/ipsec/tunnels", None).await;
     if snap.ipsec_error.is_none() {
         assert_eq!(s, StatusCode::OK, "{body}");
+    } else if snap
+        .ipsec_error
+        .as_deref()
+        .is_some_and(|e| e.contains("is not installed"))
+    {
+        // strongSwan missing: "install it" (424 with the offer), not a bare 503
+        assert_eq!(s, StatusCode::FAILED_DEPENDENCY, "{body}");
+        assert!(body.contains("\"component\":\"strongswan\""), "{body}");
     } else {
         assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     }

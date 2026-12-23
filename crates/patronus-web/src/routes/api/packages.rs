@@ -5,6 +5,7 @@
 //! - `GET    /api/packages`                          components, jobs, plugins, trusted keys
 //! - `POST   /api/packages/components/<id>/<action>` install | update | remove -> 202 {job}
 //! - `POST   /api/packages/repair`                   sync the Portage tree (fixes a missing profile/repository) -> 202 {job}
+//! - `GET    /api/packages/jobs/<id>`                state, result text and log tail of one job (progress)
 //! - `GET    /api/packages/jobs/<id>/log`            tail of the emerge output
 //! - `POST   /api/packages/plugins`                  body: a signed bundle -> 201
 //! - `PUT    /api/packages/plugins/<name>`           {"enabled": bool}
@@ -104,6 +105,14 @@ mod built {
         let paths = patronus_network::supervise::NetPaths::default();
         match packages::start(&s.lan.plugin_store(), &paths, "portage", "repair").await {
             Ok(job) => (StatusCode::ACCEPTED, Json(json!({"job": job}))).into_response(),
+            Err(e) => err(e),
+        }
+    }
+
+    async fn job_state(State(s): State<AppState>, Path(id): Path<i64>) -> Response {
+        match packages::job_status(&s.lan.plugin_store(), id).await {
+            Ok(Some(v)) => Json(v).into_response(),
+            Ok(None) => err("no such job"),
             Err(e) => err(e),
         }
     }
@@ -213,6 +222,7 @@ mod built {
             .route("/packages", get(overview))
             .route("/packages/components/:id/:action", post(component))
             .route("/packages/repair", post(repair))
+            .route("/packages/jobs/:id", get(job_state))
             .route("/packages/jobs/:id/log", get(job_log))
             .route("/packages/plugins", post(install))
             .route("/packages/plugins/:name", put(enable).delete(remove))

@@ -141,7 +141,6 @@ pub mod nat64;
 pub mod guest;
 #[cfg(feature = "l2tp")]
 pub mod l2tp;
-#[cfg(feature = "plugins")]
 pub mod packages;
 #[cfg(feature = "plugins")]
 pub mod plugin_settings;

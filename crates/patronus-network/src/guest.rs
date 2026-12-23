@@ -1683,6 +1683,7 @@ impl GuestApplier {
                 "the guest network needs dnsmasq, which is not installed (emerge net-dns/dnsmasq)"
                     .into(),
             )
+            .tag_missing("dnsmasq")
         })?;
         std::fs::create_dir_all(&dir)
             .map_err(|e| Error::Network(format!("{}: {e}", dir.display())))?;
@@ -1743,7 +1744,7 @@ impl GuestApplier {
         match (&wifi_iface, c.wifi.enabled) {
             (Some(iface), true) => {
                 let hostapd = which("hostapd").ok_or_else(|| {
-                    Error::Service("the guest Wi-Fi needs hostapd, which is not installed (emerge net-wireless/hostapd)".into())
+                    Error::Service("the guest Wi-Fi needs hostapd, which is not installed (emerge net-wireless/hostapd)".into()).tag_missing("hostapd")
                 })?;
                 let psk_path = dir.join("hostapd.psk");
                 let ctrl = self.sup.paths.run_dir.join("guest-hostapd");

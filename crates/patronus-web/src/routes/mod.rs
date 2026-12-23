@@ -111,6 +111,9 @@ pub fn build_router(
         .fallback(not_found)
         // Attach application state
         .with_state(state)
+        // A request that failed only because a program of an optional component is not
+        // installed answers 424 with an install hint, never a bare 500.
+        .layer(axum::middleware::map_response(missing_program_reply))
         // An access point (PATRONUS_DEVICE_ROLE=ap) answers the router-only
         // pages with an explanation and refuses changes to their APIs (runs
         // after the session check below).
@@ -150,6 +153,84 @@ async fn not_found(
         }
     }
     axum::http::StatusCode::NOT_FOUND.into_response()
+}
+
+/// Turn "the program of component X is not installed" failures (tagged by the
+/// applier, see `patronus_core::error::parse_missing_program`) into
+/// `424 {error, code: "missing_program", component, title, installable, install}`.
+/// The page script offers a one-click install from that; API clients get the
+/// same answer with the URL that starts the install.
+pub(crate) async fn missing_program_reply(
+    res: axum::response::Response,
+) -> axum::response::Response {
+    use axum::http::{header, StatusCode};
+    if !(res.status().is_server_error() || res.status() == StatusCode::BAD_REQUEST) {
+        return res;
+    }
+    let json_body = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/json"));
+    if !json_body {
+        return res;
+    }
+    let (mut parts, body) = res.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 1024 * 1024).await else {
+        return axum::response::IntoResponse::into_response((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "response too large",
+        ));
+    };
+    let rewritten = serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .and_then(|v| {
+            let text = v.get("error")?.as_str()?.to_string();
+            let (id, plain) = patronus_core::error::parse_missing_program(&text)?;
+            let c = patronus_network::packages::find(&id)?;
+            let installable = patronus_network::packages::emerge_path().is_some();
+            Some(serde_json::json!({
+                "error": strip_install_hint(plain.trim()),
+                "code": "missing_program",
+                "component": c.id,
+                "title": c.title,
+                "installable": installable,
+                "install": if installable {
+                    serde_json::json!({"method": "POST", "url": format!("/api/packages/components/{}/install", c.id)})
+                } else { serde_json::Value::Null },
+            }))
+        });
+    match rewritten {
+        Some(v) => {
+            parts.status = StatusCode::FAILED_DEPENDENCY;
+            parts.headers.remove(header::CONTENT_LENGTH);
+            axum::response::Response::from_parts(parts, axum::body::Body::from(v.to_string()))
+        }
+        None => axum::response::Response::from_parts(parts, axum::body::Body::from(bytes)),
+    }
+}
+
+/// "... is not installed (emerge net-proxy/squid, USE=web-proxy)": the page offers the install, so the
+/// command-line hint in parentheses is dropped from the text it shows (nested parentheses included).
+pub(crate) fn strip_install_hint(msg: &str) -> String {
+    let Some(at) = msg.find(" (emerge ").or_else(|| msg.find(" (install ")) else {
+        return msg.to_string();
+    };
+    let mut depth = 0usize;
+    for (i, c) in msg[at..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    let rest = &msg[at + i + 1..];
+                    return format!("{}{}", &msg[..at], rest);
+                }
+            }
+            _ => {}
+        }
+    }
+    msg.to_string()
 }
 
 /// Put the build's version where the templates carry the `@PATRONUS_VERSION@` marker (the
@@ -773,6 +854,8 @@ fn api_routes() -> Router<AppState> {
 mod honesty_tests;
 #[cfg(test)]
 mod insight_api_tests;
+#[cfg(test)]
+mod missing_program_tests;
 
 #[cfg(test)]
 mod dashboard_tests;

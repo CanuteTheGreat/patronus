@@ -419,7 +419,8 @@ impl NtpApplier {
                 "the GPS reference clock needs gpsd but /usr/sbin/gpsd is not installed \
                  (emerge sci-geosciences/gpsd, USE=gps)"
                     .into(),
-            ));
+            )
+            .tag_missing("gpsd"));
         }
         if !s.gps.enabled {
             if self.env.services.is_running(GPSD_SERVICE) {
@@ -508,7 +509,8 @@ impl Applier for NtpApplier {
                 "the NTP server needs chrony but /usr/sbin/chronyd is not installed \
                  (emerge net-misc/chrony, USE=ntp)"
                     .into(),
-            ));
+            )
+            .tag_missing("chrony"));
         }
         let allow = self.allow(store, &s, &mut rep).await?;
         if s.enabled && allow.is_empty() {

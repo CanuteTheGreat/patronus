@@ -186,7 +186,7 @@ impl Applier for ProxyApplier {
             return Ok(rep);
         }
         let bin = which("squid").ok_or_else(|| {
-            Error::Service("the web proxy needs squid, which is not installed (emerge net-proxy/squid, USE=web-proxy)".into())
+            Error::Service("the web proxy needs squid, which is not installed (emerge net-proxy/squid, USE=web-proxy)".into()).tag_missing("squid")
         })?;
         let (nets, listen) = served(store, &s.s("interface")).await?;
         if listen.is_empty() {

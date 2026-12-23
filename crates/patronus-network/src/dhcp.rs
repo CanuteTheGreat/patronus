@@ -1323,11 +1323,12 @@ impl Applier for DhcpApplier {
                 return Err(Error::Service(format!(
                     "{svc} is needed but {bin} is not installed ({})",
                     if svc == "radvd" {
-                        "emerge net-misc/radvd, or set the RA backend to dnsmasq"
+                        "install radvd, or set the RA backend to dnsmasq"
                     } else {
-                        "emerge net-misc/kea (USE=kea), or set the DHCP backend to dnsmasq"
+                        "install Kea, or set the DHCP backend to dnsmasq"
                     }
-                )));
+                ))
+                .tag_missing(if svc == "radvd" { "radvd" } else { "kea" }));
             }
             if svc == "radvd" {
                 lan::install(

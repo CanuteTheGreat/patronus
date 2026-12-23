@@ -856,6 +856,7 @@ impl Applier for IdsApplier {
                  net-analyzer/suricata, USE=intrusion-detection suricata)"
                     .into(),
             )
+            .tag_missing("suricata")
         })?;
         let dir = self.dir();
         std::fs::create_dir_all(&dir)

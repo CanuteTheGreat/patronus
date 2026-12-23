@@ -159,6 +159,7 @@ impl Applier for IgmpApplier {
                  net-misc/igmpproxy, USE=igmp)"
                     .into(),
             )
+            .tag_missing("igmpproxy")
         })?;
         let conf = self.conf_path();
         let started = svc::ensure_daemon(

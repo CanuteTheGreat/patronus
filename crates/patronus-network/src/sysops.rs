@@ -468,8 +468,9 @@ pub fn capture_spec(params: &Value) -> Result<CaptureSpec> {
 /// pass, and return the decoded one-line summaries.
 fn capture(params: &Value) -> Result<Value> {
     let spec = capture_spec(params)?;
-    let tcpdump = which("tcpdump")
-        .ok_or_else(|| Error::Service("tcpdump is not installed on this system".into()))?;
+    let tcpdump = which("tcpdump").ok_or_else(|| {
+        Error::Service("tcpdump is not installed on this system".into()).tag_missing("tcpdump")
+    })?;
     let mut cmd = std::process::Command::new("timeout");
     cmd.args(["-s", "INT", &spec.seconds.to_string()])
         .arg(tcpdump)

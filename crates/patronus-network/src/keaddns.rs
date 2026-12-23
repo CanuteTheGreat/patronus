@@ -640,6 +640,7 @@ impl Applier for KeaDdnsApplier {
             Error::Service(
                 "Kea DDNS needs kea-dhcp-ddns (emerge net-misc/kea; it is part of it)".into(),
             )
+            .tag_missing("kea")
         })?;
         std::fs::create_dir_all(&self.sup.paths.state_dir).ok();
         std::fs::create_dir_all(&self.sup.paths.run_dir).ok();

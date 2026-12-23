@@ -138,10 +138,112 @@ pub const CATALOG: &[Component] = &[
         atom: "net-wireless/hostapd",
         binary: "hostapd",
     },
+    Component {
+        id: "wireguard-tools",
+        feature: "vpn-wireguard",
+        title: "WireGuard tools",
+        atom: "net-vpn/wireguard-tools",
+        binary: "wg",
+    },
+    Component {
+        id: "dhcpcd",
+        feature: "dhcpcd",
+        title: "dhcpcd (DHCP client)",
+        atom: "net-misc/dhcpcd",
+        binary: "dhcpcd",
+    },
+    Component {
+        id: "conntrackd",
+        feature: "ha",
+        title: "Connection-state sync (conntrackd)",
+        atom: "net-firewall/conntrack-tools",
+        binary: "conntrackd",
+    },
+    Component {
+        id: "dnsmasq",
+        feature: "dhcp-server",
+        title: "dnsmasq (DHCP and DNS forwarder)",
+        atom: "net-dns/dnsmasq",
+        binary: "dnsmasq",
+    },
+    Component {
+        id: "unbound",
+        feature: "dns-server",
+        title: "Unbound (DNS resolver)",
+        atom: "net-dns/unbound",
+        binary: "unbound",
+    },
+    Component {
+        id: "chrony",
+        feature: "ntp-server",
+        title: "chrony (time server)",
+        atom: "net-misc/chrony",
+        binary: "chronyd",
+    },
+    Component {
+        id: "gpsd",
+        feature: "ntp-server",
+        title: "gpsd (GPS time reference)",
+        atom: "sci-geosciences/gpsd",
+        binary: "gpsd",
+    },
+    Component {
+        id: "radvd",
+        feature: "dhcp-server",
+        title: "radvd (IPv6 router advertisements)",
+        atom: "net-misc/radvd",
+        binary: "radvd",
+    },
+    Component {
+        id: "kea",
+        feature: "dhcp-server",
+        title: "Kea DHCP server",
+        atom: "net-misc/kea",
+        binary: "kea-dhcp4",
+    },
+    Component {
+        id: "ppp",
+        feature: "pppoe",
+        title: "PPP daemon (PPPoE, L2TP)",
+        atom: "net-dialup/ppp",
+        binary: "pppd",
+    },
+    Component {
+        id: "openssh",
+        feature: "ssh",
+        title: "OpenSSH server",
+        atom: "net-misc/openssh",
+        binary: "sshd",
+    },
+    Component {
+        id: "tcpdump",
+        feature: "diagnostics",
+        title: "tcpdump (packet capture)",
+        atom: "net-analyzer/tcpdump",
+        binary: "tcpdump",
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Component> {
     CATALOG.iter().find(|c| c.id == id)
+}
+
+/// The catalog component whose package provides the program `bin` (a name or a path).
+pub fn component_for_binary(bin: &str) -> Option<&'static str> {
+    let name = bin.rsplit('/').next().unwrap_or(bin);
+    let alias = match name {
+        "mtr" | "traceroute" => return None,
+        "vtysh" | "zebra" | "bgpd" | "ospfd" => "vtysh",
+        "xl2tpd-control" => "xl2tpd",
+        "ipsec" | "charon" | "swanctl" => "swanctl",
+        "unbound-control" | "unbound-checkconf" => "unbound",
+        "hostapd_cli" => "hostapd",
+        "wpa_cli" => "wpa_supplicant",
+        "kea-dhcp6" | "kea-dhcp4" | "kea-dhcp-ddns" => "kea-dhcp4",
+        "conntrack" => "conntrackd",
+        n => n,
+    };
+    CATALOG.iter().find(|c| c.binary == alias).map(|c| c.id)
 }
 
 /// The command line for an action on a component (nothing user-supplied).
@@ -535,6 +637,41 @@ pub fn spawn_emerge(state_dir: &std::path::Path, job: i64, id: &str, action: &st
     cmd.spawn()
         .map_err(|e| Error::Service(format!("starting emerge: {e}")))?;
     Ok(())
+}
+
+/// One job's state for a progress display: status (running/ok/failed), exit code and
+/// the last lines of its log, plus whether the component's program exists now.
+pub async fn job_status(store: &ConfigStore, id: i64) -> Result<Option<Value>> {
+    settle_jobs(store, &NetPaths::default()).await;
+    let Some(r) = sqlx::query(
+        "SELECT component, action, status, started_at, finished_at, exit_code FROM package_jobs WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(store.pool()?)
+    .await
+    .map_err(|e| Error::Config(format!("read job: {e}")))?
+    else {
+        return Ok(None);
+    };
+    let component: String = r.get(0);
+    let status: String = r.get(2);
+    let log = job_log(store, id).await?.unwrap_or_default();
+    let lines: Vec<&str> = log.lines().collect();
+    let tail = lines[lines.len().saturating_sub(12)..].join("\n");
+    let installed = find(&component).map(|c| which(c.binary).is_some());
+    let result = match (status.as_str(), installed) {
+        ("running", _) => "Installing...".to_string(),
+        ("ok", Some(true)) => "Installed.".to_string(),
+        ("ok", _) => {
+            "The package was installed but its program was not found; check the log.".to_string()
+        }
+        _ => "The install failed; the last lines of the log are shown.".to_string(),
+    };
+    Ok(Some(json!({
+        "id": id, "component": component, "action": r.get::<String,_>(1), "status": status,
+        "started_at": r.get::<i64,_>(3), "finished_at": r.get::<Option<i64>,_>(4),
+        "exit_code": r.get::<Option<i64>,_>(5), "installed": installed, "result": result, "tail": tail,
+    })))
 }
 
 /// The last 64 KiB of a job's log.

@@ -325,7 +325,7 @@ impl Applier for FrrApplier {
             return Err(Error::Service(
                 "dynamic routing needs FRR, which is not installed (emerge net-misc/frr, USE=dynamic-routing)"
                     .into(),
-            ));
+            ).tag_missing("frr"));
         }
         // keep a hand-written config once
         let conf_path = self.env.path(CONF);

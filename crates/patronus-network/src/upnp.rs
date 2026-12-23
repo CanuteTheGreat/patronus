@@ -344,7 +344,7 @@ impl Applier for UpnpApplier {
         let bin = which("miniupnpd").ok_or_else(|| {
             Error::Service(
                 "UPnP needs miniupnpd, which is not installed (emerge net-misc/miniupnpd, USE=upnp)".into(),
-            )
+            ).tag_missing("miniupnpd")
         })?;
         let lan_devs = lan::resolve_iface(store, &s.s("interface")).await?;
         let wan_devs = lan::resolve_iface(store, &s.s("ext_interface")).await?;

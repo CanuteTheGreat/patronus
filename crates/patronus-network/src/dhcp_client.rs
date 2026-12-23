@@ -98,7 +98,8 @@ pub fn choose(
         "DHCPv6 needs dhcpcd (net-misc/dhcpcd, USE=dhcpcd), which is not installed".into()
     } else {
         "no DHCP client installed (net-misc/dhcpcd or busybox udhcpc)".into()
-    }))
+    })
+    .tag_missing("dhcpcd"))
 }
 
 /// Route metric for the default route a DHCP lease installs.
