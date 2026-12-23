@@ -45,7 +45,14 @@ printf '[network]\nwan_interface = "rtr-wan"\nlan_interface = "rtr-lan"\n' > "$T
 
 fail() { echo "FAIL: $*" >&2; dump; exit 1; }
 ok() { echo "ok - $*"; }
-R() { ip netns exec rtr "$@"; }
+R() {
+  if [ "${1:-}" = nft ] && [[ " $* " == *" list "* ]] && [[ " $* " != *" -j "* ]]; then
+    # rules carry a hit counter and a machine tag (lane B); these checks read the rule as written
+    ip netns exec rtr "$@" | sed -E '/#(r|n|d-)[A-Za-z0-9-]+"/{ s/ counter packets [0-9]+ bytes [0-9]+//; s/ counter / /; s/ #(r|n|d-)[A-Za-z0-9-]+"/"/ }'
+    return "${PIPESTATUS[0]}"
+  fi
+  ip netns exec rtr "$@"
+}
 L() { ip netns exec lan "$@"; }
 dump() {
   echo "--- debug: processes"; ps -eo pid,ppid,stat,args 2>/dev/null | grep -v '\[' || true
