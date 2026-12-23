@@ -1598,7 +1598,13 @@ pub async fn due(store: &ConfigStore) -> Result<Vec<(i64, String)>> {
     let mut out = Vec::new();
     for c in certmgr::list_certs(store).await? {
         let Some(a) = &c.acme else { continue };
-        if a["auto_renew"] != json!(true) || c.revoked_at.is_some() || c.days_left > s.renew_days {
+        if a["auto_renew"] != json!(true) || c.revoked_at.is_some() {
+            continue;
+        }
+        // the window is `acme.renew_days`, but never more than a third of the certificate's
+        // lifetime: a 6-day certificate renews with 2 days left, not on every pass of the task
+        let window = (s.renew_days * 86400).min((c.not_after - c.not_before) / 3);
+        if c.not_after - n > window {
             continue;
         }
         let gate: i64 = sqlx::query_scalar("SELECT renew_after FROM acme_certs WHERE cert_id = ?")
