@@ -345,8 +345,18 @@ pub async fn get_rule(State(state): State<AppState>, Path(id): Path<u32>) -> Res
 
 /// POST /api/firewall/rules
 pub async fn add_rule(State(state): State<AppState>, Json(rule): Json<FirewallRule>) -> Response {
-    let secs = match rule.expires_in.as_ref().map(crate::state::fwexpiry::parse_duration) {
-        Some(Err(e)) => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))).into_response(),
+    let secs = match rule
+        .expires_in
+        .as_ref()
+        .map(crate::state::fwexpiry::parse_duration)
+    {
+        Some(Err(e)) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response()
+        }
         Some(Ok(s)) => Some(s),
         None => None,
     };
@@ -355,7 +365,9 @@ pub async fn add_rule(State(state): State<AppState>, Json(rule): Json<FirewallRu
             let mut at = None;
             if let Some(secs) = secs {
                 let t = chrono::Utc::now().timestamp() + secs;
-                if let Err(e) = crate::state::fwexpiry::set(&state.config_store, u64::from(id), Some(t)).await {
+                if let Err(e) =
+                    crate::state::fwexpiry::set(&state.config_store, u64::from(id), Some(t)).await
+                {
                     tracing::warn!("rule {id}: could not set its expiry: {e}");
                 } else {
                     at = Some(t);
@@ -1029,7 +1041,6 @@ pub fn router() -> axum::Router<AppState> {
         .route("/firewall/interfaces", get(list_interfaces))
 }
 
-
 /// PUT /api/firewall/rules/:id/expiry `{"expires_in": "2h"}` or `{"expires_in": null}`:
 /// the rule removes itself after that long (or keeps forever again).
 pub async fn set_expiry(
@@ -1038,16 +1049,30 @@ pub async fn set_expiry(
     Json(b): Json<serde_json::Value>,
 ) -> Response {
     if !matches!(state.firewall.get_rule(id).await, Ok(Some(_))) {
-        return (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": format!("Rule {id} not found")}))).into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": format!("Rule {id} not found")})),
+        )
+            .into_response();
     }
     let at = match b.get("expires_in") {
         None | Some(serde_json::Value::Null) => None,
         Some(v) => match crate::state::fwexpiry::parse_duration(v) {
             Ok(s) => Some(chrono::Utc::now().timestamp() + s),
-            Err(e) => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))).into_response(),
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response()
+            }
         },
     };
-    if let Err(e) = state.config_store.snapshot("web", &format!("set expiry of firewall rule {id}")).await {
+    if let Err(e) = state
+        .config_store
+        .snapshot("web", &format!("set expiry of firewall rule {id}"))
+        .await
+    {
         return err("Failed to set the expiry", anyhow::anyhow!("{e}"));
     }
     match crate::state::fwexpiry::set(&state.config_store, u64::from(id), at).await {
@@ -1084,14 +1109,33 @@ pub struct AllowAboveBody {
 /// rule at that spot (chain and interface from rule N unless named), so it wins over rule N
 /// and over every rule below it, and reports where it landed.
 pub async fn allow_above(State(state): State<AppState>, Json(b): Json<AllowAboveBody>) -> Response {
-    let Some(target) = state.firewall.list_rules().await.unwrap_or_default().into_iter().find(|r| r.id == b.above) else {
-        return (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": format!("Rule {} not found", b.above)}))).into_response();
+    let Some(target) = state
+        .firewall
+        .list_rules()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .find(|r| r.id == b.above)
+    else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": format!("Rule {} not found", b.above)})),
+        )
+            .into_response();
     };
     let proto = b.protocol.clone().unwrap_or_else(|| "any".into());
     let port = b.port.clone().unwrap_or_else(|| "any".into());
     let name = b.name.clone().unwrap_or_else(|| {
-        format!("Allow {} to {}{}", b.source.as_deref().unwrap_or("any"), b.destination.as_deref().unwrap_or("any"),
-            if port == "any" { String::new() } else { format!(" port {port}") })
+        format!(
+            "Allow {} to {}{}",
+            b.source.as_deref().unwrap_or("any"),
+            b.destination.as_deref().unwrap_or("any"),
+            if port == "any" {
+                String::new()
+            } else {
+                format!(" port {port}")
+            }
+        )
     });
     let chain = b.chain.clone().unwrap_or_else(|| target.chain.clone());
     let rule = FirewallRule {
@@ -1099,7 +1143,10 @@ pub async fn allow_above(State(state): State<AppState>, Json(b): Json<AllowAbove
         name: Some(name),
         chain: Some(chain.clone()),
         action: "accept".into(),
-        interface: b.interface.clone().unwrap_or_else(|| target.interface.clone()),
+        interface: b
+            .interface
+            .clone()
+            .unwrap_or_else(|| target.interface.clone()),
         interface_out: None,
         protocol: proto,
         source: b.source.clone().unwrap_or_else(|| "any".into()),
@@ -1118,9 +1165,18 @@ pub async fn allow_above(State(state): State<AppState>, Json(b): Json<AllowAbove
     if r.status() != StatusCode::CREATED {
         return r;
     }
-    let bytes = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap_or_default();
+    let bytes = axum::body::to_bytes(r.into_body(), 1 << 16)
+        .await
+        .unwrap_or_default();
     let mut v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-    let order: Vec<u32> = state.firewall.list_rules().await.unwrap_or_default().iter().map(|r| r.id).collect();
+    let order: Vec<u32> = state
+        .firewall
+        .list_rules()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|r| r.id)
+        .collect();
     let id = v.get("id").and_then(|i| i.as_u64()).unwrap_or(0) as u32;
     let pos = order.iter().position(|i| *i == id).map(|p| p + 1);
     v["above"] = b.above.into();

@@ -664,7 +664,10 @@ impl ConfigStore {
             return Ok(None);
         };
         self.seal().await?;
-        let (generation, _) = self.latest_generation().await?.unwrap_or((p.previous, String::new()));
+        let (generation, _) = self
+            .latest_generation()
+            .await?
+            .unwrap_or((p.previous, String::new()));
         if generation == p.previous {
             self.gstate_del("pending").await?;
             return Ok(None);

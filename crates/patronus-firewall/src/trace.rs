@@ -749,7 +749,7 @@ impl<'a> Ctx<'a> {
                     } else {
                         day_index(t)
                     };
-                    n.map(|x| Value::from(x)).unwrap_or_else(|| v.clone())
+                    n.map(Value::from).unwrap_or_else(|| v.clone())
                 }
                 Value::Object(o) => {
                     let mut o = o.clone();
@@ -841,7 +841,6 @@ impl<'a> Ctx<'a> {
                     match self.run_chain(&next, p, depth + 1) {
                         Flow::End => {
                             if is_goto {
-                                verdict = Some(Flow::End);
                                 // goto: the target's end is the base chain's policy
                                 return Flow::End;
                             }
