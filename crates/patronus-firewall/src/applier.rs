@@ -2662,7 +2662,8 @@ mod tests {
         s.insert_firewall_rule(&either, RuleOrigin::User)
             .await
             .unwrap();
-        let r = FirewallApplier.render_script(&s, false).await.unwrap();
+        let mut r = FirewallApplier.render_script(&s, false).await.unwrap();
+        r.script = r.script.replace(" counter ", " "); // the hit counter is not what is asserted
         assert!(
             r.script
                 .contains("forward iifname { \"eth1\", \"eth5\" } drop"),
@@ -2738,6 +2739,7 @@ mod tests {
         nat.interface_out = Some("@group:trusted".into());
         s.insert_nat_rule(&nat, RuleOrigin::User).await.unwrap();
         let out = FirewallApplier.render(&s).await.unwrap();
+        let out = out.replace(" counter ", " ");
         assert!(
             out.contains("add set inet patronus ifgrp_trusted { type ifname; }"),
             "{out}"
@@ -2757,6 +2759,7 @@ mod tests {
         s.set_interface_role("eth5", None).await.unwrap();
         s.set_interface_role("eth6", Some("opt1")).await.unwrap();
         let out = FirewallApplier.render(&s).await.unwrap();
+        let out = out.replace(" counter ", " ");
         assert!(out.contains("{ \"eth1\", \"eth6\", \"vlan10\" }"), "{out}");
         // an empty group skips the rule with a warning
         crate::ifgroups::save(
