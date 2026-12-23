@@ -18,7 +18,10 @@ nl_write_installer_toml
 SRC=${PATRONUS_SRC:-$NL_T/src}
 EB=$SRC/gentoo/live-iso/project/image/patronus-image.ebuild
 NEW=$NL_T/new-defaults; mkdir -p "$NEW"
-cp "$SRC"/gentoo/net-firewall/patronus/files/patronus.toml "$SRC"/gentoo/net-firewall/patronus/files/web-auth.toml "$NEW/"
+# The shipped files are now bare bones (settings live in the database), so the merge ENGINE is proven against the last
+# pre-settings-database templates, kept as fixtures; the new bare-bones file is checked by the import tests instead.
+cp "$SRC"/crates/patronus-config/tests/fixtures/patronus-shipped-before.toml "$NEW/patronus.toml"
+cp "$SRC"/crates/patronus-config/tests/fixtures/web-auth-shipped-before.toml "$NEW/web-auth.toml"
 [ -f "$EB" ] || nl_fail "image ebuild missing: $EB"
 ln -sf "$P" /usr/bin/patronus-cli   # where the ebuild looks (${EPREFIX}/usr/bin/patronus-cli)
 
