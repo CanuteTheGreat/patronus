@@ -357,6 +357,23 @@ to keepalived. Config: `/etc/patronus/ha-fence.conf` (key=value: `node`,
   cannot create two owners. **Stated bound:** with both members running and in
   contact over the sync link, a state without a WAN owner ends within **30 s**
   (15 s detection + keepalived restart + VRRP election + release proof); one retry per 15 s while the cause persists.
+- **Maintenance hand-off (2026-12-23).** `maintenance on` restarts the
+  controller. If that restart lands while the peer is still inside its
+  post-resume hold, the maintenance member can win the election and own the WAN
+  again at priority 1; the released peer has the higher priority but runs
+  `nopreempt`, so nothing ever moved the WAN (lab, 86 s until the operator ran
+  `maintenance off`). The owner now knows it is in maintenance (the rendered
+  keepalived priority is `MAINTENANCE_PRIORITY`) and, once its peer has been
+  alive, released and a plain backup (not superseded) for `HANDOFF_MS` = **5 s**,
+  hands the WAN over exactly like a carrier-loss hand-over: WAN down first,
+  then keepalived stops so the peer sees the priority-0 advert and takes the WAN
+  through the normal released proof. It never raises the WAN. A maintenance
+  member also never wins the no-owner election against a peer that is not itself
+  held out. **Stated bound:** a `maintenance on` hands the WAN to a healthy peer
+  within the peer's hold release (about 8 s after a resume) + 5 s + the VRRP
+  election (about 3 s). **Risk:** the check before maintenance proves the peer is
+  alive, not that its WAN works; if the peer cannot take the WAN, the household is
+  without it until `maintenance off`.
 - **Peer sync protocol.** UDP port 3781 on the sync link, every 100 ms:
   `HAF1 node seq gen phase master wan_down tag`, `tag` = truncated SHA-256 of
   the shared secret and the body. A message older than 600 ms proves nothing.

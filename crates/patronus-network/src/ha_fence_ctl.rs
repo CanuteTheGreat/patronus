@@ -39,6 +39,12 @@ pub const CARRIER_RETRY_MS: u64 = 10_000;
 /// the winner restarts keepalived clean, the loser is held out (superseded) until the winner
 /// owns the WAN. Documented bound in docs/HA-HOUSE-ROUTER.md ("No-owner recovery").
 pub const NO_OWNER_MS: u64 = 15_000;
+/// Maintenance hand-off: this member is in maintenance (keepalived priority = MAINTENANCE_PRIORITY), still
+/// owns the WAN, and its peer is alive, released and a plain backup for this long: the owner hands the WAN
+/// over (WAN down, keepalived stopped so the peer sees the priority-0 advert). Without it a restart in the
+/// middle of the peer's post-resume hold left the maintenance member as the owner for good: the peer has the
+/// higher priority but runs `nopreempt` (f-cyc1 cycle 8: 86 s until the operator's `maintenance off`).
+pub const HANDOFF_MS: u64 = 5_000;
 
 // ---------------------------------------------------------------------------
 // peer-view sync protocol
@@ -271,6 +277,10 @@ pub struct Controller {
     fault_since: u64,
     /// since when both members have been alive without anybody owning the WAN
     stalled_since: Option<u64>,
+    /// this member is in maintenance (set from the rendered keepalived priority at start)
+    pub maintenance: bool,
+    /// since when the maintenance owner has had a healthy, released peer waiting to take over
+    handoff_since: Option<u64>,
 }
 
 impl Controller {
@@ -287,7 +297,46 @@ impl Controller {
             carrier_fault: false,
             fault_since: 0,
             stalled_since: None,
+            maintenance: false,
+            handoff_since: None,
         }
+    }
+
+    /// The maintenance hand-off (see [`HANDOFF_MS`]). Same safe order as the carrier-loss hand-over:
+    /// WAN down first, then keepalived is stopped (the peer sees the priority-0 advert and its own
+    /// released proof), and it is restarted as a plain backup later by the carrier-retry path.
+    fn maintenance_handoff(&mut self, i: &Inputs, a: &mut Vec<Action>) {
+        let waiting = self.maintenance
+            && self.st.phase == Phase::Owner
+            && self.wan_up
+            && i.peer.alive_no_owner
+            && !i.peer.superseded;
+        match (waiting, self.handoff_since) {
+            (true, None) => self.handoff_since = Some(i.now),
+            (false, Some(_)) => self.handoff_since = None,
+            _ => {}
+        }
+        let Some(since) = self.handoff_since else {
+            return;
+        };
+        if i.now.saturating_sub(since) < HANDOFF_MS {
+            return;
+        }
+        self.handoff_since = None;
+        self.st = self.st.on_backup();
+        self.wan_up = false;
+        self.announced = false;
+        self.carrier_fault = true;
+        self.fault_since = i.now;
+        a.push(Action::WanDown);
+        a.push(Action::Renew {
+            owner: false,
+            l2: false,
+            vrrp: true,
+        });
+        a.push(Action::StopKeepalived);
+        a.push(Action::ClearPriority);
+        a.push(Action::Persist(self.st));
     }
 
     /// The no-owner watchdog (see [`NO_OWNER_MS`]). Safe by construction: it never raises the WAN and
@@ -309,6 +358,8 @@ impl Controller {
         }
         self.stalled_since = Some(i.now); // one attempt per NO_OWNER_MS
         let win = match (self.st.phase, i.peer.superseded) {
+            // a member in maintenance never wins the election against a peer that is not itself held out
+            _ if self.maintenance && !i.peer.superseded => false,
             (Phase::Superseded, false) => false,
             (Phase::Superseded, true) => !i.peer.peer_wins_tie,
             (_, true) => true,
@@ -428,6 +479,7 @@ impl Controller {
             }
             Vrrp::Unknown => {}
         }
+        self.maintenance_handoff(i, &mut a);
         self.no_owner_watchdog(i, &mut a);
         // 3. announce once the old owner is quiet
         if self.wan_up && !self.announced && i.quiet && self.st.phase == Phase::Owner {
@@ -923,6 +975,7 @@ pub fn run(conf: Conf) -> Result<(), String> {
         .map(|t| State::parse(&t))
         .unwrap_or_default();
     let mut c = Controller::new(persisted);
+    c.maintenance = conf_priority(&conf.keepalived_conf) == Some(crate::ha::MAINTENANCE_PRIORITY);
     persist(&conf.state_file, c.st);
     log(&format!("BOOT_JOURNAL {}", c.st.render().trim()));
     let sock = UdpSocket::bind(format!("{}:{}", conf.listen, PEER_PORT))
@@ -1436,6 +1489,111 @@ mod tests {
         assert!(a.contains(&Action::WanUp), "{a:?}");
         assert_eq!(c.st.phase, Phase::Owner);
         assert_eq!(c.st.generation, 3);
+    }
+
+    fn healthy_backup_peer() -> PeerView {
+        PeerView {
+            generation: Some(3),
+            alive_no_owner: true,
+            ..Default::default()
+        }
+    }
+
+    fn owner_c(maintenance: bool) -> (Controller, u64) {
+        let mut c = Controller::new(State::default());
+        c.maintenance = maintenance;
+        // become the owner: VRRP master with the peer released
+        let mut t = 0;
+        while !c.wan_up {
+            c.step(&inp(t, Vrrp::Master, released()));
+            t += 50;
+            assert!(t < 5000, "never became owner");
+        }
+        assert_eq!(c.st.phase, Phase::Owner);
+        (c, t) // ticks stay 50 ms apart: a longer gap would look like a pause to the resume watchdog
+    }
+
+    /// f-cyc1 cycle 8 (Dec 22 16:55): `maintenance on` restarted the owner while the peer was still in its post-resume
+    /// hold; the maintenance member won the tie and owned the WAN again at priority 1, and the released peer
+    /// (priority 118, nopreempt) never took over. The owner must hand over by itself within HANDOFF_MS.
+    #[test]
+    fn maintenance_owner_hands_the_wan_to_a_released_peer_by_itself() {
+        let (mut c, mut t) = owner_c(true);
+        let peer = healthy_backup_peer();
+        let mut a;
+        let t0 = t;
+        while t <= t0 + HANDOFF_MS - 50 {
+            a = c.step(&inp(t, Vrrp::Master, peer));
+            assert!(!a.contains(&Action::StopKeepalived), "too early at {t}");
+            t += 50;
+        }
+        assert_eq!(c.st.phase, Phase::Owner);
+        a = c.step(&inp(t + 50, Vrrp::Master, peer));
+        // WAN down first, then keepalived stops (the peer sees the priority-0 advert)
+        let wd = a
+            .iter()
+            .position(|x| *x == Action::WanDown)
+            .expect("WanDown in the actions");
+        let sk = a
+            .iter()
+            .position(|x| *x == Action::StopKeepalived)
+            .expect("WanDown in the actions");
+        assert!(wd < sk, "{a:?}");
+        assert_eq!(c.st.phase, Phase::Backup);
+        assert!(!c.wan_up);
+        // and it does not come back as VRRP master while the hand-over runs
+        let a = c.step(&inp(t + 100, Vrrp::Master, released()));
+        assert!(!a.contains(&Action::WanUp), "{a:?}");
+    }
+
+    #[test]
+    fn maintenance_handoff_waits_for_a_released_peer_and_only_in_maintenance() {
+        // not in maintenance: never hands over
+        let (mut c, mut t) = owner_c(false);
+        let tend = t + 4 * HANDOFF_MS;
+        while t < tend {
+            let a = c.step(&inp(t, Vrrp::Master, healthy_backup_peer()));
+            assert!(!a.contains(&Action::StopKeepalived), "{a:?}");
+            t += 50;
+        }
+        // maintenance, but the peer is still held out (superseded): it cannot take over yet
+        let (mut c, mut t) = owner_c(true);
+        let held = PeerView {
+            superseded: true,
+            alive_no_owner: true,
+            ..healthy_backup_peer()
+        };
+        let tend = t + 4 * HANDOFF_MS;
+        while t < tend {
+            let a = c.step(&inp(t, Vrrp::Master, held));
+            assert!(!a.contains(&Action::StopKeepalived), "{a:?}");
+            t += 50;
+        }
+        // the hold ends: the clock starts only then
+        let t1 = t;
+        while t < t1 + HANDOFF_MS - 50 {
+            let a = c.step(&inp(t, Vrrp::Master, healthy_backup_peer()));
+            assert!(!a.contains(&Action::StopKeepalived), "{a:?}");
+            t += 50;
+        }
+        let a = c.step(&inp(t + 50, Vrrp::Master, healthy_backup_peer()));
+        assert!(a.contains(&Action::StopKeepalived), "{a:?}");
+    }
+
+    #[test]
+    fn maintenance_member_never_wins_the_no_owner_election() {
+        let mut c = Controller::new(State {
+            phase: Phase::Backup,
+            generation: 2,
+        });
+        c.maintenance = true;
+        let peer = stalled_peer(false, false); // alpha-like name order would let us win: maintenance must not
+        let mut t = 0;
+        while t <= NO_OWNER_MS + 100 {
+            c.step(&inp(t, Vrrp::Backup, peer));
+            t += 50;
+        }
+        assert_eq!(c.st.phase, Phase::Superseded);
     }
 
     #[test]
