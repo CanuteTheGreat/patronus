@@ -34,36 +34,7 @@ restart_services() {
 capture() {
     local target=$1
     for _ in $(seq 1 40); do
-        if guest bash -s -- "$webuser" "$webpass" > "$target" 2>"$work/capture.err" <<'G'
-set -eu
-u=$1; p=$2
-jar=$(mktemp)
-code=000
-for _ in $(seq 1 20); do
-    code=$(curl -ksS -m 8 -c "$jar" -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
-        -d "{\"username\":\"$u\",\"password\":\"$p\"}" https://127.0.0.1/api/auth/login 2>/dev/null || true)
-    [ "$code" = 200 ] && break
-    sleep 3
-done
-[ "$code" = 200 ] || { echo "login $code" >&2; exit 1; }
-api() { curl -ksS -m 10 -b "$jar" "https://127.0.0.1$1"; }
-echo "--- effective web settings"
-api /api/system/web | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["effective"], sort_keys=True))'
-echo "--- effective update settings"
-api /api/system/updates/channel | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["effective"], sort_keys=True))'
-echo "--- sign-in: who am I"
-api /api/auth/me | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("username"), d.get("role"))'
-echo "--- ports"
-for port in 443 9443; do
-    printf '%s ' "$port"; curl -ks -m 6 -o /dev/null -w '%{http_code}\n' "https://127.0.0.1:$port/login" || true
-done
-printf 'http80 '; curl -s -m 6 -o /dev/null -w '%{http_code}\n' http://127.0.0.1/ || true
-echo "--- ruleset"
-nft -s list ruleset
-echo "--- routes"
-ip -4 route show table main | sort
-test "$(sysctl -n net.ipv4.ip_forward)" = 1
-G
+        if guest bash -s -- "$webuser" "$webpass" < "$(dirname "$0")/settings-capture.sh" > "$target" 2>"$work/capture.err"
         then return 0; fi
         sleep 3
     done
@@ -84,9 +55,8 @@ sed -i 's|^admin_groups .*|admin_groups    = ["patronus-admin", "wheel", "labops
 grep -q labops /etc/patronus/web-auth.toml && grep -q labnoc /etc/patronus/web-auth.toml
 mkdir -p /root/old-bin && cp -a /usr/bin/patronus-cli /usr/bin/patronus-web /usr/bin/patronus-install /root/old-bin/
 G
-guest 'patronus-cli apply >/dev/null 2>&1 || patronus apply >/dev/null 2>&1' || true
-restart_services
-sleep 8
+# a real reboot of the previous release onto the old files: the baseline is a steady boot (the LAN address, for one, is taken over at boot)
+reboot_guest
 capture "$work/before"
 grep -q '^9443 200' "$work/before" || { echo 'the old files did not open 9443 on the previous release' >&2; cat "$work/before" >&2; exit 1; }
 grep '"https_port": 443' "$work/before" >/dev/null && grep '"extra_https_ports": \[9443\]' "$work/before" >/dev/null
@@ -116,6 +86,8 @@ rm -rf $R; mkdir -p $R/metadata $R/profiles $R/net-firewall/patronus
 echo settingsproof > $R/profiles/repo_name
 printf 'masters = gentoo\nthin-manifests = true\nsign-manifests = false\n' > $R/metadata/layout.conf
 cp /var/tmp/sp/repo/net-firewall/patronus/patronus-image.ebuild $R/net-firewall/patronus/patronus-$v.ebuild
+# the host script runs with umask 077: Portage reads the ebuild as an unprivileged user
+chmod -R a+rX $R /var/tmp/sp
 mkdir -p /etc/portage/repos.conf
 printf '[settingsproof]\nlocation = %s\n' $R > /etc/portage/repos.conf/settingsproof.conf
 # the image's own world entry names the image repo: take the plain atom while this repo provides the version
