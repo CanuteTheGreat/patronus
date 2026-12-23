@@ -219,6 +219,7 @@ struct InsightsTemplate {
     page: &'static str,
 }
 
+#[cfg_attr(not(feature = "ui-v2"), allow(unused_variables))] // extractors only feed the ui-v2 redirect
 async fn page(
     axum::extract::State(state): axum::extract::State<AppState>,
     headers: axum::http::HeaderMap,

@@ -344,6 +344,7 @@ pub async fn network(
 }
 
 /// Monitoring page
+#[cfg_attr(not(feature = "ui-v2"), allow(unused_variables))] // extractors only feed the ui-v2 redirect
 pub async fn monitoring(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
