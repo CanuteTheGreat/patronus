@@ -37,6 +37,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 
+# no job here writes to the repository or uses a secret: the token only needs to read
+permissions:
+  contents: read
+
 jobs:
   vm-install-test:
     name: Real VM install + ZFS + reboot test (QEMU/KVM)

@@ -27,6 +27,10 @@ concurrency:
   group: "latest:${{ github.workflow }}@${{ github.ref }}"
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# no job here writes to the repository or uses a secret: the token only needs to read
+permissions:
+  contents: read
+
 jobs:
   slate-tooling:
     name: Slate image tooling (check-rootfs, patronus-flash on a fake UBI, patronus-guard, fwtool metadata)

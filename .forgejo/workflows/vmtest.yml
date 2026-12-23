@@ -19,6 +19,10 @@ concurrency:
   group: "replace:${{ github.workflow }}@${{ github.ref }}"
   cancel-in-progress: false
 
+# no job here writes to the repository or uses a secret: the token only needs to read
+permissions:
+  contents: read
+
 jobs:
   vmtest:
     name: vmtest selftest + Patronus LAN-client lane (KVM)

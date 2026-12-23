@@ -22,6 +22,10 @@ concurrency:
   group: windows-check
   cancel-in-progress: false
 
+# no job here writes to the repository or uses a secret: the token only needs to read
+permissions:
+  contents: read
+
 jobs:
   windows:
     runs-on: windows-x86_64

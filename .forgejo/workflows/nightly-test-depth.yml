@@ -51,6 +51,10 @@ defaults:
   run:
     shell: bash
 
+# no job here writes to the repository or uses a secret: the token only needs to read
+permissions:
+  contents: read
+
 jobs:
   mutants:
     name: Mutation testing (core modules, score floors)

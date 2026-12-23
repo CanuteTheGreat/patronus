@@ -19,6 +19,10 @@ on:
       - 'gentoo/live-iso/project/portage/package.mask/zfs'
   workflow_dispatch:
 
+# no job here writes to the repository or uses a secret: the token only needs to read
+permissions:
+  contents: read
+
 jobs:
   track:
     name: Kernel pin vs kernel.org (lag alarm + tracker tests)
