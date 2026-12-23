@@ -199,7 +199,12 @@ fn ok(msg: &str) -> Response {
 /// GET /api/firewall/rules
 pub async fn list_rules(State(state): State<AppState>) -> Response {
     match state.firewall.list_rules().await {
-        Ok(rules) => Json(rules).into_response(),
+        Ok(rules) => {
+            let hits = crate::state::fwhits::read(&state.config_store)
+                .await
+                .unwrap_or_default();
+            Json(with_hits(&rules, &hits, false)).into_response()
+        }
         Err(e) => {
             tracing::error!("Failed to list firewall rules: {}", e);
             (
@@ -210,6 +215,98 @@ pub async fn list_rules(State(state): State<AppState>) -> Response {
             )
                 .into_response()
         }
+    }
+}
+
+/// Each rule as JSON with a `hits` object (packets, bytes, last_hit, since)
+/// when the counters know it; absent otherwise (the UI shows a dash).
+fn with_hits<T: serde::Serialize>(
+    rules: &[T],
+    hits: &std::collections::BTreeMap<String, crate::state::fwhits::Hit>,
+    nat: bool,
+) -> Vec<serde_json::Value> {
+    rules
+        .iter()
+        .map(|r| {
+            let mut v = serde_json::to_value(r).unwrap_or(serde_json::Value::Null);
+            let id = v.get("id").and_then(|i| i.as_u64());
+            if let (Some(id), Some(o)) = (id, v.as_object_mut()) {
+                if let Some(h) = crate::state::fwhits::for_rule(hits, id, nat) {
+                    o.insert("hits".into(), serde_json::to_value(h).unwrap_or_default());
+                }
+            }
+            v
+        })
+        .collect()
+}
+
+/// GET /api/firewall/rules/hits: counters of every rule, NAT rule and the
+/// default policy, keyed `12` (filter), `n3` / `n3f` (NAT, forward accept),
+/// `default:input` / `default:forward`.
+pub async fn rule_hits(State(state): State<AppState>) -> Response {
+    match crate::state::fwhits::read(&state.config_store).await {
+        Ok(all) => {
+            let since = all.values().map(|h| h.since).min();
+            Json(serde_json::json!({ "since": since, "rules": all })).into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("Could not read the hit counters: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
+/// POST /api/firewall/rules/hits/reset
+pub async fn reset_rule_hits(State(state): State<AppState>) -> Response {
+    match crate::state::fwhits::reset(&state.config_store).await {
+        Ok(()) => Json(serde_json::json!({ "reset": true })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("Could not reset the counters: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
+/// POST /api/firewall/trace  {"src":..,"dst":..,"proto":"tcp","dport":443,"in":"auto"}
+/// Which rule decides this connection? Nothing is sent: the running ruleset is
+/// evaluated by a model of the nft engine.
+pub async fn trace_flow(
+    State(state): State<AppState>,
+    Json(req): Json<crate::state::fwtrace::Request>,
+) -> Response {
+    let rules = state.firewall.list_rules().await.unwrap_or_default();
+    let nat = state.firewall.list_nat_rules().await.unwrap_or_default();
+    // device names: the DHCP lease table (name -> address)
+    let leases: std::collections::HashMap<String, std::net::IpAddr> =
+        patronus_network::dhcp::leases(
+            &state.config_store,
+            &patronus_network::lan::LanEnv::system(),
+        )
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|l| l.state == "active")
+        .filter_map(|l| Some((l.hostname?.to_ascii_lowercase(), l.ip.parse().ok()?)))
+        .collect();
+    let lookup = move |n: &str| leases.get(&n.to_ascii_lowercase()).copied();
+    let r = tokio::task::spawn_blocking(move || {
+        crate::state::fwtrace::run_live(&req, &lookup, &rules, &nat)
+    })
+    .await;
+    match r {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("trace failed: {e}") })),
+        )
+            .into_response(),
     }
 }
 
@@ -323,7 +420,12 @@ pub async fn apply_rules(State(state): State<AppState>) -> Response {
 /// GET /api/firewall/nat
 pub async fn list_nat_rules(State(state): State<AppState>) -> Response {
     match state.firewall.list_nat_rules().await {
-        Ok(rules) => Json(rules).into_response(),
+        Ok(rules) => {
+            let hits = crate::state::fwhits::read(&state.config_store)
+                .await
+                .unwrap_or_default();
+            Json(with_hits(&rules, &hits, true)).into_response()
+        }
         Err(e) => {
             tracing::error!("Failed to list NAT rules: {}", e);
             (
@@ -689,6 +791,14 @@ pub async fn get_logs(
     }
 }
 
+/// GET /api/firewall/logs/stats: how much is stored and the limits that bound it.
+pub async fn log_stats(State(state): State<AppState>) -> Response {
+    match crate::state::fwlog::stats(&state.firewall.store).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err("Failed to read the log statistics", e),
+    }
+}
+
 /// DELETE /api/firewall/logs
 pub async fn clear_logs(State(state): State<AppState>) -> Response {
     match crate::state::fwlog::clear(&state.firewall.store).await {
@@ -700,14 +810,40 @@ pub async fn clear_logs(State(state): State<AppState>) -> Response {
 #[derive(Debug, Deserialize)]
 pub struct DefaultDenyBody {
     pub enabled: bool,
+    /// Packets per second that reach the log (default 5).
+    #[serde(default)]
+    pub rate: Option<u32>,
 }
 
-/// PUT /api/firewall/logs/default-deny  {"enabled": true}
+/// GET /api/firewall/logs/default-deny -> {"enabled": true, "rate": 5}
+pub async fn get_default_deny(State(state): State<AppState>) -> Response {
+    match (
+        state.firewall.log_default_deny().await,
+        state.firewall.log_default_deny_rate().await,
+    ) {
+        (Ok(enabled), Ok(rate)) => {
+            Json(serde_json::json!({ "enabled": enabled, "rate": rate })).into_response()
+        }
+        (Err(e), _) | (_, Err(e)) => err("Failed to read the default-deny logging setting", e),
+    }
+}
+
+/// PUT /api/firewall/logs/default-deny  {"enabled": true, "rate": 5}
+/// `rate` is packets per second (1 to 1000); the burst is four times that.
 pub async fn put_default_deny(
     State(state): State<AppState>,
     Json(b): Json<DefaultDenyBody>,
 ) -> Response {
-    match state.firewall.set_log_default_deny(b.enabled).await {
+    if let Some(r) = b.rate {
+        if !(1..=1000).contains(&r) {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": "The log rate must be between 1 and 1000 packets per second." })),
+            )
+                .into_response();
+        }
+    }
+    match state.firewall.set_log_default_deny(b.enabled, b.rate).await {
         Ok(_) => ok("Default-deny logging updated"),
         Err(e) => err("Failed to change default-deny logging", e),
     }
@@ -810,6 +946,9 @@ pub fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/firewall/rules", get(list_rules).post(add_rule))
         .route("/firewall/rules/order", put(reorder_rules))
+        .route("/firewall/trace", post(trace_flow))
+        .route("/firewall/rules/hits", get(rule_hits))
+        .route("/firewall/rules/hits/reset", post(reset_rule_hits))
         .route("/firewall/rules/apply", post(apply_rules))
         .route(
             "/firewall/rules/:id",
@@ -831,7 +970,11 @@ pub fn router() -> axum::Router<AppState> {
         .route("/firewall/aliases", get(list_aliases).post(create_alias))
         .route("/firewall/aliases/refresh", post(refresh_aliases))
         .route("/firewall/logs", get(get_logs).delete(clear_logs))
-        .route("/firewall/logs/default-deny", put(put_default_deny))
+        .route(
+            "/firewall/logs/default-deny",
+            get(get_default_deny).put(put_default_deny),
+        )
+        .route("/firewall/logs/stats", get(log_stats))
         .route("/firewall/wan-guard", get(get_wan_guard).put(put_wan_guard))
         .route("/firewall/hardening", get(get_hardening).put(put_hardening))
         .route("/firewall/geoip", get(get_geoip).put(put_geoip))

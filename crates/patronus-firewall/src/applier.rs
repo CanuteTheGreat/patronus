@@ -580,22 +580,37 @@ impl FirewallApplier {
             "{nfilter} filter rule(s), {nnat} NAT rule(s), {} alias(es)",
             aliases.len()
         ));
-        // log what the default policy drops (rate limited), last of all
-        if !lockdown
-            && store
+        // count what reaches the end of a chain (the default policy decides it),
+        // and log (rate limited) what the default policy drops, last of all.
+        // Blocks are logged unless the admin switched it off.
+        if !lockdown {
+            let on = store
                 .load_system_config(crate::feeds::CFG_LOG_DEFAULT_DENY)
                 .await?
-                .map(|v| v == "1")
-                .unwrap_or(false)
-        {
+                .map(|v| v != "0")
+                .unwrap_or(true);
+            let rate = store
+                .load_system_config(crate::feeds::CFG_LOG_DEFAULT_DENY_RATE)
+                .await?
+                .and_then(|v| v.parse::<u32>().ok())
+                .map(|n| n.clamp(1, 1000))
+                .unwrap_or(5);
             for chain in ["input", "forward"] {
                 script.push_str(&format!(
-                    "add rule {TABLE} {chain} limit rate 5/second burst 20 packets \
-                     log prefix \"patronus[default] drop: \" group {}\n",
-                    crate::feeds::NFLOG_GROUP
+                    "add rule {TABLE} {chain} counter comment \"Default policy #d-{chain}\"\n"
                 ));
+                if on {
+                    script.push_str(&format!(
+                        "add rule {TABLE} {chain} limit rate {rate}/second burst {} packets \
+                         log prefix \"patronus[default] drop: \" group {}\n",
+                        rate * 4,
+                        crate::feeds::NFLOG_GROUP
+                    ));
+                }
             }
-            report.applied("default-deny logging on".to_string());
+            if on {
+                report.applied("default-deny logging on".to_string());
+            }
         }
         if nsched > 0 {
             report.applied(format!(
@@ -1241,6 +1256,52 @@ pub fn declarative_to_rules(
 
 #[cfg(test)]
 mod tests {
+    /// The script as it read before hit counters: no `counter` before a verdict,
+    /// no `#r12` / `#n3` tag at the end of a comment (those are asserted in
+    /// `hit_counters_and_tags_render`).
+    fn flat(script: &str) -> String {
+        let mut out = String::new();
+        for l in script.lines() {
+            if !(l.contains(" #r") || l.contains(" #n") || l.contains("\"#r") || l.contains("\"#n"))
+            {
+                out.push_str(l);
+                out.push('\n');
+                continue;
+            }
+            let mut l = l.replace(" counter ", " ");
+            for pat in [" comment \"#r", " comment \"#n"] {
+                if let Some(i) = l.find(pat) {
+                    if l[i..].matches('"').count() == 2 && l.ends_with('"') {
+                        l.truncate(i);
+                    }
+                }
+            }
+            // `text #r12"` -> `text"`
+            let mut cleaned = String::new();
+            let mut rest = l.as_str();
+            while let Some(i) = rest.find(" #") {
+                let tail = &rest[i + 2..];
+                let n = tail
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                    .count();
+                let tag = &tail[..n];
+                let ok = matches!(tag.chars().next(), Some('r') | Some('n'))
+                    && tail[n..].starts_with('"');
+                cleaned.push_str(&rest[..i]);
+                if ok {
+                    rest = &tail[n..];
+                } else {
+                    cleaned.push_str(" #");
+                    rest = tail;
+                }
+            }
+            cleaned.push_str(rest);
+            out.push_str(&cleaned);
+            out.push('\n');
+        }
+        out
+    }
     use super::*;
     use patronus_config::defaults::{ensure_defaults, Bootstrap};
 
@@ -1472,11 +1533,15 @@ mod tests {
         user.comment = Some("user-rule-marker".into());
         s.save_firewall_rule(&user).await.unwrap();
         let plain = FirewallApplier.render_script(&s, false).await.unwrap();
-        assert!(!plain.script.contains("ti_check"), "{}", plain.script);
+        assert!(
+            !flat(&plain.script).contains("ti_check"),
+            "{}",
+            plain.script
+        );
 
         threat_feed(&s, "lab", "in", r#"["198.51.100.0/24"]"#).await;
         let r = FirewallApplier.render_script(&s, false).await.unwrap();
-        let sc = &r.script;
+        let sc = &flat(&r.script);
         let aliases = load_aliases(&s).await.unwrap();
         let rules = crate::feeds::threat_rules(&aliases);
         assert!(rules.len() > 2, "{rules:?}");
@@ -1518,7 +1583,7 @@ mod tests {
         );
         // lockdown keeps only system rules: no threat rules
         let l = FirewallApplier.render_script(&s, true).await.unwrap();
-        assert!(!l.script.contains("ti_check"), "{}", l.script);
+        assert!(!flat(&l.script).contains("ti_check"), "{}", l.script);
     }
 
     /// The management-network drop is one filter rule in the report count, both
@@ -1548,7 +1613,7 @@ mod tests {
             }
             let on = FirewallApplier.render_script(&s, false).await.unwrap();
             assert!(
-                on.script.contains("Management network only"),
+                flat(&on.script).contains("Management network only"),
                 "{}",
                 on.script
             );
@@ -1557,7 +1622,7 @@ mod tests {
                 .unwrap();
             let off = FirewallApplier.render_script(&s, false).await.unwrap();
             assert!(
-                !off.script.contains("Management network only"),
+                !flat(&off.script).contains("Management network only"),
                 "{}",
                 off.script
             );
@@ -1598,13 +1663,46 @@ mod tests {
             r.script
         );
         assert!(
-            r.script
-                .contains("ti_check ip daddr @alias_ti_solo_v4 counter drop"),
+            flat(&r.script).contains("ti_check ip daddr @alias_ti_solo_v4 counter drop"),
             "{}",
             r.script
         );
         assert!(filter_count(&before) > 0, "{:?}", before.report);
         assert_eq!(filter_count(&r), filter_count(&before) + rules.len());
+    }
+
+    /// Every rule with an id counts its packets and carries its id at the end of
+    /// the comment; the default policy has counters of its own.
+    #[tokio::test]
+    async fn hit_counters_and_tags_render() {
+        let s = seeded(&["eth0"], &["eth1"]).await;
+        let r = FirewallApplier.render_script(&s, false).await.unwrap();
+        let tagged: Vec<&str> = r
+            .script
+            .lines()
+            .filter(|l| l.contains(" #r") && l.starts_with("add rule inet patronus forward"))
+            .collect();
+        assert!(!tagged.is_empty(), "{}", r.script);
+        for l in &tagged {
+            assert!(l.contains(" counter "), "{l}");
+            assert!(l.ends_with('"'), "{l}");
+            assert!(
+                l.find(" counter ").unwrap() < l.rfind(" comment ").unwrap(),
+                "{l}"
+            );
+        }
+        for chain in ["input", "forward"] {
+            assert!(
+                flat(&r.script).contains(&format!(
+                    "add rule inet patronus {chain} counter comment \"Default policy #d-{chain}\""
+                )),
+                "{}",
+                r.script
+            );
+        }
+        // lockdown has neither
+        let lock = FirewallApplier.render_script(&s, true).await.unwrap();
+        assert!(!lock.script.contains("#d-"), "{}", lock.script);
     }
 
     /// `firewall.log_default_deny` adds the rate-limited default-drop logging
@@ -1620,12 +1718,14 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let off = FirewallApplier.render_script(&s, false).await.unwrap();
-        assert!(log(&off).is_empty(), "unset: no logging");
+        assert_eq!(log(&off).len(), 2, "unset: blocks are logged by default");
         s.save_system_config(crate::feeds::CFG_LOG_DEFAULT_DENY, "0")
             .await
             .unwrap();
         let zero = FirewallApplier.render_script(&s, false).await.unwrap();
         assert!(log(&zero).is_empty(), "0: no logging");
+        // the policy counters stay (hits for the default rows)
+        assert!(flat(&zero.script).contains("counter comment \"Default policy #d-input\""));
         s.save_system_config(crate::feeds::CFG_LOG_DEFAULT_DENY, "1")
             .await
             .unwrap();
@@ -1655,7 +1755,7 @@ mod tests {
             "{:?}",
             on.report
         );
-        assert!(!off
+        assert!(!zero
             .report
             .applied
             .iter()
@@ -1664,7 +1764,9 @@ mod tests {
         let lines_all: Vec<&str> = on.script.lines().collect();
         let last_rule = lines_all
             .iter()
-            .rposition(|l| l.starts_with("add rule") && !l.contains("patronus[default]"))
+            .rposition(|l| {
+                l.starts_with("add rule") && !l.contains("patronus[default]") && !l.contains("#d-")
+            })
             .unwrap();
         let first_log = on
             .script
@@ -1755,28 +1857,30 @@ mod tests {
         s.save_system_config("ssh.port", "2222").await.unwrap();
         let r = FirewallApplier.render_script(&s, false).await.unwrap();
         assert!(
-            r.script.contains(
+            flat(&r.script).contains(
                 "add rule inet patronus input iifname \"eth1\" tcp dport {2222,443,80} accept"
             ),
             "{}",
             r.script
         );
-        assert!(!r.script.contains("{22,"));
+        assert!(!flat(&r.script).contains("{22,"));
         let l = FirewallApplier.render_lockdown(&s).await;
         assert!(l.contains("tcp dport {2222,443,80} accept"), "{l}");
         s.save_system_config("ssh.port", "").await.unwrap();
         let r = FirewallApplier.render_script(&s, false).await.unwrap();
-        assert!(r.script.contains("tcp dport {22,443,80} accept"));
+        assert!(flat(&r.script).contains("tcp dport {22,443,80} accept"));
     }
 
     #[tokio::test]
     async fn hardening_defaults_clamp_mss_on_wan_only() {
         let s = seeded(&["eth0"], &["eth1"]).await;
-        let sc = FirewallApplier
-            .render_script(&s, false)
-            .await
-            .unwrap()
-            .script;
+        let sc = flat(
+            &FirewallApplier
+                .render_script(&s, false)
+                .await
+                .unwrap()
+                .script,
+        );
         assert!(
             sc.contains("add chain inet patronus mss_clamp { type filter hook forward priority mangle; policy accept; }"),
             "{sc}"
@@ -1796,21 +1900,25 @@ mod tests {
         s.save_system_config("firewall.mss_clamp", "")
             .await
             .unwrap();
-        let sc = FirewallApplier
-            .render_script(&s, false)
-            .await
-            .unwrap()
-            .script;
+        let sc = flat(
+            &FirewallApplier
+                .render_script(&s, false)
+                .await
+                .unwrap()
+                .script,
+        );
         assert!(!sc.contains("mss_clamp"), "{sc}");
         // explicit interfaces: role and device
         s.save_system_config("firewall.mss_clamp", "@lan, ppp0")
             .await
             .unwrap();
-        let sc = FirewallApplier
-            .render_script(&s, false)
-            .await
-            .unwrap()
-            .script;
+        let sc = flat(
+            &FirewallApplier
+                .render_script(&s, false)
+                .await
+                .unwrap()
+                .script,
+        );
         assert!(
             sc.contains("mss_clamp oifname { \"eth1\", \"ppp0\" } tcp flags syn"),
             "{sc}"
@@ -1841,7 +1949,7 @@ mod tests {
             .await
             .unwrap();
         let r = FirewallApplier.render_script(&s, false).await.unwrap();
-        let sc = &r.script;
+        let sc = &flat(&r.script);
         let pos = |needle: &str| {
             sc.find(needle)
                 .unwrap_or_else(|| panic!("{needle} in\n{sc}"))
@@ -1897,7 +2005,7 @@ mod tests {
     async fn default_ruleset_renders_safe_router_policy() {
         let s = seeded(&["eth0"], &["eth1"]).await;
         let r = FirewallApplier.render_script(&s, false).await.unwrap();
-        let sc = &r.script;
+        let sc = &flat(&r.script);
         assert!(
             sc.starts_with("add table inet patronus\ndelete table inet patronus\n"),
             "{sc}"
@@ -1938,13 +2046,12 @@ mod tests {
         let s = seeded(&["eth0"], &[]).await;
         let r = FirewallApplier.render_script(&s, false).await.unwrap();
         assert!(
-            r.script
-                .contains("input iifname \"eth0\" tcp dport {22,443,80} accept"),
+            flat(&r.script).contains("input iifname \"eth0\" tcp dport {22,443,80} accept"),
             "{}",
             r.script
         );
         assert!(
-            !r.script.contains("forward iifname"),
+            !flat(&r.script).contains("forward iifname"),
             "LAN rules must be skipped, not widened"
         );
         assert_eq!(r.report.warnings.len(), 2, "{:?}", r.report.warnings);
@@ -1955,13 +2062,12 @@ mod tests {
         let s = seeded(&[], &[]).await;
         let r = FirewallApplier.render_script(&s, false).await.unwrap();
         assert!(
-            r.script
-                .contains("add rule inet patronus input tcp dport {22,443,80} accept"),
+            flat(&r.script).contains("add rule inet patronus input tcp dport {22,443,80} accept"),
             "{}",
             r.script
         );
-        assert!(!r.script.contains("masquerade"));
-        assert!(!r.script.contains("forward iifname"));
+        assert!(!flat(&r.script).contains("masquerade"));
+        assert!(!flat(&r.script).contains("forward iifname"));
     }
 
     /// The WAN source guard is rendered in the normal ruleset (with its report line)
@@ -1980,11 +2086,11 @@ mod tests {
         .unwrap();
         let r = FirewallApplier.render_script(&s, false).await.unwrap();
         assert!(
-            r.script.contains("add chain inet patronus wan_guard"),
+            flat(&r.script).contains("add chain inet patronus wan_guard"),
             "{}",
             r.script
         );
-        assert!(r.script.contains("jump wan_guard"));
+        assert!(flat(&r.script).contains("jump wan_guard"));
         assert!(
             r.report
                 .applied
@@ -1994,7 +2100,7 @@ mod tests {
             r.report.applied
         );
         let l = FirewallApplier.render_script(&s, true).await.unwrap();
-        assert!(!l.script.contains("wan_guard"), "{}", l.script);
+        assert!(!flat(&l.script).contains("wan_guard"), "{}", l.script);
         assert!(!l.report.applied.iter().any(|a| a.contains("WAN guard")));
     }
 
@@ -2006,12 +2112,12 @@ mod tests {
         u.destination = Some("10.9.9.9".into());
         s.save_firewall_rule(&u).await.unwrap();
         let r = FirewallApplier.render_script(&s, false).await.unwrap();
-        assert!(r.script.contains("forward iifname \"eth1\" accept"));
-        assert!(r.script.contains("forward iifname \"eth2\" accept"));
-        assert!(r.script.contains("iifname \"eth2\" ip daddr 10.9.9.9 drop"));
+        assert!(flat(&r.script).contains("forward iifname \"eth1\" accept"));
+        assert!(flat(&r.script).contains("forward iifname \"eth2\" accept"));
+        assert!(flat(&r.script).contains("iifname \"eth2\" ip daddr 10.9.9.9 drop"));
         let l = FirewallApplier.render_script(&s, true).await.unwrap();
-        assert!(l.script.contains("tcp dport {22,443,80} accept"));
-        assert!(!l.script.contains("masquerade") && !l.script.contains("10.9.9.9"));
+        assert!(flat(&l.script).contains("tcp dport {22,443,80} accept"));
+        assert!(!flat(&l.script).contains("masquerade") && !flat(&l.script).contains("10.9.9.9"));
     }
 
     /// Device segmentation rides in the same atomic transaction as the main
@@ -2023,12 +2129,12 @@ mod tests {
         let s = seeded(&["eth0"], &["eth1"]).await;
         let r = FirewallApplier.render_script(&s, false).await.unwrap();
         assert!(
-            r.script.contains("delete table inet patronus_seg"),
+            flat(&r.script).contains("delete table inet patronus_seg"),
             "{}",
             r.script
         );
         let l = FirewallApplier.render_script(&s, true).await.unwrap();
-        assert!(!l.script.contains("patronus_seg"), "{}", l.script);
+        assert!(!flat(&l.script).contains("patronus_seg"), "{}", l.script);
     }
 
     #[tokio::test]
@@ -2154,19 +2260,23 @@ mod tests {
         put_setting(&s, "proxy.enabled", "1").await;
         put_setting(&s, "proxy.transparent", "1").await;
         let on = FirewallApplier.render_script(&s, false).await.unwrap();
-        assert!(on.script.contains("web proxy intercept"), "{}", on.script);
+        assert!(
+            flat(&on.script).contains("web proxy intercept"),
+            "{}",
+            on.script
+        );
         assert!(
             on.script
                 .contains("tcp dport 3128 accept comment \"web proxy\""),
             "{}",
             on.script
         );
-        assert!(!off.script.contains("web proxy"), "{}", off.script);
+        assert!(!flat(&off.script).contains("web proxy"), "{}", off.script);
         // the interception redirect is one more NAT rule
         assert_eq!(nat_count(&on), nat_count(&off) + 1);
         // lockdown keeps only anti-lockout: no service rules at all
         let lock = FirewallApplier.render_script(&s, true).await.unwrap();
-        assert!(!lock.script.contains("web proxy"), "{}", lock.script);
+        assert!(!flat(&lock.script).contains("web proxy"), "{}", lock.script);
     }
 
     #[tokio::test]
@@ -2192,7 +2302,7 @@ mod tests {
         );
         let r = FirewallApplier.render_script(&s, false).await.unwrap();
         assert!(
-            r.script
+            flat(&r.script)
                 .contains("input iifname { \"eth1\", \"vrf-red\" } tcp dport {22,443,80} accept"),
             "{}",
             r.script
@@ -2333,7 +2443,7 @@ mod tests {
         drop.action = FirewallAction::Drop;
         s.save_firewall_rule(&drop).await.unwrap();
         let out = FirewallApplier.render_script(&s, false).await.unwrap();
-        let script = out.script;
+        let script = flat(&out.script);
         assert!(
             script.contains("add chain inet patronus pbr { type filter hook prerouting priority mangle; policy accept; }"),
             "{script}"
@@ -2390,6 +2500,7 @@ mod tests {
             vec![
                 "outbound NAT mode hybrid",
                 "6 filter rule(s), 1 NAT rule(s), 0 alias(es)",
+                "default-deny logging on",
                 "MSS clamping on eth0"
             ]
         );
@@ -2565,7 +2676,7 @@ mod tests {
             .collect();
         assert_eq!(rows.len(), 2, "input + forward, replaced not duplicated");
         let r = FirewallApplier.render_script(&s, false).await.unwrap();
-        assert!(r.script.contains("forward iifname \"eth0\" ip saddr 0.0.0.0/0 ip daddr 192.168.1.10 tcp dport {80,443} accept"), "{}", r.script);
+        assert!(flat(&r.script).contains("forward iifname \"eth0\" ip saddr 0.0.0.0/0 ip daddr 192.168.1.10 tcp dport {80,443} accept"), "{}", r.script);
         FirewallApplier
             .delete_resource(&s, &ResourceKind::FirewallRule, "allow-web")
             .await
@@ -2592,11 +2703,13 @@ mod tests {
         r.dport = Some(PortSpec::Single(8080));
         r.log = true;
         let id = s.save_firewall_rule(&r).await.unwrap();
-        let sc = FirewallApplier
-            .render_script(&s, false)
-            .await
-            .unwrap()
-            .script;
+        let sc = flat(
+            &FirewallApplier
+                .render_script(&s, false)
+                .await
+                .unwrap()
+                .script,
+        );
         assert!(
             sc.contains(&format!(
                 "forward iifname \"eth1\" ip6 daddr 2001:db8:113::1 tcp dport 8080 log prefix \"patronus[{id}] reject: \" group 7 reject with tcp reset"
@@ -2607,11 +2720,13 @@ mod tests {
         v6only.ip_version = Some(patronus_core::types::IpVersion::V6);
         v6only.protocol = Some(Protocol::Icmp);
         s.save_firewall_rule(&v6only).await.unwrap();
-        let sc = FirewallApplier
-            .render_script(&s, false)
-            .await
-            .unwrap()
-            .script;
+        let sc = flat(
+            &FirewallApplier
+                .render_script(&s, false)
+                .await
+                .unwrap()
+                .script,
+        );
         assert!(
             sc.contains("input meta nfproto ipv6 meta l4proto ipv6-icmp drop"),
             "{sc}"
@@ -2654,11 +2769,13 @@ mod tests {
         r.protocol = Some(Protocol::Tcp);
         r.dport = Some(PortSpec::Alias("web".into()));
         s.save_firewall_rule(&r).await.unwrap();
-        let sc = FirewallApplier
-            .render_script(&s, false)
-            .await
-            .unwrap()
-            .script;
+        let sc = flat(
+            &FirewallApplier
+                .render_script(&s, false)
+                .await
+                .unwrap()
+                .script,
+        );
         for want in [
             "add set inet patronus alias_bad_v4 { type ipv4_addr; flags interval;",
             "add element inet patronus alias_bad_v6 { 2001:db8:bad::/48 }",
@@ -2698,9 +2815,9 @@ mod tests {
             .render_script_at(&s, false, at("2026-10-12 10:00"))
             .await
             .unwrap();
-        assert!(inside.script.contains("ip daddr 192.0.2.66 drop"));
+        assert!(flat(&inside.script).contains("ip daddr 192.0.2.66 drop"));
         assert!(
-            !inside.script.contains("comment \"ghost\""),
+            !flat(&inside.script).contains("comment \"ghost\""),
             "missing schedule: allow not granted"
         );
         for t in ["2026-10-12 16:00", "2026-10-14 10:00"] {
@@ -2708,7 +2825,7 @@ mod tests {
                 .render_script_at(&s, false, at(t))
                 .await
                 .unwrap();
-            assert!(!out.script.contains("192.0.2.66"), "{t}");
+            assert!(!flat(&out.script).contains("192.0.2.66"), "{t}");
             assert!(out.report.applied.iter().any(|a| a.contains("inactive")));
         }
         let st = crate::schedule::scheduled_rule_states(&s, at("2026-10-12 10:00"))
@@ -2751,11 +2868,13 @@ mod tests {
         snat.interface_out = Some("@wan".into());
         snat.source = Some("192.168.60.0/24".into());
         s.save_nat_rule(&snat).await.unwrap();
-        let sc = FirewallApplier
-            .render_script(&s, false)
-            .await
-            .unwrap()
-            .script;
+        let sc = flat(
+            &FirewallApplier
+                .render_script(&s, false)
+                .await
+                .unwrap()
+                .script,
+        );
         for want in [
             "prerouting iifname \"eth0\" tcp dport 8022 dnat ip to 192.168.50.10:9000",
             "forward ct status dnat ip daddr 192.168.50.10 tcp dport 9000 accept",
@@ -2776,20 +2895,24 @@ mod tests {
         set_outbound_nat_mode(&s, OutboundNatMode::Manual)
             .await
             .unwrap();
-        let sc = FirewallApplier
-            .render_script(&s, false)
-            .await
-            .unwrap()
-            .script;
+        let sc = flat(
+            &FirewallApplier
+                .render_script(&s, false)
+                .await
+                .unwrap()
+                .script,
+        );
         assert!(!sc.contains("Automatic outbound NAT") && sc.contains("snat ip to 203.0.113.9"));
         set_outbound_nat_mode(&s, OutboundNatMode::Automatic)
             .await
             .unwrap();
-        let sc = FirewallApplier
-            .render_script(&s, false)
-            .await
-            .unwrap()
-            .script;
+        let sc = flat(
+            &FirewallApplier
+                .render_script(&s, false)
+                .await
+                .unwrap()
+                .script,
+        );
         assert!(sc.contains("Automatic outbound NAT") && !sc.contains("snat ip to 203.0.113.9"));
         assert!(
             sc.contains("dnat ip to 192.168.50.10:9000"),
@@ -2798,11 +2921,13 @@ mod tests {
         set_outbound_nat_mode(&s, OutboundNatMode::Disabled)
             .await
             .unwrap();
-        let sc = FirewallApplier
-            .render_script(&s, false)
-            .await
-            .unwrap()
-            .script;
+        let sc = flat(
+            &FirewallApplier
+                .render_script(&s, false)
+                .await
+                .unwrap()
+                .script,
+        );
         assert!(!sc.contains("Automatic outbound NAT") && !sc.contains("203.0.113.9"));
     }
 
@@ -2925,8 +3050,12 @@ mod tests {
         block.schedule = Some("nope".into());
         s.save_firewall_rule(&block).await.unwrap();
         let r = FirewallApplier.render_script(&s, false).await.unwrap();
-        assert!(!r.script.contains("198.51.100.7"), "{}", r.script);
-        assert!(r.script.contains("ip daddr 198.51.100.8"), "{}", r.script);
+        assert!(!flat(&r.script).contains("198.51.100.7"), "{}", r.script);
+        assert!(
+            flat(&r.script).contains("ip daddr 198.51.100.8"),
+            "{}",
+            r.script
+        );
         assert!(r
             .report
             .warnings
@@ -3035,7 +3164,7 @@ mod tests {
         // filter: WireGuard port, IKE, ESP, then input+forward per family
         // pair (v4, v6) = 3 + 4; NAT: one exemption per family pair = 2
         assert_eq!(counts(&r.report), (f0 + 7, n0 + 2), "{:?}", r.report);
-        let sc = &r.script;
+        let sc = &flat(&r.script);
         let exempt = sc
             .find("postrouting ip saddr 192.168.50.0/24 ip daddr 10.2.0.0/16 accept")
             .unwrap_or_else(|| panic!("no IPsec NAT exemption: {sc}"));
@@ -3048,7 +3177,7 @@ mod tests {
         );
         // lockdown renders no VPN rules at all
         let l = FirewallApplier.render_script(&s, true).await.unwrap();
-        assert!(!l.script.contains("51820"), "{}", l.script);
-        assert!(!l.script.contains("IPsec"), "{}", l.script);
+        assert!(!flat(&l.script).contains("51820"), "{}", l.script);
+        assert!(!flat(&l.script).contains("IPsec"), "{}", l.script);
     }
 }

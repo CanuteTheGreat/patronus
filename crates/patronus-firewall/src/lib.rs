@@ -11,12 +11,14 @@ pub mod asn;
 pub mod feeds;
 pub mod ha_rules;
 pub mod hardening;
+pub mod hits;
 pub mod nftables;
 pub mod rules;
 pub mod schedule;
 pub mod seg_rules;
 pub mod seg_time;
 pub mod svc_rules;
+pub mod trace;
 pub mod vpn_rules;
 pub mod wanguard;
 

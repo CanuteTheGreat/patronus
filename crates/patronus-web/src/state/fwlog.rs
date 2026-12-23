@@ -434,6 +434,17 @@ pub struct LogEntry {
     pub dport: Option<i64>,
     pub length: Option<i64>,
     pub prefix: String,
+    /// The rule that decided this packet, for display and for "allow this above rule N".
+    pub decided_by: DecidedBy,
+}
+
+/// Which rule a log line belongs to.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct DecidedBy {
+    pub id: Option<i64>,
+    pub name: String,
+    /// The chain's default policy (no rule of the user).
+    pub default: bool,
 }
 
 /// Filters of the log search.
@@ -546,6 +557,11 @@ pub async fn search(store: &ConfigStore, q: &LogQuery) -> anyhow::Result<(Vec<Lo
     let entries: Vec<LogEntry> = rows
         .iter()
         .map(|r| LogEntry {
+            decided_by: DecidedBy {
+                id: r.get(2),
+                name: r.get(3),
+                default: r.get::<String, _>(3) == "default deny",
+            },
             id: r.get(0),
             ts: r.get(1),
             rule_id: r.get(2),
@@ -626,6 +642,29 @@ pub async fn prune(store: &ConfigStore) -> anyhow::Result<()> {
         .execute(store.pool()?)
         .await?;
     Ok(())
+}
+
+/// Size of the stored log, for `GET /api/firewall/logs/stats`: lines kept, an
+/// estimate of the bytes they take, and the limits that keep it bounded.
+pub async fn stats(store: &ConfigStore) -> anyhow::Result<serde_json::Value> {
+    let row = sqlx::query(
+        "SELECT COUNT(*), COALESCE(SUM(LENGTH(prefix) + LENGTH(rule) + LENGTH(src) + LENGTH(dst)
+                + LENGTH(proto) + LENGTH(iface_in) + LENGTH(iface_out) + 96), 0),
+                COALESCE(MIN(ts), 0), COALESCE(MAX(ts), 0) FROM firewall_log",
+    )
+    .fetch_one(store.pool()?)
+    .await?;
+    let st = collector_status();
+    Ok(serde_json::json!({
+        "stored": row.get::<i64, _>(0),
+        "bytes_estimate": row.get::<i64, _>(1),
+        "oldest": row.get::<i64, _>(2),
+        "newest": row.get::<i64, _>(3),
+        "keep_lines": KEEP_LINES,
+        "max_per_second": MAX_PER_SEC,
+        "dropped_by_collector": st.dropped,
+        "collector_running": st.running,
+    }))
 }
 
 pub async fn clear(store: &ConfigStore) -> anyhow::Result<()> {
