@@ -787,6 +787,14 @@ fn table_exists() -> bool {
     nftables::list_table().is_ok()
 }
 
+impl FirewallApplier {
+    /// True while a Patronus ruleset is loaded in the kernel. A failed apply must then leave it
+    /// alone: replacing it with the lockdown set would remove every user rule and NAT entry.
+    pub fn ruleset_loaded() -> bool {
+        table_exists()
+    }
+}
+
 /// Last resort when no ruleset at all could be loaded: stop routing, so a
 /// box without a firewall at least does not forward between WAN and LAN.
 /// Returns what was switched off.

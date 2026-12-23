@@ -70,11 +70,36 @@ pub async fn open_store(db: Option<&Path>) -> anyhow::Result<ConfigStore> {
     // "attempt to write a readonly database" and the web UI exits (live-iso server-openrc runs
     // 5598..6018: the live session's web UI never answered). An empty file is a valid new database.
     precreate_for_dir_owner(&path);
-    let s = ConfigStore::open(&path)
-        .await
-        .map_err(|e| anyhow::anyhow!("config store {}: {e}", path.display()))?;
-    hand_to_dir_owner(&path);
-    Ok(s)
+    // The web service (or applyd) may hold the write lock for a moment: wait for it, do not give up
+    // after one busy timeout. Only a lock error is retried.
+    let wait = std::env::var("PATRONUS_STORE_LOCK_WAIT_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(120);
+    let start = std::time::Instant::now();
+    let mut noted = false;
+    loop {
+        match ConfigStore::open(&path).await {
+            Ok(s) => {
+                hand_to_dir_owner(&path);
+                return Ok(s);
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                let locked = msg.contains("locked") || msg.contains("busy");
+                if !locked || start.elapsed().as_secs() >= wait {
+                    return Err(anyhow::anyhow!("config store {}: {msg}", path.display()));
+                }
+                if !noted {
+                    eprintln!(
+                        "config store is busy (another process is writing); waiting up to {wait} s"
+                    );
+                    noted = true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        }
+    }
 }
 
 /// Root, store directory owned by the service user, no database yet: create the empty file and
@@ -210,6 +235,11 @@ pub fn console_notice(line: &str) {
 /// Build the defaults from patronus.toml in memory and load the lockdown
 /// ruleset from them (anti-lockout on the LAN only, nothing forwarded).
 async fn emergency_lockdown(bootstrap: Option<&Path>) -> String {
+    // A running router keeps the rules it has: the lockdown set would delete every user rule
+    // and NAT entry until the next successful apply (audit 2026-12-22, FW-063).
+    if patronus_firewall::FirewallApplier::ruleset_loaded() {
+        return "the running ruleset was left exactly as it was".into();
+    }
     let scratch = match ConfigStore::open_in_memory().await {
         Ok(s) => s,
         Err(e) => return format!("no scratch store for the lockdown ruleset: {e}"),
@@ -350,7 +380,9 @@ async fn identity_guard(store: &ConfigStore, phases: Option<&[Phase]>) -> anyhow
         console_notice(&w.message);
     }
     let ex: std::collections::BTreeSet<String> = c.misassigned.iter().cloned().collect();
-    let what = if phases.is_none_or(|p| p.contains(&Phase::Firewall)) {
+    let what = if patronus_firewall::FirewallApplier::ruleset_loaded() {
+        "the running ruleset was left exactly as it was".to_string()
+    } else if phases.is_none_or(|p| p.contains(&Phase::Firewall)) {
         match patronus_firewall::FirewallApplier
             .load_lockdown_except(store, Some(&ex))
             .await
