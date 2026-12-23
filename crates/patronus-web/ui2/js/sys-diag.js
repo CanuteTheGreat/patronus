@@ -55,10 +55,10 @@
     var go = function (tool) {
       var b = { tool: tool, target: v('p-host') }; if (!b.target) return SYS.fail(new Error('Type a name or an address first.'));
       if (tool === 'ping') b.count = +v('p-n') || 3; else b.max_hops = 15; if (v('p-fam') !== 'auto') b.family = v('p-fam'); if (v('p-if')) b.interface = v('p-if');
-      $('#p-status').textContent = 'Running…'; run($('#p-' + tool), function () { return diag(b); }).then(function (j) {
+      $('#p-status').textContent = 'Running…'; run($(tool === 'ping' ? '#p-ping' : '#p-trace'), function () { return diag(b); }).then(function (j) {
         $('#p-status').textContent = (tool === 'ping' ? (j.received + ' of ' + j.transmitted + ' replies') : 'Route to ' + b.target) + (j.timed_out ? ' (stopped at the time limit)' : '');
         var o = $('#p-out'); o.style.display = ''; o.textContent = (j.output || []).join('\n');
-      }, function (e) { $('#p-status').textContent = ''; SYS.fail(e, tool === 'ping' ? 'Ping' : 'Trace'); });
+      }, function (e) { $('#p-status').textContent = (tool === 'ping' ? 'Ping' : 'Trace') + ' did not run: ' + e.message; SYS.fail(e, tool === 'ping' ? 'Ping' : 'Trace'); });
     };
     $('#p-ping').onclick = function () { go('ping'); }; $('#p-trace').onclick = function () { go('traceroute'); };
   }
@@ -89,7 +89,7 @@
         fetch('/api/v1/ui/system/capture.pcap', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then(function (r) {
           if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || 'Refused (HTTP ' + r.status + ')'); });
           return r.blob().then(function (bl) { var a = document.createElement('a'); a.href = URL.createObjectURL(bl); a.download = 'capture-' + b.interface + '.pcap'; document.body.appendChild(a); a.click(); a.remove(); $('#c-status').textContent = 'Saved capture-' + b.interface + '.pcap (' + P.bytes(bl.size) + ').'; });
-        }).catch(function (e) { $('#c-status').textContent = ''; SYS.fail(e, 'Capture'); }).then(function () { btn.classList.remove('busy'); btn.disabled = false; });
+        }).catch(function (e) { $('#c-status').textContent = 'Capture did not run: ' + e.message; SYS.fail(e, 'Capture'); }).then(function () { btn.classList.remove('busy'); btn.disabled = false; });
       };
       $('#c-go').onclick = function () {
         var b = { interface: v('c-if') }; if (!b.interface) return SYS.fail(new Error('Choose a port.')); if (v('c-proto')) b.proto = v('c-proto'); if (v('c-host')) b.host = v('c-host'); ['port', 'n', 's'].forEach(function (k) { if (v('c-' + k)) b[{ port: 'port', n: 'count', s: 'seconds' }[k]] = +v('c-' + k); });
@@ -97,12 +97,12 @@
         run($('#c-go'), function () { return SYS.send('POST', '/api/system/capture', b, 'the capture'); }).then(function (j) {
           $('#c-status').textContent = j.count + ' packet' + (j.count === 1 ? '' : 's') + ' on ' + j.interface + (j.filter ? ' (filter: ' + j.filter + ')' : '') + (j.truncated ? ', stopped at the packet limit' : '');
           last = (j.packets || []).join('\n'); var o = $('#c-out'); o.style.display = ''; o.textContent = last || '(no packets in that time)'; $('#c-dl').hidden = !last;
-        }, function (e) { $('#c-status').textContent = ''; SYS.fail(e, 'Capture'); });
+        }, function (e) { $('#c-status').textContent = 'Capture did not run: ' + e.message; SYS.fail(e, 'Capture'); });
       };
       $('#c-dl').onclick = function () { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([last], { type: 'text/plain' })); a.download = 'capture-' + v('c-if') + '.txt'; document.body.appendChild(a); a.click(); a.remove(); };
     };
     if (ifaces) return draw2(ifaces);
-    P.api.json('/api/interfaces').then(function (r) { ifaces = r.ok && Array.isArray(r.data) ? r.data.map(function (i) { return i.name; }).filter(Boolean) : []; draw2(ifaces); });
+    P.api.json('/api/interfaces').then(function (r) { var dv = r.ok && r.data && Array.isArray(r.data.devices) ? r.data.devices : []; ifaces = dv.filter(function (i) { return i.name && i.name !== 'lo'; }).map(function (i) { return i.name; }); draw2(ifaces); });
   }
 
   /* ---- speed test ---- */
@@ -148,7 +148,7 @@
         var box = $('#act'); if (!box) return;
         if (!j.ready) { box.innerHTML = '<div class="muted">Taking the first measurements…</div>'; timer = setTimeout(go, 1000); return; }
         var used = j.memory.total - j.memory.available;
-        box.innerHTML = '<div class="hero" data-testid="act-hero"><div class="ico">' + ic('pulse', 'lg') + '</div><div><h2>' + j.cpu_percent.toFixed(0) + '% busy</h2><div class="muted">' + j.cpus + (j.cpus === 1 ? ' processor' : ' processors') + ', measured over ' + j.interval_secs.toFixed(1) + ' s · ' + j.process_count + ' processes</div></div><span class="sp"></span><div class="mini" title="Load averages over 1, 5 and 15 minutes"><b>' + j.load.one.toFixed(2) + '</b><span>load · ' + j.load.five.toFixed(2) + ' · ' + j.load.fifteen.toFixed(2) + '</span></div><div class="mini"><b>' + (j.memory.total ? Math.round(used * 100 / j.memory.total) : 0) + '%</b><span>memory · ' + fmt(used) + ' of ' + fmt(j.memory.total) + '</span></div></div><div style="height:16px"></div>' +
+        box.innerHTML = '<div class="hero" data-testid="act-hero"><div class="ico">' + ic('pulse', 'lg') + '</div><div><h2>' + j.cpu_percent.toFixed(0) + '% busy</h2><div class="muted">' + j.cpus + (j.cpus === 1 ? ' processor' : ' processors') + ', measured over ' + j.interval_secs.toFixed(1) + ' s · ' + j.process_count + (j.process_count === 1 ? ' process' : ' processes') + '</div></div><span class="sp"></span><div class="mini" title="Load averages over 1, 5 and 15 minutes"><b>' + j.load.one.toFixed(2) + '</b><span>load · ' + j.load.five.toFixed(2) + ' · ' + j.load.fifteen.toFixed(2) + '</span></div><div class="mini"><b>' + (j.memory.total ? Math.round(used * 100 / j.memory.total) : 0) + '%</b><span>memory · ' + fmt(used) + ' of ' + fmt(j.memory.total) + '</span></div></div><div style="height:16px"></div>' +
           SYS.card('server', 'Services of the router', j.daemons.length + ' running', j.daemons.length ? '<div class="tw"><table class="stack"><thead><tr><th>Service</th><th>Does</th><th class="num">Processes</th><th class="num">CPU</th><th class="num">Memory</th><th class="num">Threads</th></tr></thead><tbody>' + j.daemons.map(function (d) { return '<tr><td class="mono">' + esc(d.name) + '</td><td>' + esc(d.description) + '</td><td class="num">' + d.processes + '</td><td class="num">' + d.cpu_percent.toFixed(1) + '%</td><td class="num">' + fmt(d.rss_bytes) + '</td><td class="num">' + d.threads + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="muted">None of the services Patronus manages are running.</div>', '', 'daemons-card') +
           SYS.card('list', 'Busiest processes', 'updated every ' + (j.sample_every_secs || 3) + ' s', '<div class="toolbar"><label class="muted">Sort by <select class="in" id="a-sort">' + SYS.opts([['cpu', 'CPU'], ['memory', 'Memory'], ['pid', 'Process number'], ['name', 'Name']], sort) + '</select></label><label class="muted">Show <select class="in" id="a-lim">' + SYS.opts([[10, 10], [25, 25], [50, 50], [100, 100]], limit) + '</select></label><label class="muted">Only <select class="in" id="a-d"><option value="">all processes</option>' + j.daemons.map(function (d) { return '<option' + (d.name === daemon ? ' selected' : '') + '>' + esc(d.name) + '</option>'; }).join('') + '</select></label></div><div class="tw"><table class="stack dense" data-testid="proc-table"><thead><tr><th class="num">PID</th><th>User</th><th>Process</th><th class="num">CPU</th><th class="num">Memory</th><th>State</th><th>Command</th></tr></thead><tbody>' + j.processes.map(function (p) { return '<tr><td class="num">' + p.pid + '</td><td>' + esc(p.user) + '</td><td class="mono">' + esc(p.name) + '</td><td class="num">' + p.cpu_percent.toFixed(1) + '%</td><td class="num">' + fmt(p.rss_bytes) + '</td><td>' + esc(p.state) + '</td><td class="mono trunc" style="max-width:360px" title="' + esc(p.command) + '">' + esc(p.command) + '</td></tr>'; }).join('') + '</tbody></table></div><div class="hint">Showing ' + j.processes.length + ' of ' + j.matched + '.</div>', '', 'proc-card');
         P.table.label(box);

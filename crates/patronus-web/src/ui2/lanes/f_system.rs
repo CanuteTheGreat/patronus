@@ -495,6 +495,32 @@ async fn capture_pcap(_a: AdminUser, Json(req): Json<Value>) -> Response {
     }
 }
 
+/// "Model, 8 logical CPUs": the processors the kernel lists, not the share this process may use (a container with a CPU quota
+/// would otherwise say 1 on a machine the activity page rightly shows as 8).
+fn cpu_summary() -> String {
+    let text = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let n = text.lines().filter(|l| l.starts_with("processor")).count();
+    let n = if n > 0 {
+        n
+    } else {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(0)
+    };
+    let model = text
+        .lines()
+        .find(|l| {
+            l.starts_with("model name") || l.starts_with("Hardware") || l.starts_with("Model")
+        })
+        .and_then(|l| l.split_once(':'))
+        .map(|(_, v)| v.trim().to_string());
+    let cpus = format!("{n} logical CPU{}", if n == 1 { "" } else { "s" });
+    match model {
+        Some(m) => format!("{m} ({cpus})"),
+        None => cpus,
+    }
+}
+
 // ---- facts about this router (what the General page shows) --------------------------------------------------
 
 async fn facts(State(state): State<AppState>, _u: AuthUser) -> Response {
@@ -505,7 +531,7 @@ async fn facts(State(state): State<AppState>, _u: AuthUser) -> Response {
     Json(json!({
         "hostname": cfg.hostname, "domain": cfg.domain, "timezone": cfg.timezone, "dns_servers": cfg.dns_servers,
         "version": env!("CARGO_PKG_VERSION"), "tier": crate::routes::release_info().1,
-        "kernel": host::kernel(), "arch": std::env::consts::ARCH, "cpu": host::cpu_model(),
+        "kernel": host::kernel(), "arch": std::env::consts::ARCH, "cpu": cpu_summary(),
         "uptime_secs": host::uptime_secs(),
         "disk": disk.map(|(u, t)| json!({"used": u, "total": t})),
         "memory_total": host::memory().map(|m| m.1),
@@ -654,6 +680,104 @@ fn fields_of(row: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// A name that may hold a secret: its value is never sent to the browser.
+fn secretish(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    [
+        "password",
+        "passwd",
+        "passphrase",
+        "secret",
+        "hash",
+        "token",
+        "key",
+        "totp",
+        "recovery",
+        "psk",
+        "pin",
+        "cred",
+        "private",
+    ]
+    .iter()
+    .any(|w| n.contains(w))
+}
+
+/// Blank the secrets of one row. A settings row (`key`, `value`) keeps its key, which is a name, and hides the value
+/// when the name says it may be a secret; any other row hides the columns whose names say so.
+fn redact(row: &Value) -> Value {
+    let Some(o) = row.as_object() else {
+        return row.clone();
+    };
+    let kv = o.contains_key("key") && o.contains_key("value");
+    let key_secret = kv
+        && o.get("key")
+            .and_then(|k| k.as_str())
+            .map(secretish)
+            .unwrap_or(false);
+    Value::Object(
+        o.iter()
+            .map(|(k, v)| {
+                let flagged = k == "value"
+                    && (key_secret || o.get("secret").and_then(|x| x.as_i64()) == Some(1));
+                let col = !(kv && k == "key") && secretish(k);
+                if (flagged || col) && !v.is_null() {
+                    (k.clone(), json!("(hidden)"))
+                } else {
+                    (k.clone(), v.clone())
+                }
+            })
+            .collect(),
+    )
+}
+
+/// A settings row the router writes about itself (when a list was last updated, the result), not something anyone set.
+fn housekeeping(row: &Value) -> bool {
+    let Some(k) = row.get("key").and_then(|k| k.as_str()) else {
+        return false;
+    };
+    if row.get("value").is_none() {
+        return false;
+    }
+    let k = k.to_ascii_lowercase();
+    [
+        "last_", "_last", "checked", "updated", "fetched", "status", "_seen",
+    ]
+    .iter()
+    .any(|w| k.contains(w))
+}
+
+/// Rows of two configurations that differ, per table: `restored` (only in `old`) and `removed` (only in `current`).
+fn table_diff(old: &Value, current: &Value) -> Vec<Value> {
+    let empty = serde_json::Map::new();
+    let tables = |d: &Value| {
+        d.get("tables")
+            .and_then(|t| t.as_object())
+            .cloned()
+            .unwrap_or_else(|| empty.clone())
+    };
+    let (ot, ct) = (tables(old), tables(current));
+    let mut names: Vec<&String> = ot.keys().chain(ct.keys()).collect();
+    names.sort();
+    names.dedup();
+    let rows = |t: &serde_json::Map<String, Value>, n: &str| {
+        t.get(n)
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    for n in names {
+        let (o, c) = (rows(&ot, n), rows(&ct, n));
+        let restored: Vec<Value> = o.iter().filter(|r| !c.contains(r)).map(redact).collect();
+        let removed: Vec<Value> = c.iter().filter(|r| !o.contains(r)).map(redact).collect();
+        if restored.is_empty() && removed.is_empty() {
+            continue;
+        }
+        out.push(json!({"table": n, "restored": restored, "removed": removed}));
+    }
+    out
+}
+
 /// Turn `config_diff` (rows brought back / rows that would go) into: added, removed, changed (same key, other
 /// values, with the fields that differ). `restored` = in the old version only; `removed` = in the running one only.
 pub(crate) fn readable(raw: &[Value]) -> Vec<Value> {
@@ -661,22 +785,12 @@ pub(crate) fn readable(raw: &[Value]) -> Vec<Value> {
     for t in raw {
         let table = t["table"].as_str().unwrap_or("");
         let empty = vec![];
-        // rows whose identity the diff hid (secrets, internal values) cannot be told apart: count them, do not list them
+        // bookkeeping the router writes by itself (update times, last results) is counted, not listed
         let (restored, removed): (Vec<Value>, Vec<Value>) = (
             t["restored"].as_array().unwrap_or(&empty).clone(),
             t["removed"].as_array().unwrap_or(&empty).clone(),
         );
-        let is_hidden = |r: &Value| {
-            r.as_object()
-                .map(|o| {
-                    ["id", "name", "key", "username", "slug"]
-                        .iter()
-                        .find_map(|k| o.get(*k))
-                        .map(|v| v == &json!("(hidden)"))
-                        .unwrap_or(false)
-                })
-                .unwrap_or(false)
-        };
+        let is_hidden = |r: &Value| housekeeping(r);
         let hidden = restored
             .iter()
             .chain(removed.iter())
@@ -739,7 +853,7 @@ pub(crate) fn readable(raw: &[Value]) -> Vec<Value> {
 }
 
 fn summarize(source: Value, doc: &Value, current: &Value) -> Value {
-    let raw = crate::routes::api::system::config_diff(doc, current);
+    let raw = table_diff(doc, current);
     let sections = readable(&raw);
     let n = |k: &str| -> usize {
         sections
@@ -916,7 +1030,7 @@ mod tests {
             {"id": 1, "name": "web", "action": "block", "port": "443"},
             {"id": 3, "name": "new", "action": "allow", "port": "80"}
         ]}});
-        let raw = crate::routes::api::system::config_diff(&old, &cur);
+        let raw = table_diff(&old, &cur);
         let s = readable(&raw);
         assert_eq!(s.len(), 1);
         assert_eq!(s[0]["label"], "Firewall rules");
@@ -947,6 +1061,44 @@ mod tests {
         assert!(!t.contains("x1") && !t.contains("x2"), "{t}");
         assert_eq!(v["totals"]["changed"], 1);
         assert_eq!(summarize(json!({}), &a, &a)["same"], true);
+    }
+
+    #[test]
+    fn a_settings_row_keeps_its_name_and_hides_a_secret_value() {
+        let old = json!({"tables": {"system_config": [
+            {"key": "general.hostname", "value": "fw-a"},
+            {"key": "update.token", "value": "old-secret"},
+            {"key": "ipdb.last_update", "value": "100"}
+        ]}});
+        let cur = json!({"tables": {"system_config": [
+            {"key": "general.hostname", "value": "fw-b"},
+            {"key": "update.token", "value": "new-secret"},
+            {"key": "ipdb.last_update", "value": "200"}
+        ]}});
+        let v = summarize(json!({}), &old, &cur);
+        let t = v.to_string();
+        assert!(
+            !t.contains("old-secret") && !t.contains("new-secret"),
+            "{t}"
+        );
+        // the host name change is readable: name, from, to
+        assert!(
+            t.contains("fw-a") && t.contains("fw-b") && t.contains("general.hostname"),
+            "{t}"
+        );
+        // the token changed too (shown as a change, never its value); the update time is bookkeeping, only counted
+        assert_eq!(v["totals"]["changed"], 2, "{t}");
+        assert_eq!(v["hidden"], 2, "{t}");
+        // nothing but bookkeeping differs: nothing you set would change
+        let only =
+            json!({"tables": {"system_config": [{"key": "ipdb.last_update", "value": "300"}]}});
+        let v = summarize(json!({}), &only, &cur);
+        assert_eq!(v["same"], false);
+        let a = json!({"tables": {"system_config": [{"key": "ipdb.last_update", "value": "1"}]}});
+        let b = json!({"tables": {"system_config": [{"key": "ipdb.last_update", "value": "2"}]}});
+        let v = summarize(json!({}), &a, &b);
+        assert_eq!(v["same"], true);
+        assert_eq!(v["hidden"], 2);
     }
 
     #[test]
