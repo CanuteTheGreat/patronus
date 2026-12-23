@@ -240,6 +240,9 @@ def run(pw, name):
     page.goto(BASE + "/svc/mdns"); page.wait_for_selector("[data-testid=net-svc]")
     page.wait_for_function("document.querySelector('#net')&&document.querySelector('#net').getAttribute('aria-busy')!=='true'")
     check("services grid lists the services with a state", page.locator("#net .card").count() >= 6, page.inner_text("#net")[:300])
+    page.wait_for_selector("[data-testid=install-offer]", timeout=20000)
+    offer = page.inner_text("[data-testid=install-offer]")
+    check("a service whose program is missing offers the install (or says how), never an error page", "avahi" in offer.lower() or "install" in offer.lower(), offer)
     shot(page, "net-svc-dark" + sfx)
 
     page.goto(BASE + "/qos"); page.wait_for_selector("[data-testid=net-qos]"); page.wait_for_selector("[data-testid=qos-down]")
@@ -261,6 +264,76 @@ def run(pw, name):
     page.wait_for_function("document.querySelector('#net')&&document.querySelector('#net').getAttribute('aria-busy')!=='true'")
     check("Wi-Fi page: a router without its own access point says so in words", "not part of this router" in page.inner_text("#net") or page.locator("[data-testid=add-wifi]").count() == 1, page.inner_text("#net")[:300])
     shot(page, "net-wifi-dark" + sfx)
+
+    # ---- figures: every number and address the pages show, read back from the API ---------------------------------------
+    figs = []
+
+    def fig(what, shown, actual):
+        ok = str(shown).replace(" ", "") == str(actual).replace(" ", "")
+        figs.append((what, str(shown), str(actual), ok))
+        print(("FIGURE ok: " if ok else "FIGURE WRONG: ") + f"{what}: page {shown!r}, API {actual!r}", flush=True)
+
+    def tabnum(label):
+        t = page.inner_text(f"#net .tabs a:has-text('{label}')")
+        import re as _re
+        m = _re.search(r"(\d+)\s*$", t.strip())
+        return int(m.group(1)) if m else None
+
+    import re as _re
+    page.goto(BASE + "/interfaces"); page.wait_for_selector("[data-testid=net-row]")
+    st, ifs = api(page, "GET", "/api/interfaces"); st, dh = api(page, "GET", "/api/dhcp"); st, ll = api(page, "GET", "/api/dhcp/leases")
+    devs = {d["name"]: d for d in ifs["devices"]}
+    nets = [d for d in ifs["devices"] if d.get("config") and d["config"].get("role") and not str(d["config"]["role"]).lower().startswith("wan")]
+    wans = [d for d in ifs["devices"] if d.get("config") and str(d["config"].get("role") or "").lower().startswith("wan")]
+    m = _re.search(r"(\d+) networks? on (\d+) internet links?", page.inner_text("#net"))
+    fig("networks in the page head", m.group(1) if m else None, len(nets)); fig("internet links in the page head", m.group(2) if m else None, len(wans))
+    fig("rows in the Networks table", page.locator("[data-testid=net-row]").count(), len(nets))
+    row = page.inner_text("[data-testid=net-row][data-name='eth0.10']")
+    fig("Office router address", (_re.search(r"\d+\.\d+\.\d+\.\d+/\d+", row) or [None])[0], devs["eth0.10"]["addresses"][0]["address"])
+    pool = [p_ for p_ in dh["pools"] if p_["interface"] == "eth0.10"][0]
+    rng = _re.search(r"(\d+\.\d+\.\d+\.\d+) \u2013 (\d+\.\d+\.\d+\.\d+)", row)
+    fig("Office addresses handed out", (rng.group(1) + "-" + rng.group(2)) if rng else None, pool["range_start"] + "-" + pool["range_end"])
+    live = [l for l in ll if l.get("family") == "ipv4" and pool["range_start"] <= l["ip"] <= pool["range_end"]] if isinstance(ll, list) else []
+    fig("Office devices now / addresses in the pool", page.inner_text("[data-testid=net-row][data-name='eth0.10'] [data-testid=net-devices]"), f"{len(live)} / {int(pool['range_end'].split('.')[-1]) - int(pool['range_start'].split('.')[-1]) + 1}")
+    vl = {v["name"]: v for v in ifs.get("vlans", [])}
+    fig("Office VLAN id", page.inner_text("[data-testid=net-row][data-name='eth0.10'] td:nth-child(2)"), vl.get("eth0.10", {}).get("vlan_id", vl.get("eth0.10", {}).get("id", "?")))
+    fig("Cameras VLAN id", page.inner_text("[data-testid=net-row][data-name='eth0.20'] td:nth-child(2)"), vl.get("eth0.20", {}).get("vlan_id", vl.get("eth0.20", {}).get("id", "?")))
+    fig("internet link address", (_re.search(r"\d+\.\d+\.\d+\.\d+", page.inner_text("[data-testid=wan-row][data-name=eth0]")) or [None])[0], devs["eth0"]["addresses"][0]["address"].split("/")[0])
+
+    page.goto(BASE + "/dhcp"); page.wait_for_selector("[data-testid=net-dhcp]"); page.wait_for_selector("#net .tabs a")
+    st, dh = api(page, "GET", "/api/dhcp"); st, ll = api(page, "GET", "/api/dhcp/leases")
+    fig("DHCP: leases in the tab", tabnum("Leases"), len([l for l in ll if l.get("family") == "ipv4"]) if isinstance(ll, list) else "?")
+    fig("DHCP: fixed addresses in the tab", tabnum("Fixed"), sum(len(p_["static_mappings"]) for p_ in dh["pools"]))
+    fig("DHCP: pools in the tab", tabnum("Pools"), len(dh["pools"]))
+
+    page.goto(BASE + "/dns"); page.wait_for_selector("[data-testid=net-dns]"); page.wait_for_selector("#net .tabs a")
+    st, dd = api(page, "GET", "/api/dns")
+    fig("DNS: local names in the tab", tabnum("Local names"), len(dd["hosts"]) + len(dd.get("domains", [])))
+
+    page.goto(BASE + "/network"); page.wait_for_selector("[data-testid=link-row]")
+    st, rt = api(page, "GET", "/api/routing")
+    fig("internet links listed", page.locator("[data-testid=link-row]").count(), len(rt["gateways"]))
+    fig("failover groups listed", page.locator("[data-testid=group-row]").count(), len(rt["groups"]))
+    fig("members of the failover group", len(_re.findall(r"WAN[23]_GW", page.inner_text("[data-testid=group-row]"))), len(rt["groups"][0]["members"]))
+
+    page.goto(BASE + "/routing"); page.wait_for_selector("[data-testid=net-routing]"); page.wait_for_selector("[data-testid=route-row]")
+    fig("static routes listed", page.locator("[data-testid=route-row]").count(), len(rt["routes"]))
+    fig("route destination", page.inner_text("[data-testid=route-row]").split("\t")[0].strip().split("\n")[0], rt["routes"][0]["destination"])
+
+    page.goto(BASE + "/qos"); page.wait_for_selector("[data-testid=shaper-row]")
+    st, qq = api(page, "GET", "/api/qos")
+    fig("shapers listed", page.locator("[data-testid=shaper-row]").count(), len(qq["shapers"]))
+    fig("download speed in the form", page.input_value("[data-testid=qos-down]"), next(x["rate_kbit"] // 1000 for x in qq["shapers"] if x["interface"] == "eth0.10"))
+    fig("upload speed in the form", page.input_value("[data-testid=qos-up]"), next(x["rate_kbit"] // 1000 for x in qq["shapers"] if x["interface"] == "eth0"))
+
+    page.goto(BASE + "/ntp"); page.wait_for_selector("[data-testid=ntp-servers]")
+    st, nn = api(page, "GET", "/api/ntp")
+    fig("time servers in the form", page.input_value("[data-testid=ntp-servers]"), ", ".join(nn["settings"]["servers"]))
+    wrong = [f for f in figs if not f[3]]
+    check(f"figures: {len(figs)} numbers and addresses on the pages match the API", not wrong, wrong)
+    if SHOTS:
+        os.makedirs(SHOTS, exist_ok=True)
+        json.dump({"checked": len(figs), "wrong": len(wrong), "figures": figs}, open(os.path.join(SHOTS, f"figures-{name}.json"), "w"), indent=1)
 
     # ---- search and shortcuts --------------------------------------------------------------------------------------------
     page.keyboard.press("Control+k"); page.wait_for_selector("#pk-palq")

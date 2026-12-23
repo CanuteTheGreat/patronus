@@ -30,8 +30,8 @@ for BR in ${BROWSERS//,/ }; do
   docker exec "$A" sh -c "echo \"\$(( \$(date +%s) + 3600 )) aa:bb:cc:00:11:22 192.168.10.150 printer-lab *\" > /var/lib/misc/dnsmasq.leases"
   PWV=${PW_IMAGE##*:v}; PWV=${PWV%%-*}
   docker create --name "$B" --memory 3g --memory-swap 3g --cpus 2 --ipc host -e BASE_URL=https://$IP:8443 -e E2E_USER=admin -e E2E_PASSWORD="$PW" -e E2E_SHOTS=/shots -w /e2e --entrypoint sh "$PW_IMAGE" -c \
-    "pip install -q --root-user-action=ignore --break-system-packages playwright==$PWV && python3 /e2e/ui2-net-e2e.py $BR" >/dev/null
-  docker cp "$HERE/ui2-net-e2e.py" "$B:/e2e/ui2-net-e2e.py" 2>/dev/null || docker cp "$HERE" "$B:/e2e"
+    "pip install -q --root-user-action=ignore --break-system-packages playwright==$PWV && python3 /e2e/${E2E_SCRIPT:-ui2-net-e2e.py} $BR" >/dev/null
+  docker cp "$HERE/${E2E_SCRIPT:-ui2-net-e2e.py}" "$B:/e2e/${E2E_SCRIPT:-ui2-net-e2e.py}" 2>/dev/null || docker cp "$HERE" "$B:/e2e"
   rc=0; docker start -a "$B" || rc=$?
   [ -n "$SHOTS" ] && { mkdir -p "$SHOTS"; docker cp "$B:/shots/." "$SHOTS/" >/dev/null 2>&1 || true; }
   [ $rc -eq 0 ] || rc_all=1

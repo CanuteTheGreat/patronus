@@ -34,6 +34,7 @@
       return P.api.json(url, { method: method, body: b });
     };
     return go(body).then(function (r) {
+      if (r && r.status === 424 && r.data && r.data.code === 'missing_program') return missing(r.data);
       if (r && r.status === 409 && r.data && r.data.lockout) {
         return P.confirm({ title: 'This could cut your connection', body: r.data.error + ' If you apply it anyway and lose the connection, the previous settings are not put back by themselves.', ok: 'Apply anyway', danger: true }).then(function (yes) {
           if (!yes) return { ok: false, cancelled: true };
@@ -42,6 +43,14 @@
       }
       return done(r);
     });
+    /* the program behind this change is not installed: say so, install it with real progress, then repeat the change */
+    function missing(d) {
+      if (!d.installable) { P.toast(d.title + ' is not installed. ' + d.error + ' Install it with your package manager, then try again.', { kind: 'bad' }); return Promise.resolve({ ok: false, cancelled: true }); }
+      return P.confirm({ title: d.title + ' is not installed', body: d.error + ' Install it now from the package repository? Your change is made again when it is done.', ok: 'Install now' }).then(function (y) {
+        if (!y) return { ok: false, cancelled: true };
+        return NET.installJob(d.component, d.title).then(function (ok) { return ok ? go(body).then(done) : { ok: false, cancelled: true }; });
+      });
+    }
     function done(r) {
       if (r && r.ok) { if (!o.quiet) P.toast(label + ': done' + (r.data && r.data.warnings && r.data.warnings.length ? ' (' + r.data.warnings.length + ' warning' + (r.data.warnings.length > 1 ? 's' : '') + ')' : '')); return r; }
       if (r && r.cancelled) return r;
@@ -98,6 +107,24 @@
   NET.ifaceSort = function (a, b) { return String(a.name).localeCompare(String(b.name), undefined, { numeric: true }); };
   NET.mbps = function (n) { return P.fmt(n); };
   NET.roleName = function (r) { return r ? String(r).toUpperCase() : ''; };
+
+  /** Install one component with a progress window (the same job feed the old pages use). Resolves true when installed. */
+  NET.installJob = function (id, title) {
+    return new Promise(function (resolve) {
+      var h = P.modal('<div class="dh"><h2>Installing ' + esc(title) + '</h2></div><div class="db"><div class="hint" data-testid="install-state">Starting…</div><div class="pre" style="max-height:240px;overflow:auto;margin-top:8px" data-testid="install-log"></div></div><div class="df"><button class="btn" data-close style="display:none" data-testid="install-close">Close</button></div>', { label: 'Installing ' + title, testid: 'install-job', sticky: true });
+      var st = $('[data-testid=install-state]', h.el), lg = $('[data-testid=install-log]', h.el), cl = $('[data-testid=install-close]', h.el), fin = function (ok, msg) { st.textContent = msg; cl.style.display = ''; cl.addEventListener('click', function () { h.close(); resolve(ok); }); if (ok) setTimeout(function () { h.close(); resolve(true); }, 800); };
+      P.api.json('/api/packages/components/' + encodeURIComponent(id) + '/install', { method: 'POST' }).then(function (r) {
+        if (!r.ok || !r.data || !r.data.job) { fin(false, 'The install did not start. ' + NET.why(r)); return; }
+        var tick = function () {
+          NET.get('/api/packages/jobs/' + r.data.job).then(function (j) {
+            var d = j.data || {}; lg.textContent = String(d.tail || d.log || '').split('\n').slice(-25).join('\n') || ''; lg.scrollTop = lg.scrollHeight;
+            if (d.status === 'running' || d.status === 'queued' || !d.status) { st.textContent = 'Installing. This can take a few minutes.'; setTimeout(tick, 2000); return; }
+            fin(d.status === 'ok' || !!d.installed, (d.status === 'ok' || d.installed) ? 'Installed.' : 'The install failed' + (d.result ? ': ' + d.result : '') + '.');
+          });
+        }; tick();
+      });
+    });
+  };
 
   /** What to do when the program behind a service is not installed: offer the install, with the real log.
    *  need = component id of /api/packages (e.g. 'haproxy'); atom = what to install by hand when this router cannot
