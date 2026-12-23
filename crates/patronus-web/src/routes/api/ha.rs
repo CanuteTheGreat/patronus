@@ -42,7 +42,15 @@ mod built {
         pub can_modify: bool,
     }
 
-    pub async fn page(me: AuthUser) -> Response {
+    pub async fn page(
+        State(state): State<AppState>,
+        headers: axum::http::HeaderMap,
+        uri: axum::http::Uri,
+        me: AuthUser,
+    ) -> Response {
+        if crate::ui2::wants(&state, &headers, &uri, Some(&me.session)).await {
+            return axum::response::Redirect::to("/system/ha").into_response();
+        }
         match (HaTemplate {
             page: "ha",
             can_modify: me.session.role.can_modify(),

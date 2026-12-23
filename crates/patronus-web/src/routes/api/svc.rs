@@ -58,6 +58,10 @@ async fn page(
     {
         return axum::response::Redirect::to(&format!("/vpn/other#{slug}")).into_response();
     }
+    #[cfg(feature = "ui-v2")]
+    if slug == "ids" && crate::ui2::wants(&state, &headers, &uri, Some(&me.session)).await {
+        return axum::response::Redirect::to("/system/ids").into_response();
+    }
     // UI v2 (lane C: the Network services; ids, l2tp and openvpn belong to the System and VPN lanes)
     #[cfg(feature = "ui-v2")]
     if !matches!(slug.as_str(), "ids" | "l2tp" | "openvpn") {
