@@ -3,6 +3,13 @@
 set -eu
 u=$1; p=$2
 jar=$(mktemp)
+# traffic passes: the WAN lease is back (default route) and the QEMU gateway answers, before anything is compared
+for _ in $(seq 1 40); do
+    ip -4 route show default | grep default >/dev/null && ping -c1 -W2 10.0.2.2 >/dev/null 2>&1 && break
+    sleep 3
+done
+ip -4 route show default | grep default >/dev/null
+ping -c1 -W3 10.0.2.2 >/dev/null
 code=000
 for _ in $(seq 1 20); do
     code=$(curl -ksS -m 8 -c "$jar" -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
