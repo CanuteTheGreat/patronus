@@ -10,6 +10,14 @@
 #   docker build --build-arg PATRONUS_USE="web cli api nftables wireguard" .
 
 ARG CI_BASE_IMAGE=gentoo/stage3:amd64-systemd
+# Dependency resolution (the `emerge --onlydeps` layer below, ~13 min) reads only the overlay's ebuilds, Manifests,
+# metadata.xml, profiles/ and metadata/. This stage keeps just those, so a change anywhere else under gentoo/ (live-iso,
+# catalyst, service files in files/ ...) leaves that layer in the shared BuildKit cache instead of redoing it. The full
+# overlay is copied after it, so every later step sees exactly what it saw before.
+FROM ${CI_BASE_IMAGE} AS overlay-deps
+COPY gentoo /g
+RUN find /g -type f ! -name '*.ebuild' ! -name Manifest ! -name metadata.xml ! -path '/g/profiles/*' ! -path '/g/metadata/*' ! -path '/g/eclass/*' -delete && rm -rf /g/live-iso /g/catalyst /g/docker
+
 FROM ${CI_BASE_IMAGE} AS builder
 
 ARG PATRONUS_USE="web cli api dashboard nftables wireguard multiwan monitoring prometheus backup systemd"
@@ -37,7 +45,7 @@ RUN emerge-webrsync
 
 # Register this project's own overlay as a local Portage repo (already a
 # fully self-contained repo: has its own metadata/layout.conf + profiles/repo_name)
-COPY gentoo /var/db/repos/patronus-overlay
+COPY --from=overlay-deps /g /var/db/repos/patronus-overlay
 # Build-host checkouts of gentoo/ have occasionally had some subdirectories
 # end up mode 700 from a restrictive local umask; COPY preserves that
 # as-is. Portage sources ebuilds as an unprivileged sandbox user, so a
@@ -74,6 +82,10 @@ RUN emerge --verbose --autounmask-write --onlydeps net-firewall/patronus && \
 # actually in this checkout, not whatever HEAD happens to be upstream. A
 # versioned release ebuild (patronus-0.1.0, tag v0.1.0) also exists in this
 # overlay for users who want a pinned, non-live install outside Docker.
+# the whole overlay for the steps that follow (the layer above only needed the ebuilds)
+COPY gentoo /var/db/repos/patronus-overlay
+RUN chmod -R a+rX /var/db/repos/patronus-overlay
+
 COPY . /usr/src/patronus
 RUN cd /usr/src/patronus && cargo vendor /var/cache/distfiles/patronus-vendor 2>&1 | tail -5 || true
 

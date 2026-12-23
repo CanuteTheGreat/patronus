@@ -217,8 +217,8 @@ jobs:
   # gentoo-docker-build stay as separate jobs since they're either
   # continue-on-error best-effort or meaningfully heavier/slower and don't
   # need to block fast feedback on the lightweight checks above.
-  lint-test-audit:
-    name: Format + Clippy + Security Audit + Test (non-eBPF crates)
+  lint:
+    name: Format + Clippy + Security Audit (non-eBPF crates)
     # linux-any: arch-independent, served by the arm64 hosts and the x86 linux-cross slots
     # (ctg-infrastructure ci-runners); ci-rust-env.sh pins mold/sccache for both arches.
     runs-on: linux-any
@@ -291,6 +291,8 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-lint-test-${{ hashFiles('**/Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-cargo-lint-test-
+      - name: Netlab shards are a partition of every scenario (none dropped, none twice)
+        run: python3 ci/netlab/shard.py --check 6 && python3 ci/test-shard.py --check 3
       - name: README claims ledger (every claim mapped to a CI-run test)
         run: ci/claims-check.sh && ci/shipped-crates-check.sh && ci/check-no-native-cpu.sh && ci/check-init-parity.sh && ci/check-image-ebuild-parity.sh && ci/check-web-listen-units.sh && python3 ci/gen-systemd-workflows.py --check && ci/lint-no-pipe-grep-q.sh && ci/hwsim-policy-test.sh && python3 ci/check-web-theme.py && python3 ci/check-ui-kit-pin.py && python3 ci/check-threat-model.py
       - name: Live installer - vendored common/ in sync, fs/encryption policy (ZFS default, XFS fallback, TPM-or-none)
@@ -324,8 +326,82 @@ jobs:
         run: cargo generate-lockfile
       - name: Run cargo audit
         run: cargo audit
-      - name: Run tests
-        run: cargo test --workspace --exclude patronus-ebpf
+      - name: CPU report
+        if: always()
+        run: bash ci/cpu-report.sh
+
+  # Unit tests (2026-12-22, ci-speed): `cargo test --workspace --exclude patronus-ebpf` was the last step of the 37 min lint job
+  # and spent ~24 min compiling/linking test binaries (patronus-cli alone 12 min). Now three jobs, each `-p` a slice of the
+  # same crates packed by measured build time (ci/test-shard.py; the lint job proves the slices are a partition).
+  unit-test-shard:
+    name: Unit tests shard ${{ matrix.shard }}/3 (non-eBPF crates)
+    runs-on: linux-any
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      CARGO_BUILD_JOBS: 2
+    container:
+      image: catthehacker/ubuntu:act-latest
+      options: --memory 6g --memory-swap 6g --cpus 4 --security-opt apparmor=unconfined
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        uses: https://github.com/dtolnay/rust-toolchain@stable
+      - name: Install dependencies
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/*ppa*.list /etc/apt/sources.list.d/*ppa*.sources
+          bash ci/apt-install.sh build-essential libmnl-dev libnftnl-dev libssl-dev pkg-config libelf-dev zlib1g-dev protobuf-compiler
+      - name: Build env (mold linker, no incremental)
+        run: CI_NO_SCCACHE=1 CI_RUST_ENV_EXPORT=1 . ci/ci-rust-env.sh
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-registry-${{ hashFiles('**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-registry-
+      - name: Shared build cache (rw-build-cache)
+        continue-on-error: true
+        run: |
+          if [ -n '${{ vars.RW_CACHE_PIN }}' ] && [ -n '${{ vars.RW_CACHE_HUB_HTTPS }}' ] && curl -fsS -m 10 -k --pinnedpubkey '${{ vars.RW_CACHE_PIN }}' 'https://${{ vars.RW_CACHE_HUB_HTTPS }}/ci/env.sh' -o /tmp/rw-cache-env.sh; then
+            RW_CACHE_PIN='${{ vars.RW_CACHE_PIN }}' RW_CACHE_HUB_HTTPS='${{ vars.RW_CACHE_HUB_HTTPS }}' RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          else echo "rw-build-cache: env.sh not fetched (unverified), building uncached"; fi
+      - name: Generate Cargo.lock
+        run: cargo generate-lockfile
+      - name: Run this shard's tests
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          pkgs=$(python3 ci/test-shard.py 3 "$SHARD")
+          echo "cargo test $pkgs"
+          # shellcheck disable=SC2086
+          cargo test --timings $pkgs
+      - name: Slowest build units (to tune ci/test-shard.py weights)
+        if: always()
+        run: python3 ci/cargo-timings-top.py || true
+      - name: CPU report
+        if: always()
+        run: bash ci/cpu-report.sh
+
+  # The old job name, now only the gate (green when lint and every unit-test shard are): the red tracker and the landing
+  # tooling know this name.
+  lint-test-audit:
+    name: Format + Clippy + Security Audit + Test (non-eBPF crates)
+    runs-on: linux-any
+    needs: [lint, unit-test-shard]
+    if: ${{ always() }}
+    timeout-minutes: 5
+    steps:
+      - name: Lint and every unit-test shard are green
+        run: |
+          echo "lint: ${{ needs.lint.result }}  unit-test-shard: ${{ needs.unit-test-shard.result }}"
+          test "${{ needs.lint.result }}" = success && test "${{ needs.unit-test-shard.result }}" = success
 
   privileged-netfilter-tests:
     # The nftables / raw-socket tests are #[ignore]d in the ordinary
@@ -376,7 +452,15 @@ jobs:
       - name: Ignored real-nftables / raw-socket tests in a CAP_NET_ADMIN container
         run: ci/privileged-tests.sh
 
-  netlab:
+  # Netlab (2026-12-22, ci-speed): the one 65 min + one 58 min job became build-once + six even shards.
+  #   netlab-build  compiles patronus-cli/-web/-dashboard once and uploads them (and makes sure the prebuilt netlab base
+  #                 image ci/netlab/netlab-image.sh exists, so no shard installs packages for 5 min);
+  #   netlab-shard  6 jobs, each a slice of the SAME scenarios (core + lanes J/K/N/S/T + the ten Lane D/F/H/G/segmentation
+  #                 Gentoo LAN-services runs) packed by measured time (ci/netlab/shard.py, shard-weights.json); a failed
+  #                 shard is re-run alone;
+  #   netlab        the old job name, now only the gate: green when every shard is green (the plan job's dup check and
+  #                 the landing tooling look at that name).
+  netlab-build:
     # Kernel-state proof for the config store + boot apply (lane A) and the
     # later lanes: ci/netlab/run.sh builds the shipped patronus +
     # patronus-web binaries and runs ci/netlab/lane-*.sh in a capped sibling
@@ -391,16 +475,16 @@ jobs:
     # failure-atomic-apply (rejected rules, lockdown, no nft), failure-
     # power-cut (SIGKILL mid-edit/mid-apply, 4 rounds here, 30 nightly),
     # upgrade-store (v0.1.0 store layout; previous release nightly).
-    name: Netlab (network namespaces) - journeys, failure/recovery, upgrade, LAN services
+    name: Netlab build (the shipped binaries, once for every shard)
     runs-on: linux-cross-x86_64
     needs: plan
     if: needs.plan.outputs.dup != 'true' && needs.plan.outputs.rust != 'false' && needs.plan.outputs.tier != 'light'
-    timeout-minutes: 100
+    timeout-minutes: 45
     env:
       CARGO_BUILD_JOBS: 4
       CARGO_PROFILE_DEV_DEBUG: 0
     container:
-      image: catthehacker/ubuntu:act-latest
+      image: catthehacker/ubuntu:act-26.04   # pinned: one OS version = one warm sccache hub prefix (/x86_64-ubuntu26.04) on every runner host, and the binaries run in the 26.04 netlab base image
       options: --memory 6g --memory-swap 6g --cpus 4
     steps:
       - uses: actions/checkout@v4
@@ -411,11 +495,8 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/*ppa*.list /etc/apt/sources.list.d/*ppa*.sources
           bash ci/apt-install.sh build-essential libmnl-dev libnftnl-dev libssl-dev pkg-config libelf-dev zlib1g-dev protobuf-compiler libdbus-1-dev
       - name: Build env (mold linker, no incremental)
-        # ci/ci-rust-env.sh: pinned mold release (sha256-checked) as the
-        # linker for every following step. No sccache here: a job container
-        # has no persistent cache volume. RUSTFLAGS replaces the
-        # target-cpu=native rustflags of .cargo/config.toml for CI builds,
-        # which is fine for tests (and keeps the result host-independent).
+        # ci/ci-rust-env.sh: pinned mold release (sha256-checked) as the linker for every following step. No local
+        # sccache (a job container has no persistent cache volume; the hub cache below is the shared one).
         run: CI_NO_SCCACHE=1 CI_RUST_ENV_EXPORT=1 . ci/ci-rust-env.sh
       - name: Cache cargo
         uses: actions/cache@v4
@@ -428,94 +509,42 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-netlab-${{ hashFiles('**/Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-cargo-netlab-
-      - name: Netlab tests in a capped NET_ADMIN/SYS_ADMIN container
-        run: ci/netlab/run.sh
-      # Lane D (LAN services): the same shipped binaries in a real Gentoo
-      # stage3 with kea/dnsmasq/radvd/unbound/chrony from the binhost and the
-      # shipped OpenRC scripts / systemd units; client namespaces must get
-      # DHCPv4/v6 leases, see RAs, resolve overrides, be blocked by the
-      # DNSBL, get NTP time, through the relay too, and it all must come
-      # back after a reboot-equivalent `patronus apply`. Once per init system.
-      - name: Lane D LAN services - OpenRC path (Gentoo stage3, rc-service)
+      - name: Shared build cache (rw-build-cache)
+        continue-on-error: true
+        run: |
+          if [ -n '${{ vars.RW_CACHE_PIN }}' ] && [ -n '${{ vars.RW_CACHE_HUB_HTTPS }}' ] && curl -fsS -m 10 -k --pinnedpubkey '${{ vars.RW_CACHE_PIN }}' 'https://${{ vars.RW_CACHE_HUB_HTTPS }}/ci/env.sh' -o /tmp/rw-cache-env.sh; then
+            RW_CACHE_PIN='${{ vars.RW_CACHE_PIN }}' RW_CACHE_HUB_HTTPS='${{ vars.RW_CACHE_HUB_HTTPS }}' RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          else echo "rw-build-cache: env.sh not fetched (unverified), building uncached"; fi
+      - name: Build the shipped binaries
+        run: |
+          cargo build -p patronus-cli -p patronus-web -p patronus-dashboard --bins
+          mkdir -p netlab-bins
+          cp target/debug/patronus-cli target/debug/patronus-web target/debug/patronus-dashboard netlab-bins/
+          ls -l netlab-bins
+      - name: Prebuilt netlab base image (build + push when the tag is missing)
         env:
           REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
-        run: ci/netlab/lan-services.sh openrc
-      - name: Lane D LAN services - systemd path (Gentoo stage3, systemd as PID 1)
-        env:
-          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
-        run: ci/netlab/lan-services.sh systemd
-      # Lanes F + H in the same Gentoo images (ci/netlab/vpn-services-test.sh):
-      # an IKEv2 tunnel configured through the API of a patronus-web running
-      # as user patronus (applyd as root) comes up against a second charon,
-      # carries LAN <-> remote-LAN traffic both ways un-NATed, comes back
-      # after a reboot-equivalent `patronus apply`; strongSwan stop/start
-      # from the web API through applyd; WireGuard created by the
-      # unprivileged UI. Once per init system.
-      - name: Lanes F/H IPsec + service control - OpenRC path (Gentoo stage3)
-        env:
-          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
-          NETLAB_TEST: vpn-services-test.sh
-        run: ci/netlab/lan-services.sh openrc
-      - name: Lanes F/H IPsec + service control - systemd path (Gentoo stage3)
-        env:
-          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
-          NETLAB_TEST: vpn-services-test.sh
-        run: ci/netlab/lan-services.sh systemd
-      # Lane G in the same images (ci/netlab/ha-services-test.sh): VIPs from
-      # the API become a keepalived config that negotiates VRRP with an
-      # independent peer (priority 200); failover within seconds, preemption,
-      # traffic via the VIP, conntrackd state sync into the peer's kernel
-      # table, maintenance mode, alias VIPs, reboot, HA off. Once per init system.
-      - name: Lane G high availability - OpenRC path (Gentoo stage3)
-        env:
-          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
-          NETLAB_TEST: ha-services-test.sh
-        run: ci/netlab/lan-services.sh openrc
-      - name: Lane G high availability - systemd path (Gentoo stage3)
-        env:
-          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
-          NETLAB_TEST: ha-services-test.sh
-        run: ci/netlab/lan-services.sh systemd
-      # Lane G phase 2 (ci/netlab/ha-sync-test.sh): HA configuration sync between two complete
-      # Patronus routers (B in a private mount namespace): a rule added on A appears in B's
-      # nftables over pinned HTTPS, a wrong pin never receives the key, a switched-off section is
-      # untouched, a push B cannot apply is undone and reported on A. Once per init system.
-      - name: Lane G HA configuration sync - OpenRC path (Gentoo stage3)
-        env:
-          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
-          NETLAB_TEST: ha-sync-test.sh
-        run: ci/netlab/lan-services.sh openrc
-      - name: Lane G HA configuration sync - systemd path (Gentoo stage3)
-        env:
-          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
-          NETLAB_TEST: ha-sync-test.sh
-        run: ci/netlab/lan-services.sh systemd
-      # Device segmentation, per-device/group DNS policy
-      # (ci/netlab/segmentation-dns-services-test.sh): real Unbound views per
-      # group and device, family preset, block/allow/override rules, bypass
-      # redirect, per-device query logs through the API, reboot. Once per
-      # init system.
-      - name: Segmentation DNS policy + logs - OpenRC path (Gentoo stage3)
-        env:
-          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
-          NETLAB_TEST: segmentation-dns-services-test.sh
-        run: ci/netlab/lan-services.sh openrc
-      - name: Segmentation DNS policy + logs - systemd path (Gentoo stage3)
-        env:
-          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
-          NETLAB_TEST: segmentation-dns-services-test.sh
-        run: ci/netlab/lan-services.sh systemd
+        run: ci/netlab/netlab-image.sh
+      - name: Upload the binaries for the shards
+        uses: actions/upload-artifact@v3
+        with:
+          name: netlab-bins
+          path: netlab-bins
+          retention-days: 3
+      - name: CPU report
+        if: always()
+        run: bash ci/cpu-report.sh
 
-  netlab-features:
-    # Lane J (syslog, NetFlow, IGMP, NAT64/DNS64, L2TP, Suricata IDS/IPS,
-    # FRR BGP/OSPF, Wake-on-LAN) and lane K (SD-WAN edge agents enrolling with
-    # a real dashboard): the same shipped binaries, one scenario per feature
-    # in network namespaces with the real daemons (claims C46-C54).
-    name: Netlab features (lane J feature pages + lane K SD-WAN edge)
+  netlab-shard:
+    name: Netlab shard ${{ matrix.shard }}/6
     runs-on: linux-cross-x86_64
-    needs: plan
+    needs: [plan, netlab-build]
     if: needs.plan.outputs.dup != 'true' && needs.plan.outputs.rust != 'false' && needs.plan.outputs.tier != 'light'
-    timeout-minutes: 100
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       CARGO_BUILD_JOBS: 4
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -524,32 +553,80 @@ jobs:
       options: --memory 6g --memory-swap 6g --cpus 4
     steps:
       - uses: actions/checkout@v4
-      - name: Install Rust
+      - name: Download the binaries built once by netlab-build
+        id: dl
+        continue-on-error: true
+        uses: actions/download-artifact@v3
+        with:
+          name: netlab-bins
+          path: netlab-bins
+      # Fallback only (artifact store hiccup): build here exactly as netlab-build does, so a flaky download is never a red change.
+      - name: Install Rust (fallback)
+        if: steps.dl.outcome != 'success'
         uses: https://github.com/dtolnay/rust-toolchain@stable
-      - name: Install dependencies
+      - name: Install dependencies (fallback)
+        if: steps.dl.outcome != 'success'
         run: |
           sudo rm -f /etc/apt/sources.list.d/*ppa*.list /etc/apt/sources.list.d/*ppa*.sources
           bash ci/apt-install.sh build-essential libmnl-dev libnftnl-dev libssl-dev pkg-config libelf-dev zlib1g-dev protobuf-compiler libdbus-1-dev
-      - name: Build env (mold linker, no incremental)
-        # ci/ci-rust-env.sh: pinned mold release (sha256-checked) as the
-        # linker for every following step. No sccache here: a job container
-        # has no persistent cache volume. RUSTFLAGS replaces the
-        # target-cpu=native rustflags of .cargo/config.toml for CI builds,
-        # which is fine for tests (and keeps the result host-independent).
+      - name: Build env (fallback)
+        if: steps.dl.outcome != 'success'
+        # ci/ci-rust-env.sh: pinned mold release (sha256-checked) as the linker for every following step. No local
+        # sccache (a job container has no persistent cache volume; the hub cache below is the shared one).
         run: CI_NO_SCCACHE=1 CI_RUST_ENV_EXPORT=1 . ci/ci-rust-env.sh
-      - name: Cache cargo
-        uses: actions/cache@v4
-        continue-on-error: true
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-netlabf-${{ hashFiles('**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-cargo-netlabf-
-      - name: Lane J + K scenarios in a capped NET_ADMIN/SYS_ADMIN container
-        run: ci/netlab/run.sh ci/netlab/lane-j-*.sh ci/netlab/lane-k-*.sh ci/netlab/lane-n-*.sh ci/netlab/lane-s-*.sh ci/netlab/lane-t-*.sh
+      - name: Build the shipped binaries (fallback)
+        if: steps.dl.outcome != 'success'
+        run: |
+          cargo build -p patronus-cli -p patronus-web -p patronus-dashboard --bins
+          mkdir -p netlab-bins
+          cp target/debug/patronus-cli target/debug/patronus-web target/debug/patronus-dashboard netlab-bins/
+      - name: Run this shard's scenarios and Gentoo LAN-services runs
+        env:
+          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -u
+          chmod +x netlab-bins/*
+          export NETLAB_BIN_DIR="$PWD/netlab-bins"
+          img=$(ci/netlab/netlab-image.sh --pull-only) || img=
+          [ -n "$img" ] && export NETLAB_IMAGE="$img"
+          plan=$(python3 ci/netlab/shard.py 6 "$SHARD")
+          echo "$plan"
+          scn=$(awk '$1=="scn"{print $2}' <<<"$plan")
+          rc=0
+          # ci/netlab/run.sh: every scenario of the slice runs even when one fails
+          if [ -n "$scn" ]; then
+            # shellcheck disable=SC2086
+            ci/netlab/run.sh $scn || rc=1
+          fi
+          # Lanes D, F/H, G, G sync, segmentation DNS in the Gentoo stage3 images (ci/netlab/lan-services.sh), once per init system
+          # The five tests (ci/netlab/shard.py LAN_TESTS), each once per init system:
+          #   ci/netlab/lan-services-test.sh                  lane D, LAN services
+          #   ci/netlab/vpn-services-test.sh                  lanes F + H, IPsec + service control
+          #   ci/netlab/ha-services-test.sh                   lane G, high availability
+          #   ci/netlab/ha-sync-test.sh                       lane G phase 2, HA configuration sync
+          #   ci/netlab/segmentation-dns-services-test.sh     device segmentation, DNS policy + logs
+          while read -r _ init test; do
+            [ -n "$init" ] || continue
+            echo "##### lan-services $init $test"
+            NETLAB_TEST="$test" ci/netlab/lan-services.sh "$init" "$NETLAB_BIN_DIR/patronus-cli" "$NETLAB_BIN_DIR/patronus-web" || { echo "##### FAILED: lan-services $init $test"; rc=1; }
+          done < <(awk '$1=="lan"' <<<"$plan")
+          exit $rc
+      - name: CPU report
+        if: always()
+        run: bash ci/cpu-report.sh
+
+  netlab:
+    name: Netlab (network namespaces) - journeys, failure/recovery, upgrade, LAN services
+    runs-on: linux-any
+    needs: [plan, netlab-shard]
+    if: ${{ always() && needs.plan.outputs.dup != 'true' && needs.plan.outputs.rust != 'false' && needs.plan.outputs.tier != 'light' }}
+    timeout-minutes: 5
+    steps:
+      - name: Every netlab shard is green
+        run: |
+          echo "netlab shards: ${{ needs.netlab-shard.result }}"
+          test "${{ needs.netlab-shard.result }}" = success
 
   feature-matrix:
     # `cargo test --workspace` only ever compiles default features, so every
@@ -560,13 +637,17 @@ jobs:
     # --all-features and (2) builds patronus-cli once per Gentoo USE flag ->
     # cargo feature mapping in the ebuild, so each USE flag compiles on its
     # own, not just as part of one big set.
-    name: Feature matrix (all features + one build per USE flag)
+    name: Feature matrix (all features + one build per USE flag) - ${{ matrix.part }}
     # linux-any: arch-independent, served by the arm64 hosts and the x86 linux-cross slots
     # (ctg-infrastructure ci-runners); ci-rust-env.sh pins mold/sccache for both arches.
     runs-on: linux-any
     needs: plan
     if: needs.plan.outputs.tier != 'light'
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [tests, use-flag-builds]   # 2026-12-22: the two halves of the old single job run side by side
     env:
       # keep peak memory well inside the cap (the 2026-10-16 run stalled
       # on a loaded runner with no output for 45 min). Measured 2026-10-17
@@ -611,6 +692,7 @@ jobs:
             RW_CACHE_PIN='${{ vars.RW_CACHE_PIN }}' RW_CACHE_HUB_HTTPS='${{ vars.RW_CACHE_HUB_HTTPS }}' RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
           else echo "rw-build-cache: env.sh not fetched (unverified), building uncached"; fi
       - name: Tests with --all-features (feature-bearing crates)
+        if: matrix.part == 'tests'
         run: |
           set -e
           # (patronus-cli is covered by the per-USE-flag builds below, which
@@ -621,12 +703,16 @@ jobs:
             echo "::endgroup::"
           done
       - name: Boot apply survives a transient failure (systemd Restart, OpenRC retry)
+        if: matrix.part == 'use-flag-builds'
         run: ci/check-boot-apply-resilience.sh
       - name: Second boot pass never delays patronus-web (OpenRC after *, systemd ordering)
+        if: matrix.part == 'use-flag-builds'
         run: ci/check-boot-order.sh
       - name: Kernel hook + unattended boot menu (installs without boot environments)
+        if: matrix.part == 'use-flag-builds'
         run: ci/check-boot-menu-hooks.sh
       - name: Build patronus-cli once per ebuild USE-flag feature
+        if: matrix.part == 'use-flag-builds'
         run: ci/use-flag-feature-check.sh
 
   operator-k8s-tests:
@@ -754,7 +840,7 @@ jobs:
     name: Gentoo Docker Build
     runs-on: linux-cross-x86_64
     container: catthehacker/ubuntu:act-latest  # pin multi-arch manifest-list image to avoid a known dual-runner platform-mismatch race (one registered x86_64-labeled runner enforces linux/arm64 for its default single-platform digest image, causing instant 'docker create' failures)
-    needs: [lint-test-audit, plan]
+    needs: [lint, plan]
     if: needs.plan.outputs.heavy == 'true' && needs.plan.outputs.dup != 'true' && needs.plan.outputs.tier != 'light'
     # Uses the prebuilt patronus-ci-base image (Portage tree pre-synced,
     # runtime deps pre-installed, Rust toolchain warm -- see
