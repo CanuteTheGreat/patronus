@@ -409,6 +409,7 @@ fn iface_expr(kw: &str, v: Option<&String>, what: &str) -> Result<Option<String>
     Ok(Some(format!("{kw} \"{iface}\"")))
 }
 
+#[cfg(test)]
 fn comment_expr(c: &Option<String>) -> Option<String> {
     comment_with_tag(c, None)
 }
