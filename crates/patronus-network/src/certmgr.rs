@@ -2649,24 +2649,29 @@ pub async fn set_use(
                 }
             }
         }
-        let Some(ca) = &a else {
-            return Err(invalid(format!(
-                "{target}: pick the CA that signs the server and client certificates"
-            )));
-        };
-        if !ca.has_key {
-            return Err(invalid(format!(
-                "{target}: that CA has no private key here, so it cannot sign client certificates"
-            )));
-        }
-        if ca.status == "expired" {
-            return Err(invalid(format!("{target}: that CA has expired")));
-        }
-        if let Some(cc) = &c {
-            if cc.ca_id != Some(ca.id) {
+        if a.is_none() && target == "ipsec" && c.is_some() {
+            // a certificate that no own CA issued (an ACME certificate) alone is a valid
+            // IPsec server certificate; clients validate it against the public roots
+        } else {
+            let Some(ca) = &a else {
                 return Err(invalid(format!(
-                    "{target}: the server certificate must be issued by the chosen CA"
+                    "{target}: pick the CA that signs the server and client certificates"
                 )));
+            };
+            if !ca.has_key {
+                return Err(invalid(format!(
+                    "{target}: that CA has no private key here, so it cannot sign client certificates"
+                )));
+            }
+            if ca.status == "expired" {
+                return Err(invalid(format!("{target}: that CA has expired")));
+            }
+            if let Some(cc) = &c {
+                if cc.ca_id != Some(ca.id) {
+                    return Err(invalid(format!(
+                        "{target}: the server certificate must be issued by the chosen CA"
+                    )));
+                }
             }
         }
     } else {
@@ -2920,6 +2925,53 @@ mod tests {
 
     async fn store(d: &Path) -> ConfigStore {
         ConfigStore::open(d.join("c.db")).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn ipsec_takes_a_certificate_without_an_own_ca_but_openvpn_does_not() {
+        if !have_openssl() {
+            eprintln!("SKIP: no openssl");
+            return;
+        }
+        let _g = ENV_LOCK.lock().await;
+        let d = tempfile::tempdir().unwrap();
+        std::env::set_var("PATRONUS_PKI_DIR", d.path().join("pki"));
+        let st = store(d.path()).await;
+        create_ca(
+            &st,
+            CaInput {
+                name: "R".into(),
+                key_type: "ec-p256".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let c = issue_cert(
+            &st,
+            IssueInput {
+                name: "pub".into(),
+                ca: "R".into(),
+                sans: vec!["vpn.example.org".into()],
+                key_type: "ec-p256".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        // pretend it came from a public authority: no own CA behind it
+        sqlx::query("UPDATE pki_certs SET ca_id = NULL WHERE id = ?")
+            .bind(c.id)
+            .execute(st.pool().unwrap())
+            .await
+            .unwrap();
+        let (cc, ca) = set_use(&st, "ipsec", "pub", "").await.unwrap();
+        assert_eq!(cc.unwrap().id, c.id);
+        assert!(ca.is_none());
+        let err = set_use(&st, "openvpn", "pub", "").await.unwrap_err();
+        assert!(err.to_string().contains("pick the CA"), "{err}");
+        // ipsec with nothing at all is still refused
+        assert!(set_use(&st, "ipsec", "", "").await.is_err());
     }
 
     #[tokio::test]
