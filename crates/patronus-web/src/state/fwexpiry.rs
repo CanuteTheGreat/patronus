@@ -16,7 +16,9 @@ pub const TICK_SECS: u64 = 30;
 /// `600`, `"90"`, `"30m"`, `"2h"`, `"1d"`, `"1w"` to seconds.
 pub fn parse_duration(v: &Value) -> Result<i64, String> {
     let secs = match v {
-        Value::Number(n) => n.as_i64().ok_or("expires_in must be a whole number of seconds")?,
+        Value::Number(n) => n
+            .as_i64()
+            .ok_or("expires_in must be a whole number of seconds")?,
         Value::String(s) => {
             let t = s.trim().to_ascii_lowercase();
             let (num, mult) = match t.chars().last() {
@@ -64,13 +66,20 @@ pub async fn set(store: &ConfigStore, rule_id: u64, at: Option<i64>) -> Result<(
 }
 
 pub async fn all(store: &ConfigStore) -> BTreeMap<u64, i64> {
-    let Ok(p) = store.pool() else { return BTreeMap::new() };
+    let Ok(p) = store.pool() else {
+        return BTreeMap::new();
+    };
     sqlx::query("SELECT rule_id, expires_at FROM fw_rule_expiry")
         .fetch_all(p)
         .await
         .unwrap_or_default()
         .iter()
-        .map(|r| (r.get::<i64, _>("rule_id") as u64, r.get::<i64, _>("expires_at")))
+        .map(|r| {
+            (
+                r.get::<i64, _>("rule_id") as u64,
+                r.get::<i64, _>("expires_at"),
+            )
+        })
         .collect()
 }
 
