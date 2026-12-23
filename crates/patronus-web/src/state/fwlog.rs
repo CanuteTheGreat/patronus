@@ -776,6 +776,8 @@ pub fn spawn_collector(fw: Arc<FirewallManager>) {
             if let Err(e) = store_packets(&fw.store, &batch, &names).await {
                 tracing::warn!("firewall log: {e}");
             }
+            // keep the limit exactly, not "about": a flood stores 400 lines a second
+            let _ = prune(&fw.store).await;
         }
     });
 }
