@@ -260,6 +260,22 @@ that are not finished are listed separately under
 - The whole configuration exports as one stable, readable YAML file (secrets
   left out unless asked for) that imports back as a new generation after a
   dry-run diff. [C74]
+- Staged apply: firewall changes can be collected on the router instead of applied
+  one by one (kept per signed-in admin, across reloads and a restart), read as a
+  plain list of what changes, applied together as one numbered generation that
+  is armed to roll itself back first, and checked afterwards (the router
+  answers, the internet and DNS work, compared with before). A change that cuts
+  the administrator's own connection - over the LAN or a VPN, IPv4 or IPv6 -
+  comes back by itself at its deadline, also when the web service stops or
+  crashes in the middle of the apply or the box reboots; whether a change could
+  cut the connection is decided from the real path of that session. [C1800]
+- Firewall truth: every rule shows how often it was hit and when last, every
+  block in the log names the rule that decided it, blocks are logged by default
+  with limits that keep a flood from filling the disk, "which rule decides this
+  connection?" is answered for a source, destination and port without sending
+  traffic (NAT, aliases, schedules and default rules included, and checked
+  against real packets), a rule can remove itself after a time, and "allow this
+  above rule N" puts an accept rule where it wins. [C1801]
 - Backup and restore: export the whole configuration and import it onto the
   same box or a replacement; an import that does not apply is reverted.
   [C8]
