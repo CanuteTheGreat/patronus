@@ -6,6 +6,8 @@
 //! automatic rollback BEFORE the first change goes in, checks the result and puts the
 //! old configuration back when a check that passed before now fails.
 
+#![allow(clippy::result_large_err)]
+
 use crate::auth::AuthUser;
 use crate::state::staged::{self as st, Item, PathFacts};
 use crate::state::AppState;
@@ -44,7 +46,11 @@ fn item_json(i: &Item) -> Value {
 // ------------------------------------------------------------- the stage layer
 
 /// `X-Stage: 1` on an allowed changing call: keep it, answer 202, change nothing.
-pub async fn stage_layer(State(state): State<AppState>, req: Request<Body>, next: Next) -> Response {
+pub async fn stage_layer(
+    State(state): State<AppState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
     let wants = req
         .headers()
         .get("x-stage")
@@ -72,7 +78,12 @@ pub async fn stage_layer(State(state): State<AppState>, req: Request<Body>, next
         .unwrap_or("application/json")
         .to_string();
     let (mut parts, body) = req.into_parts();
-    let user = match <AuthUser as axum::extract::FromRequestParts<()>>::from_request_parts(&mut parts, &()).await {
+    let user = match <AuthUser as axum::extract::FromRequestParts<()>>::from_request_parts(
+        &mut parts,
+        &(),
+    )
+    .await
+    {
         Ok(u) if u.session_id.is_empty() => {
             return error(
                 StatusCode::BAD_REQUEST,
@@ -84,10 +95,25 @@ pub async fn stage_layer(State(state): State<AppState>, req: Request<Body>, next
     };
     let bytes = match axum::body::to_bytes(body, st::MAX_BODY).await {
         Ok(b) => b,
-        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "The change is too large to collect."),
+        Err(_) => {
+            return error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "The change is too large to collect.",
+            )
+        }
     };
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    match st::add(&state.config_store, &user, method.as_str(), &path, &query, &text, &content_type).await {
+    match st::add(
+        &state.config_store,
+        &user,
+        method.as_str(),
+        &path,
+        &query,
+        &text,
+        &content_type,
+    )
+    .await
+    {
         Ok(item) => {
             let n = st::count(&state.config_store, &user).await.unwrap_or(0);
             (
@@ -106,10 +132,13 @@ pub async fn stage_layer(State(state): State<AppState>, req: Request<Body>, next
 async fn me(headers: &HeaderMap, state: &AppState) -> Result<(String, bool), Response> {
     let mut req = Request::new(Body::empty());
     *req.headers_mut() = headers.clone();
-    req.extensions_mut().insert(state.auth.session_store.clone());
+    req.extensions_mut()
+        .insert(state.auth.session_store.clone());
     req.extensions_mut().insert(state.auth.api_keys.clone());
     let (mut parts, _) = req.into_parts();
-    match <AuthUser as axum::extract::FromRequestParts<()>>::from_request_parts(&mut parts, &()).await {
+    match <AuthUser as axum::extract::FromRequestParts<()>>::from_request_parts(&mut parts, &())
+        .await
+    {
         Ok(u) => Ok((u.session.username, u.session_id.is_empty())),
         Err(_) => Err(error(StatusCode::UNAUTHORIZED, "authentication required")),
     }
@@ -119,16 +148,31 @@ async fn me(headers: &HeaderMap, state: &AppState) -> Result<(String, bool), Res
 async fn person(headers: &HeaderMap, state: &AppState) -> Result<String, Response> {
     let (u, key) = me(headers, state).await?;
     if key {
-        return Err(error(StatusCode::BAD_REQUEST, "The staged set belongs to a signed-in person."));
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "The staged set belongs to a signed-in person.",
+        ));
     }
     Ok(u)
 }
 
 fn is_vpn_iface(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    if ["wg", "tun", "tap", "ppp", "xfrm", "ipsec", "vti", "gre", "ts", "tailscale", "zt"]
-        .iter()
-        .any(|p| n.starts_with(p))
+    if [
+        "wg",
+        "tun",
+        "tap",
+        "ppp",
+        "xfrm",
+        "ipsec",
+        "vti",
+        "gre",
+        "ts",
+        "tailscale",
+        "zt",
+    ]
+    .iter()
+    .any(|p| n.starts_with(p))
     {
         return true;
     }
@@ -149,7 +193,9 @@ fn route_to(peer: IpAddr) -> (Option<String>, Option<IpAddr>) {
     let r = v.get(0).cloned().unwrap_or(Value::Null);
     (
         r.get("dev").and_then(Value::as_str).map(str::to_string),
-        r.get("prefsrc").and_then(Value::as_str).and_then(|s| s.parse().ok()),
+        r.get("prefsrc")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse().ok()),
     )
 }
 
@@ -176,10 +222,24 @@ fn path_facts(headers: &HeaderMap, authority: Option<&str>, peer: Option<SocketA
         v4 => v4,
     };
     let Some(peer) = peer.map(|p| canonical(p.ip())) else {
-        return PathFacts { peer: None, local: None, port, iface: None, via: "unknown", trace: None };
+        return PathFacts {
+            peer: None,
+            local: None,
+            port,
+            iface: None,
+            via: "unknown",
+            trace: None,
+        };
     };
     if peer.is_loopback() {
-        return PathFacts { peer: Some(peer), local: Some(peer), port, iface: Some("lo".into()), via: "local", trace: None };
+        return PathFacts {
+            peer: Some(peer),
+            local: Some(peer),
+            port,
+            iface: Some("lo".into()),
+            via: "local",
+            trace: None,
+        };
     }
     let (iface, local) = route_to(peer);
     let via = match iface.as_deref() {
@@ -188,15 +248,26 @@ fn path_facts(headers: &HeaderMap, authority: Option<&str>, peer: Option<SocketA
         Some(i) if default_route_dev(peer.is_ipv6()).as_deref() == Some(i) => "wan",
         Some(_) => "lan",
     };
-    PathFacts { peer: Some(peer), local, port, iface, via, trace: None }
+    PathFacts {
+        peer: Some(peer),
+        local,
+        port,
+        iface,
+        via,
+        trace: None,
+    }
 }
 
 fn peer_of(req_ext: &axum::http::Extensions) -> Option<SocketAddr> {
-    req_ext.get::<axum::extract::ConnectInfo<SocketAddr>>().map(|c| c.0)
+    req_ext
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        .map(|c| c.0)
 }
 
 async fn with_trace(state: &AppState, mut f: PathFacts) -> PathFacts {
-    let (Some(src), Some(dst), Some(port)) = (f.peer, f.local, f.port) else { return f };
+    let (Some(src), Some(dst), Some(port)) = (f.peer, f.local, f.port) else {
+        return f;
+    };
     if f.via == "local" {
         return f;
     }
@@ -237,10 +308,21 @@ struct Reviewed {
     path: PathFacts,
 }
 
-async fn review_inner(state: &AppState, user: &str, headers: &HeaderMap, authority: Option<String>, peer: Option<SocketAddr>) -> Result<Reviewed, Response> {
-    let items = st::list(&state.config_store, user).await.map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+async fn review_inner(
+    state: &AppState,
+    user: &str,
+    headers: &HeaderMap,
+    authority: Option<String>,
+    peer: Option<SocketAddr>,
+) -> Result<Reviewed, Response> {
+    let items = st::list(&state.config_store, user)
+        .await
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     if items.is_empty() {
-        return Err(error(StatusCode::BAD_REQUEST, "Nothing is waiting: there are no collected changes."));
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "Nothing is waiting: there are no collected changes.",
+        ));
     }
     let store = state.config_store.clone();
     let u = user.to_string();
@@ -252,8 +334,18 @@ async fn review_inner(state: &AppState, user: &str, headers: &HeaderMap, authori
         }))
     })
     .await
-    .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, format!("Review task failed: {e}")))?
-    .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, format!("Could not prepare the review: {e}")))?;
+    .map_err(|e| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Review task failed: {e}"),
+        )
+    })?
+    .map_err(|e| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Could not prepare the review: {e}"),
+        )
+    })?;
     let diff = gendiff::diff_docs(&shadow.before, &shadow.after, &shadow.keys);
     let ya = genfile::to_yaml(&shadow.before, &shadow.keys, false).unwrap_or_default();
     let yb = genfile::to_yaml(&shadow.after, &shadow.keys, false).unwrap_or_default();
@@ -263,20 +355,33 @@ async fn review_inner(state: &AppState, user: &str, headers: &HeaderMap, authori
     let mut base_docs = std::collections::BTreeMap::new();
     for it in &items {
         if let Some(b) = it.base_generation {
-            if !base_docs.contains_key(&b) {
+            if let std::collections::btree_map::Entry::Vacant(e) = base_docs.entry(b) {
                 if let Ok(Some(d)) = state.config_store.generation_json(b).await {
-                    base_docs.insert(b, d);
+                    e.insert(d);
                 }
             }
         }
     }
     let uname = user.to_string();
-    let conflicts = st::conflicts(&items, &shadow.steps, &base_docs, &shadow.before, &shadow.keys, &|b| {
-        who_changed(&gens, b, &uname)
-    });
+    let conflicts = st::conflicts(
+        &items,
+        &shadow.steps,
+        &base_docs,
+        &shadow.before,
+        &shadow.keys,
+        &|b| who_changed(&gens, b, &uname),
+    );
     let path = with_trace(state, path_facts(headers, authority.as_deref(), peer)).await;
     let risk = st::risk(&path, &items, &shadow.steps);
-    Ok(Reviewed { items, shadow, diff, text, conflicts, risk, path })
+    Ok(Reviewed {
+        items,
+        shadow,
+        diff,
+        text,
+        conflicts,
+        risk,
+        path,
+    })
 }
 
 // ------------------------------------------------------------- routes
@@ -321,14 +426,21 @@ async fn clear(State(state): State<AppState>, headers: HeaderMap) -> Response {
     }
 }
 
-async fn remove(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
+async fn remove(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
     let user = match person(&headers, &state).await {
         Ok(u) => u,
         Err(r) => return r,
     };
     match st::delete(&state.config_store, &user, id).await {
         Ok(true) => Json(json!({"removed": 1})).into_response(),
-        Ok(false) => error(StatusCode::NOT_FOUND, "That change is not in your collected set."),
+        Ok(false) => error(
+            StatusCode::NOT_FOUND,
+            "That change is not in your collected set.",
+        ),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
@@ -338,7 +450,11 @@ struct OrderBody {
     ids: Vec<i64>,
 }
 
-async fn order(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<OrderBody>) -> Response {
+async fn order(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(b): Json<OrderBody>,
+) -> Response {
     let user = match person(&headers, &state).await {
         Ok(u) => u,
         Err(r) => return r,
@@ -349,11 +465,23 @@ async fn order(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<
     }
 }
 
-async fn path_route(State(state): State<AppState>, headers: HeaderMap, req: Request<Body>) -> Response {
+async fn path_route(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    req: Request<Body>,
+) -> Response {
     if let Err(r) = me(&headers, &state).await {
         return r;
     }
-    let f = with_trace(&state, path_facts(&headers, req.uri().authority().map(|a| a.to_string()).as_deref(), peer_of(req.extensions()))).await;
+    let f = with_trace(
+        &state,
+        path_facts(
+            &headers,
+            req.uri().authority().map(|a| a.to_string()).as_deref(),
+            peer_of(req.extensions()),
+        ),
+    )
+    .await;
     Json(json!(f)).into_response()
 }
 
@@ -427,10 +555,16 @@ async fn apply(State(state): State<AppState>, headers: HeaderMap, req: Request<B
         );
     }
     if matches!(store.pending().await, Ok(Some(_))) {
-        return error(StatusCode::CONFLICT, "A change is already waiting for Keep or Roll back. Decide on it first.");
+        return error(
+            StatusCode::CONFLICT,
+            "A change is already waiting for Keep or Roll back. Decide on it first.",
+        );
     }
     let Some(router) = cell.and_then(|c| c.0.get().cloned()) else {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, "The router is not ready.");
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The router is not ready.",
+        );
     };
     let r = match review_inner(&state, &user, &headers, authority, peer).await {
         Ok(r) => r,
@@ -439,8 +573,10 @@ async fn apply(State(state): State<AppState>, headers: HeaderMap, req: Request<B
     if r.shadow.steps.iter().any(|s| !s.ok) {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({"error": "One of the collected changes does not apply. Nothing was changed.",
-                "steps": r.shadow.steps, "changes": st::sentences(&r.diff)})),
+            Json(
+                json!({"error": "One of the collected changes does not apply. Nothing was changed.",
+                "steps": r.shadow.steps, "changes": st::sentences(&r.diff)}),
+            ),
         )
             .into_response();
     }
@@ -462,7 +598,12 @@ async fn apply(State(state): State<AppState>, headers: HeaderMap, req: Request<B
     let message = body
         .message
         .as_deref()
-        .map(|m| m.chars().filter(|c| !c.is_control()).take(200).collect::<String>())
+        .map(|m| {
+            m.chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect::<String>()
+        })
         .filter(|m| !m.trim().is_empty())
         .unwrap_or_else(|| format!("Staged apply: {} changes", r.items.len()));
 
@@ -477,7 +618,11 @@ async fn apply(State(state): State<AppState>, headers: HeaderMap, req: Request<B
         Ok(p) => p,
         Err(e) => {
             let m = e.to_string();
-            let code = if m.contains("Invalid") { StatusCode::BAD_REQUEST } else { StatusCode::CONFLICT };
+            let code = if m.contains("Invalid") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::CONFLICT
+            };
             return error(code, m);
         }
     };
@@ -494,23 +639,28 @@ async fn apply(State(state): State<AppState>, headers: HeaderMap, req: Request<B
     //    all of them are ONE generation (batch scope); 2) the whole result is applied once
     let replay = patronus_config::generations::ACTOR.scope(
         user.clone(),
-        patronus_config::generations::BATCH.scope((), patronus_core::dryrun::scope(async move {
-            let mut steps = Vec::new();
-            for (n, it) in items.iter().enumerate() {
-                let (status, text) = st::replay_on(&router, it, &cookie, peer).await;
-                let ok = (200..300).contains(&status);
-                steps.push(json!({"id": it.id, "label": it.label, "status": status, "ok": ok,
-                    "error": (!ok).then(|| st::error_text(&text))}));
-                if !ok {
-                    return Err(steps);
+        patronus_config::generations::BATCH.scope(
+            (),
+            patronus_core::dryrun::scope(async move {
+                let mut steps = Vec::new();
+                for (n, it) in items.iter().enumerate() {
+                    let (status, text) = st::replay_on(&router, it, &cookie, peer).await;
+                    let ok = (200..300).contains(&status);
+                    steps.push(
+                        json!({"id": it.id, "label": it.label, "status": status, "ok": ok,
+                    "error": (!ok).then(|| st::error_text(&text))}),
+                    );
+                    if !ok {
+                        return Err(steps);
+                    }
+                    if n == 0 {
+                        st::failpoint("mid_replay");
+                    }
                 }
-                if n == 0 {
-                    st::failpoint("mid_replay");
-                }
-            }
-            let _ = (&st2, &u2);
-            Ok(steps)
-        })),
+                let _ = (&st2, &u2);
+                Ok(steps)
+            }),
+        ),
     );
     let replayed = replay.await;
     let _ = store.end_batch().await;
@@ -546,7 +696,8 @@ async fn apply(State(state): State<AppState>, headers: HeaderMap, req: Request<B
         Ok(None) => {
             let _ = st::clear(&store, &user).await;
             return Json(json!({"applied": r.items.len(), "changed": false,
-                "message": "Applied; the configuration did not change."})).into_response();
+                "message": "Applied; the configuration did not change."}))
+            .into_response();
         }
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
@@ -558,8 +709,10 @@ async fn apply(State(state): State<AppState>, headers: HeaderMap, req: Request<B
         let _ = rollback(&state, &user, "a check failed after applying").await;
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({"error": "A check failed after applying, so everything was put back.",
-                "failed_checks": bad, "checks": after_checks, "steps": steps, "rolled_back": true})),
+            Json(
+                json!({"error": "A check failed after applying, so everything was put back.",
+                "failed_checks": bad, "checks": after_checks, "steps": steps, "rolled_back": true}),
+            ),
         )
             .into_response();
     }

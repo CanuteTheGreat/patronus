@@ -28,7 +28,9 @@ pub mod store;
 pub mod updates;
 pub mod webui;
 
-pub use applier::{Applier, ApplierOutcome, DryGuard, ApplierRegistry, ApplyReport, ApplyRunReport, Phase};
+pub use applier::{
+    Applier, ApplierOutcome, ApplierRegistry, ApplyReport, ApplyRunReport, DryGuard, Phase,
+};
 pub use apply::{
     ApplyEngine, ApplyResult, ChangeOp, ConfigChange, ConfigSnapshot, DiffResult, StateManager,
 };
