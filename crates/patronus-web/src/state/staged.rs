@@ -408,6 +408,9 @@ pub fn sentences(diff: &Value) -> Vec<String> {
         let table = t.get("table").and_then(Value::as_str).unwrap_or("");
         let nice = nice_table(table);
         for r in t.get("added").and_then(Value::as_array).cloned().unwrap_or_default() {
+            if row_label(&r).contains("setup.completed") {
+                continue; // a housekeeping flag, not something the person changed
+            }
             out.push(format!("Adds {nice} {}", row_label(&r)));
         }
         for r in t.get("removed").and_then(Value::as_array).cloned().unwrap_or_default() {
@@ -420,6 +423,7 @@ pub fn sentences(diff: &Value) -> Vec<String> {
                 .cloned()
                 .unwrap_or_default()
                 .iter()
+                .filter(|f| f.get("field").and_then(Value::as_str) != Some("updated_at"))
                 .map(|f| {
                     let name = f.get("field").and_then(Value::as_str).unwrap_or("?");
                     if f.get("secret").is_some() {
