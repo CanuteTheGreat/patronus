@@ -43,6 +43,7 @@ pub mod segmentation;
 #[cfg(feature = "wifi-ap")]
 pub mod segmentation_wifi;
 pub mod speedtest;
+pub mod staged;
 pub mod stats;
 pub mod system;
 pub mod telemetry;
@@ -101,6 +102,9 @@ impl AppState {
         config_store: Arc<ConfigStore>,
         firewall_applier: Arc<dyn Applier>,
     ) -> anyhow::Result<Self> {
+        // a dry-run scope (staged-change review) reaches no applier, whatever was passed in
+        let firewall_applier: Arc<dyn Applier> =
+            Arc::new(patronus_config::DryGuard(firewall_applier));
         let tunnels = Arc::new(TunnelsManager::new(
             config_store.clone(),
             firewall_applier.clone(),
