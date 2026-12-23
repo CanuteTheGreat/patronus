@@ -553,7 +553,7 @@ mod wg {
             };
             let item = json!({
                 "id": p.id, "tunnel": p.interface, "name": p.name, "enabled": p.enabled,
-                "address": p.allowed_ips, "status": status,
+                "address": p.allowed_ips, "keepalive": p.persistent_keepalive, "status": status,
                 "last_secs": l.and_then(|l| l.handshake_age_secs),
                 "from_device": sent, "to_device": recv,
                 "live_endpoint": l.and_then(|l| l.endpoint.clone()),
