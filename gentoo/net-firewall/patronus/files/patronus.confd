@@ -4,12 +4,8 @@
 PATRONUS_USER="patronus"
 PATRONUS_GROUP="patronus"
 
-# Web interface listen address
-# Format: IP:PORT
-PATRONUS_WEB_ADDR="0.0.0.0:8080"
+# (PATRONUS_WEB_ADDR was never read by anything and is gone; the listeners are web.* settings: System page / API)
 
-# Additional command-line arguments for web interface
-#PATRONUS_WEB_EXTRA_ARGS=""
 
 # Configuration file location
 #PATRONUS_CONFIG="/etc/patronus/patronus.toml"

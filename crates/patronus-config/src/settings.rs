@@ -26,7 +26,9 @@ tokio::task_local! {
 }
 
 pub fn actor() -> String {
-    ACTOR.try_with(|a| a.clone()).unwrap_or_else(|_| "system".into())
+    ACTOR
+        .try_with(|a| a.clone())
+        .unwrap_or_else(|_| "system".into())
 }
 
 /// How many history rows a key keeps.
@@ -64,7 +66,9 @@ fn port(v: &str) -> std::result::Result<String, String> {
     if t.is_empty() {
         return Ok(String::new());
     }
-    t.parse::<u16>().map(|p| p.to_string()).map_err(|_| "a port number 0-65535".into())
+    t.parse::<u16>()
+        .map(|p| p.to_string())
+        .map_err(|_| "a port number 0-65535".into())
 }
 
 fn ports(v: &str) -> std::result::Result<String, String> {
@@ -74,7 +78,11 @@ fn ports(v: &str) -> std::result::Result<String, String> {
     }
     let mut out = Vec::new();
     for p in t.split([',', ' ']).filter(|s| !s.is_empty()) {
-        out.push(p.parse::<u16>().map_err(|_| format!("{p:?} is not a port"))?.to_string());
+        out.push(
+            p.parse::<u16>()
+                .map_err(|_| format!("{p:?} is not a port"))?
+                .to_string(),
+        );
     }
     Ok(out.join(","))
 }
@@ -100,10 +108,16 @@ fn groups(v: &str) -> std::result::Result<String, String> {
     let mut out: Vec<String> = Vec::new();
     for g in v.split([',', ' ']).map(str::trim).filter(|s| !s.is_empty()) {
         let ok = g.len() <= 32
-            && g.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c == '_')
-            && g.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.'));
+            && g.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+            && g.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.')
+            });
         if !ok {
-            return Err(format!("{g:?} is not a group name (lower case letters, digits, _ - .)"));
+            return Err(format!(
+                "{g:?} is not a group name (lower case letters, digits, _ - .)"
+            ));
         }
         if !out.iter().any(|x| x == g) {
             out.push(g.to_string());
@@ -113,22 +127,118 @@ fn groups(v: &str) -> std::result::Result<String, String> {
 }
 
 pub static DEFS: &[Def] = &[
-    Def { key: "web.listen", default: "", check: any, required: false, doc: "Addresses the web UI listens on (empty = all)" },
-    Def { key: "web.https_port", default: "", check: port, required: false, doc: "HTTPS port (empty = 443)" },
-    Def { key: "web.http_redirect_port", default: "", check: port, required: false, doc: "Plain HTTP port that only redirects (0 = none)" },
-    Def { key: "web.extra_https_ports", default: "", check: ports, required: false, doc: "Extra HTTPS ports (none = no extra)" },
-    Def { key: "web.tls_cert", default: "", check: any, required: false, doc: "Certificate path (empty = generated)" },
-    Def { key: "web.tls_key", default: "", check: any, required: false, doc: "Key path (empty = generated)" },
-    Def { key: "ui.default", default: "", check: uiv, required: false, doc: "Interface everyone gets by default (v1 or v2)" },
-    Def { key: "update.channel", default: "", check: channel, required: false, doc: "Update channel" },
-    Def { key: "update.overlay_uri", default: "", check: any, required: false, doc: "Portage overlay address" },
-    Def { key: "update.binhost_uri", default: "", check: any, required: false, doc: "Binary package host (none = no binhost)" },
-    Def { key: "update.repo_location", default: "", check: any, required: false, doc: "Overlay location on disk" },
-    Def { key: "auth.admin_groups", default: "patronus-admin,wheel", check: groups, required: true, doc: "System groups whose members sign in as administrators" },
-    Def { key: "auth.operator_groups", default: "", check: groups, required: false, doc: "System groups that sign in as operators" },
-    Def { key: "auth.readonly_groups", default: "", check: groups, required: false, doc: "System groups that sign in read-only" },
-    Def { key: "auth.allow_root", default: "false", check: boolean, required: false, doc: "Allow root to sign in to the web UI" },
-    Def { key: "auth.legacy_local_login", default: "true", check: boolean, required: false, doc: "Old Patronus-only accounts sign in read-only" },
+    Def {
+        key: "web.listen",
+        default: "",
+        check: any,
+        required: false,
+        doc: "Addresses the web UI listens on (empty = all)",
+    },
+    Def {
+        key: "web.https_port",
+        default: "",
+        check: port,
+        required: false,
+        doc: "HTTPS port (empty = 443)",
+    },
+    Def {
+        key: "web.http_redirect_port",
+        default: "",
+        check: port,
+        required: false,
+        doc: "Plain HTTP port that only redirects (0 = none)",
+    },
+    Def {
+        key: "web.extra_https_ports",
+        default: "",
+        check: ports,
+        required: false,
+        doc: "Extra HTTPS ports (none = no extra)",
+    },
+    Def {
+        key: "web.tls_cert",
+        default: "",
+        check: any,
+        required: false,
+        doc: "Certificate path (empty = generated)",
+    },
+    Def {
+        key: "web.tls_key",
+        default: "",
+        check: any,
+        required: false,
+        doc: "Key path (empty = generated)",
+    },
+    Def {
+        key: "ui.default",
+        default: "",
+        check: uiv,
+        required: false,
+        doc: "Interface everyone gets by default (v1 or v2)",
+    },
+    Def {
+        key: "update.channel",
+        default: "",
+        check: channel,
+        required: false,
+        doc: "Update channel",
+    },
+    Def {
+        key: "update.overlay_uri",
+        default: "",
+        check: any,
+        required: false,
+        doc: "Portage overlay address",
+    },
+    Def {
+        key: "update.binhost_uri",
+        default: "",
+        check: any,
+        required: false,
+        doc: "Binary package host (none = no binhost)",
+    },
+    Def {
+        key: "update.repo_location",
+        default: "",
+        check: any,
+        required: false,
+        doc: "Overlay location on disk",
+    },
+    Def {
+        key: "auth.admin_groups",
+        default: "patronus-admin,wheel",
+        check: groups,
+        required: true,
+        doc: "System groups whose members sign in as administrators",
+    },
+    Def {
+        key: "auth.operator_groups",
+        default: "",
+        check: groups,
+        required: false,
+        doc: "System groups that sign in as operators",
+    },
+    Def {
+        key: "auth.readonly_groups",
+        default: "",
+        check: groups,
+        required: false,
+        doc: "System groups that sign in read-only",
+    },
+    Def {
+        key: "auth.allow_root",
+        default: "false",
+        check: boolean,
+        required: false,
+        doc: "Allow root to sign in to the web UI",
+    },
+    Def {
+        key: "auth.legacy_local_login",
+        default: "true",
+        check: boolean,
+        required: false,
+        doc: "Old Patronus-only accounts sign in read-only",
+    },
 ];
 
 pub fn def(key: &str) -> Option<&'static Def> {
@@ -137,10 +247,14 @@ pub fn def(key: &str) -> Option<&'static Def> {
 
 /// The normalized value, or the reason it is refused.
 pub fn validate(key: &str, value: &str) -> Result<String> {
-    let d = def(key).ok_or_else(|| Error::Config(format!("Invalid setting: {key:?} is not a setting")))?;
+    let d = def(key)
+        .ok_or_else(|| Error::Config(format!("Invalid setting: {key:?} is not a setting")))?;
     let v = (d.check)(value).map_err(|e| Error::Config(format!("Invalid setting {key}: {e}")))?;
     if v.is_empty() && d.required {
-        return Err(Error::Config(format!("Invalid setting {key}: must not be empty ({})", d.doc)));
+        return Err(Error::Config(format!(
+            "Invalid setting {key}: must not be empty ({})",
+            d.doc
+        )));
     }
     Ok(v)
 }
@@ -189,7 +303,11 @@ impl ConfigStore {
         new: Option<&str>,
         source: &str,
     ) -> Result<()> {
-        let norm = |v: Option<&str>| v.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let norm = |v: Option<&str>| {
+            v.map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
         let (old, new) = (norm(old), norm(new));
         if old == new {
             return Ok(());
@@ -232,11 +350,12 @@ impl ConfigStore {
 
     async fn write_setting(&self, key: &str, v: &str, source: &str) -> Result<()> {
         let mut tx = self.pool()?.begin().await.map_err(dberr("setting write"))?;
-        let old: Option<String> = sqlx::query_scalar("SELECT value FROM system_config WHERE key = ?")
-            .bind(key)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(dberr("setting read"))?;
+        let old: Option<String> =
+            sqlx::query_scalar("SELECT value FROM system_config WHERE key = ?")
+                .bind(key)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(dberr("setting read"))?;
         if v.is_empty() {
             sqlx::query("DELETE FROM system_config WHERE key = ?")
                 .bind(key)
@@ -262,7 +381,8 @@ impl ConfigStore {
 
     /// Stored value, else the default.
     pub async fn get_setting(&self, key: &str) -> Result<String> {
-        let d = def(key).ok_or_else(|| Error::Config(format!("Invalid setting: {key:?} is not a setting")))?;
+        let d = def(key)
+            .ok_or_else(|| Error::Config(format!("Invalid setting: {key:?} is not a setting")))?;
         Ok(self
             .load_system_config(key)
             .await?
@@ -274,7 +394,11 @@ impl ConfigStore {
     pub async fn list_settings(&self) -> Result<Vec<SettingView>> {
         let mut out = Vec::new();
         for d in DEFS {
-            let stored = self.load_system_config(d.key).await?.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+            let stored = self
+                .load_system_config(d.key)
+                .await?
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty());
             let last = sqlx::query("SELECT changed_by, changed_at FROM setting_history WHERE key = ? ORDER BY id DESC LIMIT 1")
                 .bind(d.key)
                 .fetch_optional(self.pool()?)
@@ -282,7 +406,11 @@ impl ConfigStore {
                 .map_err(dberr("setting list"))?;
             out.push(SettingView {
                 key: d.key,
-                source: if stored.is_some() { "database" } else { "default" },
+                source: if stored.is_some() {
+                    "database"
+                } else {
+                    "default"
+                },
                 value: stored.unwrap_or_else(|| d.default.to_string()),
                 default: d.default,
                 doc: d.doc,
@@ -319,7 +447,8 @@ impl ConfigStore {
 
     /// The way back: put the key back to what it was before history row `id` (not set = default).
     pub async fn revert_setting(&self, key: &str, id: i64) -> Result<String> {
-        def(key).ok_or_else(|| Error::Config(format!("Invalid setting: {key:?} is not a setting")))?;
+        def(key)
+            .ok_or_else(|| Error::Config(format!("Invalid setting: {key:?} is not a setting")))?;
         let row = sqlx::query("SELECT old_value FROM setting_history WHERE id = ? AND key = ?")
             .bind(id)
             .bind(key)
@@ -338,14 +467,26 @@ impl ConfigStore {
 
     /// Copy values of an old file into the database once. A key that already has a value is never touched;
     /// the group is marked so a later start does nothing, even if the file changes.
-    pub async fn import_file_once(&self, group: &str, file: &str, values: &[(&str, String)]) -> Result<ImportReport> {
+    pub async fn import_file_once(
+        &self,
+        group: &str,
+        file: &str,
+        values: &[(&str, String)],
+    ) -> Result<ImportReport> {
         let marker = format!("settings.imported.{group}");
         if self.load_system_config(&marker).await?.is_some() {
-            return Ok(ImportReport { already_done: true, ..Default::default() });
+            return Ok(ImportReport {
+                already_done: true,
+                ..Default::default()
+            });
         }
         let mut rep = ImportReport::default();
         for (k, v) in values {
-            let have = self.load_system_config(k).await?.map(|x| !x.trim().is_empty()).unwrap_or(false);
+            let have = self
+                .load_system_config(k)
+                .await?
+                .map(|x| !x.trim().is_empty())
+                .unwrap_or(false);
             if have {
                 rep.kept.push((*k).into());
                 continue;
@@ -361,10 +502,16 @@ impl ConfigStore {
             if norm.is_empty() {
                 continue;
             }
-            ACTOR.scope(format!("import:{file}"), self.write_setting(k, &norm, "import")).await?;
+            ACTOR
+                .scope(
+                    format!("import:{file}"),
+                    self.write_setting(k, &norm, "import"),
+                )
+                .await?;
             rep.imported.push((*k).into());
         }
-        self.save_system_config(&marker, &chrono::Utc::now().to_rfc3339()).await?;
+        self.save_system_config(&marker, &chrono::Utc::now().to_rfc3339())
+            .await?;
         Ok(rep)
     }
 
@@ -382,10 +529,19 @@ impl ConfigStore {
         }
         let text = serde_json::to_string_pretty(&m).map_err(|e| Error::Config(e.to_string()))?;
         let tmp = path.with_extension(format!("new-{}", std::process::id()));
-        let io = |e: std::io::Error| Error::Config(format!("last-good settings {}: {e}", path.display()));
+        let io = |e: std::io::Error| {
+            Error::Config(format!("last-good settings {}: {e}", path.display()))
+        };
         let _ = std::fs::remove_file(&tmp);
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(io)?;
-        f.write_all(text.as_bytes()).and_then(|_| f.sync_all()).map_err(io)?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(io)?;
+        f.write_all(text.as_bytes())
+            .and_then(|_| f.sync_all())
+            .map_err(io)?;
         std::fs::rename(&tmp, path).map_err(io)
     }
 }
@@ -394,7 +550,11 @@ impl ConfigStore {
 pub fn read_last_good(path: &Path) -> Option<BTreeMap<String, String>> {
     let t = std::fs::read_to_string(path).ok()?;
     let m: BTreeMap<String, String> = serde_json::from_str(&t).ok()?;
-    Some(m.into_iter().filter(|(k, v)| def(k).is_some() && validate(k, v).is_ok()).collect())
+    Some(
+        m.into_iter()
+            .filter(|(k, v)| def(k).is_some() && validate(k, v).is_ok())
+            .collect(),
+    )
 }
 
 static WARNED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -438,7 +598,9 @@ pub fn last_good_path_for(store: &ConfigStore) -> Option<std::path::PathBuf> {
 pub fn last_good_path_default() -> std::path::PathBuf {
     std::env::var_os("PATRONUS_LAST_GOOD")
         .map(Into::into)
-        .unwrap_or_else(|| crate::store::default_db_path().with_file_name("last-good-settings.json"))
+        .unwrap_or_else(|| {
+            crate::store::default_db_path().with_file_name("last-good-settings.json")
+        })
 }
 
 /// Pairs of the stored/last-good values for one group prefix, in registry order.
@@ -456,8 +618,11 @@ fn join<T: ToString>(v: &[T]) -> String {
     v.iter().map(T::to_string).collect::<Vec<_>>().join(",")
 }
 
+/// Registry key and value.
+pub type Pairs = Vec<(&'static str, String)>;
+
 /// The `[web]` and `[update]` values an old patronus.toml carries, as registry pairs.
-pub fn file_values(toml_text: &str) -> (Vec<(&'static str, String)>, Vec<(&'static str, String)>) {
+pub fn file_values(toml_text: &str) -> (Pairs, Pairs) {
     #[derive(serde::Deserialize, Default)]
     struct F {
         web: Option<toml::Table>,
@@ -465,7 +630,9 @@ pub fn file_values(toml_text: &str) -> (Vec<(&'static str, String)>, Vec<(&'stat
     }
     let f: F = toml::from_str(toml_text).unwrap_or_default();
     let names = |t: &Option<toml::Table>| -> Vec<String> {
-        t.as_ref().map(|t| t.keys().cloned().collect()).unwrap_or_default()
+        t.as_ref()
+            .map(|t| t.keys().cloned().collect())
+            .unwrap_or_default()
     };
     let (wn, un) = (names(&f.web), names(&f.update));
     let w = crate::webui::Layer::from_toml(toml_text);
@@ -482,7 +649,10 @@ pub fn file_values(toml_text: &str) -> (Vec<(&'static str, String)>, Vec<(&'stat
         web.push(("web.http_redirect_port", p.to_string()));
     }
     if let Some(v) = &w.extra_https_ports {
-        web.push(("web.extra_https_ports", if v.is_empty() { "none".into() } else { join(v) }));
+        web.push((
+            "web.extra_https_ports",
+            if v.is_empty() { "none".into() } else { join(v) },
+        ));
     }
     if let Some(v) = &w.tls_cert {
         web.push(("web.tls_cert", v.clone()));
@@ -490,8 +660,24 @@ pub fn file_values(toml_text: &str) -> (Vec<(&'static str, String)>, Vec<(&'stat
     if let Some(v) = &w.tls_key {
         web.push(("web.tls_key", v.clone()));
     }
-    if let Some(ui) = f.web.as_ref().and_then(|t| t.get("ui")).and_then(|v| v.as_str()) {
-        web.push(("ui.default", ui.to_string()));
+    // PATRONUS_WEB_UI of the unit always beat the file: then the file value is not carried over
+    let env_ui = matches!(
+        std::env::var("PATRONUS_WEB_UI")
+            .ok()
+            .as_deref()
+            .map(|v| v.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("v2" | "2" | "v1" | "1")
+    );
+    if let Some(ui) = f
+        .web
+        .as_ref()
+        .and_then(|t| t.get("ui"))
+        .and_then(|v| v.as_str())
+    {
+        if !env_ui {
+            web.push(("ui.default", ui.to_string()));
+        }
     }
     let u = crate::updates::Layer::from_toml(toml_text);
     let mut upd = Vec::new();
@@ -503,7 +689,10 @@ pub fn file_values(toml_text: &str) -> (Vec<(&'static str, String)>, Vec<(&'stat
     }
     if let Some(v) = u.binhost_uri {
         // an explicit empty binhost in the file means "none"
-        upd.push(("update.binhost_uri", if v.is_empty() { "none".into() } else { v }));
+        upd.push((
+            "update.binhost_uri",
+            if v.is_empty() { "none".into() } else { v },
+        ));
     }
     if let Some(v) = u.repo_location {
         upd.push(("update.repo_location", v));
@@ -512,24 +701,224 @@ pub fn file_values(toml_text: &str) -> (Vec<(&'static str, String)>, Vec<(&'stat
     (web, upd)
 }
 
+/// Sections of the old shipped patronus.toml that no code ever read (removed from the shipped file).
+pub const UNUSED_SECTIONS: &[&str] = &[
+    "system",
+    "firewall",
+    "dns",
+    "dhcp",
+    "vpn",
+    "monitoring",
+    "logging",
+];
+
+pub fn unused_sections(toml_text: &str) -> Vec<String> {
+    let Ok(t) = toml::from_str::<toml::Table>(toml_text) else {
+        return Vec::new();
+    };
+    UNUSED_SECTIONS
+        .iter()
+        .filter(|s| t.contains_key(**s))
+        .map(|s| format!("[{s}]"))
+        .collect()
+}
+
+static WARNED_UNUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// One warning per process and file for sections nothing reads (they never did).
+pub fn warn_unused(file: &str, sections: &[String]) -> Option<String> {
+    if sections.is_empty() {
+        return None;
+    }
+    let mut w = WARNED_UNUSED.lock().ok()?;
+    if w.iter().any(|f| f == file) {
+        return None;
+    }
+    w.push(file.to_string());
+    let msg = format!(
+        "{file}: {} {} not used by this version and can be deleted (the settings live in the database)",
+        sections.join(", "),
+        if sections.len() == 1 { "is" } else { "are" }
+    );
+    tracing::warn!("{msg}");
+    Some(msg)
+}
+
 /// Import the old patronus.toml `[web]` and `[update]` values once, warn about what the file still carries,
 /// and refresh the last-good snapshot. Idempotent; the marker per group makes a second start do nothing.
 pub async fn ensure_imported(store: &ConfigStore) -> Result<(Vec<ImportReport>, Option<String>)> {
-    let path = crate::defaults::default_bootstrap_path();
+    import_from(store, &crate::defaults::default_bootstrap_path()).await
+}
+
+/// [`ensure_imported`] for a named patronus.toml (the update's config merge imports BEFORE it rewrites the files).
+pub async fn import_from(
+    store: &ConfigStore,
+    path: &Path,
+) -> Result<(Vec<ImportReport>, Option<String>)> {
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let file = path.display().to_string();
     let (web, upd) = file_values(&text);
     let mut reps = Vec::new();
     reps.push(store.import_file_once("web", &file, &web).await?);
     reps.push(store.import_file_once("update", &file, &upd).await?);
-    let keys: Vec<String> = web.iter().chain(upd.iter()).map(|(k, _)| k.to_string()).collect();
-    let warn = warn_ignored(&file, &keys);
+    let keys: Vec<String> = web
+        .iter()
+        .chain(upd.iter())
+        .map(|(k, _)| k.to_string())
+        .collect();
+    let mut warn = warn_ignored(&file, &keys);
+    if let Some(m) = warn_unused(&file, &unused_sections(&text)) {
+        warn = Some(match warn {
+            Some(w) => format!("{w}; {m}"),
+            None => m,
+        });
+    }
     if let Some(p) = last_good_path_for(store) {
         if let Err(e) = store.write_last_good(&p).await {
             tracing::warn!("{e}");
         }
     }
     Ok((reps, warn))
+}
+
+/// Everything the old files carry, imported once: patronus.toml `[web]`/`[update]` and web-auth.toml `auth.*`.
+/// The package update runs this before the files are merged, so a value the new shipped file no longer has
+/// (commented out by the merge) is already in the database.
+pub async fn import_all(store: &ConfigStore, patronus_toml: &Path, web_auth: &Path) -> Result<()> {
+    import_from(store, patronus_toml).await?;
+    let text = std::fs::read_to_string(web_auth).ok();
+    let pairs = text.as_deref().map(auth_file_values).unwrap_or_default();
+    store
+        .import_file_once("auth", &web_auth.display().to_string(), &pairs)
+        .await?;
+    Ok(())
+}
+
+/// Who may sign in to the web UI, and as what. The strict built-in values are the floor: the admin list is never empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AuthValues {
+    pub admin_groups: Vec<String>,
+    pub operator_groups: Vec<String>,
+    pub readonly_groups: Vec<String>,
+    pub allow_root: bool,
+    pub legacy_local_login: bool,
+}
+
+fn list(v: &str) -> Vec<String> {
+    v.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+impl AuthValues {
+    pub fn from_pairs(get: impl Fn(&str) -> String) -> Self {
+        let d = |k: &str| def(k).map(|d| d.default).unwrap_or("");
+        let val = |k: &str| {
+            let v = get(k);
+            if v.trim().is_empty() {
+                d(k).to_string()
+            } else {
+                v
+            }
+        };
+        let mut admin = list(&val("auth.admin_groups"));
+        if admin.is_empty() {
+            admin = list(d("auth.admin_groups"));
+        }
+        AuthValues {
+            admin_groups: admin,
+            operator_groups: list(&val("auth.operator_groups")),
+            readonly_groups: list(&val("auth.readonly_groups")),
+            allow_root: val("auth.allow_root") == "true",
+            legacy_local_login: val("auth.legacy_local_login") != "false",
+        }
+    }
+}
+
+/// The `auth.*` pairs an old web-auth.toml carries (only keys that are in the file).
+pub fn auth_file_values(text: &str) -> Vec<(&'static str, String)> {
+    let Ok(t) = toml::from_str::<toml::Table>(text) else {
+        return Vec::new();
+    };
+    let one = |k: &str| -> Option<String> {
+        match t.get(k)? {
+            toml::Value::Array(a) => Some(join(
+                &a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect::<Vec<_>>(),
+            )),
+            toml::Value::String(s) => Some(s.clone()),
+            toml::Value::Boolean(b) => Some(b.to_string()),
+            _ => None,
+        }
+    };
+    let mut out = Vec::new();
+    for (k, key) in [
+        ("admin_groups", "auth.admin_groups"),
+        ("operator_groups", "auth.operator_groups"),
+        ("readonly_groups", "auth.readonly_groups"),
+        ("allow_root", "auth.allow_root"),
+        ("legacy_local_login", "auth.legacy_local_login"),
+    ] {
+        if let Some(v) = one(k) {
+            out.push((key, v));
+        }
+    }
+    out
+}
+
+/// The sign-in rules: the database (after importing the old web-auth.toml once); with no database the last-good
+/// snapshot, then the old file, then the strict built-in defaults. `file` = the old file's text if there is one.
+pub async fn auth_effective(
+    store: Option<&ConfigStore>,
+    file_name: &str,
+    file: Option<&str>,
+) -> AuthValues {
+    let file_pairs = file.map(auth_file_values).unwrap_or_default();
+    if let Some(st) = store {
+        match st.import_file_once("auth", file_name, &file_pairs).await {
+            Ok(_) => {
+                let keys: Vec<String> = file_pairs.iter().map(|(k, _)| k.to_string()).collect();
+                warn_ignored(file_name, &keys);
+                if let Some(p) = last_good_path_for(st) {
+                    if let Err(e) = st.write_last_good(&p).await {
+                        tracing::warn!("{e}");
+                    }
+                }
+                let mut m = BTreeMap::new();
+                for d in DEFS.iter().filter(|d| d.key.starts_with("auth.")) {
+                    m.insert(
+                        d.key,
+                        st.load_system_config(d.key)
+                            .await
+                            .ok()
+                            .flatten()
+                            .unwrap_or_default(),
+                    );
+                }
+                return AuthValues::from_pairs(|k| m.get(k).cloned().unwrap_or_default());
+            }
+            Err(e) => tracing::error!("sign-in settings: {e}; using the last good ones"),
+        }
+    }
+    let lg = last_good_pairs("auth.");
+    if lg.iter().any(|(_, v)| !v.is_empty()) {
+        return AuthValues::from_pairs(|k| {
+            lg.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default()
+        });
+    }
+    AuthValues::from_pairs(|k| {
+        file_pairs
+            .iter()
+            .find(|(n, _)| *n == k)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    })
 }
 
 #[cfg(test)]
@@ -539,48 +928,108 @@ mod tests {
     #[tokio::test]
     async fn history_revert_and_defaults() {
         let s = ConfigStore::open_in_memory().await.unwrap();
-        assert_eq!(s.get_setting("auth.admin_groups").await.unwrap(), "patronus-admin,wheel");
-        ACTOR.scope("ron".into(), s.set_setting("auth.admin_groups", "netops, wheel,netops")).await.unwrap();
-        assert_eq!(s.get_setting("auth.admin_groups").await.unwrap(), "netops,wheel");
+        assert_eq!(
+            s.get_setting("auth.admin_groups").await.unwrap(),
+            "patronus-admin,wheel"
+        );
+        ACTOR
+            .scope(
+                "ron".into(),
+                s.set_setting("auth.admin_groups", "netops, wheel,netops"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            s.get_setting("auth.admin_groups").await.unwrap(),
+            "netops,wheel"
+        );
         let h = s.setting_history("auth.admin_groups", 10).await.unwrap();
-        assert_eq!((h[0].changed_by.as_str(), h[0].old_value.clone(), h[0].new_value.clone()), ("ron", None, Some("netops,wheel".into())));
+        assert_eq!(
+            (
+                h[0].changed_by.as_str(),
+                h[0].old_value.clone(),
+                h[0].new_value.clone()
+            ),
+            ("ron", None, Some("netops,wheel".into()))
+        );
         s.set_setting("auth.admin_groups", "ops").await.unwrap();
         let h = s.setting_history("auth.admin_groups", 10).await.unwrap();
         assert_eq!(h[0].old_value.as_deref(), Some("netops,wheel"));
-        s.revert_setting("auth.admin_groups", h[0].id).await.unwrap();
-        assert_eq!(s.get_setting("auth.admin_groups").await.unwrap(), "netops,wheel");
+        s.revert_setting("auth.admin_groups", h[0].id)
+            .await
+            .unwrap();
+        assert_eq!(
+            s.get_setting("auth.admin_groups").await.unwrap(),
+            "netops,wheel"
+        );
         // back to "not set" = the default
-        let first = s.setting_history("auth.admin_groups", 10).await.unwrap().into_iter().find(|r| r.old_value.is_none()).unwrap();
-        s.revert_setting("auth.admin_groups", first.id).await.unwrap();
-        assert_eq!(s.get_setting("auth.admin_groups").await.unwrap(), "patronus-admin,wheel");
+        let first = s
+            .setting_history("auth.admin_groups", 10)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.old_value.is_none())
+            .unwrap();
+        s.revert_setting("auth.admin_groups", first.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            s.get_setting("auth.admin_groups").await.unwrap(),
+            "patronus-admin,wheel"
+        );
         let l = s.list_settings().await.unwrap();
-        assert_eq!(l.iter().find(|v| v.key == "auth.admin_groups").unwrap().source, "default");
+        assert_eq!(
+            l.iter()
+                .find(|v| v.key == "auth.admin_groups")
+                .unwrap()
+                .source,
+            "default"
+        );
     }
 
     #[tokio::test]
     async fn the_admin_list_is_never_empty_and_bad_values_are_refused() {
         let s = ConfigStore::open_in_memory().await.unwrap();
         assert!(s.set_setting("auth.admin_groups", " , ").await.is_err());
-        assert!(s.set_setting("auth.admin_groups", "Bad Group!").await.is_err());
+        assert!(s
+            .set_setting("auth.admin_groups", "Bad Group!")
+            .await
+            .is_err());
         assert!(s.set_setting("auth.allow_root", "maybe").await.is_err());
         assert!(s.set_setting("web.https_port", "70000").await.is_err());
         assert!(s.set_setting("nope", "1").await.is_err());
-        assert_eq!(s.get_setting("auth.admin_groups").await.unwrap(), "patronus-admin,wheel");
+        assert_eq!(
+            s.get_setting("auth.admin_groups").await.unwrap(),
+            "patronus-admin,wheel"
+        );
     }
 
     #[tokio::test]
     async fn import_once_never_overwrites_and_never_repeats() {
         let s = ConfigStore::open_in_memory().await.unwrap();
         s.set_setting("web.https_port", "8444").await.unwrap();
-        let vals = vec![("web.https_port", "9000".to_string()), ("web.listen", "10.0.0.1".to_string()), ("web.tls_cert", "/x/c.pem".to_string())];
-        let r = s.import_file_once("web", "patronus.toml", &vals).await.unwrap();
+        let vals = vec![
+            ("web.https_port", "9000".to_string()),
+            ("web.listen", "10.0.0.1".to_string()),
+            ("web.tls_cert", "/x/c.pem".to_string()),
+        ];
+        let r = s
+            .import_file_once("web", "patronus.toml", &vals)
+            .await
+            .unwrap();
         assert_eq!(r.imported, vec!["web.listen", "web.tls_cert"]);
         assert_eq!(r.kept, vec!["web.https_port"]);
         assert_eq!(s.get_setting("web.https_port").await.unwrap(), "8444");
         let h = s.setting_history("web.listen", 5).await.unwrap();
-        assert_eq!((h[0].changed_by.as_str(), h[0].source.as_str()), ("import:patronus.toml", "import"));
+        assert_eq!(
+            (h[0].changed_by.as_str(), h[0].source.as_str()),
+            ("import:patronus.toml", "import")
+        );
         // the file changes afterwards: nothing happens
-        let r2 = s.import_file_once("web", "patronus.toml", &[("web.listen", "1.2.3.4".into())]).await.unwrap();
+        let r2 = s
+            .import_file_once("web", "patronus.toml", &[("web.listen", "1.2.3.4".into())])
+            .await
+            .unwrap();
         assert!(r2.already_done);
         assert_eq!(s.get_setting("web.listen").await.unwrap(), "10.0.0.1");
     }
@@ -592,12 +1041,25 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("last-good.json");
         s.write_last_good(&p).await.unwrap();
-        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(read_last_good(&p).unwrap().get("auth.operator_groups").map(String::as_str), Some("noc"));
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            read_last_good(&p)
+                .unwrap()
+                .get("auth.operator_groups")
+                .map(String::as_str),
+            Some("noc")
+        );
         std::fs::write(&p, "{ torn").unwrap();
         assert!(read_last_good(&p).is_none());
         // a hand-edited bad value is dropped, the rest kept
-        std::fs::write(&p, r#"{"auth.operator_groups":"noc","auth.admin_groups":"","web.https_port":"x"}"#).unwrap();
+        std::fs::write(
+            &p,
+            r#"{"auth.operator_groups":"noc","auth.admin_groups":"","web.https_port":"x"}"#,
+        )
+        .unwrap();
         let m = read_last_good(&p).unwrap();
         assert_eq!(m.len(), 1);
     }
@@ -616,4 +1078,32 @@ mod tests {
     }
 
     use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn auth_values_import_the_old_file_once_and_never_come_out_empty() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        let file = "admin_groups = [\"netops\", \"wheel\"]\noperator_groups = [\"noc\"]\nallow_root = true\nlegacy_local_login = false\n";
+        let v = auth_effective(Some(&s), "web-auth.toml", Some(file)).await;
+        assert_eq!(v.admin_groups, vec!["netops", "wheel"]);
+        assert_eq!(v.operator_groups, vec!["noc"]);
+        assert!(v.allow_root && !v.legacy_local_login);
+        // the page changes it, the file changes afterwards: the database wins
+        s.set_setting("auth.admin_groups", "ops").await.unwrap();
+        let v = auth_effective(
+            Some(&s),
+            "web-auth.toml",
+            Some("admin_groups = [\"other\"]"),
+        )
+        .await;
+        assert_eq!(v.admin_groups, vec!["ops"]);
+        // nothing stored, no file: the strict defaults
+        let s2 = ConfigStore::open_in_memory().await.unwrap();
+        let v = auth_effective(Some(&s2), "web-auth.toml", None).await;
+        assert_eq!(v.admin_groups, vec!["patronus-admin", "wheel"]);
+        assert!(!v.allow_root && v.legacy_local_login);
+        // a file with an empty admin list never gives an empty safety list
+        let s3 = ConfigStore::open_in_memory().await.unwrap();
+        let v = auth_effective(Some(&s3), "web-auth.toml", Some("admin_groups = []")).await;
+        assert_eq!(v.admin_groups, vec!["patronus-admin", "wheel"]);
+    }
 }

@@ -675,7 +675,10 @@ pub async fn put_update_channel(
     let _ = store
         .snapshot(&admin.session.username, "before change update channel")
         .await;
-    let before = match updates::save(store, &i).await {
+    let before = match patronus_config::settings::ACTOR
+        .scope(admin.session.username.clone(), updates::save(store, &i))
+        .await
+    {
         Ok(b) => b,
         Err(e) => {
             let m = e.to_string();
@@ -893,7 +896,7 @@ pub async fn put_ssh(
 }
 
 /// GET /api/system/web -- where the web UI listens: the effective settings
-/// (store > patronus.toml > environment > built-in) and the raw stored values.
+/// (database > environment > built-in; the old patronus.toml [web] is imported into the database once) and the raw stored values.
 pub async fn get_web(State(state): State<AppState>) -> Response {
     match state.lan.web_overview().await {
         Ok(v) => Json(v).into_response(),
@@ -909,10 +912,13 @@ pub async fn get_web(State(state): State<AppState>) -> Response {
 /// corrected from the old address first.
 pub async fn put_web(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    admin: AdminUser,
     Json(i): Json<patronus_config::webui::WebInput>,
 ) -> Response {
-    match state.lan.save_web(i).await {
+    match patronus_config::settings::ACTOR
+        .scope(admin.session.username.clone(), state.lan.save_web(i))
+        .await
+    {
         Ok(()) => Json(json!({ "ok": true, "restart_required": true })).into_response(),
         Err(e) => {
             let m = e.to_string();
@@ -1601,6 +1607,19 @@ pub fn router() -> axum::Router<AppState> {
         .route("/system/general", get(get_general).put(put_general))
         .route("/system/ssh", get(get_ssh).put(put_ssh))
         .route("/system/web", get(get_web).put(put_web))
+        .route("/system/settings", get(super::settings::list))
+        .route(
+            "/system/settings/:key",
+            axum::routing::put(super::settings::put),
+        )
+        .route(
+            "/system/settings/:key/history",
+            get(super::settings::history),
+        )
+        .route(
+            "/system/settings/:key/revert",
+            post(super::settings::revert),
+        )
         .route("/system/reboot", post(reboot))
         .route(
             "/system/firmware",

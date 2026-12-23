@@ -74,7 +74,37 @@ fn print(o: &Outcome, quiet: bool, diff: bool) {
     }
 }
 
-pub fn run(o: Opts) -> anyhow::Result<()> {
+/// Import the old file values into the settings database before the files are merged.
+async fn import_first(root: &Path) -> anyhow::Result<()> {
+    let real = root == Path::new("/");
+    let db = if real {
+        patronus_config::store::default_db_path()
+    } else {
+        root.join("var/lib/patronus/config.db")
+    };
+    if !db.exists() {
+        return Ok(());
+    }
+    let etc = root.join("etc/patronus");
+    let store = super::apply::open_store(Some(&db)).await.map_err(|e| {
+        anyhow::anyhow!(
+            "the settings database {} cannot be opened ({e}): the configuration files were left as they are",
+            db.display()
+        )
+    })?;
+    let res = patronus_config::settings::import_all(
+        &store,
+        &etc.join("patronus.toml"),
+        &etc.join("web-auth.toml"),
+    )
+    .await;
+    store.close().await;
+    res.map_err(|e| {
+        anyhow::anyhow!("importing the old settings failed ({e}): the configuration files were left as they are")
+    })
+}
+
+pub async fn run(o: Opts<'_>) -> anyhow::Result<()> {
     let ver = version(&o);
     let now = Utc::now();
     if o.status {
@@ -106,6 +136,13 @@ pub fn run(o: Opts) -> anyhow::Result<()> {
             }
         }
         return Ok(());
+    }
+    // The settings the new version keeps in the database are copied out of the old files first: the merge comments
+    // out a key the new shipped file no longer has (a changed [web] listen_addr, say), and that value must not be lost.
+    // No database yet (a fresh install) = nothing to import. A database that cannot be opened or written = the files
+    // are left exactly as they are.
+    if !o.dry_run && !o.revert {
+        import_first(o.root).await?;
     }
     let mut failed = false;
     let results: Vec<(

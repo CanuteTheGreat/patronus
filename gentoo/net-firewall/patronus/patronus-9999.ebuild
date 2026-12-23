@@ -677,7 +677,7 @@ pkg_postinst() {
 	[[ -z ${REPLACING_VERSIONS} ]] && elog "Web UI login: sign in with a SYSTEM user (PAM service /etc/pam.d/patronus) in the patronus-admin or wheel group; there is no built-in admin account and no default password."
 	[[ -z ${REPLACING_VERSIONS} ]] && elog "Create the group once:  groupadd -r patronus-admin;  usermod -aG patronus-admin <user>"
 	elog "Changed defaults of /etc/patronus/*.toml are merged into your files automatically (patronus-cli config merge --status); there is nothing to etc-update there."
-	[[ -z ${REPLACING_VERSIONS} ]] && elog "Roles/groups: /etc/patronus/web-auth.toml. Accounts from before this release stay read-only for one release; the first system administrator login retires the old admin."
+	[[ -z ${REPLACING_VERSIONS} ]] && elog "Roles/groups: the System page (Users & access) or /api/system/settings; an old /etc/patronus/web-auth.toml is imported once. Accounts from before this release stay read-only for one release; the first system administrator login retires the old admin."
 	elog "Patronus firewall has been installed."
 	elog ""
 	# First install only: an update neither repeats the how-to-start text nor touches the services.

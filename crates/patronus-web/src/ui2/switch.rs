@@ -2,7 +2,7 @@
 //! 1. `?ui=2` / `?ui=1` in the address (also remembered: for the signed-in user, and in a cookie for the login page);
 //! 2. the signed-in user's own setting (`system_config` key `ui.user.<name>`, set from the user menu);
 //! 3. the browser cookie `patronus_ui` (so the login page matches what the person last used);
-//! 4. the unit's default: `PATRONUS_WEB_UI=v2` or `[web] ui = "v2"` in patronus.toml (the place users look).
+//! 4. the unit's default: the database's `ui.default` (set on the System page / API; an old `[web] ui` in patronus.toml is imported once), then `PATRONUS_WEB_UI=v2`.
 //!    Nothing set = the old UI, which is untouched when v2 is off.
 
 use crate::state::AppState;
@@ -63,19 +63,30 @@ pub fn toml_default(text: &str) -> Option<bool> {
     }
 }
 
-pub fn unit_default() -> bool {
-    if let Ok(v) = std::env::var("PATRONUS_WEB_UI") {
-        match v.trim().to_ascii_lowercase().as_str() {
-            "v2" | "2" => return true,
-            "v1" | "1" => return false,
+/// The unit's default: the database's `ui.default` (the old `[web] ui` of patronus.toml is imported into it once),
+/// then `PATRONUS_WEB_UI` of the unit. Nothing set = the old UI.
+pub async fn unit_default(state: &AppState) -> bool {
+    if let Ok(Some(v)) = state.config_store.load_system_config("ui.default").await {
+        match v.trim() {
+            "v2" => return true,
+            "v1" => return false,
             _ => {}
         }
     }
-    let path = patronus_config::defaults::default_bootstrap_path();
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| toml_default(&t))
-        .unwrap_or(false)
+    unit_default_env().unwrap_or(false)
+}
+
+pub fn unit_default_env() -> Option<bool> {
+    match std::env::var("PATRONUS_WEB_UI")
+        .ok()?
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "v2" | "2" => Some(true),
+        "v1" | "1" => Some(false),
+        _ => None,
+    }
 }
 
 pub async fn user_choice(state: &AppState, user: &str) -> Option<bool> {
@@ -116,7 +127,7 @@ pub async fn wants_v2(
     if let Some(c) = cookie_choice(headers) {
         return c;
     }
-    unit_default()
+    unit_default(state).await
 }
 
 pub fn cookie_value(v2: bool) -> HeaderValue {

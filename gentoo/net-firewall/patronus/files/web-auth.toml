@@ -1,12 +1,14 @@
-# Web UI login = the box's SYSTEM users (PAM service "patronus"; on the
-# embedded tier without PAM: /etc/passwd + /etc/group + /etc/shadow).
-# There is no built-in admin account and no default password. Rights come
-# from group membership; a user in none of these groups is refused, and
-# root is refused unless allow_root = true. The highest role wins.
-admin_groups    = ["patronus-admin", "wheel"]
-operator_groups = []
-readonly_groups = []
+# Who may sign in to the web UI now lives in the database (System > Users & access, or
+# /api/system/settings: auth.admin_groups, auth.operator_groups, auth.readonly_groups, auth.allow_root,
+# auth.legacy_local_login). The web UI signs in the box's SYSTEM users (PAM service "patronus"; on the embedded tier
+# without PAM: /etc/passwd + /etc/group + /etc/shadow); rights come from group membership. There is no built-in
+# admin account and no default password. Defaults: admin = patronus-admin, wheel; root refused.
+#
+# This file is only the way back in when the database cannot be read: with no database and no last-good copy the web
+# UI reads these keys, otherwise the strict defaults apply. An older copy of this file was imported once.
+# Uncomment to set a recovery rule:
+# admin_groups    = ["patronus-admin", "wheel"]
+# operator_groups = []
+# readonly_groups = []
 # allow_root = false
-# Accounts created by older releases (own password, stored in Patronus)
-# sign in read-only for one release; false = refuse them now.
-legacy_local_login = true
+# legacy_local_login = true

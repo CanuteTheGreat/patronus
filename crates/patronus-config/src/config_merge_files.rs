@@ -277,7 +277,9 @@ mod tests {
         let live = LEGACY_PATRONUS_TOML
             .replace("hostname = \"patronus\"", "hostname = \"edge-fw\"")
             .replace("wan_interface = \"eth0\"", "wan_interface = \"enp3s0\"")
-            .replace("# https_port = 443", "https_port = 8443");
+            .replace("# https_port = 443", "https_port = 8443")
+            .replace("# channel = \"stable\"", "channel = \"testing\"")
+            .replace("listen_addr = \"0.0.0.0\"", "listen_addr = \"10.1.1.1\"");
         let s = &specs(root, "9")[0];
         std::fs::create_dir_all(s.live.parent().unwrap()).unwrap();
         std::fs::create_dir_all(s.shipped.parent().unwrap()).unwrap();
@@ -296,15 +298,40 @@ mod tests {
             .1
             .unwrap();
         assert_eq!(o.status, config_merge::Status::Merged, "{o:?}");
-        assert_eq!(o.report.removed.len(), 1);
-        assert_eq!(o.report.removed[0].key, "dhcp.enabled");
+        // every key the new shipped file no longer has is commented out with a note, the admin's value kept in the comment
+        let mut removed: Vec<String> = o.report.removed.iter().map(|r| r.key.clone()).collect();
+        removed.sort();
+        assert_eq!(
+            removed,
+            [
+                "dhcp.enabled",
+                "dns.enabled",
+                "dns.forwarders",
+                "firewall.default_forward",
+                "firewall.default_input",
+                "firewall.default_output",
+                "firewall.ipv6",
+                "logging.level",
+                "monitoring.enabled",
+                "system.domain",
+                "system.hostname",
+                "system.timezone",
+                "vpn.openvpn.enabled",
+                "vpn.wireguard.enabled",
+                "web.listen_addr"
+            ]
+        );
         let text = std::fs::read_to_string(&s.live).unwrap();
         assert!(
             text.contains("# enabled = false") && text.contains("# [dhcp]"),
             "{text}"
         );
         let t: toml::Table = text.parse().unwrap();
-        assert_eq!(t["system"]["hostname"].as_str(), Some("edge-fw"));
+        // the dead [system] section is commented out, the admin's value stays readable in the comment
+        assert!(t.get("system").is_none());
+        assert!(text.contains("# hostname = \"edge-fw\""), "{text}");
+        // a value the admin set under a section the product still reads stays live
+        assert_eq!(t["update"]["channel"].as_str(), Some("testing"));
         assert_eq!(t["network"]["wan_interface"].as_str(), Some("enp3s0"));
         assert_eq!(t["web"]["https_port"].as_integer(), Some(8443));
         assert!(t.get("dhcp").is_none());

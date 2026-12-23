@@ -148,7 +148,9 @@ type FailMap = HashMap<String, (u32, Instant)>;
 
 #[derive(Clone)]
 pub struct SysLogin {
+    /// The rules at start (file or defaults); `cfg()` is what applies: the database's values once `reload` ran.
     pub cfg: WebAuthConfig,
+    live: Arc<std::sync::RwLock<Option<WebAuthConfig>>>,
     pub mode: Mode,
     pub fail_floor: Duration,
     /// Legacy local accounts are clamped to read-only (always on outside
@@ -285,6 +287,7 @@ impl SysLogin {
     pub fn new(cfg: WebAuthConfig, mode: Mode) -> Self {
         Self {
             cfg,
+            live: Arc::default(),
             mode,
             // unit tests of the whole app log in wrongly a lot: only the
             // login tests that assert the floor set it
@@ -374,6 +377,43 @@ impl SysLogin {
         match &self.mode {
             Mode::Direct(b) => sysauth::authenticate(b, "root", password).unwrap_or(false),
             Mode::Broker(_) => false,
+        }
+    }
+
+    /// The sign-in rules in force now.
+    pub fn cfg(&self) -> WebAuthConfig {
+        self.live
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+            .unwrap_or_else(|| self.cfg.clone())
+    }
+
+    /// Take the rules from the database (importing the old web-auth.toml once). Called at start and after a change
+    /// on the page / API; with no readable database the last good rules, then the old file, then the strict defaults.
+    pub async fn reload(&self, store: Option<&patronus_config::store::ConfigStore>) {
+        if cfg!(test) && std::env::var_os("PATRONUS_TEST_AUTH_RELOAD").is_none() {
+            return;
+        }
+        let path = std::env::var_os(CONF_ENV)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_CONF));
+        let text = std::fs::read_to_string(&path).ok();
+        let v = patronus_config::settings::auth_effective(
+            store,
+            &path.display().to_string(),
+            text.as_deref(),
+        )
+        .await;
+        let c = WebAuthConfig {
+            admin_groups: v.admin_groups,
+            operator_groups: v.operator_groups,
+            readonly_groups: v.readonly_groups,
+            allow_root: v.allow_root,
+            legacy_local_login: v.legacy_local_login,
+        };
+        if let Ok(mut g) = self.live.write() {
+            *g = Some(c);
         }
     }
 
@@ -485,7 +525,7 @@ impl SysLogin {
             })
             .unwrap_or_else(|| "/var/lib/patronus/auth".into());
         let group = self
-            .cfg
+            .cfg()
             .admin_groups
             .first()
             .cloned()
@@ -515,7 +555,7 @@ impl SysLogin {
     /// this is always true: the first-run page is a router-image feature.
     pub fn admin_account_exists(&self) -> bool {
         match self.local_etc() {
-            Some(etc) => !sysauth::group_members(&etc, &self.cfg.admin_groups).is_empty(),
+            Some(etc) => !sysauth::group_members(&etc, &self.cfg().admin_groups).is_empty(),
             None => true,
         }
     }
@@ -530,7 +570,7 @@ impl SysLogin {
         let etc = self
             .local_etc()
             .ok_or("first-run setup needs the web UI to manage the accounts itself (root)")?;
-        if !sysauth::group_members(&etc, &self.cfg.admin_groups).is_empty() {
+        if !sysauth::group_members(&etc, &self.cfg().admin_groups).is_empty() {
             return Err("an administrator account already exists".into());
         }
         if !sysauth::valid_name(name) || name == "root" {
@@ -543,7 +583,7 @@ impl SysLogin {
         }
         crate::auth::check_admin_password(password).map_err(|e| format!("Invalid {e}"))?;
         let group = self
-            .cfg
+            .cfg()
             .admin_groups
             .iter()
             .find(|g| !g.is_empty())
@@ -603,14 +643,14 @@ impl SysLogin {
 
     async fn verify_checked(&self, name: &str, password: &str) -> Result<UserRole, Fail> {
         // root is refused before any password is tried against it
-        if name == "root" && !self.cfg.allow_root {
+        if name == "root" && !self.cfg().allow_root {
             return Err(Fail::Root);
         }
         let id = self
             .check(name, password)
             .await?
             .ok_or(Fail::BadCredentials)?;
-        match self.cfg.decide(name, Some(id.uid), &id.groups) {
+        match self.cfg().decide(name, Some(id.uid), &id.groups) {
             Decision::Role(r) => Ok(r),
             Decision::DeniedRoot => Err(Fail::Root),
             Decision::DeniedNoGroup => Err(Fail::NoGroup),

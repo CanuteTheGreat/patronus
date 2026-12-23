@@ -56,9 +56,11 @@ pub async fn run() -> Result<()> {
 
     // No built-in account: the web UI signs in system users (PAM, or the
     // shadow files on the embedded tier) by group, see crate::syslogin.
+    // The sign-in groups live in the database (auth.*; the old web-auth.toml is imported once).
+    state.auth.syslogin.reload(Some(&state.config_store)).await;
     info!(
         "web login: system users in {:?} (admin); no built-in admin account",
-        state.auth.syslogin.cfg.admin_groups
+        state.auth.syslogin.cfg().admin_groups
     );
 
     // A unit configured by its image (an access point, or a router image

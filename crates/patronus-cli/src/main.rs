@@ -1308,7 +1308,8 @@ async fn main() -> anyhow::Result<()> {
                     quiet,
                     root: &root,
                     version,
-                })?,
+                })
+                .await?,
                 ConfigCommands::Generations { json } => {
                     commands::generations::list(cli.db.as_deref(), json).await?
                 }

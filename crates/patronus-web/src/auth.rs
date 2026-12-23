@@ -1632,7 +1632,7 @@ async fn legacy_login(
     name: &str,
     password: &str,
 ) -> Option<User> {
-    if !sys.cfg.legacy_local_login {
+    if !sys.cfg().legacy_local_login {
         return None;
     }
     let mut u = app_state

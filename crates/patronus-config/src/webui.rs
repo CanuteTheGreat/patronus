@@ -323,7 +323,9 @@ pub async fn resolve(store: Option<&ConfigStore>) -> WebSettings {
             s = s.overlay(&layer_from_pairs(&lg));
         } else {
             let path = crate::defaults::default_bootstrap_path();
-            s = s.overlay(&Layer::from_toml(&std::fs::read_to_string(&path).unwrap_or_default()));
+            s = s.overlay(&Layer::from_toml(
+                &std::fs::read_to_string(&path).unwrap_or_default(),
+            ));
         }
     }
     if let Some(st) = store {
