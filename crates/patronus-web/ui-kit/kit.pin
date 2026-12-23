@@ -4,6 +4,6 @@
 version = 0.1
 repo = https://git.canutethegreat.com/CanuteTheGreat/horcrux.git
 path = ui-kit
-commit = 60af5a51797d4ba7de94c25a36da02b57285af97
-sha256 kit.js = f136a2ddbf8bb3200016a0d541266baa6eca4d9ae588e8569870b75f87453039
+commit = 358b73882f4b1bb340b6ddcab8d4b5b7bf1582df
+sha256 kit.js = 843393e31181866e70951f32c9506c797a4d86ad4f9b0cf3d117a0d214d02620
 sha256 kit.css = beedb2912e2a4edc268e049d041b06a500682fce73ade0f60e860754c86cf12f
