@@ -78,6 +78,7 @@ R() {
         case " $* " in
           *" -j "* | *" --json "*) ip netns exec nl-rtr "$@"; return ;;
         esac
+        if [ -n "${NL_NFT_RAW:-}" ]; then ip netns exec nl-rtr "$@"; return; fi
         ip netns exec nl-rtr "$@" | nl_nft_clean
         return "${PIPESTATUS[0]}"
         ;;
