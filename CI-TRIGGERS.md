@@ -31,6 +31,7 @@ CI work runs **when its inputs change**, not on a clock (owner principle 2026-11
 | `live-iso.yml` | Live ISO (moved) | dispatch |
 | `nightly-firewall-traffic-test.yml` | Nightly Firewall / SD-WAN Live Traffic Test | push main (paths: 7 filters); dispatch |
 | `nightly-realistic-installer-test.yml` | Nightly Realistic Installer Test | push main (paths: 8 filters); dispatch |
+| `upgrade-path.yml` | Patronus Full update and rollback (published image -> `emerge @world`, settings kept, failed-update rollback) | cron 37 5 * * * (once a day, schedule only); dispatch |
 | `nightly-test-depth.yml` | Nightly test depth (mutation baseline, deep netlab, upgrade) | push main (paths: 7 filters); dispatch |
 | `release.yml` | Release | push  tags (all paths); dispatch |
 | `rust-ci.yml` | Rust CI | push main (all paths); pull_request; cron 30 22 * * 1 (safety net, see comment in file); dispatch |

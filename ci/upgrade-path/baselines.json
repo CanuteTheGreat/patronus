@@ -9,9 +9,11 @@
     "init": "systemd"
   },
   "oldest": {
-    "what": "the oldest version still in use: v0.2.0, the only stable release ever published (2026-10-30); immutable asset, server openrc x86_64",
+    "what": "the oldest version still in use: v0.2.0, the only stable release (2026-10-30), x86_64 openrc. RED UNTIL REPAIRED: its x86_64 ISO on Forgejo is a corrupt file (zeros where the ISO9660 header belongs); the next-oldest x86_64 images (iso-2026.10.27, the Forgejo daily of 2026-11-04) do not boot to the installer under the current harness (GRUB's menu stays up after hotkey 4)",
     "url": "https://git.canutethegreat.com/CanuteTheGreat/patronus/releases/download/v0.2.0/patronus-v0.2.0-x86_64.iso",
-    "sha256": "a0f4a44875f43d19a0ee889520c46c49d25f204b3b71cec8ae92257627afdd87",
-    "init": "openrc"
+    "sha256": "7b220db2643437dc944ca1ddd174a1b1c26c4bbd7fdfd67529e583191503f089",
+    "init": "openrc",
+    "media": "usb",
+    "pin_note": "the pin is the sha256 of the bytes served today; the release's own .sha256 says a0f4a44875f43d19a0ee889520c46c49d25f204b3b71cec8ae92257627afdd87 and matches neither them nor a valid ISO. When the owner re-publishes a good ISO, put its sha256 here"
   }
 }

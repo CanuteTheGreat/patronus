@@ -97,6 +97,8 @@ already published, pinned by sha256 in `ci/upgrade-path/baselines.json`.
   replaced by every nightly; the pin moves on only when the release key signed the new sha256 (`fetch-baseline.sh`), and an asset
   whose bytes match neither the pin nor its signature fails the run.
 - `oldest`: the oldest version still in use, v0.2.0 (the only stable release, 2026-10-30; openrc x86_64), which skips every nightly in between.
+  Its x86_64 ISO on Forgejo is currently a corrupt file, so this baseline fails in `fetch-baseline.sh` until a good ISO is re-published and
+  its sha256 is put into `baselines.json`.
 
 For each baseline the harness installs the image to a fresh ZFS disk, saves made-up data in it (an admin-edited `patronus.toml` with a
 comment of its own, a firewall rule, a static route and a setting in the config store), and then does what a user does: `emerge --sync`,

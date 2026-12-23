@@ -1,6 +1,7 @@
 """Run the Portage proof in the live-ISO test harness's installed guest."""
 
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -21,6 +22,7 @@ def main():
     # (editor package set, newer console texts ...) say nothing about the update. They are recorded as gaps; the checks
     # that prove the old image installed, booted, serves its web UI and accepts the test key still stop the run.
     essential = {
+        "answer-file-built", "grub-menu-reached", "grub-entry-chosen", "live-userland-up",
         "answer-file-accepted", "installer-finished", "vm-stopped-after-install", "installed-boots-to-login",
         "web-api-health", "ssh-key-login-accepted",
     }
@@ -58,9 +60,11 @@ def main():
                 raise SystemExit(0)
 
     suite.Runner = UpdateProof
+    # how the baseline image boots: the v0.2.0 ISO does not start from a USB stick under UEFI, it does from the optical drive
+    media = os.environ.get("UPGRADE_MEDIA", "usb")
     sys.argv = [
         str(common / "qemu-test.py"), "--iso", iso, "--project", "patronus",
-        "--mode", "uefi", "--media", "usb", "--flow", "auto", "--fs", "zfs",
+        "--mode", "uefi", "--media", media, "--flow", "auto", "--fs", "zfs",
         "--zfs-raid", "single", "--init", init, "--mem", memory, "--keep-disks",
         "--out", str(work / "install"),
     ]
