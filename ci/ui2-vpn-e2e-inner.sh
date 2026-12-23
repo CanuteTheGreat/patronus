@@ -1,9 +1,20 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq >/dev/null && apt-get install -y -qq wireguard-tools nftables iproute2 zbar-tools curl jq iputils-ping strongswan-swanctl >/dev/null 2>&1
+apt-get update -qq >/dev/null && apt-get install -y -qq wireguard-tools nftables iproute2 zbar-tools curl jq iputils-ping strongswan-swanctl charon-systemd >/dev/null 2>&1
 pip install -q --root-user-action=ignore --break-system-packages playwright=="$PWV" >/dev/null 2>&1 || true
 . /ci/ui2-vpn-lab-lib.sh
+# no init in this container: a stand-in "systemctl" that starts charon, which is all the IPsec applier asks of the init system
+mkdir -p /run/systemd/system
+cat > /usr/local/bin/systemctl <<'SH'
+#!/bin/sh
+case "$1" in
+ restart|start|reload-or-restart) pkill -x charon-systemd 2>/dev/null; sleep 1; nohup $(command -v charon-systemd || echo /usr/sbin/charon-systemd) >/tmp/charon.log 2>&1 & sleep 3; exit 0;;
+ is-active) if pgrep -x charon-systemd >/dev/null; then echo active; exit 0; else echo inactive; exit 3; fi;;
+ *) exit 0;;
+esac
+SH
+chmod +x /usr/local/bin/systemctl
 vpn_topology
 PW="E2e-$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-Pw1"
 mkdir -p /tmp/auth /shots; rm -rf /var/lib/patronus

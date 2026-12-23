@@ -11,10 +11,12 @@ Everything is reached by CLICKING from the sign-in page; the only addresses type
   5. both themes, 390 / 1366 / 1440 / 1920 wide without horizontal scroll, keyboard only, search (Ctrl K), no console errors.
 Usage: BASE_URL=... E2E_USER=... E2E_PASSWORD=... [E2E_SHOTS=dir] ui2-vpn-e2e.py [chromium,firefox]
 """
+import json
 import os
 import re
 import subprocess
 import sys
+import time
 
 from playwright.sync_api import sync_playwright
 
@@ -64,11 +66,40 @@ def three(page, name):
     page.set_viewport_size(vp); page.wait_for_timeout(200)
 
 
+INIT_COUNT = """
+(function () {
+  var inc = function (k, v) { try { var o = JSON.parse(sessionStorage.getItem('__m') || '{"c":0,"f":[]}'); if (k === 'c') o.c++; else if (o.f.indexOf(v) < 0) o.f.push(v); sessionStorage.setItem('__m', JSON.stringify(o)); } catch (e) {} };
+  document.addEventListener('click', function (e) { if (e.isTrusted) inc('c'); }, true);
+  document.addEventListener('input', function (e) { if (e.isTrusted && e.target) inc('f', e.target.id || e.target.name || e.target.tagName); }, true);
+})();
+"""
+MEASURED = {}
+
+
+class Measure:
+    """Counts what a person does in the browser for one job: mouse clicks, fields typed in, full page loads, seconds."""
+
+    def __init__(self, page, name):
+        self.page, self.name, self.loads = page, name, 0
+        page.evaluate("sessionStorage.setItem('__m', '{\"c\":0,\"f\":[]}')")
+        self.h = lambda f: setattr(self, "loads", self.loads + 1) if f == page.main_frame else None
+        page.on("framenavigated", self.h)
+        self.t = time.time()
+
+    def stop(self, verified, note=""):
+        secs = round(time.time() - self.t, 1)
+        o = json.loads(self.page.evaluate("sessionStorage.getItem('__m')") or '{"c":0,"f":[]}')
+        self.page.remove_listener("framenavigated", self.h)
+        MEASURED[self.name] = {"clicks": o["c"], "fields": len(o["f"]), "pages": self.loads, "seconds": secs, "effect_verified": verified, "note": note}
+        print("  MEASURED", self.name, MEASURED[self.name], flush=True)
+
+
 def run(pw, bname):
     tag = "" if bname == "chromium" else "-" + bname
     dev = "Test phone " + bname
     b = getattr(pw, bname).launch()
     ctx = b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900})
+    ctx.add_init_script(INIT_COUNT)
     page = ctx.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -82,6 +113,49 @@ def run(pw, bname):
     page.wait_for_selector("#loginform", timeout=15000)
     page.fill("#u", USER); page.fill("#p", PASSWORD); page.click("#go")
     page.wait_for_selector("[data-testid=overview]", timeout=30000)
+
+    # ---- 0. the jobs of the OPNsense comparison, on a router that has no VPN yet (chromium only) --------------------------
+    if bname == "chromium":
+        m = Measure(page, "T27")
+        page.keyboard.press("Control+k"); page.wait_for_selector("#pk-palq"); page.keyboard.type("wireguard"); page.wait_for_selector(".pr")
+        page.keyboard.press("Enter"); page.wait_for_selector("#vpn[data-page=phones]:not([aria-busy])")
+        m.stop(page.url.endswith("/vpn"), "Ctrl K, type the word, Enter: lands on the VPN page")
+        page.goto(BASE + "/"); page.wait_for_selector("[data-testid=overview]")
+        m = Measure(page, "T11")
+        page.click("#rail a[href='/vpn']"); page.wait_for_selector("[data-testid=add-phone]")
+        page.click("[data-testid=add-phone]"); page.fill("[data-testid=name]", "Measured phone"); page.click("[data-testid=create]")
+        page.wait_for_selector("[data-testid=qr]"); page.wait_for_function("document.querySelector('[data-testid=qr]').naturalWidth > 0")
+        t11 = time.time()
+        src = page.eval_on_selector("[data-testid=qr]", "e => e.src")
+        open("/tmp/qr0.png", "wb").write(ctx.request.get(src.replace("/qr?", "/qr.png?") if "/qr?" in src else src + ".png").body())
+        sh("zbarimg -q --raw -Sqrcode.enable /tmp/qr0.png 2>/dev/null > /tmp/phone0.conf")
+        rc, out = sh("vpn_phone_up /tmp/phone0.conf && ip netns exec phone ping -c 3 -W 2 10.99.0.1 && ip netns exec phone ping -c 2 -W 2 192.168.50.10", 60)
+        page.click("[data-testid=scanned]"); page.wait_for_selector("[data-testid=connected]", timeout=30000)
+        m.stop(rc == 0, "from Overview: VPN, Add, name, Create = QR on screen; the real client then connected and the page said so without a click")
+        MEASURED["T11"]["seconds_to_qr"] = round(t11 - m.t, 1)
+        sh("vpn_phone_down")
+        ov = ctx.request.get(BASE + "/api/v1/ui/vpn/overview").json()
+        for d in ov["devices"]:
+            ctx.request.delete(BASE + "/api/v1/ui/vpn/phones/%d" % d["id"])
+        page.goto(BASE + "/"); page.wait_for_selector("[data-testid=overview]")
+        m = Measure(page, "T12")
+        page.click("#rail a[href='/vpn']"); page.wait_for_selector("[data-testid=add-phone]")
+        page.click("nav.tabs a:has-text('Site-to-site')"); page.wait_for_selector("[data-testid=add-site]")
+        page.click("[data-testid=add-site]"); page.click("[data-testid=type-ipsec]")
+        page.fill("#s-name", "Measured"); page.fill("#s-remote", "203.0.113.10"); page.fill("#s-rts", "192.168.50.0/24")
+        page.click("[data-testid=site-save]"); page.wait_for_selector("[data-testid=psk], #s-err .banner", timeout=60000)
+        if page.locator("#s-err .banner").count(): print("  IPsec add said:", page.inner_text("#s-err"), flush=True); sh("tail -5 /tmp/charon.log; ls /usr/lib/ipsec /usr/sbin | grep -i charon")
+        page.wait_for_selector("[data-testid=psk]", timeout=2000)
+        rc, out = sh("swanctl --list-conns 2>&1", 30)
+        m.stop("Measured" in out and "203.0.113.10" in out, "IPsec IKEv2 PSK to 203.0.113.10, local networks filled in by the router; loaded into strongSwan (swanctl --list-conns)")
+        page.click("[data-testid=site-done]")
+        for c in ctx.request.get(BASE + "/api/v1/ui/vpn/overview").json()["ipsec"]["connections"]:
+            ctx.request.delete(BASE + "/api/vpn/ipsec/connections/%d" % c["id"])
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            json.dump(MEASURED, open(os.path.join(SHOTS, "measure.json"), "w"), indent=1)
+
+    page.goto(BASE + "/"); page.wait_for_selector("[data-testid=overview]")
     page.click("#rail a[href='/vpn']")
     page.wait_for_selector("#vpn[data-page=phones]:not([aria-busy])", timeout=15000)
     check("rail VPN opens the new Phones & laptops page", page.locator("h1").first.inner_text() == "Phones & laptops", page.locator("h1").first.inner_text())
@@ -111,7 +185,7 @@ def run(pw, bname):
     page.wait_for_function("document.querySelector('[data-testid=qr]').naturalWidth > 0", timeout=15000)
     check("add: the QR code is shown", page.locator("[data-testid=qr]").count() == 1)
     made = page.inner_text("[data-testid=made]")
-    check("add: says what was done (tunnel, address, firewall rules)", "address 10.99." in made and "firewall rule" in made and (bname != "chromium" or "was created" in made), made)
+    check("add: says what was done (tunnel, address, firewall rules)", "address 10.99." in made and "firewall rule" in made and ("was created" in made or "Done for you" in made), made)
     if bname == "chromium":
         three(page, "vpn-add-2")
 
@@ -162,6 +236,28 @@ def run(pw, bname):
     check("edit: 'Internet only' really blocks home for that phone", out.strip().endswith("1"), out)
     rc, out = sh("ip netns exec phone ping -c 2 -W 2 198.51.100.7 >/dev/null 2>&1; echo $?")
     check("edit: ... and the internet through home still works", out.strip().endswith("0"), out)
+    # advanced: the tunnel editor, re-apply, and the peer's own fields
+    page.click("[data-testid=advanced] summary")
+    check("advanced: lists the tunnel with its port", "51820" in page.inner_text("[data-testid=advanced]"))
+    rc, out = sh("nsenter --net=/proc/1/ns/net wg show interfaces")
+    check("advanced: tunnel exists before re-apply", "wg0" in out, out)
+    page.click("[data-testid=tun-apply]")
+    page.wait_for_function("document.body.innerText.includes('Re-applied')", timeout=15000)
+    rc, out = sh("nsenter --net=/proc/1/ns/net wg show interfaces")
+    check("advanced: re-apply keeps the tunnel up", "wg0" in out, out)
+    page.click("[data-testid=tun-edit]")
+    page.wait_for_selector("[data-testid=tun-drawer]")
+    check("advanced: tunnel editor has address, port, MTU, key", all(page.locator(i).count() == 1 for i in ("#ta", "#tp", "#tm", "#trk")))
+    page.keyboard.press("Escape")
+    row = page.locator("[data-testid=device-row]", has_text=dev)
+    row.locator("[data-testid=edit-btn]").click()
+    page.wait_for_selector("[data-testid=edit-drawer]")
+    page.click("[data-testid=peer-adv] summary")
+    page.fill("#eka", "30")
+    page.click("[data-testid=edit-save]")
+    page.wait_for_selector("[data-testid=edit-drawer]", state="detached", timeout=15000)
+    rc, out = sh("nsenter --net=/proc/1/ns/net wg show wg0 persistent-keepalive")
+    check("advanced: a changed keepalive reaches the real interface", "30" in out, out)
     # remove with a confirm
     row = page.locator("[data-testid=device-row]", has_text=dev)
     row.locator("[data-testid=del-btn]").click()
@@ -209,6 +305,25 @@ def run(pw, bname):
     page.wait_for_selector(".empty", timeout=15000)
     check("site-to-site: removed, the list is empty again", page.locator("[data-testid=site-row]").count() == 0)
     sh("vpn_site_down")
+
+    # ---- 4b2. IPsec (IKEv2, shared secret) site-to-site: the job OPNsense was measured on -----------------------------
+    page.goto(BASE + "/vpn/sites"); page.wait_for_selector("#vpn[data-page=sites]:not([aria-busy])")
+    check("IPsec: strongSwan is present here, so no install offer is shown", page.locator("[data-testid=ipsec-install]").count() == 0)
+    page.click("[data-testid=add-site]"); page.wait_for_selector("[data-testid=site-drawer]")
+    page.click("[data-testid=type-ipsec]")
+    page.fill("#s-name", "Office" + tag.replace("-", "")); page.fill("#s-remote", "203.0.113.10"); page.fill("#s-rts", "192.168.60.0/24")
+    check("IPsec: our networks are filled in from this router", "192.168.50.0/24" in page.input_value("#s-lts"), page.input_value("#s-lts"))
+    page.click("[data-testid=site-save]")
+    page.wait_for_selector("[data-testid=site-done], #s-err .banner", timeout=60000)
+    check("IPsec: the tunnel is added and a shared secret is shown once", page.locator("[data-testid=psk]").count() == 1, page.inner_text("[data-testid=site-drawer]")[:300])
+    page.click("[data-testid=site-done]")
+    rc, out = sh("swanctl --list-conns 2>&1", 30)
+    check("IPsec: the connection is loaded into strongSwan (swanctl --list-conns)", "Office" in out and "203.0.113.10" in out, out[-300:])
+    if bname == "chromium":
+        three(page, "vpn-sites-ipsec")
+    page.locator("[data-testid=site-row]").locator("[data-testid=site-del]").click()
+    page.wait_for_selector("[data-testid=confirm]"); page.click("[data-testid=confirm] .btn.danger")
+    page.wait_for_selector(".empty", timeout=15000)
 
     # ---- 4c. other clients and relay --------------------------------------------------------------------------------
     page.goto(BASE + "/vpn"); page.wait_for_selector("#vpn[data-page=phones]:not([aria-busy])")
