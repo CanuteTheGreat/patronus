@@ -2314,10 +2314,7 @@ mod tests {
         let v = conf_vips(conf);
         assert_eq!(v.len(), 2);
         assert_eq!(v[0], ("ens18".to_string(), "192.0.2.1".parse().unwrap()));
-        assert_eq!(
-            v[1].1,
-            "fd00:db8:1::1".parse::<std::net::IpAddr>().unwrap()
-        );
+        assert_eq!(v[1].1, "fd00:db8:1::1".parse::<std::net::IpAddr>().unwrap());
     }
 
     #[test]
