@@ -16,17 +16,30 @@ def read(p):
 
 class Netfix(unittest.TestCase):
     def test_files_are_identical_to_common(self):
-        for name, src in (("netdiag.py", LIB), ("netfix.py", LIB), ("consolemenu.py", LIB)):
+        for name, src in (("netdiag.py", LIB), ("netfix.py", LIB), ("netlayout.py", LIB), ("consolemenu.py", LIB)):
             self.assertEqual(read(os.path.join(PKG, "files", "net", name)), read(os.path.join(src, name)), name)
         self.assertEqual(read(os.path.join(PKG, "files", "net", "live-netfix.initd")), read(os.path.join(COMMON, "etc/init.d/live-netfix")))
         self.assertEqual(read(os.path.join(PKG, "files", "net", "live-netfix.service")), read(os.path.join(COMMON, "usr/lib/systemd/system/live-netfix.service")))
 
     def test_the_ebuild_installs_and_enables_both_inits(self):
-        e = read(os.path.join(PKG, "patronus-motd-1-r8.ebuild"))
-        for w in ("net/netdiag.py", "net/netfix.py", "net/consolemenu.py", "live-netfix.initd", "live-netfix.service", "rc-update -q add live-netfix boot",
+        e = read(os.path.join(PKG, "patronus-motd-1-r9.ebuild"))
+        for w in ("net/netdiag.py", "net/netfix.py", "net/netlayout.py", "net/consolemenu.py", "live-netfix.initd", "live-netfix.service", "rc-update -q add live-netfix boot",
                   "multi-user.target.wants/live-netfix.service", "liveinst.netfix"):
             self.assertIn(w, e)
         self.assertFalse(os.path.exists(os.path.join(PKG, "patronus-motd-1-r4.ebuild")))
+        self.assertFalse(os.path.exists(os.path.join(PKG, "patronus-motd-1-r8.ebuild")))
+
+    def test_every_imported_liveinst_module_is_shipped(self):
+        """-r8 shipped consolemenu.py without netlayout.py: ImportError on every updated box (found by ci/upgrade-path).
+        The modules the shipped files import must be shipped, or exist in the image the package updates (initsys, system)."""
+        import re
+        shipped = {n[:-3] for n in os.listdir(os.path.join(PKG, "files", "net")) if n.endswith(".py")}
+        in_image = {"initsys", "system"}
+        for name in sorted(shipped):
+            for mod in re.findall(r"^\s*from \. import (\w+)", read(os.path.join(PKG, "files", "net", name + ".py")), re.M):
+                self.assertTrue(mod in shipped or mod in in_image, f"{name}.py imports liveinst.{mod}, which patronus-motd does not ship")
+            for mod in re.findall(r"^\s*from \.(\w+) import", read(os.path.join(PKG, "files", "net", name + ".py")), re.M):
+                self.assertTrue(mod in shipped or mod in in_image, f"{name}.py imports liveinst.{mod}, which patronus-motd does not ship")
 
 
 if __name__ == "__main__":
