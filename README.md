@@ -426,6 +426,10 @@ that are not finished are listed separately under
   configuration (exported, rolled back and restored with the rest), a
   read-only account keeps its own, a new release's widgets show up at their
   default place, and Reset restores the default. [C871]
+- The header Search box finds pages and settings sections by name or keyword
+  (ntp, wireguard, dns, dhcp reservation, backup, ...), lists the hits as you
+  type, works from the keyboard (/, arrows, Enter, Escape) and opens the page
+  scrolled to the matching section. [C1990]
 - System activity (menu, and `GET /api/v1/system/activity`): the busiest
   processes with CPU, memory, threads and state sortable by any column, load,
   CPU and memory totals and a per-daemon rollup, read from `/proc` only so it

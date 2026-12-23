@@ -65,7 +65,7 @@ cp gentoo/live-iso/project/image/patronus-image.ebuild "$OUT/src/gentoo/live-iso
 # lane T UI scenario drives this Playwright script
 cp ci/guest-page-e2e.py "$OUT/"
 # lane U UI scenario (dashboard widgets, activity page, port test) drives this Playwright script (+ the vendored axe-core)
-cp ci/dashboard-page-e2e.py ci/a11y/vendor/axe.min.js "$OUT/"
+cp ci/dashboard-page-e2e.py ci/search-page-e2e.py ci/a11y/vendor/axe.min.js "$OUT/"
 # lane N reverse proxy UI scenario
 cp ci/revproxy-page-e2e.py "$OUT/"
 # lane J Kea DDNS UI scenario

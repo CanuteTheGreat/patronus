@@ -1,0 +1,143 @@
+{# Global header search. Static index of pages and settings sections (checked against the real routes and headings by ci/search-page-e2e.py) plus every sidebar link found at run time. #}
+<style>
+    .search-results { position: absolute; top: calc(100% + 4px); right: 0; width: 360px; max-width: 92vw; max-height: 60vh; overflow-y: auto; background: var(--card-bg, var(--bg)); color: var(--text); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18); z-index: 400; padding: 4px; }
+    .search-results[hidden] { display: none; }
+    .search-result { display: block; padding: 8px 10px; border-radius: 6px; color: inherit; text-decoration: none; cursor: pointer; }
+    .search-result .sr-title { font-weight: 600; }
+    .search-result .sr-where { font-size: 12px; opacity: .7; }
+    .search-result.active, .search-result:hover { background: var(--primary); color: #fff; }
+    .search-empty { padding: 10px; font-size: 13px; opacity: .75; }
+    .search-flash { outline: 3px solid var(--primary); outline-offset: 4px; border-radius: 6px; transition: outline-color 1.5s; }
+    @media (max-width: 900px) { .search-input { width: 140px; } .search-results { position: fixed; left: 8px; right: 8px; top: 60px; width: auto; max-width: none; } }
+</style>
+<script>
+(function () {
+    // [title, url, find (text of the heading/tab to jump to, '' = top of page), keywords]
+    const IDX = [
+        ['DNS resolver and forwarding', '/dns', 'DNS service', 'dns resolver unbound dnsmasq forwarder'],
+        ['DNS host overrides', '/dns', 'Host overrides', 'dns override local record hostname a record'],
+        ['DNS domain overrides', '/dns', 'Domain overrides', 'dns conditional forwarder domain'],
+        ['DNS blocklist (ads, malware)', '/dns', 'Block list (DNSBL)', 'dns blocklist block list ads malware dnsbl adblock'],
+        ['Dynamic DNS', '/dns', 'Dynamic DNS', 'ddns dyndns dynamic dns hostname update'],
+        ['DNS filtering catalog', '/dns', 'DNS filter', 'dns filter rpz stevenblack catalog'],
+        ['NTP time server', '/ntp', 'Settings', 'ntp time chrony clock servers'],
+        ['NTP access (who may ask for the time)', '/ntp', 'Who may ask for the time', 'ntp access restrict'],
+        ['DHCP service', '/dhcp', 'Service', 'dhcp server dnsmasq'],
+        ['DHCP pools (address ranges)', '/dhcp', 'IPv4 pools', 'dhcp pool range scope'],
+        ['DHCP leases and static reservations', '/dhcp', 'Leases', 'dhcp reservation static lease mapping make static mac'],
+        ['DHCPv6 and router advertisements', '/dhcp', 'DHCPv6', 'dhcpv6 slaac ra ipv6'],
+        ['WireGuard tunnels', '/vpn', 'WireGuard tunnels', 'wireguard wg vpn tunnel interface'],
+        ['WireGuard peers (phone, client config, QR)', '/vpn', 'WireGuard peers', 'wireguard peer phone client qr config keys'],
+        ['IPsec site-to-site tunnels', '/vpn', 'IPsec tunnels', 'ipsec ikev2 site to site vpn strongswan'],
+        ['IPsec road warriors', '/vpn', 'IPsec road warriors', 'ipsec remote access road warrior'],
+        ['OpenVPN', '/vpn', 'OpenVPN', 'openvpn ovpn vpn'],
+        ['Firewall rules', '/firewall', 'Filter Rules', 'firewall rule filter allow block pass drop'],
+        ['Port forwards (NAT)', '/firewall', 'Port Forwards', 'port forward dnat nat redirect'],
+        ['Outbound NAT', '/firewall', 'Outbound NAT', 'outbound nat masquerade snat'],
+        ['1:1 NAT', '/firewall', '1:1 NAT', 'one to one nat binat'],
+        ['Aliases (host, network, port groups)', '/firewall', 'Aliases', 'alias aliases host port group set'],
+        ['Schedules for rules', '/firewall', 'Schedules', 'schedule time rule'],
+        ['GeoIP blocking', '/firewall', 'GeoIP', 'geoip country block'],
+        ['Firewall log', '/firewall', 'Logs', 'firewall log blocked traffic why'],
+        ['States table (kill a connection)', '/firewall', 'States', 'states state table kill connection conntrack'],
+        ['Interfaces and addresses', '/interfaces', 'Interface assignments', 'interface wan lan opt address ip static lan address'],
+        ['VLANs', '/interfaces', 'VLANs', 'vlan 802.1q tag'],
+        ['Bonds (link aggregation)', '/interfaces', 'Link aggregation', 'bond lacp lag'],
+        ['Bridges', '/interfaces', 'Bridges', 'bridge stp'],
+        ['PPPoE', '/interfaces', 'PPPoE', 'pppoe dsl'],
+        ['Gateways', '/routing', 'Gateways', 'gateway wan monitor dpinger'],
+        ['Gateway groups (multi-WAN failover)', '/routing', 'Gateway groups', 'dual wan failover load balance multi-wan gateway group'],
+        ['Static routes', '/routing', 'Static routes', 'static route routing'],
+        ['Traffic shaping (QoS)', '/qos', '', 'shaper qos cake fq_codel bandwidth limit'],
+        ['High availability (VRRP)', '/ha', '', 'ha high availability vrrp keepalived carp failover pair'],
+        ['Ping', '/diagnostics', 'Ping', 'ping icmp diagnostics'],
+        ['Traceroute', '/diagnostics', 'Traceroute', 'traceroute tracepath hops'],
+        ['DNS lookup', '/diagnostics', 'DNS lookup', 'dns lookup dig nslookup query'],
+        ['Test a TCP port', '/diagnostics', 'Test port', 'port test tcp connect'],
+        ['ARP / neighbour table', '/diagnostics', 'ARP / NDP table', 'arp ndp neighbour'],
+        ['Optional components (install packages)', '/packages', 'Optional components', 'packages install plugin component suricata strongswan'],
+        ['Hostname, domain, time zone', '/system', 'General', 'hostname domain timezone time zone'],
+        ['Web UI ports and TLS certificate', '/system', 'Web UI addresses and ports', 'certificate tls https port web ui cert key'],
+        ['SSH server', '/system', 'SSH server', 'ssh sshd root login'],
+        ['Users (web accounts)', '/system', 'Web accounts', 'user users account password role add user'],
+        ['Groups and privileges', '/system', 'Groups and privileges', 'group groups privileges permissions'],
+        ['Two-factor login (TOTP)', '/system', 'Two-factor login', '2fa totp two factor authenticator otp'],
+        ['API keys', '/system', 'API keys', 'api key token'],
+        ['Configuration backups', '/system', 'Configuration backups', 'backup restore export import download config'],
+        ['Configuration history (roll back)', '/system', 'Configuration history', 'history revision rollback roll back diff undo'],
+        ['Services (restart)', '/system', 'Services', 'service restart stop start daemon'],
+        ['Updates', '/system', 'Updates (Portage)', 'update upgrade portage emerge firmware'],
+        ['Packet capture', '/system', 'Packet capture', 'packet capture tcpdump pcap sniff'],
+        ['Notifications and events', '/system', 'Events and notifications', 'notification email ntfy telegram webhook alert event'],
+        ['External login (RADIUS)', '/system', 'External login', 'radius ldap external auth'],
+        ['Reboot, shut down, factory reset', '/system', 'Power', 'reboot shutdown power factory reset'],
+        ['System log', '/logs', '', 'log syslog journal messages'],
+        ['Intrusion detection (IDS)', '/svc/ids', '', 'ids ips suricata intrusion detection'],
+    ];
+    const box = document.querySelector('.search-box'), input = box && box.querySelector('.search-input');
+    if (!input) return;
+    input.setAttribute('role', 'combobox'); input.setAttribute('aria-expanded', 'false'); input.setAttribute('aria-controls', 'search-results');
+    input.setAttribute('aria-label', 'Search settings and pages'); input.setAttribute('autocomplete', 'off');
+    input.placeholder = 'Search settings (press /)';
+    const list = document.createElement('div'); list.id = 'search-results'; list.className = 'search-results'; list.hidden = true; list.setAttribute('role', 'listbox');
+    box.appendChild(list);
+    const items = IDX.map(e => ({ title: e[0], url: e[1], find: e[2], kw: (e[0] + ' ' + e[3]).toLowerCase(), where: e[1] }));
+    document.querySelectorAll('a.nav-item[href]').forEach(a => {
+        const t = a.textContent.trim(), h = a.getAttribute('href');
+        if (t && h && h !== '#' && !items.some(i => i.url === h && !i.find && i.title.toLowerCase() === t.toLowerCase()))
+            items.push({ title: t, url: h, find: '', kw: (t + ' ' + h.replace(/[\/-]/g, ' ')).toLowerCase(), where: 'page' });
+    });
+    let shown = [], sel = -1;
+    function score(it, words) {
+        let s = 0;
+        for (const w of words) {
+            const t = it.title.toLowerCase();
+            if (t.startsWith(w)) s += 6; else if (t.includes(w)) s += 4; else if (it.kw.includes(' ' + w)) s += 3; else if (it.kw.includes(w)) s += 1; else return 0;
+        }
+        return s;
+    }
+    function go(it) { location.href = it.url + (it.find ? '#find=' + encodeURIComponent(it.find) : ''); }
+    function paint() {
+        list.innerHTML = '';
+        shown.forEach((it, i) => {
+            const a = document.createElement('a'); a.className = 'search-result' + (i === sel ? ' active' : ''); a.setAttribute('role', 'option'); a.id = 'sr-' + i;
+            a.href = it.url + (it.find ? '#find=' + encodeURIComponent(it.find) : '');
+            a.innerHTML = '<div class="sr-title"></div><div class="sr-where"></div>'; a.firstChild.textContent = it.title; a.lastChild.textContent = it.where === 'page' ? 'Page' : it.url + (it.find ? ' > ' + it.find : '');
+            list.appendChild(a);
+        });
+        if (!shown.length && input.value.trim()) { const d = document.createElement('div'); d.className = 'search-empty'; d.textContent = 'Nothing matches "' + input.value.trim() + '".'; list.appendChild(d); }
+        list.hidden = !(shown.length || input.value.trim()); input.setAttribute('aria-expanded', String(!list.hidden));
+        if (sel >= 0) input.setAttribute('aria-activedescendant', 'sr-' + sel); else input.removeAttribute('aria-activedescendant');
+    }
+    input.addEventListener('input', () => {
+        const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+        shown = words.length ? items.map(it => [score(it, words), it]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 8).map(x => x[1]) : [];
+        sel = shown.length ? 0 : -1; paint();
+    });
+    input.addEventListener('keydown', e => {
+        if (e.key === 'ArrowDown' && shown.length) { e.preventDefault(); sel = (sel + 1) % shown.length; paint(); }
+        else if (e.key === 'ArrowUp' && shown.length) { e.preventDefault(); sel = (sel - 1 + shown.length) % shown.length; paint(); }
+        else if (e.key === 'Enter' && sel >= 0) { e.preventDefault(); go(shown[sel]); }
+        else if (e.key === 'Escape') { input.value = ''; shown = []; sel = -1; paint(); input.blur(); }
+    });
+    document.addEventListener('click', e => { if (!box.contains(e.target)) { list.hidden = true; input.setAttribute('aria-expanded', 'false'); } });
+    input.addEventListener('focus', () => { if (shown.length) paint(); });
+    document.addEventListener('keydown', e => {
+        if (e.key === '/' && !e.ctrlKey && !e.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && !document.activeElement.isContentEditable) { e.preventDefault(); input.focus(); }
+    });
+    // Arriving with #find=<heading text>: open the tab that holds it, scroll to it and flash it.
+    function jump() {
+        const m = location.hash.match(/^#find=(.*)$/); if (!m) return;
+        const want = decodeURIComponent(m[1]).toLowerCase();
+        const norm = el => el.textContent.trim().toLowerCase();
+        const tabBtn = [...document.querySelectorAll('button, [role=tab]')].find(b => /tab/i.test(b.className + (b.getAttribute('role') || '') + (b.getAttribute('onclick') || '')) && norm(b).startsWith(want));
+        if (tabBtn) tabBtn.click();
+        const tgt = [...document.querySelectorAll('.content h1, .content h2, .content h3, .content .card-title, .content legend')].find(h => h.offsetParent !== null && norm(h).startsWith(want));
+        const el = tgt ? (tgt.closest('.card') || tgt) : tabBtn;
+        if (!el) return;
+        el.scrollIntoView({ block: 'start' }); el.classList.add('search-flash'); setTimeout(() => el.classList.remove('search-flash'), 2500);
+    }
+    window.addEventListener('load', () => setTimeout(jump, 400)); window.addEventListener('hashchange', jump);
+    window.__patronusSearchIndex = items;
+})();
+</script>
