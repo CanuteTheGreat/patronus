@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Even shards of `cargo test --workspace --exclude patronus-ebpf`, packed by measured build time.
 
-  test-shard.py N I        print `-p <crate>` arguments of shard I (1..N)
+  test-shard.py N I        print `-p <crate>` and `--features crate/feature` arguments of shard I (1..N)
   test-shard.py --check N  prove the N shards are exactly the workspace minus patronus-ebpf, each crate once
 
 The crate list comes from `cargo metadata`, so a new crate is in some shard by itself. Weights (seconds of test-profile
@@ -22,6 +22,23 @@ def crates():
     return sorted(p["name"] for p in d["packages"] if p["id"] in ids and p["name"] not in EXCLUDE)
 
 
+def resolved_features():
+    """crate -> features the WHOLE workspace turns on (what `cargo test --workspace` compiles with).
+
+    A `-p` subset unifies features over the selected crates only, so a crate whose features are switched on by an
+    unselected member (patronus-cli enables patronus-network/dhcp, ...) would silently lose the tests behind them.
+    The shards therefore pass these explicitly as --features crate/feature."""
+    d = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1"]))
+    ws = set(d["workspace_members"])
+    declared = {p["id"]: set(p["features"]) for p in d["packages"] if p["id"] in ws}
+    names = {p["id"]: p["name"] for p in d["packages"]}
+    out = {}
+    for node in d["resolve"]["nodes"]:
+        if node["id"] in ws:
+            out[names[node["id"]]] = sorted(f for f in node["features"] if f in declared[node["id"]])
+    return out
+
+
 def shards(n):
     bins, load = [[] for _ in range(n)], [0] * n
     for c in sorted(crates(), key=lambda c: (-WEIGHTS.get(c, DEFAULT), c)):
@@ -40,4 +57,10 @@ if __name__ == "__main__":
         print("ok: %d crates in %d shards, loads (s): %s" % (len(flat), n, load))
     else:
         bins, _ = shards(int(sys.argv[1]))
-        print(" ".join("-p " + c for c in bins[int(sys.argv[2]) - 1]))
+        mine = bins[int(sys.argv[2]) - 1]
+        feats = resolved_features()
+        flags = ["-p " + c for c in mine]
+        fl = ["%s/%s" % (c, f) for c in mine for f in feats.get(c, [])]
+        if fl:
+            flags.append("--features " + ",".join(fl))
+        print(" ".join(flags))
