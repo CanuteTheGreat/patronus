@@ -136,7 +136,8 @@ for _ in $(seq 1 40); do
   R curl -s -m 2 --cacert "$NL_T/ly/ca.pem" -o /dev/null https://pebble.test:14000/dir && break
   sleep 0.5
 done
-R curl -s -m 5 --cacert "$NL_T/ly/ca.pem" https://pebble.test:14000/dir | grep -q newOrder || { tail -20 "$PEBBLE_LOG"; nl_fail "Pebble is not reachable from the router"; }
+DIR=$(R curl -s -m 5 --cacert "$NL_T/ly/ca.pem" https://pebble.test:14000/dir || true)
+grep -q newOrder <<<"$DIR" || { tail -20 "$PEBBLE_LOG"; nl_fail "Pebble is not reachable from the router"; }
 nl_ok "Pebble answers its directory over TLS from the router (the private test CA is trusted only through acme.ca_file)"
 
 # --- the web UI: certificates in a private PKI dir, quick watcher and expiry tick, port 80 listener on
@@ -162,7 +163,7 @@ FP0=$(served_fp)
 wan80_closed || nl_fail "WAN port 80 answers before any order"
 nl_ok "before the order WAN port 80 is closed"
 : > "$NL_T/ly/window"
-( while :; do R nft list ruleset 2>/dev/null | grep -q 'ACME HTTP-01 challenge' && echo open >> "$NL_T/ly/window"; sleep 0.2; done ) &
+( while :; do RS=$(R nft list ruleset 2>/dev/null || true); grep -q 'ACME HTTP-01 challenge' <<<"$RS" && echo open >> "$NL_T/ly/window"; sleep 0.2; done ) &
 SAMPLER=$!
 nl_api POST /certs/acme/issue "{\"name\":\"web-http\",\"domains\":[\"$ROUTER_NAME\"],\"challenge\":\"http-01\"}"
 kill "$SAMPLER" 2>/dev/null || true; wait "$SAMPLER" 2>/dev/null || true
@@ -175,7 +176,8 @@ nl_ok "after the order WAN port 80 is closed again"
 grep -qi 'validat' "$PEBBLE_LOG" || true
 [ -z "$(ls -A "$PKI/acme/challenges" 2>/dev/null)" ] || nl_fail "challenge files left behind"
 nl_ok "certificate $ROUTER_NAME issued (id $HTTP_ID, fingerprint ${HTTP_FP:0:16}...), challenge files removed"
-openssl x509 -in "$PKI/certs/$HTTP_ID/cert.pem" -noout -issuer | grep -qi pebble || nl_fail "the certificate is not from Pebble: $(openssl x509 -in "$PKI/certs/$HTTP_ID/cert.pem" -noout -issuer)"
+ISS=$(openssl x509 -in "$PKI/certs/$HTTP_ID/cert.pem" -noout -issuer)
+grep -qi pebble <<<"$ISS" || nl_fail "the certificate is not from Pebble: $(openssl x509 -in "$PKI/certs/$HTTP_ID/cert.pem" -noout -issuer)"
 [ "$(stat -c %a "$PKI/certs/$HTTP_ID/key.pem")" = 600 ] || nl_fail "key mode is not 0600"
 nl_ok "issuer is Pebble, key file mode 0600, $(openssl x509 -in "$PKI/certs/$HTTP_ID/cert.pem" -noout -startdate -enddate | tr '\n' ' ')"
 nl_api GET /certs
@@ -207,7 +209,8 @@ grep -q "^CREATE TXT _acme-challenge.$DNS_NAME " "$CF_LOG" || { cat "$CF_LOG"; n
 grep -q "^DELETE TXT _acme-challenge.$DNS_NAME" "$CF_LOG" || { cat "$CF_LOG"; nl_fail "the TXT record was not removed"; }
 grep -q '^DENIED' "$CF_LOG" && nl_fail "the stand-in refused a request (bad token)"
 nl_ok "Cloudflare stand-in log: $(grep -c '^CREATE' "$CF_LOG") TXT create, $(grep -c '^DELETE' "$CF_LOG") delete, zone looked up, token accepted"
-openssl x509 -in "$PKI/certs/$DNS_ID/cert.pem" -noout -ext subjectAltName | grep -q "DNS:$DNS_NAME" || nl_fail "the DNS-01 certificate lacks $DNS_NAME"
+SANS=$(openssl x509 -in "$PKI/certs/$DNS_ID/cert.pem" -noout -ext subjectAltName)
+grep -q "DNS:$DNS_NAME" <<<"$SANS" || nl_fail "the DNS-01 certificate lacks $DNS_NAME"
 nl_ok "certificate for $DNS_NAME issued by DNS-01 (id $DNS_ID)"
 wan80_closed || nl_fail "WAN port 80 open after a DNS-01 order"
 nl_ok "a DNS-01 order never opens port 80"
@@ -223,7 +226,7 @@ for _ in $(seq 1 90); do
 done
 EV=$(sqlite3 "$DB" "SELECT datetime(ts,'unixepoch')||' UTC '||kind||' '||subject||' '||severity||' | '||detail FROM system_events WHERE kind LIKE 'acme_%' OR kind='web_cert_reloaded' ORDER BY id")
 echo "$EV" | sed 's/^/    event: /'
-echo "$EV" | grep -q ' acme_renewed web-http ' || { tail -20 "$NL_T/nl-web.log" | sed 's/^/    web: /'; nl_fail "no acme_renewed event"; }
+grep -q ' acme_renewed web-http ' <<<"$EV" || { tail -20 "$NL_T/nl-web.log" | sed 's/^/    web: /'; nl_fail "no acme_renewed event"; }
 nl_ok "event recorded: acme_renewed web-http"
 for _ in $(seq 1 30); do [ "$(served_fp)" != "$OLD_FP" ] && break; sleep 1; done
 NEW_FP=$(served_fp)
