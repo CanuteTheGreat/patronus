@@ -96,6 +96,7 @@ privilege on an existing file. Audit of 2026-12-22 (lane least-privilege-2026122
 - ci/embedded-mips/slate/overlay-systemd/etc/systemd/system/patronus-web.service | open | systemd service runs as root (no User=) (existing, not yet narrowed) | lane: least-privilege-20261222
 - ci/embedded-mips/slate/overlay-systemd/etc/systemd/system/patronus-wifi-follow.service | open | systemd service runs as root (no User=) (existing, not yet narrowed) | lane: least-privilege-20261222
 - ci/netlab/gentoo-lan.Dockerfile | open | container image runs as root (no USER in final stage) (existing, not yet narrowed) | lane: least-privilege-20261222
+- ci/netlab/netlab-base.Dockerfile | justified[root] | netlab shards create network namespaces, veth pairs and nftables rules inside the container, which needs root/CAP_NET_ADMIN; the image only pre-installs what netlab-deps.sh installs | CI-only sibling container image, never shipped or deployed; runs on ephemeral runner hosts, tag is the hash of the Dockerfile + netlab-deps.sh
 - docker-compose.ha.yml | open | compose service user is root (existing, not yet narrowed) | lane: least-privilege-20261222
 - docker-compose.monitoring.yml | open | bind mounts a broad host path: /proc; bind mounts a broad host path: /sys (existing, not yet narrowed) | lane: least-privilege-20261222
 - docker-compose.yml | open | cap_add ALL; cap_add NET_ADMIN; cap_add NET_RAW (existing, not yet narrowed) | lane: least-privilege-20261222
