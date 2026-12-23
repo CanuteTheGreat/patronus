@@ -322,7 +322,16 @@ pub async fn network(State(state): State<AppState>) -> Response {
 }
 
 /// Monitoring page
-pub async fn monitoring(State(state): State<AppState>) -> Response {
+pub async fn monitoring(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    me: crate::auth::AuthUser,
+) -> Response {
+    #[cfg(feature = "ui-v2")]
+    if crate::ui2::wants(&state, &headers, &uri, Some(&me.session)).await {
+        return axum::response::Redirect::to("/traffic/live").into_response();
+    }
     let sample = host::sample(std::time::Duration::from_millis(500)).await;
     let metrics = state.monitoring.metrics_from(&sample);
     let interface_stats = state.monitoring.interface_stats_from(&sample);

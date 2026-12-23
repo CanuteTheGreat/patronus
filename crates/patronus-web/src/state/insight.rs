@@ -918,7 +918,7 @@ pub async fn row_count(store: &ConfigStore) -> i64 {
 // the background task
 // ---------------------------------------------------------------------------
 
-fn read_conntrack_text() -> Option<String> {
+pub fn read_conntrack_text() -> Option<String> {
     if let Ok(t) = std::fs::read_to_string("/proc/net/nf_conntrack") {
         return Some(t);
     }
@@ -953,6 +953,26 @@ pub fn parse_ip_o_addr(text: &str) -> HashSet<IpAddr> {
         .collect()
 }
 
+/// The kernel switch that makes conntrack keep per-flow byte counters.
+pub const ACCT_FILE: &str = "/proc/sys/net/netfilter/nf_conntrack_acct";
+
+/// Turn per-flow byte counting on when it is off. Returns `Some(true)` when this call switched it on,
+/// `Some(false)` when it was already on, `None` when the kernel has no such switch (connection tracking
+/// is not loaded yet: asked again on the next round). Cost: the kernel adds two 16-byte counters to
+/// each tracked connection (32 bytes on top of about 320); the sysctl applier does this at boot only if
+/// conntrack is already loaded, which on a fresh install it is not, so the history stayed empty.
+pub fn enable_accounting_at(file: &std::path::Path) -> std::io::Result<Option<bool>> {
+    match std::fs::read_to_string(file) {
+        Ok(v) if v.trim() == "0" => {
+            std::fs::write(file, "1")?;
+            Ok(Some(true))
+        }
+        Ok(_) => Ok(Some(false)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// One collector round (also used by tests): read conntrack, ingest, and every
 /// `flush_every`-th round write the buckets, fold and prune.
 pub async fn tick(
@@ -968,6 +988,15 @@ pub async fn tick(
         c.prev.clear();
         c.primed = false;
         return Ok(());
+    }
+    if !cfg!(test) {
+        match enable_accounting_at(std::path::Path::new(ACCT_FILE)) {
+            Ok(Some(true)) => {
+                tracing::info!("traffic insight: switched on connection byte counters")
+            }
+            Err(e) => tracing::warn!("traffic insight: cannot switch on byte counters: {e}"),
+            _ => {}
+        }
     }
     c.enrich.reload_if_changed();
     c.exclude = load_exclusions(store).await;
@@ -1074,6 +1103,21 @@ pub fn spawn_db_refresh(store: std::sync::Arc<ConfigStore>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn byte_counters_are_switched_on_when_off_and_left_alone_otherwise() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("nf_conntrack_acct");
+        assert_eq!(
+            enable_accounting_at(&f).unwrap(),
+            None,
+            "no conntrack: nothing to do"
+        );
+        std::fs::write(&f, "0\n").unwrap();
+        assert_eq!(enable_accounting_at(&f).unwrap(), Some(true));
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "1");
+        assert_eq!(enable_accounting_at(&f).unwrap(), Some(false));
+    }
     use patronus_firewall::feeds::GeoDb;
 
     fn line(proto: &str, src: &str, dst: &str, dport: u16, ob: u64, rb: u64) -> String {

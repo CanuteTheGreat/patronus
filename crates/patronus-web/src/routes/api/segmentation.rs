@@ -53,7 +53,16 @@ mod built {
         pub is_admin: bool,
     }
 
-    pub async fn page(me: crate::auth::AuthUser) -> Response {
+    pub async fn page(
+        State(state): State<AppState>,
+        headers: axum::http::HeaderMap,
+        uri: axum::http::Uri,
+        me: crate::auth::AuthUser,
+    ) -> Response {
+        #[cfg(feature = "ui-v2")]
+        if crate::ui2::wants(&state, &headers, &uri, Some(&me.session)).await {
+            return axum::response::Redirect::to("/devices/groups").into_response();
+        }
         let t = SegTemplate {
             page: "segmentation",
             can_modify: me.session.role.can_modify(),

@@ -219,7 +219,16 @@ struct InsightsTemplate {
     page: &'static str,
 }
 
-async fn page(_me: crate::auth::AuthUser) -> Response {
+async fn page(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    me: crate::auth::AuthUser,
+) -> Response {
+    #[cfg(feature = "ui-v2")]
+    if crate::ui2::wants(&state, &headers, &uri, Some(&me.session)).await {
+        return axum::response::Redirect::to("/traffic").into_response();
+    }
     match (InsightsTemplate { page: "insights" }).render() {
         Ok(h) => Html(h).into_response(),
         Err(e) => {

@@ -361,10 +361,9 @@ mod tests {
     async fn menu_hides_what_the_build_lacks() {
         let h = body(page(&ctx(), Page::new("x", "/", String::new()))).await;
         assert!(h.contains("data-testid=\"rail-vpn\""), "wireguard built");
-        assert!(
-            !h.contains("data-testid=\"rail-devices\""),
-            "no segmentation"
-        );
+        // the device list works without segmentation; only its group pages need it
+        assert!(h.contains("data-testid=\"rail-devices\""), "device list");
+        assert!(!h.contains("/devices/groups"), "no segmentation");
         assert!(!h.contains("/qos"), "qos not built");
     }
 

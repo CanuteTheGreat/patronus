@@ -154,7 +154,7 @@ mod tests {
     fn locate_picks_the_longest_match() {
         let v = visible(&["segmentation", "dhcp"], false);
         assert_eq!(locate(&v, "/"), Some(("overview", "overview")));
-        assert_eq!(locate(&v, "/segmentation/time"), Some(("devices", "time")));
+        assert_eq!(locate(&v, "/devices/time"), Some(("devices", "time")));
         assert_eq!(locate(&v, "/dhcp"), Some(("network", "dhcp")));
         assert_eq!(locate(&v, "/nowhere"), None);
     }

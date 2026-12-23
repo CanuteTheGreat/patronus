@@ -250,7 +250,16 @@ struct DnsTemplate {
     can_modify: bool,
 }
 
-async fn page(me: crate::auth::AuthUser) -> Response {
+async fn page(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    me: crate::auth::AuthUser,
+) -> Response {
+    #[cfg(feature = "ui-v2")]
+    if crate::ui2::wants(&state, &headers, &uri, Some(&me.session)).await {
+        return axum::response::Redirect::to("/devices/dns").into_response();
+    }
     match (DnsTemplate {
         page: "dns-policy",
         can_modify: me.session.role.can_modify(),
