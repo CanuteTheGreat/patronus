@@ -742,6 +742,54 @@ fn san_for(server_id: &str) -> String {
     }
 }
 
+/// "Use for IPsec" in the certificate manager: a managed CA replaces the built-in one
+/// (the old server and user certificates go and are issued again from it) and/or a
+/// managed certificate (also an ACME one, which public-CA clients trust without any
+/// profile) becomes the server certificate of every profile. The intermediates of its
+/// chain are written next to the CA so strongSwan sends them.
+async fn adopt_managed(store: &ConfigStore, profiles: &[RwProfile]) -> Result<()> {
+    let Some(m) = crate::certmgr::managed_for(store, "ipsec").await? else {
+        return Ok(());
+    };
+    let marker = format!(
+        "{}|{}",
+        m.fingerprint,
+        profiles
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    if pki_get(store, "managed").await?.as_deref() == Some(marker.as_str()) {
+        return Ok(());
+    }
+    if let Some((chain, key)) = &m.ca {
+        if pki_get(store, "ca.crt").await?.as_deref() != Some(chain.as_str()) {
+            sqlx::query("DELETE FROM ipsec_pki WHERE name LIKE 'server:%' OR name LIKE 'user:%'")
+                .execute(store.pool()?)
+                .await
+                .map_err(db_err("reset the IPsec PKI"))?;
+            pki_put(store, "ca.crt", chain).await?;
+            pki_put(store, "ca.key", key).await?;
+        }
+    }
+    if let Some((full, key)) = &m.cert {
+        let mut certs = crate::certmgr::pem_blocks(full)
+            .into_iter()
+            .filter(|(l, _)| l == "CERTIFICATE")
+            .map(|(_, b)| b);
+        let leaf = certs.next().unwrap_or_default();
+        let rest: String = certs.collect();
+        for p in profiles {
+            pki_put(store, &format!("server:{}:crt", p.name), &leaf).await?;
+            pki_put(store, &format!("server:{}:key", p.name), key).await?;
+            pki_put(store, &format!("server:{}:id", p.name), &p.server_id).await?;
+            pki_put(store, &format!("server:{}:chain", p.name), &rest).await?;
+        }
+    }
+    pki_put(store, "managed", &marker).await
+}
+
 /// Create the CA, every profile's server certificate and every certificate
 /// user's client certificate that is missing.
 pub async fn ensure_pki(store: &ConfigStore) -> Result<()> {
@@ -749,6 +797,7 @@ pub async fn ensure_pki(store: &ConfigStore) -> Result<()> {
     if profiles.is_empty() {
         return Ok(());
     }
+    adopt_managed(store, &profiles).await?;
     let users = list_users(store).await?;
     let mut need = pki_get(store, "ca.crt").await?.is_none();
     for p in &profiles {
@@ -1006,6 +1055,17 @@ pub async fn build_config(store: &ConfigStore, redact: bool) -> Result<RwConfig>
         ) {
             cfg.files.push((X509_DIR, cert_file.clone(), crt, 0o644));
             cfg.files.push((PRIVATE_DIR, cert_file.clone(), key, 0o600));
+            // intermediates of a managed (e.g. ACME) server certificate: one file each
+            if let Some(chain) = pki_get(store, &format!("server:{}:chain", p.name)).await? {
+                for (n, (_, c)) in crate::certmgr::pem_blocks(&chain).into_iter().enumerate() {
+                    cfg.files.push((
+                        X509CA_DIR,
+                        format!("{RW_PREFIX}chain-{}-{n}.pem", p.name),
+                        c,
+                        0o644,
+                    ));
+                }
+            }
         }
         let mut remote = String::new();
         let active: Vec<&RwUser> = users

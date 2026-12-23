@@ -48,6 +48,7 @@ pub fn build_router(
         .route("/diagnostics", get(pages::diagnostics))
         .route("/activity", get(api::activity::page))
         .merge(api::lan::pages())
+        .merge(api::certs::pages())
         .merge(api::ha::pages())
         .merge(api::qos::pages())
         .merge(api::insights::pages())
@@ -333,6 +334,10 @@ fn is_public(method: &axum::http::Method, path: &str) -> bool {
         || path.starts_with("/static/")
         || crate::ui2::is_public_path(path)
         || (method == Method::POST && path == "/api/auth/login")
+        // a CA certificate and its CRL are public (certificates carry the CRL's URL)
+        || (method == Method::GET
+            && path.starts_with("/api/certs/cas/")
+            && (path.ends_with("/crl.pem") || path.ends_with("/crl.der") || path.ends_with("/ca.crt")))
 }
 
 /// Authentication gate for the whole UI and API.
@@ -840,6 +845,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::apikeys::router())
         .merge(api::groups::router())
         .merge(api::backup_targets::router())
+        .merge(api::certs::router())
         .merge(api::setup::router())
         .merge(api::authservers::router())
         .merge(api::telemetry::router())

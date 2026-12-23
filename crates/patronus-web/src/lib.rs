@@ -100,6 +100,9 @@ fn prepare_app(state: AppState) -> axum::Router {
     #[cfg(feature = "intrusion-detection")]
     patronus_network::ids::spawn_task(state.config_store.clone(), true);
 
+    // Certificate manager: expiry warnings, CRL upkeep and ACME renewals.
+    state::certs::spawn_task(state.clone());
+
     // Remote / encrypted automatic backups: upload to every target that is due.
     let backup_state = state.clone();
     tokio::spawn(async move {
@@ -235,17 +238,36 @@ pub fn redirect_location(host_header: &str, path_and_query: &str, https_port: u1
     }
 }
 
+/// `GET /.well-known/acme-challenge/<token>`: the key authorization of a pending ACME
+/// HTTP-01 order (a file the order wrote), nothing else. The only thing the plain-HTTP
+/// listener serves besides the redirect.
+async fn acme_challenge(
+    axum::extract::Path(token): axum::extract::Path<String>,
+) -> axum::response::Response {
+    use axum::http::{header, StatusCode};
+    use axum::response::IntoResponse;
+    match patronus_network::acme::challenge_response(&token) {
+        Some(body) => ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 fn redirect_app(https_port: u16) -> axum::Router {
     use axum::http::{header, HeaderMap, StatusCode, Uri};
-    axum::Router::new().fallback(move |headers: HeaderMap, uri: Uri| async move {
-        let host = headers
-            .get(header::HOST)
-            .and_then(|h| h.to_str().ok())
-            .unwrap_or("");
-        let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
-        let loc = redirect_location(host, pq, https_port);
-        (StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, loc)])
-    })
+    axum::Router::new()
+        .route(
+            "/.well-known/acme-challenge/:token",
+            axum::routing::get(acme_challenge),
+        )
+        .fallback(move |headers: HeaderMap, uri: Uri| async move {
+            let host = headers
+                .get(header::HOST)
+                .and_then(|h| h.to_str().ok())
+                .unwrap_or("");
+            let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
+            let loc = redirect_location(host, pq, https_port);
+            (StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, loc)])
+        })
 }
 
 /// Plain-HTTP listener that only answers `308` to the HTTPS URL (OpenWrt-style
@@ -303,9 +325,13 @@ pub async fn serve_web(
     #[cfg(feature = "tls-rustls")]
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
+    let store = state.config_store.clone();
     let app = with_secure_cookies(prepare_app(state));
     let tls_config =
         tls::configured_or_self_signed(&settings.tls_cert, &settings.tls_key, tls_dir).await?;
+    // a certificate changed through the certificate manager (or renewed by ACME) is served
+    // without a restart
+    tls::spawn_reload_watcher(tls_config.clone(), store, tls_dir.to_path_buf());
     let (https, redirect) = listener_addrs(&settings);
     let mut bound = Bound::default();
     let mut set = tokio::task::JoinSet::new();
@@ -598,6 +624,44 @@ mod listener_tests {
         );
         assert_eq!(redirect_location("a", "//evil", 443), "https://a//evil");
         assert_eq!(redirect_location("a", "*", 443), "https://a/");
+    }
+
+    #[tokio::test]
+    async fn port_80_serves_only_acme_challenge_files_and_redirects_the_rest() {
+        use tower::ServiceExt;
+        let dir = std::env::temp_dir().join(format!("pat-acme-web-{}", std::process::id()));
+        let ch = dir.join("acme").join("challenges");
+        std::fs::create_dir_all(&ch).unwrap();
+        std::fs::write(ch.join("tok-1_A"), "tok-1_A.thumb").unwrap();
+        std::env::set_var("PATRONUS_PKI_DIR", &dir);
+        let get = |uri: &str| {
+            axum::http::Request::builder()
+                .uri(uri)
+                .header("host", "r.example")
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
+        let app = redirect_app(443);
+        let r = app
+            .clone()
+            .oneshot(get("/.well-known/acme-challenge/tok-1_A"))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        let body = axum::body::to_bytes(r.into_body(), 1024).await.unwrap();
+        assert_eq!(&body[..], b"tok-1_A.thumb");
+        // unknown token, traversal and other paths never read a file
+        for u in [
+            "/.well-known/acme-challenge/nope",
+            "/.well-known/acme-challenge/..%2F..%2Fetc%2Fpasswd",
+        ] {
+            let r = app.clone().oneshot(get(u)).await.unwrap();
+            assert_eq!(r.status(), 404, "{u}");
+        }
+        let r = app.oneshot(get("/login")).await.unwrap();
+        assert_eq!(r.status(), 308);
+        assert_eq!(r.headers()["location"], "https://r.example/login");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

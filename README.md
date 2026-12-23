@@ -235,12 +235,23 @@ that are not finished are listed separately under
 - The web UI answers where a router's UI is expected, on the standard ports
   of every tier: `https://router-address` (HTTPS on 443) and
   `http://router-address` (port 80, which only redirects to HTTPS and serves
-  nothing else). Nothing else listens by default; the old `:8443` is an
+  nothing else but the answer to a pending certificate order). Nothing else listens by default; the old `:8443` is an
   opt-in extra port. The addresses, ports and certificate are settings
   (System page, API, `patronus.toml`, environment), the firewall's
   anti-lockout rule follows them, and the service runs as an unprivileged
   user that holds only the capability to bind these ports, on both OpenRC
   and systemd. [C86]
+- Certificates: the web page, API and `patronus cert` manage your own CAs
+  (root and intermediate), issued certificates, CSRs, PEM/PKCS#12 import and
+  export, revocation with a published CRL and expiry warnings; a certificate
+  can be put in use for the web UI (the listener reloads without a restart),
+  the OpenVPN and IPsec servers and reverse-proxy sites. Public certificates
+  come from Let's Encrypt or any ACME authority (HTTP-01, with port 80 open on
+  the WAN only while the order is pending, or DNS-01 through Cloudflare,
+  Route 53, DigitalOcean, Google Cloud DNS, GoDaddy or RFC 2136) and renew
+  themselves 30 days before they expire, redeploying to what uses them.
+  Private keys stay in 0600 files and leave only by an administrator's explicit
+  export. [C2000]
 
 ### Configuration you can trust
 

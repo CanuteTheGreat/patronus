@@ -6,6 +6,9 @@ use patronus_core::{types::Interface, Result};
 
 pub use ipnetwork;
 
+pub mod acme;
+pub mod acme_dns;
+pub mod acme_http;
 pub mod activity;
 pub mod apdev;
 pub mod apnames;
@@ -15,6 +18,7 @@ pub mod apwifi;
 pub mod bond;
 pub mod bootguard;
 pub mod bridge;
+pub mod certmgr;
 pub mod dhcp_client;
 pub mod diag;
 pub mod general;

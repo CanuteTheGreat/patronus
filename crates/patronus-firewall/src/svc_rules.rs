@@ -490,6 +490,19 @@ pub async fn svc_rules(store: &ConfigStore) -> Result<VpnRules> {
         }
     }
 
+    // --- ACME HTTP-01 (certificate manager): the CA validates a certificate order by fetching
+    // /.well-known/acme-challenge/<token> from port 80 of the WAN address. The port is open on the
+    // WAN only while an order is pending (`acme.http01_open` is set by the order and cleared when
+    // it ends, whatever the outcome); the web UI's port-80 listener answers nothing else there.
+    let acme = settings(store, "acme").await?;
+    if on(&acme, "http01_open") {
+        for d in devices(store, "@wan").await {
+            out.filter.push(format!(
+                "add rule {t} input iifname \"{d}\" tcp dport 80 accept comment \"ACME HTTP-01 challenge (order pending)\""
+            ));
+        }
+    }
+
     // --- web proxy: the proxy ports on the LAN side; optional interception
     let px = settings(store, "proxy").await?;
     if on(&px, "enabled") {
@@ -674,6 +687,23 @@ mod tests {
         assert_eq!(svc_rules(&s).await.unwrap(), VpnRules::default());
         put(&s, "igmp.enabled", "0").await;
         put(&s, "nat64.enabled", "0").await;
+        assert_eq!(svc_rules(&s).await.unwrap(), VpnRules::default());
+    }
+
+    #[tokio::test]
+    async fn acme_http01_opens_port_80_on_the_wan_only_while_an_order_is_pending() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        s.set_interface_role("eth0", Some("wan")).await.unwrap();
+        s.set_interface_role("eth1", Some("lan")).await.unwrap();
+        assert_eq!(svc_rules(&s).await.unwrap(), VpnRules::default());
+        put(&s, "acme.http01_open", "1").await;
+        let f = svc_rules(&s).await.unwrap().filter.join("\n");
+        assert!(
+            f.contains("input iifname \"eth0\" tcp dport 80 accept comment \"ACME HTTP-01 challenge (order pending)\""),
+            "{f}"
+        );
+        assert!(!f.contains("eth1"), "never the LAN: {f}");
+        put(&s, "acme.http01_open", "0").await;
         assert_eq!(svc_rules(&s).await.unwrap(), VpnRules::default());
     }
 
