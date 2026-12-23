@@ -22,7 +22,9 @@ pub mod certs;
 pub mod dnsfilter;
 pub mod firewall;
 pub mod fwfeeds;
+pub mod fwhits;
 pub mod fwlog;
+pub mod fwtrace;
 #[cfg(feature = "ha")]
 pub mod ha_maint;
 #[cfg(feature = "ha")]
@@ -241,6 +243,8 @@ pub async fn startup(db: Option<std::path::PathBuf>) -> anyhow::Result<AppState>
     fwfeeds::spawn_feed_task(state.firewall.clone());
     // NFLOG collector behind the firewall log viewer
     fwlog::spawn_collector(state.firewall.clone());
+    // hit counters per rule (cumulative, with the time of the last hit)
+    fwhits::spawn_sampler(state.config_store.clone());
     // device segmentation: parental time limits + the time's-up page, DNS query log
     #[cfg(feature = "segmentation")]
     {

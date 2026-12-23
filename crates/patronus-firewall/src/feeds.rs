@@ -722,8 +722,10 @@ pub const CFG_GEO_UPDATED: &str = "firewall.geoip.db_updated";
 pub const CFG_GEO_ATTEMPT: &str = "firewall.geoip.db_attempt";
 pub const CFG_GEO_STATUS: &str = "firewall.geoip.db_status";
 pub const CFG_THREAT_TOTAL: &str = "firewall.threatintel.max_total";
-/// `1` = log what the default policy drops (NFLOG, rate limited).
+/// Log what the default policy drops (NFLOG, rate limited). On unless set to `0`.
 pub const CFG_LOG_DEFAULT_DENY: &str = "firewall.log_default_deny";
+/// Packets per second logged for the default policy (burst is four times this).
+pub const CFG_LOG_DEFAULT_DENY_RATE: &str = "firewall.log_default_deny_rate";
 
 /// DB-IP publishes `dbip-country-lite-YYYY-MM.csv.gz` once a month.
 pub fn default_geoip_urls(now: i64) -> Vec<String> {

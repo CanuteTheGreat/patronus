@@ -402,18 +402,39 @@ fn iface_expr(kw: &str, v: Option<&String>, what: &str) -> Result<Option<String>
 }
 
 fn comment_expr(c: &Option<String>) -> Option<String> {
-    c.as_ref().map(|c| {
-        // nft comments are at most 128 bytes and must not break the quotes
-        let clean: String = c
-            .chars()
-            .filter(|ch| *ch != '"' && *ch != '\\' && !ch.is_control())
-            .collect();
-        let mut end = clean.len().min(120);
-        while !clean.is_char_boundary(end) {
-            end -= 1;
-        }
-        format!("comment \"{}\"", &clean[..end])
+    comment_with_tag(c, None)
+}
+
+/// The comment expression, with the machine tag (`#r12`, `#n3`) after the
+/// text. The tag is how counters and trace results are tied back to a rule
+/// id; the text is trimmed so the tag always fits the 128 byte nft limit.
+pub fn comment_with_tag(c: &Option<String>, tag: Option<&str>) -> Option<String> {
+    if c.is_none() && tag.is_none() {
+        return None;
+    }
+    // nft comments are at most 128 bytes and must not break the quotes
+    let clean: String = c
+        .as_deref()
+        .unwrap_or("")
+        .chars()
+        .filter(|ch| *ch != '"' && *ch != '\\' && !ch.is_control())
+        .collect();
+    let room = 120usize.saturating_sub(tag.map(|t| t.len() + 1).unwrap_or(0));
+    let mut end = clean.len().min(room);
+    while !clean.is_char_boundary(end) {
+        end -= 1;
+    }
+    let text = clean[..end].trim_end();
+    Some(match (text.is_empty(), tag) {
+        (_, None) => format!("comment \"{text}\""),
+        (true, Some(t)) => format!("comment \"{t}\""),
+        (false, Some(t)) => format!("comment \"{text} {t}\""),
     })
+}
+
+/// Tag of a filter rule's nft lines (`#r<id>`), when it has an id.
+pub fn rule_tag(id: Option<u64>) -> Option<String> {
+    id.map(|i| format!("#r{i}"))
 }
 
 /// Render a filter rule into nft `add rule` lines (one per address family
@@ -466,11 +487,16 @@ pub fn render_filter_rule(rule: &FirewallRule, aliases: &AliasMap) -> Result<Vec
                 crate::feeds::NFLOG_GROUP
             ));
         }
+        // a rule with an id counts its packets (hit counters, last hit)
+        let tag = rule_tag(rule.id);
+        if tag.is_some() {
+            parts.push("counter".to_string());
+        }
         parts.push(match (&rule.action, &rule.protocol) {
             (FirewallAction::Reject, Some(Protocol::Tcp)) => "reject with tcp reset".to_string(),
             (a, _) => a.to_string(),
         });
-        parts.extend(comment_expr(&rule.comment));
+        parts.extend(comment_with_tag(&rule.comment, tag.as_deref()));
         lines.push(format!(
             "add rule {} {} {} {}",
             TABLE_FAMILY,
@@ -556,6 +582,7 @@ pub fn render_policy_rule(
     }
     let mut probe = rule.clone();
     probe.log = false;
+    probe.id = None;
     probe.comment = None;
     probe.chain = ChainType::Forward;
     let prefix = format!("add rule {TABLE_FAMILY} {TABLE_NAME} forward ");
@@ -655,8 +682,22 @@ pub fn render_nat_rule(rule: &NatRule, aliases: &AliasMap, ctx: &NatContext) -> 
     )?;
     let src = parse_addr("source", rule.source.as_ref(), aliases, what)?;
     let dst = parse_addr("destination", rule.destination.as_ref(), aliases, what)?;
-    let comment = comment_expr(&rule.comment);
-    let line = |chain: &str, parts: Vec<String>| {
+    let nat_tag = rule.id.map(|i| format!("#n{i}"));
+    let comment = comment_with_tag(&rule.comment, nat_tag.as_deref());
+    // the paired forward accept of a port forward is counted apart (`#n<id>f`):
+    // its packets are the traffic, the prerouting line only sees new connections
+    let fwd_comment = comment_with_tag(
+        &rule.comment,
+        nat_tag.as_ref().map(|t| format!("{t}f")).as_deref(),
+    );
+    let counted = rule.id.is_some();
+    let line = |chain: &str, mut parts: Vec<String>| {
+        if counted {
+            // a counter just before the verdict (the comment, if any, is last)
+            if let Some(pos) = parts.iter().rposition(|x| !x.starts_with("comment ")) {
+                parts.insert(pos, "counter".to_string());
+            }
+        }
         format!(
             "add rule {TABLE_FAMILY} {TABLE_NAME} {chain} {}",
             parts.join(" ")
@@ -757,7 +798,7 @@ pub fn render_nat_rule(rule: &NatRule, aliases: &AliasMap, ctx: &NatContext) -> 
             f.push(format!("{kw} daddr {to_address}"));
             f.extend(inner_l4.clone());
             f.push("accept".into());
-            f.extend(comment.clone());
+            f.extend(fwd_comment.clone());
             out.forward.push(line("forward", f));
 
             if rule.reflection {
