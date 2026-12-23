@@ -36,7 +36,7 @@ if [ $# -eq 0 ]; then
   set -- ci/netlab/lane-*.sh ci/netlab/journey-*.sh ci/netlab/failure-*.sh ci/netlab/upgrade-*.sh
   if [ -z "${NETLAB_ALL:-}" ]; then
     keep=()
-    for s in "$@"; do case "$s" in */lane-j-*|*/lane-k-*|*/lane-n-*|*/lane-s-*|*/lane-t-*) ;; *) keep+=("$s") ;; esac; done
+    for s in "$@"; do case "$s" in */lane-j-*|*/lane-k-*|*/lane-n-*|*/lane-s-*|*/lane-t-*|*/lane-y-*) ;; *) keep+=("$s") ;; esac; done
     set -- "${keep[@]}"
   fi
 fi
@@ -57,6 +57,24 @@ cp -r gentoo/net-firewall/patronus-wan-fence "$OUT/gentoo/net-firewall/"
 bash ci/netlab/ha-leases-test.sh
 python3 ci/netlab/ha-observer-test.py
 cp ci/netlab/lib.sh "$OUT/"
+# lane Y (lane-y-acme.sh): the Pebble ACME test server and its challenge test server. Their binaries come out of the
+# official images (static Go programs, /app), or from NETLAB_PEBBLE_DIR (pebble, pebble-challtestsrv, pebble-config.json).
+case " $* " in
+  *lane-y-*)
+    mkdir -p "$OUT/pebble"
+    if [ -n "${NETLAB_PEBBLE_DIR:-}" ]; then
+      cp "$NETLAB_PEBBLE_DIR"/pebble "$NETLAB_PEBBLE_DIR"/pebble-challtestsrv "$NETLAB_PEBBLE_DIR"/pebble-config.json "$OUT/pebble/"
+    else
+      for img in pebble pebble-challtestsrv; do
+        pc=$(docker create --platform "$(case "$(uname -m)" in x86_64) echo linux/amd64 ;; *) echo linux/arm64 ;; esac)" "ghcr.io/letsencrypt/$img:latest")
+        docker cp "$pc:/app" "$OUT/pebble/$img"
+        [ "$img" = pebble ] && docker cp "$pc:/test/config/pebble-config.json" "$OUT/pebble/"
+        docker rm "$pc" >/dev/null
+      done
+    fi
+    chmod +x "$OUT/pebble/pebble" "$OUT/pebble/pebble-challtestsrv"
+    ;;
+esac
 cp -r ci/netlab/fixtures "$OUT/"
 # upgrade-config-merge.sh: the shipped config templates and the image ebuild whose merge shell it runs
 mkdir -p "$OUT/src/gentoo/net-firewall/patronus/files" "$OUT/src/gentoo/live-iso/project/image"
@@ -98,7 +116,7 @@ rm -f /etc/apt/sources.list.d/*ppa*.list /etc/apt/sources.list.d/*ppa*.sources
 # scenarios start what they test, in their own namespaces)
 printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d
 for i in 1 2 3; do apt-get update -qq && break; [ "\$i" = 3 ] && exit 1; sleep 15; done
-apt-get install -y -qq nftables keepalived isc-dhcp-client iproute2 curl python3 dnsmasq-base conntrack sqlite3 iputils-ping tcpdump traceroute openssh-server openssh-client busybox >/dev/null
+apt-get install -y -qq nftables keepalived isc-dhcp-client iproute2 curl python3 dnsmasq-base conntrack sqlite3 iputils-ping tcpdump traceroute openssh-server openssh-client busybox openssl >/dev/null
 # lane J feature scenarios: rsyslog (syslog), softflowd (NetFlow), igmpproxy, avahi-daemon (mDNS), tayga + unbound
 # (NAT64/DNS64), xl2tpd + ppp (L2TP), suricata (IDS/IPS), frr (BGP/OSPF)
 apt-get install -y -qq --no-install-recommends rsyslog softflowd igmpproxy tayga unbound xl2tpd ppp suricata frr avahi-daemon >/dev/null

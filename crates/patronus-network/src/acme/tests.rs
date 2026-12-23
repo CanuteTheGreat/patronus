@@ -852,7 +852,7 @@ async fn renewal_waits_for_the_window_replaces_files_in_place_and_deploys() {
     assert!(due(&r.store).await.unwrap().is_empty());
     assert!(renew_due(&r.store, &r.env).await.is_empty());
     // inside the window: due; jitter 0 -> now
-    sqlx::query("UPDATE pki_certs SET not_after = ? WHERE id = ?")
+    sqlx::query("UPDATE pki_certs SET not_before = not_before - 4320000, not_after = ? WHERE id = ?")
         .bind(now() + 20 * 86400)
         .bind(c.id)
         .execute(r.store.pool().unwrap())
@@ -911,7 +911,7 @@ async fn renewal_waits_for_the_window_replaces_files_in_place_and_deploys() {
     assert!(due(&r.store).await.unwrap().is_empty());
 
     // a failed renewal keeps the old certificate, shows the error and backs off
-    sqlx::query("UPDATE pki_certs SET not_after = ? WHERE id = ?")
+    sqlx::query("UPDATE pki_certs SET not_before = not_before - 4320000, not_after = ? WHERE id = ?")
         .bind(now() + 5 * 86400)
         .bind(c.id)
         .execute(r.store.pool().unwrap())
@@ -994,6 +994,45 @@ async fn renewal_waits_for_the_window_replaces_files_in_place_and_deploys() {
 }
 
 #[tokio::test]
+async fn a_short_lived_certificate_renews_at_a_third_of_its_life_not_on_every_pass() {
+    if !have_openssl() {
+        return;
+    }
+    let _g = ENV_LOCK.lock().await;
+    let r = rig().await;
+    let c = issue(
+        &r.store,
+        &r.env,
+        AcmeRequest {
+            name: "short".into(),
+            domains: vec!["router.example.org".into()],
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let set = |nb: i64, na: i64| {
+        let pool = r.store.pool().unwrap().clone();
+        async move {
+            sqlx::query("UPDATE pki_certs SET not_before = ?, not_after = ? WHERE id = ?")
+                .bind(nb)
+                .bind(na)
+                .bind(c.id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    let n = now();
+    // 6-day certificate with 5 days left: inside the 30-day setting, but not inside a third of its life
+    set(n - 86400, n + 5 * 86400).await;
+    assert!(due(&r.store).await.unwrap().is_empty());
+    // 1.9 days left of 6: due
+    set(n - 4 * 86400 - 3600, n + 2 * 86400 - 4 * 3600).await;
+    assert_eq!(due(&r.store).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn jitter_gate_is_set_when_a_certificate_enters_the_window() {
     if !have_openssl() {
         return;
@@ -1020,7 +1059,7 @@ async fn jitter_gate_is_set_when_a_certificate_enters_the_window() {
     )
     .await
     .unwrap();
-    sqlx::query("UPDATE pki_certs SET not_after = ? WHERE id = ?")
+    sqlx::query("UPDATE pki_certs SET not_before = not_before - 4320000, not_after = ? WHERE id = ?")
         .bind(now() + 10 * 86400)
         .bind(c.id)
         .execute(r.store.pool().unwrap())
