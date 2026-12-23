@@ -87,6 +87,8 @@ def run_view(p, kind, scheme, vp, size):
 
     # keyboard: arrows, Escape, '/'
     page.goto(BASE + "/")
+    page.focus(box)
+    page.keyboard.press("Escape")
     page.keyboard.press("/")
     check(f"[{tag}] '/' focuses the search box", page.evaluate("document.activeElement && document.activeElement.classList.contains('search-input')"))
     page.keyboard.type("vpn")
@@ -103,9 +105,10 @@ def run_view(p, kind, scheme, vp, size):
     check(f"[{tag}] a query with no match says so", "Nothing matches" in page.inner_text("#search-results"))
     overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     check(f"[{tag}] no horizontal overflow with the list open", overflow <= 1, overflow)
-    if vp == "phone" and scheme == "dark":
+    if vp == "phone":
         page.fill(box, "dns")
-        shot(page, "after-gap3-search-phone-dark.png")
+        check(f"[{tag}] the search box is visible and usable on the phone", page.is_visible(box) and len(results(page)) > 0)
+        shot(page, f"after-gap3-search-phone-{scheme}.png")
 
     # every index entry resolves to a real page that holds its section
     if primary:

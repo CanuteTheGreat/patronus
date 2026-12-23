@@ -609,8 +609,11 @@
             }
 
             .search-box {
-                display: none;
+                display: block;
+                flex: 1 1 0;
+                min-width: 0;
             }
+            .search-box .search-input { width: 100%; box-sizing: border-box; min-width: 0; padding-right: 0.5rem; }
 
             .content table {
                 display: block;
