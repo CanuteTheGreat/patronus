@@ -755,7 +755,7 @@ pub async fn import_from(
     store: &ConfigStore,
     path: &Path,
 ) -> Result<(Vec<ImportReport>, Option<String>)> {
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let text = std::fs::read_to_string(path).unwrap_or_default();
     let file = path.display().to_string();
     let (web, upd) = file_values(&text);
     let mut reps = Vec::new();

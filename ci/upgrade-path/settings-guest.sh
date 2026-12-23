@@ -94,6 +94,12 @@ old_product=$(guest 'portageq best_version / net-firewall/patronus')
 check "previous release $old_product: web 443 + 9443 and channel testing come from the OLD files, ruleset and routes recorded"
 
 # ---- 2. upgrade to the payload built from the tree under test ---------------------------------------------------------------
+# an installed image carries no Portage tree: sync first, the way update-guest.sh does (a public mirror can change a Manifest mid-fetch)
+for attempt in 1 2 3 4; do
+    guest 'NOCOLOR=true emerge --sync' > "$work/sync.log" 2>&1 && break
+    [[ $attempt -lt 4 ]] || { echo 'emerge --sync failed four times' >&2; exit 1; }
+    sleep 60
+done
 cat "$payload" | guest 'rm -rf /var/tmp/sp && mkdir -p /var/tmp/sp && tar xzf - -C /var/tmp/sp'
 ver=$(guest 'portageq best_version / net-firewall/patronus' | sed 's|^net-firewall/patronus-||; s|-r[0-9]*$||; s|_p[0-9]*||')
 newver="${ver}_p$(date -u +%Y%m%d%H%M)99"
