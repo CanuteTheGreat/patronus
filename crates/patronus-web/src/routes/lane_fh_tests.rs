@@ -3387,3 +3387,122 @@ async fn generations_need_a_login_and_changes_need_an_admin() {
     let (s, _, _) = t.raw(Method::GET, "/generations", None, None).await;
     assert_eq!(s, StatusCode::SEE_OTHER);
 }
+
+#[tokio::test]
+async fn settings_api_lists_edits_records_who_and_reverts() {
+    let t = setup().await;
+    let c = t.admin().await;
+    let (s, b) = t.call(&c, Method::GET, "/api/system/settings", None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let rows = b["settings"].as_array().unwrap();
+    let admin = rows
+        .iter()
+        .find(|r| r["key"] == "auth.admin_groups")
+        .unwrap();
+    assert_eq!(admin["value"], "patronus-admin,wheel");
+    assert_eq!(admin["source"], "default");
+    assert_eq!(admin["editable_here"], true);
+    let web = rows.iter().find(|r| r["key"] == "web.https_port").unwrap();
+    assert_eq!(web["editable_here"], false);
+
+    // edit, twice, then go back to the first value
+    let put = |v: &str| Some(json!({ "value": v }));
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/system/settings/auth.operator_groups",
+            put("noc"),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (s, _) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/system/settings/auth.operator_groups",
+            put("noc, ops"),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, b) = t
+        .call(
+            &c,
+            Method::GET,
+            "/api/system/settings/auth.operator_groups/history",
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let h = b["history"].as_array().unwrap();
+    assert_eq!(h[0]["old_value"], "noc");
+    assert_eq!(h[0]["new_value"], "noc,ops");
+    let who = h[0]["changed_by"].as_str().unwrap();
+    assert!(
+        !who.is_empty() && who != "system",
+        "the signed-in user is named, got {who:?}"
+    );
+    let id = h[0]["id"].as_i64().unwrap();
+    let (s, b) = t
+        .call(
+            &c,
+            Method::POST,
+            "/api/system/settings/auth.operator_groups/revert",
+            Some(json!({ "id": id })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["value"], "noc");
+
+    // refused: empty safety list, bad group name, a key with its own endpoint, an unknown key
+    for (key, val, want) in [
+        ("auth.admin_groups", "", StatusCode::BAD_REQUEST),
+        ("auth.admin_groups", "Bad Group!", StatusCode::BAD_REQUEST),
+        ("auth.allow_root", "maybe", StatusCode::BAD_REQUEST),
+        ("web.https_port", "8444", StatusCode::BAD_REQUEST),
+        ("nope", "1", StatusCode::NOT_FOUND),
+    ] {
+        let (s, b) = t
+            .call(
+                &c,
+                Method::PUT,
+                &format!("/api/system/settings/{key}"),
+                put(val),
+            )
+            .await;
+        assert_eq!(s, want, "{key}={val:?} -> {b}");
+    }
+    let (_, b) = t.call(&c, Method::GET, "/api/system/settings", None).await;
+    let admin = b["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == "auth.admin_groups")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        admin["value"], "patronus-admin,wheel",
+        "a refused edit changed nothing"
+    );
+
+    // an operator may not edit
+    let (s, _) = t
+        .call(
+            &c,
+            Method::POST,
+            "/api/system/users",
+            Some(json!({"username":"viewer4","password":"Viewer-Passw0rd-4","role":"operator"})),
+        )
+        .await;
+    assert!(s.is_success());
+    let (_, vc, _) = t.login("viewer4", "Viewer-Passw0rd-4", None).await;
+    let (s, _) = t
+        .call(
+            &vc.unwrap(),
+            Method::PUT,
+            "/api/system/settings/auth.operator_groups",
+            put("x"),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+}
