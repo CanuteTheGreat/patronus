@@ -146,7 +146,7 @@ stage_cut() { # PATH-KIND KIND
     vpnrule) adm "$v" DELETE "/firewall/rules/$VPN_ID" "" "X-Stage: 1" ;;
   esac
   [ "$NL_CODE" = 202 ] || nl_fail "stage ($k) from $v: $NL_CODE $(cat "$NL_OUT")"
-  nl_json "$NL_OUT" "d['staged']" | grep -q True || nl_fail "not staged: $(cat "$NL_OUT")"
+  nl_json "$NL_OUT" "d['staged']" | grep True >/dev/null || nl_fail "not staged: $(cat "$NL_OUT")"
 }
 review_risk() { # PATH-KIND WANT-LEVEL
   adm "$1" POST /staged/review '{}'
