@@ -457,8 +457,12 @@ mod tests {
         let y = to_yaml(&doc, &keys, false).unwrap();
         let pv = prepare_import(&s, &y).await.unwrap();
         // the anti-lockout rule is part of what would be stored: no removal
+        // the rule is put back (with a fresh created_at, which may differ by a second): the diff
+        // must not show it as removed
         assert!(
-            pv.identical || !pv.diff.to_string().contains("Anti-lockout"),
+            !pv.text_diff
+                .lines()
+                .any(|l| l.starts_with('-') && !l.starts_with("---") && l.contains("Anti-lockout")),
             "{}",
             pv.text_diff
         );
