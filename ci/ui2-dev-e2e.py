@@ -49,6 +49,9 @@ def shot3(page, tag, key):
         shot(page, tag + key + "-" + t)
     theme(page, "dark")
     page.set_viewport_size({"width": 390, "height": 844})
+    if "drawer" not in key and "confirm" not in key and "dialog" not in key:
+        page.reload()  # charts measure their box when they draw: a phone loads the page at its own width
+        page.wait_for_timeout(2500)
     page.wait_for_timeout(300)
     shot(page, tag + key + "-phone")
     page.set_viewport_size({"width": 1440, "height": 900})
