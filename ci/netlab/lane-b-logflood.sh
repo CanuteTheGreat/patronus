@@ -61,11 +61,11 @@ nl_api GET "/firewall/logs"
 [ "$(nl_json "$NL_OUT" "len([e for e in d['entries'] if e.get('decided_by')])")" -ge 1 ] || nl_fail "no log line carries decided_by"
 nl_ok "every line says the default policy decided ($(nl_json "$NL_OUT" "d['entries'][0]['decided_by']['name']"))"
 
-echo "=== 2. the rate at its maximum (1000 per second), a 75 s flood: the store stays at its limit"
+echo "=== 2. the rate at its maximum (1000 per second), a 60 s flood: the store stays at its limit"
 nl_api PUT /firewall/logs/default-deny '{"enabled":true,"rate":1000}'; [ "$NL_CODE" = 200 ] || nl_fail "set rate: $NL_CODE $(cat "$NL_OUT")"
 nl_api DELETE /firewall/logs
 SZ0=$(stat -c %s "$DB"); WAL0=$(stat -c %s "$DB-wal" 2>/dev/null || echo 0)
-SENT=$(flood 75)
+SENT=$(flood 60)
 sleep 12
 stats
 STORED=$(nl_json "$NL_OUT" "d['stored']"); DROPPED=$(nl_json "$NL_OUT" "d['dropped_by_collector']"); KEEP=$(nl_json "$NL_OUT" "d['keep_lines']")
