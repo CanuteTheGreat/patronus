@@ -170,7 +170,12 @@ fn path_facts(headers: &HeaderMap, peer: Option<SocketAddr>) -> PathFacts {
         .and_then(|h| h.to_str().ok())
         .and_then(|h| h.rsplit_once(':').and_then(|(_, p)| p.parse::<u16>().ok()))
         .or(Some(443));
-    let Some(peer) = peer.map(|p| p.ip()) else {
+    // a dual-stack listener shows an IPv4 client as ::ffff:a.b.c.d
+    let canonical = |ip: IpAddr| match ip {
+        IpAddr::V6(a) => a.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(a)),
+        v4 => v4,
+    };
+    let Some(peer) = peer.map(|p| canonical(p.ip())) else {
         return PathFacts { peer: None, local: None, port, iface: None, via: "unknown", trace: None };
     };
     if peer.is_loopback() {
