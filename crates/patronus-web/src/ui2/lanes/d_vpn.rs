@@ -409,6 +409,7 @@ mod wg {
             ip_version: Some("ipv4".into()),
             gateway: None,
             before: None,
+            expires_in: None,
         };
         state.firewall.add_rule(r).await?;
         Ok(())
