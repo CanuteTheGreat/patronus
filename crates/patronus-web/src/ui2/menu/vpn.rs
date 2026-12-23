@@ -10,10 +10,10 @@ pub const SECTION: Section = Section {
     items: &[
         item(
             "vpn",
-            "VPN",
+            "Phones & laptops",
             "/vpn",
-            &["wireguard", "ipsec", "openvpn", "l2tp"],
-            "wireguard ipsec openvpn tunnel phone laptop site to site road warrior",
+            &["wireguard"],
+            "wireguard phone laptop qr code add device connected last contact vpn client peer",
             true,
         ),
         item("l2tp", "L2TP server", "/svc/l2tp", &["l2tp"], "l2tp", true),
