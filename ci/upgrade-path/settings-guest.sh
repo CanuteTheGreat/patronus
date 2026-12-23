@@ -87,9 +87,9 @@ restart_services
 sleep 8
 capture "$work/before"
 grep -q '^9443 200' "$work/before" || { echo 'the old files did not open 9443 on the previous release' >&2; cat "$work/before" >&2; exit 1; }
-grep -q '"https_port":443' "$work/before" && grep -q 'extra_https_ports":\[9443\]' "$work/before"
-grep -q '"channel":"testing"' "$work/before"
-grep -q '9443' "$work/before"
+grep '"https_port": 443' "$work/before" >/dev/null && grep '"extra_https_ports": \[9443\]' "$work/before" >/dev/null
+grep '"channel": "testing"' "$work/before" >/dev/null
+grep 'tcp dport { 22, 80, 443, 9443 }' "$work/before" >/dev/null
 old_product=$(guest 'portageq best_version / net-firewall/patronus')
 check "previous release $old_product: web 443 + 9443 and channel testing come from the OLD files, ruleset and routes recorded"
 
@@ -111,6 +111,7 @@ cp /var/tmp/sp/repo/net-firewall/patronus/patronus-image.ebuild $R/net-firewall/
 mkdir -p /etc/portage/repos.conf
 printf '[settingsproof]\nlocation = %s\n' $R > /etc/portage/repos.conf/settingsproof.conf
 # the image's own world entry names the image repo: take the plain atom while this repo provides the version
+sed -i 's|^net-firewall/patronus::patronus-image$|net-firewall/patronus|' /var/lib/portage/world
 PATRONUS_IMAGE_PAYLOAD=$P NOCOLOR=true emerge --color=n -1 --usepkg=n --getbinpkg=n "=net-firewall/patronus-$v::settingsproof" > /root/emerge-settings.log 2>&1 \
     || { tail -25 /root/emerge-settings.log >&2; exit 1; }
 G
