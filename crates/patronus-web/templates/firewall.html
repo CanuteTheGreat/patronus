@@ -738,6 +738,48 @@ async function cloneRule(id) {
     } catch (e) { flash(e.message, false); }
 }
 
+function filterRules() {
+    const q = document.getElementById('rule-filter').value.trim().toLowerCase();
+    let shown = 0, total = 0;
+    document.querySelectorAll('#rules-table tbody tr').forEach(tr => {
+        total++;
+        const hit = !q || (tr.dataset.search || '').toLowerCase().includes(q);
+        tr.style.display = hit ? '' : 'none';
+        if (hit) shown++;
+    });
+    document.getElementById('rule-filter-count').textContent = q ? shown + ' of ' + total + ' rules' : '';
+}
+
+function ruleBody(r) {
+    return {
+        name: r.name, action: r.action, chain: r.chain, interface: r.interface,
+        interface_out: r.chain === 'forward' ? r.interface_out : null,
+        ip_version: r.ip_version, protocol: r.protocol, source: r.source, destination: r.destination, port: r.port,
+        schedule: r.schedule || null, description: r.description, gateway: r.gateway || null,
+        log: r.log, enabled: r.enabled,
+    };
+}
+async function toggleRule(id, box) {
+    box.disabled = true;
+    try {
+        const r = await api('GET', '/firewall/rules/' + id);
+        const b = ruleBody(r); b.enabled = box.checked;
+        await api('PUT', '/firewall/rules/' + id, b);
+        flash('Rule ' + (b.enabled ? 'enabled' : 'disabled') + ' and applied.', true);
+        setTimeout(() => location.reload(), 600);
+    } catch (e) { box.checked = !box.checked; box.disabled = false; flash(e.message, false); }
+}
+async function cloneRule(id) {
+    try {
+        const r = await api('GET', '/firewall/rules/' + id);
+        const b = ruleBody(r); b.name = r.name + '-copy';
+        const row = document.querySelector('#rules-table tr[data-rule-id="' + id + '"]');
+        const next = row && row.nextElementSibling;
+        if (next && next.dataset.ruleId) b.before = parseInt(next.dataset.ruleId, 10);
+        await run(api('POST', '/firewall/rules', b));
+    } catch (e) { flash(e.message, false); }
+}
+
 function moveRule(id, direction) { run(api('POST', '/firewall/rules/' + id + '/move', { direction })); }
 
 async function editRule(id) {
