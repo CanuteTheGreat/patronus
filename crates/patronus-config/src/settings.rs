@@ -1106,4 +1106,65 @@ mod tests {
         let v = auth_effective(Some(&s3), "web-auth.toml", Some("admin_groups = []")).await;
         assert_eq!(v.admin_groups, vec!["patronus-admin", "wheel"]);
     }
+
+    /// A backup is the export; restoring it once into a scratch database brings back the values AND the history.
+    #[tokio::test]
+    async fn backup_and_restore_carry_values_history_and_import_markers() {
+        let d = tempfile::tempdir().unwrap();
+        let a = ConfigStore::open(d.path().join("a.db")).await.unwrap();
+        ACTOR
+            .scope("ron".into(), a.set_setting("auth.operator_groups", "noc"))
+            .await
+            .unwrap();
+        a.set_setting("auth.operator_groups", "noc,ops")
+            .await
+            .unwrap();
+        a.set_setting("ui.default", "v2").await.unwrap();
+        a.import_file_once(
+            "web",
+            "patronus.toml",
+            &[("web.listen", "10.1.1.1".to_string())],
+        )
+        .await
+        .unwrap();
+        let doc = a.export_json().await.unwrap();
+        let b = ConfigStore::open(d.path().join("scratch.db"))
+            .await
+            .unwrap();
+        b.import_json(&doc).await.unwrap();
+        assert_eq!(
+            a.list_settings().await.unwrap(),
+            b.list_settings().await.unwrap()
+        );
+        for k in ["auth.operator_groups", "ui.default", "web.listen"] {
+            assert_eq!(
+                a.setting_history(k, 50).await.unwrap(),
+                b.setting_history(k, 50).await.unwrap(),
+                "{k}"
+            );
+        }
+        assert!(
+            b.setting_history("auth.operator_groups", 50)
+                .await
+                .unwrap()
+                .len()
+                >= 2
+        );
+        // the import marker came along: the restored box does not import the old file again
+        let r = b
+            .import_file_once(
+                "web",
+                "patronus.toml",
+                &[("web.https_port", "9".to_string())],
+            )
+            .await
+            .unwrap();
+        assert!(r.already_done);
+        // and the way back still works on the restored copy
+        let h = b.setting_history("auth.operator_groups", 50).await.unwrap();
+        b.revert_setting("auth.operator_groups", h[0].id)
+            .await
+            .unwrap();
+        assert_eq!(b.get_setting("auth.operator_groups").await.unwrap(), "noc");
+    }
 }
