@@ -60,8 +60,13 @@ pub const ASSETS: &[Asset] = &[
     },
 ];
 
+/// `/svc` is the "Services" tab of the section: it opens the grid at its first card (the pages of single services keep
+/// their own address, `/svc/<name>`).
 pub fn routes() -> Router<AppState> {
-    Router::new()
+    Router::new().route(
+        "/svc",
+        axum::routing::get(|| async { axum::response::Redirect::to("/svc/mdns") }),
+    )
 }
 
 #[cfg(test)]
@@ -160,6 +165,25 @@ mod tests {
         let s = r.status();
         let b = axum::body::to_bytes(r.into_body(), 4 << 20).await.unwrap();
         (s, String::from_utf8_lossy(&b).into_owned())
+    }
+
+    #[tokio::test]
+    async fn the_services_tab_opens_the_grid() {
+        let app = app().await;
+        let c = cookie(&app).await;
+        let r = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/svc")
+                    .header(header::COOKIE, c)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(r.status().is_redirection(), "{}", r.status());
+        assert_eq!(r.headers()[header::LOCATION], "/svc/mdns");
     }
 
     #[tokio::test]

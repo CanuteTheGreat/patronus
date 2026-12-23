@@ -124,6 +124,18 @@ def main():
         except Exception:
             txt = page.inner_text("[data-err]")[:200] if page.locator("[data-err]").count() else ""
         out.append(j.done((asked, "lockout question shown: " + txt)))
+        if SHOTS:  # every page of the section, dark and light at 1440 and on a phone, with the state the jobs just made
+            os.makedirs(SHOTS, exist_ok=True)
+            pages = [("interfaces", "/interfaces"), ("dhcp", "/dhcp"), ("dns", "/dns"), ("gateways", "/network"), ("routing", "/routing"), ("qos", "/qos"), ("ntp", "/ntp"), ("wifi", "/wifi"), ("services", "/svc/mdns"), ("guest", "/svc/guest")]
+            for theme, w, h, suf in [("dark", 1440, 900, "dark"), ("light", 1440, 900, "light"), ("dark", 390, 844, "phone")]:
+                ctx = b.new_context(ignore_https_errors=True, viewport={"width": w, "height": h}); pg = ctx.new_page()
+                pg.goto(BASE + "/?ui=2"); pg.wait_for_selector("#loginform"); pg.fill("#u", USER); pg.fill("#p", PASSWORD); pg.click("#go"); pg.wait_for_selector("[data-testid=overview]", timeout=30000)
+                for name, path in pages:
+                    pg.evaluate("t => { localStorage.setItem('pk-theme', t); document.documentElement.dataset.theme = t; }", theme)
+                    pg.goto(BASE + path + "?ui=2"); pg.wait_for_selector("#net"); pg.wait_for_function("document.querySelector('#net').getAttribute('aria-busy') !== 'true'", timeout=20000); pg.wait_for_timeout(700)
+                    pg.evaluate("t => { document.documentElement.dataset.theme = t; }", theme); pg.wait_for_timeout(150)
+                    pg.screenshot(path=os.path.join(SHOTS, f"net-{name}-{suf}.png"))
+                ctx.close()
         b.close()
     print("MEASURE " + json.dumps(out), flush=True)
     if SHOTS:
