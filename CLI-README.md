@@ -176,11 +176,11 @@ patronus metrics bandwidth
 ### Configuration Management
 
 ```bash
-# Deploy configuration from file
-patronus deploy config.yaml
+# Put a configuration export (patronus config export) into force: replaces the configuration and applies it, undone if it does not apply
+patronus deploy backup.json
 
-# Validate configuration
-patronus validate config.yaml
+# Check that a file is a Patronus configuration export that would import
+patronus validate backup.json
 ```
 
 ## Configuration File Format
@@ -336,7 +336,7 @@ patronus tunnel show hq-branch1
 patronus -v status
 
 # Check configuration
-patronus validate /etc/patronus/config.yaml
+patronus validate backup.json
 ```
 
 ## API Access
@@ -483,8 +483,8 @@ patronus metrics bandwidth
 
 **Configuration errors:**
 ```bash
-# Validate configuration
-patronus validate /etc/patronus/config.yaml
+# Check that a file is a Patronus configuration export that would import
+patronus validate backup.json
 
 # Check syntax
 cat /etc/patronus/config.yaml | yaml-lint
