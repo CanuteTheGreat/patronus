@@ -309,11 +309,23 @@ impl WebSettings {
 /// The effective settings from every layer; `toml_path` None = the bootstrap
 /// file's default location.
 pub async fn resolve(store: Option<&ConfigStore>) -> WebSettings {
-    let path = crate::defaults::default_bootstrap_path();
-    let toml = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut s = WebSettings::default()
-        .overlay(&Layer::from_env())
-        .overlay(&Layer::from_toml(&toml));
+    let mut s = WebSettings::default().overlay(&Layer::from_env());
+    // The database owns these settings once the old file's values are imported (settings::ensure_imported).
+    // With no database (damaged, not open yet) the file is the way back in: last-good snapshot first, then
+    // the file itself, then the built-in defaults.
+    let imported = match store {
+        Some(st) => crate::settings::ensure_imported(st).await.is_ok(),
+        None => false,
+    };
+    if !imported {
+        let lg = crate::settings::last_good_pairs("web.");
+        if lg.iter().any(|(_, v)| !v.is_empty()) {
+            s = s.overlay(&layer_from_pairs(&lg));
+        } else {
+            let path = crate::defaults::default_bootstrap_path();
+            s = s.overlay(&Layer::from_toml(&std::fs::read_to_string(&path).unwrap_or_default()));
+        }
+    }
     if let Some(st) = store {
         s = s.overlay(&Layer::from_store(st).await);
     }

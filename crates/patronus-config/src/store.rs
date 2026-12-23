@@ -153,7 +153,7 @@ pub const MAX_REVISIONS: i64 = 200;
 
 /// Configuration store
 pub struct ConfigStore {
-    db_path: PathBuf,
+    pub(crate) db_path: PathBuf,
     pool: Option<SqlitePool>,
 }
 
@@ -268,6 +268,21 @@ impl ConfigStore {
     /// Save a system configuration value
     pub async fn save_system_config(&self, key: &str, value: &str) -> Result<()> {
         let now = chrono::Utc::now().timestamp();
+        // operator settings (crate::settings::DEFS) also leave a history row: who, when, old value
+        let mut tx = self
+            .pool()?
+            .begin()
+            .await
+            .map_err(db_err("Failed to save system config"))?;
+        let old: Option<String> = if crate::settings::def(key).is_some() {
+            sqlx::query_scalar("SELECT value FROM system_config WHERE key = ?")
+                .bind(key)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_err("Failed to save system config"))?
+        } else {
+            None
+        };
         sqlx::query(
             "INSERT INTO system_config (key, value, updated_at) VALUES (?, ?, ?)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
@@ -275,9 +290,15 @@ impl ConfigStore {
         .bind(key)
         .bind(value)
         .bind(now)
-        .execute(self.pool()?)
+        .execute(&mut *tx)
         .await
         .map_err(db_err("Failed to save system config"))?;
+        if crate::settings::def(key).is_some() {
+            Self::record_setting_change(&mut tx, key, old.as_deref(), Some(value), "api").await?;
+        }
+        tx.commit()
+            .await
+            .map_err(db_err("Failed to save system config"))?;
         Ok(())
     }
 

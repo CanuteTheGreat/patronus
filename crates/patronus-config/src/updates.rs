@@ -258,7 +258,19 @@ pub async fn stored(store: &ConfigStore) -> Vec<(&'static str, String)> {
 
 /// The effective settings from every layer.
 pub async fn resolve(store: Option<&ConfigStore>) -> UpdateSettings {
-    let mut s = UpdateSettings::default().overlay(&Layer::from_toml(&bootstrap_toml()));
+    let mut s = UpdateSettings::default();
+    let imported = match store {
+        Some(st) => crate::settings::ensure_imported(st).await.is_ok(),
+        None => false,
+    };
+    if !imported {
+        let lg = crate::settings::last_good_pairs("update.");
+        if lg.iter().any(|(_, v)| !v.is_empty()) {
+            s = s.overlay(&Layer::from_pairs(&lg));
+        } else {
+            s = s.overlay(&Layer::from_toml(&bootstrap_toml()));
+        }
+    }
     if let Some(st) = store {
         s = s.overlay(&Layer::from_pairs(&stored(st).await));
     }
