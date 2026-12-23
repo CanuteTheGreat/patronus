@@ -619,7 +619,24 @@ pub fn router() -> axum::Router<AppState> {
 // --- page ------------------------------------------------------------------
 
 /// GET /vpn
-pub async fn page(State(state): State<AppState>, user: AuthUser) -> Response {
+pub async fn page(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    user: AuthUser,
+) -> Response {
+    #[cfg(feature = "ui-v2")]
+    if crate::ui2::wants(&state, &headers, &uri, Some(&user.session)).await {
+        let ctx = crate::ui2::shell::Ctx::new(&state, &user.session).await;
+        let body = format!(
+            r#"<div id="vpn" data-page="phones" data-can-modify="{}" aria-busy="true"><div class="muted">Reading the VPN state…</div></div>"#,
+            ctx.can_modify
+        );
+        let mut p = crate::ui2::shell::Page::new("Phones & laptops", "/vpn", body);
+        p.scripts = vec!["vpn-common.js", "vpn-phones.js"];
+        return crate::ui2::shell::page(&ctx, p);
+    }
+    let _ = (&headers, &uri);
     let s = state.vpn.snapshot().await;
     #[allow(unused_mut)]
     let mut t = crate::templates::VpnTemplate {
