@@ -58,7 +58,29 @@ pub struct WifiTemplate {
     pub ap_mode: bool,
 }
 
-pub async fn page(me: crate::auth::AuthUser) -> Response {
+pub async fn page(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    me: crate::auth::AuthUser,
+) -> Response {
+    #[cfg(feature = "ui-v2")]
+    if let Some(r) = crate::routes::api::interfaces::v2_page(
+        &state,
+        &headers,
+        &uri,
+        &me.session,
+        "Wi-Fi & guests",
+        "/wifi",
+        "net-wifi",
+        "net-wifi.js",
+    )
+    .await
+    {
+        return r;
+    }
+    #[cfg(not(feature = "ui-v2"))]
+    let _ = (&state, &headers, &uri);
     crate::routes::pages::render(
         &WifiTemplate {
             page: "wifi",

@@ -1,0 +1,19 @@
+#!/bin/bash
+# lab shim: OpenRC-style service control for a container without an init
+svc=$1; act=$2; pid=/run/lab-$svc.pid
+alive() { [ -f $pid ] && kill -0 "$(cat $pid)" 2>/dev/null; }
+start() {
+  case $svc in
+    dnsmasq) mkdir -p /etc/dnsmasq.d; dnsmasq -C /etc/dnsmasq.conf --conf-dir=/etc/dnsmasq.d,.dpkg-dist --pid-file=$pid --user=root --bind-dynamic >/tmp/lab-$svc.log 2>&1 ;;
+    unbound) unbound -c /etc/unbound/unbound.conf >/tmp/lab-$svc.log 2>&1; pgrep -x unbound | head -1 > $pid ;;
+    *) echo "lab shim: unknown $svc" >&2; return 1 ;;
+  esac
+}
+stop() { alive && kill "$(cat $pid)" 2>/dev/null; sleep 0.3; rm -f $pid; }
+case $act in
+  start) alive || start ;;
+  restart|reload) stop; start ;;
+  stop) stop ;;
+  status) alive && { echo " * status: started"; exit 0; } || { echo " * status: stopped"; exit 3; } ;;
+  *) exit 0 ;;
+esac
