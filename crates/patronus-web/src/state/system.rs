@@ -167,6 +167,11 @@ impl SystemManager {
         Ok(out)
     }
 
+    /// Apply every subsystem from the store (what a revert does), for staged apply.
+    pub async fn apply_all_pub(&self, store: &ConfigStore) -> Result<Vec<String>, String> {
+        self.apply_all(store).await
+    }
+
     async fn apply_all(&self, store: &ConfigStore) -> Result<Vec<String>, String> {
         let mut out = Vec::new();
         for a in &self.appliers {
