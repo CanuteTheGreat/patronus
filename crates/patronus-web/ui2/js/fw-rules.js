@@ -156,6 +156,14 @@
     if (cur && !list.some(function (o) { return o.value === cur; })) list = list.concat([{ value: cur, label: cur }]);
     return list.map(function (o) { return [o.value, o.label]; });
   }
+  /** the interface picker: a checkbox per role, group and port; none ticked = any */
+  function ifaceBoxes(id, cur) {
+    var want = String(cur || 'any').split(',').map(function (x) { return x.trim(); }).filter(Boolean), l = ifaceOpts(cur).filter(function (o) { return o[0] !== 'any'; });
+    var known = l.map(function (o) { return o[0]; });
+    want.forEach(function (w) { if (w !== 'any' && known.indexOf(w) < 0) l.push([w, w]); });
+    return '<div class="row wrap" id="' + id + '" role="group" aria-label="Interfaces">' + l.map(function (o) { var on = want.indexOf(o[0]) >= 0; return '<label class="chip ' + (on ? 'on' : '') + '" style="cursor:pointer"><input type="checkbox" value="' + esc(o[0]) + '"' + (on ? ' checked' : '') + ' style="display:none">' + esc(o[1]) + '</label>'; }).join('') + '</div>';
+  }
+  var readBoxes = function (el, id) { var v = $$('#' + id + ' input:checked', el).map(function (c) { return c.value; }); return v.length ? v.join(',') : 'any'; };
   function editor(r, o) {
     o = o || {}; var isNew = !r; r = r || { name: '', action: 'accept', chain: 'forward', interface: '@lan', interface_out: 'any', ip_version: 'any', protocol: 'any', source: 'any', destination: 'any', port: 'any', schedule: '', description: '', gateway: '', log: false, enabled: true };
     if (o.prefill) Object.keys(o.prefill).forEach(function (k) { r[k] = o.prefill[k]; });
@@ -166,7 +174,7 @@
       FW.field('What is this rule for?', '<input class="in full" id="rf-name" maxlength="80" value="' + esc(r.name) + '" placeholder="Example: Kids devices can reach the printer" data-testid="rf-name">') +
       FW.field('What should happen', '<div class="seg" role="group" aria-label="Action" id="rf-act"><button type="button" data-v="accept" class="' + (act === 'accept' ? 'on' : '') + '">Allow</button><button type="button" data-v="drop" class="' + (act === 'drop' ? 'on' : '') + '">Block (silently)</button><button type="button" data-v="reject" class="' + (act === 'reject' ? 'on' : '') + '">Reject (tell the sender)</button></div>') +
       '<div class="grid g2">' + FW.field('Traffic that is', '<select class="in full" id="rf-chain" data-testid="rf-chain">' + FW.opts([['forward', 'passing through the router'], ['input', 'going to the router itself'], ['output', 'starting at the router']], r.chain) + '</select>') +
-      FW.field('Arriving on', '<select class="in full" id="rf-if" data-testid="rf-if">' + FW.opts(ifaceOpts(r.interface), r.interface) + '</select>') +
+      FW.field('Arriving on', '<div data-testid="rf-if">' + ifaceBoxes('rf-if', r.interface) + '</div>', 'Tick one or more ports, roles or groups. None ticked means any.') +
       FW.field('From (address, network or alias)', '<input class="in full mono" id="rf-src" list="rf-al" value="' + esc(r.source) + '" placeholder="any" data-testid="rf-src">', 'Words like <b>any</b>, an address such as <code>192.168.10.20</code>, a network such as <code>192.168.10.0/24</code>, or an alias name starting with <b>$</b>.') +
       FW.field('To', '<input class="in full mono" id="rf-dst" list="rf-al" value="' + esc(r.destination) + '" placeholder="any" data-testid="rf-dst">') +
       FW.field('Protocol', '<select class="in full" id="rf-proto" data-testid="rf-proto">' + FW.opts([['any', 'Any'], ['tcp', 'TCP'], ['udp', 'UDP'], ['icmp', 'ICMP (ping)'], ['icmpv6', 'ICMPv6']], String(r.protocol).toLowerCase()) + '</select>') +
@@ -179,6 +187,7 @@
       (isNew && FW.caps.hits ? FW.field('Remove it by itself', '<select class="in full" id="rf-exp">' + FW.opts([['', 'Never'], ['1h', 'After 1 hour'], ['1d', 'After 1 day'], ['7d', 'After 7 days']], '') + '</select>', 'Good for “let me try something”.') : '') +
       '<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">More options</summary><div class="grid g2" style="margin-top:10px">' +
       FW.field('Leaving on (through the router only)', '<select class="in full" id="rf-out">' + FW.opts(ifaceOpts(r.interface_out), r.interface_out || 'any') + '</select>') +
+      FW.field('The ports above are where traffic', '<select class="in full" id="rf-dir" data-testid="rf-dir">' + FW.opts([['in', 'arrives'], ['out', 'leaves'], ['any', 'arrives or leaves']], r.direction || 'in') + '</select>', 'For rules that act on either side (floating rules).') +
       FW.field('IP version', '<select class="in full" id="rf-ipv">' + FW.opts([['any', 'Both'], ['ipv4', 'IPv4 only'], ['ipv6', 'IPv6 only']], r.ip_version || 'any') + '</select>') + '</div>' +
       FW.field('Send matching traffic through this gateway', '<input class="in full" id="rf-gw" value="' + esc(r.gateway || '') + '" placeholder="default route">', 'Policy routing: a gateway or group from Network, Routing. Allow rules only.') +
       FW.field('Notes', '<textarea class="in full" id="rf-desc" rows="2">' + esc(r.description || '') + '</textarea>') + '</details>' +
@@ -188,11 +197,13 @@
     var g = function (id) { return $('#' + id, el); };
     var read = function () {
       var ch = g('rf-chain').value;
-      return { name: g('rf-name').value.trim(), action: cur, chain: ch, interface: g('rf-if').value, interface_out: ch === 'forward' ? g('rf-out').value : null, ip_version: g('rf-ipv').value, protocol: g('rf-proto').value,
+      var dir = g('rf-dir').value;
+      return { name: g('rf-name').value.trim(), action: cur, chain: ch, interface: readBoxes(el, 'rf-if'), direction: dir, interface_out: ch === 'forward' && dir === 'in' ? g('rf-out').value : null, ip_version: g('rf-ipv').value, protocol: g('rf-proto').value,
         source: g('rf-src').value.trim() || 'any', destination: g('rf-dst').value.trim() || 'any', port: g('rf-port').value.trim() || 'any', schedule: g('rf-sched').value || null, description: g('rf-desc').value, gateway: g('rf-gw').value.trim() || null, log: g('rf-log').checked, enabled: g('rf-on').checked };
     };
-    var upd = function () { var b = read(); g('rf-sent').innerHTML = FW.sentence(b) + '<div class="muted" style="font-size:12px;margin-top:6px">' + esc(g('rf-if').selectedOptions[0] ? g('rf-if').selectedOptions[0].textContent : '') + ', ' + FW.chainWord(b.chain) + '</div>'; };
+    var upd = function () { var b = read(); g('rf-sent').innerHTML = FW.sentence(b) + '<div class="muted" style="font-size:12px;margin-top:6px">' + esc($$('#rf-if input:checked', el).map(function (c) { return c.parentNode.textContent.trim(); }).join(', ') || 'Any port') + ', ' + FW.chainWord(b.chain) + '</div>'; };
     $$('#rf-act button', el).forEach(function (b) { b.onclick = function () { cur = b.dataset.v; $$('#rf-act button', el).forEach(function (x) { x.classList.toggle('on', x === b); }); upd(); }; });
+    $$('#rf-if input', el).forEach(function (c) { c.addEventListener('change', function () { c.parentNode.classList.toggle('on', c.checked); }); });
     el.addEventListener('input', upd); el.addEventListener('change', upd); upd();
     $('[data-save]', el).onclick = function (ev) {
       var btn = ev.currentTarget, b = read(), er = g('rf-err');

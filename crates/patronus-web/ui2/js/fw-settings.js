@@ -6,8 +6,8 @@
   var S = {};
   function load() {
     FW.loading(root, 'Reading the firewall settings…');
-    return Promise.all([FW.get('/firewall/mgmt-only').catch(function () { return null; }), FW.get('/firewall/wan-guard').catch(function () { return null; }), FW.get('/firewall/hardening').catch(function () { return null; }), FW.get('/firewall/logs?limit=1').catch(function () { return null; }), FW.get('/firewall/rules').catch(function () { return []; }), FW.boot()]).then(function (a) {
-      S.mgmt = a[0]; S.wg = a[1]; S.hd = a[2]; S.logs = a[3]; S.rules = a[4];
+    return Promise.all([FW.get('/firewall/mgmt-only').catch(function () { return null; }), FW.get('/firewall/wan-guard').catch(function () { return null; }), FW.get('/firewall/hardening').catch(function () { return null; }), FW.get('/firewall/logs?limit=1').catch(function () { return null; }), FW.get('/firewall/rules').catch(function () { return []; }), FW.get('/firewall/interface-groups').catch(function () { return null; }), FW.get('/firewall/interfaces').catch(function () { return []; }), FW.boot()]).then(function (a) {
+      S.mgmt = a[0]; S.wg = a[1]; S.hd = a[2]; S.logs = a[3]; S.rules = a[4]; S.groups = a[5]; S.ifs = a[6];
       return FW.caps.hits ? FW.get('/firewall/logs/default-deny').catch(function () { return null; }) : null;
     }).then(function (dd) { S.dd = dd; FW.loaded(root); draw(); FW.pollStaged(); });
   }
@@ -27,14 +27,33 @@
         '<label class="row" style="margin-bottom:6px">' + sw('hs', h.synflood_protect, 'SYN flood protection') + ' Limit floods of new connections (SYN flood protection)</label><div class="grid g2" id="hsx">' + FW.field('Rate', '<input class="in full mono" id="hr" value="' + esc(h.synflood_rate || '') + '" placeholder="25/second">') + FW.field('Burst', '<input class="in full" id="hb" type="number" min="1" value="' + esc(h.synflood_burst || '') + '">') + '</div>' +
         FW.field('Shrink TCP packets to fit (MSS clamp) on', '<input class="in full mono" id="hm" value="' + esc(h.mss_clamp || '') + '" placeholder="@wan">', 'A list like <code>@wan</code> or <code>@wan,wg0</code>. Fixes sites that hang over PPPoE or VPN links. Empty turns it off.') +
         '<label class="row">' + sw('ho', h.drop_ipv4_options, 'Drop IPv4 options') + ' Drop packets that carry IPv4 options</label>', saveBtn('hard')) : '') +
+      (S.groups ? card('groups', 'Interface groups', 'name several ports once, use the name in rules', (S.groups.length ? S.groups.map(function (g) { return '<div class="row wrap" style="padding:6px 0;border-top:1px solid var(--line)" data-testid="group-row"><b class="mono">' + esc(g.name) + '</b><span class="muted grow trunc">' + esc((g.devices && g.devices.length ? g.devices.join(', ') : 'no port yet') + (g.description ? ' · ' + g.description : '')) + '</span>' + (g.used_by && g.used_by.length ? '<span class="st info">used by ' + g.used_by.length + '</span>' : '') + '<button class="btn sm icon ghost" data-act="g-edit" data-n="' + esc(g.name) + '" aria-label="Edit group ' + esc(g.name) + '">' + ic('edit', 'sm') + '</button><button class="btn sm icon ghost" data-act="g-del" data-n="' + esc(g.name) + '" aria-label="Delete group ' + esc(g.name) + '">' + ic('trash', 'sm') + '</button></div>'; }).join('') : '<div class="muted">No groups yet. A group such as “trusted” holds several ports or roles; a rule that names the group follows it when you add a port to it.</div>'), '<button class="btn sm" data-act="g-new"' + dis + ' data-testid="add-group">' + ic('plus', 'sm') + 'Add group</button>') : '') +
       card('log', 'Logging', 'what the live log records', '<label class="row">' + sw('ld', S.logs ? S.logs.log_default_deny : false, 'Log packets the default policy blocks') + ' Log packets the default policy blocks</label>' + (S.dd && S.dd.rate != null ? FW.field('At most this many lines per second', '<input class="in" id="lr" type="number" min="1" max="1000" value="' + S.dd.rate + '" style="width:120px">', 'Keeps a flood of blocked packets from filling the log.') : '<div class="hint" style="margin-top:6px">Lines from individual rules appear only for rules that have “write a line to the live log” switched on.</div>'), saveBtn('log')) +
       '</div></div>' +
       '<div class="hint">Changed something by mistake? System, History lists every version of the configuration with a difference and a restore button.</div>';
     root.querySelectorAll('.toggle').forEach(function (t) { t.onclick = function () { var on = t.getAttribute('aria-checked') !== 'true'; t.setAttribute('aria-checked', on); t.classList.toggle('on', on); }; });
   }
   var on = function (id) { var e = $('#' + id); return e ? e.getAttribute('aria-checked') === 'true' : false; };
+  function groupEditor(g) {
+    var isNew = !g; g = g || { name: '', description: '', members: [] };
+    var opts = (S.ifs || []).filter(function (o) { return o.value !== 'any' && o.value.indexOf('@group:') !== 0; });
+    var body = FW.field('Name', '<input class="in full mono" id="gf-name" maxlength="24" value="' + esc(g.name) + '"' + (isNew ? '' : ' readonly') + ' placeholder="trusted" data-testid="gf-name">', 'A letter, then letters, digits or underscore. In a rule it is written <code>@group:name</code> (the rule editor offers it as a tick box).') +
+      FW.field('Members', '<div class="row wrap" id="gf-m">' + opts.map(function (o) { var on = g.members.indexOf(o.value) >= 0; return '<label class="chip ' + (on ? 'on' : '') + '" style="cursor:pointer"><input type="checkbox" value="' + esc(o.value) + '"' + (on ? ' checked' : '') + ' style="display:none">' + esc(o.label) + '</label>'; }).join('') + '</div>', 'Ports or roles. Roles (like LAN) are looked up when the rules are applied.') + FW.field('Notes', '<input class="in full" id="gf-d" value="' + esc(g.description || '') + '">') + '<div class="formerr" id="gf-err" role="alert"><span></span><div><b>Could not save</b> <span id="gf-errt"></span></div></div>';
+    var d = FW.drawer(isNew ? 'Add an interface group' : 'Group ' + g.name, '', body, '<span class="sp"></span><button class="btn" data-close>Cancel</button><button class="btn pri" data-save data-testid="gf-save">' + (isNew ? 'Add group' : 'Save') + '</button>', { testid: 'group-editor' }), el = d.el;
+    Array.prototype.forEach.call(el.querySelectorAll('#gf-m input'), function (c) { c.onchange = function () { c.parentNode.classList.toggle('on', c.checked); }; });
+    $('[data-save]', el).onclick = function (ev) {
+      var members = Array.prototype.map.call(el.querySelectorAll('#gf-m input:checked'), function (c) { return c.value; }), nm = $('#gf-name', el).value.trim();
+      FW.busy(ev.currentTarget, function () { return FW.save({ method: isNew ? 'POST' : 'PUT', path: '/firewall/interface-groups' + (isNew ? '' : '/' + encodeURIComponent(g.name)), body: { name: nm, description: $('#gf-d', el).value, members: members }, what: 'the group' }); }).then(function (res) { d.close(); FW.saved(res, (isNew ? 'added' : 'saved') + ' group ' + nm); load(); }, function (er) { $('#gf-errt', el).textContent = er.message; $('#gf-err', el).classList.add('show'); });
+    };
+  }
   root.addEventListener('click', function (e) {
     var b = e.target.closest('[data-save]'), a = e.target.closest('[data-act]');
+    if (a && a.dataset.act.indexOf('g-') === 0) {
+      var g = (S.groups || []).filter(function (x) { return x.name === a.dataset.n; })[0];
+      if (a.dataset.act === 'g-new') return groupEditor(null);
+      if (a.dataset.act === 'g-edit' && g) return groupEditor(g);
+      if (a.dataset.act === 'g-del' && g) return P.confirm({ title: 'Delete group ' + g.name + '?', danger: true, ok: 'Delete group', body: g.used_by && g.used_by.length ? 'Rules still use it, so the router will refuse until they stop.' : 'No rule uses it.' }).then(function (y) { if (y) FW.save({ method: 'DELETE', path: '/firewall/interface-groups/' + encodeURIComponent(g.name), what: 'the group' }).then(function (res) { FW.saved(res, 'deleted group ' + g.name); load(); }, function (er) { FW.fail(er, 'Not deleted'); }); });
+    }
     if (a && a.dataset.act === 'reapply') return P.confirm({ title: 'Apply the saved rules again?', ok: 'Apply again', body: 'Re-renders the firewall from the saved configuration and loads it. Use it if the live rules and the list ever disagree. Connections stay up.' }).then(function (y) { if (y) FW.busy(a, function () { return P.api.json('/api/firewall/rules/apply', { method: 'POST', body: {} }); }).then(function (r) { r.ok ? P.toast('The saved rules were loaded again.') : FW.fail(new Error(FW.msg(r)), 'Not applied'); }); });
     if (!b) return; var k = b.dataset.save, req;
     if (k === 'mgmt') req = { method: 'PUT', path: '/firewall/mgmt-only', body: { enabled: on('mg') }, w: 'management-network-only ' + (on('mg') ? 'on' : 'off') };

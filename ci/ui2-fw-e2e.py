@@ -102,6 +102,7 @@ def run(pw, name):
     page.click("[data-testid=add-rule]")
     page.wait_for_selector("[data-testid=rule-editor]")
     check("add rule: drawer opens with a live sentence", "Allow" in page.inner_text("[data-testid=rule-sentence]"))
+    check("add rule: interfaces are tick boxes, direction is under More options", page.locator("[data-testid=rf-if] input").count() >= 2 and page.locator("[data-testid=rf-dir]").count() == 1)
     page.fill("[data-testid=rf-name]", f"{tag} printer")
     page.select_option("[data-testid=rf-proto]", "tcp")
     page.fill("[data-testid=rf-src]", "192.168.77.0/24"); page.fill("[data-testid=rf-dst]", "192.168.88.5"); page.fill("[data-testid=rf-port]", "9100")
@@ -276,6 +277,12 @@ def run(pw, name):
     page.select_option("#hi", "reject"); page.click("[data-testid=save-hard]")
     check("settings: save reports", toast(page, "saved hardening"), "no toast")
     page.select_option("#hi", "drop"); page.click("[data-testid=save-hard]"); toast(page, "saved hardening")
+    page.click("[data-testid=add-group]"); page.wait_for_selector("[data-testid=group-editor]")
+    page.fill("[data-testid=gf-name]", f"g{tag}"); page.click("[data-testid=gf-save]")
+    check("interface group: add reports", toast(page, "added group"), "no toast"); ready(page, "firewall-settings")
+    check("interface group: listed", page.locator(f"[data-testid=group-row]:has-text('g{tag}')").count() == 1)
+    page.locator(f"[data-testid=group-row]:has-text('g{tag}') [data-act=g-del]").click(); page.wait_for_selector("[data-testid=confirm]"); page.click("[data-testid=confirm] [data-yes]")
+    check("interface group: delete reports", toast(page, "deleted group"), "no toast"); ready(page, "firewall-settings")
     theme(page, "dark"); shot(page, f"{name}-settings-dark"); theme(page, "light"); shot(page, f"{name}-settings-light"); theme(page, "dark")
 
     # ---- CONNECTIONS -----------------------------------------------------------------------------------------------------

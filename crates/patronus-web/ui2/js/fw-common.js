@@ -95,7 +95,7 @@
 
   /** the body PUT/POST wants, made from an item of GET /firewall/rules */
   FW.ruleBody = function (r, over) {
-    var b = { name: r.name, action: String(r.action).toLowerCase(), chain: r.chain, interface: r.interface, interface_out: r.chain === 'forward' ? (r.interface_out || 'any') : null,
+    var b = { name: r.name, action: String(r.action).toLowerCase(), chain: r.chain, interface: r.interface, direction: r.direction || 'in', interface_out: r.chain === 'forward' && (r.direction || 'in') === 'in' ? (r.interface_out || 'any') : null,
       ip_version: r.ip_version, protocol: r.protocol, source: r.source, destination: r.destination, port: r.port, schedule: r.schedule || null,
       description: r.description, gateway: r.gateway || null, log: !!r.log, enabled: !!r.enabled };
     Object.keys(over || {}).forEach(function (k) { b[k] = over[k]; });
