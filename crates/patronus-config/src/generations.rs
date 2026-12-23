@@ -1071,6 +1071,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_staged_batch_is_one_generation_and_arming_comes_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("batch.db");
+        let s = ConfigStore::open(&path).await.unwrap();
+        let prev = s.snapshot("web", "before staged apply").await.unwrap();
+        // armed BEFORE any change: the deadline and the way back exist already
+        let armed = s.arm_pending(prev, 60, "alice").await.unwrap();
+        assert_eq!(armed.previous, prev);
+        assert_eq!(armed.generation, prev);
+        assert!(
+            s.arm_pending(prev, 60, "alice").await.is_err(),
+            "a second pending is refused"
+        );
+        // two managers each snapshot and write; inside the batch it is one change set
+        BATCH
+            .scope((), async {
+                for k in ["one", "two"] {
+                    s.snapshot("web", &format!("change {k}")).await.unwrap();
+                    s.save_system_config(&format!("test.batch.{k}"), "x")
+                        .await
+                        .unwrap();
+                }
+            })
+            .await;
+        s.end_batch().await.unwrap();
+        // the process dies here: nothing but the store survives, and the store says what to do
+        s.close().await;
+        let s = ConfigStore::open(&path).await.unwrap();
+        let p = s.finish_armed().await.unwrap().expect("something changed");
+        assert_eq!(p.previous, prev);
+        assert!(p.generation > prev);
+        let g = s.generations().await.unwrap();
+        assert_eq!(
+            g.iter().filter(|x| x.id > prev).count(),
+            1,
+            "two changes, one generation"
+        );
+        // the deadline passes: previous comes back
+        s.expire_pending_now().await.unwrap();
+        s.revert_pending_store("commit-confirm", "not confirmed in time")
+            .await
+            .unwrap();
+        assert!(s
+            .load_system_config("test.batch.one")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(s
+            .load_system_config("test.batch.two")
+            .await
+            .unwrap()
+            .is_none());
+        // armed and nothing changed: nothing to confirm
+        let prev2 = s.snapshot("web", "again").await.unwrap();
+        s.arm_pending(prev2, 60, "alice").await.unwrap();
+        assert!(s.finish_armed().await.unwrap().is_none());
+        assert!(s.pending().await.unwrap().is_none());
+        // bad times are refused
+        assert!(s.arm_pending(prev2, 5, "alice").await.is_err());
+    }
+
+    #[tokio::test]
     async fn pending_is_refused_for_a_change_that_changed_nothing_and_bad_minutes() {
         let s = ConfigStore::open_in_memory().await.unwrap();
         let prev = s.snapshot("web", "before nothing").await.unwrap();
