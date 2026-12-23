@@ -237,8 +237,119 @@ pub async fn get_rule(State(state): State<AppState>, Path(id): Path<u32>) -> Res
     }
 }
 
+/// The JSON fields a rule body may carry (the fields of [`FirewallRule`]).
+const RULE_FIELDS: &[&str] = &[
+    "id",
+    "name",
+    "chain",
+    "action",
+    "interface",
+    "interface_out",
+    "protocol",
+    "source",
+    "destination",
+    "port",
+    "description",
+    "enabled",
+    "log",
+    "schedule",
+    "ip_version",
+    "gateway",
+    "before",
+];
+
+/// Rule options other firewalls have and Patronus cannot enforce yet. Said by name, so the message tells the admin what to do.
+fn unsupported_option(key: &str) -> bool {
+    let k = key.to_ascii_lowercase().replace(['-', ' '], "_");
+    [
+        "tcp_flags",
+        "tcpflags",
+        "flags",
+        "icmp_type",
+        "icmptype",
+        "icmp_code",
+        "icmp6_type",
+        "dscp",
+        "tos",
+        "vlan_pcp",
+        "ttl",
+        "state",
+        "states",
+        "state_type",
+        "statetype",
+        "keep_state",
+        "max_states",
+        "max_src_nodes",
+        "max_src_conn",
+        "max_src_states",
+        "synproxy",
+        "sloppy",
+        "adaptive_timeouts",
+        "source_port",
+        "sport",
+        "negate",
+        "not",
+        "quick",
+    ]
+    .contains(&k.as_str())
+}
+
+/// Parse a rule body and refuse any field that is not one of ours. serde drops unknown fields silently, which stored a rule that did
+/// something other than it said: `tcp_flags: "syn"`, an ICMP type, a DSCP or state options were accepted and ignored, so the rule
+/// matched far more traffic than the admin wrote (audit 2026-12-22, FW-017/019/020).
+fn strict_rule(body: serde_json::Value) -> Result<FirewallRule, Response> {
+    let bad = |msg: String| {
+        Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": msg })),
+        )
+            .into_response())
+    };
+    if let Some(o) = body.as_object() {
+        let unknown: Vec<&String> = o
+            .keys()
+            .filter(|k| !RULE_FIELDS.contains(&k.as_str()))
+            .collect();
+        if !unknown.is_empty() {
+            let (opts, other): (Vec<&String>, Vec<&String>) =
+                unknown.into_iter().partition(|k| unsupported_option(k));
+            let mut msg = String::from("Invalid rule: ");
+            if !opts.is_empty() {
+                let names: Vec<&str> = opts.iter().map(|k| k.as_str()).collect();
+                msg.push_str(&format!(
+                    "the rule option{} {} {} not supported. Patronus cannot match on {} yet, so the rule would match more traffic than you wrote. Remove {}",
+                    if names.len() > 1 { "s" } else { "" },
+                    names.join(", "),
+                    if names.len() > 1 { "are" } else { "is" },
+                    if names.len() > 1 { "them" } else { "it" },
+                    if names.len() > 1 { "them" } else { "it" },
+                ));
+                msg.push_str(". ");
+            }
+            if !other.is_empty() {
+                let names: Vec<&str> = other.iter().map(|k| k.as_str()).collect();
+                msg.push_str(&format!(
+                    "unknown field{} {} (a rule has: {})",
+                    if names.len() > 1 { "s" } else { "" },
+                    names.join(", "),
+                    RULE_FIELDS.join(", ")
+                ));
+            }
+            return bad(msg.trim_end().to_string());
+        }
+    }
+    serde_json::from_value(body).or_else(|e| bad(format!("Invalid rule: {e}")))
+}
+
 /// POST /api/firewall/rules
-pub async fn add_rule(State(state): State<AppState>, Json(rule): Json<FirewallRule>) -> Response {
+pub async fn add_rule(
+    State(state): State<AppState>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let rule = match strict_rule(body) {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
     match state.firewall.add_rule(rule).await {
         Ok(id) => (
             StatusCode::CREATED,
@@ -265,8 +376,12 @@ pub async fn add_rule(State(state): State<AppState>, Json(rule): Json<FirewallRu
 pub async fn update_rule(
     State(state): State<AppState>,
     Path(id): Path<u32>,
-    Json(rule): Json<FirewallRule>,
+    Json(body): Json<serde_json::Value>,
 ) -> Response {
+    let rule = match strict_rule(body) {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
     match state.firewall.update_rule(id, rule).await {
         Ok(_) => Json(serde_json::json!({
             "message": "Rule updated successfully"
@@ -856,4 +971,57 @@ pub fn router() -> axum::Router<AppState> {
             put(update_schedule).delete(delete_schedule),
         )
         .route("/firewall/interfaces", get(list_interfaces))
+}
+
+#[cfg(test)]
+mod strict_rule_tests {
+    use super::*;
+
+    fn body(extra: &str) -> serde_json::Value {
+        serde_json::from_str(&format!(
+            r#"{{"name":"r","action":"drop","interface":"@lan","chain":"forward","protocol":"tcp","port":"80"{extra}}}"#
+        ))
+        .unwrap()
+    }
+
+    async fn msg(r: Response) -> (StatusCode, String) {
+        let st = r.status();
+        let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        (st, String::from_utf8_lossy(&b).into_owned())
+    }
+
+    #[test]
+    fn a_plain_rule_is_accepted() {
+        assert!(strict_rule(body("")).is_ok());
+        assert!(strict_rule(body(r#","log":true,"before":3,"ip_version":"ipv4""#)).is_ok());
+    }
+
+    #[tokio::test]
+    async fn options_patronus_cannot_enforce_are_refused_by_name() {
+        for opt in [
+            r#","tcp_flags":"syn""#,
+            r#","icmp_type":"echo-request""#,
+            r#","dscp":"cs1""#,
+            r#","max_states":100"#,
+            r#","state_type":"synproxy""#,
+        ] {
+            let Err(r) = strict_rule(body(opt)) else {
+                panic!("{opt} was accepted")
+            };
+            let (st, m) = msg(r).await;
+            let key = opt.split('"').nth(1).unwrap();
+            assert_eq!(st, StatusCode::BAD_REQUEST);
+            assert!(m.contains(key) && m.contains("not supported"), "{m}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_misspelt_field_is_refused_too() {
+        let Err(r) = strict_rule(body(r#","dport":"443""#)) else {
+            panic!("accepted")
+        };
+        let (st, m) = msg(r).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert!(m.contains("unknown field") && m.contains("dport"), "{m}");
+    }
 }
