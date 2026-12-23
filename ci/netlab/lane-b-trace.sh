@@ -176,7 +176,7 @@ nl_web_start "$DB"
 nl_login
 
 echo "=== hit counters exist and count"
-nl_assert_nft_has "#d-forward" "#d-input"
+NL_NFT_RAW=1 nl_assert_nft_has "#d-forward" "#d-input"
 nl_api GET /firewall/rules
 python3 - "$NL_OUT" <<'PY'
 import json, sys
