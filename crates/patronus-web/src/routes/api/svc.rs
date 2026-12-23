@@ -58,6 +58,10 @@ async fn page(
     {
         return axum::response::Redirect::to(&format!("/vpn/other#{slug}")).into_response();
     }
+    #[cfg(feature = "ui-v2")]
+    if slug == "ids" && crate::ui2::wants(&state, &headers, &uri, Some(&me.session)).await {
+        return axum::response::Redirect::to("/system/ids").into_response();
+    }
     let _ = (&state, &headers, &uri);
     let Some(m) = patronus_network::svc::find(&slug) else {
         if slug == "guest" {

@@ -378,7 +378,15 @@ pub async fn monitoring(
 
 /// System page: host facts, users, backups, services.
 /// Diagnostics page (static shell; the tools run through `/api/system/diag`).
-pub async fn diagnostics(me: crate::auth::AuthUser) -> Response {
+pub async fn diagnostics(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    me: crate::auth::AuthUser,
+) -> Response {
+    if crate::ui2::wants(&state, &headers, &uri, Some(&me.session)).await {
+        return axum::response::Redirect::to("/system/diagnostics").into_response();
+    }
     let t = crate::templates::DiagnosticsTemplate {
         page: "diagnostics",
         is_admin: me.session.role.is_admin(),
@@ -392,7 +400,15 @@ pub async fn diagnostics(me: crate::auth::AuthUser) -> Response {
     }
 }
 
-pub async fn system(State(state): State<AppState>, me: crate::auth::AuthUser) -> Response {
+pub async fn system(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    me: crate::auth::AuthUser,
+) -> Response {
+    if crate::ui2::wants(&state, &headers, &uri, Some(&me.session)).await {
+        return axum::response::Redirect::to("/system/general").into_response();
+    }
     let users = crate::routes::api::system::users(&state).await;
     let me_two_factor = users
         .iter()

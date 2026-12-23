@@ -52,7 +52,15 @@ mod built {
         pub is_admin: bool,
     }
 
-    pub async fn page(me: crate::auth::AuthUser) -> Response {
+    pub async fn page(
+        State(state): State<AppState>,
+        headers: axum::http::HeaderMap,
+        uri: axum::http::Uri,
+        me: crate::auth::AuthUser,
+    ) -> Response {
+        if crate::ui2::wants(&state, &headers, &uri, Some(&me.session)).await {
+            return axum::response::Redirect::to("/system/packages").into_response();
+        }
         let t = PackagesTemplate {
             page: "packages",
             is_admin: me.session.role.is_admin(),

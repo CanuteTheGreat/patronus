@@ -261,7 +261,15 @@ struct SystemLogTemplate {
     has_boot_archive: bool,
 }
 
-async fn page(me: AuthUser) -> Response {
+async fn page(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    me: AuthUser,
+) -> Response {
+    if crate::ui2::wants(&state, &headers, &uri, Some(&me.session)).await {
+        return axum::response::Redirect::to("/system/logs").into_response();
+    }
     match (SystemLogTemplate {
         page: "logs",
         is_admin: me.session.role.is_admin(),
