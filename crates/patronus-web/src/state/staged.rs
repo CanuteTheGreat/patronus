@@ -53,10 +53,7 @@ pub fn is_stageable(method: &str, path: &str) -> bool {
         "rules/hits/reset",
         "rules/apply",
     ];
-    if never.iter().any(|n| rest == *n) || rest.starts_with("logs") {
-        return false;
-    }
-    true
+    !(never.contains(&rest) || rest.starts_with("logs"))
 }
 
 /// A plain sentence for the list ("Add rule 'Allow SSH'").
@@ -159,18 +156,14 @@ pub async fn add(
         ));
     }
     let p = pool(store).await?;
-    let seq: i64 = sqlx::query("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM staged_changes WHERE username = ?")
-        .bind(user)
-        .fetch_one(p)
-        .await
-        .map_err(|e| e.to_string())?
-        .get("n");
-    let base = store
-        .live_generation()
-        .await
-        .ok()
-        .flatten()
-        .map(|g| g.id);
+    let seq: i64 =
+        sqlx::query("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM staged_changes WHERE username = ?")
+            .bind(user)
+            .fetch_one(p)
+            .await
+            .map_err(|e| e.to_string())?
+            .get("n");
+    let base = store.live_generation().await.ok().flatten().map(|g| g.id);
     let r = sqlx::query(
         "INSERT INTO staged_changes (username, seq, method, path, query, body, content_type, label, base_generation, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -281,9 +274,18 @@ pub fn touched(diff: &Value) -> Vec<(String, String)> {
         .cloned()
         .unwrap_or_default()
     {
-        let table = t.get("table").and_then(Value::as_str).unwrap_or("").to_string();
+        let table = t
+            .get("table")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         for k in ["added", "removed", "changed"] {
-            for r in t.get(k).and_then(Value::as_array).cloned().unwrap_or_default() {
+            for r in t
+                .get(k)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+            {
                 if let Some(key) = r.get("key").and_then(Value::as_str) {
                     out.push((table.clone(), key.to_string()));
                 }
@@ -303,8 +305,11 @@ pub async fn shadow_run(live: &ConfigStore, items: &[Item], actor: &str) -> Resu
             .await
             .map_err(|e| e.to_string())?,
     );
-    scratch.import_checked(&before).await.map_err(|e| e.to_string())?;
-    let mut state = crate::AppState::new(
+    scratch
+        .import_checked(&before)
+        .await
+        .map_err(|e| e.to_string())?;
+    let state = crate::AppState::new(
         scratch.clone(),
         std::sync::Arc::new(crate::state::firewall::DryApplier),
     )
@@ -323,7 +328,13 @@ pub async fn shadow_run(live: &ConfigStore, items: &[Item], actor: &str) -> Resu
     let mut steps = Vec::new();
     let mut prev = scratch.export_json().await.map_err(|e| e.to_string())?;
     for it in items {
-        let (status, text) = replay_on(&app, it, &format!("{}={cookie}", crate::auth::SESSION_COOKIE), None).await;
+        let (status, text) = replay_on(
+            &app,
+            it,
+            &format!("{}={cookie}", crate::auth::SESSION_COOKIE),
+            None,
+        )
+        .await;
         let ok = (200..300).contains(&status);
         let now = scratch.export_json().await.map_err(|e| e.to_string())?;
         let d = gendiff::diff_docs(&prev, &now, &keys);
@@ -386,16 +397,13 @@ pub async fn replay_on(
     if let Some(p) = peer {
         req.extensions_mut().insert(axum::extract::ConnectInfo(p));
     }
-    match app.clone().oneshot(req).await {
-        Ok(res) => {
-            let status = res.status().as_u16();
-            let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
-                .await
-                .unwrap_or_default();
-            (status, String::from_utf8_lossy(&bytes).into_owned())
-        }
-        Err(e) => (500, e.to_string()),
-    }
+    // the router's error type is Infallible: an answer always comes back
+    let Ok(res) = app.clone().oneshot(req).await;
+    let status = res.status().as_u16();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap_or_default();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Marks a call as a replay: the stage layer lets it through whatever it carries.
@@ -414,16 +422,31 @@ pub fn sentences(diff: &Value) -> Vec<String> {
     {
         let table = t.get("table").and_then(Value::as_str).unwrap_or("");
         let nice = nice_table(table);
-        for r in t.get("added").and_then(Value::as_array).cloned().unwrap_or_default() {
+        for r in t
+            .get("added")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+        {
             if row_label(&r).contains("setup.completed") {
                 continue; // a housekeeping flag, not something the person changed
             }
             out.push(format!("Adds {nice} {}", row_label(&r)));
         }
-        for r in t.get("removed").and_then(Value::as_array).cloned().unwrap_or_default() {
+        for r in t
+            .get("removed")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+        {
             out.push(format!("Removes {nice} {}", row_label(&r)));
         }
-        for r in t.get("changed").and_then(Value::as_array).cloned().unwrap_or_default() {
+        for r in t
+            .get("changed")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+        {
             let fields: Vec<String> = r
                 .get("fields")
                 .and_then(Value::as_array)
@@ -436,11 +459,7 @@ pub fn sentences(diff: &Value) -> Vec<String> {
                     if f.get("secret").is_some() {
                         format!("{name} (secret changed)")
                     } else {
-                        format!(
-                            "{name}: {} to {}",
-                            short(f.get("from")),
-                            short(f.get("to"))
-                        )
+                        format!("{name}: {} to {}", short(f.get("from")), short(f.get("to")))
                     }
                 })
                 .collect();
@@ -496,8 +515,12 @@ pub fn conflicts(
 ) -> Vec<Value> {
     let mut out = Vec::new();
     for (it, st) in items.iter().zip(steps) {
-        let Some(bg) = it.base_generation else { continue };
-        let Some(base) = base_docs.get(&bg) else { continue };
+        let Some(bg) = it.base_generation else {
+            continue;
+        };
+        let Some(base) = base_docs.get(&bg) else {
+            continue;
+        };
         let mine: BTreeSet<(String, String)> = st
             .touches
             .iter()
@@ -601,7 +624,10 @@ pub fn risk(path: &PathFacts, items: &[Item], steps: &[Step]) -> Risk {
             {
                 bump(
                     "maybe",
-                    format!("{}: a rule above the one that lets you in could now win", it.label),
+                    format!(
+                        "{}: a rule above the one that lets you in could now win",
+                        it.label
+                    ),
                     &mut level,
                 )
             }
@@ -633,7 +659,11 @@ pub fn risk(path: &PathFacts, items: &[Item], steps: &[Step]) -> Risk {
         if !st.ok {
             bump(
                 "maybe",
-                format!("{}: does not apply cleanly ({})", it.label, st.error.clone().unwrap_or_default()),
+                format!(
+                    "{}: does not apply cleanly ({})",
+                    it.label,
+                    st.error.clone().unwrap_or_default()
+                ),
                 &mut level,
             );
         }
@@ -683,30 +713,74 @@ pub async fn run_checks(web_port: u16) -> Vec<Check> {
     let mut out = Vec::new();
     let t = Duration::from_secs(4);
     let router = match timeout(t, TcpStream::connect(("127.0.0.1", web_port))).await {
-        Ok(Ok(_)) => Check { name: "router", ok: true, detail: format!("the web service answers on port {web_port}") },
-        Ok(Err(e)) => Check { name: "router", ok: false, detail: format!("the web service does not answer: {e}") },
-        Err(_) => Check { name: "router", ok: false, detail: "the web service did not answer in time".into() },
+        Ok(Ok(_)) => Check {
+            name: "router",
+            ok: true,
+            detail: format!("the web service answers on port {web_port}"),
+        },
+        Ok(Err(e)) => Check {
+            name: "router",
+            ok: false,
+            detail: format!("the web service does not answer: {e}"),
+        },
+        Err(_) => Check {
+            name: "router",
+            ok: false,
+            detail: "the web service did not answer in time".into(),
+        },
     };
     out.push(router);
     let net = std::env::var("PATRONUS_CHECK_INTERNET").unwrap_or_else(|_| "1.1.1.1:443".into());
     if net != "off" {
         let r = timeout(t, TcpStream::connect(net.clone())).await;
         out.push(match r {
-            Ok(Ok(_)) => Check { name: "internet", ok: true, detail: format!("reached {net}") },
-            Ok(Err(e)) => Check { name: "internet", ok: false, detail: format!("could not reach {net}: {e}") },
-            Err(_) => Check { name: "internet", ok: false, detail: format!("{net} did not answer in time") },
+            Ok(Ok(_)) => Check {
+                name: "internet",
+                ok: true,
+                detail: format!("reached {net}"),
+            },
+            Ok(Err(e)) => Check {
+                name: "internet",
+                ok: false,
+                detail: format!("could not reach {net}: {e}"),
+            },
+            Err(_) => Check {
+                name: "internet",
+                ok: false,
+                detail: format!("{net} did not answer in time"),
+            },
         });
     }
     let dns = std::env::var("PATRONUS_CHECK_DNS").unwrap_or_else(|_| "example.com".into());
     if dns != "off" {
-        let r = timeout(Duration::from_secs(5), tokio::net::lookup_host((dns.as_str(), 443))).await;
+        let r = timeout(
+            Duration::from_secs(5),
+            tokio::net::lookup_host((dns.as_str(), 443)),
+        )
+        .await;
         out.push(match r {
             Ok(Ok(a)) => {
                 let n = a.count();
-                Check { name: "dns", ok: n > 0, detail: if n > 0 { format!("{dns} resolves") } else { format!("{dns} has no address") } }
+                Check {
+                    name: "dns",
+                    ok: n > 0,
+                    detail: if n > 0 {
+                        format!("{dns} resolves")
+                    } else {
+                        format!("{dns} has no address")
+                    },
+                }
             }
-            Ok(Err(e)) => Check { name: "dns", ok: false, detail: format!("{dns} does not resolve: {e}") },
-            Err(_) => Check { name: "dns", ok: false, detail: format!("resolving {dns} timed out") },
+            Ok(Err(e)) => Check {
+                name: "dns",
+                ok: false,
+                detail: format!("{dns} does not resolve: {e}"),
+            },
+            Err(_) => Check {
+                name: "dns",
+                ok: false,
+                detail: format!("resolving {dns} timed out"),
+            },
         });
     }
     out
@@ -752,13 +826,23 @@ mod tests {
             label("POST", "/api/firewall/rules", r#"{"name":"Allow SSH"}"#),
             "Add firewall rule 'Allow SSH'"
         );
-        assert_eq!(label("DELETE", "/api/firewall/rules/7", ""), "Delete firewall rule 7");
-        assert_eq!(label("PUT", "/api/firewall/mgmt-only", "{}"), "Change the management-network-only setting");
+        assert_eq!(
+            label("DELETE", "/api/firewall/rules/7", ""),
+            "Delete firewall rule 7"
+        );
+        assert_eq!(
+            label("PUT", "/api/firewall/mgmt-only", "{}"),
+            "Change the management-network-only setting"
+        );
     }
 
     #[test]
     fn a_check_that_passed_before_and_fails_now_is_a_regression() {
-        let c = |n, ok| Check { name: n, ok, detail: String::new() };
+        let c = |n, ok| Check {
+            name: n,
+            ok,
+            detail: String::new(),
+        };
         let r = regressions(
             &[c("router", true), c("internet", false), c("dns", true)],
             &[c("router", true), c("internet", false), c("dns", false)],
@@ -778,13 +862,37 @@ mod tests {
             trace: Some(json!({"decided_by": {"kind": "rule", "id": 7}})),
         };
         let it = |m: &str, p: &str| Item {
-            id: 1, username: "a".into(), seq: 1, method: m.into(), path: p.into(), query: String::new(),
-            body: String::new(), content_type: String::new(), label: label(m, p, ""), base_generation: None, created_at: 0,
+            id: 1,
+            username: "a".into(),
+            seq: 1,
+            method: m.into(),
+            path: p.into(),
+            query: String::new(),
+            body: String::new(),
+            content_type: String::new(),
+            label: label(m, p, ""),
+            base_generation: None,
+            created_at: 0,
         };
-        let st = Step { id: 1, label: String::new(), status: 200, ok: true, error: None, touches: vec![] };
-        let r = risk(&facts, &[it("DELETE", "/api/firewall/rules/7")], &[st.clone()]);
+        let st = Step {
+            id: 1,
+            label: String::new(),
+            status: 200,
+            ok: true,
+            error: None,
+            touches: vec![],
+        };
+        let r = risk(
+            &facts,
+            &[it("DELETE", "/api/firewall/rules/7")],
+            std::slice::from_ref(&st),
+        );
         assert_eq!(r.level, "yes");
-        let r = risk(&facts, &[it("DELETE", "/api/firewall/rules/8")], &[st.clone()]);
+        let r = risk(
+            &facts,
+            &[it("DELETE", "/api/firewall/rules/8")],
+            std::slice::from_ref(&st),
+        );
         assert_eq!(r.level, "maybe");
         let r = risk(&facts, &[it("POST", "/api/firewall/aliases")], &[st]);
         assert_eq!(r.level, "no");
