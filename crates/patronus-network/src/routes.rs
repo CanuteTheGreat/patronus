@@ -74,6 +74,10 @@ pub const DEFAULT_TABLE: u32 = 4250;
 pub const RULE_PREF_MAIN: u32 = 31000;
 pub const RULE_PREF_POLICY: u32 = 31100;
 pub const RULE_PREF_TABLE: u32 = 31900;
+/// Reply-routing rules (`fwmark N<<24/0xff000000`): `RULE_PREF_REPLY` + the uplink number, so adding a
+/// policy gateway never renumbers them (a delete-then-add of a live rule would open a window in which
+/// a reply takes the default route).
+pub const RULE_PREF_REPLY: u32 = 31500;
 /// Priorities Patronus owns (rules outside are never touched).
 const RULE_PREFS: std::ops::RangeInclusive<u32> = 31000..=31999;
 const MAIN_TABLE: u32 = 254;
@@ -273,6 +277,8 @@ pub struct RoutingConfig {
     /// `(gateway, address)` of every enabled extra probe (tcp/dns target, or
     /// an http URL with an IP literal): pinned to its gateway like a monitor IP.
     pub probe_targets: Vec<(String, IpAddr)>,
+    /// Uplinks with reply routing (`patronus_config::policy::reply_wans`).
+    pub reply: Vec<patronus_config::policy::ReplyWan>,
 }
 
 impl RoutingConfig {
@@ -429,6 +435,7 @@ pub async fn load(store: &ConfigStore) -> Result<RoutingConfig> {
         .filter_map(|p| Some((p.gateway.clone(), probe_address(&p)?)))
         .collect();
     c.marks = patronus_config::policy::policy_marks(store).await?;
+    c.reply = patronus_config::policy::reply_wans(store).await?;
     let setting = |v: Option<String>| v.filter(|s| !s.trim().is_empty());
     c.default4 = setting(store.load_system_config(DEFAULT_GW4_KEY).await?);
     c.default6 = setting(store.load_system_config(DEFAULT_GW6_KEY).await?);
@@ -2199,6 +2206,50 @@ pub fn desired(
     d
 }
 
+/// Reply routing: one table per uplink (numbered like its mark) holding the default route
+/// through that uplink's own gateway, per family. A static gateway comes from the interface
+/// row; a DHCP / PPPoE / RA gateway is read from the default route the kernel learned on the
+/// device, so a gateway that changes address is followed at the next apply (the gateway monitor
+/// re-applies when it changes). An uplink without a gateway in a family gets no table for it.
+pub fn reply_routes(cfg: &RoutingConfig, k: &KernelState) -> Vec<KRoute> {
+    let mut out = Vec::new();
+    for w in &cfg.reply {
+        for v6 in [false, true] {
+            let fixed = if v6 { &w.gateway6 } else { &w.gateway4 };
+            let hop = match fixed.as_deref().and_then(|g| g.parse::<IpAddr>().ok()) {
+                Some(ip) if ip.is_ipv6() == v6 => Some(Hop {
+                    via: Some(ip.to_string()),
+                    dev: Some(w.dev.clone()),
+                    weight: 1,
+                }),
+                _ => k
+                    .default_routes
+                    .iter()
+                    .filter(|d| {
+                        d.dev == w.dev && d.v6 == v6 && !OUR_PROTOS.contains(&d.protocol.as_str())
+                    })
+                    .min_by_key(|d| d.metric)
+                    .map(|d| Hop {
+                        via: d.gateway.clone(),
+                        dev: Some(w.dev.clone()),
+                        weight: 1,
+                    }),
+            };
+            if let Some(h) = hop {
+                out.push(KRoute {
+                    v6,
+                    dst: "default".into(),
+                    metric: DEFAULT_METRIC,
+                    proto: DEFAULT_PROTO.into(),
+                    table: w.mark,
+                    hops: vec![h],
+                });
+            }
+        }
+    }
+    out
+}
+
 /// The `ip` calls that turn `have` (our routes in the kernel) into `want`:
 /// replacements first (no gap while a default route moves), then removals.
 pub fn diff(want: &[KRoute], have: &[KRoute]) -> Vec<Vec<String>> {
@@ -2227,6 +2278,8 @@ pub struct KRule {
     pub table: String,
     pub suppress: Option<u64>,
     pub fwmark: Option<u32>,
+    /// Mask of the mark (`fwmark 0x1000000/0xff000000`); None = the whole mark.
+    pub fwmask: Option<u32>,
 }
 
 impl KRule {
@@ -2239,7 +2292,13 @@ impl KRule {
             &self.pref.to_string(),
         ]);
         if let Some(m) = self.fwmark {
-            a.extend(argv(&["fwmark", &format!("{m:#x}")]));
+            a.extend(argv(&[
+                "fwmark",
+                &match self.fwmask {
+                    Some(k) => format!("{m:#x}/{k:#x}"),
+                    None => format!("{m:#x}"),
+                },
+            ]));
         }
         a.extend(argv(&["lookup", &self.table]));
         if let Some(sp) = self.suppress {
@@ -2247,6 +2306,12 @@ impl KRule {
         }
         a
     }
+}
+
+fn parse_mark(m: &str) -> Option<u32> {
+    m.strip_prefix("0x")
+        .and_then(|h| u32::from_str_radix(h, 16).ok())
+        .or_else(|| m.parse().ok())
 }
 
 /// Parse `ip -j rule show`, keeping only the priorities Patronus owns.
@@ -2275,13 +2340,20 @@ pub fn parse_rules(json: &str, v6: bool) -> Result<Vec<KRule>> {
                     .or_else(|| r.get("suppress_prefixlength"))
                     .and_then(Value::as_u64),
                 fwmark: match r.get("fwmark") {
-                    Some(Value::String(m)) => m
-                        .strip_prefix("0x")
-                        .and_then(|h| u32::from_str_radix(h, 16).ok())
-                        .or_else(|| m.parse().ok()),
+                    Some(Value::String(m)) => parse_mark(m.split('/').next().unwrap_or("")),
                     Some(Value::Number(n)) => n.as_u64().map(|n| n as u32),
                     _ => None,
                 },
+                // iproute2 prints the mask as its own `fwmask` field; older/other builds as `mark/mask`
+                fwmask: match (r.get("fwmask"), r.get("fwmark")) {
+                    (Some(Value::String(k)), _) => parse_mark(k),
+                    (Some(Value::Number(n)), _) => n.as_u64().map(|n| n as u32),
+                    (_, Some(Value::String(m))) => {
+                        m.split_once('/').and_then(|(_, k)| parse_mark(k))
+                    }
+                    _ => None,
+                }
+                .filter(|k| *k != u32::MAX),
             })
         })
         .collect())
@@ -2314,10 +2386,14 @@ pub fn wanted_rules(d: &Desired) -> Vec<KRule> {
             table: "main".into(),
             suppress: Some(0),
             fwmark: None,
+            fwmask: None,
         });
-        for (i, t) in tables.into_iter().enumerate() {
+        let (reply, policy): (Vec<u32>, Vec<u32>) = tables
+            .into_iter()
+            .partition(|t| patronus_config::policy::is_reply_table(*t));
+        for (i, t) in policy.into_iter().enumerate() {
             let pref = RULE_PREF_POLICY + i as u32;
-            if pref >= RULE_PREF_TABLE {
+            if pref >= RULE_PREF_REPLY {
                 break;
             }
             out.push(KRule {
@@ -2326,6 +2402,17 @@ pub fn wanted_rules(d: &Desired) -> Vec<KRule> {
                 table: t.to_string(),
                 suppress: None,
                 fwmark: Some(t),
+                fwmask: None,
+            });
+        }
+        for t in reply {
+            out.push(KRule {
+                v6,
+                pref: RULE_PREF_REPLY + (t >> patronus_config::policy::REPLY_MARK_SHIFT),
+                table: t.to_string(),
+                suppress: None,
+                fwmark: Some(t),
+                fwmask: Some(patronus_config::policy::REPLY_MARK_MASK),
             });
         }
         if default {
@@ -2335,6 +2422,7 @@ pub fn wanted_rules(d: &Desired) -> Vec<KRule> {
                 table: DEFAULT_TABLE.to_string(),
                 suppress: None,
                 fwmark: None,
+                fwmask: None,
             });
         }
     }
@@ -2551,7 +2639,7 @@ impl RoutesApplier {
     ) -> Result<(RoutingConfig, Desired, BTreeMap<String, Resolved>)> {
         let cfg = load(store).await?;
         // nothing configured: no need to read the kernel (or have `ip`)
-        let k = if cfg.gateways.is_empty() && cfg.routes.is_empty() {
+        let k = if cfg.gateways.is_empty() && cfg.routes.is_empty() && cfg.reply.is_empty() {
             KernelState::default()
         } else {
             self.kernel().await?
@@ -2565,7 +2653,8 @@ impl RoutesApplier {
             }
         }
         let st = self.status_now();
-        let d = desired(&cfg, &resolved, &st, &iface_devs);
+        let mut d = desired(&cfg, &resolved, &st, &iface_devs);
+        d.routes.extend(reply_routes(&cfg, &k));
         Ok((cfg, d, resolved))
     }
 
@@ -2738,7 +2827,8 @@ impl Applier for RoutesApplier {
                 iface_devs.insert(spec.clone(), devs.into_iter().next());
             }
         }
-        let d = desired(&cfg, &resolved, &self.status_now(), &iface_devs);
+        let mut d = desired(&cfg, &resolved, &self.status_now(), &iface_devs);
+        d.routes.extend(reply_routes(&cfg, &k));
         for r in &d.routes {
             out.push_str(&format!("ip {}\n", r.replace_args().join(" ")));
         }
@@ -3176,6 +3266,20 @@ impl Monitor {
                 self.windows.clear();
                 publish(&self.states);
             }
+            // no gateways to probe, but a DHCP/PPPoE uplink's reply-routing table still has to
+            // follow its gateway
+            if cfg.reply.is_empty() || !(self.ticks - 1).is_multiple_of(3) {
+                return Ok(false);
+            }
+            let k = KernelState::read(self.cmd.as_ref()).await?;
+            let sig = format!("reply {:?}", reply_routes(&cfg, &k));
+            if self.last_sig.as_deref() != Some(&sig) || self.ticks.is_multiple_of(30) {
+                self.last_sig = Some(sig);
+                if let Err(e) = self.applier.apply(store).await {
+                    tracing::warn!("gateway monitor: applying reply routes: {e}");
+                }
+                return Ok(true);
+            }
             return Ok(false);
         }
         let k = KernelState::read(self.cmd.as_ref()).await?;
@@ -3386,7 +3490,8 @@ impl Monitor {
         publish(&self.states);
         let t_sig = now();
         let sig = format!(
-            "{:?}",
+            "{:?}{:?}",
+            reply_routes(&cfg, &k),
             cfg.gateways
                 .iter()
                 .map(|g| {

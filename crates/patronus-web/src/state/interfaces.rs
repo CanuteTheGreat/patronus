@@ -57,6 +57,10 @@ pub struct InterfaceUpdate {
     pub description: Option<String>,
     /// Route metric of the DHCP default route (lower = preferred uplink); null = the role's default.
     pub metric: Option<u32>,
+    /// Reply routing (reply-to): replies to connections that came in on this uplink leave by it
+    /// even when another uplink carries the default route. On by default; false = off for this
+    /// interface; null/absent = unchanged.
+    pub reply_to: Option<bool>,
     /// Pinned DHCPv6 client DUID (hex bytes, colon separated); null = dhcpcd's own.
     pub dhcp6_duid: Option<String>,
     /// DHCPv6 IAID for IA_NA and IA_PD (the replaced router's, to keep its prefix); null = automatic.
@@ -442,6 +446,19 @@ impl InterfacesManager {
                 .iter()
                 .map(|i| (&i.name, &i.role, i.enabled))
                 .collect::<Vec<_>>();
+        // reply routing follows the uplink's switch and gateways: the firewall chains
+        // and the per-uplink tables are re-applied when those change
+        let reply_changed = before
+            .interfaces
+            .iter()
+            .map(|i| (&i.name, i.reply_to_off, i.gateway4, i.gateway6))
+            .collect::<Vec<_>>()
+            != after
+                .interfaces
+                .iter()
+                .map(|i| (&i.name, i.reply_to_off, i.gateway4, i.gateway6))
+                .collect::<Vec<_>>();
+        let roles_changed = roles_changed || reply_changed;
         let snap = netconf::snapshot_tables(&self.store)
             .await
             .map_err(Self::e)?;
@@ -451,6 +468,14 @@ impl InterfacesManager {
             .map_err(Self::e)?;
         after.save(&self.store).await.map_err(Self::e)?;
         let mut result = self.applier.apply(&self.store).await;
+        if result.is_ok() && reply_changed {
+            let routes = patronus_network::applyd::RemoteApplier::wrap(Arc::new(
+                patronus_network::RoutesApplier::default(),
+            ));
+            if let Err(e) = routes.apply(&self.store).await {
+                tracing::warn!("re-applying routes after a reply-to change: {e}");
+            }
+        }
         if result.is_ok() && roles_changed {
             if let Err(e) = self.firewall.apply(&self.store).await {
                 result = Err(patronus_core::Error::Firewall(format!(
@@ -600,6 +625,9 @@ impl InterfacesManager {
             "daemons": daemons,
             "problems": problems,
             "nic_identity": nic,
+            "reply_routing": patronus_config::policy::reply_wans(&self.store)
+                .await
+                .map_err(Self::e)?,
         }))
     }
 
@@ -836,6 +864,9 @@ impl InterfacesManager {
                 };
                 i.mtu = u.mtu.filter(|m| *m > 0);
                 i.metric = u.metric.filter(|m| *m > 0);
+                if let Some(r) = u.reply_to {
+                    i.reply_to_off = !r;
+                }
                 i.dhcp6_duid = if ipv6_mode == V6Mode::Dhcp6 {
                     dhcp6_duid
                 } else {

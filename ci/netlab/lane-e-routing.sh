@@ -262,7 +262,7 @@ if grep -qE '^31900:' <<<"$rules"; then fail "default-gateway rule left behind: 
 [ "$(who8080)" = 100.64.0.2 ] || fail "policy routing does not depend on a default gateway"
 must 200 DELETE "/firewall/rules/$PBR_ID"
 [ "$(who8080)" = "$NL_RTR_WAN" ] || fail "rule deleted: :8080 should follow the default route again"
-nl_assert_nft_lacks 'meta mark set'
+nl_assert_nft_lacks 'comment "policy route'
 nl_ok "deleting the policy rule sends :8080 back to the default route"
 nl_ok "Default gateway automatic: Patronus' default route is gone, WAN keeps routing"
 echo "lane-e-routing: all checks passed"

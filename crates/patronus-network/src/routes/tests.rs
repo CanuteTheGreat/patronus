@@ -2157,3 +2157,134 @@ async fn failback_ramp_is_validated_and_stored() {
         60
     );
 }
+
+// ---------------------------------------------------------------------------
+// reply routing (reply-to)
+// ---------------------------------------------------------------------------
+
+fn reply_wan(
+    dev: &str,
+    role: &str,
+    n: u32,
+    gw4: Option<&str>,
+) -> patronus_config::policy::ReplyWan {
+    patronus_config::policy::ReplyWan {
+        dev: dev.into(),
+        role: role.into(),
+        mark: n << 24,
+        gateway4: gw4.map(str::to_string),
+        gateway6: None,
+    }
+}
+
+#[test]
+fn reply_tables_use_the_static_gateway_or_the_one_the_kernel_learned() {
+    let cfg = RoutingConfig {
+        reply: vec![
+            reply_wan("wan1", "wan", 1, None),
+            reply_wan("wan2", "opt1", 2, Some("203.0.113.7")),
+            reply_wan("ppp0", "opt2", 3, None),
+            reply_wan("wan3", "opt3", 4, None),
+        ],
+        ..Default::default()
+    };
+    let routes = reply_routes(&cfg, &kernel());
+    let line = |r: &KRoute| r.replace_args().join(" ");
+    let lines: Vec<String> = routes.iter().map(line).collect();
+    // wan1: learned from its DHCP default; wan2: the configured gateway wins over the learned one;
+    // ppp0: point to point (no next hop); wan3: no default route at all -> no table (and the 253 route
+    // Patronus itself installs on wan2 is never "learned")
+    assert_eq!(
+        lines,
+        [
+            "-4 route replace default table 16777216 metric 1 proto 253 via 198.51.100.1 dev wan1",
+            "-4 route replace default table 33554432 metric 1 proto 253 via 203.0.113.7 dev wan2",
+            "-4 route replace default table 50331648 metric 1 proto 253 dev ppp0",
+        ],
+        "{lines:#?}"
+    );
+}
+
+#[test]
+fn reply_marks_become_masked_fwmark_rules_next_to_the_policy_rules() {
+    let cfg = RoutingConfig {
+        reply: vec![
+            reply_wan("wan1", "wan", 1, None),
+            reply_wan("wan2", "opt1", 2, Some("203.0.113.7")),
+        ],
+        ..Default::default()
+    };
+    let mut d = Desired::default();
+    d.routes.extend(reply_routes(&cfg, &kernel()));
+    // a policy-routing table (gateway mark) in the same plan
+    d.routes.push(KRoute {
+        v6: false,
+        dst: "default".into(),
+        metric: 1,
+        proto: DEFAULT_PROTO.into(),
+        table: 0x10001,
+        hops: vec![Hop {
+            via: Some("203.0.113.1".into()),
+            dev: Some("wan2".into()),
+            weight: 1,
+        }],
+    });
+    let lines: Vec<String> = rule_ops(&wanted_rules(&d), &[])
+        .iter()
+        .map(|o| o.join(" "))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "-4 rule add pref 31000 lookup main suppress_prefixlength 0",
+            "-4 rule add pref 31100 fwmark 0x10001 lookup 65537",
+            "-4 rule add pref 31501 fwmark 0x1000000/0xff000000 lookup 16777216",
+            "-4 rule add pref 31502 fwmark 0x2000000/0xff000000 lookup 33554432",
+        ]
+    );
+    // what `ip -j rule show` prints for them parses back to the same rules: no churn on the next apply
+    let listing = r#"[{"priority":31000,"src":"all","table":"main","suppress_prefixlen":0},
+        {"priority":31100,"src":"all","fwmark":"0x10001","table":"65537"},
+        {"priority":31501,"src":"all","fwmark":"0x1000000/0xff000000","table":"16777216"},
+        {"priority":31502,"src":"all","fwmark":"0x2000000/0xff000000","table":"33554432"}]"#;
+    let have = parse_rules(listing, false).unwrap();
+    assert!(rule_ops(&wanted_rules(&d), &have).is_empty());
+    assert_eq!(have[2].fwmask, Some(0xff00_0000));
+    assert_eq!(have[1].fwmask, None);
+    // the policy mark 0x10001 and the reply mark space never overlap
+    assert_eq!(0x10001 & patronus_config::policy::REPLY_MARK_MASK, 0);
+    assert!(patronus_config::policy::is_reply_table(0x2000000));
+    assert!(!patronus_config::policy::is_reply_table(0x10001));
+}
+
+#[test]
+fn a_changed_learned_gateway_changes_the_reply_table() {
+    let cfg = RoutingConfig {
+        reply: vec![reply_wan("wan1", "wan", 1, None)],
+        ..Default::default()
+    };
+    let mut k = kernel();
+    let before = reply_routes(&cfg, &k);
+    for r in k.default_routes.iter_mut().filter(|r| r.dev == "wan1") {
+        r.gateway = Some("198.51.100.77".into());
+    }
+    let after = reply_routes(&cfg, &k);
+    assert_ne!(before, after);
+    assert_eq!(after[0].hops[0].via.as_deref(), Some("198.51.100.77"));
+    // the diff a monitor tick applies: replace the table's default, nothing else
+    let ops: Vec<String> = diff(&after, &before).iter().map(|o| o.join(" ")).collect();
+    assert_eq!(ops.len(), 1, "{ops:?}");
+    assert!(ops[0].contains("via 198.51.100.77 dev wan1"));
+}
+
+/// `ip -j rule show` prints the mask of `fwmark 0x1000000/0xff000000` as a separate `fwmask` field; reading
+/// it as "no mask" made every apply delete and re-add the reply rules (found by lane-e-routing's no-op check).
+#[test]
+fn the_fwmask_field_of_ip_j_rule_is_read_back() {
+    let listing = r#"[{"priority":31501,"src":"all","fwmark":"0x1000000","fwmask":"0xff000000","table":"16777216"},
+        {"priority":31100,"src":"all","fwmark":"0x10001","fwmask":"0xffffffff","table":"65537"}]"#;
+    let rules = parse_rules(listing, false).unwrap();
+    assert_eq!(rules[0].fwmark, Some(0x100_0000));
+    assert_eq!(rules[0].fwmask, Some(0xff00_0000));
+    assert_eq!(rules[1].fwmask, None, "a full mask is the same as none");
+}
