@@ -41,7 +41,7 @@ AXE = os.environ.get("AXE_JS") or next(
     "",
 )
 # Widgets that exist on every router build with data (dhcp/traffic only appear with data).
-CORE = ["internet", "interfaces", "firewall-rules", "system", "network-interfaces", "services"]
+CORE = ["live", "internet", "interfaces", "firewall-rules", "system"]
 
 failures = []
 
@@ -100,6 +100,39 @@ def axe_violations(page):
     return v
 
 
+SHOTS = os.environ.get("E2E_SHOT_DIR", "")
+
+
+def live_checks(page, tag):
+    """The Live status widget: interface table with role/state/IPv4/rates, sparklines that move, uplinks, and a
+    service Restart button that really restarts the service (its pid on the box changes)."""
+    page.wait_for_selector("#live-ifaces tbody tr[data-iface]", timeout=15000)
+    rows = page.evaluate("[...document.querySelectorAll('#live-ifaces tbody tr')].map(r=>[...r.cells].map(c=>c.innerText.trim()))")
+    check(f"[{tag}] live: interface table has a row per port with role, state, IPv4, rx and tx rates",
+          len(rows) >= 1 and all(len(r) == 7 for r in rows) and any(r[2] == "up" for r in rows), rows)
+    check(f"[{tag}] live: no long IPv6 text in the interface table", not any(":" in r[3] for r in rows), rows)
+    page.wait_for_function("+document.querySelector('#live-card').dataset.samples >= 3", timeout=20000)
+    pts = page.evaluate("[...document.querySelectorAll('#live-ifaces .live-spark .rx')].map(p=>p.getAttribute('points').split(' ').length)")
+    check(f"[{tag}] live: the widget refreshed on its own and the sparklines grew", pts and max(pts) >= 3, pts)
+    check(f"[{tag}] live: uplinks and services are listed",
+          page.locator("#live-gateways li").count() >= 1 and page.locator("#live-services li").count() >= 1)
+    check(f"[{tag}] live: widget fits the screen (no horizontal page overflow)",
+          page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 1)
+    if SHOTS:
+        page.screenshot(path=f"{SHOTS}/after-gap2-{tag.replace('/', '-')}.png")
+    svc = os.environ.get("E2E_RESTART_SERVICE", "")
+    pidcmd = os.environ.get("E2E_PID_CMD", "")
+    if svc and pidcmd and "desktop" in tag and "light" in tag:
+        import subprocess
+        before = subprocess.run(pidcmd, shell=True, capture_output=True, text=True).stdout.strip()
+        page.once("dialog", lambda d: d.accept())
+        page.click(f"#live-services [data-restart={svc}]")
+        page.wait_for_function("document.querySelector('#live-msg').textContent.indexOf('restarted') >= 0", timeout=30000)
+        after = subprocess.run(pidcmd, shell=True, capture_output=True, text=True).stdout.strip()
+        check(f"[{tag}] live: Restart on the dashboard really restarted {svc} (pid {before} -> {after})",
+              before != "" and after != "" and before != after, (before, after))
+
+
 def run_view(p, kind, scheme, vp_name, size, listener_port):
     tag = f"{kind}/{scheme}/{vp_name}"
     browser = getattr(p, kind).launch(headless=True)
@@ -118,6 +151,8 @@ def run_view(p, kind, scheme, vp_name, size, listener_port):
     check(f"[{tag}] no horizontal overflow", overflow <= 1, overflow)
     check(f"[{tag}] edit tools hidden until Customize", not page.is_visible(".widget-tools"))
 
+    live_checks(page, tag)
+
     # ---- keyboard
     page.focus("#dash-customize")
     page.keyboard.press("Enter")
@@ -126,7 +161,7 @@ def run_view(p, kind, scheme, vp_name, size, listener_port):
     page.keyboard.press("Enter")
     page.wait_for_function("document.querySelector('#dash-status').textContent.indexOf('Saved') >= 0 || document.querySelector('#dash-status').textContent.indexOf('moved') >= 0")
     now = only_core(drawn(page))
-    check(f"[{tag}] keyboard: Move down swaps internet with the next widget", now[:2] == ["interfaces", "internet"], now)
+    check(f"[{tag}] keyboard: Move down swaps internet with the next widget", now[:3] == ["live", "interfaces", "internet"], now)
     check(f"[{tag}] keyboard: focus stays on the moved widget's button", page.evaluate("document.activeElement && document.activeElement.dataset.act") == "down")
     page.focus("[data-widget-id=internet] [data-act=up]")
     page.keyboard.press("Space")
@@ -153,8 +188,8 @@ def run_view(p, kind, scheme, vp_name, size, listener_port):
     page.click("#dash-customize")
     before = only_core(drawn(page))
     # two neighbours that are both on screen, also on the phone where the widgets are stacked
-    page.locator("[data-widget-id=internet]").scroll_into_view_if_needed()
-    page.evaluate("window.scrollTo(0, 0)")
+    # the Live status widget is tall now: centre the row that holds both neighbours so the drag stays on screen
+    page.evaluate("document.querySelector('[data-widget-id=internet]').scrollIntoView({block: 'center'})")
     h = page.locator("[data-widget-id=interfaces] .widget-handle").bounding_box()
     t = page.locator("[data-widget-id=internet]").bounding_box()
     page.mouse.move(h["x"] + h["width"] / 2, h["y"] + h["height"] / 2)
@@ -162,18 +197,20 @@ def run_view(p, kind, scheme, vp_name, size, listener_port):
     page.mouse.move(t["x"] + 10, t["y"] + 10, steps=12)
     page.mouse.move(t["x"] + 6, t["y"] + 6, steps=4)
     page.mouse.up()
+    if SHOTS:
+        page.screenshot(path=f"{SHOTS}/drag-{tag.replace('/', '-')}.png")
     page.wait_for_function("document.querySelector('#dash-status').textContent.indexOf('moved') >= 0")
     after = only_core(drawn(page))
     check(f"[{tag}] mouse: dragging the handle moves interfaces before internet", after.index("interfaces") < after.index("internet") and after != before, after)
     sv, _ = saved(page)
     check(f"[{tag}] mouse: the dragged order was saved", sv == drawn(page), (sv, drawn(page)))
-    page.click("[data-widget-id=services] [data-act=remove]")
-    page.wait_for_selector("[data-add=services]")
-    check(f"[{tag}] mouse: Remove click hides the widget", "services" not in drawn(page))
-    page.click("[data-add=services]")
-    page.wait_for_selector("[data-widget-id=services]")
+    page.click("[data-widget-id=interfaces] [data-act=remove]")
+    page.wait_for_selector("[data-add=interfaces]")
+    check(f"[{tag}] mouse: Remove click hides the widget", "interfaces" not in drawn(page))
+    page.click("[data-add=interfaces]")
+    page.wait_for_selector("[data-widget-id=interfaces]")
     page.wait_for_selector("#dash-done:visible")
-    check(f"[{tag}] mouse: Add click brings it back", "services" in drawn(page))
+    check(f"[{tag}] mouse: Add click brings it back", "interfaces" in drawn(page))
     page.click("#dash-done")
     check(f"[{tag}] Done hides the edit tools again", not page.is_visible("#dash-edit-tools") and not page.is_visible(".widget-tools"))
 

@@ -20,7 +20,26 @@ nl_boot "$DB"
 nl_web_start "$DB"; nl_login
 nl_ok "booted: router with its web UI"
 
-out=$(C env BASE_URL="$NL_UI" E2E_USER=admin E2E_PASSWORD="$NL_PASS" E2E_PORT_TEST_HOST="$NL_CLIENT" AXE_JS="$NL_T/axe.min.js" \
+# A service the dashboard may restart and a way to see its pid change: a SysV stand-in for dnsmasq whose "daemon"
+# is a sleep with a pid file. (The lane only needs the init script to exist; nothing else here depends on init.)
+mkdir -p /etc/init.d
+cat > /etc/init.d/dnsmasq <<'EOS'
+#!/bin/sh
+PF=/run/lane-u-fake-dnsmasq.pid
+alive() { [ -f "$PF" ] && kill -0 "$(cat $PF)" 2>/dev/null; }
+case "$1" in
+  start) alive || { setsid sleep 3600 >/dev/null 2>&1 < /dev/null & echo $! > "$PF"; } ;;
+  stop) alive && kill "$(cat $PF)"; rm -f "$PF" ;;
+  restart) "$0" stop; "$0" start ;;
+  status) alive ;;
+esac
+exit 0
+EOS
+chmod +x /etc/init.d/dnsmasq
+/etc/init.d/dnsmasq start
+RS=dnsmasq; PIDCMD="cat /run/lane-u-fake-dnsmasq.pid"
+mkdir -p /t/shots
+out=$(C env E2E_SHOT_DIR="${E2E_SHOT_DIR:-/t/shots}" E2E_RESTART_SERVICE="$RS" E2E_PID_CMD="$PIDCMD" BASE_URL="$NL_UI" E2E_USER=admin E2E_PASSWORD="$NL_PASS" E2E_PORT_TEST_HOST="$NL_CLIENT" AXE_JS="$NL_T/axe.min.js" \
       "$PW/bin/python" "$NL_T/dashboard-page-e2e.py" firefox 2>&1) && rc=0 || rc=$?
 echo "$out"
 [ "$rc" = 0 ] || nl_fail "the dashboard page e2e failed (exit $rc)"

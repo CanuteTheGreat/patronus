@@ -145,8 +145,70 @@ pub async fn put_settings(
     }
 }
 
+/// GET /api/v1/dashboard/live: one cheap read for the live widget (interfaces with
+/// byte counters, uplinks with RTT, managed services). The browser turns the counter
+/// deltas into rates and keeps the sparkline history itself: no daemon, no database.
+pub async fn get_live(State(state): State<AppState>, _user: AuthUser) -> Response {
+    let ifs = state.interfaces.list_template().await.unwrap_or_default();
+    let roles = state.interfaces.roles().await;
+    let mut rows: Vec<Value> = ifs
+        .iter()
+        .map(|i| {
+            let v4 = i
+                .ip_addresses
+                .iter()
+                .find(|a| !a.contains(':'))
+                .cloned()
+                .unwrap_or_default();
+            json!({
+                "name": i.name,
+                "role": roles.get(&i.name).map(|r| r.to_uppercase()).unwrap_or_default(),
+                "up": i.state == "UP",
+                "state": i.state,
+                "ipv4": v4,
+                "rx_bytes": i.rx_bytes,
+                "tx_bytes": i.tx_bytes,
+            })
+        })
+        .collect();
+    let rank = |r: &Value| match r["role"].as_str().unwrap_or("") {
+        "WAN" => 0,
+        "LAN" => 1,
+        "" => 3,
+        _ => 2,
+    };
+    rows.sort_by_key(|r| (rank(r), r["name"].as_str().unwrap_or("").to_string()));
+    let st = state.routing.status().await.unwrap_or(Value::Null);
+    let (gws, _, _) = super::routing::views(&st);
+    let gateways: Vec<Value> = gws
+        .iter()
+        .map(|g| {
+            json!({"name": g.name, "interface": g.interface, "state": g.state,
+                   "ok": g.state_class == "ok", "rtt": g.rtt, "loss": g.loss})
+        })
+        .collect();
+    let services: Vec<Value> = state
+        .system
+        .list_services()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|s| {
+            json!({"name": s.name, "description": s.description, "running": s.is_running,
+                        "status": s.status, "uptime": s.uptime_display})
+        })
+        .collect();
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    Json(json!({"t_ms": now_ms, "interfaces": rows, "gateways": gateways, "services": services}))
+        .into_response()
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/v1/dashboard/live", get(get_live))
         .route(
             "/v1/dashboard/layout",
             get(get_layout).put(put_layout).delete(delete_layout),

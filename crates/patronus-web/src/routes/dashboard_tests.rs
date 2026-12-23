@@ -173,7 +173,7 @@ async fn a_user_who_never_customized_gets_the_default_layout() {
     assert_eq!(v["customized"], false);
     assert_eq!(v["user"], "admin");
     assert_eq!(v["layout"], v["default"]);
-    assert_eq!(ids(&v)[0], "internet");
+    assert_eq!(ids(&v)[0], "live");
     assert!(
         on(&v, "system") && !on(&v, "activity"),
         "activity is opt-in"
@@ -275,7 +275,7 @@ async fn layouts_are_private_to_each_user_and_read_only_users_keep_their_own() {
     for who in [&viewer, &op] {
         let (_, v) = a.get(who, LAYOUT).await;
         assert_eq!(v["customized"], false);
-        assert_eq!(ids(&v)[0], "internet");
+        assert_eq!(ids(&v)[0], "live");
         assert!(on(&v, "system"));
     }
     // the read-only role may save ITS OWN layout (a display preference) ...
@@ -367,7 +367,7 @@ async fn the_page_is_drawn_from_the_users_layout_on_the_server() {
     let (i, f, sv) = (
         position(&html, "internet"),
         position(&html, "firewall-rules"),
-        position(&html, "services"),
+        position(&html, "system"),
     );
     assert!(
         i.is_some() && f.is_some() && sv.is_some() && i < f && f < sv,
@@ -652,4 +652,22 @@ async fn the_diagnostics_page_offers_the_port_test() {
         ),
         (Some(3), Some(30))
     );
+}
+
+#[tokio::test]
+async fn the_live_feed_lists_interfaces_gateways_and_services() {
+    let a = app().await;
+    let (s, v) = a.get(&a.admin, "/api/v1/dashboard/live").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["t_ms"].as_u64().unwrap_or(0) > 0);
+    for k in ["interfaces", "gateways", "services"] {
+        assert!(v[k].is_array(), "{k}: {v}");
+    }
+    // every interface row carries the counters the browser turns into rates
+    for i in v["interfaces"].as_array().unwrap() {
+        assert!(
+            i["name"].is_string() && i["rx_bytes"].is_u64() && i["tx_bytes"].is_u64(),
+            "{i}"
+        );
+    }
 }

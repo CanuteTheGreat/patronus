@@ -1,0 +1,128 @@
+<div class="card live-card" id="live-card" data-live aria-label="Live status">
+    <div class="card-header"><h2 class="card-title">Live status</h2><span class="text-sm text-muted" id="live-stamp">connecting&hellip;</span></div>
+    <div class="live-cols">
+        <div class="live-main">
+            <table class="lan live-table" id="live-ifaces">
+                <thead><tr><th>Interface</th><th>Role</th><th>State</th><th>IPv4</th><th>Receive</th><th>Send</th><th>Trend</th></tr></thead>
+                <tbody><tr><td colspan="7" class="text-muted">Reading the interfaces&hellip;</td></tr></tbody>
+            </table>
+        </div>
+        <div class="live-side">
+            <h3 class="live-h">Internet uplinks</h3>
+            <ul class="live-list" id="live-gateways"><li class="text-muted">Reading&hellip;</li></ul>
+            <h3 class="live-h">Services</h3>
+            <ul class="live-list" id="live-services"><li class="text-muted">Reading&hellip;</li></ul>
+        </div>
+    </div>
+    <p class="text-sm" id="live-msg" role="status" aria-live="polite"></p>
+</div>
+<style>
+    .live-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1.3fr); gap: 1rem; }
+    @media (max-width: 900px) { .live-cols { grid-template-columns: 1fr; } }
+    .live-main { overflow-x: auto; }
+    .live-table td, .live-table th { padding: 0.25rem 0.4rem; font-size: 0.85rem; text-align: left; white-space: nowrap; }
+    .live-h { font-size: 0.85rem; margin: 0 0 0.35rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .live-list { list-style: none; margin: 0 0 0.75rem; padding: 0; font-size: 0.85rem; }
+    .live-list li { display: flex; align-items: center; gap: 0.4rem; padding: 0.15rem 0; }
+    .live-list .live-grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .live-list button { min-height: 28px; padding: 0.1rem 0.6rem; cursor: pointer; background: var(--card-bg); color: var(--ink);
+        border: 1px solid var(--border); border-radius: 4px; font: inherit; font-size: 0.8rem; }
+    .live-dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--danger); display: inline-block; flex: none; }
+    .live-dot.on { background: var(--success, #2a9d5c); }
+    .live-spark { width: 84px; height: 24px; display: block; }
+    .live-spark polyline { fill: none; stroke-width: 1.5; }
+    .live-spark .rx { stroke: var(--accent); }
+    .live-spark .tx { stroke: var(--warning, #d98a00); }
+</style>
+<script>
+(function () {
+    var card = document.getElementById('live-card'); if (!card) return;
+    var last = null, hist = {}, N = 40, POLL = 3000, busy = {};
+    function rate(b) { // bytes per second
+        var u = ['B/s', 'KiB/s', 'MiB/s', 'GiB/s'], i = 0; while (b >= 1024 && i < 3) { b /= 1024; i++; }
+        return (i ? b.toFixed(1) : Math.round(b)) + ' ' + u[i];
+    }
+    function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+    function spark(h) {
+        var NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg');
+        s.setAttribute('class', 'live-spark'); s.setAttribute('viewBox', '0 0 120 24'); s.setAttribute('role', 'img');
+        s.setAttribute('aria-label', 'receive and send rate, last ' + h.length + ' samples');
+        var max = 1; h.forEach(function (p) { max = Math.max(max, p[0], p[1]); });
+        [0, 1].forEach(function (k) {
+            var pl = document.createElementNS(NS, 'polyline'); pl.setAttribute('class', k ? 'tx' : 'rx');
+            pl.setAttribute('points', h.map(function (p, i) { return (i * 120 / (N - 1)).toFixed(1) + ',' + (23 - 22 * p[k] / max).toFixed(1); }).join(' '));
+            s.appendChild(pl);
+        });
+        return s;
+    }
+    function drawIfaces(j, dt) {
+        var tb = card.querySelector('#live-ifaces tbody'); tb.innerHTML = '';
+        j.interfaces.forEach(function (i) {
+            var rx = 0, tx = 0;
+            if (last && dt > 0 && last[i.name]) {
+                rx = Math.max(0, (i.rx_bytes - last[i.name][0]) / dt); tx = Math.max(0, (i.tx_bytes - last[i.name][1]) / dt);
+            }
+            var h = hist[i.name] = (hist[i.name] || []); h.push([rx, tx]); while (h.length > N) h.shift();
+            var tr = el('tr'); tr.dataset.iface = i.name;
+            tr.appendChild(el('td', i.name)); tr.firstChild.style.fontWeight = '600';
+            tr.appendChild(el('td', i.role || '-'));
+            var st = el('td'); st.appendChild(el('span', '', 'live-dot' + (i.up ? ' on' : ''))); st.appendChild(document.createTextNode(' ' + (i.up ? 'up' : 'down'))); tr.appendChild(st);
+            tr.appendChild(el('td', i.ipv4 || '-', 'mono'));
+            var a = el('td', rate(rx)); a.className = 'live-rx'; tr.appendChild(a);
+            var b = el('td', rate(tx)); b.className = 'live-tx'; tr.appendChild(b);
+            var sp = el('td'); sp.appendChild(spark(h)); tr.appendChild(sp);
+            tb.appendChild(tr);
+        });
+        last = {}; j.interfaces.forEach(function (i) { last[i.name] = [i.rx_bytes, i.tx_bytes]; });
+    }
+    function drawGateways(j) {
+        var ul = card.querySelector('#live-gateways'); ul.innerHTML = '';
+        if (!j.gateways.length) { var li = el('li'); li.appendChild(el('span', 'No gateways defined. ')); var a = el('a', 'Add one'); a.href = '/routing'; li.appendChild(a); ul.appendChild(li); return; }
+        j.gateways.forEach(function (g) {
+            var li = el('li'); li.dataset.gateway = g.name;
+            li.appendChild(el('span', '', 'live-dot' + (g.ok ? ' on' : '')));
+            li.appendChild(el('span', g.name + ' (' + g.interface + ')', 'live-grow'));
+            li.appendChild(el('span', g.state + (g.rtt ? ' · ' + g.rtt : '') + (g.loss ? ' · loss ' + g.loss : '')));
+            ul.appendChild(li);
+        });
+    }
+    function drawServices(j) {
+        var ul = card.querySelector('#live-services'); ul.innerHTML = '';
+        if (!j.services.length) { ul.appendChild(el('li', 'No managed services found.', 'text-muted')); return; }
+        j.services.forEach(function (s) {
+            var li = el('li'); li.dataset.service = s.name;
+            li.appendChild(el('span', '', 'live-dot' + (s.running ? ' on' : '')));
+            var n = el('span', s.name, 'live-grow'); n.title = s.description || ''; li.appendChild(n);
+            li.appendChild(el('span', s.running ? (s.uptime || 'running') : String(s.status || 'stopped').toLowerCase(), 'text-muted'));
+            if (s.running) {
+                var b = el('button', busy[s.name] ? 'Restarting…' : 'Restart'); b.type = 'button'; b.dataset.restart = s.name; b.disabled = !!busy[s.name];
+                b.setAttribute('aria-label', 'Restart ' + s.name); li.appendChild(b);
+            }
+            ul.appendChild(li);
+        });
+    }
+    function say(m, bad) { var e = card.querySelector('#live-msg'); e.textContent = m; e.className = 'text-sm' + (bad ? ' bad' : ''); }
+    var lastT = 0;
+    function poll() {
+        if (document.hidden) return;
+        fetch('/api/v1/dashboard/live', { credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+            .then(function (j) {
+                var dt = lastT ? (j.t_ms - lastT) / 1000 : 0; lastT = j.t_ms;
+                drawIfaces(j, dt); drawGateways(j); drawServices(j);
+                card.querySelector('#live-stamp').textContent = 'updated ' + new Date().toLocaleTimeString() + ' · every ' + (POLL / 1000) + ' s';
+                card.dataset.samples = String((parseInt(card.dataset.samples || '0', 10)) + 1);
+            }).catch(function (e) { card.querySelector('#live-stamp').textContent = 'not updating (' + e.message + ')'; });
+    }
+    card.addEventListener('click', function (ev) {
+        var b = ev.target.closest('[data-restart]'); if (!b) return;
+        var name = b.dataset.restart;
+        if (!confirm('Restart ' + name + '?')) return;
+        busy[name] = true; b.disabled = true; b.textContent = 'Restarting…';
+        fetch('/api/system/services/' + encodeURIComponent(name) + '/restart', { method: 'POST', credentials: 'same-origin' })
+            .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); say(name + ' restarted.'); }); })
+            .catch(function (e) { say('Could not restart ' + name + ': ' + e.message, true); })
+            .then(function () { busy[name] = false; poll(); });
+    });
+    poll(); setInterval(poll, POLL);
+})();
+</script>

@@ -92,6 +92,14 @@ pub const REGISTRY: &[WidgetDef] = &[
         Gate::AccessPoint,
     ),
     w(
+        "live",
+        "Live status",
+        true,
+        true,
+        MinRole::ReadOnly,
+        Gate::Always,
+    ),
+    w(
         "internet",
         "Internet",
         true,
@@ -158,7 +166,7 @@ pub const REGISTRY: &[WidgetDef] = &[
     w(
         "network-interfaces",
         "Network interfaces",
-        true,
+        false,
         true,
         MinRole::ReadOnly,
         Gate::Always,
@@ -166,7 +174,7 @@ pub const REGISTRY: &[WidgetDef] = &[
     w(
         "services",
         "Services",
-        true,
+        false,
         true,
         MinRole::ReadOnly,
         Gate::Always,
@@ -397,7 +405,8 @@ mod tests {
     #[test]
     fn default_layout_follows_the_registry_and_the_viewer() {
         let d = Layout::resolve(None, ADMIN);
-        assert_eq!(ids(&d)[0], "internet", "no access-point card on a router");
+        assert_eq!(ids(&d)[0], "live", "no access-point card on a router");
+        assert_eq!(ids(&d)[1], "internet");
         assert!(!ids(&d).contains(&"ap-uplink"));
         assert!(
             d.widgets.iter().any(|w| w.id == "activity" && !w.on),
@@ -420,6 +429,7 @@ mod tests {
                 sw("system", false),
                 sw("ap-uplink", true),
                 sw("internet", false),
+                sw("live", true),
             ],
         };
         let r = Layout::resolve(Some(saved), ADMIN);
@@ -445,6 +455,7 @@ mod tests {
             v: 1,
             widgets: vec![
                 sw("services", true),
+                sw("live", true),
                 sw("internet", true),
                 sw("firewall-rules", true),
                 sw("system", true),
