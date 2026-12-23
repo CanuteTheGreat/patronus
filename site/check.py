@@ -27,6 +27,9 @@ for dp, _, fs in os.walk(D):
         pages += 1
         p = os.path.join(dp, f); t = open(p, encoding="utf-8").read()
         for u in re.findall(r'(?:href|src)="([^"]*)"', t):
+            gm = re.match(r"^https://github\.com/CanuteTheGreat/[^/]+/(?:blob|tree)/main/([^#?\"]+)", u)
+            if gm and not os.path.exists(os.path.join(os.path.dirname(HERE), gm.group(1).rstrip("/"))):
+                bad.append((p, u, "GitHub source link to a repo path that does not exist"))
             if re.match(r"^(?:[a-z][a-z0-9+.-]*:|#|//)", u, re.I):
                 continue
             if u.startswith("/") and f != "404.html":
