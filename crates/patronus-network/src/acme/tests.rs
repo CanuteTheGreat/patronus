@@ -852,12 +852,14 @@ async fn renewal_waits_for_the_window_replaces_files_in_place_and_deploys() {
     assert!(due(&r.store).await.unwrap().is_empty());
     assert!(renew_due(&r.store, &r.env).await.is_empty());
     // inside the window: due; jitter 0 -> now
-    sqlx::query("UPDATE pki_certs SET not_before = not_before - 4320000, not_after = ? WHERE id = ?")
-        .bind(now() + 20 * 86400)
-        .bind(c.id)
-        .execute(r.store.pool().unwrap())
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE pki_certs SET not_before = not_before - 4320000, not_after = ? WHERE id = ?",
+    )
+    .bind(now() + 20 * 86400)
+    .bind(c.id)
+    .execute(r.store.pool().unwrap())
+    .await
+    .unwrap();
     assert_eq!(due(&r.store).await.unwrap(), [(c.id, "web-le".to_string())]);
     let old_key = std::fs::read_to_string(files_of(c.id).1).unwrap();
     let res = renew_due(&r.store, &r.env).await;
@@ -911,12 +913,14 @@ async fn renewal_waits_for_the_window_replaces_files_in_place_and_deploys() {
     assert!(due(&r.store).await.unwrap().is_empty());
 
     // a failed renewal keeps the old certificate, shows the error and backs off
-    sqlx::query("UPDATE pki_certs SET not_before = not_before - 4320000, not_after = ? WHERE id = ?")
-        .bind(now() + 5 * 86400)
-        .bind(c.id)
-        .execute(r.store.pool().unwrap())
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE pki_certs SET not_before = not_before - 4320000, not_after = ? WHERE id = ?",
+    )
+    .bind(now() + 5 * 86400)
+    .bind(c.id)
+    .execute(r.store.pool().unwrap())
+    .await
+    .unwrap();
     r.fake.st.lock().unwrap().refuse_validation = true;
     let res = renew_due(&r.store, &r.env).await;
     assert!(res[0].1.as_ref().unwrap().contains("refused by the CA"));
@@ -1059,12 +1063,14 @@ async fn jitter_gate_is_set_when_a_certificate_enters_the_window() {
     )
     .await
     .unwrap();
-    sqlx::query("UPDATE pki_certs SET not_before = not_before - 4320000, not_after = ? WHERE id = ?")
-        .bind(now() + 10 * 86400)
-        .bind(c.id)
-        .execute(r.store.pool().unwrap())
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE pki_certs SET not_before = not_before - 4320000, not_after = ? WHERE id = ?",
+    )
+    .bind(now() + 10 * 86400)
+    .bind(c.id)
+    .execute(r.store.pool().unwrap())
+    .await
+    .unwrap();
     let d = due(&r.store).await.unwrap();
     let gate: i64 = sqlx::query_scalar("SELECT renew_after FROM acme_certs")
         .fetch_one(r.store.pool().unwrap())
