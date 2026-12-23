@@ -108,7 +108,26 @@ pub struct SetupTemplate {
     pub ap_mode: bool,
 }
 
-pub async fn page(me: crate::auth::AuthUser) -> Response {
+pub async fn page(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
+    me: crate::auth::AuthUser,
+) -> Response {
+    if let Some(r) = crate::ui2::try_render(
+        &state,
+        &headers,
+        &uri,
+        Some(&me.session),
+        crate::ui2::Kind::Setup {
+            ap_mode: !DeviceRole::from_env().wizard_applies(),
+            can_modify: me.session.role.can_modify(),
+        },
+    )
+    .await
+    {
+        return r;
+    }
     match (SetupTemplate {
         page: "setup",
         can_modify: me.session.role.can_modify(),

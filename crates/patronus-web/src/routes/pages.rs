@@ -94,8 +94,16 @@ pub(crate) fn not_in_build(
 /// It leaves the session cookie and site storage (the theme choice) alone;
 /// the page's script removes service workers and Cache Storage, which
 /// Patronus does not use.
-pub async fn login_page(headers: axum::http::HeaderMap) -> Response {
-    let mut r = render(&LoginTemplate, "login");
+pub async fn login_page(
+    State(state): State<AppState>,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let mut r =
+        match crate::ui2::try_render(&state, &headers, &uri, None, crate::ui2::Kind::Login).await {
+            Some(v2) => v2,
+            None => render(&LoginTemplate, "login"),
+        };
     if r.status().is_success() {
         let h = r.headers_mut();
         h.insert(
@@ -112,7 +120,23 @@ pub async fn login_page(headers: axum::http::HeaderMap) -> Response {
 }
 
 /// Dashboard page (`/`).
-pub async fn dashboard(State(state): State<AppState>, user: crate::auth::AuthUser) -> Response {
+pub async fn dashboard(
+    State(state): State<AppState>,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
+    user: crate::auth::AuthUser,
+) -> Response {
+    if let Some(r) = crate::ui2::try_render(
+        &state,
+        &headers,
+        &uri,
+        Some(&user.session),
+        crate::ui2::Kind::Overview,
+    )
+    .await
+    {
+        return r;
+    }
     let interfaces = state.interfaces.list_template().await.unwrap_or_else(|e| {
         tracing::error!("Failed to fetch interfaces: {}", e);
         vec![]

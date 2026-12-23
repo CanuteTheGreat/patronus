@@ -23,6 +23,7 @@ pub mod templates;
 pub mod tls;
 #[cfg(feature = "totp")]
 pub mod totp;
+pub mod ui2;
 pub mod websocket;
 
 pub use auth::{AdminUser, AuthUser, SessionStore};

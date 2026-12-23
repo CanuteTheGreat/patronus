@@ -62,6 +62,8 @@ pub fn build_router(
         .merge(api::wifi::pages())
         .merge(api::device::pages())
         .merge(legal::pages())
+        // The redesigned UI: assets, its own API and the lane pages (empty when `ui-v2` is not built).
+        .merge(crate::ui2::routes())
         // The old "simple" pages claimed services were operational and
         // listed invented "recent activity"; keep the URLs as redirects.
         .route("/simple", get(|| async { Redirect::to("/") }))
@@ -104,6 +106,9 @@ pub fn build_router(
         .nest("/api", api_routes())
         // Static files
         .nest_service("/static", ServeDir::new("static"))
+        // A path nothing serves: the new UI draws its own "not found" page for people who use it, everyone else gets
+        // the plain 404 they always got.
+        .fallback(not_found)
         // Attach application state
         .with_state(state)
         // An access point (PATRONUS_DEVICE_ROLE=ap) answers the router-only
@@ -126,6 +131,25 @@ pub fn build_router(
         .layer(axum::middleware::map_response(fill_version))
         // Outermost, so 401s, login redirects and errors get them too.
         .layer(axum::middleware::map_response(security_headers))
+}
+
+async fn not_found(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    user: Option<crate::auth::AuthUser>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let session = user.as_ref().map(|u| &u.session);
+    if !uri.path().starts_with("/api/") {
+        if let Some(r) =
+            crate::ui2::try_render(&state, &headers, &uri, session, crate::ui2::Kind::NotFound)
+                .await
+        {
+            return r;
+        }
+    }
+    axum::http::StatusCode::NOT_FOUND.into_response()
 }
 
 /// Put the build's version where the templates carry the `@PATRONUS_VERSION@` marker (the
@@ -226,6 +250,7 @@ fn is_public(method: &axum::http::Method, path: &str) -> bool {
         || path == "/apple-touch-icon.png"
         || path.starts_with("/brand/")
         || path.starts_with("/static/")
+        || crate::ui2::is_public_path(path)
         || (method == Method::POST && path == "/api/auth/login")
 }
 
@@ -329,7 +354,8 @@ async fn require_session(
             let own_account = path == "/api/auth/logout"
                 || path == "/api/auth/password"
                 || path.starts_with("/api/auth/2fa/")
-                || path == "/api/v1/dashboard/layout";
+                || path == "/api/v1/dashboard/layout"
+                || path == "/api/v1/ui/preference";
             // Group membership replaces the coarse role: an account in a
             // group gets exactly the group's per-area privileges.
             if !session.role.is_admin() && !own_account {
@@ -371,7 +397,19 @@ async fn require_session(
             axum::Json(serde_json::json!({"error": "authentication required"})),
         )
             .into_response(),
-        Err(_) => (StatusCode::SEE_OTHER, [(header::LOCATION, "/login")]).into_response(),
+        Err(_) => {
+            // `?ui=2` / `?ui=1` on the address survives the trip through the sign-in page (the new UI remembers it there).
+            let to = parts
+                .uri
+                .query()
+                .and_then(|q| {
+                    q.split('&')
+                        .find(|kv| matches!(*kv, "ui=2" | "ui=1" | "ui=v2" | "ui=v1"))
+                })
+                .map(|kv| format!("/login?{kv}"))
+                .unwrap_or_else(|| "/login".to_string());
+            (StatusCode::SEE_OTHER, [(header::LOCATION, to)]).into_response()
+        }
     }
 }
 
@@ -436,11 +474,12 @@ pub(crate) fn release_info() -> (String, String, Option<String>) {
 /// GET /api/features: the optional features this build contains. The UI hides
 /// navigation entries for the rest (a router build has no VPN, HA, QoS ...), and
 /// their APIs answer "not built" instead of pretending.
-async fn features() -> axum::Json<serde_json::Value> {
+/// The optional features this build has (Cargo features), in the order the menus and `/api/features` use.
+pub(crate) fn built_features() -> Vec<&'static str> {
     macro_rules! built {
         ($($f:literal),*) => { { let mut v: Vec<&str> = Vec::new(); $( if cfg!(feature = $f) { v.push($f); } )* v } };
     }
-    let list = built![
+    built![
         "vlan",
         "pppoe",
         "dhcp",
@@ -473,7 +512,11 @@ async fn features() -> axum::Json<serde_json::Value> {
         "segmentation",
         "wifi-ap",
         "guest"
-    ];
+    ]
+}
+
+async fn features() -> axum::Json<serde_json::Value> {
+    let list = built_features();
     let role = api::wifi::role();
     let (_, tier, board) = release_info();
     axum::Json(serde_json::json!({

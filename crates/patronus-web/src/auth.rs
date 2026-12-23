@@ -1101,6 +1101,8 @@ pub fn foreign_cookie_deletions(headers: &axum::http::HeaderMap) -> Vec<String> 
         .map(|(n, _)| n)
         .filter(|n| {
             n != SESSION_COOKIE
+                // the browser's choice of interface (new UI or old) is Patronus' own cookie too
+                && n != "patronus_ui"
                 && !n.is_empty()
                 && n.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_.!#$%&'*+^`|~".contains(&b))
@@ -2513,6 +2515,7 @@ mod cookie_tests {
             ]
         );
         assert!(foreign_cookie_deletions(&headers(&[b"session_id=s"])).is_empty());
+        assert!(foreign_cookie_deletions(&headers(&[b"patronus_ui=2"])).is_empty());
         // names that could break the header are left alone
         assert!(foreign_cookie_deletions(&headers(&[b"a b=c"])).is_empty());
     }

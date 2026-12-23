@@ -43,9 +43,24 @@ impl FirstRunTemplate {
 }
 
 /// GET /first-run: the form while setup is pending, else on to the login page.
-pub async fn page(State(state): State<AppState>) -> Response {
+pub async fn page(
+    State(state): State<AppState>,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
+) -> Response {
     if !state.auth.syslogin.first_run_pending() {
         return Redirect::to("/login").into_response();
+    }
+    if let Some(r) = crate::ui2::try_render(
+        &state,
+        &headers,
+        &uri,
+        None,
+        crate::ui2::Kind::FirstRun(state.auth.syslogin.first_run_window()),
+    )
+    .await
+    {
+        return r;
     }
     match FirstRunTemplate::for_window(state.auth.syslogin.first_run_window()).render() {
         Ok(h) => Html(h).into_response(),
