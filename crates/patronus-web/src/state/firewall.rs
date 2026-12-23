@@ -1703,6 +1703,7 @@ mod tests {
             ip_version: None,
             gateway: None,
             before: None,
+            expires_in: None,
         }
     }
 
