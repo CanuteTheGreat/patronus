@@ -4,6 +4,7 @@
 //!
 //! - `GET    /api/packages`                          components, jobs, plugins, trusted keys
 //! - `POST   /api/packages/components/<id>/<action>` install | update | remove -> 202 {job}
+//! - `POST   /api/packages/repair`                   sync the Portage tree (fixes a missing profile/repository) -> 202 {job}
 //! - `GET    /api/packages/jobs/<id>/log`            tail of the emerge output
 //! - `POST   /api/packages/plugins`                  body: a signed bundle -> 201
 //! - `PUT    /api/packages/plugins/<name>`           {"enabled": bool}
@@ -94,6 +95,14 @@ mod built {
     ) -> Response {
         let paths = patronus_network::supervise::NetPaths::default();
         match packages::start(&s.lan.plugin_store(), &paths, &id, &action).await {
+            Ok(job) => (StatusCode::ACCEPTED, Json(json!({"job": job}))).into_response(),
+            Err(e) => err(e),
+        }
+    }
+
+    async fn repair(State(s): State<AppState>, _a: AdminUser) -> Response {
+        let paths = patronus_network::supervise::NetPaths::default();
+        match packages::start(&s.lan.plugin_store(), &paths, "portage", "repair").await {
             Ok(job) => (StatusCode::ACCEPTED, Json(json!({"job": job}))).into_response(),
             Err(e) => err(e),
         }
@@ -203,6 +212,7 @@ mod built {
         axum::Router::new()
             .route("/packages", get(overview))
             .route("/packages/components/:id/:action", post(component))
+            .route("/packages/repair", post(repair))
             .route("/packages/jobs/:id/log", get(job_log))
             .route("/packages/plugins", post(install))
             .route("/packages/plugins/:name", put(enable).delete(remove))

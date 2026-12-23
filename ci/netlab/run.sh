@@ -77,6 +77,8 @@ cp ci/ntp-page-e2e.py "$OUT/"
 cp ci/dns-filter-e2e.py "$OUT/"
 cp ci/dns-groups-e2e.py "$OUT/"
 cp ci/ids-page-e2e.py "$OUT/"
+# lane W packages UI scenario (lane-w-packages-ui.sh)
+cp ci/packages-page-e2e.py "$OUT/"
 # lane H system log viewer UI scenario drives this Playwright script
 cp ci/syslog-page-e2e.py "$OUT/"
 # lane J XDP data plane: the shipped BPF program source

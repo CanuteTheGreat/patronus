@@ -167,8 +167,133 @@ pub fn emerge_path() -> Option<PathBuf> {
     which("emerge")
 }
 
+/// Where job logs and exit files live. NOT inside the net state dir: that
+/// directory is mode 0700 root, so the web process (an unprivileged user)
+/// could never read `job-N.exit` and every job stayed "running" forever.
+/// The sibling `pkgjobs` dir is 0755 root-owned: readable, not writable.
+pub fn jobs_dir_of(state_dir: &std::path::Path) -> PathBuf {
+    state_dir.with_file_name("pkgjobs")
+}
+
 fn jobs_dir(paths: &NetPaths) -> PathBuf {
-    paths.state_dir.join("packages")
+    jobs_dir_of(&paths.state_dir)
+}
+
+/// Problems that make every emerge fail at once (empty = Portage is usable).
+/// `root` is "/" on a real system.
+pub fn portage_problems_at(root: &std::path::Path) -> Vec<String> {
+    let mut out = vec![];
+    let rel = |p: &str| root.join(p.trim_start_matches('/'));
+    let prof = rel("/etc/portage/make.profile");
+    match std::fs::symlink_metadata(&prof) {
+        Err(_) => out.push(
+            "/etc/portage/make.profile does not exist (no Portage profile is selected)".to_string(),
+        ),
+        Ok(_) if std::fs::metadata(&prof).is_err() => {
+            let t = std::fs::read_link(&prof)
+                .map(|t| t.display().to_string())
+                .unwrap_or_default();
+            out.push(format!("/etc/portage/make.profile points at {t}, which does not exist (the Portage tree has not been synced)"));
+        }
+        Ok(_) => {}
+    }
+    let rc = rel("/etc/portage/repos.conf");
+    let mut files = vec![];
+    if rc.is_dir() {
+        if let Ok(rd) = std::fs::read_dir(&rc) {
+            files.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_file()));
+        }
+    } else if rc.is_file() {
+        files.push(rc);
+    }
+    files.sort();
+    for f in files {
+        let t = std::fs::read_to_string(&f).unwrap_or_default();
+        let mut section = String::new();
+        for l in t.lines() {
+            let l = l.trim();
+            if let Some(n) = l.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
+                section = n.to_string();
+            } else if let Some(v) = l.strip_prefix("location") {
+                let v = v.trim_start().trim_start_matches('=').trim();
+                if !v.is_empty() && !rel(v).exists() {
+                    out.push(format!("repository '{section}' expects its files in {v}, which does not exist (not synced yet)"));
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn portage_problems() -> Vec<String> {
+    // PATRONUS_PORTAGE_ROOT lets a test box point the check at a scratch tree
+    let root = std::env::var_os("PATRONUS_PORTAGE_ROOT").unwrap_or_else(|| "/".into());
+    portage_problems_at(std::path::Path::new(&root))
+}
+
+/// Drop terminal colour escapes from emerge output.
+pub fn strip_ansi(t: &str) -> String {
+    let mut o = String::with_capacity(t.len());
+    let mut it = t.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\x1b' {
+            if it.peek() == Some(&'[') {
+                it.next();
+                for d in it.by_ref() {
+                    if d.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            o.push(c);
+        }
+    }
+    o
+}
+
+/// Plain-words reason for a failed job, from the end of its log.
+pub fn explain(log: &str) -> String {
+    let l = log.to_lowercase();
+    let has = |k: &[&str]| k.iter().any(|x| l.contains(x));
+    if has(&[
+        "make.profile is not a symlink",
+        "profile is invalid",
+        "nonexistent directory",
+    ]) {
+        "The Portage tree is missing or not synced, so no package can be resolved. Use \"Repair Portage configuration\" first.".into()
+    } else if has(&[
+        "could not resolve host",
+        "temporary failure in name resolution",
+        "network is unreachable",
+        "connection timed out",
+        "unable to fetch",
+        "failed to connect",
+    ]) {
+        "The router could not reach the package servers. Check the WAN connection and DNS, then retry.".into()
+    } else if has(&[
+        "there are no ebuilds to satisfy",
+        "no ebuilds to satisfy",
+        "no match for",
+    ]) {
+        "This package is not in the synced Portage tree or binhost.".into()
+    } else if has(&["no space left"]) {
+        "The disk is full.".into()
+    } else if has(&["permission denied"]) {
+        "A permission error stopped the job.".into()
+    } else {
+        log.lines()
+            .rev()
+            .map(str::trim)
+            .find(|x| !x.is_empty())
+            .map(|x| format!("The last line of output was: {x}"))
+            .unwrap_or_else(|| "The job produced no output.".into())
+    }
+}
+
+fn tail_lines(log: &str, n: usize) -> String {
+    let v: Vec<&str> = log.lines().collect();
+    v[v.len().saturating_sub(n)..].join("\n")
 }
 
 /// What the page shows: every component, whether its program is installed,
@@ -184,9 +309,19 @@ pub async fn overview(store: &ConfigStore) -> Result<Value> {
     let jobs: Vec<Value> = rows
         .iter()
         .map(|r| {
-            json!({"id": r.get::<i64,_>(0), "component": r.get::<String,_>(1), "action": r.get::<String,_>(2),
-                   "status": r.get::<String,_>(3), "started_at": r.get::<i64,_>(4),
-                   "finished_at": r.get::<Option<i64>,_>(5), "exit_code": r.get::<Option<i64>,_>(6)})
+            let (id, status): (i64, String) = (r.get(0), r.get(3));
+            let mut j = json!({"id": id, "component": r.get::<String,_>(1), "action": r.get::<String,_>(2),
+                   "status": status, "started_at": r.get::<i64,_>(4),
+                   "finished_at": r.get::<Option<i64>,_>(5), "exit_code": r.get::<Option<i64>,_>(6)});
+            if status == "failed" {
+                let log = std::fs::read(jobs_dir(&NetPaths::default()).join(format!("job-{id}.log")))
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                    .unwrap_or_default();
+                let log = strip_ansi(&log);
+                j["reason"] = json!(explain(&log));
+                j["log_tail"] = json!(tail_lines(&log, 8));
+            }
+            j
         })
         .collect();
     let comps: Vec<Value> = CATALOG
@@ -197,7 +332,15 @@ pub async fn overview(store: &ConfigStore) -> Result<Value> {
                    "last_job": jobs.iter().find(|j| j["component"] == c.id)})
         })
         .collect();
-    Ok(json!({"portage": emerge_path().is_some(), "components": comps, "jobs": jobs}))
+    let problems = if emerge_path().is_some() {
+        portage_problems()
+    } else {
+        vec![]
+    };
+    Ok(
+        json!({"portage": emerge_path().is_some(), "portage_problems": problems,
+              "components": comps, "jobs": jobs}),
+    )
 }
 
 /// Serializes `start` (the check for a running job and the insert).
@@ -205,6 +348,18 @@ static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn exit_file(paths: &NetPaths, id: i64) -> PathBuf {
     jobs_dir(paths).join(format!("job-{id}.exit"))
+}
+
+/// A job's shell wrote its pid first; with no exit file and no such process
+/// the job was killed (reboot, OOM): it can never finish by itself.
+fn job_alive(paths: &NetPaths, id: i64) -> bool {
+    match std::fs::read_to_string(jobs_dir(paths).join(format!("job-{id}.pid")))
+        .ok()
+        .and_then(|t| t.trim().parse::<u32>().ok())
+    {
+        Some(pid) => std::path::Path::new(&format!("/proc/{pid}")).exists(),
+        None => false,
+    }
 }
 
 /// Finish rows whose exit file exists; give up on rows with none after 6 h.
@@ -225,6 +380,7 @@ async fn settle_jobs(store: &ConfigStore, paths: &NetPaths) -> Option<i64> {
         let (status, code) = match code {
             Some(c) => (if c == 0 { "ok" } else { "failed" }, Some(c)),
             None if now - started > 6 * 3600 => ("failed", Some(-1)),
+            None if now - started > 5 && !job_alive(paths, id) => ("failed", Some(-1)),
             None => {
                 live = Some(id);
                 continue;
@@ -251,15 +407,30 @@ pub async fn start(
     id: &str,
     action: &str,
 ) -> Result<i64> {
-    let c = find(id).ok_or_else(|| Error::Config(format!("no component {id:?}")))?;
-    emerge_args(c, action).ok_or_else(|| {
-        crate::lan::invalid(format!("action {action:?}: install, update or remove"))
-    })?;
+    let repair = id == "portage" && action == "repair";
+    let cid: &str = if repair {
+        "portage"
+    } else {
+        let c = find(id).ok_or_else(|| Error::Config(format!("no component {id:?}")))?;
+        emerge_args(c, action).ok_or_else(|| {
+            crate::lan::invalid(format!("action {action:?}: install, update or remove"))
+        })?;
+        c.id
+    };
     let root = nix::unistd::geteuid().is_root();
     if emerge_path().is_none() {
         return Err(Error::Service(
             "not a Portage system: emerge is not installed (501)".into(),
         ));
+    }
+    if !repair {
+        let p = portage_problems();
+        if !p.is_empty() {
+            return Err(crate::lan::invalid(format!(
+                "Portage is not ready: {}. Use \"Repair Portage configuration\" on the Packages page first",
+                p.join("; ")
+            )));
+        }
     }
     let _g = START.lock().await;
     if settle_jobs(store, paths).await.is_some() {
@@ -270,7 +441,7 @@ pub async fn start(
     let jid = sqlx::query(
         "INSERT INTO package_jobs (component, action, status, started_at, log_path) VALUES (?, ?, 'running', ?, '')",
     )
-    .bind(c.id)
+    .bind(cid)
     .bind(action)
     .bind(chrono::Utc::now().timestamp())
     .execute(store.pool()?)
@@ -284,12 +455,12 @@ pub async fn start(
         .execute(store.pool()?)
         .await;
     let res = if root {
-        spawn_emerge(&paths.state_dir, jid, c.id, action)
+        spawn_emerge(&paths.state_dir, jid, cid, action)
     } else {
         crate::applyd::request_system(
             &crate::applyd::socket_path(),
             "package_job",
-            json!({"job": jid, "component": c.id, "action": action}),
+            json!({"job": jid, "component": cid, "action": action}),
         )
         .await
         .map(|_| ())
@@ -309,14 +480,19 @@ pub async fn start(
 /// to job-<id>.log, exit code to job-<id>.exit when it is done.
 pub fn spawn_emerge(state_dir: &std::path::Path, job: i64, id: &str, action: &str) -> Result<()> {
     use std::os::unix::process::CommandExt;
-    let c = find(id).ok_or_else(|| Error::Config(format!("no component {id:?}")))?;
-    let args = emerge_args(c, action).ok_or_else(|| {
-        crate::lan::invalid(format!("action {action:?}: install, update or remove"))
-    })?;
+    let repair = id == "portage" && action == "repair";
+    let args = if repair {
+        vec!["--sync".to_string()]
+    } else {
+        let c = find(id).ok_or_else(|| Error::Config(format!("no component {id:?}")))?;
+        emerge_args(c, action).ok_or_else(|| {
+            crate::lan::invalid(format!("action {action:?}: install, update or remove"))
+        })?
+    };
     let emerge = emerge_path().ok_or_else(|| {
         Error::Service("not a Portage system: emerge is not installed (501)".into())
     })?;
-    let dir = state_dir.join("packages");
+    let dir = jobs_dir_of(state_dir);
     std::fs::create_dir_all(&dir).map_err(|e| Error::Config(format!("{}: {e}", dir.display())))?;
     {
         use std::os::unix::fs::PermissionsExt;
@@ -325,7 +501,16 @@ pub fn spawn_emerge(state_dir: &std::path::Path, job: i64, id: &str, action: &st
     let log = dir.join(format!("job-{job}.log"));
     let exit = dir.join(format!("job-{job}.exit"));
     let _ = std::fs::remove_file(&exit);
-    let script = r#"log=$1; exit=$2; shift 2; chmod 644 "$log" 2>/dev/null; "$@" >"$log" 2>&1 </dev/null; echo $? > "$exit.tmp"; chmod 644 "$exit.tmp"; mv "$exit.tmp" "$exit""#;
+    let pid = dir.join(format!("job-{job}.pid"));
+    // repair: sync the tree; when the normal sync cannot run, fetch a snapshot
+    let run = if repair {
+        r#""$@" || emerge-webrsync"#
+    } else {
+        r#""$@""#
+    };
+    let script = format!(
+        r#"log=$1; exit=$2; pid=$3; shift 3; echo $$ > "$pid"; chmod 644 "$log" "$pid" 2>/dev/null; {run} >"$log" 2>&1 </dev/null; echo $? > "$exit.tmp"; chmod 644 "$exit.tmp"; mv "$exit.tmp" "$exit""#
+    );
     std::fs::File::create(&log).map_err(|e| Error::Config(format!("{}: {e}", log.display())))?;
     let mut cmd = std::process::Command::new("sh");
     cmd.arg("-c")
@@ -333,6 +518,7 @@ pub fn spawn_emerge(state_dir: &std::path::Path, job: i64, id: &str, action: &st
         .arg("sh")
         .arg(&log)
         .arg(&exit)
+        .arg(&pid)
         .arg(&emerge)
         .args(&args)
         .stdin(std::process::Stdio::null())
@@ -406,5 +592,40 @@ mod tests {
             let e = start(&store, &p, "squid", "install").await.unwrap_err();
             assert!(e.to_string().contains("not a Portage system"));
         }
+    }
+
+    #[test]
+    fn portage_problems_name_the_missing_tree_and_clear_once_synced() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        std::fs::create_dir_all(r.join("etc/portage/repos.conf")).unwrap();
+        std::os::unix::fs::symlink(
+            "../../var/db/repos/gentoo/profiles/default/linux/amd64/23.0",
+            r.join("etc/portage/make.profile"),
+        )
+        .unwrap();
+        std::fs::write(
+            r.join("etc/portage/repos.conf/p.conf"),
+            "[patronus]\nlocation = /var/db/repos/patronus\n",
+        )
+        .unwrap();
+        let p = portage_problems_at(r);
+        assert_eq!(p.len(), 2, "{p:?}");
+        assert!(p[0].contains("make.profile") && p[1].contains("'patronus'"));
+        std::fs::create_dir_all(r.join("var/db/repos/gentoo/profiles/default/linux/amd64/23.0"))
+            .unwrap();
+        std::fs::create_dir_all(r.join("var/db/repos/patronus")).unwrap();
+        assert!(portage_problems_at(r).is_empty());
+    }
+
+    #[test]
+    fn failed_job_reasons_are_plain_and_ansi_is_dropped() {
+        let log = "\x1b[32m * x\x1b[0m\n!!! /etc/portage/make.profile is not a symlink and will probably prevent most merges.\n";
+        assert!(explain(&strip_ansi(log)).contains("Repair Portage configuration"));
+        assert_eq!(strip_ansi("\x1b[32mhi\x1b[39;49;00m"), "hi");
+        assert!(explain("Could not resolve host: x").contains("package servers"));
+        assert!(explain("boom\n\n").contains("boom"));
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(jobs_dir_of(&d.path().join("net")), d.path().join("pkgjobs"));
     }
 }

@@ -41,6 +41,12 @@
 <div class="card">
     <div class="card-header"><h2 class="card-title">Optional components</h2></div>
     <p class="text-sm text-muted" id="pk-portage"></p>
+    <div id="pk-repair" class="seg-note warn" role="alert" style="display:none;padding:10px;border:1px solid #b45309;border-radius:6px;margin:8px 0">
+        <strong>Portage is not ready, so installs would fail.</strong>
+        <ul id="pk-repair-list"></ul>
+        <button class="btn btn-primary btn-sm" id="pk-repair-btn" type="button" style="display:none">Repair Portage configuration</button>
+        <span class="text-sm text-muted" id="pk-repair-note"></span>
+    </div>
     <table class="lan" id="pk-components">
         <thead><tr><th>Component</th><th>For feature</th><th>Package</th><th>Installed</th><th>Last job</th><th></th></tr></thead>
         <tbody></tbody>
@@ -227,17 +233,38 @@
         document.getElementById('pk-portage').textContent = d.portage ? '' :
             'This system has no Portage (emerge): components can only be installed on Gentoo.';
         let busy = false;
+        const pp = d.portage_problems || [], rp = document.getElementById('pk-repair');
+        rp.style.display = pp.length ? '' : 'none';
+        const rl = document.getElementById('pk-repair-list'); rl.textContent = '';
+        for (const t of pp) { const li = document.createElement('li'); li.textContent = t; rl.appendChild(li); }
+        const rj = (d.jobs || []).find(x => x.component === 'portage');
+        const rn = document.getElementById('pk-repair-note');
+        rn.textContent = rj ? (rj.status === 'running' ? ' Repair running (syncing the tree, a few minutes)...' : rj.status === 'ok' ? ' Last repair finished.' : ' Last repair failed: ' + (rj.reason || 'see the log')) : '';
+        if (rj && rj.status === 'running') busy = true;
+        const rb = document.getElementById('pk-repair-btn');
+        rb.style.display = ADMIN && pp.length && !(rj && rj.status === 'running') ? '' : 'none';
+        rb.onclick = async () => { if (await call('POST', '/api/packages/repair')) load(); };
         const tb = document.querySelector('#pk-components tbody'); tb.textContent = '';
         for (const c of d.components) {
             const tr = document.createElement('tr'); tr.dataset.component = c.id;
             cellText(tr, c.title); cellText(tr, c.feature); cellText(tr, c.atom); cellText(tr, c.installed ? 'yes' : 'no');
             const j = c.last_job; if (j && j.status === 'running') busy = true;
-            const lj = cellText(tr, j ? (j.action + ': ' + j.status + (j.exit_code === null || j.exit_code === undefined ? '' : ' (exit ' + j.exit_code + ')')) : '-');
+            let txt = '-';
+            if (j) {
+                const verb = {install: 'Install', update: 'Update', remove: 'Remove'}[j.action] || j.action;
+                if (j.status === 'running') txt = verb + ' running since ' + new Date(j.started_at * 1000).toLocaleTimeString() + '...';
+                else if (j.status === 'ok') txt = verb + ' done.';
+                else txt = verb + ' failed' + (j.exit_code === null || j.exit_code === undefined ? '' : ' (exit ' + j.exit_code + ')') + ': ' + (j.reason || 'see the log');
+                tr.dataset.status = j.status;
+            }
+            const lj = cellText(tr, txt); lj.className = 'pk-job pk-' + (j ? j.status : 'none');
             if (j) { const a = document.createElement('a'); a.href = '#'; a.textContent = ' log'; a.onclick = (e) => { e.preventDefault(); showLog(j.id); }; lj.appendChild(a); }
+            if (j && j.status === 'failed' && j.log_tail) { const pre = document.createElement('pre'); pre.className = 'pk-tail'; pre.style.cssText = 'max-height:9em;overflow:auto;font-size:0.8em;white-space:pre-wrap'; pre.textContent = j.log_tail; lj.appendChild(pre); }
             const td = document.createElement('td');
             if (ADMIN && d.portage) {
-                const act = (name) => btn(name, 'btn-secondary', async () => { if (await call('POST', '/api/packages/components/' + c.id + '/' + name)) load(); });
-                td.appendChild(act(c.installed ? 'update' : 'install'));
+                const act = (name, label) => btn(label || name, 'btn-secondary', async () => { if (await call('POST', '/api/packages/components/' + c.id + '/' + name)) load(); });
+                if (j && j.status === 'failed' && j.action !== 'remove') td.appendChild(act(j.action, 'Retry ' + j.action));
+                else td.appendChild(act(c.installed ? 'update' : 'install'));
                 if (c.installed) td.appendChild(btn('remove', 'btn-danger', async () => { if (confirm('Remove ' + c.atom + '?') && await call('POST', '/api/packages/components/' + c.id + '/remove')) load(); }));
             }
             tr.appendChild(td); tb.appendChild(tr);

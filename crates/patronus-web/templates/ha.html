@@ -17,6 +17,7 @@
 <div class="card" id="ha-status-card">
     <div class="card-header"><h2 class="card-title">State</h2></div>
     <p id="ha-state" class="text-sm">Loading...</p>
+    <div data-pkg="keepalived" id="ha-pkg"></div>
     <div id="ha-standby-banner" class="text-sm" role="status" aria-live="polite" style="display:none;background:var(--warn-bg);color:var(--warn-fg);padding:.6em 1em;border-radius:4px;margin-bottom:.6em">
         <strong>Passive standby:</strong> configuration is received and stored; DHCP, DNS, router advertisements, VPN, VRRP and forwarding are held.
         <span id="ha-standby-held"></span>

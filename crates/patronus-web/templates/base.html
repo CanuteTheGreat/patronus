@@ -1111,6 +1111,33 @@
     }).catch(() => {});
     </script>
     <script>if (location.pathname !== '/setup') fetch('/api/setup/status', {credentials: 'same-origin'}).then(r => r.ok ? r.json() : null).then(d => { if (d && !d.completed && d.wizard !== false) document.getElementById('setup-banner').style.display = ''; }).catch(() => {});</script>
+    <script>
+    // Install state of an optional component, shared by the VPN, IDS and HA pages: <div data-pkg="strongswan"></div>
+    (function () {
+        const hosts = document.querySelectorAll('[data-pkg]'); if (!hosts.length) return;
+        async function draw() {
+            let d; try { const r = await fetch('/api/packages', {credentials: 'same-origin'}); if (!r.ok) return; d = await r.json(); } catch (e) { return; }
+            let again = false;
+            for (const h of hosts) {
+                const c = (d.components || []).find(x => x.id === h.dataset.pkg); h.textContent = '';
+                if (!c || c.installed) continue;
+                const j = c.last_job, box = document.createElement('p'); box.className = 'text-sm pkg-hint'; box.setAttribute('role', 'status');
+                const link = document.createElement('a'); link.href = '/packages'; link.textContent = 'Packages page';
+                if (j && j.status === 'running') { again = true; box.textContent = c.title + ' is installing (started ' + new Date(j.started_at * 1000).toLocaleTimeString() + '). '; box.dataset.state = 'running'; }
+                else if (j && j.status === 'failed') { box.dataset.state = 'failed'; box.textContent = c.title + ' install failed: ' + (j.reason || 'see the log') + ' '; }
+                else { box.dataset.state = 'missing'; box.textContent = c.title + ' is not installed. '; }
+                if (!(j && j.status === 'running') && d.portage && (d.portage_problems || []).length === 0) {
+                    const b = document.createElement('button'); b.className = 'btn btn-primary btn-sm'; b.type = 'button'; b.textContent = j && j.status === 'failed' ? 'Retry install' : 'Install';
+                    b.onclick = async () => { b.disabled = true; const r = await fetch('/api/packages/components/' + c.id + '/install', {method: 'POST', credentials: 'same-origin'}); if (!r.ok) { let e = {}; try { e = await r.json(); } catch (_) {} alert(e.error || ('HTTP ' + r.status)); } draw(); };
+                    box.appendChild(b); box.appendChild(document.createTextNode(' '));
+                } else if (!(j && j.status === 'running') && (d.portage_problems || []).length) { box.appendChild(document.createTextNode('Portage needs repair first. ')); }
+                box.appendChild(link); h.appendChild(box);
+            }
+            if (again) setTimeout(draw, 4000);
+        }
+        draw();
+    })();
+    </script>
     {% block extra_scripts %}{% endblock %}
     <script>
     // Tables that scroll sideways on a narrow screen must be reachable by keyboard (WCAG 2.1.1): give a scrolling
