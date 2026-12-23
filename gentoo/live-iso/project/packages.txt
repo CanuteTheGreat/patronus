@@ -1,6 +1,12 @@
 # Patronus = firewall / router appliance
 net-firewall/nftables
 net-firewall/conntrack-tools
+# high availability (Services > High availability): the VRRP daemon ships so a pair can be built without internet access
+# (conntrackd for the state sync is the line above). IPsec (strongSwan) and OpenVPN are NOT shipped: the web UI installs them in one
+# click from the signed binary packages when first used (patronus_network::packages CATALOG).
+sys-cluster/keepalived
+# remote logging (Services > Syslog): small, and a firewall without a log target is not done
+app-admin/rsyslog
 net-dns/dnsmasq
 # UPnP / NAT-PMP daemon of the `upnp` service page: shipped but OFF by default (Services > UPnP; allow-listed clients + ports only)
 net-misc/miniupnpd

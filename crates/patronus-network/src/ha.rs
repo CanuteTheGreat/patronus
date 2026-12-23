@@ -163,6 +163,9 @@ pub const NOTIFY_SCRIPT: &str = "/etc/patronus/ha-notify.sh";
 pub const STATE_FILE: &str = crate::ha_standby::STATE_FILE;
 /// keepalived writes its per-instance advert counters here on SIGUSR2
 pub const STATS_FILE: &str = "/run/patronus/keepalived.stats";
+/// Where keepalived writes its counters when it does not know the `stats_file` keyword
+/// (builds without JSON support; the Gentoo 2.3 package): its built-in default.
+pub const STATS_FILE_DEFAULT: &str = "/tmp/keepalived.stats";
 pub const SYNC_PORT: u16 = 3780;
 pub const DEFAULT_PRIORITY: u8 = 100;
 /// The priority a node in maintenance mode advertises (0 would release).
@@ -1063,8 +1066,9 @@ impl HaApplier {
     /// VRRP adverts received since keepalived started (all instances): asks keepalived for its
     /// statistics (SIGUSR2) and reads the file it writes. None when it cannot be read.
     async fn advert_counter(&self) -> Option<u64> {
-        let path = self.env.path(STATS_FILE);
-        let before = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        let mtime = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let paths = [self.env.path(STATS_FILE), self.env.path(STATS_FILE_DEFAULT)];
+        let before: Vec<_> = paths.iter().map(|p| mtime(p)).collect();
         let mut signalled = false;
         for p in [
             "/run/keepalived.pid",
@@ -1092,12 +1096,20 @@ impl HaApplier {
         // keepalived writes the file a moment after the signal
         for _ in 0..20 {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            let now = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-            if now.is_some() && now != before {
+            if paths
+                .iter()
+                .zip(&before)
+                .any(|(p, b)| mtime(p).is_some() && mtime(p) != *b)
+            {
                 break;
             }
         }
-        let m = crate::ha_maint::parse_keepalived_stats(&std::fs::read_to_string(&path).ok()?);
+        // the file keepalived touched last is the live one
+        let path = paths
+            .iter()
+            .filter(|p| mtime(p).is_some())
+            .max_by_key(|p| mtime(p))?;
+        let m = crate::ha_maint::parse_keepalived_stats(&std::fs::read_to_string(path).ok()?);
         if m.is_empty() {
             None
         } else {

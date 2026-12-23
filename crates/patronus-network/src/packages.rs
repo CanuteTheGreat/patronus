@@ -578,6 +578,37 @@ pub async fn start(
     Ok(jid)
 }
 
+/// Portage settings the catalog's atoms need (keywords for components ::gentoo only keywords ~arch or not at all on an
+/// architecture). The canonical copy is `crates/patronus-network/portage/`; the image ships the same file under `gentoo/live-iso/project/portage/` (a test keeps them equal: that tree is not in every build context). An
+/// installed system from before they existed gets them here, written just before the install job runs, so the one click
+/// works there too and not only on a new image. Only a file that is ours (starts with the marker) is ever replaced.
+const PORTAGE_FILES: [(&str, &str, &str); 1] = [(
+    "package.accept_keywords/patronus-addons",
+    "# Add-on components",
+    include_str!("../portage/patronus-addons"),
+)];
+
+/// Write the catalog's Portage settings under `portage_dir` (normally /etc/portage); returns the files written.
+pub fn ensure_portage_settings(portage_dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut written = Vec::new();
+    for (rel, marker, content) in PORTAGE_FILES {
+        let path = portage_dir.join(rel);
+        let Some(dir) = path.parent() else { continue };
+        // package.use / package.accept_keywords may be a single file on a hand-made system: leave those alone
+        if !dir.is_dir() {
+            continue;
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(old) if old == content || !old.starts_with(marker) => continue,
+            _ => {}
+        }
+        if std::fs::write(&path, content).is_ok() {
+            written.push(path);
+        }
+    }
+    written
+}
+
 /// The detached `emerge` run for a job (called by the root broker): output
 /// to job-<id>.log, exit code to job-<id>.exit when it is done.
 pub fn spawn_emerge(state_dir: &std::path::Path, job: i64, id: &str, action: &str) -> Result<()> {
@@ -594,6 +625,7 @@ pub fn spawn_emerge(state_dir: &std::path::Path, job: i64, id: &str, action: &st
     let emerge = emerge_path().ok_or_else(|| {
         Error::Service("not a Portage system: emerge is not installed (501)".into())
     })?;
+    ensure_portage_settings(std::path::Path::new("/etc/portage"));
     let dir = jobs_dir_of(state_dir);
     std::fs::create_dir_all(&dir).map_err(|e| Error::Config(format!("{}: {e}", dir.display())))?;
     {
@@ -714,6 +746,50 @@ mod tests {
         assert!(CATALOG
             .iter()
             .all(|c| c.atom.matches('/').count() == 1 && !c.atom.contains(' ')));
+    }
+
+    #[test]
+    fn the_image_ships_the_same_portage_settings() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../gentoo/live-iso/project/portage");
+        if !root.is_dir() {
+            return; // a build context without the image tree
+        }
+        for (rel, _, content) in PORTAGE_FILES {
+            let shipped = std::fs::read_to_string(root.join(rel)).unwrap_or_default();
+            assert_eq!(
+                shipped, content,
+                "{rel} differs from crates/patronus-network/portage"
+            );
+        }
+    }
+
+    #[test]
+    fn portage_settings_are_written_for_older_installs_and_never_over_a_users_file() {
+        let d = tempfile::tempdir().unwrap();
+        let kw = d.path().join("package.accept_keywords");
+        let pu = d.path().join("package.use");
+        std::fs::create_dir_all(&kw).unwrap();
+        std::fs::create_dir_all(&pu).unwrap();
+        let w = ensure_portage_settings(d.path());
+        assert_eq!(w.len(), 1, "{w:?}");
+        let k = std::fs::read_to_string(kw.join("patronus-addons")).unwrap();
+        assert!(k.contains("<sys-cluster/keepalived-9999 **"), "{k}");
+        // idempotent
+        assert!(ensure_portage_settings(d.path()).is_empty());
+        // an older copy of ours is refreshed; a file the user made under the same name is left alone
+        std::fs::write(kw.join("patronus-addons"), "# Add-on components\nold\n").unwrap();
+        assert_eq!(ensure_portage_settings(d.path()).len(), 1);
+        std::fs::write(kw.join("patronus-addons"), "my own keywords\n").unwrap();
+        assert!(ensure_portage_settings(d.path()).is_empty());
+        assert_eq!(
+            std::fs::read_to_string(kw.join("patronus-addons")).unwrap(),
+            "my own keywords\n"
+        );
+        // a system whose package.use is one file: nothing is created
+        let flat = tempfile::tempdir().unwrap();
+        std::fs::write(flat.path().join("package.use"), "").unwrap();
+        assert!(ensure_portage_settings(flat.path()).is_empty());
     }
 
     #[tokio::test]

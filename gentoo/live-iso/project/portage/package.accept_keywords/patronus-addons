@@ -1,0 +1,10 @@
+# Add-on components of the Packages page (patronus_network::packages::CATALOG) that ::gentoo keywords only ~arch, or not at all, on an
+# architecture the product runs on. The ctg binhost (config/portage/package.accept_keywords/30-estate there) carries the same lines, so
+# the binary packages it builds match what an installed Patronus system asks for. `**` is bounded below 9999: never a live ebuild.
+<sys-cluster/keepalived-9999 **
+<net-misc/igmpproxy-9999 **
+<net-analyzer/softflowd-9999 **
+<net-analyzer/suricata-9999 **
+net-misc/frr ~amd64 ~arm64
+net-proxy/tayga ~amd64 ~arm64
+sci-geosciences/gpsd ~amd64 ~arm64

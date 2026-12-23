@@ -1151,7 +1151,7 @@
             busy = new Promise(resolve => {
                 const dlg = el('dialog', {className: 'card', id: 'install-dialog'});
                 dlg.setAttribute('aria-labelledby', 'install-title');
-                dlg.style.cssText = 'max-width:34rem;width:92%;padding:1.2rem;border:1px solid var(--border,#8884);border-radius:8px';
+                dlg.style.cssText = 'position:fixed;inset:0;margin:auto;height:fit-content;max-width:34rem;width:92%;padding:1.2rem;border:1px solid var(--border,#8884);border-radius:8px;background:var(--card-bg,Canvas);color:var(--text,CanvasText)';
                 const h = el('h3', {id: 'install-title'}, (info.title || info.component) + ' is not installed');
                 const msg = el('p', {}, info.error || '');
                 const out = el('pre', {}); out.style.cssText = 'display:none;max-height:12rem;overflow:auto;font-size:.8rem;white-space:pre-wrap';

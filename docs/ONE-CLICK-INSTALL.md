@@ -7,7 +7,7 @@ the image or installable from the page in one click, from signed binary packages
 
 | Job | Program | Image |
 |---|---|---|
-| High availability (VRRP) | keepalived (built with `json`: the HA page's counters need it) | shipped (`project/packages.txt`) |
+| High availability (VRRP) | keepalived | shipped (`project/packages.txt`) |
 | State sync | conntrackd (conntrack-tools) | shipped |
 | Remote logging | rsyslog | shipped |
 | IPsec | strongSwan (`swanctl`) | one click |

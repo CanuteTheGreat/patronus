@@ -118,19 +118,25 @@ PLANS = {
     "mdns": [("POST", "/api/svc/mdns/interfaces", {"iface": "@lan"}), ("POST", "/api/svc/mdns/interfaces", {"iface": "@wan"}), ("PUT", "/api/svc/mdns", {"enabled": True})],
     "udp-relay": [("POST", "/api/svc/udp-relay/rules", {"iface": "@lan", "ports": "1900", "targets": "@wan"}), ("PUT", "/api/svc/udp-relay", {"enabled": True})],
     "l2tp": [("POST", "/api/svc/l2tp/users", {"username": "sweep1", "password": "Sweep-Passw0rd-1"}), ("PUT", "/api/svc/l2tp", {"enabled": True})],
-    "frr": [("PUT", "/api/svc/frr", {"bgp_enabled": True, "bgp_asn": 65001, "router_id": "192.0.2.1"})],
+    "frr": [("POST", "/api/svc/frr/bgp_networks", {"prefix": "192.0.2.0/24"}), ("PUT", "/api/svc/frr", {"bgp_enabled": True, "bgp_asn": 65001, "router_id": "192.0.2.1"}),
+            ("POST", "/api/svc/frr/ospf_interfaces", {"iface": "@lan"}), ("PUT", "/api/svc/frr", {"ospf_enabled": True})],
+    "vrf": [("POST", "/api/svc/vrf/vrfs", {"name": "sweepvrf", "table_id": 1001})],
+    "wol": [("POST", "/api/svc/wol/hosts", {"name": "sweep-pc", "mac": "02:00:00:00:00:01"})],
+    "kea-ddns": [("PUT", "/api/svc/kea-ddns", {"enabled": True, "forward_zone": "lan.example"})],
+    "edge": [("PUT", "/api/svc/edge", {"enabled": True, "dashboard_url": "https://dashboard.example.net", "name": "sweep-edge"})],
 }
-OFF = {"syslog": None, "frr": ("PUT", "/api/svc/frr", {"bgp_enabled": False})}
+OFF = {"frr": ("PUT", "/api/svc/frr", {"bgp_enabled": False, "ospf_enabled": False})}
+# pages whose settings have no "enabled" switch (a list of rows only) are not switched off
+NO_SWITCH = {"syslog", "vrf", "wol"}
 for s in slugs:
     judge(f"svc/{s}", "GET", f"/svc/{s}")
     judge(f"svc/{s}", "GET", f"/api/svc/{s}")
     for m, pth, b in PLANS.get(s, [("PUT", f"/api/svc/{s}", {"enabled": True})]):
         judge(f"svc/{s}", m, pth, b)
-    if s not in PLANS or s not in OFF:
-        if s not in ("syslog", "frr"):
-            judge(f"svc/{s}", "PUT", f"/api/svc/{s}", {"enabled": False})
-    elif OFF[s]:
+    if s in OFF:
         judge(f"svc/{s}", *OFF[s])
+    elif s not in NO_SWITCH:
+        judge(f"svc/{s}", "PUT", f"/api/svc/{s}", {"enabled": False})
 
 # dedicated pages
 for name, page, api, put in [

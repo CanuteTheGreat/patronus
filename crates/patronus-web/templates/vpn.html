@@ -233,7 +233,8 @@
 <div class="card">
     <div class="card-header"><h2 class="card-title">Live WireGuard peers ({{ wg_peers.len() }})</h2></div>
     {% if !wg_error.is_empty() %}
-    <div class="alert-error">WireGuard state unavailable: {{ wg_error }}</div>
+    <div class="alert-error">WireGuard state unavailable: {{ wg_error }}
+        {% if wg_error.contains("is not installed") %}<button type="button" class="btn btn-primary btn-sm" data-install-component="wireguard-tools">Install WireGuard tools now</button>{% endif %}</div>
     {% else if wg_peers.is_empty() %}
     <p class="empty">No WireGuard peers: no WireGuard interface with peers exists on this system (`wg show` is empty).</p>
     {% else %}
@@ -259,7 +260,8 @@
 <div class="card">
     <div class="card-header"><h2 class="card-title">IPsec security associations ({{ ipsec_tunnels.len() }})</h2></div>
     {% if !ipsec_error.is_empty() %}
-    <div class="alert-error">IPsec state unavailable: {{ ipsec_error }}</div>
+    <div class="alert-error">IPsec state unavailable: {{ ipsec_error }}
+        {% if ipsec_error.contains("is not installed") %}<button type="button" class="btn btn-primary btn-sm" data-install-component="strongswan">Install strongSwan now</button>{% endif %}</div>
     {% else if ipsec_not_running %}
     <p class="empty" id="ipsec-not-running">IPsec is not running: strongSwan is installed but its charon daemon is stopped, so there are no SAs (IPsec is not in use on this box).</p>
     {% else if ipsec_tunnels.is_empty() %}
