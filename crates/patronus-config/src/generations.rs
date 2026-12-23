@@ -55,6 +55,14 @@ tokio::task_local! {
     pub static ACTOR: String;
 }
 
+tokio::task_local! {
+    /// A batch of changes that must become ONE generation (staged apply): inside
+    /// the scope every `snapshot` after the first returns the batch's baseline
+    /// and leaves the open change set alone, so the managers' own snapshots do
+    /// not seal a generation per request.
+    pub static BATCH: ();
+}
+
 /// One generation (without its document).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Generation {
@@ -310,6 +318,27 @@ impl ConfigStore {
     }
 
     pub async fn snapshot_kind(&self, user: &str, summary: &str, kind: &str) -> Result<i64> {
+        let in_batch = BATCH.try_with(|_| ()).is_ok();
+        if in_batch {
+            if let Some(base) = self.gstate_get("batch_base").await? {
+                if let Ok(id) = base.parse::<i64>() {
+                    return Ok(id);
+                }
+            }
+        }
+        let id = self.snapshot_kind_inner(user, summary, kind).await?;
+        if in_batch {
+            self.gstate_set("batch_base", &id.to_string()).await?;
+        }
+        Ok(id)
+    }
+
+    /// End a batch: forget its baseline (the open change set seals as one generation).
+    pub async fn end_batch(&self) -> Result<()> {
+        self.gstate_del("batch_base").await
+    }
+
+    async fn snapshot_kind_inner(&self, user: &str, summary: &str, kind: &str) -> Result<i64> {
         let user = if user == "web" {
             ACTOR
                 .try_with(|a| a.clone())
@@ -579,6 +608,70 @@ impl ConfigStore {
                 &json!({"previous": previous, "minutes": minutes}),
             )
             .await;
+        Ok(Some(p))
+    }
+
+    /// Arm the auto-revert BEFORE the change goes in (staged apply): `previous`
+    /// is the generation to return to, `seconds` the time to confirm. Unlike
+    /// [`start_pending`](Self::start_pending) the configuration still equals
+    /// `previous` here; [`finish_armed`](Self::finish_armed) records the new
+    /// generation afterwards. If the process dies in between, the deadline still
+    /// stands and the independent timer (or the next boot) puts `previous` back.
+    pub async fn arm_pending(&self, previous: i64, seconds: i64, actor: &str) -> Result<Pending> {
+        if !(30..=MAX_CONFIRM_MINUTES * 60).contains(&seconds) {
+            return Err(Error::Config(format!(
+                "Invalid confirm timeout: {seconds} seconds (30 to {})",
+                MAX_CONFIRM_MINUTES * 60
+            )));
+        }
+        if self.pending().await?.is_some() {
+            return Err(Error::Config(
+                "A change is already waiting for Keep or Roll back".to_string(),
+            ));
+        }
+        if self.generation_json(previous).await?.is_none() {
+            return Err(Error::Config(format!("Generation {previous} not found")));
+        }
+        let t = now();
+        let p = Pending {
+            previous,
+            generation: previous,
+            started: t,
+            deadline: t + seconds,
+            minutes: (seconds + 59) / 60,
+            actor: actor.to_string(),
+        };
+        self.gstate_set("boot", &previous.to_string()).await?;
+        self.gstate_set("pending", &serde_json::to_string(&p)?)
+            .await?;
+        let _ = self
+            .audit(
+                actor,
+                "commit-confirm-start",
+                "config",
+                Some(&previous.to_string()),
+                &json!({"previous": previous, "seconds": seconds, "armed_before_apply": true}),
+            )
+            .await;
+        Ok(p)
+    }
+
+    /// After the armed change went in: record the generation it became. When the
+    /// configuration did not change at all the pending state is cleared (nothing to
+    /// confirm). Returns the pending state, or `None` when nothing changed.
+    pub async fn finish_armed(&self) -> Result<Option<Pending>> {
+        let Some(mut p) = self.pending().await? else {
+            return Ok(None);
+        };
+        self.seal().await?;
+        let (generation, _) = self.latest_generation().await?.unwrap_or((p.previous, String::new()));
+        if generation == p.previous {
+            self.gstate_del("pending").await?;
+            return Ok(None);
+        }
+        p.generation = generation;
+        self.gstate_set("pending", &serde_json::to_string(&p)?)
+            .await?;
         Ok(Some(p))
     }
 
