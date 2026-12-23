@@ -95,19 +95,26 @@ logs "rule=feed:labfeed" 1
 [ "$(jget 'd["entries"][0]["action"]')" = drop ] && [ "$(jget 'd["entries"][0]["rule_id"]')" = None ] || nl_fail "feed line: $(cat "$NL_OUT")"
 nl_ok "feed hit logged as rule 'feed:labfeed' (drop)"
 
-echo "=== default deny"
-nl_expect_no_tcp "WAN -> router :22 (nothing allows it)" ISP $NL_RTR_WAN 22
-nl_api GET "/firewall/logs?rule=default"
-[ "$(jget 'len(d["entries"])')" = 0 ] || nl_fail "default-deny lines before the switch is on"
-api_ok PUT /firewall/logs/default-deny '{"enabled":true}'
+echo "=== default deny (logged by default, rate limited; can be switched off and on)"
+nl_api GET /firewall/logs/default-deny
+[ "$(jget 'd["enabled"]')" = True ] || nl_fail "default-deny logging is not on by default: $(cat "$NL_OUT")"
 nl_assert_nft_has 'patronus[default] drop'
-nl_expect_no_tcp "WAN -> router :22 again" ISP $NL_RTR_WAN 22
+nl_expect_no_tcp "WAN -> router :22 (nothing allows it)" ISP $NL_RTR_WAN 22
 logs "rule=default" 1
 E=$(python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["entries"][0]; print(e["rule"], e["chain"], e["iface_in"], e["src"], e["dport"])' "$NL_OUT")
 [ "$E" = "default deny input $NL_WAN_IF 203.0.113.1 22" ] || nl_fail "default-deny line: $E"
-nl_ok "default-deny drops are logged: $E"
+nl_ok "default-deny drops are logged without any setting: $E"
 api_ok PUT /firewall/logs/default-deny '{"enabled":false}'
 nl_assert_nft_lacks 'patronus[default] drop'
+nl_api GET "/firewall/logs?rule=default"
+N0=$(jget 'len(d["entries"])')
+nl_expect_no_tcp "WAN -> router :22 with the switch off" ISP $NL_RTR_WAN 22
+sleep 3
+nl_api GET "/firewall/logs?rule=default"
+[ "$(jget 'len(d["entries"])')" = "$N0" ] || nl_fail "a default-deny line appeared with the switch off"
+nl_ok "with the switch off nothing is logged"
+api_ok PUT /firewall/logs/default-deny '{"enabled":true}'
+nl_assert_nft_has 'patronus[default] drop'
 
 echo "=== history survives a restart of patronus-web; the page has the viewer"
 nl_api GET /firewall/logs
