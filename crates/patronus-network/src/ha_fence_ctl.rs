@@ -2280,11 +2280,11 @@ mod tests {
 
     #[test]
     fn a_blind_hook_is_repaired_from_the_virtual_addresses() {
-        let conf = "vrrp_instance v4 {\n    virtual_ipaddress {\n        10.66.69.1/24 dev ens18\n    }\n}\nvrrp_instance v6 {\n    virtual_ipaddress {\n        fda7::1/64 dev ens18\n    }\n}\n";
+        let conf = "vrrp_instance v4 {\n    virtual_ipaddress {\n        192.0.2.1/24 dev ens18\n    }\n}\nvrrp_instance v6 {\n    virtual_ipaddress {\n        fd00:db8::1/64 dev ens18\n    }\n}\n";
         let insts = conf_instances(conf);
         assert_eq!(insts.len(), 2);
-        let v4 = ("ens18".to_string(), "10.66.69.1".parse().unwrap());
-        let v6 = ("ens18".to_string(), "fda7::1".parse().unwrap());
+        let v4 = ("ens18".to_string(), "192.0.2.1".parse().unwrap());
+        let v6 = ("ens18".to_string(), "fd00:db8::1".parse().unwrap());
         let both: std::collections::HashSet<_> = [v4.clone(), v6.clone()].into_iter().collect();
         let none = std::collections::HashSet::new();
         let f = |m: &'static str| move |_: &str| Some(m.to_string());
@@ -2310,13 +2310,13 @@ mod tests {
 
     #[test]
     fn vips_are_read_from_the_keepalived_conf() {
-        let conf = "vrrp_instance v4 {\n    state BACKUP\n    virtual_ipaddress {\n        10.66.69.1/24 dev ens18\n    }\n    notify /x\n}\n\nvrrp_instance v6 {\n    virtual_ipaddress {\n        fda7:54c1:2161::1/64 dev ens18\n    }\n}\n";
+        let conf = "vrrp_instance v4 {\n    state BACKUP\n    virtual_ipaddress {\n        192.0.2.1/24 dev ens18\n    }\n    notify /x\n}\n\nvrrp_instance v6 {\n    virtual_ipaddress {\n        fd00:db8:1::1/64 dev ens18\n    }\n}\n";
         let v = conf_vips(conf);
         assert_eq!(v.len(), 2);
-        assert_eq!(v[0], ("ens18".to_string(), "10.66.69.1".parse().unwrap()));
+        assert_eq!(v[0], ("ens18".to_string(), "192.0.2.1".parse().unwrap()));
         assert_eq!(
             v[1].1,
-            "fda7:54c1:2161::1".parse::<std::net::IpAddr>().unwrap()
+            "fd00:db8:1::1".parse::<std::net::IpAddr>().unwrap()
         );
     }
 
