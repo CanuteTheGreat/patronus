@@ -64,12 +64,32 @@ NL_OUT=/tmp/nl.out
 
 nl_fail() { echo "FAIL: $*" >&2; exit 1; }
 nl_ok() { echo "ok - $*"; }
-R() { ip netns exec nl-rtr "$@"; }
+# Every user/default firewall rule carries a hit counter and a machine tag in its comment
+# (`counter packets N bytes N accept comment "name #r12"`, lane B "firewall truth"). Lanes assert
+# on the rule as the user wrote it, so text listings of the router's ruleset are shown without
+# the counters and tags (JSON listings and everything that is not a listing run unchanged).
+nl_nft_clean() {
+  sed -E '/#(r|n|d-)[A-Za-z0-9-]+"/{ s/ counter packets [0-9]+ bytes [0-9]+//; s/ counter / /; s/ #(r|n|d-)[A-Za-z0-9-]+"/"/ }'
+}
+R() {
+  if [ "${1:-}" = nft ]; then
+    case " $* " in
+      *" list "*)
+        case " $* " in
+          *" -j "* | *" --json "*) ip netns exec nl-rtr "$@"; return ;;
+        esac
+        ip netns exec nl-rtr "$@" | nl_nft_clean
+        return "${PIPESTATUS[0]}"
+        ;;
+    esac
+  fi
+  ip netns exec nl-rtr "$@"
+}
 C() { ip netns exec nl-client "$@"; }
 ISP() { ip netns exec nl-isp "$@"; }
 INET() { ip netns exec nl-inet "$@"; }
 # (exported so polling loops can run `bash -c "R ip route ..."`)
-export -f R C ISP INET
+export -f nl_nft_clean R C ISP INET
 
 NL_PIDS=()
 # nl_bg NS-HELPER CMD...: start CMD in that namespace in the background.
