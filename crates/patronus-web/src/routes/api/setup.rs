@@ -181,37 +181,15 @@ async fn abort(
         .into_response()
 }
 
-/// Setup counts as done when the wizard marker says so, or when the store holds a real
-/// configuration beyond the first-boot defaults (a user firewall rule or a static lease): a router
-/// configured by `config import`, HA sync or an upgrade never ran the wizard. The marker is
-/// then repaired (once), so every reader agrees.
+/// Setup counts as done when the wizard marker says so. The marker is written by the wizard, by "skip", by a provisioned image
+/// and (once, at start-up and after every import) for a router that already holds a real configuration. Adding a rule or a lease
+/// on a box that never ran the wizard does NOT end the first-run banner: it stays until the wizard is completed or dismissed.
 async fn completed(state: &AppState) -> bool {
-    let marked = patronus_network::lan::get_setting(&state.config_store, DONE_KEY)
+    patronus_network::lan::get_setting(&state.config_store, DONE_KEY)
         .await
         .ok()
         .flatten()
-        .is_some_and(|v| v == "1");
-    if marked {
-        return true;
-    }
-    match state.config_store.mark_setup_complete_if_configured().await {
-        Ok(wrote) => {
-            if wrote {
-                let _ = state
-                    .config_store
-                    .audit(
-                        "system",
-                        "derived",
-                        "setup-wizard",
-                        None,
-                        &json!({"reason": "router already configured"}),
-                    )
-                    .await;
-            }
-            state.config_store.is_configured().await.unwrap_or(false)
-        }
-        Err(_) => false,
-    }
+        .is_some_and(|v| v == "1")
 }
 
 /// Wizard defaults from what the box already has. An installed image's LAN port carries the installer's address (for
@@ -333,6 +311,47 @@ pub struct SetupBody {
     pub dns_servers: Option<String>,
     #[serde(default)]
     pub force: bool,
+    /// Host name, DNS domain and time zone: the same settings (and the same applier) as the System page.
+    #[serde(default)]
+    pub hostname: Option<String>,
+    #[serde(default)]
+    pub domain: Option<String>,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    /// Upstream NTP servers (comma or space separated): the same setting as the NTP page.
+    #[serde(default)]
+    pub ntp_servers: Option<String>,
+}
+
+/// The wizard's general and time settings, checked before anything is changed.
+fn general_input(b: &SetupBody) -> Result<patronus_network::general::GeneralInput, String> {
+    let nz = |v: &Option<String>| {
+        v.as_deref()
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .map(str::to_string)
+    };
+    let i = patronus_network::general::GeneralInput {
+        hostname: nz(&b.hostname),
+        domain: nz(&b.domain),
+        timezone: nz(&b.timezone),
+    };
+    if let Some(h) = &i.hostname {
+        patronus_network::general::check_hostname(h).map_err(|e| e.to_string())?;
+    }
+    if let Some(t) = &i.timezone {
+        patronus_network::general::check_timezone(t).map_err(|e| e.to_string())?;
+        // a well-formed name that is not in the zoneinfo database would be stored and then fail to apply
+        let db = std::path::Path::new("/usr/share/zoneinfo");
+        if db.is_dir() && !db.join(t).is_file() {
+            return Err(format!("time zone {t:?} is not in the zoneinfo database"));
+        }
+    }
+    if let Some(d) = &i.domain {
+        patronus_network::lan::check_dns_name("DNS domain", d.trim_end_matches('.'))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(i)
 }
 
 /// POST /api/setup/apply
@@ -385,6 +404,20 @@ pub async fn apply(
             }
         }
     }
+    let general = match general_input(&b) {
+        Ok(g) => g,
+        Err(m) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid setup: {m}. Nothing was changed."),
+            )
+        }
+    };
+    let ntp_servers = b
+        .ntp_servers
+        .as_deref()
+        .map(str::trim)
+        .filter(|x| !x.is_empty());
     let client = ci.map(|ConnectInfo(a)| a.ip());
     let static_wan = b.wan_mode.as_deref() == Some("static");
     let wan = InterfaceUpdate {
@@ -504,6 +537,38 @@ pub async fn apply(
             "this build has no DHCP server (USE=dhcp)",
         );
     }
+    if general.hostname.is_some() || general.domain.is_some() || general.timezone.is_some() {
+        if let Err(e) = state.lan.save_general(general).await {
+            return abort(
+                &state,
+                &cp,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Saving host name, domain and time zone",
+                &e.to_string(),
+            )
+            .await;
+        }
+        applied.push("general".into());
+    }
+    #[cfg(feature = "ntp")]
+    if let Some(servers) = ntp_servers {
+        let input = patronus_network::ntp::NtpInput {
+            servers: Some(servers.replace(',', " ")),
+            ..Default::default()
+        };
+        if let Err(e) = state.lan.save_ntp(input).await {
+            let m = e.to_string();
+            let code = if m.contains("Invalid") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            return abort(&state, &cp, code, "Saving the NTP servers", &m).await;
+        }
+        applied.push("ntp".into());
+    }
+    #[cfg(not(feature = "ntp"))]
+    let _ = ntp_servers;
     let _ = patronus_network::lan::set_setting(&state.config_store, DONE_KEY, "1").await;
     let _ = state
         .config_store
@@ -652,5 +717,34 @@ mod tests {
             json!({"name": "eth2", "role": null, "addresses": [{"address": "fe80::1/64", "dynamic": false}]}),
         ];
         assert!(suggest_lan(&ifs).is_none());
+    }
+
+    #[test]
+    fn wizard_general_settings_are_checked_before_anything_changes() {
+        let body = |h: &str, d: &str, t: &str| SetupBody {
+            wan_interface: "a".into(),
+            wan_mode: None,
+            wan_ipv4: None,
+            wan_gateway: None,
+            lan_interface: "b".into(),
+            lan_ipv4: "10.0.0.1/24".into(),
+            dhcp: false,
+            dhcp_start: None,
+            dhcp_end: None,
+            dns_servers: None,
+            force: false,
+            hostname: Some(h.into()),
+            domain: Some(d.into()),
+            timezone: Some(t.into()),
+            ntp_servers: None,
+        };
+        let g = general_input(&body("fw1", "lab.example", "America/Los_Angeles")).unwrap();
+        assert_eq!(g.hostname.as_deref(), Some("fw1"));
+        assert_eq!(g.timezone.as_deref(), Some("America/Los_Angeles"));
+        // blank fields mean "keep what the system has"
+        let g = general_input(&body("", " ", "")).unwrap();
+        assert!(g.hostname.is_none() && g.domain.is_none() && g.timezone.is_none());
+        assert!(general_input(&body("bad host!", "", "")).is_err());
+        assert!(general_input(&body("fw1", "", "Mars Olympus")).is_err());
     }
 }

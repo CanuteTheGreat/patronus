@@ -25,32 +25,134 @@
 {% else %}
 <div class="page-header">
     <h1 class="page-title">Setup wizard</h1>
-    <p class="page-subtitle">Pick the WAN and LAN ports, give the LAN an address and (optionally) a DHCP pool. Everything is
-        saved in the configuration, applied to the system now and again at every boot. The same settings stay editable on the
-        Interfaces and DHCP pages.</p>
+    <p class="page-subtitle">Seven short steps. Nothing is changed until you press Apply on the last one. Everything is saved in the
+        configuration, applied to the system now and again at every boot, and stays editable on the System, NTP, Interfaces and
+        DHCP pages.</p>
 </div>
+<style>
+    .wz-steps { display:flex; flex-wrap:wrap; gap:.4em; list-style:none; padding:0; margin:0 0 1em }
+    .wz-steps li { padding:.3em .8em; border-radius:999px; background:var(--surface-2,#eee); color:var(--muted,#555); font-size:.85em }
+    .wz-steps li.on { background:var(--primary,#4f46e5); color:#fff }
+    .wz-steps li.done { background:var(--ok-bg,#d1fae5); color:var(--ok-fg,#065f46) }
+    .wz-step { display:none; flex:1 1 100%; max-width:100% } .wz-nav, #setup-form > .wz-step label { flex:1 1 100% }
+    #wz-review { width:100%; max-width:46em }
+    .wz-step.on { display:block }
+    .wz-nav { display:flex; gap:.5em; margin-top:1em; flex-wrap:wrap }
+    #wz-review td { padding:.25em .8em .25em 0; vertical-align:top } #wz-review .chg { font-weight:600 }
+</style>
 <div class="card">
     <p id="setup-state" class="text-sm text-muted">Loading ports...</p>
+    <ol class="wz-steps" id="wz-steps" aria-label="Setup steps"></ol>
     <form class="lan-form" id="setup-form" onsubmit="return runSetup(event)">
-        <label>WAN port <select name="wan_interface" required></select></label>
-        <label>WAN address <select name="wan_mode" onchange="document.getElementById('wan-static').style.display = this.value === 'static' ? '' : 'none'"><option value="dhcp">DHCP from the ISP</option><option value="static">Static</option></select></label>
-        <span id="wan-static" style="display:none">
-            <label>WAN address (CIDR) <input name="wan_ipv4" placeholder="203.0.113.2/29"></label>
-            <label>WAN gateway <input name="wan_gateway" placeholder="203.0.113.1"></label>
-        </span>
-        <label>LAN port <select name="lan_interface" required></select></label>
-        <label>LAN address (CIDR) <input name="lan_ipv4" value="192.168.1.1/24" required></label>
-        <label><input type="checkbox" name="dhcp" checked> Serve DHCP on the LAN</label>
-        <label>Pool start <input name="dhcp_start" value="192.168.1.100"></label>
-        <label>Pool end <input name="dhcp_end" value="192.168.1.199"></label>
-        <label>DNS servers handed to clients (blank = this router) <input name="dns_servers"></label>
-        <label><input type="checkbox" name="force"> Apply even if it may cut off this session</label>
-        <button class="btn btn-primary" type="submit">Apply setup</button>
-        <button class="btn btn-secondary" type="button" onclick="skipSetup()">Skip the wizard</button>
+        <section class="wz-step" data-title="Welcome" id="wz-welcome">
+            <h2 class="text-sm">Welcome</h2>
+            <p class="text-sm">This wizard sets up a new router: name and time zone, upstream time servers, the internet (WAN) port, the
+                local network (LAN) with its DHCP pool, and optionally a new admin password. You need to know which port faces the
+                internet and, if your provider gave you a fixed address, that address.</p>
+            <p class="text-sm">Not now? <button class="btn btn-secondary btn-sm" type="button" onclick="skipSetup()">Skip the wizard</button>
+                (the reminder on the dashboard goes away).</p>
+        </section>
+        <section class="wz-step" data-title="General" id="wz-general">
+            <h2 class="text-sm">General</h2>
+            <label>Host name <input name="hostname" placeholder="fw1" autocomplete="off"></label>
+            <label>DNS domain <input name="domain" placeholder="lab.example" autocomplete="off"></label>
+            <label>Time zone <input name="timezone" placeholder="America/Los_Angeles or UTC" list="wz-tz" autocomplete="off"></label>
+            <datalist id="wz-tz"><option value="UTC"><option value="America/Los_Angeles"><option value="America/Denver"><option value="America/Chicago"><option value="America/New_York"><option value="Europe/London"><option value="Europe/Berlin"><option value="Europe/Paris"><option value="Asia/Tokyo"><option value="Asia/Kolkata"><option value="Australia/Sydney"></datalist>
+            <label>DNS servers handed to LAN clients (blank = this router) <input name="dns_servers" placeholder="9.9.9.9, 1.1.1.1"></label>
+            <p class="text-sm text-muted">Leave a field empty to keep the system's current value.</p>
+        </section>
+        <section class="wz-step" data-title="Time" id="wz-time">
+            <h2 class="text-sm">Time (NTP)</h2>
+            <label>Upstream NTP servers <input name="ntp_servers" placeholder="pool.ntp.org, time.cloudflare.com"></label>
+            <p class="text-sm text-muted">The router keeps its clock from these servers and can serve time to the LAN. Blank = leave the NTP settings alone.</p>
+        </section>
+        <section class="wz-step" data-title="WAN" id="wz-wan">
+            <h2 class="text-sm">WAN (internet side)</h2>
+            <label>WAN port <select name="wan_interface" required></select></label>
+            <label>WAN address <select name="wan_mode" onchange="document.getElementById('wan-static').style.display = this.value === 'static' ? '' : 'none'"><option value="dhcp">DHCP from the ISP</option><option value="static">Static</option></select></label>
+            <span id="wan-static" style="display:none">
+                <label>WAN address (CIDR) <input name="wan_ipv4" placeholder="203.0.113.2/29"></label>
+                <label>WAN gateway <input name="wan_gateway" placeholder="203.0.113.1"></label>
+            </span>
+        </section>
+        <section class="wz-step" data-title="LAN" id="wz-lan">
+            <h2 class="text-sm">LAN (your network)</h2>
+            <label>LAN port <select name="lan_interface" required></select></label>
+            <label>LAN address (CIDR) <input name="lan_ipv4" value="192.168.1.1/24" required></label>
+            <label><input type="checkbox" name="dhcp" checked> Serve DHCP on the LAN</label>
+            <label>Pool start <input name="dhcp_start" value="192.168.1.100"></label>
+            <label>Pool end <input name="dhcp_end" value="192.168.1.199"></label>
+        </section>
+        <section class="wz-step" data-title="Password" id="wz-pass">
+            <h2 class="text-sm">Admin password (optional)</h2>
+            <label>Current password <input name="current_password" type="password" autocomplete="current-password"></label>
+            <label>New password (12+ characters) <input name="new_password" type="password" autocomplete="new-password"></label>
+            <p class="text-sm text-muted">Leave both empty to keep your password. It is changed after the setup is applied.</p>
+        </section>
+        <section class="wz-step" data-title="Review" id="wz-review-step">
+            <h2 class="text-sm">Review and apply</h2>
+            <table id="wz-review"></table>
+            <label><input type="checkbox" name="force"> Apply even if it may cut off this session</label>
+            <p class="text-sm text-muted" id="wz-lockout"></p>
+        </section>
+        <div class="wz-nav">
+            <button class="btn btn-secondary" type="button" id="wz-back" onclick="wzGo(-1)">Back</button>
+            <button class="btn btn-primary" type="button" id="wz-next" onclick="wzGo(1)">Next</button>
+            <button class="btn btn-primary" type="submit" id="wz-apply" style="display:none">Apply setup</button>
+        </div>
     </form>
     <div id="setup-result" class="text-sm" role="status" aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-width:100%"></div>
 </div>
 <script>
+    let wzStep = 0, wzCur = {};
+    const wzSections = () => [...document.querySelectorAll('.wz-step')];
+    function wzRender() {
+        const secs = wzSections();
+        secs.forEach((s, i) => s.classList.toggle('on', i === wzStep));
+        const ol = document.getElementById('wz-steps'); ol.textContent = '';
+        secs.forEach((s, i) => { const li = document.createElement('li'); li.textContent = (i + 1) + '. ' + s.dataset.title;
+            li.className = i === wzStep ? 'on' : (i < wzStep ? 'done' : ''); if (i === wzStep) li.setAttribute('aria-current', 'step'); ol.appendChild(li); });
+        document.getElementById('wz-back').style.display = wzStep === 0 ? 'none' : '';
+        const last = wzStep === secs.length - 1;
+        document.getElementById('wz-next').style.display = last ? 'none' : '';
+        document.getElementById('wz-apply').style.display = last ? '' : 'none';
+        if (last) wzReview();
+    }
+    function wzGo(d) {
+        const f = document.getElementById('setup-form').elements;
+        if (d > 0) {
+            const sec = wzSections()[wzStep]; let bad = null;
+            sec.querySelectorAll('input,select').forEach(e => { if (!bad && !e.checkValidity()) bad = e; });
+            if (!bad && sec.id === 'wz-wan' && f['wan_interface'].value === f['lan_interface'].value) bad = f['wan_interface'];
+            if (!bad && sec.id === 'wz-pass' && (!!f['new_password'].value !== !!f['current_password'].value)) bad = f['new_password'];
+            if (bad) { document.getElementById('setup-result').textContent = bad.validationMessage || 'Check this step before going on.'; bad.focus();
+                if (bad.name === 'wan_interface') document.getElementById('setup-result').textContent = 'WAN and LAN need different ports.';
+                if (bad.name === 'new_password') document.getElementById('setup-result').textContent = 'To change the password give both the current and the new one, or leave both empty.';
+                return; }
+        }
+        document.getElementById('setup-result').textContent = '';
+        wzStep = Math.max(0, Math.min(wzSections().length - 1, wzStep + d)); wzRender();
+        window.scrollTo(0, 0);
+    }
+    function wzReview() {
+        const f = document.getElementById('setup-form').elements, g = wzCur.general || {}, t = document.getElementById('wz-review'); t.textContent = '';
+        const row = (what, now, next) => { if (next === '' || next == null) return; const tr = t.insertRow();
+            tr.insertCell().textContent = what; tr.insertCell().textContent = now || '(not set)';
+            const c = tr.insertCell(); c.textContent = '\u2192 ' + next; c.className = String(now) === String(next) ? '' : 'chg'; };
+        row('Host name', g.hostname || wzCur.hostname, f['hostname'].value.trim());
+        row('DNS domain', g.domain, f['domain'].value.trim());
+        row('Time zone', g.timezone, f['timezone'].value.trim());
+        row('NTP servers', wzCur.ntp, f['ntp_servers'].value.trim());
+        const wm = f['wan_mode'].value === 'static' ? 'static ' + f['wan_ipv4'].value + (f['wan_gateway'].value ? ' via ' + f['wan_gateway'].value : '') : 'DHCP';
+        row('WAN port ' + f['wan_interface'].value, wzCur.ifs[f['wan_interface'].value] || '', wm);
+        row('LAN port ' + f['lan_interface'].value, wzCur.ifs[f['lan_interface'].value] || '', f['lan_ipv4'].value);
+        row('LAN DHCP pool', '', f['dhcp'].checked ? f['dhcp_start'].value + ' - ' + f['dhcp_end'].value : 'off');
+        row('Client DNS', '', f['dns_servers'].value.trim());
+        row('Admin password', '', f['new_password'].value ? 'will be changed' : '');
+        const cur = wzCur.ifs[f['lan_interface'].value] || '';
+        document.getElementById('wz-lockout').textContent = (cur && cur.split(',')[0] !== f['lan_ipv4'].value)
+            ? 'Careful: the LAN port now has ' + cur + ' and the change moves it. If you are connected through that port the session may be cut off: tick the box above to go on anyway.' : '';
+    }
     async function loadSetup() {
         const r = await fetch('/api/setup/status', {credentials: 'same-origin'});
         if (!r.ok) return;
@@ -59,6 +161,7 @@
             ? 'The wizard was completed before; running it again re-applies the settings below.'
             : 'This router has not been set up yet.';
         const f = document.getElementById('setup-form').elements;
+        wzCur.ifs = Object.fromEntries(d.interfaces.map(i => [i.name, (i.addresses || []).filter(a => !a.dynamic && !(a.address || '').includes(':')).map(a => a.address).join(',')]));
         for (const sel of [f['wan_interface'], f['lan_interface']]) {
             sel.textContent = '';
             for (const i of d.interfaces) {
@@ -79,16 +182,24 @@
             if (s.dhcp_start) { f['dhcp_start'].value = s.dhcp_start; f['dhcp_end'].value = s.dhcp_end; }
             f['lan_ipv4'].dataset.touched = '1';
         }
+        try { const g = await (await fetch('/api/system/general', {credentials: 'same-origin'})).json(); wzCur.general = g.settings || {}; } catch (_) {}
+        try { const n = await (await fetch('/api/ntp', {credentials: 'same-origin'})).json(); wzCur.ntp = ((n.settings || {}).servers || []).toString(); } catch (_) {}
+        wzRender();
     }
     async function runSetup(ev) {
         ev.preventDefault();
+        if (wzStep !== wzSections().length - 1) { wzGo(1); return false; }
         const f = ev.target.elements;
+        const nz = v => v.trim() || null;
         const body = {wan_interface: f['wan_interface'].value, wan_mode: f['wan_mode'].value,
             wan_ipv4: f['wan_ipv4'].value || null, wan_gateway: f['wan_gateway'].value || null,
             lan_interface: f['lan_interface'].value, lan_ipv4: f['lan_ipv4'].value,
             dhcp: f['dhcp'].checked, dhcp_start: f['dhcp_start'].value, dhcp_end: f['dhcp_end'].value,
-            dns_servers: f['dns_servers'].value || null, force: f['force'].checked};
+            dns_servers: nz(f['dns_servers'].value), force: f['force'].checked,
+            hostname: nz(f['hostname'].value), domain: nz(f['domain'].value), timezone: nz(f['timezone'].value),
+            ntp_servers: nz(f['ntp_servers'].value)};
         const out = document.getElementById('setup-result');
+        out.textContent = 'Applying...';
         let r;
         try {
             r = await fetch('/api/setup/apply', {method: 'POST', credentials: 'same-origin',
@@ -98,17 +209,24 @@
             return false;
         }
         let j = {}; try { j = await r.json(); } catch (_) {}
-        out.textContent = r.ok
-            ? 'Applied: ' + (j.applied || []).join(', ')
-            : (j.error || ('Setup was not applied (HTTP ' + r.status + ').'));
-        if (r.ok) loadSetup();
+        if (!r.ok) { out.textContent = j.error || ('Setup was not applied (HTTP ' + r.status + ').'); return false; }
+        let msg = 'Applied: ' + (j.applied || []).join(', ');
+        if (f['new_password'].value) {
+            const pr = await fetch('/api/auth/password', {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'},
+                body: JSON.stringify({current_password: f['current_password'].value, new_password: f['new_password'].value})});
+            let pj = {}; try { pj = await pr.json(); } catch (_) {}
+            msg += pr.ok ? '\nPassword changed.' : '\nThe setup was applied, but the password was NOT changed: ' + (pj.error || ('HTTP ' + pr.status));
+            f['current_password'].value = ''; f['new_password'].value = '';
+        }
+        out.textContent = msg;
+        document.getElementById('setup-state').textContent = 'The wizard was completed before; running it again re-applies the settings below.';
         return false;
     }
     async function skipSetup() {
         const r = await fetch('/api/setup/complete', {method: 'POST', credentials: 'same-origin'});
         if (r.ok) location.href = '/';
     }
-    document.addEventListener('DOMContentLoaded', loadSetup);
+    document.addEventListener('DOMContentLoaded', () => { wzCur.ifs = {}; wzRender(); loadSetup(); });
 </script>
 {% endif %}
 {% endblock %}

@@ -74,7 +74,7 @@ cp ci/kea-ddns-page-e2e.py "$OUT/"
 # lane N plugin settings UI scenario (lane-n-plugin-settings.sh) drives this Playwright script
 cp ci/plugin-settings-e2e.py "$OUT/"
 # lane J NTP UI scenario
-cp ci/ntp-page-e2e.py "$OUT/"
+cp ci/ntp-page-e2e.py ci/setup-wizard-e2e.py "$OUT/"
 cp ci/dns-filter-e2e.py "$OUT/"
 cp ci/dns-groups-e2e.py "$OUT/"
 cp ci/ids-page-e2e.py "$OUT/"
