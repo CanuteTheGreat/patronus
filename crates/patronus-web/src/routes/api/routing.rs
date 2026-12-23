@@ -397,7 +397,29 @@ pub fn views(st: &Value) -> (Vec<GatewayView>, Vec<GroupView>, Vec<RouteView>) {
     (gateways, groups, routes)
 }
 
-pub async fn page(State(state): State<AppState>) -> Response {
+pub async fn page(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    me: crate::auth::AuthUser,
+) -> Response {
+    #[cfg(feature = "ui-v2")]
+    if let Some(r) = crate::routes::api::interfaces::v2_page(
+        &state,
+        &headers,
+        &uri,
+        &me.session,
+        "Routing",
+        "/routing",
+        "net-routing",
+        "net-routing.js",
+    )
+    .await
+    {
+        return r;
+    }
+    #[cfg(not(feature = "ui-v2"))]
+    let _ = (&headers, &uri, &me);
     let mut error = String::new();
     let st = state.routing.status().await.unwrap_or_else(|e| {
         error = format!("Could not read the routing state: {e}");

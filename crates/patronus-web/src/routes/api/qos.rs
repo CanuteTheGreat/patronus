@@ -37,7 +37,29 @@ mod built {
         pub can_modify: bool,
     }
 
-    pub async fn page(me: crate::auth::AuthUser) -> Response {
+    pub async fn page(
+        State(state): State<AppState>,
+        headers: axum::http::HeaderMap,
+        uri: axum::http::Uri,
+        me: crate::auth::AuthUser,
+    ) -> Response {
+        #[cfg(feature = "ui-v2")]
+        if let Some(r) = crate::routes::api::interfaces::v2_page(
+            &state,
+            &headers,
+            &uri,
+            &me.session,
+            "Traffic shaping",
+            "/qos",
+            "net-qos",
+            "net-qos.js",
+        )
+        .await
+        {
+            return r;
+        }
+        #[cfg(not(feature = "ui-v2"))]
+        let _ = (&state, &headers, &uri);
         match (QosTemplate {
             page: "qos",
             can_modify: me.session.role.can_modify(),

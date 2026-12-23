@@ -285,7 +285,29 @@ pub async fn firewall(State(state): State<AppState>) -> Response {
 }
 
 /// Network page: interfaces and the kernel routing table.
-pub async fn network(State(state): State<AppState>) -> Response {
+pub async fn network(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    me: crate::auth::AuthUser,
+) -> Response {
+    #[cfg(feature = "ui-v2")]
+    if let Some(r) = crate::routes::api::interfaces::v2_page(
+        &state,
+        &headers,
+        &uri,
+        &me.session,
+        "Internet & failover",
+        "/network",
+        "net-gateways",
+        "net-gateways.js",
+    )
+    .await
+    {
+        return r;
+    }
+    #[cfg(not(feature = "ui-v2"))]
+    let _ = (&headers, &uri, &me);
     let interfaces = state.interfaces.list_template().await.unwrap_or_else(|e| {
         tracing::error!("Failed to fetch interfaces: {}", e);
         vec![]

@@ -174,7 +174,29 @@ mod dhcp_routes {
         pub error: String,
     }
 
-    pub async fn page(State(state): State<AppState>) -> Response {
+    pub async fn page(
+        State(state): State<AppState>,
+        headers: axum::http::HeaderMap,
+        uri: axum::http::Uri,
+        me: crate::auth::AuthUser,
+    ) -> Response {
+        #[cfg(feature = "ui-v2")]
+        if let Some(r) = crate::routes::api::interfaces::v2_page(
+            &state,
+            &headers,
+            &uri,
+            &me.session,
+            "DHCP & fixed addresses",
+            "/dhcp",
+            "net-dhcp",
+            "net-dhcp.js",
+        )
+        .await
+        {
+            return r;
+        }
+        #[cfg(not(feature = "ui-v2"))]
+        let _ = (&headers, &uri, &me);
         let lan = &state.lan;
         let s = lan.store();
         let mut error = String::new();
@@ -589,7 +611,29 @@ mod dns_routes {
         pub seg: bool,
     }
 
-    pub async fn page(State(state): State<AppState>) -> Response {
+    pub async fn page(
+        State(state): State<AppState>,
+        headers: axum::http::HeaderMap,
+        uri: axum::http::Uri,
+        me: crate::auth::AuthUser,
+    ) -> Response {
+        #[cfg(feature = "ui-v2")]
+        if let Some(r) = crate::routes::api::interfaces::v2_page(
+            &state,
+            &headers,
+            &uri,
+            &me.session,
+            "DNS & filtering",
+            "/dns",
+            "net-dns",
+            "net-dns.js",
+        )
+        .await
+        {
+            return r;
+        }
+        #[cfg(not(feature = "ui-v2"))]
+        let _ = (&headers, &uri, &me);
         let lan = &state.lan;
         let s = lan.store();
         let mut error = String::new();
@@ -971,7 +1015,29 @@ mod ntp_routes {
         pub gps_pps_present: bool,
     }
 
-    pub async fn page(State(state): State<AppState>) -> Response {
+    pub async fn page(
+        State(state): State<AppState>,
+        headers: axum::http::HeaderMap,
+        uri: axum::http::Uri,
+        me: crate::auth::AuthUser,
+    ) -> Response {
+        #[cfg(feature = "ui-v2")]
+        if let Some(r) = crate::routes::api::interfaces::v2_page(
+            &state,
+            &headers,
+            &uri,
+            &me.session,
+            "Time (NTP)",
+            "/ntp",
+            "net-ntp",
+            "net-ntp.js",
+        )
+        .await
+        {
+            return r;
+        }
+        #[cfg(not(feature = "ui-v2"))]
+        let _ = (&headers, &uri, &me);
         let mut error = String::new();
         let st = state.lan.status("ntp").await.unwrap_or_else(|e| {
             error = format!("Could not read the NTP service state: {e}");

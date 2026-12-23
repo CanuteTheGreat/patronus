@@ -10,18 +10,18 @@ pub const SECTION: Section = Section {
     items: &[
         item(
             "interfaces",
-            "Networks & interfaces",
+            "Networks & VLANs",
             "/interfaces",
             &[],
-            "interfaces vlan bond bridge pppoe ports",
+            "interfaces vlan bond bridge pppoe ports new network lan guest segment nic",
             false,
         ),
         item(
             "internet",
-            "Internet & routes",
+            "Internet & failover",
             "/network",
             &[],
-            "wan gateway failover routes",
+            "wan gateway failover dual wan uplink internet line isp",
             false,
         ),
         item(
@@ -29,7 +29,7 @@ pub const SECTION: Section = Section {
             "DHCP & static leases",
             "/dhcp",
             &["dhcp"],
-            "dhcp leases static reservation",
+            "dhcp leases static reservation fixed address make lease fixed ip",
             true,
         ),
         item(
@@ -37,7 +37,7 @@ pub const SECTION: Section = Section {
             "DNS & filtering",
             "/dns",
             &["dns"],
-            "dns resolver unbound filter block ads",
+            "dns resolver unbound filter block ads adblock local name override ddns dynamic dns host",
             true,
         ),
         item(

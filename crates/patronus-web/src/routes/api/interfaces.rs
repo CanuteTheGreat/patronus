@@ -307,8 +307,66 @@ pub async fn legacy_list(State(state): State<AppState>) -> Response {
     }
 }
 
+/// Lane C: a page of the new UI that is drawn by a script from the existing JSON APIs. `None` = serve the
+/// old page (switch off, user chose the old UI, or `ui-v2` is not built). Every lane C page uses this.
+#[cfg(feature = "ui-v2")]
+#[allow(clippy::too_many_arguments)]
+pub async fn v2_page(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    uri: &axum::http::Uri,
+    session: &crate::auth::Session,
+    title: &str,
+    path: &str,
+    testid: &str,
+    script: &'static str,
+) -> Option<Response> {
+    if !crate::ui2::wants(state, headers, uri, Some(session)).await {
+        return None;
+    }
+    let ctx = crate::ui2::shell::Ctx::new(state, session).await;
+    let boot = serde_json::json!({
+        "can_modify": ctx.can_modify,
+        "built": ctx.built,
+        "ap": ctx.ap,
+        "tier": ctx.tier,
+    });
+    let body = format!(
+        r#"<div id="net" data-testid="{}" aria-busy="true"><div class="muted">Reading the router…</div></div><script id="net-boot" type="application/json">{}</script>"#,
+        crate::ui2::shell::esc(testid),
+        crate::ui2::shell::json_in_script(&boot)
+    );
+    let mut p = crate::ui2::shell::Page::new(title, path, body);
+    p.scripts = vec!["net-common.js", script];
+    let mut r = crate::ui2::shell::page(&ctx, p);
+    crate::ui2::switch::persist_query_choice(state, uri, Some(&session.username), &mut r).await;
+    Some(r)
+}
+
 /// GET /interfaces (the page; data comes from /api/interfaces)
-pub async fn page() -> Response {
+pub async fn page(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    me: crate::auth::AuthUser,
+) -> Response {
+    #[cfg(feature = "ui-v2")]
+    if let Some(r) = v2_page(
+        &state,
+        &headers,
+        &uri,
+        &me.session,
+        "Networks & VLANs",
+        "/interfaces",
+        "net-interfaces",
+        "net-interfaces.js",
+    )
+    .await
+    {
+        return r;
+    }
+    #[cfg(not(feature = "ui-v2"))]
+    let _ = (&state, &headers, &uri, &me);
     use askama::Template;
     let rendered = crate::templates::InterfacesTemplate { page: "interfaces" }.render();
     match rendered {
