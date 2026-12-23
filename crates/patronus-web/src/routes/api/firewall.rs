@@ -82,6 +82,9 @@ pub struct FirewallRule {
     /// Create only: place the new rule just before rule `before`.
     #[serde(default)]
     pub before: Option<u32>,
+    /// The rule removes itself after this long: seconds, or `30m`, `2h`, `1d`.
+    #[serde(default)]
+    pub expires_in: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -208,7 +211,13 @@ pub async fn list_rules(State(state): State<AppState>) -> Response {
             let hits = crate::state::fwhits::read(&state.config_store)
                 .await
                 .unwrap_or_default();
-            Json(with_hits(&rules, &hits, false)).into_response()
+            let exp = crate::state::fwexpiry::all(&state.config_store).await;
+            Json(crate::state::fwexpiry::annotate(
+                with_hits(&rules, &hits, false),
+                &exp,
+                chrono::Utc::now().timestamp(),
+            ))
+            .into_response()
         }
         Err(e) => {
             tracing::error!("Failed to list firewall rules: {}", e);
@@ -341,15 +350,32 @@ pub async fn get_rule(State(state): State<AppState>, Path(id): Path<u32>) -> Res
 
 /// POST /api/firewall/rules
 pub async fn add_rule(State(state): State<AppState>, Json(rule): Json<FirewallRule>) -> Response {
+    let secs = match rule.expires_in.as_ref().map(crate::state::fwexpiry::parse_duration) {
+        Some(Err(e)) => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))).into_response(),
+        Some(Ok(s)) => Some(s),
+        None => None,
+    };
     match state.firewall.add_rule(rule).await {
-        Ok(id) => (
-            StatusCode::CREATED,
-            Json(serde_json::json!({
-                "id": id,
-                "message": "Rule created successfully"
-            })),
-        )
-            .into_response(),
+        Ok(id) => {
+            let mut at = None;
+            if let Some(secs) = secs {
+                let t = chrono::Utc::now().timestamp() + secs;
+                if let Err(e) = crate::state::fwexpiry::set(&state.config_store, u64::from(id), Some(t)).await {
+                    tracing::warn!("rule {id}: could not set its expiry: {e}");
+                } else {
+                    at = Some(t);
+                }
+            }
+            (
+                StatusCode::CREATED,
+                Json(serde_json::json!({
+                    "id": id,
+                    "expires_at": at,
+                    "message": "Rule created successfully"
+                })),
+            )
+                .into_response()
+        }
         Err(e) => {
             tracing::error!("Failed to add firewall rule: {}", e);
             (
@@ -1036,6 +1062,8 @@ pub fn router() -> axum::Router<AppState> {
         .route("/firewall/rules", get(list_rules).post(add_rule))
         .route("/firewall/rules/order", put(reorder_rules))
         .route("/firewall/trace", post(trace_flow))
+        .route("/firewall/rules/allow-above", post(allow_above))
+        .route("/firewall/rules/:id/expiry", put(set_expiry))
         .route("/firewall/rules/hits", get(rule_hits))
         .route("/firewall/rules/hits/reset", post(reset_rule_hits))
         .route("/firewall/rules/apply", post(apply_rules))
@@ -1098,4 +1126,105 @@ pub fn router() -> axum::Router<AppState> {
                 .put(update_interface_group)
                 .delete(delete_interface_group),
         )
+}
+
+
+/// PUT /api/firewall/rules/:id/expiry `{"expires_in": "2h"}` or `{"expires_in": null}`:
+/// the rule removes itself after that long (or keeps forever again).
+pub async fn set_expiry(
+    State(state): State<AppState>,
+    Path(id): Path<u32>,
+    Json(b): Json<serde_json::Value>,
+) -> Response {
+    if !matches!(state.firewall.get_rule(id).await, Ok(Some(_))) {
+        return (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": format!("Rule {id} not found")}))).into_response();
+    }
+    let at = match b.get("expires_in") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => match crate::state::fwexpiry::parse_duration(v) {
+            Ok(s) => Some(chrono::Utc::now().timestamp() + s),
+            Err(e) => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))).into_response(),
+        },
+    };
+    if let Err(e) = state.config_store.snapshot("web", &format!("set expiry of firewall rule {id}")).await {
+        return err("Failed to set the expiry", anyhow::anyhow!("{e}"));
+    }
+    match crate::state::fwexpiry::set(&state.config_store, u64::from(id), at).await {
+        Ok(()) => Json(serde_json::json!({ "id": id, "expires_at": at })).into_response(),
+        Err(e) => err("Failed to set the expiry", anyhow::anyhow!("{e}")),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AllowAboveBody {
+    /// The rule the new one goes just above (the rule that decides now).
+    pub above: u32,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Source address / CIDR / `$alias` (default any).
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub destination: Option<String>,
+    #[serde(default)]
+    pub protocol: Option<String>,
+    #[serde(default)]
+    pub port: Option<String>,
+    /// Defaults to the chain / interface of rule `above`.
+    #[serde(default)]
+    pub chain: Option<String>,
+    #[serde(default)]
+    pub interface: Option<String>,
+    #[serde(default)]
+    pub expires_in: Option<serde_json::Value>,
+}
+
+/// POST /api/firewall/rules/allow-above: "allow this, just above rule N". Creates an accept
+/// rule at that spot (chain and interface from rule N unless named), so it wins over rule N
+/// and over every rule below it, and reports where it landed.
+pub async fn allow_above(State(state): State<AppState>, Json(b): Json<AllowAboveBody>) -> Response {
+    let Some(target) = state.firewall.list_rules().await.unwrap_or_default().into_iter().find(|r| r.id == b.above) else {
+        return (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": format!("Rule {} not found", b.above)}))).into_response();
+    };
+    let proto = b.protocol.clone().unwrap_or_else(|| "any".into());
+    let port = b.port.clone().unwrap_or_else(|| "any".into());
+    let name = b.name.clone().unwrap_or_else(|| {
+        format!("Allow {} to {}{}", b.source.as_deref().unwrap_or("any"), b.destination.as_deref().unwrap_or("any"),
+            if port == "any" { String::new() } else { format!(" port {port}") })
+    });
+    let chain = b.chain.clone().unwrap_or_else(|| target.chain.clone());
+    let rule = FirewallRule {
+        id: None,
+        name: Some(name),
+        chain: Some(chain.clone()),
+        action: "accept".into(),
+        interface: b.interface.clone().unwrap_or_else(|| target.interface.clone()),
+        interface_out: None,
+        protocol: proto,
+        source: b.source.clone().unwrap_or_else(|| "any".into()),
+        destination: b.destination.clone().unwrap_or_else(|| "any".into()),
+        port,
+        description: format!("allowed above rule {}", b.above),
+        enabled: true,
+        log: false,
+        schedule: None,
+        ip_version: None,
+        gateway: None,
+        before: Some(b.above),
+        expires_in: b.expires_in.clone(),
+    };
+    let r = add_rule(State(state.clone()), Json(rule)).await;
+    if r.status() != StatusCode::CREATED {
+        return r;
+    }
+    let bytes = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap_or_default();
+    let mut v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let order: Vec<u32> = state.firewall.list_rules().await.unwrap_or_default().iter().map(|r| r.id).collect();
+    let id = v.get("id").and_then(|i| i.as_u64()).unwrap_or(0) as u32;
+    let pos = order.iter().position(|i| *i == id).map(|p| p + 1);
+    v["above"] = b.above.into();
+    v["position"] = serde_json::json!(pos);
+    v["chain"] = chain.into();
+    v["message"] = format!("Allowed, placed just above rule {}", b.above).into();
+    (StatusCode::CREATED, Json(v)).into_response()
 }

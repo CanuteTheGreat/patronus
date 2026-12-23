@@ -69,6 +69,9 @@ sa_no_pending() { [ "$(sa_pending)" = 0 ]; }
 sa_last_revert() { sqlite3 "$DB" "select value from config_generation_state where key='last_revert'"; }
 LR0=
 sa_reverted() { [ -n "$(sa_last_revert)" ] && [ "$(sa_last_revert)" != "$LR0" ] && sa_no_pending; }
+# the web service aborted (a killed child stays a zombie until it is waited for)
+web_dead() { [ ! -d "/proc/$NL_WEB_PID" ] || [ "$(awk '{print $3}' "/proc/$NL_WEB_PID/stat" 2>/dev/null)" = Z ]; }
+web_reap() { wait "$NL_WEB_PID" 2>/dev/null && return 0; local rc=$?; echo "    (patronus-web ended with status $rc)"; NL_WEB_PID=; return 0; }
 sa_stop_all() { nl_web_stop; sa_applyd_stop; }
 
 # --- the lab: a management NIC (so "management network only" can cut the LAN), LAN IPv6, a WireGuard VPN
@@ -268,8 +271,8 @@ stage_cut lan4 mgmt
 LR0=$(sa_last_revert)
 ADM_MAX=30 adm lan4 POST /staged/apply '{"confirm_in_seconds":30}' || true
 nl_wait 10 sa_has_pending || nl_fail "crash mid-replay: nothing armed"
-kill -0 "$NL_WEB_PID" 2>/dev/null && nl_fail "crash mid-replay: the web service did not abort"
-NL_WEB_PID=
+nl_wait 10 web_dead || nl_fail "crash mid-replay: the web service did not abort"
+web_reap
 [ "$(sqlite3 "$DB" "select value from system_config where key='firewall.mgmt_only'")" != "" ] || true
 [ "$(nl_ruleset_fingerprint)" = "$F0" ] || nl_fail "crash mid-replay: the kernel changed before the replay finished"
 nl_wait 120 sa_reverted || { tail -30 /t/sa-applyd.log; nl_fail "crash mid-replay: not reverted"; }
@@ -277,6 +280,8 @@ nl_wait 120 sa_reverted || { tail -30 /t/sa-applyd.log; nl_fail "crash mid-repla
   || nl_fail "crash mid-replay: the half-written change is still in the stored configuration"
 [ "$(nl_ruleset_fingerprint)" = "$F0" ] || nl_fail "crash mid-replay: ruleset differs"
 nl_web_start "$DB"; adm_login lan4; reach lan4 || nl_fail "crash mid-replay: UI not reachable"
+adm lan4 GET /staged/count; [ "$(nl_json "$NL_OUT" "d['count']")" = 1 ] || nl_fail "crash mid-replay: the collected change did not survive the crash"
+adm lan4 DELETE /staged
 nl_ok "crash in the middle of the apply: the half-written configuration was rolled back by the timer; the router never lost the UI"
 RESULTS_OTHER="$RESULTS_OTHER,"'{"name":"web service aborted mid-replay: store restored","ok":true}'
 
@@ -288,15 +293,16 @@ stage_cut lan4 mgmt
 LR0=$(sa_last_revert)
 ADM_MAX=30 adm lan4 POST /staged/apply '{"confirm_in_seconds":30}' || true
 nl_wait 10 sa_has_pending || nl_fail "crash after apply: nothing armed"
-sleep 1
-kill -0 "$NL_WEB_PID" 2>/dev/null && nl_fail "crash after apply: the web service did not abort"
-NL_WEB_PID=
-nl_assert_nft_has 'iifname != { "rtr-mg" } tcp dport'
+nl_wait 10 web_dead || nl_fail "crash after apply: the web service did not abort"
+web_reap
+nl_assert_nft_has 'iifname != "rtr-mg" tcp dport { 22, 8443 }'
 nl_expect_no_tcp "crash after apply: LAN client -> router SSH" C $NL_RTR_LAN 22
 nl_wait 120 sa_reverted || { tail -30 /t/sa-applyd.log; nl_fail "crash after apply: not reverted"; }
 [ "$(nl_ruleset_fingerprint)" = "$F0" ] || nl_fail "crash after apply: ruleset differs after the revert"
 nl_expect_tcp "crash after apply: LAN client -> router SSH is back" C $NL_RTR_LAN 22
 nl_web_start "$DB"; adm_login lan4; reach lan4 || nl_fail "crash after apply: UI not reachable after restart"
+adm lan4 GET /staged/count; [ "$(nl_json "$NL_OUT" "d['count']")" = 1 ] || nl_fail "crash after apply: the collected change did not survive the crash"
+adm lan4 DELETE /staged
 nl_ok "the web service died with the change live in the kernel: the timer brought the old configuration back"
 record "LAN IPv4: web service killed right after the change went live" true true
 
