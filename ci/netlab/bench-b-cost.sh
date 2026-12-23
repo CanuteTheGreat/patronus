@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Benchmark (not a CI lane: shared hosts make speed numbers noisy; run by hand with `lab-run.sh`).
 # Lane B cost: what the per-rule hit counters (and a long rule list) cost the data path.
 #
 # The router forwards between a LAN client and a server behind the WAN. The user rules are
