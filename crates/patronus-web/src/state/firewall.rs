@@ -1927,7 +1927,35 @@ mod tests {
             .args(["list", "table", "inet", "patronus"])
             .output()
             .expect("nft list table");
-        String::from_utf8_lossy(&out.stdout).into_owned()
+        // rules carry a hit counter and a machine tag (`counter packets 0 bytes 0 ... "name #r12"`):
+        // these tests look at the rule as written
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.lines()
+            .map(|l| {
+                let mut l = l.to_string();
+                if let Some(i) = l.find(" counter packets ") {
+                    let rest = &l[i + 1..];
+                    let end = rest
+                        .find(" bytes ")
+                        .map(|b| {
+                            let after = &rest[b + 7..];
+                            b + 7
+                                + after
+                                    .find(|c: char| !c.is_ascii_digit())
+                                    .unwrap_or(after.len())
+                        })
+                        .unwrap_or(0);
+                    l.replace_range(i..i + 1 + end, "");
+                }
+                if let Some(i) = l.rfind(" #") {
+                    if l.ends_with('"') {
+                        l.replace_range(i..l.len() - 1, "");
+                    }
+                }
+                l
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     async fn real() -> (FirewallManager, Arc<ConfigStore>) {
