@@ -323,7 +323,12 @@ fn pick_name(
     if let Some(n) = ok(user) {
         return (n.to_string(), "you");
     }
-    if let Some(n) = ok(seg) {
+    // adoption names a device without a host name "dev-" + the last six hex digits of its MAC: that is not a name anyone chose
+    let auto = format!(
+        "dev-{}",
+        &mac.replace(':', "")[mac.replace(':', "").len().saturating_sub(6)..]
+    );
+    if let Some(n) = ok(seg).filter(|n| !n.eq_ignore_ascii_case(&auto)) {
         return (n.to_string(), "device record");
     }
     if let Some(n) = ok(host) {
@@ -762,6 +767,16 @@ mod tests {
             pick_name(None, None, Some("*"), m),
             ("Unknown device 7c:2e".into(), "none")
         );
+        // the name adoption makes up from the MAC is not a name: the DHCP name wins over it
+        let auto = format!(
+            "dev-{}",
+            &m.replace(':', "")[m.replace(':', "").len() - 6..]
+        );
+        assert_eq!(
+            pick_name(None, Some(&auto), Some("pixel-7"), m),
+            ("pixel-7".into(), "its own name (DHCP)")
+        );
+        assert_eq!(pick_name(None, Some(&auto), None, m).1, "none");
     }
 
     // ---- through the real router -------------------------------------------------------------------------

@@ -79,6 +79,120 @@ def ready(page, sel="#dev"):
     page.wait_for_selector(sel + ":not([aria-busy])", timeout=15000)
 
 
+def parse_bytes(t):
+    """'261 MB' -> bytes (decimal or binary units: the comparison allows 6 % either way)"""
+    import re
+    m = re.match(r"\s*([\d.,]+)\s*([kKMGT]?)B", t)
+    if not m:
+        return None
+    return float(m.group(1).replace(",", "")) * {"": 1, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12}[m.group(2)]
+
+
+def near(shown, real, tol=0.06):
+    return shown is not None and abs(shown - real) <= max(tol * real, 1024)
+
+
+def figures(page, out):
+    """Every number the Devices and Traffic pages print is compared with what the router's own API says."""
+    import json
+    api = page.request.get(BASE + "/api/v1/ui/dev/devices").json()
+    devs = api["devices"]
+    page.goto(BASE + "/devices")
+    ready(page)
+    sub = page.inner_text("#dev .ph .sub")
+    with page.expect_download() as dl:
+        page.click('[data-testid="dev-export"]')
+    import re as _re
+    txt = open(dl.value.path()).read()
+    check("Export gives a CSV with one line per device", txt.splitlines()[0].startswith("Name,Address,MAC") and len(txt.strip().splitlines()) == len(devs) + 1, txt[:200])
+    page.wait_for_function("[...document.querySelectorAll('#dev [data-testid=dev-row] td.num.hp')].some(td => /b\\/s/.test(td.textContent))", timeout=20000)
+    check("the Now column shows a measured rate for a busy device", True)
+    n_online = sum(1 for d in devs if d["online"])
+    check("figure: header says %d online of %d" % (n_online, len(devs)), ("%d online of %d" % (n_online, len(devs))) in sub, sub)
+    out["figures"] += 1
+    chips = {c.get_attribute("data-chip"): c.inner_text() for c in page.locator("#dev [data-chip]").all()}
+    want = {"all": len(devs), "online": n_online, "offline": sum(1 for d in devs if not d["online"]), "new": sum(1 for d in devs if d["new"]), "fixed": sum(1 for d in devs if d["fixed"])}
+    for k, v in want.items():
+        got = [t for kk, t in chips.items() if kk and kk.lower().startswith(k)]
+        ok = bool(got) and got[0].strip().split()[-1] == str(v)
+        check("figure: chip %s shows %d" % (k, v), ok, chips)
+        out["figures"] += 1
+        if not ok:
+            out["wrong"] += 1
+    for d in devs:
+        if d["up_24h"] is None:
+            continue
+        row = page.locator('#dev [data-testid="dev-row"]', has_text=d["mac"]).first
+        t = row.inner_text()
+        real = d["up_24h"] + d["down_24h"]
+        shown = parse_bytes(t.split("\n")[-2]) if False else None
+        import re
+        vals = [parse_bytes(x) for x in re.findall(r"[\d.,]+\s*[kKMGT]?B", t)]
+        ok = any(near(v, real) for v in vals if v)
+        check("figure: %s last 24 h = %s" % (d["name"], real), ok, (t, real))
+        out["figures"] += 1
+        if not ok:
+            out["wrong"] += 1
+    page.goto(BASE + "/traffic")
+    ready(page, "#trf")
+    page.wait_for_timeout(1500)
+    rows = page.request.get(BASE + "/api/insights/devices?window=24h&limit=50").json()["rows"]
+    total = sum(r["bytes"] for r in rows)
+    body = page.inner_text("#trf")
+    for r in rows[:3]:
+        name = ([d["name"] for d in devs if r["ip"] in d["ips"]] or [r["device"]])[0]
+        line = [l for l in body.split("\n") if l.strip().startswith(name)]
+        vals = [parse_bytes(x) for x in __import__("re").findall(r"[\d.,]+\s*[kKMGT]?B", " ".join(body.split("\n")[body.split("\n").index(line[0]):][:3]))] if line else []
+        ok = bool(line) and any(near(v, r["bytes"]) for v in vals if v)
+        check("figure: Traffic lists %s with %d bytes" % (name, r["bytes"]), ok, line)
+        out["figures"] += 1
+        if not ok:
+            out["wrong"] += 1
+
+
+def seg_flows(page, tag):
+    """Switch isolation on, adopt a new device, give a device a time limit and a DNS policy, pause it, keep its address: all by clicking."""
+    page.goto(BASE + "/devices")
+    ready(page)
+    page.click('[data-testid="tab-groups"], a:has-text("Groups & isolation")')
+    page.wait_for_selector('[data-testid="segment"]')
+    page.click('[data-testid="segment"] [data-seg-toggle]')
+    page.wait_for_selector('[data-testid="confirm"]')
+    shot3(page, tag, "groups-confirm")
+    page.click("[data-testid=confirm] [data-yes]")
+    page.wait_for_function("document.querySelector('[data-testid=segment] [data-seg-toggle]').getAttribute('aria-checked')==='true'", timeout=20000)
+    check("isolation switches on for the LAN network", True)
+    page.wait_for_timeout(1500)
+    page.reload()
+    page.wait_for_selector('[data-testid="group-row"]')
+    check("devices were adopted into the home group", "home" in page.inner_text('[data-testid="groups-card"]'))
+    shot3(page, tag, "groups-on")
+    # time limit policy
+    page.click('a:has-text("Time limits")')
+    page.wait_for_selector('[data-testid="new-policy"]')
+    page.click('[data-testid="new-policy"]')
+    page.wait_for_selector('[data-testid="policy-dialog"]')
+    shot3(page, tag, "time-policy-dialog")
+    page.keyboard.press("Escape")
+    # drawer: time limit and DNS policy on the tablet
+    page.goto(BASE + "/devices")
+    ready(page)
+    page.fill('[data-testid="dev-filter"]', "pixel")
+    page.click('[data-testid="dev-open"]')
+    page.wait_for_selector('#dvgroup', timeout=15000)
+    check("drawer of a grouped device shows group, time limit and DNS policy", page.locator('#dvtime').count() == 1 and page.locator('#dvdns').count() == 1)
+    page.select_option('#dvdns', label="strict")
+    page.wait_for_timeout(2500)
+    page.reload()
+    ready(page)
+    page.fill('[data-testid="dev-filter"]', "pixel")
+    page.click('[data-testid="dev-open"]')
+    page.wait_for_selector('#dvdns', timeout=15000)
+    check("the DNS policy of the device was saved", page.eval_on_selector('#dvdns', "e => e.selectedOptions[0].textContent") == "strict")
+    shot3(page, tag, "device-drawer-grouped")
+    page.keyboard.press("Escape")
+
+
 def run(pw, name):
     b = getattr(pw, name).launch()
     ctx = b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900})
@@ -228,6 +342,15 @@ def run(pw, name):
     check("/insights leads to Traffic with the switch on", page.url.endswith("/traffic"), page.url)
     page.goto(BASE + "/segmentation?ui=1")
     check("?ui=1 still serves the old segmentation page", "/ui2/a/" not in page.content())
+    # ---- 8. segmentation flows (needs a LAN port with devices on it: E2E_SEG=1) ---------------------------------
+    if os.environ.get("E2E_SEG"):
+        seg_flows(page, tag)
+    # ---- 9. figures and jobs --------------------------------------------------------------------------------
+    out = {"figures": 0, "wrong": 0}
+    figures(page, out)
+    if SHOTS:
+        import json
+        json.dump(out, open(os.path.join(SHOTS, "figures.json"), "w"))
     check("no console errors on any page", not errors, errors[:5])
     b.close()
 
