@@ -33,5 +33,7 @@ printf 'http80 '; curl -s -m 6 -o /dev/null -w '%{http_code}\n' http://127.0.0.1
 echo "--- ruleset"
 nft -s list ruleset
 echo "--- routes"
-ip -4 route show table main | sort
+# the LAN address is a DHCP lease on a release before main's dhcp-lan change (269be62bd) and a static address after it: compare the
+# routes, not how they were installed
+ip -4 route show table main | sed -E 's/ (proto [a-z]+|metric [0-9]+)//g; s/ +$//' | sort
 test "$(sysctl -n net.ipv4.ip_forward)" = 1
