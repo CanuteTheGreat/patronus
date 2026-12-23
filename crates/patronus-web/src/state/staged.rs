@@ -88,6 +88,13 @@ pub fn label(method: &str, path: &str, body: &str) -> String {
             format!("Move firewall rule {i}")
         }
         ("PUT", "rules", Some("order")) => "Reorder the firewall rules".to_string(),
+        ("POST", "rules", Some("allow-above")) => format!(
+            "Allow traffic just above rule {}",
+            v.get("above").and_then(Value::as_u64).unwrap_or(0)
+        ),
+        ("PUT", "rules", Some(i)) if parts.get(2) == Some(&"expiry") => {
+            format!("Set when firewall rule {i} removes itself")
+        }
         ("POST", _, None) => format!("Add {noun}{name}"),
         ("PUT", _, Some(i)) | ("PATCH", _, Some(i)) => format!("Change {noun} {i}{name}"),
         ("DELETE", _, Some(i)) => format!("Delete {noun} {i}"),

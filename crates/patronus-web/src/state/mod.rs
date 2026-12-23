@@ -20,6 +20,7 @@ mod alert_delivery_tests;
 #[cfg(feature = "dns")]
 pub mod dnsfilter;
 pub mod firewall;
+pub mod fwexpiry;
 pub mod fwfeeds;
 pub mod fwhits;
 pub mod fwlog;
@@ -248,6 +249,8 @@ pub async fn startup(db: Option<std::path::PathBuf>) -> anyhow::Result<AppState>
     fwlog::spawn_collector(state.firewall.clone());
     // hit counters per rule (cumulative, with the time of the last hit)
     fwhits::spawn_sampler(state.config_store.clone());
+    // rules that remove themselves after a time
+    fwexpiry::spawn(state.clone());
     // device segmentation: parental time limits + the time's-up page, DNS query log
     #[cfg(feature = "segmentation")]
     {
