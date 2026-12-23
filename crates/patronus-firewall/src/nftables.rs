@@ -14,6 +14,11 @@ const TABLE_FAMILY: &str = "inet";
 /// Execute an nftables command
 pub fn execute_nft_command(args: &[&str]) -> Result<String> {
     tracing::debug!("Executing nft command: {:?}", args);
+    // a staged-change review replays edits without touching the kernel (reads
+    // such as `list` are answered by the real nft: they change nothing)
+    if patronus_core::dryrun::active() && !matches!(args.first(), Some(&"list") | Some(&"-j")) {
+        return Ok(String::new());
+    }
 
     let output = Command::new("nft")
         .args(args)
@@ -31,6 +36,9 @@ pub fn execute_nft_command(args: &[&str]) -> Result<String> {
 /// Execute an nftables command from a script
 pub fn execute_nft_script(script: &str) -> Result<String> {
     tracing::debug!("Executing nft script:\n{}", script);
+    if patronus_core::dryrun::active() {
+        return Ok(String::new());
+    }
 
     let output = Command::new("nft")
         .arg("-f")
