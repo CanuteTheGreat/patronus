@@ -34,6 +34,21 @@ pub const ASSETS: &[Asset] = &[
         content_type: JS,
         body: include_str!("../../../ui2/js/vpn-add.js"),
     },
+    Asset {
+        name: "vpn-sites.js",
+        content_type: JS,
+        body: include_str!("../../../ui2/js/vpn-sites.js"),
+    },
+    Asset {
+        name: "vpn-other.js",
+        content_type: JS,
+        body: include_str!("../../../ui2/js/vpn-other.js"),
+    },
+    Asset {
+        name: "vpn-relay.js",
+        content_type: JS,
+        body: include_str!("../../../ui2/js/vpn-relay.js"),
+    },
 ];
 
 pub fn routes() -> Router<AppState> {
@@ -41,6 +56,10 @@ pub fn routes() -> Router<AppState> {
         .route("/vpn/add", get(page_add))
         .route("/api/v1/ui/vpn/overview", get(api_overview))
         .route("/api/v1/ui/vpn/phones", post(api_add_phone))
+        .route("/vpn/sites", get(page_sites))
+        .route("/vpn/other", get(page_other))
+        .route("/vpn/relay", get(page_relay))
+        .route("/api/v1/ui/vpn/sites/wireguard", post(api_add_site))
         .route(
             "/api/v1/ui/vpn/phones/:id",
             put(api_edit_phone).delete(api_del_phone),
@@ -74,6 +93,48 @@ async fn v2_page(
     let mut p = Page::new(title, path, body);
     p.scripts = vec!["vpn-common.js", script];
     shell::page(&ctx, p)
+}
+
+async fn page_sites(State(s): State<AppState>, h: HeaderMap, u: Uri, user: AuthUser) -> Response {
+    v2_page(
+        &s,
+        &h,
+        &u,
+        &user,
+        "Site-to-site",
+        "/vpn/sites",
+        "sites",
+        "vpn-sites.js",
+    )
+    .await
+}
+
+async fn page_other(State(s): State<AppState>, h: HeaderMap, u: Uri, user: AuthUser) -> Response {
+    v2_page(
+        &s,
+        &h,
+        &u,
+        &user,
+        "Other clients",
+        "/vpn/other",
+        "other",
+        "vpn-other.js",
+    )
+    .await
+}
+
+async fn page_relay(State(s): State<AppState>, h: HeaderMap, u: Uri, user: AuthUser) -> Response {
+    v2_page(
+        &s,
+        &h,
+        &u,
+        &user,
+        "Relay",
+        "/vpn/relay",
+        "relay",
+        "vpn-relay.js",
+    )
+    .await
 }
 
 async fn page_add(State(s): State<AppState>, h: HeaderMap, u: Uri, user: AuthUser) -> Response {
@@ -336,6 +397,7 @@ mod wg {
             action: "accept".into(),
             interface: iface.into(),
             interface_out: iface_out,
+            direction: None,
             protocol: proto.into(),
             source,
             destination: "any".into(),
@@ -443,12 +505,13 @@ mod wg {
 
     pub async fn drop_rules(state: &AppState, name: &str) -> anyhow::Result<()> {
         let pre = rule_prefix(name);
+        let site = format!("VPN site: {name} (");
         let ids: Vec<u32> = state
             .firewall
             .list_rules()
             .await?
             .into_iter()
-            .filter(|r| r.description.starts_with(&pre))
+            .filter(|r| r.description.starts_with(&pre) || r.description.starts_with(&site))
             .map(|r| r.id)
             .collect();
         for id in ids {
@@ -525,6 +588,133 @@ mod wg {
         })
     }
 
+    /// The name or address the other end dials: what the admin typed, else the router's public WAN address, else
+    /// the host name the admin used to open this page.
+    async fn pick_endpoint(
+        state: &AppState,
+        headers: &HeaderMap,
+        given: Option<&str>,
+    ) -> Option<String> {
+        let wan = wan_address(state).await;
+        given
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .map(String::from)
+            .or_else(|| wan.as_ref().filter(|w| !w.2).map(|w| w.0.clone()))
+            .or_else(|| host_of(headers))
+            .or_else(|| wan.map(|w| w.0))
+    }
+
+    #[derive(Deserialize)]
+    pub struct NewSite {
+        pub name: String,
+        pub public_key: String,
+        #[serde(default)]
+        pub endpoint: Option<String>,
+        pub networks: String,
+        #[serde(default)]
+        pub our_endpoint: Option<String>,
+    }
+
+    /// A site-to-site WireGuard peer: the other router's key and networks, routes to them, and firewall rules that let
+    /// its networks reach home. Returns what the other router needs from this one.
+    pub async fn add_site(state: &AppState, headers: &HeaderMap, b: NewSite) -> Response {
+        let name = b.name.trim().to_string();
+        if name.is_empty() || name.len() > 48 {
+            return bad(
+                StatusCode::BAD_REQUEST,
+                "Give the site a name of 1 to 48 characters, like \"Cabin\".",
+            );
+        }
+        let nets: Vec<String> = b
+            .networks
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|x| !x.is_empty())
+            .map(String::from)
+            .collect();
+        if nets.is_empty() || nets.iter().any(|n| v4_net(n).is_none()) {
+            return bad(
+                StatusCode::BAD_REQUEST,
+                "Write the other site's networks as addresses with a length, like 192.168.7.0/24 (separate several with commas).",
+            );
+        }
+        let Some(ours) = pick_endpoint(state, headers, b.our_endpoint.as_deref()).await else {
+            return bad(StatusCode::BAD_REQUEST, "This router has no internet address to give the other site. Fill in \"Our address\".");
+        };
+        let (tunnel, _) = match ensure_tunnel(state, &ours).await {
+            Ok(x) => x,
+            Err(x) => return bad(StatusCode::BAD_REQUEST, x.to_string()),
+        };
+        let input = w::PeerInput {
+            interface: Some(tunnel.name.clone()),
+            name: Some(name.clone()),
+            enabled: Some(true),
+            public_key: Some(b.public_key.trim().to_string()),
+            allowed_ips: Some(nets.join(", ")),
+            endpoint: b
+                .endpoint
+                .as_deref()
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(String::from),
+            persistent_keepalive: Some(25),
+            description: Some("Site-to-site, made by the Site-to-site page".into()),
+            ..Default::default()
+        };
+        let id = match state
+            .tunnels
+            .change(
+                Kind::WireGuard,
+                "add a site-to-site WireGuard peer",
+                |s| async move { w::save_peer(&s, None, &input).await },
+            )
+            .await
+        {
+            Ok(id) => id,
+            Err(x) => return bad(StatusCode::BAD_REQUEST, x.to_string()),
+        };
+        let (toks, home_nets) = home_roles(state).await;
+        let mut rules = 0;
+        for n in &nets {
+            for t in &toks {
+                let r = rule(
+                    state,
+                    format!("VPN site: {name} (reaches home)"),
+                    "forward",
+                    &tunnel.name,
+                    Some(t.clone()),
+                    "any",
+                    n.clone(),
+                    "",
+                )
+                .await;
+                if let Err(x) = r {
+                    let _ = state
+                        .tunnels
+                        .change(Kind::WireGuard, "undo adding a site", |s| async move {
+                            w::delete_peer(&s, id).await
+                        })
+                        .await;
+                    let _ = drop_rules(state, &name).await;
+                    return bad(
+                        StatusCode::BAD_REQUEST,
+                        format!("The firewall rules could not be made, so nothing was added: {x}"),
+                    );
+                }
+                rules += 1;
+            }
+        }
+        (
+            StatusCode::CREATED,
+            Json(json!({
+                "id": id, "name": name, "tunnel": tunnel.name, "rules": rules,
+                "our_public_key": tunnel.public_key, "our_endpoint": format!("{}:{}", ours, tunnel.listen_port),
+                "our_networks": home_nets, "tunnel_address": tunnel.addresses,
+            })),
+        )
+            .into_response()
+    }
+
     #[derive(Deserialize)]
     pub struct NewPhone {
         pub name: String,
@@ -551,17 +741,7 @@ mod wg {
                 )
             }
         };
-        let wan = wan_address(state).await;
-        let endpoint = b
-            .endpoint
-            .as_deref()
-            .map(str::trim)
-            .filter(|x| !x.is_empty())
-            .map(String::from)
-            .or_else(|| wan.as_ref().filter(|w| !w.2).map(|w| w.0.clone()))
-            .or_else(|| host_of(headers))
-            .or_else(|| wan.map(|w| w.0));
-        let Some(endpoint) = endpoint else {
+        let Some(endpoint) = pick_endpoint(state, headers, b.endpoint.as_deref()).await else {
             return bad(
                 StatusCode::BAD_REQUEST,
                 "This router has no internet address to give the phone. Fill in \"Reach it at\" (a name or address).",
@@ -862,6 +1042,27 @@ async fn api_add_phone(user: AuthUser) -> Response {
     )
 }
 
+#[cfg(feature = "wireguard")]
+async fn api_add_site(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    user: AuthUser,
+    Json(b): Json<wg::NewSite>,
+) -> Response {
+    if let Some(r) = need_modify(&user) {
+        return r;
+    }
+    wg::add_site(&state, &headers, b).await
+}
+#[cfg(not(feature = "wireguard"))]
+async fn api_add_site(user: AuthUser) -> Response {
+    let _ = user;
+    bad(
+        StatusCode::NOT_IMPLEMENTED,
+        "WireGuard is not built into this Patronus.",
+    )
+}
+
 async fn api_edit_phone(
     State(state): State<AppState>,
     user: AuthUser,
@@ -1121,7 +1322,11 @@ mod tests {
     async fn new_pages_have_their_test_ids_and_no_sample_data() {
         let app = app().await;
         let c = format!("{}; patronus_ui=2", login(&app).await);
-        for (path, mount) in [("/vpn", "phones"), ("/vpn/add", "add")] {
+        for (path, mount) in [
+            ("/vpn", "phones"),
+            ("/vpn/add", "add"),
+            ("/vpn/sites", "sites"),
+        ] {
             let (s, body) = get(&app, path, Some(&c)).await;
             assert_eq!(s, StatusCode::OK, "{path}");
             assert!(
@@ -1214,6 +1419,7 @@ mod tests {
             log: false,
             schedule: String::new(),
             ip_version: String::new(),
+            direction: String::new(),
             gateway: String::new(),
         };
         let none: Vec<crate::templates::FirewallRule> = vec![];

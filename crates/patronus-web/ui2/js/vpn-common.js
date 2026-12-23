@@ -38,5 +38,25 @@
     P.palette.register({ id: 'vpn-add', group: 'Actions', title: 'Add a phone or laptop to the VPN', sub: 'QR code in a minute', icon: 'qr', href: '/vpn/add', words: 'wireguard vpn phone laptop qr tablet new device' });
     P.shortcuts.go('v', 'VPN', '/vpn');
   };
+  /* A 424 {code:'missing_program'} answer: the program is not installed. Offer the one-click install, show the real
+   * progress and result, then call again(). `box` is the element to draw into. */
+  V.offerInstall = function (r, box, again) {
+    var d = r.data || {}; if (r.status !== 424 || d.code !== 'missing_program') return false;
+    box.innerHTML = P.banner('warn', ic('alert', 'sm') + '<span><b>' + esc(d.title || 'A program is missing') + '</b><br>' + esc(d.error || '') + '</span>' + (d.installable ? ' <button class="btn sm pri" data-testid="install-now" id="vpn-inst">Install now</button>' : '') + '<div id="vpn-inst-log" class="hint mono" style="white-space:pre-wrap"></div>');
+    var b = P.$('#vpn-inst', box); if (!b) return true;
+    b.onclick = function () {
+      b.disabled = true; var out = P.$('#vpn-inst-log', box); out.textContent = 'Starting the install…';
+      P.api.json('/api/packages/components/' + encodeURIComponent(d.component) + '/install', { method: 'POST' }).then(function (x) {
+        if (!x.ok) { out.textContent = V.err(x, 'The install could not start'); b.disabled = false; return; }
+        var id = x.data.job;
+        (function tick() { P.api.json('/api/packages/jobs/' + id).then(function (j) {
+          if (!j.ok) { out.textContent = V.err(j, 'Cannot read the install'); return; }
+          var st = j.data; out.textContent = (st.result || '') + (st.log_tail || st.tail ? '\n' + (st.log_tail || st.tail) : '');
+          if (st.status === 'running') setTimeout(tick, 2000); else if (st.status === 'ok') { P.toast('Installed.'); again && again(); } else b.disabled = false;
+        }); })();
+      });
+    };
+    return true;
+  };
   V.addAction();
 })();

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq >/dev/null && apt-get install -y -qq wireguard-tools nftables iproute2 zbar-tools curl jq iputils-ping >/dev/null 2>&1
+apt-get update -qq >/dev/null && apt-get install -y -qq wireguard-tools nftables iproute2 zbar-tools curl jq iputils-ping strongswan-swanctl >/dev/null 2>&1
 pip install -q --root-user-action=ignore --break-system-packages playwright=="$PWV" >/dev/null 2>&1 || true
 . /ci/ui2-vpn-lab-lib.sh
 vpn_topology
