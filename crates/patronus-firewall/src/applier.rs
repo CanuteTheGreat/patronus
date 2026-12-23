@@ -122,6 +122,61 @@ fn resolve_iface(value: &Option<String>, roles: &Roles) -> Option<Vec<Option<Str
     named(&role).map(|names| names.into_iter().map(Some).collect())
 }
 
+/// [`resolve_iface`] for fields that may be a list or an interface group (`@lan,@wan`,
+/// `@group:trusted`, see [`crate::ifgroups`]). A single device or role keeps the one-rule-per-device
+/// expansion; lists and groups give one value that renders as an nft set. `missing` collects the
+/// tokens that resolved to nothing (the caller warns; an unassigned role never widens a rule).
+fn resolve_field(
+    value: &Option<String>,
+    roles: &Roles,
+    groups: &[crate::ifgroups::InterfaceGroup],
+    missing: &mut Vec<String>,
+) -> Option<Vec<Option<String>>> {
+    let toks = value
+        .as_deref()
+        .map(crate::ifgroups::tokens)
+        .unwrap_or_default();
+    if toks.len() <= 1 && !toks.iter().any(|t| crate::ifgroups::group_of(t).is_some()) {
+        let r = resolve_iface(value, roles);
+        if let (None, Some(v)) = (&r, value) {
+            missing.push(v.clone());
+        }
+        return r;
+    }
+    match crate::ifgroups::resolve(value, roles, groups, missing) {
+        crate::ifgroups::Resolved::Any => Some(vec![None]),
+        crate::ifgroups::Resolved::Values(v) => Some(v.into_iter().map(Some).collect()),
+        crate::ifgroups::Resolved::Nothing => None,
+    }
+}
+
+/// The (inbound, outbound) interface pairs one rule renders for. A floating rule with direction
+/// "any" (`either`) matches its list on the inbound OR the outbound side.
+fn iface_pairs(
+    rule: &FirewallRule,
+    ins: &[Option<String>],
+    outs: &[Option<String>],
+) -> Vec<(Option<String>, Option<String>)> {
+    let mut v = Vec::new();
+    if rule.either && rule.interface_out.is_none() {
+        for i in ins {
+            if rule.chain != ChainType::Output {
+                v.push((i.clone(), None));
+            }
+            if rule.chain != ChainType::Input && i.is_some() {
+                v.push((None, i.clone()));
+            }
+        }
+        return v;
+    }
+    for i in ins {
+        for o in outs {
+            v.push((i.clone(), o.clone()));
+        }
+    }
+    v
+}
+
 /// `system_config` key holding the outbound NAT mode.
 pub const OUTBOUND_NAT_MODE_KEY: &str = "firewall.outbound_nat_mode";
 
@@ -309,6 +364,13 @@ impl FirewallApplier {
             (load_aliases(store).await?, load_schedules(store).await?)
         };
         script.push_str(&sets_script(&aliases)?);
+        // interface groups: one nft set each (empty in lockdown: system rules never use them)
+        let groups = if lockdown {
+            Vec::new()
+        } else {
+            crate::ifgroups::load(store).await?
+        };
+        script.push_str(&crate::ifgroups::sets_script(TABLE, &groups, &roles));
         let amap = alias_map(&aliases);
         // WAN source guard (block private / bogon sources), ahead of every rule
         if !lockdown {
@@ -391,17 +453,25 @@ impl FirewallApplier {
                     )),
                 }
             }
+            let mut missing = Vec::new();
             let (Some(ins), Some(outs)) = (
-                resolve_iface(&rule.interface_in, &roles),
-                resolve_iface(&rule.interface_out, &roles),
+                resolve_field(&rule.interface_in, &roles, &groups, &mut missing),
+                resolve_field(&rule.interface_out, &roles, &groups, &mut missing),
             ) else {
                 report.warn(format!(
-                    "{label} skipped: its interface role is not assigned to any interface"
+                    "{label} skipped: its interface ({}) is not assigned to any interface",
+                    missing.join(", ")
                 ));
                 continue;
             };
-            for i in &ins {
-                for o in &outs {
+            if !missing.is_empty() {
+                report.warn(format!(
+                    "{label}: {} is not assigned to any interface; the rule applies to the others only",
+                    missing.join(", ")
+                ));
+            }
+            {
+                for (i, o) in iface_pairs(&rule, &ins, &outs) {
                     let mut r = rule.clone();
                     r.interface_in = i.clone();
                     r.interface_out = o.clone();
@@ -454,6 +524,23 @@ impl FirewallApplier {
             nfilter += push_lines(&mut script, &mgmt_drop);
             nfilter += push_threat_rules(&mut script, &aliases);
         }
+        if !lockdown {
+            let wans: Vec<(String, u32)> = patronus_config::policy::reply_wans(store)
+                .await?
+                .into_iter()
+                .map(|w| (w.dev, w.mark))
+                .collect();
+            if !wans.is_empty() {
+                script.push_str(&nftables::reply_routing_script(&wans));
+                report.applied(format!(
+                    "reply routing on {}",
+                    wans.iter()
+                        .map(|(d, _)| d.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        }
         if !policy.is_empty() {
             script.push_str(&policy_chain_script());
             script.push_str(&policy);
@@ -499,15 +586,23 @@ impl FirewallApplier {
                     continue;
                 }
                 let label = format!("NAT rule {} {:?}", rule.id.unwrap_or(0), rule.name);
+                let mut missing = Vec::new();
                 let (Some(ins), Some(outs)) = (
-                    resolve_iface(&rule.interface_in, &roles),
-                    resolve_iface(&rule.interface_out, &roles),
+                    resolve_field(&rule.interface_in, &roles, &groups, &mut missing),
+                    resolve_field(&rule.interface_out, &roles, &groups, &mut missing),
                 ) else {
                     report.warn(format!(
-                        "{label} skipped: its interface role is not assigned to any interface"
+                        "{label} skipped: its interface ({}) is not assigned to any interface",
+                        missing.join(", ")
                     ));
                     continue;
                 };
+                if !missing.is_empty() {
+                    report.warn(format!(
+                        "{label}: {} is not assigned to any interface; the rule applies to the others only",
+                        missing.join(", ")
+                    ));
+                }
                 for i in &ins {
                     for o in &outs {
                         let mut r = rule.clone();
@@ -918,6 +1013,7 @@ impl Applier for FirewallApplier {
             ResourceKind::FirewallRule,
             ResourceKind::NatRule,
             ResourceKind::Alias,
+            ResourceKind::InterfaceGroup,
         ]
     }
 
@@ -925,6 +1021,27 @@ impl Applier for FirewallApplier {
         let name = &config.metadata.name;
         if config.kind == ResourceKind::Alias {
             return upsert_alias_resource(store, config).await;
+        }
+        if config.kind == ResourceKind::InterfaceGroup {
+            let spec = patronus_config::declarative::spec_value(config)?;
+            let members: Vec<String> = spec
+                .get("members")
+                .and_then(|m| m.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            return crate::ifgroups::save(
+                store,
+                &crate::ifgroups::InterfaceGroup {
+                    name: name.clone(),
+                    description: config.metadata.description.clone(),
+                    members,
+                },
+            )
+            .await;
         }
         let (filters, nats, schedule) = declarative_to_rules(config)?;
         store.delete_rules_by_name(RuleOrigin::Gitops, name).await?;
@@ -946,6 +1063,13 @@ impl Applier for FirewallApplier {
         kind: &ResourceKind,
         name: &str,
     ) -> Result<()> {
+        if *kind == ResourceKind::InterfaceGroup {
+            // a rule that still names the group keeps it (its own delete runs in the same pass)
+            return match crate::ifgroups::get(store, name).await? {
+                Some(_) => crate::ifgroups::delete(store, name).await,
+                None => Ok(()),
+            };
+        }
         if *kind == ResourceKind::Alias {
             // a rule that still names the alias keeps it alive (the repository
             // deleted both: the rule's own delete runs in the same pass)
@@ -2317,6 +2441,240 @@ mod tests {
         assert!(!out.contains("masquerade"), "{out}");
     }
 
+    fn rule(name: &str, chain: ChainType, action: FirewallAction, iface: &str) -> FirewallRule {
+        let mut r = FirewallRule::new(name.into(), chain, action);
+        r.interface_in = Some(iface.into());
+        r
+    }
+
+    #[tokio::test]
+    async fn two_uplinks_get_reply_routing_and_one_does_not() {
+        let s = seeded(&["eth0"], &["eth1"]).await;
+        let out = FirewallApplier.render(&s).await.unwrap();
+        assert!(
+            !out.contains("reply_in"),
+            "one uplink: nothing to render: {out}"
+        );
+        s.set_interface_role("eth5", Some("opt1")).await.unwrap();
+        // a second interface with a role but no gateway / DHCP is no uplink
+        assert!(!FirewallApplier
+            .render(&s)
+            .await
+            .unwrap()
+            .contains("reply_in"));
+        sqlx::query("UPDATE interfaces SET gateway4 = '100.64.0.1' WHERE name = 'eth5'")
+            .execute(s.pool().unwrap())
+            .await
+            .unwrap();
+        let out = FirewallApplier.render(&s).await.unwrap();
+        assert!(out.contains("add chain inet patronus reply_in { type filter hook prerouting priority -151; policy accept; }"), "{out}");
+        assert!(out.contains("add chain inet patronus reply_out { type route hook output priority -150; policy accept; }"), "{out}");
+        for dev in ["eth0", "eth5"] {
+            assert!(
+                out.contains(&format!("reply_in iifname \"{dev}\" ct state new ct mark set ct mark & 0x00ffffff | 0x0")),
+                "{dev}: {out}"
+            );
+        }
+        for chain in ["reply_in", "reply_out"] {
+            assert!(out.contains(&format!("add rule inet patronus {chain} ct direction reply ct mark & 0xff000000 == 0x01000000 meta mark set meta mark & 0x00ffffff | 0x01000000")), "{chain}: {out}");
+        }
+        // the policy-routing marks (bits 0-17) are not touched by the mask
+        assert_eq!(
+            0xff00_0000u32 & (patronus_config::policy::GROUP_MARK_BASE | 0xffff),
+            0
+        );
+        // the per-interface off switch
+        sqlx::query("UPDATE interfaces SET reply_to = 0 WHERE name = 'eth5'")
+            .execute(s.pool().unwrap())
+            .await
+            .unwrap();
+        let out = FirewallApplier.render(&s).await.unwrap();
+        assert!(!out.contains("reply_in"), "{out}");
+        // lockdown never carries it
+        sqlx::query("UPDATE interfaces SET reply_to = 1")
+            .execute(s.pool().unwrap())
+            .await
+            .unwrap();
+        assert!(!FirewallApplier
+            .render_script(&s, true)
+            .await
+            .unwrap()
+            .script
+            .contains("reply_in"));
+    }
+
+    #[tokio::test]
+    async fn floating_rules_render_interface_lists_as_sets_and_never_widen() {
+        let s = seeded(&["eth0"], &["eth1"]).await;
+        s.set_interface_role("eth5", Some("opt1")).await.unwrap();
+        s.insert_firewall_rule(
+            &rule(
+                "multi",
+                ChainType::Forward,
+                FirewallAction::Drop,
+                "@lan,@opt1",
+            ),
+            RuleOrigin::User,
+        )
+        .await
+        .unwrap();
+        let mut partly = rule(
+            "partly",
+            ChainType::Input,
+            FirewallAction::Drop,
+            "@wan,@opt7",
+        );
+        partly.protocol = Some(Protocol::Tcp);
+        partly.dport = Some(PortSpec::Single(99));
+        s.insert_firewall_rule(&partly, RuleOrigin::User)
+            .await
+            .unwrap();
+        s.insert_firewall_rule(
+            &rule(
+                "nowhere",
+                ChainType::Input,
+                FirewallAction::Drop,
+                "@opt7,@group:ghost",
+            ),
+            RuleOrigin::User,
+        )
+        .await
+        .unwrap();
+        let mut either = rule(
+            "either",
+            ChainType::Forward,
+            FirewallAction::Accept,
+            "@lan,@wan",
+        );
+        either.either = true;
+        either.protocol = Some(Protocol::Udp);
+        either.dport = Some(PortSpec::Single(5353));
+        s.insert_firewall_rule(&either, RuleOrigin::User)
+            .await
+            .unwrap();
+        let r = FirewallApplier.render_script(&s, false).await.unwrap();
+        assert!(
+            r.script
+                .contains("forward iifname { \"eth1\", \"eth5\" } drop"),
+            "{}",
+            r.script
+        );
+        // one of two roles unassigned: narrowed to the assigned one, with a warning
+        assert!(
+            r.script
+                .contains("input iifname \"eth0\" tcp dport 99 drop"),
+            "{}",
+            r.script
+        );
+        assert!(
+            r.report
+                .warnings
+                .iter()
+                .any(|w| w.contains("@opt7") && w.contains("applies to the others only")),
+            "{:?}",
+            r.report.warnings
+        );
+        // nothing assigned: skipped (not widened to any interface), warning names the tokens
+        assert!(!r.script.contains("nowhere"), "{}", r.script);
+        assert!(
+            r.report
+                .warnings
+                .iter()
+                .any(|w| w.contains("nowhere") && w.contains("skipped")),
+            "{:?}",
+            r.report.warnings
+        );
+        // direction any: inbound OR outbound
+        assert!(
+            r.script
+                .contains("forward iifname { \"eth1\", \"eth0\" } udp dport 5353 accept"),
+            "{}",
+            r.script
+        );
+        assert!(
+            r.script
+                .contains("forward oifname { \"eth1\", \"eth0\" } udp dport 5353 accept"),
+            "{}",
+            r.script
+        );
+    }
+
+    #[tokio::test]
+    async fn interface_groups_render_as_sets_and_membership_changes_the_set() {
+        let s = seeded(&["eth0"], &["eth1"]).await;
+        s.set_interface_role("eth5", Some("opt1")).await.unwrap();
+        crate::ifgroups::save(
+            &s,
+            &crate::ifgroups::InterfaceGroup {
+                name: "trusted".into(),
+                description: None,
+                members: vec!["@lan".into(), "@opt1".into(), "vlan10".into()],
+            },
+        )
+        .await
+        .unwrap();
+        s.insert_firewall_rule(
+            &rule(
+                "grp",
+                ChainType::Forward,
+                FirewallAction::Drop,
+                "@group:trusted",
+            ),
+            RuleOrigin::User,
+        )
+        .await
+        .unwrap();
+        let mut nat = NatRule::new("nat-grp".into(), NatType::Masquerade);
+        nat.interface_out = Some("@group:trusted".into());
+        s.insert_nat_rule(&nat, RuleOrigin::User).await.unwrap();
+        let out = FirewallApplier.render(&s).await.unwrap();
+        assert!(
+            out.contains("add set inet patronus ifgrp_trusted { type ifname; }"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "add element inet patronus ifgrp_trusted { \"eth1\", \"eth5\", \"vlan10\" }"
+            ),
+            "{out}"
+        );
+        assert!(out.contains("forward iifname @ifgrp_trusted drop"), "{out}");
+        assert!(
+            out.contains("postrouting oifname @ifgrp_trusted masquerade"),
+            "{out}"
+        );
+        // reassigning a role moves the member without touching the rule
+        s.set_interface_role("eth5", None).await.unwrap();
+        s.set_interface_role("eth6", Some("opt1")).await.unwrap();
+        let out = FirewallApplier.render(&s).await.unwrap();
+        assert!(out.contains("{ \"eth1\", \"eth6\", \"vlan10\" }"), "{out}");
+        // an empty group skips the rule with a warning
+        crate::ifgroups::save(
+            &s,
+            &crate::ifgroups::InterfaceGroup {
+                name: "trusted".into(),
+                description: None,
+                members: vec!["@opt8".into()],
+            },
+        )
+        .await
+        .unwrap();
+        let r = FirewallApplier.render_script(&s, false).await.unwrap();
+        assert!(
+            !r.script.contains("iifname @ifgrp_trusted drop"),
+            "{}",
+            r.script
+        );
+        assert!(
+            r.report
+                .warnings
+                .iter()
+                .any(|w| w.contains("@group:trusted")),
+            "{:?}",
+            r.report.warnings
+        );
+    }
+
     #[tokio::test]
     async fn rules_with_a_gateway_mark_their_traffic_for_policy_routing() {
         let s = seeded(&["eth0"], &["eth1"]).await;
@@ -2417,7 +2775,8 @@ mod tests {
             &[
                 ResourceKind::FirewallRule,
                 ResourceKind::NatRule,
-                ResourceKind::Alias
+                ResourceKind::Alias,
+                ResourceKind::InterfaceGroup
             ]
         );
     }

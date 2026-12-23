@@ -424,8 +424,12 @@ impl ApplyEngine {
             ChangeOp::Delete => 2,
             ChangeOp::NoChange => 3,
         };
-        let referred =
-            |c: &ConfigChange| matches!(c.resource_kind, ResourceKind::Alias | ResourceKind::Group);
+        let referred = |c: &ConfigChange| {
+            matches!(
+                c.resource_kind,
+                ResourceKind::Alias | ResourceKind::Group | ResourceKind::InterfaceGroup
+            )
+        };
         changes.sort_by_key(|c| {
             let kind_rank = match (c.operation == ChangeOp::Delete, referred(c)) {
                 (false, true) => 0,

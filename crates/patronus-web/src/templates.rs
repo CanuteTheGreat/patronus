@@ -396,6 +396,9 @@ pub struct FirewallRule {
     /// through ("" = the default route).
     #[serde(default)]
     pub gateway: String,
+    /// Floating rules: which side of the packet `interface` names: in | out | any.
+    #[serde(default)]
+    pub direction: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

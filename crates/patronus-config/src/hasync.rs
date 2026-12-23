@@ -23,7 +23,11 @@ pub const SECTIONS: &[Section] = &[
     Section {
         name: "firewall",
         label: "Firewall rules and settings",
-        tables: &["firewall_rules"],
+        tables: &[
+            "firewall_rules",
+            "interface_groups",
+            "interface_group_members",
+        ],
         prefixes: &["firewall."],
     },
     Section {
@@ -88,7 +92,7 @@ pub fn section(name: &str) -> Option<&'static Section> {
 }
 
 /// Columns that name an interface (a device or a role).
-const INTERFACE_COLUMNS: &[&str] = &["interface", "interface_in", "interface_out"];
+const INTERFACE_COLUMNS: &[&str] = &["interface", "interface_in", "interface_out", "member"];
 
 fn setting_in(sec: &Section, key: &str) -> bool {
     sec.prefixes.iter().any(|p| key.starts_with(p))
@@ -159,8 +163,21 @@ pub async fn export_sections(store: &ConfigStore, names: &[String]) -> Result<Va
                 if let Some(o) = r.as_object_mut() {
                     for c in INTERFACE_COLUMNS {
                         if let Some(Value::String(v)) = o.get(*c) {
-                            if let Some((_, role)) = roles.iter().find(|(d, _)| d == v) {
-                                o.insert((*c).to_string(), Value::String(role.clone()));
+                            // a list (`eth1,eth2`, `@group:x`) maps token by token
+                            let mapped: Vec<String> = v
+                                .split(',')
+                                .map(|t| {
+                                    let t = t.trim();
+                                    roles
+                                        .iter()
+                                        .find(|(d, _)| d == t)
+                                        .map(|(_, role)| role.clone())
+                                        .unwrap_or_else(|| t.to_string())
+                                })
+                                .collect();
+                            let mapped = mapped.join(",");
+                            if &mapped != v {
+                                o.insert((*c).to_string(), Value::String(mapped));
                             }
                         }
                     }

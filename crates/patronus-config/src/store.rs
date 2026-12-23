@@ -328,8 +328,8 @@ impl ConfigStore {
             "INSERT INTO firewall_rules
              (id, name, enabled, chain, action, source, destination, protocol, sport, dport,
               interface_in, interface_out, comment, priority, origin, created_at, updated_at,
-              log, schedule, ip_version, gateway)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              log, schedule, ip_version, gateway, match_either)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(rule.id.map(|i| i as i64))
         .bind(&rule.name)
@@ -352,6 +352,7 @@ impl ConfigStore {
         .bind(&rule.schedule)
         .bind(rule.ip_version.map(|v| v.to_string()))
         .bind(&rule.gateway)
+        .bind(rule.either as i32)
         .execute(self.pool()?)
         .await
         .map_err(db_err("Failed to save firewall rule"))?;
@@ -435,7 +436,7 @@ impl ConfigStore {
             "UPDATE firewall_rules SET name = ?, enabled = ?, chain = ?, action = ?, source = ?,
                  destination = ?, protocol = ?, sport = ?, dport = ?, interface_in = ?,
                  interface_out = ?, comment = ?, updated_at = ?, log = ?, schedule = ?,
-                 ip_version = ?, gateway = ?
+                 ip_version = ?, gateway = ?, match_either = ?
              WHERE id = ?",
         )
         .bind(&rule.name)
@@ -455,6 +456,7 @@ impl ConfigStore {
         .bind(&rule.schedule)
         .bind(rule.ip_version.map(|v| v.to_string()))
         .bind(&rule.gateway)
+        .bind(rule.either as i32)
         .bind(id as i64)
         .execute(self.pool()?)
         .await
@@ -487,7 +489,7 @@ impl ConfigStore {
         let rows = sqlx::query(
             "SELECT id, name, enabled, chain, action, source, destination, protocol,
                     sport, dport, interface_in, interface_out, comment, origin,
-                    log, schedule, ip_version, gateway
+                    log, schedule, ip_version, gateway, match_either
              FROM firewall_rules
              ORDER BY priority ASC, id ASC",
         )
@@ -536,6 +538,7 @@ impl ConfigStore {
                     log: row.get::<i32, _>("log") != 0,
                     schedule: row.get("schedule"),
                     gateway: row.get("gateway"),
+                    either: row.get::<i32, _>("match_either") != 0,
                     // An unknown family must not load as "both families"
                     // (that would widen an accept rule): fail closed.
                     ip_version: match row.get::<Option<String>, _>("ip_version").as_deref() {

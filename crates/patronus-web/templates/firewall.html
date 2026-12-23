@@ -131,9 +131,15 @@
                             <option value="forward" selected>forward (through the firewall)</option>
                             <option value="output">output (from the firewall)</option>
                         </select></label>
-                    <label>Interface
-                        <select name="interface">
+                    <label>Interface(s) <span class="hint">Ctrl/Cmd-click for several; none = any</span>
+                        <select name="interface" multiple size="4">
                             {% for i in interfaces %}<option value="{{ i.value }}">{{ i.label }}</option>{% endfor %}
+                        </select></label>
+                    <label>Direction
+                        <select name="direction" title="Which side of the packet the interface list names">
+                            <option value="in">in (arrives on)</option>
+                            <option value="out">out (leaves by)</option>
+                            <option value="any">either</option>
                         </select></label>
                     <label id="rule-iface-out">Out interface (forward)
                         <select name="interface_out">
@@ -665,6 +671,16 @@ function chainChanged() {
 }
 chainChanged();
 
+// a multi-select of interfaces <-> the comma separated list the API takes ("any" = none picked)
+function ifaceGet(sel) {
+    const v = Array.from(sel.selectedOptions).map(o => o.value).filter(x => x !== 'any');
+    return v.length ? v.join(',') : 'any';
+}
+function ifaceSet(sel, str) {
+    const want = (str || 'any').split(',').map(x => x.trim());
+    Array.from(sel.options).forEach(o => { o.selected = want.includes(o.value) && o.value !== 'any'; });
+}
+
 function moveRule(id, direction) { run(api('POST', '/firewall/rules/' + id + '/move', { direction })); }
 
 async function editRule(id) {
@@ -672,7 +688,8 @@ async function editRule(id) {
         const r = await api('GET', '/firewall/rules/' + id);
         const f = document.getElementById('rule-form');
         f.elements['id'].value = r.id; f.elements['name'].value = r.name; f.elements['action'].value = r.action.toLowerCase();
-        f.elements['chain'].value = r.chain; f.elements['interface'].value = r.interface; f.elements['interface_out'].value = r.interface_out;
+        f.elements['chain'].value = r.chain; ifaceSet(f.elements['interface'], r.interface); f.elements['interface_out'].value = r.interface_out;
+        f.elements['direction'].value = r.direction || 'in';
         f.elements['ip_version'].value = r.ip_version; f.elements['protocol'].value = r.protocol; f.elements['source'].value = r.source;
         f.elements['destination'].value = r.destination; f.elements['port'].value = r.port; f.elements['schedule'].value = r.schedule;
         f.elements['gateway'].value = r.gateway || '';
@@ -689,8 +706,8 @@ function saveRule(ev) {
     const f = ev.target;
     const body = {
         name: f.elements['name'].value, action: f.elements['action'].value, chain: f.elements['chain'].value,
-        interface: f.elements['interface'].value,
-        interface_out: f.elements['chain'].value === 'forward' ? f.elements['interface_out'].value : null,
+        interface: ifaceGet(f.elements['interface']), direction: f.elements['direction'].value,
+        interface_out: f.elements['chain'].value === 'forward' && f.elements['direction'].value === 'in' ? f.elements['interface_out'].value : null,
         ip_version: f.elements['ip_version'].value, protocol: f.elements['protocol'].value,
         source: f.elements['source'].value, destination: f.elements['destination'].value, port: f.elements['port'].value,
         schedule: f.elements['schedule'].value || null, description: f.elements['description'].value,

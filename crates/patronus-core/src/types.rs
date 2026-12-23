@@ -163,6 +163,10 @@ pub struct FirewallRule {
     /// route.
     #[serde(default)]
     pub gateway: Option<String>,
+    /// Floating rule, direction "any": `interface_in` (a list or group) matches the inbound OR
+    /// the outbound interface of the packet.
+    #[serde(default)]
+    pub either: bool,
 }
 
 impl FirewallRule {
@@ -185,6 +189,7 @@ impl FirewallRule {
             schedule: None,
             ip_version: None,
             gateway: None,
+            either: false,
         }
     }
 }

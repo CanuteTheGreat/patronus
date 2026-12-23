@@ -49,6 +49,9 @@ pub enum ResourceKind {
     /// Firewall alias: host/port list, URL table, GeoIP country set or
     /// threat feed (`spec` is a free-form object, see docs/GITOPS.md).
     Alias,
+    /// Interface group (`spec: {members: [lan, "@opt1", vlan10]}`), usable as `@group:NAME`
+    /// in a rule's interface field (docs/FIREWALL-INTERFACES.md).
+    InterfaceGroup,
     /// WireGuard tunnel with its peers.
     WireGuardTunnel,
     /// IKEv2 site-to-site tunnel.
@@ -444,6 +447,7 @@ impl ConfigParser {
             }
             (
                 ResourceKind::Alias
+                | ResourceKind::InterfaceGroup
                 | ResourceKind::WireGuardTunnel
                 | ResourceKind::IpsecTunnel
                 | ResourceKind::IpsecRoadWarrior

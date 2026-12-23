@@ -119,28 +119,45 @@ fn any_or(s: &str) -> Option<String> {
     }
 }
 
-/// Validate an interface field: "any", a role token (`@wan`, `@lan`,
-/// `@optN`, `@mgmt`) or a device name (checked again by the nft layer).
+/// Validate an interface field: "any", a role token (`@wan`, `@lan`, `@optN`, `@mgmt`), a device
+/// name (checked again by the nft layer), an interface group (`@group:NAME`) or a comma separated
+/// list of those (`@lan,@wan,eth3`). Whether a named group exists is checked by
+/// [`FirewallManager::check_groups`].
 fn interface_field(s: &str) -> anyhow::Result<Option<String>> {
-    let Some(v) = any_or(s) else { return Ok(None) };
-    if let Some(role) = v.strip_prefix('@') {
-        let role = role.to_ascii_lowercase();
-        if role != "mgmt" && !patronus_config::store::is_valid_role(&role) {
-            anyhow::bail!("Invalid interface role {v:?} (@wan, @lan, @optN)");
-        }
-        return Ok(Some(format!("@{role}")));
+    patronus_firewall::ifgroups::check_field(s).map_err(|e| match e {
+        patronus_core::Error::Config(m) => anyhow::anyhow!("{m}"),
+        e => anyhow::anyhow!("{e}"),
+    })
+}
+
+fn display_one(v: &str) -> String {
+    if let Some(g) = patronus_firewall::ifgroups::group_of(v) {
+        return format!("group {g}");
     }
-    if !patronus_firewall::nftables::is_valid_interface_name(&v) {
-        anyhow::bail!("Invalid interface name {v:?}");
+    match v.strip_prefix('@') {
+        Some(r) => r.to_uppercase(),
+        None => v.to_string(),
     }
-    Ok(Some(v))
 }
 
 fn display_iface(v: Option<&str>) -> String {
     match v {
         None => "any".into(),
-        Some(r) if r.starts_with('@') => r[1..].to_uppercase(),
-        Some(d) => d.to_string(),
+        Some(l) => patronus_firewall::ifgroups::tokens(l)
+            .iter()
+            .map(|t| display_one(t))
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
+/// An interface field as the nft probe renders it: any role / group / list stands for one
+/// device.
+fn probe_iface(f: &mut Option<String>) {
+    if f.as_deref()
+        .is_some_and(|v| v.contains('@') || v.contains(','))
+    {
+        *f = Some("probe0".into());
     }
 }
 
@@ -290,13 +307,44 @@ impl FirewallManager {
             other => anyhow::bail!("Invalid chain {other:?} (input, forward or output)"),
         };
         let iface = interface_field(&rule.interface)?;
-        let (interface_in, mut interface_out) = match chain {
-            ChainType::Output => (None, iface),
+        // direction: which side of the packet the interface list names (floating rules)
+        let direction = match rule
+            .direction
+            .as_deref()
+            .map(|d| d.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") => None,
+            Some("in" | "inbound") => Some("in"),
+            Some("out" | "outbound") => Some("out"),
+            Some("any" | "either" | "both") => Some("any"),
+            Some(o) => anyhow::bail!("Invalid direction {o:?} (in, out or any)"),
+        };
+        let mut either = false;
+        let (interface_in, mut interface_out) = match (chain.clone(), direction) {
+            (ChainType::Output, None | Some("out" | "any")) => (None, iface),
+            (ChainType::Output, Some("in")) => {
+                anyhow::bail!("Invalid direction: the output chain has no inbound interface")
+            }
+            (ChainType::Input, Some("out")) => {
+                anyhow::bail!("Invalid direction: the input chain has no outbound interface")
+            }
+            (ChainType::Forward, Some("out")) => (None, iface),
+            (ChainType::Forward, Some("any")) => {
+                either = iface.is_some();
+                (iface, None)
+            }
             _ => (iface, None),
         };
-        if chain == ChainType::Forward {
+        if chain == ChainType::Forward && direction != Some("out") {
             if let Some(o) = rule.interface_out.as_deref() {
                 interface_out = interface_field(o)?;
+                if either && interface_out.is_some() {
+                    anyhow::bail!(
+                        "Invalid direction: 'any' matches the interface list on either side, so \
+                         it cannot be combined with an outbound interface"
+                    );
+                }
             }
         }
         let name = rule
@@ -336,18 +384,32 @@ impl FirewallManager {
                 .map(str::trim)
                 .filter(|g| !g.is_empty())
                 .map(str::to_string),
+            either,
         })
+    }
+
+    /// Every `@group:NAME` an interface field names must exist.
+    async fn check_groups(&self, fields: Vec<Option<String>>) -> anyhow::Result<()> {
+        for f in fields.iter().flatten() {
+            patronus_firewall::ifgroups::check_field_in(&self.store, f)
+                .await
+                .map_err(|e| match e {
+                    patronus_core::Error::Config(m) => anyhow::anyhow!("{m}"),
+                    e => anyhow::anyhow!("{e}"),
+                })?;
+        }
+        Ok(())
     }
 
     /// Run the applier's own validation (injection-safe address, interface,
     /// family, alias and l4 checks) so a bad rule is a 400 before it is
     /// stored, and check the schedule exists.
     async fn check_rule(&self, core: &CoreFirewallRule) -> anyhow::Result<()> {
+        self.check_groups(vec![core.interface_in.clone(), core.interface_out.clone()])
+            .await?;
         let mut probe = core.clone();
         for f in [&mut probe.interface_in, &mut probe.interface_out] {
-            if f.as_deref().is_some_and(|v| v.starts_with('@')) {
-                *f = Some("probe0".into());
-            }
+            probe_iface(f);
         }
         probe.enabled = true;
         patronus_firewall::nftables::render_filter_rule(&probe, &self.alias_map().await?)
@@ -383,7 +445,22 @@ impl FirewallManager {
         let port = port_display(r.dport.as_ref());
         let source = r.source.clone().unwrap_or_else(|| "any".into());
         let destination = r.destination.clone().unwrap_or_else(|| "any".into());
-        let iface = r.interface_in.as_deref().or(r.interface_out.as_deref());
+        let direction = if r.either {
+            "any"
+        } else if r.chain == ChainType::Output
+            || (r.chain == ChainType::Forward
+                && r.interface_in.is_none()
+                && r.interface_out.is_some())
+        {
+            "out"
+        } else {
+            "in"
+        };
+        let iface = if direction == "out" {
+            r.interface_out.as_deref()
+        } else {
+            r.interface_in.as_deref().or(r.interface_out.as_deref())
+        };
         let action = r.action.to_string();
         templates::FirewallRule {
             id: r.id.unwrap_or(0) as u32,
@@ -393,8 +470,9 @@ impl FirewallManager {
             interface_out: r
                 .interface_out
                 .clone()
-                .filter(|_| r.chain == ChainType::Forward)
+                .filter(|_| r.chain == ChainType::Forward && direction == "in")
                 .unwrap_or_else(|| "any".into()),
+            direction: direction.to_string(),
             protocol: protocol.clone(),
             source: source.clone(),
             destination: destination.clone(),
@@ -838,11 +916,11 @@ impl FirewallManager {
             reflection: rule.reflection,
             comment: Some(rule.description.clone()).filter(|d| !d.is_empty()),
         };
+        self.check_groups(vec![core.interface_in.clone(), core.interface_out.clone()])
+            .await?;
         let mut probe = core.clone();
         for f in [&mut probe.interface_in, &mut probe.interface_out] {
-            if f.as_deref().is_some_and(|v| v.starts_with('@')) {
-                *f = Some("probe0".into());
-            }
+            probe_iface(f);
         }
         probe.enabled = true;
         patronus_firewall::nftables::render_nat_rule(
@@ -1283,6 +1361,115 @@ impl FirewallManager {
     }
 
     // ---------------------------------------------------------------
+    // interface groups
+    // ---------------------------------------------------------------
+
+    fn group_err(e: patronus_core::Error) -> anyhow::Error {
+        match e {
+            patronus_core::Error::Config(m) => anyhow::anyhow!("{m}"),
+            e => anyhow::anyhow!("{e}"),
+        }
+    }
+
+    /// Every group with the devices its members resolve to now and the rules that use it.
+    pub async fn list_groups(&self) -> anyhow::Result<Vec<serde_json::Value>> {
+        use patronus_firewall::ifgroups as g;
+        let groups = g::load(&self.store).await.map_err(Self::e)?;
+        let mut roles = g::Roles::new();
+        for (name, role) in self.store.interface_roles().await.map_err(Self::e)? {
+            roles.entry(role).or_default().push(name);
+        }
+        let mut out = Vec::new();
+        for x in &groups {
+            out.push(serde_json::json!({
+                "name": x.name,
+                "description": x.description,
+                "members": x.members,
+                "token": format!("{}{}", g::GROUP_PREFIX, x.name),
+                "devices": g::group_devices(&groups, &x.name, &roles),
+                "used_by": g::users(&self.store, &x.name).await.map_err(Self::e)?,
+            }));
+        }
+        Ok(out)
+    }
+
+    /// Create (`create`) or replace a group, then re-apply the firewall (a membership change
+    /// changes the set the rules match); undone when the apply fails.
+    pub async fn save_group(
+        &self,
+        name: &str,
+        description: Option<String>,
+        members: Vec<String>,
+        create: bool,
+    ) -> anyhow::Result<()> {
+        use patronus_firewall::ifgroups as g;
+        let grp = g::validate(&g::InterfaceGroup {
+            name: name.to_string(),
+            description,
+            members,
+        })
+        .map_err(Self::group_err)?;
+        let _g = self.edit.lock().await;
+        let old = g::get(&self.store, &grp.name).await.map_err(Self::e)?;
+        match (&old, create) {
+            (Some(_), true) => anyhow::bail!(
+                "Invalid request: interface group {} already exists",
+                grp.name
+            ),
+            (None, false) => anyhow::bail!("Interface group {} not found", grp.name),
+            _ => {}
+        }
+        self.snapshot(format!("save interface group {}", grp.name))
+            .await?;
+        g::save(&self.store, &grp).await.map_err(Self::e)?;
+        if let Err(e) = self.push().await {
+            match &old {
+                Some(o) => {
+                    let _ = g::save(&self.store, o).await;
+                }
+                None => {
+                    let _ = g::delete(&self.store, &grp.name).await;
+                }
+            }
+            return Err(e);
+        }
+        self.audit(
+            if create { "create" } else { "update" },
+            "interface_group",
+            &grp.name,
+            serde_json::to_value(&grp).unwrap_or_default(),
+        )
+        .await;
+        Ok(())
+    }
+
+    /// Delete a group; refused while a rule uses it.
+    pub async fn delete_group(&self, name: &str) -> anyhow::Result<()> {
+        use patronus_firewall::ifgroups as g;
+        let _g = self.edit.lock().await;
+        let Some(old) = g::get(&self.store, name).await.map_err(Self::e)? else {
+            anyhow::bail!("Interface group {name} not found");
+        };
+        let users = g::users(&self.store, name).await.map_err(Self::e)?;
+        if !users.is_empty() {
+            anyhow::bail!(
+                "Invalid request: interface group {name} is used by {}; remove it from those first",
+                users.join(", ")
+            );
+        }
+        self.snapshot(format!("delete interface group {name}"))
+            .await?;
+        g::delete(&self.store, name).await.map_err(Self::e)?;
+        if let Err(e) = self.push().await {
+            let _ = g::save(&self.store, &old).await;
+            return Err(e);
+        }
+        self.audit("delete", "interface_group", name, serde_json::Value::Null)
+            .await;
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------
     // page
     // ---------------------------------------------------------------
 
@@ -1317,6 +1504,17 @@ impl FirewallManager {
                         devs.join(", ")
                     }
                 ),
+            });
+        }
+        for gname in patronus_firewall::ifgroups::load(&self.store)
+            .await
+            .map_err(Self::e)?
+            .into_iter()
+            .map(|g| g.name)
+        {
+            out.push(templates::InterfaceOption {
+                value: format!("{}{gname}", patronus_firewall::ifgroups::GROUP_PREFIX),
+                label: format!("Group {gname}"),
             });
         }
         for d in patronus_config::defaults::existing_interfaces() {
@@ -1474,6 +1672,7 @@ mod tests {
             action: "Accept".to_string(),
             interface: "eth0".to_string(),
             interface_out: None,
+            direction: None,
             protocol: "tcp".to_string(),
             source: source.to_string(),
             destination: "any".to_string(),
@@ -1670,6 +1869,159 @@ mod tests {
         assert!(fw.list_nat_rules().await.unwrap().is_empty());
         assert_eq!(fw.outbound_mode().await.unwrap(), OutboundNatMode::Hybrid);
         assert_eq!(fw.auto_nat_interfaces().await.unwrap(), vec!["eth0"]);
+    }
+
+    /// Floating rules: an interface list, a direction, interface groups; round trip through the
+    /// same JSON shape the API takes; groups in use cannot be deleted.
+    #[tokio::test]
+    async fn floating_rules_and_interface_groups_round_trip() {
+        let (fw, _, store) = fake().await;
+        patronus_config::ensure_defaults(
+            &store,
+            Some(&patronus_config::Bootstrap {
+                wan: vec!["eth0".into()],
+                lan: vec!["eth1".into()],
+                ..Default::default()
+            }),
+            &["eth0".into(), "eth1".into()],
+        )
+        .await
+        .unwrap();
+        let mut r = sample_rule("any");
+        r.name = Some("float".into());
+        r.chain = Some("forward".into());
+        r.interface = "@LAN, @wan".into();
+        let id = fw.add_rule(r.clone()).await.unwrap();
+        let got = fw.get_rule(id).await.unwrap().unwrap();
+        assert_eq!(got.interface, "@lan,@wan");
+        assert_eq!(got.direction, "in");
+        assert_eq!(got.interface_display, "LAN, WAN");
+        // GET -> PUT keeps it as it is
+        let mut back = r.clone();
+        back.interface = got.interface.clone();
+        back.direction = Some(got.direction.clone());
+        fw.update_rule(id, back).await.unwrap();
+        assert_eq!(
+            fw.get_rule(id).await.unwrap().unwrap().interface,
+            "@lan,@wan"
+        );
+        // direction out: the list is the outbound interface; the GET shape round-trips
+        r.direction = Some("out".into());
+        r.name = Some("float-out".into());
+        let out_id = fw.add_rule(r.clone()).await.unwrap();
+        let got = fw.get_rule(out_id).await.unwrap().unwrap();
+        assert_eq!(
+            (
+                got.direction.as_str(),
+                got.interface.as_str(),
+                got.interface_out.as_str()
+            ),
+            ("out", "@lan,@wan", "any")
+        );
+        let (core, _) = store
+            .get_firewall_rule(out_id as u64)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (core.interface_in.as_deref(), core.interface_out.as_deref()),
+            (None, Some("@lan,@wan"))
+        );
+        // direction any
+        r.direction = Some("any".into());
+        r.name = Some("float-any".into());
+        let any_id = fw.add_rule(r.clone()).await.unwrap();
+        let got = fw.get_rule(any_id).await.unwrap().unwrap();
+        assert_eq!(
+            (got.direction.as_str(), got.interface.as_str()),
+            ("any", "@lan,@wan")
+        );
+        // refused combinations and shapes
+        for (chain, dir, iface, why) in [
+            ("input", "out", "@lan", "no outbound interface"),
+            ("output", "in", "@lan", "no inbound interface"),
+            ("forward", "sideways", "@lan", "Invalid direction"),
+            ("forward", "in", "@lan,any", "cannot be combined"),
+            ("forward", "in", "@dmz", "Invalid interface role"),
+            ("forward", "in", "@group:nope", "does not exist"),
+            ("forward", "in", "@group:9bad", "Invalid interface group"),
+        ] {
+            let mut bad = sample_rule("any");
+            bad.chain = Some(chain.into());
+            bad.direction = Some(dir.into());
+            bad.interface = iface.into();
+            let e = fw.add_rule(bad).await.unwrap_err().to_string();
+            assert!(
+                e.contains("Invalid") && e.contains(why),
+                "{chain} {dir} {iface}: {e}"
+            );
+        }
+        // groups
+        fw.save_group(
+            "trusted",
+            Some("lan + opt1".into()),
+            vec!["@lan".into(), "@opt1".into()],
+            true,
+        )
+        .await
+        .unwrap();
+        let e = fw
+            .save_group("trusted", None, vec![], true)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("already exists"), "{e}");
+        let e = fw
+            .save_group("bad name", None, vec![], true)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("Invalid"), "{e}");
+        let e = fw
+            .save_group(
+                "g2",
+                None,
+                vec!["@trusted".into(), "@group:trusted".into()],
+                true,
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("Invalid"), "{e}");
+        let mut g = sample_rule("any");
+        g.name = Some("grp-rule".into());
+        g.chain = Some("forward".into());
+        g.interface = "@group:trusted".into();
+        let gid = fw.add_rule(g).await.unwrap();
+        assert_eq!(
+            fw.get_rule(gid).await.unwrap().unwrap().interface_display,
+            "group trusted"
+        );
+        let list = fw.list_groups().await.unwrap();
+        assert_eq!(list[0]["token"], "@group:trusted");
+        assert_eq!(list[0]["used_by"][0], "rule \"grp-rule\"");
+        let e = fw.delete_group("trusted").await.unwrap_err().to_string();
+        assert!(
+            e.contains("Invalid") && e.contains("is used by rule \"grp-rule\""),
+            "{e}"
+        );
+        // membership change re-applies (the applier saw another apply)
+        fw.save_group("trusted", None, vec!["@lan".into()], false)
+            .await
+            .unwrap();
+        assert_eq!(
+            fw.list_groups().await.unwrap()[0]["members"],
+            serde_json::json!(["@lan"])
+        );
+        fw.delete_rule(gid).await.unwrap();
+        fw.delete_group("trusted").await.unwrap();
+        assert!(fw.list_groups().await.unwrap().is_empty());
+        // the form's choices offer the groups
+        fw.save_group("g3", None, vec!["eth9".into()], true)
+            .await
+            .unwrap();
+        let opts = fw.interface_options().await.unwrap();
+        assert!(opts.iter().any(|o| o.value == "@group:g3"));
     }
 
     /// New user rules land after the existing user rules but ahead of the

@@ -79,6 +79,12 @@ that are not finished are listed separately under
   and 1:1 NAT maps an external address to an internal host both ways.
   [C20]
 
+- Floating rules and interface groups: a firewall or NAT rule can name several
+  interfaces at once (`@lan,@wan,eth3`), a direction (in, out or either side of
+  the packet) and named interface groups (`@group:trusted`, edited on the API and
+  in GitOps); they are rendered as nftables sets, a role nobody holds never widens
+  a rule to every interface, and a group in use cannot be deleted. [C1911]
+
 ### Interfaces
 
 - The Interfaces page assigns roles and addresses: static IPv4/IPv6, a DHCP
@@ -113,6 +119,11 @@ that are not finished are listed separately under
 - Static routes go via an IP address or a named gateway, and all routing
   configuration survives a reboot (`patronus apply` rebuilds it; applying
   again changes nothing). [C30]
+- Reply routing for the second internet line (pfSense/OPNsense "reply-to"): a
+  connection that comes in on one uplink (a port forward, or a service on the
+  router itself) is answered out of that same uplink even while another uplink
+  carries the default route, in IPv4 and IPv6, following a gateway that changes
+  address; on by default for every uplink, with a switch per interface. [C1910]
 - Policy routing: a firewall pass rule can name a gateway or group, and the
   traffic it matches leaves through that uplink while everything else
   follows the default gateway. [C31]

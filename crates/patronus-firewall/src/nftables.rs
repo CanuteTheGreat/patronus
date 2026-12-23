@@ -365,6 +365,34 @@ fn iface_expr(kw: &str, v: Option<&String>, what: &str) -> Result<Option<String>
     if iface.eq_ignore_ascii_case("any") || iface.eq_ignore_ascii_case("all") {
         return Ok(None);
     }
+    // an interface group (`@ifgrp_NAME`, the named nft set of the group)
+    if let Some(g) = iface.strip_prefix(crate::ifgroups::SET_PREFIX) {
+        if !crate::ifgroups::is_valid_group_name(g) {
+            return Err(Error::Firewall(format!(
+                "Invalid interface group {iface:?} ({what})"
+            )));
+        }
+        return Ok(Some(format!("{kw} {iface}")));
+    }
+    // a list of devices: an inline nft set
+    if iface.contains(',') {
+        let devs: Vec<&str> = iface
+            .split(',')
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+            .collect();
+        if devs.is_empty() || !devs.iter().all(|d| is_valid_interface_name(d)) {
+            return Err(Error::Firewall(format!(
+                "Invalid interface list {iface:?} ({what})"
+            )));
+        }
+        let set = devs
+            .iter()
+            .map(|d| format!("\"{d}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Ok(Some(format!("{kw} {{ {set} }}")));
+    }
     if !is_valid_interface_name(iface) {
         return Err(Error::Firewall(format!(
             "Invalid interface name {iface:?} ({what})"
@@ -452,6 +480,45 @@ pub fn render_filter_rule(rule: &FirewallRule, aliases: &AliasMap) -> Result<Vec
         ));
     }
     Ok(lines)
+}
+
+/// Reply routing chains (see `patronus_config::policy::ReplyWan`): the first packet of a
+/// connection that arrives on an uplink stores that uplink's mark in the conntrack mark (top
+/// byte, mask 0xff000000); packets of the reply direction get it back as packet mark before the
+/// routing decision (`prerouting` for forwarded replies, `output` for the router's own), so
+/// `ip rule fwmark .../0xff000000` sends them out of the uplink they came in on. Runs before the
+/// policy-routing chain (`pbr`, mangle priority), whose full-width mark then still wins.
+pub fn reply_routing_script(wans: &[(String, u32)]) -> String {
+    let mask = patronus_config::policy::REPLY_MARK_MASK;
+    let mut s = format!(
+        "add chain {TABLE_FAMILY} {TABLE_NAME} reply_in {{ type filter hook prerouting priority -151; policy accept; }}\n\
+         add chain {TABLE_FAMILY} {TABLE_NAME} reply_out {{ type route hook output priority -150; policy accept; }}\n"
+    );
+    for (dev, mark) in wans {
+        if !is_valid_interface_name(dev) {
+            continue;
+        }
+        s.push_str(&format!(
+            "add rule {TABLE_FAMILY} {TABLE_NAME} reply_in iifname \"{dev}\" ct state new \
+             ct mark set ct mark & {keep:#010x} | {mark:#010x} comment \"reply-to {dev}\"\n",
+            keep = !mask,
+        ));
+    }
+    // nft wants a constant on the right of `|`, so one restore rule per uplink
+    for chain in ["reply_in", "reply_out"] {
+        for (dev, mark) in wans {
+            if !is_valid_interface_name(dev) {
+                continue;
+            }
+            s.push_str(&format!(
+                "add rule {TABLE_FAMILY} {TABLE_NAME} {chain} ct direction reply \
+                 ct mark & {mask:#010x} == {mark:#010x} \
+                 meta mark set meta mark & {keep:#010x} | {mark:#010x} comment \"reply-to restore {dev}\"\n",
+                keep = !mask,
+            ));
+        }
+    }
+    s
 }
 
 /// Name of the chain that marks policy-routed traffic (prerouting, mangle

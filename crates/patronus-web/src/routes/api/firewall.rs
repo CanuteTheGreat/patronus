@@ -42,11 +42,16 @@ pub struct FirewallRule {
     /// unreachable).
     pub action: String,
     /// Inbound interface (outbound for the output chain): `any`, a role
-    /// (`@wan`, `@lan`, `@optN`, `@mgmt`) or a device name.
+    /// (`@wan`, `@lan`, `@optN`, `@mgmt`), a device name, an interface group
+    /// (`@group:NAME`) or a comma separated list of those (`@lan,@wan,@group:trusted`).
     pub interface: String,
     /// Forward chain only: the outbound interface (`any` by default).
     #[serde(default)]
     pub interface_out: Option<String>,
+    /// Floating rules: which side of the packet `interface` names: `in` (default; the output
+    /// chain always means out), `out`, or `any` (inbound or outbound interface).
+    #[serde(default)]
+    pub direction: Option<String>,
     #[serde(default)]
     pub protocol: String,
     /// IPv4/IPv6 address or CIDR, `any`, or `$alias` (host alias).
@@ -803,6 +808,90 @@ pub async fn list_interfaces(State(state): State<AppState>) -> Response {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InterfaceGroupBody {
+    /// Create only (the path names the group on update).
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Device names or role tokens (`@lan`, `@opt1`, `vlan10`).
+    #[serde(default)]
+    pub members: Vec<String>,
+}
+
+/// GET /api/firewall/interface-groups
+pub async fn list_interface_groups(State(state): State<AppState>) -> Response {
+    match state.firewall.list_groups().await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err("Failed to list interface groups", e),
+    }
+}
+
+/// GET /api/firewall/interface-groups/:name
+pub async fn get_interface_group(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    match state.firewall.list_groups().await {
+        Ok(v) => match v.into_iter().find(|g| g["name"] == name.as_str()) {
+            Some(g) => Json(g).into_response(),
+            None => err(
+                "Interface group",
+                anyhow::anyhow!("Interface group {name} not found"),
+            ),
+        },
+        Err(e) => err("Failed to get interface group", e),
+    }
+}
+
+/// POST /api/firewall/interface-groups  {name, description, members: [..]}
+pub async fn create_interface_group(
+    State(state): State<AppState>,
+    Json(b): Json<InterfaceGroupBody>,
+) -> Response {
+    let name = b.name.clone().unwrap_or_default().trim().to_string();
+    match state
+        .firewall
+        .save_group(&name, b.description, b.members, true)
+        .await
+    {
+        Ok(_) => (
+            StatusCode::CREATED,
+            Json(serde_json::json!({ "message": "Interface group created", "name": name })),
+        )
+            .into_response(),
+        Err(e) => err("Failed to create interface group", e),
+    }
+}
+
+/// PUT /api/firewall/interface-groups/:name  {description, members: [..]}
+pub async fn update_interface_group(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(b): Json<InterfaceGroupBody>,
+) -> Response {
+    match state
+        .firewall
+        .save_group(&name, b.description, b.members, false)
+        .await
+    {
+        Ok(_) => ok("Interface group updated"),
+        Err(e) => err("Failed to update interface group", e),
+    }
+}
+
+/// DELETE /api/firewall/interface-groups/:name (refused while a rule uses it)
+pub async fn delete_interface_group(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    match state.firewall.delete_group(&name).await {
+        Ok(_) => ok("Interface group deleted"),
+        Err(e) => err("Failed to delete interface group", e),
+    }
+}
+
 /// This lane's API routes, mounted under `/api` by `routes::api_routes`
 /// with one `.merge(firewall::router())` line.
 pub fn router() -> axum::Router<AppState> {
@@ -856,4 +945,14 @@ pub fn router() -> axum::Router<AppState> {
             put(update_schedule).delete(delete_schedule),
         )
         .route("/firewall/interfaces", get(list_interfaces))
+        .route(
+            "/firewall/interface-groups",
+            get(list_interface_groups).post(create_interface_group),
+        )
+        .route(
+            "/firewall/interface-groups/:name",
+            get(get_interface_group)
+                .put(update_interface_group)
+                .delete(delete_interface_group),
+        )
 }
