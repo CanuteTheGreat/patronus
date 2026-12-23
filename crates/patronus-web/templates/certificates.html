@@ -1,0 +1,484 @@
+{% extends "base.html" %}
+
+{% block title %}Certificates - Patronus{% endblock %}
+
+{% block extra_head %}
+{% include "lan_head.html" %}
+<style>
+    .cert-job { border: 1px solid var(--line-strong); border-radius: 6px; padding: 10px 12px; margin: 8px 0; }
+    .cert-job h3 { margin: 0 0 6px 0; font-size: 1.05em; }
+    .cert-what { background: var(--info-bg, var(--line)); color: var(--info-fg, var(--ink)); padding: 8px 10px; border-radius: 4px; font-size: 0.88em; margin: 8px 0; }
+    .cert-msg { display: none; margin: 8px 0; padding: 8px 10px; border-radius: 4px; }
+    .cert-msg.on { display: block; }
+    .cert-msg.ok { background: var(--ok-bg); color: var(--ok-fg); font-weight: normal; }
+    .cert-msg.bad { background: var(--bad-bg); color: var(--bad-fg); font-weight: normal; }
+    .cert-st { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.8em; font-weight: 600; white-space: nowrap; }
+    .cert-st.ok { background: var(--ok-bg); color: var(--ok-fg); }
+    .cert-st.warning { background: var(--warn-bg); color: var(--warn-fg); }
+    .cert-st.critical, .cert-st.expired { background: var(--bad-bg); color: var(--bad-fg); }
+    .cert-st.revoked { background: var(--line); color: var(--ink-2); text-decoration: line-through; }
+    details.cert-more { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; margin: 10px 0; }
+    details.cert-more > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+    .cert-sub { color: var(--muted); font-size: 0.85em; }
+    textarea.cert-pem { width: 100%; min-height: 8em; font-family: var(--font-mono); font-size: 0.8em; box-sizing: border-box; }
+    td.cert-act { white-space: nowrap; }
+    td.cert-act select, td.cert-act button { margin: 1px 2px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1 class="page-title">Certificates</h1>
+    <p class="page-subtitle">Certificates prove who a server is. Get one for this router's web page, for a VPN or for a
+        web site behind the router, and keep an eye on when they run out.</p>
+</div>
+
+<div class="cert-msg" id="cert-msg" role="alert"></div>
+
+<div class="card" id="cert-expiring-card" style="display:none">
+    <div class="card-header"><h2 class="card-title">Needs attention</h2></div>
+    <ul id="cert-expiring"></ul>
+</div>
+
+{% if is_admin %}
+<div class="card">
+    <div class="card-header"><h2 class="card-title">Get a certificate for the web UI</h2></div>
+    <p class="text-sm text-muted">Browsers warn about this router's page because its certificate is self-made.
+        Pick where the new one comes from; it is put into use for this web page at once, with no restart.</p>
+    <form class="lan-form" id="web-job" onsubmit="return webJob(event)">
+        <label>Where from
+            <select name="how" id="web-how" onchange="webHow()">
+                <option value="acme">A public certificate (Let's Encrypt)</option>
+                <option value="own">My own certificate authority (for names only my devices use)</option>
+            </select></label>
+        <label>Name of this router (DNS name, or IP address for your own CA)
+            <input name="domain" id="web-domain" placeholder="router.example.com" required></label>
+        <label id="web-ch-l">How to prove it is yours
+            <select name="challenge" id="web-ch" onchange="webHow()">
+                <option value="http-01">Answer a web request on port 80 (the router must be reachable from the internet)</option>
+                <option value="dns-01">Create a DNS record (works behind NAT, needs a DNS provider below)</option>
+            </select></label>
+        <label id="web-prov-l">DNS provider
+            <select name="provider" id="web-prov"></select></label>
+        <label id="web-mail-l">E-mail for expiry notices from the CA (optional)
+            <input name="email" id="web-mail" type="email" placeholder="you@example.com"></label>
+        <button class="btn btn-primary" type="submit">Get the certificate and use it for the web UI</button>
+    </form>
+    <div class="cert-what" id="web-what" role="status"></div>
+</div>
+{% endif %}
+
+<div class="card">
+    <div class="card-header"><h2 class="card-title">Certificates</h2></div>
+    <table class="lan" id="cert-table">
+        <thead><tr><th>Name</th><th>For names</th><th>From</th><th>Expires</th><th>Used for</th><th></th></tr></thead>
+        <tbody></tbody>
+    </table>
+    <p class="empty" id="cert-empty" style="display:none">No certificates yet. Use the box above to get one.</p>
+    <p class="cert-sub">Green: more than the warning window left. Amber: inside it (default 30 days). Red: under a week or expired.
+        An ACME certificate renews itself 30 days before it expires; a certificate from your own CA does not, issue a new one.</p>
+</div>
+
+<div class="card">
+    <div class="card-header"><h2 class="card-title">Certificate authorities</h2></div>
+    <p class="text-sm text-muted">Your own CA signs certificates for your devices. Install its certificate on each device
+        that should trust them (download below); keep its private key on the router.</p>
+    <table class="lan" id="ca-table">
+        <thead><tr><th>Name</th><th>Kind</th><th>Expires</th><th>Issued</th><th>Used for</th><th></th></tr></thead>
+        <tbody></tbody>
+    </table>
+    <p class="empty" id="ca-empty" style="display:none">No certificate authority yet.</p>
+</div>
+
+{% if is_admin %}
+<details class="cert-more" id="more-use"><summary>Use a certificate for something</summary>
+    <form class="lan-form" onsubmit="return useFor(event)">
+        <label>What <select name="target" id="use-target" onchange="useWhat()">
+            <option value="web">This web UI (HTTPS)</option>
+            <option value="revproxy">A reverse-proxy site</option>
+            <option value="openvpn">The OpenVPN server</option>
+            <option value="ipsec">The IPsec VPN server</option></select></label>
+        <label id="use-front-l">Site (frontend) <select name="frontend" id="use-front"></select></label>
+        <label id="use-cert-l">Certificate <select name="cert" id="use-cert"></select></label>
+        <label id="use-ca-l">Certificate authority <select name="ca" id="use-ca"></select></label>
+        <button class="btn btn-primary" type="submit">Use it</button>
+    </form>
+    <div class="cert-what" id="use-what" role="status"></div>
+</details>
+
+<details class="cert-more" id="more-issue"><summary>Make a certificate or a certificate authority</summary>
+    <h3>New certificate authority</h3>
+    <form class="lan-form" onsubmit="return mkCa(event)">
+        <label>Name <input name="name" required placeholder="Home CA"></label>
+        <label>Kind <select name="kind" id="ca-kind"><option value="root">Root (stands on its own)</option><option value="intermediate">Intermediate (signed by another CA)</option></select></label>
+        <label>Signed by (intermediate) <select name="parent" id="ca-parent"></select></label>
+        <label>Key <select name="key_type" class="keytypes"></select></label>
+        <label>Valid for (days) <input name="days" type="number" min="1" max="36500" placeholder="3650"></label>
+        <button class="btn btn-primary" type="submit">Create the CA</button>
+    </form>
+    <h3>New certificate from my CA</h3>
+    <form class="lan-form" onsubmit="return mkCert(event)">
+        <label>Name <input name="name" required placeholder="nas"></label>
+        <label>CA <select name="ca" class="casel"></select></label>
+        <label>Common name <input name="cn" placeholder="(same as name)"></label>
+        <label>Other names / IP addresses (comma separated) <input name="sans" placeholder="nas.lan, 192.168.1.20"></label>
+        <label>Used by <select name="usage"><option value="server">A server</option><option value="client">A client (VPN user, device)</option><option value="both">Both</option></select></label>
+        <label>Key <select name="key_type" class="keytypes"></select></label>
+        <label>Valid for (days) <input name="days" type="number" min="1" max="36500" placeholder="365"></label>
+        <button class="btn btn-primary" type="submit">Issue the certificate</button>
+    </form>
+    <h3>Certificate signing request (let another CA sign a key made here)</h3>
+    <form class="lan-form" onsubmit="return mkCsr(event)">
+        <label>Name <input name="name" required placeholder="web-csr"></label>
+        <label>Common name <input name="cn" placeholder="(same as name)"></label>
+        <label>Names (comma separated) <input name="sans" placeholder="router.example.com"></label>
+        <label>Key <select name="key_type" class="keytypes"></select></label>
+        <button class="btn btn-primary" type="submit">Create the request</button>
+    </form>
+    <table class="lan" id="csr-table"><thead><tr><th>Request</th><th>Names</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
+    <h3>Sign somebody else's request with my CA</h3>
+    <form class="lan-form" onsubmit="return signOutside(event)">
+        <label>Name of the certificate <input name="name" required></label>
+        <label>CA <select name="ca" class="casel"></select></label>
+        <label>Valid for (days) <input name="days" type="number" min="1" placeholder="365"></label>
+        <label style="flex-basis:100%">The request (PEM) <textarea class="cert-pem" name="csr_pem" required placeholder="-----BEGIN CERTIFICATE REQUEST-----"></textarea></label>
+        <button class="btn btn-primary" type="submit">Sign it</button>
+    </form>
+</details>
+
+<details class="cert-more" id="more-import"><summary>Import a certificate, a key or a CA</summary>
+    <p class="text-sm text-muted">Paste PEM (certificate, optionally its private key and the chain), or choose a PKCS#12 / PFX
+        file. The key must belong to the certificate. A CA certificate becomes a CA (it can sign only if its key is included).</p>
+    <form class="lan-form" onsubmit="return doImport(event)">
+        <label>Name <input name="name" required></label>
+        <label>Treat as <select name="kind"><option value="auto">Detect</option><option value="cert">Certificate</option><option value="ca">Certificate authority</option></select></label>
+        <label>PKCS#12 file <input type="file" name="p12" accept=".p12,.pfx"></label>
+        <label>PKCS#12 password / key passphrase <input type="password" name="password" autocomplete="off"></label>
+        <label style="flex-basis:100%">PEM (certificate, key, chain) <textarea class="cert-pem" name="pem" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+        <button class="btn btn-primary" type="submit">Import</button>
+    </form>
+</details>
+
+<details class="cert-more" id="more-acme"><summary>Let's Encrypt and other ACME authorities</summary>
+    <p class="text-sm text-muted">Get public certificates automatically. Renewal starts 30 days before expiry, at a random time
+        of day, and a failure is retried after an hour, two, four ... and shown in the certificate list.</p>
+    <h3>Settings</h3>
+    <form class="lan-form" onsubmit="return acmeSettings(event)">
+        <label>Authority <select name="directory" id="acme-dir"></select></label>
+        <label>or its directory URL <input name="directory_url" id="acme-dir-url" placeholder="https://ca.example/acme/directory"></label>
+        <label>E-mail <input name="email" id="acme-email" type="email"></label>
+        <label>Renew when this many days are left <input name="renew_days" id="acme-renew" type="number" min="1" max="89"></label>
+        <label>Wait for DNS (seconds) <input name="dns_wait_secs" id="acme-dnswait" type="number" min="0" max="600"></label>
+        <label>ZeroSSL key id (EAB) <input name="eab_kid" id="acme-eabkid"></label>
+        <label>ZeroSSL HMAC key (EAB) <input name="eab_hmac" type="password" autocomplete="off" placeholder="(kept if empty)"></label>
+        <button class="btn btn-primary" type="submit">Save</button>
+    </form>
+    <h3>DNS providers (for the DNS-01 proof; also wildcards)</h3>
+    <table class="lan" id="prov-table"><thead><tr><th>Name</th><th>Kind</th><th>Settings</th><th>Secret</th><th></th></tr></thead><tbody></tbody></table>
+    <form class="lan-form" onsubmit="return saveProvider(event)">
+        <label>Name <input name="name" required placeholder="cloudflare-main"></label>
+        <label>Kind <select name="kind" id="prov-kind" onchange="provHint()"></select></label>
+        <label>Settings (JSON) <input name="config" id="prov-config" placeholder='{"zone":"example.com"}'></label>
+        <label>Secret (token or key; never shown again) <input name="secret" type="password" autocomplete="off"></label>
+        <button class="btn btn-primary" type="submit">Save provider</button>
+    </form>
+    <p class="cert-sub" id="prov-hint"></p>
+    <h3>Get a public certificate</h3>
+    <form class="lan-form" onsubmit="return acmeIssue(event)">
+        <label>Name <input name="name" required placeholder="site"></label>
+        <label>Domains (comma separated; *.example.com needs DNS-01) <input name="domains" required placeholder="example.com, *.example.com"></label>
+        <label>Proof <select name="challenge" id="ai-ch"><option value="http-01">Web request on port 80</option><option value="dns-01">DNS record</option></select></label>
+        <label>DNS provider <select name="provider" id="ai-prov"></select></label>
+        <button class="btn btn-primary" type="submit">Order the certificate</button>
+    </form>
+</details>
+
+<details class="cert-more" id="more-settings"><summary>Warnings and revocation lists</summary>
+    <form class="lan-form" onsubmit="return saveSettings(event)">
+        <label>Warn this many days before expiry <input name="warn_days" id="set-warn" type="number" min="1" max="365"></label>
+        <label>Address devices use to fetch revocation lists (CRL), e.g. https://router.example.com <input name="crl_base_url" id="set-crl" placeholder="(not put into new certificates)"></label>
+        <button class="btn btn-primary" type="submit">Save</button>
+        <button class="btn btn-secondary" type="button" onclick="checkNow()">Check expiry now</button>
+    </form>
+    <p class="cert-sub">Expiry warnings are recorded in the event log; they reach you by whatever notification channel you set up
+        (System &gt; Notifications). Nothing is sent unless you configured a channel.</p>
+</details>
+{% endif %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    const ADMIN = {{ is_admin }};
+    let D = null;
+    function el(tag, attrs, text) { const e = document.createElement(tag); for (const k in (attrs || {})) { if (k === 'class') e.className = attrs[k]; else e.setAttribute(k, attrs[k]); } if (text !== undefined) e.textContent = text; return e; }
+    function cell(tr, t) { const td = document.createElement('td'); if (t instanceof Node) td.appendChild(t); else td.textContent = t; tr.appendChild(td); return td; }
+    function say(text, good) { const m = document.getElementById('cert-msg'); m.textContent = text; m.className = 'cert-msg on ' + (good ? 'ok' : 'bad'); window.scrollTo({top: 0, behavior: 'smooth'}); }
+    async function api(method, url, body) {
+        const r = await fetch(url, {method, credentials: 'same-origin', headers: body ? {'content-type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+        let j = null; try { j = await r.clone().json(); } catch (e) {}
+        if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+        return j || {};
+    }
+    function fmtDate(t) { return new Date(t * 1000).toISOString().slice(0, 10); }
+    function badge(c) {
+        const left = c.status === 'revoked' ? 'revoked' : (c.status === 'expired' ? 'expired ' + (-c.days_left) + ' days ago' : c.days_left + ' days left');
+        const s = el('span', {class: 'cert-st ' + c.status}, left);
+        s.title = 'valid until ' + fmtDate(c.not_after);
+        return s;
+    }
+    function opt(sel, value, text) { const o = el('option', {value: value}, text); sel.appendChild(o); }
+    function fill(sel, items, valueOf, textOf, none) { if (!sel) return; sel.textContent = ''; if (none) opt(sel, '', none); items.forEach(i => opt(sel, valueOf(i), textOf(i))); }
+    function cname(id) { const c = D.certs.find(x => x.id === id); return c ? c.name : '#' + id; }
+
+    async function load() {
+        D = await api('GET', '/api/certs');
+        // needs attention
+        const bad = D.certs.filter(c => ['warning', 'critical', 'expired'].includes(c.status)).map(c => [c.name, c.status, c.days_left, 'certificate'])
+            .concat(D.cas.filter(c => ['warning', 'critical', 'expired'].includes(c.status)).map(c => [c.name, c.status, c.days_left, 'certificate authority']));
+        const card = document.getElementById('cert-expiring-card'), ul = document.getElementById('cert-expiring');
+        ul.textContent = ''; card.style.display = bad.length ? '' : 'none';
+        bad.forEach(b => { const li = el('li', {}, b[3] + ' ' + b[0] + (b[1] === 'expired' ? ' has expired' : ' expires in ' + b[2] + ' days')); ul.appendChild(li); });
+        // certificates
+        const tb = document.querySelector('#cert-table tbody'); tb.textContent = '';
+        D.certs.forEach(c => {
+            const tr = document.createElement('tr');
+            cell(tr, c.name);
+            cell(tr, c.sans.length ? c.sans.map(s => s.replace(/^(DNS|IP|email):/, '')).join(', ') : c.subject);
+            cell(tr, c.source === 'acme' ? 'ACME' + (c.acme && c.acme.status === 'failed' ? ' (last renewal failed)' : '') : (c.ca_name ? 'CA ' + c.ca_name : c.source));
+            cell(tr, badge(c));
+            cell(tr, c.used_for.length ? c.used_for.join(', ') : '-');
+            const act = cell(tr, '');
+            act.className = 'cert-act';
+            const exp = el('select', {'aria-label': 'Export ' + c.name});
+            opt(exp, '', 'Export...'); opt(exp, 'pem', 'Certificate (PEM)'); opt(exp, 'fullchain', 'Certificate + chain (PEM)');
+            if (ADMIN && c.has_key) { opt(exp, 'key', 'Private key (PEM)'); opt(exp, 'bundle', 'Chain + key (one PEM)'); opt(exp, 'p12', 'PKCS#12 with password'); }
+            exp.onchange = () => { if (exp.value) { doExport('cert', c.id, exp.value, c.name); exp.value = ''; } };
+            act.appendChild(exp);
+            if (ADMIN) {
+                if (c.acme) { const b = el('button', {class: 'btn btn-secondary btn-sm', type: 'button'}, 'Renew now'); b.onclick = () => renewNow(c); act.appendChild(b); }
+                if (c.ca_id && !c.revoked_at) { const b = el('button', {class: 'btn btn-secondary btn-sm', type: 'button'}, 'Revoke'); b.onclick = () => revoke(c); act.appendChild(b); }
+                const d = el('button', {class: 'btn btn-secondary btn-sm', type: 'button'}, 'Delete'); d.onclick = () => del('certs/' + c.id, 'certificate ' + c.name); act.appendChild(d);
+            }
+            tb.appendChild(tr);
+        });
+        document.getElementById('cert-empty').style.display = D.certs.length ? 'none' : '';
+        // CAs
+        const cb = document.querySelector('#ca-table tbody'); cb.textContent = '';
+        D.cas.forEach(c => {
+            const tr = document.createElement('tr');
+            cell(tr, c.name); cell(tr, c.kind + (c.has_key ? '' : ' (no key: trust only)')); cell(tr, badge(c)); cell(tr, c.issued + (c.revoked ? ' (' + c.revoked + ' revoked)' : ''));
+            cell(tr, c.used_for.length ? c.used_for.join(', ') : '-');
+            const act = cell(tr, ''); act.className = 'cert-act';
+            const a1 = el('a', {class: 'btn btn-secondary btn-sm', href: '/api/certs/cas/' + c.id + '/ca.crt'}, 'CA certificate'); act.appendChild(a1);
+            if (c.has_key) { const a2 = el('a', {class: 'btn btn-secondary btn-sm', href: '/api/certs/cas/' + c.id + '/crl.pem'}, 'CRL'); act.appendChild(a2); }
+            if (ADMIN) { const d = el('button', {class: 'btn btn-secondary btn-sm', type: 'button'}, 'Delete'); d.onclick = () => del('cas/' + c.id + '?force=1', 'CA ' + c.name); act.appendChild(d); }
+            cb.appendChild(tr);
+        });
+        document.getElementById('ca-empty').style.display = D.cas.length ? 'none' : '';
+        if (!ADMIN) return;
+        document.querySelectorAll('select.keytypes').forEach(s => fill(s, D.key_types, x => x, x => x));
+        document.querySelectorAll('select.casel').forEach(s => fill(s, D.cas.filter(c => c.has_key), c => c.id, c => c.name));
+        fill(document.getElementById('ca-parent'), D.cas.filter(c => c.has_key), c => c.id, c => c.name, '(not needed for a root)');
+        fill(document.getElementById('use-front'), D.frontends, x => x, x => x);
+        fill(document.getElementById('use-cert'), D.certs.filter(c => c.has_key && !c.revoked_at && c.status !== 'expired'), c => c.id, c => c.name + ' (' + c.days_left + ' days left)', '(none: let the service make its own)');
+        fill(document.getElementById('use-ca'), D.cas.filter(c => c.has_key), c => c.id, c => c.name, '(none)');
+        // CSRs
+        const sb = document.querySelector('#csr-table tbody'); sb.textContent = '';
+        D.csrs.forEach(r => {
+            const tr = document.createElement('tr');
+            cell(tr, r.name); cell(tr, r.sans.map(s => s.replace(/^DNS:/, '')).join(', ') || r.subject); cell(tr, r.status === 'signed' ? 'signed (certificate ' + (r.cert_id ? cname(r.cert_id) : '') + ')' : 'waiting for a certificate');
+            const act = cell(tr, ''); act.className = 'cert-act';
+            const g = el('button', {class: 'btn btn-secondary btn-sm', type: 'button'}, 'Show request'); g.onclick = () => showCsr(r); act.appendChild(g);
+            if (r.status === 'pending') {
+                const s = el('button', {class: 'btn btn-secondary btn-sm', type: 'button'}, 'Sign with my CA'); s.onclick = () => signStored(r); act.appendChild(s);
+                const c = el('button', {class: 'btn btn-secondary btn-sm', type: 'button'}, 'I got the certificate'); c.onclick = () => completeCsr(r); act.appendChild(c);
+            }
+            const d = el('button', {class: 'btn btn-secondary btn-sm', type: 'button'}, 'Delete'); d.onclick = () => del('csrs/' + r.id, 'request ' + r.name); act.appendChild(d);
+            sb.appendChild(tr);
+        });
+        // ACME
+        const s = D.acme.settings;
+        const dir = document.getElementById('acme-dir'); dir.textContent = '';
+        D.acme.directories.forEach(d => opt(dir, d.name, d.name)); opt(dir, 'custom', 'other (URL)');
+        const preset = D.acme.directories.some(d => d.name === s.directory);
+        dir.value = preset ? s.directory : 'custom';
+        document.getElementById('acme-dir-url').value = preset ? '' : s.directory;
+        document.getElementById('acme-email').value = s.email;
+        document.getElementById('acme-renew').value = s.renew_days;
+        document.getElementById('acme-dnswait').value = s.dns_wait_secs;
+        document.getElementById('acme-eabkid').value = s.eab_kid;
+        const pk = document.getElementById('prov-kind'); if (!pk.options.length) D.acme.provider_kinds.forEach(k => opt(pk, k, k));
+        const pb = document.querySelector('#prov-table tbody'); pb.textContent = '';
+        D.acme.providers.forEach(p => {
+            const tr = document.createElement('tr'); cell(tr, p.name); cell(tr, p.kind); cell(tr, JSON.stringify(p.config)); cell(tr, p.secret_set ? 'stored' : 'missing');
+            const act = cell(tr, ''); const d = el('button', {class: 'btn btn-secondary btn-sm', type: 'button'}, 'Delete'); d.onclick = () => del('acme/providers/' + encodeURIComponent(p.name), 'provider ' + p.name); act.appendChild(d);
+            pb.appendChild(tr);
+        });
+        fill(document.getElementById('ai-prov'), D.acme.providers, p => p.name, p => p.name + ' (' + p.kind + ')', '(not needed for the web request proof)');
+        fill(document.getElementById('web-prov'), D.acme.providers, p => p.name, p => p.name + ' (' + p.kind + ')', '(add one under Let\'s Encrypt below)');
+        document.getElementById('set-warn').value = D.warn_days;
+        document.getElementById('set-crl').value = D.crl_base_url;
+        webHow(); useWhat(); provHint();
+    }
+
+    function webHow() {
+        const how = document.getElementById('web-how').value, ch = document.getElementById('web-ch').value;
+        const acme = how === 'acme';
+        ['web-ch-l', 'web-mail-l'].forEach(i => document.getElementById(i).style.display = acme ? '' : 'none');
+        document.getElementById('web-prov-l').style.display = acme && ch === 'dns-01' ? '' : 'none';
+        const w = document.getElementById('web-what');
+        w.textContent = !acme
+            ? 'What will happen: Patronus makes a certificate authority called "Patronus CA" if you have none, issues a certificate for this name valid for 1 year from it, and the web UI starts serving it within seconds. Browsers will trust it only after you install the CA certificate (download it from the table below) on your devices.'
+            : (ch === 'http-01'
+                ? 'What will happen: Patronus contacts the certificate authority, which then connects to this name on port 80 from the internet. Port 80 on the WAN is opened only for those few seconds. The name must already point at this router\'s public address. The certificate is then served by this web page without a restart and renews itself 30 days before it expires.'
+                : 'What will happen: Patronus adds a temporary TXT record to your DNS through the provider, waits for it to be visible, lets the authority check it, removes it again, and starts serving the certificate without a restart. It renews itself 30 days before it expires.');
+    }
+    async function webJob(ev) {
+        ev.preventDefault();
+        const f = ev.target, v = n => f.elements[n].value.trim();
+        const how = v('how'), domain = v('domain'), name = 'web-' + domain.replace(/[^A-Za-z0-9.-]/g, '-').slice(0, 50);
+        try {
+            let cert;
+            if (how === 'acme') {
+                if (v('email')) await api('PUT', '/api/certs/acme/settings', {email: v('email')});
+                say('Contacting the certificate authority... this can take a minute.', true);
+                cert = await api('POST', '/api/certs/acme/issue', {name, domains: [domain], challenge: v('challenge'), provider: v('provider')});
+            } else {
+                let ca = D.cas.find(c => c.has_key && c.kind === 'root' && c.status !== 'expired');
+                if (!ca) ca = await api('POST', '/api/certs/cas', {name: 'Patronus CA', kind: 'root', cn: 'Patronus CA'});
+                cert = await api('POST', '/api/certs/certs', {name, ca: String(ca.id), cn: domain, sans: [domain], usage: 'server', days: 365});
+            }
+            const r = await api('POST', '/api/certs/usage', {target: 'web', cert: String(cert.id)});
+            say('Done. ' + r.applied + '. The certificate ' + cert.name + ' is valid until ' + fmtDate(cert.not_after) + '.', true);
+            await load();
+        } catch (e) { say('Could not get the certificate: ' + e.message, false); }
+        return false;
+    }
+
+    function useWhat() {
+        const t = document.getElementById('use-target').value;
+        document.getElementById('use-front-l').style.display = t === 'revproxy' ? '' : 'none';
+        const vpn = t === 'openvpn' || t === 'ipsec';
+        document.getElementById('use-ca-l').style.display = vpn ? '' : 'none';
+        document.getElementById('use-cert-l').style.display = (t === 'openvpn') ? 'none' : '';
+        document.getElementById('use-what').textContent = {
+            web: 'What will happen: this web page serves the chosen certificate from now on; open connections finish, new ones get the new certificate, no restart.',
+            revproxy: 'What will happen: the site\'s certificate file is replaced by this certificate and HAProxy is reloaded.',
+            openvpn: 'What will happen: the chosen CA signs the OpenVPN server and all client certificates. If it differs from the one used so far, existing client profiles stop working and each client needs its profile downloaded again.',
+            ipsec: 'What will happen: if you pick a CA, it signs the server and user certificates (users must be given new certificates); if you pick a certificate, it becomes the server certificate of every road-warrior profile (a public certificate needs no CA on the clients). The VPN reloads its credentials without dropping tunnels.'
+        }[t];
+    }
+    async function useFor(ev) {
+        ev.preventDefault(); const f = ev.target, v = n => f.elements[n].value;
+        let target = v('target'); if (target === 'revproxy') target = 'revproxy:' + v('frontend');
+        try { const r = await api('POST', '/api/certs/usage', {target, cert: target === 'openvpn' ? '' : v('cert'), ca: (target === 'openvpn' || target === 'ipsec') ? v('ca') : ''}); say(r.applied, true); await load(); }
+        catch (e) { say('Could not do that: ' + e.message, false); }
+        return false;
+    }
+
+    function listOf(s) { return s.split(',').map(x => x.trim()).filter(x => x); }
+    function num(v) { return v ? parseInt(v, 10) : undefined; }
+    async function mkCa(ev) {
+        ev.preventDefault(); const f = ev.target.elements;
+        try { const c = await api('POST', '/api/certs/cas', {name: f.name.value, kind: f.kind.value, parent: f.parent.value, key_type: f.key_type.value, days: num(f.days.value)}); say('Created the certificate authority ' + c.name + '.', true); ev.target.reset(); await load(); }
+        catch (e) { say('Could not create it: ' + e.message, false); }
+        return false;
+    }
+    async function mkCert(ev) {
+        ev.preventDefault(); const f = ev.target.elements;
+        try { const c = await api('POST', '/api/certs/certs', {name: f.name.value, ca: f.ca.value, cn: f.cn.value, sans: listOf(f.sans.value), usage: f.usage.value, key_type: f.key_type.value, days: num(f.days.value)}); say('Issued ' + c.name + ', valid until ' + fmtDate(c.not_after) + '.', true); ev.target.reset(); await load(); }
+        catch (e) { say('Could not issue it: ' + e.message, false); }
+        return false;
+    }
+    async function mkCsr(ev) {
+        ev.preventDefault(); const f = ev.target.elements;
+        try { const r = await api('POST', '/api/certs/csrs', {name: f.name.value, cn: f.cn.value, sans: listOf(f.sans.value), key_type: f.key_type.value}); say('Request ' + r.csr.name + ' created; its private key stays on the router. Use "Show request" to copy it.', true); ev.target.reset(); await load(); }
+        catch (e) { say('Could not create it: ' + e.message, false); }
+        return false;
+    }
+    async function showCsr(r) {
+        const resp = await fetch('/api/certs/csrs/' + r.id + '/pem', {credentials: 'same-origin'}); const t = await resp.text();
+        window.prompt('Certificate signing request ' + r.name + ' (copy it):', t.replace(/\n/g, ' '));
+    }
+    async function signStored(r) {
+        const ca = D.cas.find(c => c.has_key); if (!ca) { say('Create a certificate authority first.', false); return; }
+        const which = window.prompt('Sign request ' + r.name + ' with which CA? (' + D.cas.filter(c => c.has_key).map(c => c.name).join(', ') + ')', ca.name); if (!which) return;
+        try { const c = await api('POST', '/api/certs/csrs/' + r.id + '/sign', {ca: which, days: 365}); say('Signed: certificate ' + c.name + ' is valid until ' + fmtDate(c.not_after) + '.', true); await load(); }
+        catch (e) { say('Could not sign it: ' + e.message, false); }
+    }
+    async function completeCsr(r) {
+        const pem = window.prompt('Paste the certificate (PEM) that the authority made from request ' + r.name + ':'); if (!pem) return;
+        try { await api('POST', '/api/certs/csrs/' + r.id + '/complete', {cert_pem: pem.replace(/ (?=(BEGIN|END|-----|[A-Za-z0-9+\/=]{20}))/g, '\n')}); say('Stored. The certificate is complete.', true); await load(); }
+        catch (e) { say('That certificate does not fit: ' + e.message, false); }
+    }
+    async function signOutside(ev) {
+        ev.preventDefault(); const f = ev.target.elements;
+        try { const c = await api('POST', '/api/certs/sign', {name: f.name.value, ca: f.ca.value, csr_pem: f.csr_pem.value, days: num(f.days.value)}); say('Signed ' + c.name + '. Export it from the certificates table.', true); ev.target.reset(); await load(); }
+        catch (e) { say('Could not sign it: ' + e.message, false); }
+        return false;
+    }
+    async function readB64(file) { const buf = await file.arrayBuffer(); let s = ''; const b = new Uint8Array(buf); for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); }
+    async function doImport(ev) {
+        ev.preventDefault(); const f = ev.target.elements;
+        try {
+            const body = {name: f.name.value, kind: f.kind.value, pem: f.pem.value, password: f.password.value};
+            if (f.p12.files.length) body.pkcs12_base64 = await readB64(f.p12.files[0]);
+            const r = await api('POST', '/api/certs/import', body);
+            say('Imported ' + (r.ca ? 'certificate authority ' + r.ca.name : 'certificate ' + r.certificate.name) + '.', true); ev.target.reset(); await load();
+        } catch (e) { say('Could not import it: ' + e.message, false); }
+        return false;
+    }
+    async function doExport(kind, id, format, name) {
+        let password = '';
+        if (format === 'p12') { password = window.prompt('Password to protect the PKCS#12 file (8 or more characters):'); if (!password) return; }
+        if (format === 'key' || format === 'bundle') { if (!window.confirm('This downloads the private key of ' + name + '. Anyone who has it can pretend to be this server. Continue?')) return; }
+        const r = await fetch('/api/certs/export', {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}, body: JSON.stringify({kind, id: String(id), format, password})});
+        if (!r.ok) { let j = {}; try { j = await r.json(); } catch (e) {} say('Could not export it: ' + (j.error || r.status), false); return; }
+        const cd = r.headers.get('content-disposition') || ''; const m = /filename="([^"]+)"/.exec(cd);
+        const blob = await r.blob(); const a = el('a', {href: URL.createObjectURL(blob), download: m ? m[1] : name}); document.body.appendChild(a); a.click(); a.remove();
+    }
+    async function revoke(c) {
+        const reason = window.prompt('Revoke ' + c.name + '? Devices that check the revocation list will refuse it. Reason (' + D.revoke_reasons.join(', ') + '):', 'keyCompromise'); if (reason === null) return;
+        try { await api('POST', '/api/certs/certs/' + c.id + '/revoke', {reason}); say(c.name + ' is revoked and the revocation list is updated.', true); await load(); }
+        catch (e) { say('Could not revoke it: ' + e.message, false); }
+    }
+    async function del(path, what) {
+        if (!window.confirm('Delete ' + what + '? Its files, including any private key, are removed.')) return;
+        try { await api('DELETE', '/api/certs/' + path); say('Deleted ' + what + '.', true); await load(); }
+        catch (e) { say('Could not delete it: ' + e.message, false); }
+    }
+    async function renewNow(c) {
+        say('Renewing ' + c.name + ' ... this can take a minute.', true);
+        try { const r = await api('POST', '/api/certs/acme/' + c.id + '/renew'); say(c.name + ' renewed; valid until ' + fmtDate(r.not_after) + '. Everything that uses it picked it up.', true); await load(); }
+        catch (e) { say('Renewal failed: ' + e.message, false); await load(); }
+    }
+    async function acmeSettings(ev) {
+        ev.preventDefault(); const f = ev.target.elements;
+        const body = {directory: f.directory.value === 'custom' ? f.directory_url.value : f.directory.value, email: f.email.value, renew_days: num(f.renew_days.value), dns_wait_secs: num(f.dns_wait_secs.value), eab_kid: f.eab_kid.value};
+        if (f.eab_hmac.value) body.eab_hmac = f.eab_hmac.value;
+        try { await api('PUT', '/api/certs/acme/settings', body); say('Saved.', true); await load(); } catch (e) { say('Could not save: ' + e.message, false); }
+        return false;
+    }
+    const HINTS = {cloudflare: '{"zone":"example.com"} (optional: "zone_id"). Secret: an API token with DNS edit permission for the zone.', digitalocean: '{"domain":"example.com"}. Secret: a personal access token.', godaddy: '{"domain":"example.com"}. Secret: KEY:SECRET of the API key.', route53: '{"zone":"example.com"} (or "zone_id"). Secret: ACCESS_KEY_ID:SECRET_ACCESS_KEY.', gcloud: '{"project":"my-project","zone":"managed-zone-name"}. Secret: the service account JSON key file.', rfc2136: '{"server":"192.0.2.53","zone":"example.com","key_name":"acme"}. Secret: the TSIG key (base64). Needs the nsupdate program.'};
+    function provHint() { const k = document.getElementById('prov-kind'); document.getElementById('prov-hint').textContent = k && k.value ? HINTS[k.value] || '' : ''; }
+    async function saveProvider(ev) {
+        ev.preventDefault(); const f = ev.target.elements; let cfg = {};
+        try { cfg = f.config.value.trim() ? JSON.parse(f.config.value) : {}; } catch (e) { say('The settings are not valid JSON.', false); return false; }
+        try { await api('POST', '/api/certs/acme/providers', {name: f.name.value, kind: f.kind.value, config: cfg, secret: f.secret.value || undefined}); say('Saved the DNS provider ' + f.name.value + '.', true); ev.target.reset(); await load(); } catch (e) { say('Could not save it: ' + e.message, false); }
+        return false;
+    }
+    async function acmeIssue(ev) {
+        ev.preventDefault(); const f = ev.target.elements;
+        try { say('Contacting the certificate authority... this can take a minute.', true); const c = await api('POST', '/api/certs/acme/issue', {name: f.name.value, domains: listOf(f.domains.value), challenge: f.challenge.value, provider: f.provider.value}); say('Issued ' + c.name + ', valid until ' + fmtDate(c.not_after) + '. It renews itself.', true); ev.target.reset(); await load(); }
+        catch (e) { say('The authority refused: ' + e.message, false); }
+        return false;
+    }
+    async function saveSettings(ev) {
+        ev.preventDefault(); const f = ev.target.elements;
+        try { await api('PUT', '/api/certs/settings', {warn_days: num(f.warn_days.value), crl_base_url: f.crl_base_url.value}); say('Saved.', true); await load(); } catch (e) { say('Could not save: ' + e.message, false); }
+        return false;
+    }
+    async function checkNow() { try { await api('POST', '/api/certs/check'); say('Checked. Anything new is in the event log.', true); await load(); } catch (e) { say(e.message, false); } }
+    load().catch(e => say('Could not load certificates: ' + e.message, false));
+</script>
+{% endblock %}

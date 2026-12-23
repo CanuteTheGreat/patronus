@@ -18,6 +18,7 @@ pub mod activity;
 #[cfg(test)]
 mod alert_delivery_tests;
 #[cfg(feature = "dns")]
+pub mod certs;
 pub mod dnsfilter;
 pub mod firewall;
 pub mod fwfeeds;

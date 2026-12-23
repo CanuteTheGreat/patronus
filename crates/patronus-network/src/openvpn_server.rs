@@ -166,6 +166,38 @@ async fn client_names(store: &ConfigStore) -> Result<Vec<(String, bool)>> {
         .collect())
 }
 
+/// "Use for OpenVPN" in the certificate manager: the CA (and optionally the server
+/// certificate) it chose replaces the built-in one. A different CA drops the server
+/// and client certificates of the old one, they are issued again from the new CA
+/// (clients must re-download their profile); a renewed server certificate is
+/// swapped in place. What was adopted is remembered by a fingerprint.
+async fn adopt_managed(store: &ConfigStore) -> Result<()> {
+    let Some(m) = crate::certmgr::managed_for(store, "openvpn").await? else {
+        return Ok(());
+    };
+    if pki_get(store, "managed").await?.as_deref() == Some(m.fingerprint.as_str()) {
+        return Ok(());
+    }
+    let Some((chain, key)) = &m.ca else {
+        return Ok(());
+    };
+    if pki_get(store, "ca.crt").await?.as_deref() != Some(chain.as_str()) {
+        sqlx::query(
+            "DELETE FROM openvpn_pki WHERE name IN ('server.crt', 'server.key') OR name LIKE 'client:%'",
+        )
+        .execute(store.pool()?)
+        .await
+        .map_err(|e| Error::Config(format!("reset PKI: {e}")))?;
+        pki_put(store, "ca.crt", chain).await?;
+        pki_put(store, "ca.key", key).await?;
+    }
+    if let Some((full, k)) = &m.cert {
+        pki_put(store, "server.crt", full).await?;
+        pki_put(store, "server.key", k).await?;
+    }
+    pki_put(store, "managed", &m.fingerprint).await
+}
+
 /// Create whatever PKI material is missing: CA, server certificate,
 /// tls-crypt key and one certificate per client.
 pub async fn ensure_pki(store: &ConfigStore) -> Result<()> {
@@ -175,6 +207,7 @@ pub async fn ensure_pki(store: &ConfigStore) -> Result<()> {
                 .into(),
         ));
     }
+    adopt_managed(store).await?;
     let clients = client_names(store).await?;
     let missing_client = {
         let mut m = false;

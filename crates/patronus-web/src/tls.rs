@@ -120,6 +120,115 @@ pub async fn configured_or_self_signed(cert: &str, key: &str, dir: &Path) -> Res
     ensure_self_signed_cert(dir).await
 }
 
+/// Wakes the watcher at once (the certificate manager calls this after it
+/// pointed the web UI at a certificate or renewed the one in use).
+pub static RELOAD: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+#[cfg(feature = "tls-rustls")]
+async fn reload_config(cfg: &RustlsConfig, cert: &Path, key: &Path) -> Result<()> {
+    cfg.reload_from_pem_file(cert, key).await?;
+    Ok(())
+}
+
+#[cfg(all(feature = "tls-openssl", not(feature = "tls-rustls")))]
+async fn reload_config(cfg: &RustlsConfig, cert: &Path, key: &Path) -> Result<()> {
+    cfg.reload_from_pem_file(cert, key)?;
+    Ok(())
+}
+
+/// (cert path, key path, mtime + size of each): what identifies "the certificate
+/// the listeners should be serving".
+type Stamp = (String, String, Vec<(u64, u64)>);
+
+fn stamp_of(cert: &Path, key: &Path) -> Stamp {
+    let one = |p: &Path| {
+        std::fs::metadata(p)
+            .map(|m| {
+                (
+                    m.modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_nanos() as u64)
+                        .unwrap_or(0),
+                    m.len(),
+                )
+            })
+            .unwrap_or((0, 0))
+    };
+    (
+        cert.display().to_string(),
+        key.display().to_string(),
+        vec![one(cert), one(key)],
+    )
+}
+
+/// The pair the settings name now (`web.tls_cert` / `web.tls_key`), else the
+/// generated self-signed pair under `dir`.
+pub async fn current_paths(store: &patronus_config::ConfigStore, dir: &Path) -> (PathBuf, PathBuf) {
+    let w = patronus_config::webui::resolve(Some(store)).await;
+    if !w.tls_cert.is_empty() && !w.tls_key.is_empty() {
+        (PathBuf::from(w.tls_cert), PathBuf::from(w.tls_key))
+    } else {
+        (dir.join(CERT_FILE), dir.join(KEY_FILE))
+    }
+}
+
+/// Serve a changed certificate without a restart: every `PATRONUS_TLS_WATCH_SECS`
+/// (default 10 s, or at once on [`RELOAD`]) look at which pair the settings name and
+/// at its files; when the pair or the files changed, load them into the live
+/// listeners' config. A pair that does not load (half-written, wrong key) is
+/// reported once and the listeners keep the certificate they have.
+pub fn spawn_reload_watcher(
+    cfg: RustlsConfig,
+    store: std::sync::Arc<patronus_config::ConfigStore>,
+    dir: PathBuf,
+) {
+    tokio::spawn(async move {
+        let secs = std::env::var("PATRONUS_TLS_WATCH_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|v| *v > 0)
+            .unwrap_or(10);
+        let (c0, k0) = current_paths(&store, &dir).await;
+        let mut served = stamp_of(&c0, &k0);
+        let mut failed: Option<Stamp> = None;
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_secs(secs)) => {}
+                _ = RELOAD.notified() => {}
+            }
+            let (c, k) = current_paths(&store, &dir).await;
+            let now = stamp_of(&c, &k);
+            if now == served || failed.as_ref() == Some(&now) {
+                continue;
+            }
+            match reload_config(&cfg, &c, &k).await {
+                Ok(()) => {
+                    tracing::info!("web TLS certificate reloaded from {}", c.display());
+                    let _ = patronus_network::certmgr::audit_event(
+                        &store,
+                        "web_cert_reloaded",
+                        "web",
+                        "info",
+                        format!("the web UI now serves the certificate in {}", c.display()),
+                    )
+                    .await;
+                    served = now;
+                    failed = None;
+                }
+                Err(e) => {
+                    tracing::error!(
+                        "cannot load the TLS certificate {} / {}: {e:#}; the web UI keeps serving the one it has",
+                        c.display(),
+                        k.display()
+                    );
+                    failed = Some(now);
+                }
+            }
+        }
+    });
+}
+
 #[cfg(feature = "tls-rustls")]
 async fn load_config(cert: &Path, key: &Path) -> Result<RustlsConfig> {
     Ok(RustlsConfig::from_pem_file(cert, key).await?)

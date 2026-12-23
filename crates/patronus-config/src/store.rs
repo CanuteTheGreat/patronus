@@ -129,6 +129,15 @@ const NON_CONFIG_TABLES: &[&str] = &[
     "ids_alerts",
     "ids_alert_pos",
     "ids_update_request",
+    // certificate manager + ACME (lane y): bookkeeping for key files that live under
+    // /var/lib/patronus/pki and never travel in an export, a revision or a rollback
+    "pki_cas",
+    "pki_certs",
+    "pki_csrs",
+    "pki_uses",
+    "acme_accounts",
+    "acme_providers",
+    "acme_certs",
 ];
 
 /// Revisions kept by [`ConfigStore::snapshot`] (older ones are pruned).
