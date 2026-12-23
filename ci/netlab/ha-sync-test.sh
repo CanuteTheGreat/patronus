@@ -253,7 +253,7 @@ has_good_push() { api 2 GET /api/ha/sync >/dev/null && grep -qF '"last_push_ok":
 wait_for "A shows a good push" 20 has_good_push
 want 200 3 GET /api/ha/sync/history
 [ "$(jget 'len([r for r in d if r["direction"]=="receive" and r["ok"]])')" -ge 1 ] || fail "B recorded no receive"
-REV=$(python3 -c "import sqlite3; print(sqlite3.connect('/t/b/var/config.db').execute(\"select count(*) from config_revisions where summary like '%HA sync%'\").fetchone()[0])")
+REV=$(python3 -c "import sqlite3; print(sqlite3.connect('/t/b/var/config.db').execute(\"select count(*) from config_generations where message like '%HA sync%'\").fetchone()[0])")
 [ "$REV" -ge 1 ] || fail "B kept no revision of what it received"
 ok "rule sync-a: A -> B nftables over pinned HTTPS, B kept a revision"
 # a second, unchanged look pushes nothing
