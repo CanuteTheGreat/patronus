@@ -6,6 +6,8 @@ set -euo pipefail
 umask 077
 work=$1 init=$2 port=$3 key=$4 webuser=$5 webpass=$6 payload=$7
 check() { printf 'CHECK %s\n' "$*"; }
+# SETTINGS_PROOF_HOLD=1: on any failure keep the guest running (a person can ssh in with the same key and port) instead of tearing it down
+trap 'rc=$?; if [[ $rc -ne 0 && -n ${SETTINGS_PROOF_HOLD:-} ]]; then echo "HELD: ssh -i $key -p $port root@127.0.0.1" >&2; sleep 7200; fi; exit $rc' EXIT
 guest() {
     ssh -q -i "$key" -p "$port" -o StrictHostKeyChecking=no \
         -o UserKnownHostsFile=/dev/null -o ConnectTimeout=4 -o BatchMode=yes root@127.0.0.1 "$@"
@@ -119,7 +121,7 @@ printf '[settingsproof]\nlocation = %s\n' $R > /etc/portage/repos.conf/settingsp
 # the image's own world entry names the image repo: take the plain atom while this repo provides the version
 sed -i 's|^net-firewall/patronus::patronus-image$|net-firewall/patronus|' /var/lib/portage/world
 PATRONUS_IMAGE_PAYLOAD=$P NOCOLOR=true emerge --color=n -1 --usepkg=n --getbinpkg=n "=net-firewall/patronus-$v::settingsproof" > /root/emerge-settings.log 2>&1 \
-    || { tail -25 /root/emerge-settings.log >&2; exit 1; }
+    || { tail -40 /root/emerge-settings.log >&2; ebuild "$R/net-firewall/patronus/patronus-$v.ebuild" depend 2>&1 | head -30 >&2; exit 1; }
 G
 new_product=$(guest 'portageq best_version / net-firewall/patronus')
 [[ $new_product == *"$newver"* ]] || { echo "the payload did not install: $new_product" >&2; exit 1; }
