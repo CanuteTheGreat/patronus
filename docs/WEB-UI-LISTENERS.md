@@ -19,10 +19,14 @@ Each layer replaces the one before it, key by key:
 2. environment: `PATRONUS_HTTPS_PORT`, `PATRONUS_HTTP_REDIRECT_PORT`, `PATRONUS_WEB_EXTRA_HTTPS_PORTS`,
    `PATRONUS_WEB_LISTEN`, `PATRONUS_TLS_CERT`, `PATRONUS_TLS_KEY` (images and containers; the router tier's
    `embedded.env` sets 443 / 80);
-3. `[web]` in `/etc/patronus/patronus.toml` (`listen_addr`, `https_port`, `http_redirect_port`, `extra_https_ports`,
-   `tls_cert`, `tls_key`). The old `listen_port` and `use_tls` keys were never read and are gone: TLS is always on;
-4. the config store (`system_config` `web.*`): the System page, `GET/PUT /api/system/web`, export/plan/apply,
-   backups and GitOps all use it.
+3. the config store (`system_config` `web.*`): the System page, `GET/PUT /api/system/web`, export/plan/apply,
+   backups and GitOps all use it. Every change records who, when and the old value (`GET /api/system/settings/web.https_port/history`).
+
+`[web]` in `/etc/patronus/patronus.toml` (`listen_addr`, `https_port`, `http_redirect_port`, `extra_https_ports`, `tls_cert`,
+`tls_key`, `ui`) is **not a layer any more**: the first start of this version copies those values into the store once
+(history entry `import:/etc/patronus/patronus.toml`) and afterwards ignores the file with one warning in the log. It is only
+read when the database cannot be opened at all, as the way back in: last-good snapshot first (`last-good-settings.json` next to
+the database), then the file, then the built-in defaults. See docs/SETTINGS.md.
 
 `patronus-web --help` prints the same list; `--version` prints the version. Neither starts a server.
 

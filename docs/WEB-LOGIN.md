@@ -3,16 +3,18 @@
 The Patronus web UI has no account set of its own and no built-in `admin`
 or default password. You sign in with a **system user** of the box
 (the same model as Proxmox's PAM realm); rights come from group membership
-(`/etc/patronus/web-auth.toml`):
+(settings `auth.admin_groups`, `auth.operator_groups`, `auth.readonly_groups`, `auth.allow_root`, `auth.legacy_local_login`
+in the database: `GET/PUT /api/system/settings`, with history and revert; an old `/etc/patronus/web-auth.toml` is imported once and then
+only read as the way back in when the database cannot be opened, see docs/SETTINGS.md):
 
 | System group                    | Web role   |
 |---------------------------------|------------|
 | `patronus-admin`, `wheel`       | admin      |
-| `operator_groups` (empty)       | operator   |
-| `readonly_groups` (empty)       | read-only  |
+| `auth.operator_groups` (empty)       | operator   |
+| `auth.readonly_groups` (empty)       | read-only  |
 | none of them                    | refused    |
 
-The highest role wins. `root` is refused unless `allow_root = true`.
+The highest role wins. `root` is refused unless `auth.allow_root` is true.
 Create the group once (`groupadd -r patronus-admin`) and add users with
 `usermod -aG patronus-admin <user>`; the live installer creates the first
 administrator for you. A system user's password is changed on the system
