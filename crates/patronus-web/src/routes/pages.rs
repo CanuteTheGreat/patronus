@@ -269,7 +269,25 @@ pub async fn dashboard(
 }
 
 /// Firewall rules page (rules, NAT, aliases, schedules).
-pub async fn firewall(State(state): State<AppState>) -> Response {
+pub async fn firewall(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    me: crate::auth::AuthUser,
+) -> Response {
+    #[cfg(feature = "ui-v2")]
+    if crate::ui2::wants(&state, &headers, &uri, Some(&me.session)).await {
+        let ctx = crate::ui2::shell::Ctx::new(&state, &me.session).await;
+        let mut p = crate::ui2::shell::Page::new(
+            "Firewall rules",
+            "/firewall",
+            r#"<div id="fw" data-testid="firewall" aria-busy="true"><div class="muted" style="padding:24px 4px">Reading the router…</div></div>"#.into(),
+        );
+        p.scripts = vec!["fw-common.js", "fw-rules.js"];
+        return crate::ui2::shell::page(&ctx, p);
+    }
+    #[cfg(not(feature = "ui-v2"))]
+    let _ = (&headers, &uri, &me);
     let template = match state.firewall.page().await {
         Ok(t) => t,
         Err(e) => {
