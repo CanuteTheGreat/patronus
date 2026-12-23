@@ -164,12 +164,12 @@ fn default_route_dev(v6: bool) -> Option<String> {
 }
 
 /// How the admin's session reaches the router: from the connection's own addresses.
-fn path_facts(headers: &HeaderMap, peer: Option<SocketAddr>) -> PathFacts {
-    let port = headers
-        .get("host")
-        .and_then(|h| h.to_str().ok())
+fn path_facts(headers: &HeaderMap, authority: Option<&str>, peer: Option<SocketAddr>) -> PathFacts {
+    // HTTP/2 carries the address in the URI's authority, HTTP/1.1 in Host
+    let port = authority
+        .or_else(|| headers.get("host").and_then(|h| h.to_str().ok()))
         .and_then(|h| h.rsplit_once(':').and_then(|(_, p)| p.parse::<u16>().ok()))
-        .or(Some(443));
+        .or(Some(web_port()));
     // a dual-stack listener shows an IPv4 client as ::ffff:a.b.c.d
     let canonical = |ip: IpAddr| match ip {
         IpAddr::V6(a) => a.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(a)),
@@ -237,7 +237,7 @@ struct Reviewed {
     path: PathFacts,
 }
 
-async fn review_inner(state: &AppState, user: &str, headers: &HeaderMap, peer: Option<SocketAddr>) -> Result<Reviewed, Response> {
+async fn review_inner(state: &AppState, user: &str, headers: &HeaderMap, authority: Option<String>, peer: Option<SocketAddr>) -> Result<Reviewed, Response> {
     let items = st::list(&state.config_store, user).await.map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     if items.is_empty() {
         return Err(error(StatusCode::BAD_REQUEST, "Nothing is waiting: there are no collected changes."));
@@ -274,7 +274,7 @@ async fn review_inner(state: &AppState, user: &str, headers: &HeaderMap, peer: O
     let conflicts = st::conflicts(&items, &shadow.steps, &base_docs, &shadow.before, &shadow.keys, &|b| {
         who_changed(&gens, b, &uname)
     });
-    let path = with_trace(state, path_facts(headers, peer)).await;
+    let path = with_trace(state, path_facts(headers, authority.as_deref(), peer)).await;
     let risk = st::risk(&path, &items, &shadow.steps);
     Ok(Reviewed { items, shadow, diff, text, conflicts, risk, path })
 }
@@ -353,7 +353,7 @@ async fn path_route(State(state): State<AppState>, headers: HeaderMap, req: Requ
     if let Err(r) = me(&headers, &state).await {
         return r;
     }
-    let f = with_trace(&state, path_facts(&headers, peer_of(req.extensions()))).await;
+    let f = with_trace(&state, path_facts(&headers, req.uri().authority().map(|a| a.to_string()).as_deref(), peer_of(req.extensions()))).await;
     Json(json!(f)).into_response()
 }
 
@@ -363,7 +363,8 @@ async fn review(State(state): State<AppState>, headers: HeaderMap, req: Request<
         Err(r) => return r,
     };
     let peer = peer_of(req.extensions());
-    let r = match review_inner(&state, &user, &headers, peer).await {
+    let authority = req.uri().authority().map(|a| a.to_string());
+    let r = match review_inner(&state, &user, &headers, authority, peer).await {
         Ok(r) => r,
         Err(e) => return e,
     };
@@ -408,6 +409,7 @@ async fn apply(State(state): State<AppState>, headers: HeaderMap, req: Request<B
         Err(r) => return r,
     };
     let peer = peer_of(req.extensions());
+    let authority = req.uri().authority().map(|a| a.to_string());
     let cell = req.extensions().get::<ReplayCell>().cloned();
     let body: ApplyBody = match axum::body::to_bytes(req.into_body(), 64 * 1024).await {
         Ok(b) if b.is_empty() => ApplyBody::default(),
@@ -430,7 +432,7 @@ async fn apply(State(state): State<AppState>, headers: HeaderMap, req: Request<B
     let Some(router) = cell.and_then(|c| c.0.get().cloned()) else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "The router is not ready.");
     };
-    let r = match review_inner(&state, &user, &headers, peer).await {
+    let r = match review_inner(&state, &user, &headers, authority, peer).await {
         Ok(r) => r,
         Err(e) => return e,
     };
