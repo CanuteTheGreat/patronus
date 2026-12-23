@@ -21,6 +21,7 @@ pub const ACCESS_REJECT: u8 = 3;
 const ATTR_USER_NAME: u8 = 1;
 const ATTR_USER_PASSWORD: u8 = 2;
 const ATTR_NAS_IDENTIFIER: u8 = 32;
+const ATTR_MESSAGE_AUTHENTICATOR: u8 = 80;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -34,6 +35,36 @@ fn md5(parts: &[&[u8]]) -> [u8; 16] {
         h.update(p);
     }
     h.finalize().into()
+}
+
+/// HMAC-MD5 (RFC 2104), for the Message-Authenticator attribute (RFC 3579).
+fn hmac_md5(key: &[u8], msg: &[u8]) -> [u8; 16] {
+    let mut k = [0u8; 64];
+    if key.len() > 64 {
+        k[..16].copy_from_slice(&md5(&[key]));
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let ipad: Vec<u8> = k.iter().map(|b| b ^ 0x36).collect();
+    let opad: Vec<u8> = k.iter().map(|b| b ^ 0x5c).collect();
+    let inner = md5(&[&ipad, msg]);
+    md5(&[&opad, &inner])
+}
+
+/// Offset of the Message-Authenticator value (16 bytes) in a packet, if it has one.
+fn message_authenticator_at(pkt: &[u8]) -> Option<usize> {
+    let mut i = 20;
+    while i + 2 <= pkt.len() {
+        let (t, l) = (pkt[i], usize::from(pkt[i + 1]));
+        if l < 2 || i + l > pkt.len() {
+            return None;
+        }
+        if t == ATTR_MESSAGE_AUTHENTICATOR && l == 18 {
+            return Some(i + 2);
+        }
+        i += l;
+    }
+    None
 }
 
 /// RFC 2865 section 5.2: pad to a multiple of 16, XOR each block with
@@ -72,7 +103,11 @@ pub fn build_request(
     }
     let hidden = hide_password(password.as_bytes(), secret.as_bytes(), authenticator);
     let mut attrs = Vec::new();
+    // Message-Authenticator first (RFC 3579): FreeRADIUS 3.2.5+ and every BlastRADIUS-patched server refuse an Access-Request
+    // without it ("Insecure packet ... does not contain required Message-Authenticator"), so the login answered 401
+    // (audit VP-068). The value is filled in below, once the whole packet exists.
     for (t, v) in [
+        (ATTR_MESSAGE_AUTHENTICATOR, &[0u8; 16][..]),
         (ATTR_USER_NAME, user.as_bytes()),
         (ATTR_USER_PASSWORD, hidden.as_slice()),
         (ATTR_NAS_IDENTIFIER, nas_id.as_bytes()),
@@ -85,6 +120,9 @@ pub fn build_request(
     let mut pkt = vec![ACCESS_REQUEST, id, (len >> 8) as u8, len as u8];
     pkt.extend_from_slice(authenticator);
     pkt.extend(attrs);
+    let at = message_authenticator_at(&pkt).ok_or("message authenticator attribute")?;
+    let mac = hmac_md5(secret.as_bytes(), &pkt);
+    pkt[at..at + 16].copy_from_slice(&mac);
     Ok(pkt)
 }
 
@@ -115,6 +153,21 @@ pub fn check_response(
         .fold(0u8, |d, (a, b)| d | (a ^ b));
     if diff != 0 {
         return Err("the response authenticator does not verify (wrong shared secret?)".into());
+    }
+    // an answer that carries a Message-Authenticator must verify too (HMAC-MD5 over the packet with the REQUEST authenticator in
+    // the header, RFC 3579): a server that signs its answers is not downgradable by a forged one
+    if let Some(at) = message_authenticator_at(resp) {
+        let mut chk = resp.to_vec();
+        chk[4..20].copy_from_slice(req_auth);
+        chk[at..at + 16].fill(0);
+        let want = hmac_md5(secret.as_bytes(), &chk);
+        let diff = want
+            .iter()
+            .zip(&resp[at..at + 16])
+            .fold(0u8, |d, (a, b)| d | (a ^ b));
+        if diff != 0 {
+            return Err("the response's Message-Authenticator does not verify".into());
+        }
     }
     match resp[0] {
         ACCESS_ACCEPT => Ok(Outcome::Accept),
@@ -573,6 +626,47 @@ mod tests {
         assert_eq!(&h2[16..], &p2[..]);
         // an empty password is one padded block, not nothing
         assert_eq!(hide_password(b"", b"s", &ra).len(), 16);
+    }
+
+    #[test]
+    fn hmac_md5_matches_rfc_2202() {
+        let h = hmac_md5(&[0x0b; 16], b"Hi There");
+        assert_eq!(
+            h.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "9294727a3638bb1c13f48ef8158bfc9d"
+        );
+        let h = hmac_md5(b"Jefe", b"what do ya want for nothing?");
+        assert_eq!(
+            h.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "750c783e6ab0b503eaa86e310a5db738"
+        );
+    }
+
+    #[test]
+    fn an_access_request_carries_a_valid_message_authenticator() {
+        // FreeRADIUS 3.2.5+ drops a request without it (BlastRADIUS); audit VP-068/SY-020/HP-010
+        let ra = [3u8; 16];
+        let pkt = build_request(9, &ra, "alice", "pw", "secret", "patronus").unwrap();
+        let at = message_authenticator_at(&pkt).expect("no Message-Authenticator in the request");
+        let mut zeroed = pkt.clone();
+        zeroed[at..at + 16].fill(0);
+        assert_eq!(&pkt[at..at + 16], &hmac_md5(b"secret", &zeroed)[..]);
+        // and a response that is signed must verify against the request authenticator
+        let mut r = vec![ACCESS_ACCEPT, 9, 0, 38, ATTR_MESSAGE_AUTHENTICATOR, 18];
+        r.extend_from_slice(&[0u8; 16]);
+        r.splice(4..4, [0u8; 16]);
+        r[4..20].copy_from_slice(&ra);
+        let mac = hmac_md5(b"secret", &r);
+        let o = 22;
+        r[o..o + 16].copy_from_slice(&mac);
+        let a = md5(&[&r[..4], &ra, &r[20..], b"secret"]);
+        r[4..20].copy_from_slice(&a);
+        assert_eq!(check_response(&r, 9, &ra, "secret"), Ok(Outcome::Accept));
+        let mut bad = r.clone();
+        bad[o] ^= 1;
+        let a = md5(&[&bad[..4], &ra, &bad[20..], b"secret"]);
+        bad[4..20].copy_from_slice(&a);
+        assert!(check_response(&bad, 9, &ra, "secret").is_err());
     }
 
     #[test]

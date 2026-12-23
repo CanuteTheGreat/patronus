@@ -196,36 +196,67 @@ pub async fn svc_rules(store: &ConfigStore) -> Result<VpnRules> {
         }
     }
 
-    // --- DNS served on extra interfaces (`dns.interfaces`, e.g. a WireGuard
-    // tunnel): the LAN already reaches the router; every other listed
-    // interface gets DNS (udp/tcp 53) and nothing else.
+    // --- DHCP and DNS on every network the router serves. The LAN role already reaches the router (rule "Allow LAN to firewall");
+    // any other interface that has a DHCP pool (a new VLAN, an OPT network) or is listed in `dns.interfaces` (e.g. a WireGuard
+    // tunnel) gets exactly DHCP (udp 67, and 547 for DHCPv6) and DNS (udp/tcp 53), nothing else. Without this a new VLAN's own
+    // DHCP server and resolver answered nobody: the input chain drops by default (audit 2026-12-22, HP-034).
     {
         let dns = settings(store, "dns").await.unwrap_or_default();
         let mode = dns
             .get("mode")
             .map(|m| m.trim().to_ascii_lowercase())
             .unwrap_or_default();
+        let dns_on = !matches!(mode.as_str(), "off" | "disabled" | "none");
         let ifs = dns.get("interfaces").cloned().unwrap_or_default();
-        if !matches!(mode.as_str(), "off" | "disabled" | "none") && !ifs.trim().is_empty() {
-            let lan = devices(store, "@lan").await;
-            let mut seen = Vec::new();
+        let lan = devices(store, "@lan").await;
+        let mut dns_devs: Vec<String> = Vec::new();
+        if dns_on && !ifs.trim().is_empty() {
             for spec in ifs
                 .split(',')
                 .map(str::trim)
                 .filter(|x| !x.is_empty() && *x != "@lan")
             {
-                for d in devices(store, spec).await {
-                    if lan.contains(&d) || seen.contains(&d) {
-                        continue;
-                    }
-                    for proto in ["udp", "tcp"] {
-                        out.filter.push(format!(
-                            "add rule {t} input iifname \"{d}\" {proto} dport 53 accept comment \"DNS on {d}\""
-                        ));
-                    }
-                    seen.push(d);
-                }
+                dns_devs.extend(devices(store, spec).await);
             }
+        }
+        let mut dhcp_devs: Vec<String> = Vec::new();
+        if let Ok(specs) = sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT interface FROM dhcp_pools WHERE enabled = 1",
+        )
+        .fetch_all(store.pool()?)
+        .await
+        {
+            for spec in specs {
+                dhcp_devs.extend(devices(store, &spec).await);
+            }
+        }
+        if dns_on {
+            dns_devs.extend(dhcp_devs.iter().cloned());
+        }
+        let mut seen = Vec::new();
+        for d in dns_devs {
+            if lan.contains(&d) || seen.contains(&d) {
+                continue;
+            }
+            for proto in ["udp", "tcp"] {
+                out.filter.push(format!(
+                    "add rule {t} input iifname \"{d}\" {proto} dport 53 accept comment \"DNS on {d}\""
+                ));
+            }
+            seen.push(d);
+        }
+        let mut seen = Vec::new();
+        for d in dhcp_devs {
+            if lan.contains(&d) || seen.contains(&d) {
+                continue;
+            }
+            out.filter.push(format!(
+                "add rule {t} input iifname \"{d}\" udp sport 68 udp dport 67 accept comment \"DHCP on {d}\""
+            ));
+            out.filter.push(format!(
+                "add rule {t} input iifname \"{d}\" ip6 daddr {{ ff02::1:2, fe80::/10 }} udp dport 547 accept comment \"DHCPv6 on {d}\""
+            ));
+            seen.push(d);
         }
     }
 
