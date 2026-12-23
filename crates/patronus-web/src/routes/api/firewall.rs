@@ -292,7 +292,8 @@ pub async fn trace_flow(
 ) -> Response {
     let rules = state.firewall.list_rules().await.unwrap_or_default();
     let nat = state.firewall.list_nat_rules().await.unwrap_or_default();
-    // device names: the DHCP lease table (name -> address)
+    // device names: the DHCP lease table (name -> address); without the dhcp feature a name is not known
+    #[cfg(feature = "dhcp")]
     let leases: std::collections::HashMap<String, std::net::IpAddr> =
         patronus_network::dhcp::leases(
             &state.config_store,
@@ -304,6 +305,8 @@ pub async fn trace_flow(
         .filter(|l| l.state == "active")
         .filter_map(|l| Some((l.hostname?.to_ascii_lowercase(), l.ip.parse().ok()?)))
         .collect();
+    #[cfg(not(feature = "dhcp"))]
+    let leases: std::collections::HashMap<String, std::net::IpAddr> = Default::default();
     let lookup = move |n: &str| leases.get(&n.to_ascii_lowercase()).copied();
     let r = tokio::task::spawn_blocking(move || {
         crate::state::fwtrace::run_live(&req, &lookup, &rules, &nat)
