@@ -93,6 +93,29 @@ guest 'NOCOLOR=true emerge --color=n --pretend --verbose --update --deep --newus
 ! grep -Eq '\[blocks|masked or don.t exist|changes are necessary' "$work/plan.log" || {
     echo '@world requires manual package resolution' >&2; exit 1;
 }
+# BINHOST LAG vs REAL FAILURE. The overlay is synced the moment overlay-sync publishes it, the binhost gains its binary
+# hours later. While it lags, Portage plans a SOURCE build ([ebuild ...]) of the newest Patronus package, which no user
+# on the binhost-only path should be compared against. That is a timing state, not an update defect: mask only the
+# versions above the newest PUBLISHED binary, record it as a note, and prove the update to what is really published.
+# Anything else (blockers, no newer binary at all, a service that fails after the update) stays a failure.
+lag_note=
+while read -r cp <&3; do
+    [[ -n $cp ]] || continue
+    published=$(guest "NOCOLOR=true emerge --color=n --pretend --nodeps --update --usepkgonly --getbinpkgonly $cp 2>/dev/null" |
+        awk -v atom="$cp" '/^\[binary / { for (i = 1; i <= NF; i++) if (index($i, atom "-") == 1 && substr($i, length(atom) + 2, 1) ~ /[0-9]/) { c = $i; sub(/:.*/, "", c); sub(/-[0-9]+$/, "", c); print c; exit } }')
+    [[ -n $published ]] || published=$(guest "portageq best_version / $cp")
+    [[ -n $published ]] || continue
+    guest "mkdir -p /etc/portage/package.mask && printf '>%s\n' '$published' >> /etc/portage/package.mask/upgrade-qa-binhost-lag"
+    lag_note="$lag_note ${published} (binhost lags the overlay)"
+done 3< <(sed -nE 's/^\[ebuild[^]]*\] +(net-firewall\/patronus[a-z-]*)-[0-9][^ ]*::patronus.*/\1/p' "$work/plan.log")
+if [[ -n $lag_note ]]; then
+    echo "::notice::binhost lag, updating to the newest published binaries:$lag_note"
+    guest 'NOCOLOR=true emerge --color=n --pretend --verbose --update --deep --newuse --with-bdeps=y --getbinpkg @world' \
+        > "$work/plan.log" 2>&1
+    ! grep -Eq '\[blocks|masked or don.t exist|changes are necessary' "$work/plan.log" || {
+        echo '@world requires manual package resolution after masking unpublished versions' >&2; exit 1;
+    }
+fi
 planned_binpkg() {
     local atom=$1 previous=$2
     awk -v atom="$atom" -v previous="$previous" '
@@ -114,7 +137,7 @@ new_product=$(planned_binpkg net-firewall/patronus "$old_product")
 new_kernel_cpv=$(planned_binpkg sys-kernel/gentoo-kernel-bin "sys-kernel/gentoo-kernel-bin-${old_kernel%-gentoo-dist-bin}")
 new_kernel=${new_kernel_cpv:+${new_kernel_cpv#sys-kernel/gentoo-kernel-bin-}-gentoo-dist-bin}
 [[ -n $new_product && $new_product != "$old_product" ]] || {
-    echo 'Expected a newer Patronus binpkg in the @world plan' >&2
+    echo "Expected a newer Patronus binpkg in the @world plan${lag_note:+ (the binhost only has$lag_note, no newer than the baseline: nothing to update to)}" >&2
     exit 1
 }
 # A newer distribution kernel exists only when Gentoo shipped one since the baseline image: when it did, the update must
@@ -127,7 +150,7 @@ else
     kernel_note="kernel $new_kernel"
 fi
 guest 'grep -ilE "^verify-signature[[:space:]]*=[[:space:]]*true" /etc/portage/binrepos.conf/* >/dev/null'
-check "binary update planned for $new_product, $kernel_note"
+check "binary update planned for $new_product, $kernel_note${lag_note:+, binhost lagging the overlay so newer unpublished versions were held back}"
 
 # Record a baseline with the supported BE command. An upgrade must preserve the
 # older kernel and be able to boot the cloned baseline after a real reboot.
