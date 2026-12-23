@@ -309,8 +309,39 @@ pub fn parse_file_line(line: &str, ctx: &Ctx, markers: &[String]) -> Option<Entr
         fac = fac.or(f);
         prio = prio.or(Some(p));
     }
-    let (ident, pid, text) = split_tag(body);
+    let (mut ident, mut pid, mut text) = split_tag(body);
+    if ident.is_empty() {
+        // sysklogd's file format: RFC 5424 without `<PRI>1`: `APP PROCID MSGID SD MSG` (audit MN-003: every line had an empty
+        // identifier, so the process filter found nothing)
+        if let Some((a, p, m)) = rfc5424_body(body) {
+            (ident, pid, text) = (a, p, m);
+        }
+    }
     Some(finish(ms, host, fac, prio, ident, pid, text, ctx, markers))
+}
+
+/// `sshd-session 32552 - - message` -> (app, pid, message). Needs the whole shape (an app name without a colon, a pid or `-`,
+/// a msgid, structured data that is `-` or bracketed) so an ordinary sentence is never taken for it.
+fn rfc5424_body(body: &str) -> Option<(String, Option<u32>, String)> {
+    let mut f = body.splitn(5, ' ');
+    let (app, procid, msgid, sd) = (f.next()?, f.next()?, f.next()?, f.next()?);
+    let msg = f.next().unwrap_or("");
+    let app_ok = !app.is_empty() && !app.contains([':', '[', ']']);
+    let pid_ok = procid == "-" || procid.bytes().all(|b| b.is_ascii_digit());
+    let id_ok = msgid == "-" || !msgid.contains(' ');
+    let sd_ok = sd == "-" || sd.starts_with('[');
+    if !(app_ok && pid_ok && id_ok && sd_ok) || procid.is_empty() {
+        return None;
+    }
+    Some((
+        if app == "-" {
+            String::new()
+        } else {
+            app.to_string()
+        },
+        procid.parse().ok(),
+        msg.to_string(),
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -443,6 +474,36 @@ mod tests {
     }
     fn markers() -> Vec<String> {
         vec!["Linux version ".into(), "patronus-boot:".into()]
+    }
+
+    #[test]
+    fn sysklogd_rfc5424_without_pri_gives_identifier_and_pid() {
+        // the line of the audit (openrc image): no <PRI>, no version
+        let e = parse_file_line(
+            "2026-12-23T00:50:26+01:00 host sshd-session 32552 - - Accepted publickey for root",
+            &ctx(),
+            &markers(),
+        )
+        .unwrap();
+        assert_eq!(e.ident, "sshd-session");
+        assert_eq!(e.pid, Some(32552));
+        assert_eq!(e.message, "Accepted publickey for root");
+        assert_eq!(e.host, "host");
+        // an ordinary tagged line and a plain sentence are not taken for it
+        let e = parse_file_line(
+            "2026-12-23T00:50:26+01:00 host dhcpcd[77]: eth0: carrier acquired",
+            &ctx(),
+            &markers(),
+        )
+        .unwrap();
+        assert_eq!((e.ident.as_str(), e.pid), ("dhcpcd", Some(77)));
+        let e = parse_file_line(
+            "2026-12-23T00:50:26+01:00 host the quick brown fox jumps over",
+            &ctx(),
+            &markers(),
+        )
+        .unwrap();
+        assert_eq!(e.ident, "");
     }
 
     #[test]

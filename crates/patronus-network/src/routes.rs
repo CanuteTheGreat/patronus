@@ -3486,6 +3486,33 @@ impl Monitor {
         self.windows.retain(|n, _| next.contains_key(n));
         self.last_round.retain(|n, _| next.contains_key(n));
         self.failback.retain(|n, _| next.contains_key(n));
+        // gateways that just went bad while another one can take the traffic: their open flows are pinned to the old WAN address
+        let bad = |s: GwState| matches!(s, GwState::Down | GwState::Loss | GwState::Latency);
+        let failed_over: Vec<(String, Vec<IpAddr>)> = if cfg.gateways.len() > 1 {
+            cfg.gateways
+                .iter()
+                .filter(|g| {
+                    self.states.get(&g.name).is_some_and(|p| !bad(p.state))
+                        && next.get(&g.name).is_some_and(|n| bad(n.state))
+                })
+                .filter_map(|g| {
+                    let dev = resolved.get(&g.name)?.dev.clone()?;
+                    let addrs: Vec<IpAddr> = k
+                        .links
+                        .get(&dev)
+                        .map(|l| {
+                            l.v4()
+                                .filter(|a| a.scope != "host")
+                                .map(|a| a.net.ip())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    Some((dev, addrs))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.states = next;
         publish(&self.states);
         let t_sig = now();
@@ -3516,9 +3543,45 @@ impl Monitor {
                 }
                 Err(e) => tracing::warn!("gateway monitor: applying routes: {e}"),
             }
+            for (dev, addrs) in &failed_over {
+                self.flush_states(dev, addrs).await;
+            }
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Forget the tracked connections of a WAN that just failed over (HP-001): a masqueraded flow keeps its translation to the OLD
+    /// WAN address, so after the default route moved it left by the new uplink with a source the new ISP never routes back, and the
+    /// flow stayed dead (0 bit/s) until the client gave up. Only flows translated to / aimed at the failed WAN's own addresses are
+    /// deleted: the replies of a masqueraded flow come back to that address (`--reply-dst`), a port forward arrives for it (`--dst`).
+    /// Flows over the other uplinks, and the router's own, stay. The client's next packet starts a new flow on the new route.
+    async fn flush_states(&self, dev: &str, addrs: &[IpAddr]) {
+        for a in addrs.iter().filter(|a| a.is_ipv4()) {
+            let mut n = 0;
+            for flag in ["--reply-dst", "--dst"] {
+                match self
+                    .cmd
+                    .run(
+                        "conntrack",
+                        &["-D".to_string(), flag.to_string(), a.to_string()],
+                    )
+                    .await
+                {
+                    Ok(_) => n += 1,
+                    // exit 1 = "0 flow entries have been deleted" on some versions: nothing to remove, not a failure
+                    Err(e) if e.to_string().contains("0 flow entries") => n += 1,
+                    Err(e) => {
+                        tracing::warn!("gateway monitor: flushing states of {dev} ({a}): {e}")
+                    }
+                }
+            }
+            if n > 0 {
+                tracing::info!(
+                    "gateway monitor: {dev} failed over: flushed the connections using {a}"
+                );
+            }
+        }
     }
 
     /// Run forever, one tick a second.

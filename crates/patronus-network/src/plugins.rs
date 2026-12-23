@@ -379,6 +379,27 @@ pub fn plugins_dir(sup: &Supervisor) -> PathBuf {
     sup.paths.state_dir.join("plugins")
 }
 
+/// Create the plugins directory and, when this runs as root, give it to the owner of the state directory's parent (the service
+/// user): patronus-web installs bundles as that user, and `<state>/net` itself is root's, so its first `create_dir_all` died with
+/// "Permission denied" and no plugin could be installed from the UI or API (audit HP-035 / PK-065).
+pub fn ensure_plugins_dir(sup: &Supervisor) -> Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = plugins_dir(sup);
+    std::fs::create_dir_all(&dir).map_err(|e| Error::Config(format!("{}: {e}", dir.display())))?;
+    let root = std::fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0);
+    if root {
+        if let Some(owner) = dir
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| std::fs::metadata(p).ok())
+            .filter(|m| m.uid() != 0)
+        {
+            let _ = std::os::unix::fs::chown(&dir, Some(owner.uid()), Some(owner.gid()));
+        }
+    }
+    Ok(dir)
+}
+
 /// Where the plugin's service finds its settings (0600, written by the applier).
 pub fn settings_path(sup: &Supervisor, name: &str, ext: &str) -> PathBuf {
     plugins_dir(sup).join(format!("{name}.settings.{ext}"))
@@ -630,6 +651,9 @@ impl Applier for PluginsApplier {
 
     async fn apply(&self, store: &ConfigStore) -> Result<ApplyReport> {
         let mut rep = ApplyReport::default();
+        if let Err(e) = ensure_plugins_dir(&self.sup) {
+            rep.warn(format!("plugins directory: {e}"));
+        }
         let keys = trusted_keys(store).await?;
         let rows = sqlx::query("SELECT name, enabled, bundle FROM plugins ORDER BY name")
             .fetch_all(store.pool()?)
@@ -815,6 +839,25 @@ mod tests {
         assert!(parse_version("1.0.0") <= parse_version("1"));
         assert!(parse_version("1.x").is_none());
         assert!(!valid_name("Bad") && !valid_name("1a") && valid_name("a-b1"));
+    }
+
+    #[tokio::test]
+    async fn the_applier_prepares_the_plugins_directory_for_the_web_user() {
+        let d = tempfile::tempdir().unwrap();
+        let store = ConfigStore::open_in_memory().await.unwrap();
+        let sup = Supervisor::new(
+            crate::supervise::InitMode::Direct,
+            crate::supervise::NetPaths::under(d.path()),
+        );
+        assert!(!plugins_dir(&sup).exists());
+        PluginsApplier::with_supervisor(sup.clone())
+            .apply(&store)
+            .await
+            .unwrap();
+        assert!(
+            plugins_dir(&sup).is_dir(),
+            "boot apply creates <state>/plugins"
+        );
     }
 
     #[tokio::test]
