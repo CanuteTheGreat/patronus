@@ -297,7 +297,7 @@ readinessProbe:
 docker-compose -f docker-compose.monitoring.yml up -d
 
 # 2. Access dashboards
-# Grafana: http://localhost:3000 (admin/patronus)
+# Grafana: http://localhost:3000 (admin / the GRAFANA_ADMIN_PASSWORD you set)
 # Prometheus: http://localhost:9090
 # Alertmanager: http://localhost:9093
 

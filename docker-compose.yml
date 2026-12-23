@@ -5,6 +5,10 @@ services:
     build: .
     container_name: patronus-web
     restart: unless-stopped
+    # only what nft/ip/wg need (file capabilities in the image, Dockerfile setcap);
+    # no-new-privileges is NOT set: it would disable those file capabilities
+    cap_drop:
+      - ALL
     cap_add:
       - NET_ADMIN
       - NET_RAW
@@ -38,7 +42,7 @@ services:
     container_name: patronus-prometheus
     restart: unless-stopped
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
@@ -52,13 +56,13 @@ services:
     container_name: patronus-grafana
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - grafana-data:/var/lib/grafana
       - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD (Grafana admin login)}
       - GF_USERS_ALLOW_SIGN_UP=false
     depends_on:
       - prometheus

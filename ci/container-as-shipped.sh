@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The published image, run the way docker-compose.yml runs it: default
-# USER patronus (non-root), cap_add NET_ADMIN + NET_RAW only, its sysctl, no
+# USER patronus (non-root), cap_drop ALL + cap_add NET_ADMIN + NET_RAW only, its sysctl, no
 # patronus-applyd, no init. netlab runs everything as root (or with applyd),
 # so it cannot see what an unprivileged patronus-web is refused by the
 # kernel -- gateway adds and WireGuard tunnels failed with "RTNETLINK
@@ -48,7 +48,7 @@ docker run --rm --privileged --user 0 --network none --memory 128m --entrypoint 
 
 # Exactly docker-compose.yml's privileges and sysctl (no --user, no --privileged).
 PW="Ship-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')-Pw1"
-docker run -d --name "$C" -e PATRONUS_ADMIN_PASSWORD="$PW" --cap-add NET_ADMIN --cap-add NET_RAW \
+docker run -d --name "$C" -e PATRONUS_ADMIN_PASSWORD="$PW" --cap-drop ALL --cap-add NET_ADMIN --cap-add NET_RAW \
   --sysctl net.ipv4.fib_multipath_hash_policy=1 \
   --memory 1g --memory-swap 1g --cpus 1 -e RUST_LOG=info "$IMAGE" >/dev/null
 [ "$(docker exec "$C" id -un)" = patronus ] || fail "image does not run as user patronus"

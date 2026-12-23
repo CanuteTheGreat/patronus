@@ -24,7 +24,9 @@ Patronus SD-WAN includes comprehensive monitoring and observability features pow
 ### 1. Start Monitoring Stack
 
 ```bash
-# Start Prometheus, Grafana, and Alertmanager
+# Start Prometheus, Grafana, and Alertmanager (all ports listen on 127.0.0.1 only).
+# Pick the Grafana admin password yourself; the stack refuses to start without it.
+export GRAFANA_ADMIN_PASSWORD='choose-a-password'
 docker-compose -f docker-compose.monitoring.yml up -d
 
 # Verify services are running
@@ -35,7 +37,7 @@ docker-compose -f docker-compose.monitoring.yml ps
 
 - **Grafana**: http://localhost:3000
   - Username: `admin`
-  - Password: `patronus`
+  - Password: the value of `GRAFANA_ADMIN_PASSWORD`
 
 - **Prometheus**: http://localhost:9090
 - **Alertmanager**: http://localhost:9093
