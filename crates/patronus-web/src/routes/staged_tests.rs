@@ -212,3 +212,56 @@ async fn another_admin_changing_the_same_rule_is_a_conflict() {
     let (s, b, _) = t.raw(Method::POST, "/api/staged/apply", Some(&c), &[], Some(json!({"force": true}))).await;
     assert_eq!(s, StatusCode::OK, "{b}");
 }
+
+#[tokio::test]
+async fn allow_above_puts_the_rule_where_it_wins_and_says_where() {
+    let t = setup(true).await;
+    let c = t.admin().await;
+    let mut blocker = rule("Block 7100", 7100);
+    blocker["action"] = json!("drop");
+    blocker["chain"] = json!("input");
+    let (s, b, _) = t.raw(Method::POST, "/api/firewall/rules", Some(&c), &[], Some(blocker)).await;
+    assert!(s.is_success(), "{b}");
+    let rid = b["id"].as_u64().unwrap();
+    let (s, a, _) = t
+        .raw(Method::POST, "/api/firewall/rules/allow-above", Some(&c), &[], Some(json!({"above": rid, "source": "192.0.2.7", "port": "7100", "protocol": "tcp"})))
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{a}");
+    assert_eq!(a["above"].as_u64().unwrap(), rid);
+    let new = a["id"].as_u64().unwrap();
+    let ids: Vec<u64> = t.rules(&c).await.iter().map(|r| r["id"].as_u64().unwrap()).collect();
+    let (pn, pr) = (ids.iter().position(|i| *i == new).unwrap(), ids.iter().position(|i| *i == rid).unwrap());
+    assert!(pn < pr, "the new rule must come before the one it overrides: {ids:?}");
+    assert_eq!(a["position"].as_u64().unwrap() as usize, pn + 1);
+    // an unknown rule is a plain 404
+    let (s, _, _) = t.raw(Method::POST, "/api/firewall/rules/allow-above", Some(&c), &[], Some(json!({"above": 99999}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_rule_with_a_time_removes_itself_as_a_named_generation() {
+    let t = setup(true).await;
+    let c = t.admin().await;
+    let mut r = rule("Temporary", 7200);
+    r["expires_in"] = json!("30m");
+    let (s, b, _) = t.raw(Method::POST, "/api/firewall/rules", Some(&c), &[], Some(r)).await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let id = b["id"].as_u64().unwrap();
+    let listed = t.rules(&c).await.into_iter().find(|r| r["id"].as_u64() == Some(id)).unwrap();
+    let left = listed["expires_in"].as_i64().unwrap();
+    assert!((1700..=1800).contains(&left), "{listed}");
+    // not yet
+    assert!(crate::state::fwexpiry::run_due(&t.state, chrono::Utc::now().timestamp()).await.is_empty());
+    // its time comes
+    crate::state::fwexpiry::set(&t.state.config_store, id, Some(1000)).await.unwrap();
+    let gone = crate::state::fwexpiry::run_due(&t.state, chrono::Utc::now().timestamp()).await;
+    assert_eq!(gone, vec![id as u32]);
+    assert!(t.rules(&c).await.iter().all(|r| r["id"].as_u64() != Some(id)));
+    let g = t.state.config_store.generations().await.unwrap();
+    assert!(g.iter().any(|g| g.message == format!("Rule {id} 'Temporary' expired")), "{:?}", g.iter().map(|g| g.message.clone()).collect::<Vec<_>>());
+    // a bad time is refused plainly
+    let mut bad = rule("Bad", 7201);
+    bad["expires_in"] = json!("soon");
+    let (s, _, _) = t.raw(Method::POST, "/api/firewall/rules", Some(&c), &[], Some(bad)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
