@@ -173,7 +173,7 @@ nl_up() {
   # the LAN client's resolver (ip netns exec bind-mounts this over /etc/resolv.conf)
   mkdir -p /etc/netns/nl-client
   echo "nameserver $NL_DNS" > /etc/netns/nl-client/resolv.conf
-  nl_bg INET dnsmasq --no-daemon --no-resolv --no-hosts --user=root --bind-interfaces \
+  nl_bg INET dnsmasq --conf-file=/dev/null --no-daemon --no-resolv --no-hosts --user=root --bind-interfaces \
       --listen-address=$NL_DNS --pid-file=/tmp/nl-dnsmasq.pid \
       --address=/www.example.test/$NL_WWW --address=/blocked.example.test/$NL_BLOCKED
   nl_bg INET python3 "$NL_T/nl-http.py" 0.0.0.0 80
