@@ -83,6 +83,7 @@ def open_system(page):
 
 
 def tab(page, href):
+    page.wait_for_function("!document.querySelector('.scrim')", timeout=15000)
     page.click(f"nav.tabs a[href='{href}']")
     page.wait_for_load_state("domcontentloaded")
 
