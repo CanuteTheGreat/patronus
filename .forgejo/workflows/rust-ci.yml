@@ -574,7 +574,6 @@ jobs:
         # ci/ci-rust-env.sh: pinned mold release (sha256-checked) as the linker for every following step. No local
         # sccache (a job container has no persistent cache volume; the hub cache below is the shared one).
         run: CI_NO_SCCACHE=1 CI_RUST_ENV_EXPORT=1 . ci/ci-rust-env.sh
-<<<<<<< HEAD
       - name: Build the shipped binaries (fallback)
         if: steps.dl.outcome != 'success'
         run: |
@@ -628,21 +627,6 @@ jobs:
         run: |
           echo "netlab shards: ${{ needs.netlab-shard.result }}"
           test "${{ needs.netlab-shard.result }}" = success
-=======
-      - name: Cache cargo
-        uses: actions/cache@v4
-        continue-on-error: true
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-netlabf-${{ hashFiles('**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-cargo-netlabf-
-      - name: Lane J + K scenarios in a capped NET_ADMIN/SYS_ADMIN container
-        run: ci/netlab/run.sh ci/netlab/lane-j-*.sh ci/netlab/lane-k-*.sh ci/netlab/lane-n-*.sh ci/netlab/lane-s-*.sh ci/netlab/lane-t-*.sh ci/netlab/lane-y-*.sh
->>>>>>> 4bc1f986 (certs: renew short-lived certificates at a third of their life; netlab lane Y (Pebble))
 
   feature-matrix:
     # `cargo test --workspace` only ever compiles default features, so every

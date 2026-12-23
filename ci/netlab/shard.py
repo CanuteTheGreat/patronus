@@ -6,13 +6,13 @@
   shard.py --check N  prove the N shards together are exactly the full unit list, each unit once
 
 The unit list is computed from the files on disk with the same selection the jobs used before sharding
-(core = run.sh's default set, features = lane-j/k/n/s/t, lan = the five lan-services tests x openrc/systemd),
+(core = run.sh's default set, features = lane-j/k/n/s/t/y, lan = the five lan-services tests x openrc/systemd),
 so a new scenario lands in some shard by itself; every shard computes the same partition (deterministic LPT).
 """
 import glob, json, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FEATURE_LANES = ("lane-j-", "lane-k-", "lane-n-", "lane-s-", "lane-t-")
+FEATURE_LANES = ("lane-j-", "lane-k-", "lane-n-", "lane-s-", "lane-t-", "lane-y-")
 LAN_TESTS = ("lan-services-test.sh", "vpn-services-test.sh", "ha-services-test.sh", "ha-sync-test.sh",
              "segmentation-dns-services-test.sh")
 DEFAULT_WEIGHT = 60
