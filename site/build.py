@@ -48,8 +48,17 @@ PAGES["PRIVACY.md"] = ("privacy/", "Privacy")
 PAGES["OPEN-SOURCE-LICENSES.md"] = ("licenses/", "Open-source licenses")
 # THIRD-PARTY-LICENSES.txt (ci/third-party-licenses.py; deploy-site.yml generates it before the build) is published with the licenses page
 TPL = os.environ.get("PATRONUS_SITE_LICENSES") or os.path.join(HERE, "THIRD-PARTY-LICENSES.txt")
+def slug(fn):
+    return re.sub(r"[^a-z0-9]+", "-", fn[:-3].lower()).strip("-")
 for fn, title in CFG["docs"]:
-    PAGES[fn] = ("docs/" + re.sub(r"[^a-z0-9]+", "-", fn[:-3].lower()).strip("-") + "/", title)
+    PAGES[fn] = ("docs/" + slug(fn) + "/", title)
+PAGES["ARCHIVE.md"] = ("docs/archive/", "Archive: outdated pages")
+# 2025 pages that describe an earlier layout of the project: still built (old links keep working), but under
+# /docs/archive/ with a warning banner and noindex, outside the sitemap and the docs index. nginx.conf 301s the old addresses.
+ARCHIVED = {}
+for fn, title in CFG["archive"]:
+    PAGES[fn] = ("docs/archive/" + slug(fn) + "/", "Archived: " + title)
+    ARCHIVED[fn] = PAGES[fn][0]
 
 def fix_links(body, page_dir):
     # CI plumbing is noise for readers (and not served by the public mirror's UI the way docs are): drop the link, keep the text
@@ -84,7 +93,7 @@ def md_to_html(text):
     # tables sit in a scroll box so wide ones scroll sideways on phones instead of widening the page
     return out.replace("<table>", '<div class="tw"><table>').replace("</table>", "</table></div>")
 
-def page(page_dir, title, body, active="", desc=None):
+def page(page_dir, title, body, active="", desc=None, full_title=None, noindex=False):
     r = lambda to: rel(page_dir, to)
     items = [("download", (r("") .rstrip("/") + "/#download") if page_dir else "#download", "Download"),
              ("docs", r("docs/"), "Docs"), ("roadmap", r("roadmap/"), "Roadmap"),
@@ -94,14 +103,18 @@ def page(page_dir, title, body, active="", desc=None):
     don = ' class="nav-donate"'
     nav = "".join(f'<a href="{h}"{cur if k == active else ""}{don if k == "donate" else ""}>{t}</a>' for k, h, t in items)
     d = html.escape(desc or CFG["tagline"])
+    ttl = full_title or f"{title} - {CFG['name']}"
+    robots = '\n<meta name="robots" content="noindex">' if noindex else ""
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title)} - {CFG['name']}</title>
+<title>{html.escape(ttl)}</title>
 <meta name="description" content="{d}">
-<meta property="og:title" content="{html.escape(title)} - {CFG['name']}">
+<meta property="og:title" content="{html.escape(ttl)}">
 <meta property="og:description" content="{d}">
 <meta property="og:type" content="website">
+<meta property="og:image" content="https://{CFG['key']}.errant.solutions/assets/logo.png">
+<meta name="twitter:card" content="summary">{robots}
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -122,6 +135,7 @@ Source: <a href="{SRC}">GitHub</a>.</p>
 </body></html>
 """
 
+OPENRC_SUFFIX = " \u00b7 OpenRC"
 WRITTEN_HTML = []
 
 def write(path, content):
@@ -135,6 +149,10 @@ def doc_page(src_name, active):
     text = open(os.path.join(ROOT, "docs", src_name), encoding="utf-8").read()
     d, title = PAGES[src_name]
     body = fix_links(md_to_html(text), d)
+    if src_name in ARCHIVED:
+        body = ('<p class="banner-warn"><strong>Outdated page.</strong> Written in October 2025 for an earlier layout of the project; it does not describe '
+                f'the current Patronus and has labels such as "1.0.0" that were never true of a release. See <a href="{rel(d, "docs/archive/")}">the archive note</a> '
+                f'and <a href="{rel(d, "docs/known-gaps/")}">what works today</a>.</p>') + body
     if src_name == "OPEN-SOURCE-LICENSES.md":
         if os.path.exists(TPL):
             os.makedirs(os.path.join(DIST, d), exist_ok=True)
@@ -144,7 +162,7 @@ def doc_page(src_name, active):
         else:
             body += "<p>The third-party license list is attached to every release. This build of the site does not include a copy.</p>"
     edit = f'<p class="edit"><a href="{BLOB}docs/{src_name}">View or edit this page in the repository</a></p>'
-    write(d + "index.html", page(d, title, f'<main class="wrap doc">{body}{edit}</main>', active))
+    write(d + "index.html", page(d, title, f'<main class="wrap doc">{body}{edit}</main>', active, noindex=src_name in ARCHIVED))
 
 def signing_fpr():
     """Fingerprint of keys/release-signing.asc (gpg --show-keys), spaced like gpg prints it; fails the build without gpg."""
@@ -208,7 +226,7 @@ def main():
         sig = f' &middot; <a href="{DLD}{iso}.asc">signature</a>' if assets is not None and iso + ".asc" in assets else ""
         sb = iso[:-4] + ".cdx.json"
         sbom = f' &middot; <a href="{DLD}{sb}">SBOM</a>' if assets is not None and sb in assets else ""
-        built = f'<span class="aux">built {dates[iso]} UTC (nightly)</span>' if dates.get(iso) else ""
+        built = f'<span class="aux">uploaded {dates[iso]} UTC</span>' if dates.get(iso) else ""
         return (f'<td class="v"><a class="btn sm" href="{DLD}{iso}" title="{iso}">{label} ISO</a> {built}'
                 f'<span class="aux"><a href="{DLD}{iso}.sha256">sha256</a>{sig}{sbom}{evl}</span>'
                 f'<span class="fn">{iso}</span></td>')
@@ -216,7 +234,7 @@ def main():
     for a, f in CFG["isos"]:
         tw = gating.systemd_name(f)
         shown = gating.systemd_listed(f, assets)
-        dl_rows += (f'<tr><td>{html.escape(a.replace(" \u00b7 OpenRC", ""))}</td>' + cell(f, "OpenRC", True)
+        dl_rows += (f'<tr><td>{html.escape(a.replace(OPENRC_SUFFIX, ""))}</td>' + cell(f, "OpenRC", True)
                     + cell(tw, "systemd", shown) + '</tr>')
         print(f"download {tw}: {'listed' if shown else 'hidden (not published)'}")
     feats = "".join(f"<li>{html.escape(x)}</li>" for x in CFG["works"])
@@ -232,7 +250,7 @@ def main():
 <div class="two"><div><h3>What CI proves today</h3><ul>{feats}</ul></div><div><h3>What is not done</h3><ul>{gaps}</ul></div></div>
 <p>The measurable exit criteria for 1.0, and how far each one is, are on the <a href="{rel('', 'roadmap/')}">roadmap checklist</a>.</p></section>
 <section class="wrap" id="download"><h2>Download</h2>
-<p>Daily builds are test builds of the <code>main</code> branch, replaced in place. A build is published only after QEMU boot, install, reboot and web probe tests passed. They are not releases: use test hardware or a VM. There is no stable release yet. Secure Boot must be off.</p>
+<p>Daily builds are test builds of the <code>main</code> branch, replaced in place. The time under each image is when that file was uploaded to the release; an image is replaced only after its tests pass, so the times can differ by days between images. A build is published only after QEMU boot, install, reboot and web probe tests passed. They are not releases: use test hardware or a VM. There is no stable release yet. Secure Boot must be off.</p>
 <p><strong>OpenRC or systemd:</strong> the same edition built on either init system. The installed system uses the init of the image you download; the installer does not switch it. Pick systemd if you want systemd tooling (journald, systemctl, units), OpenRC for the classic Gentoo init; the appliance and its web UI are the same on both.</p>
 <div class="tw"><table class="dl"><thead><tr><th>Image: desktop &middot; architecture</th><th>OpenRC</th><th>systemd</th></tr></thead><tbody>{dl_rows}</tbody></table></div>
 <p>{CFG['dl_note']} Verify with <code>sha256sum -c</code>, write to a USB stick with <code>dd</code> (see the <a href="{rel('', 'docs/iso-install/')}">install guide</a>), or boot it in a VM. The test evidence (serial logs and screenshots) is attached to every build.</p>
@@ -257,13 +275,16 @@ Older download names (for example <code>{CFG['key']}-daily-x86_64.iso</code>) st
 <p>Until then, help is by the public ways that exist: the <a href="{SUPPORT}#plans">support page</a> (email, tickets, help articles) and the <a href="{SRC}/issues">issue tracker</a>. There is no waitlist and no form.</p>
 <p>A paid stable update channel, in the style of Proxmox, is also planned for 1.0; the free channel stays complete. The <a href="{rel('', 'stable-channel/')}">design</a> is public.</p></section>
 </main>"""
-    write("index.html", page("", CFG["name"], land, "", CFG["tagline"]))
+    write("index.html", page("", CFG["name"], land, "", CFG["tagline"], full_title="Patronus - Gentoo-based firewall and router (pre-1.0)"))
     nf = page("", "Not found", '<main class="wrap doc"><h1>Page not found</h1><p><a href="/">Back to the start page</a>.</p></main>')
     # a 404 can be served from any depth, so its asset links are host-root paths
     nf = re.sub(r'(href|src)="(assets/[^"]*)"', r'\1="/\2"', nf)
     write("404.html", nf)
+    write("security/index.html", page("security/", "Security", '<main class="wrap doc">' + md_to_html(open(os.path.join(ROOT, "SECURITY.md"), encoding="utf-8").read()) + '</main>', ""))
     host = f"{CFG['key']}.errant.solutions"
-    urls = sorted({"/" + (pp[:-len("index.html")] if pp.endswith("index.html") else pp) for pp in WRITTEN_HTML})
+    arch_dirs = tuple(v for k, v in ARCHIVED.items())
+    urls = sorted({"/" + (pp[:-len("index.html")] if pp.endswith("index.html") else pp) for pp in WRITTEN_HTML
+                   if not pp.startswith(arch_dirs)})
     write("sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
           + "".join(f"  <url><loc>https://{host}{u}</loc></url>\n" for u in urls) + "</urlset>\n")
     # release signing key + RFC 9116 security.txt (contact = the Errant Solutions security address, same as errant.solutions)
@@ -273,7 +294,6 @@ Older download names (for example <code>{CFG['key']}-daily-x86_64.iso</code>) st
     fixdir = os.path.join(ROOT, "site", "fix")
     if os.path.isdir(fixdir):
         shutil.copytree(fixdir, os.path.join(DIST, "fix"), dirs_exist_ok=True)
-    write("security/index.html", page("security/", "Security", '<main class="wrap doc">' + md_to_html(open(os.path.join(ROOT, "SECURITY.md"), encoding="utf-8").read()) + '</main>', ""))
     write("robots.txt", f"User-agent: *\nAllow: /\n\nSitemap: https://{host}/sitemap.xml\n")
     # IndexNow (Bing, Yandex, Seznam, Naver) proof-of-ownership key file; .forgejo/scripts/indexnow.sh submits after each deploy
     write("3eb3f3ed8f608393ce32c7ea0e06e0b6.txt", "3eb3f3ed8f608393ce32c7ea0e06e0b6")

@@ -1,0 +1,4 @@
+{"date": "2026-12-22", "compared_with": "pfSense and OPNsense", "total": 697,
+ "works": 179, "partial": 239, "missing": 215, "broken": 19, "unproven": 29, "not_applicable": 16,
+ "image": "published daily server ISO of 2026-12-22, installed in VMs",
+ "note": "Counts come from the function ledger of the 2026-12-22 audit (697 admin functions, each tried on the installed image). Edit this file and docs/KNOWN-GAPS.md together: site/check.py fails if they disagree."}

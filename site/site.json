@@ -3,21 +3,25 @@
  "repo": "patronus",
  "name": "Patronus",
  "banner": "Daily builds for testing. Not for production.",
- "tagline": "Patronus is a free, Gentoo-based firewall and router with an SD-WAN dashboard, written in Rust. Pre-1.0.",
- "lead": "A Gentoo-based firewall and router written in Rust and enforced by the kernel's nftables: a full appliance on x86_64 and aarch64, the same web UI on small home routers, and an SD-WAN dashboard.",
+ "tagline": "Patronus is a free, Gentoo-based firewall and router written in Rust. Pre-1.0: see what works today and what does not.",
+ "lead": "A Gentoo-based firewall and router written in Rust and enforced by the kernel's nftables, for x86_64 and aarch64. Pre-1.0: the page below says what works on a standard install today and what does not.",
  "logo_w": 227,
  "logo_h": 340,
- "what_html": "<p>Patronus is a firewall and router aimed at the space pfSense and OPNsense occupy. From a web UI, an API and GitOps it configures nftables rules, aliases, GeoIP and threat feeds; interfaces with VLANs, bonds, bridges and PPPoE; multi-WAN failover and policy routing; WireGuard and IPsec (site-to-site and road warriors); DHCP, DNS and NTP; device segmentation, per-device DNS policy and a guest network; high availability with state sync; Suricata IDS/IPS; BGP/OSPF; and traffic insight. It ships as an ebuild whose USE flags choose what is compiled in, and every image comes in an OpenRC and a systemd variant.</p><p>It runs in tiers from one code base. The standard tier is a Gentoo system installed from the ISO. The embedded tier puts a Gentoo-built musl userland with the same web UI on routers OpenWrt supports, keeping OpenWrt's kernel and drivers: so far the GL.iNet GL-AR750S (MIPS) and GL-AX1800 (aarch64), tested on real units, with signed upgrades and a bootloader rollback.</p><p>It is a one-person project in early development. Every claim in its README is tied to a test in CI (the claims ledger), and the <a href=\"https://github.com/CanuteTheGreat/patronus/blob/main/docs/design/pfsense-opnsense-parity.md\">pfSense / OPNsense parity audit</a> lists what is still missing.</p>",
+ "what_html": "<p>Patronus is a firewall and router aimed at the space pfSense and OPNsense occupy. It is pre-1.0 and not at parity with them. From a web UI, an API and GitOps it configures nftables rules, aliases, GeoIP and threat feeds; interfaces with VLANs, bonds, bridges and PPPoE; multi-WAN failover and policy routing; WireGuard; DHCP, DNS and NTP; device segmentation, per-device DNS policy and a guest network. It ships as an ebuild whose USE flags choose what is compiled in, and every image comes in an OpenRC and a systemd variant.</p><p>Some features exist in the code but are not on the published image, or are only partly finished: IPsec, OpenVPN and Suricata IDS/IPS need packages that the image does not contain, and high availability has known gaps. The <a href=\"docs/known-gaps/\">list of what works today and what does not</a> comes from a hands-on audit of 2026-12-22.</p><p>The standard tier is a Gentoo system installed from the ISO. An embedded tier (a musl userland with the same web UI on routers OpenWrt supports) is in development for the GL.iNet GL-AR750S (MIPS) and GL-AX1800 (aarch64); the <a href=\"docs/known-gaps/#embedded-routers\">project's notes</a> record tests on real units, the 2026-12-22 audit did not boot these images, and they are not on the download page.</p><p>It is a one-person project in early development. Every claim in its README is tied to a CI test (the claims ledger); a CI test is not a promise that the published image does the same, see the next section.</p>",
  "status": "Patronus is at version {version}, published as daily builds of the main branch. Configuration and on-disk formats can still change between builds. Do not put it in front of a network you cannot afford to lose.",
  "works": [
   "Daily ISOs for x86_64 and aarch64, OpenRC and systemd: QEMU tests install each one with the graphical installer, the text wizard and an answer file (UEFI and BIOS on x86_64), reboot from disk and log in to the web UI. Only images that pass are published, each signed and with an SBOM.",
-  "The installer can put WAN, LAN and a management network on bonds and VLAN tags (DHCP, static or PPPoE WAN); a test cuts one bond member and the web UI stays reachable on the management VLAN.",
-  "Live traffic tests in network namespaces for each feature in the README (firewall and NAT, multi-WAN failover, VPNs, DHCP and DNS, segmentation, guest network, HA, IDS); CI fails if a README claim loses its test.",
+  "The installer can put WAN, LAN and a management network on bonds and VLAN tags in CI tests (a test cuts one bond member and the web UI stays reachable on the management VLAN). The hands-on audit did not re-run the bond and VLAN install.",
+  "Live traffic tests in network namespaces for the features in the README. CI uses a fuller package set than the published image: IPsec, OpenVPN and Suricata pass there but are not in the ISO (see what is not done).",
   "Crash and reboot safety: 30 power-cut rounds without losing or corrupting a saved rule, and a regression test that the firewall comes back after a failed first start at boot.",
-  "Embedded router images for the GL-AR750S and GL-AX1800, OpenRC and systemd: built, checked against the flash size, booted in a QEMU gate with the web UI, and upgraded with a bootloader rollback.",
+  "Embedded router images (GL-AR750S, GL-AX1800): built, checked against the flash size and booted in a QEMU gate; the project's notes record tests on real units. Not re-tested in the 2026-12-22 audit.",
   "Wi-Fi features (per-device passphrases, automatic channel, band steering, Wi-Fi uplink) proven with real 802.11 associations on simulated radios."
  ],
  "gaps": [
+  "Hands-on audit of 2026-12-22 against pfSense and OPNsense functions: 697 compared, 179 work, 239 partial, 215 missing, 19 broken, 29 unproven, 16 not applicable. Details: what works today and what does not.",
+  "Not in the published image: IPsec (strongSwan), OpenVPN and Suricata IDS/IPS. Their pages show errors until the packages are installed by hand.",
+  "High availability: address failover works once keepalived is installed from the Packages page; established connections do not survive a WAN failover, and DNS did not answer on the shared address after a failover.",
+  "No certificate manager and no ACME client; remote syslog forwarding fails.",
   "No stable release yet (0.x versions only), and no release-to-release upgrade and rollback test of an installed appliance.",
   "In progress, not merged: a security suite (managed IDS rule sets, DNS filtering catalog, brute-force bans, a LAN scan, CVE exposure of the router's own packages), captive portal, reverse proxy with ACME certificates.",
   "Secure Boot is not supported.",
@@ -26,11 +30,11 @@
  ],
  "isos": [
   [
-   "Server \u00b7 OpenRC \u00b7 x86_64 (UEFI + BIOS, hybrid USB/CD)",
+   "Server · OpenRC · x86_64 (UEFI + BIOS, hybrid USB/CD)",
    "patronus-server-openrc-daily-x86_64.iso"
   ],
   [
-   "Server \u00b7 OpenRC \u00b7 aarch64 (UEFI)",
+   "Server · OpenRC · aarch64 (UEFI)",
    "patronus-server-openrc-daily-aarch64.iso"
   ]
  ],
@@ -44,10 +48,6 @@
   [
    "installer/patronus/07d-bonds-vlans-management-on.png",
    "Bonds, VLANs and a management network"
-  ],
-  [
-   "installer/patronus/09-finished.png",
-   "Install finished: web UI address"
   ]
  ],
  "docs": [
@@ -59,6 +59,83 @@
    "QUICKSTART.md",
    "Quick start"
   ],
+  [
+   "KNOWN-GAPS.md",
+   "What works today and what does not"
+  ],
+  [
+   "IPSEC-ROADWARRIORS.md",
+   "IPsec road warriors"
+  ],
+  [
+   "FIREWALL-FEEDS.md",
+   "Firewall feeds"
+  ],
+  [
+   "GENTOO-INTEGRATION.md",
+   "Gentoo integration"
+  ],
+  [
+   "UPDATE-POLICY.md",
+   "Versions, updates and rollback"
+  ],
+  [
+   "THREAT-MODEL.md",
+   "Threat model"
+  ],
+  [
+   "ARCHIVE.md",
+   "Archive: outdated pages"
+  ]
+ ],
+ "docs_index": [
+  [
+   "KNOWN-GAPS.md",
+   "What works today and what does not",
+   "Audit of 2026-12-22: works, partial, missing, broken"
+  ],
+  [
+   "ISO-INSTALL.md",
+   "Installing from the ISO",
+   "Daily ISO, USB, installer, unattended installs, what is tested"
+  ],
+  [
+   "QUICKSTART.md",
+   "Quickstart",
+   "Download, verify, boot, install, first rule"
+  ],
+  [
+   "UPDATE-POLICY.md",
+   "Versions, updates and rollback",
+   "Version numbers, supported versions, security-fix targets, update and rollback paths"
+  ],
+  [
+   "THREAT-MODEL.md",
+   "Threat model",
+   "Assets, trust boundaries, STRIDE per boundary, the control and CI test behind each, open review items"
+  ],
+  [
+   "IPSEC-ROADWARRIORS.md",
+   "IPsec road warriors",
+   ""
+  ],
+  [
+   "FIREWALL-FEEDS.md",
+   "Firewall feeds",
+   ""
+  ],
+  [
+   "GENTOO-INTEGRATION.md",
+   "Gentoo integration",
+   ""
+  ],
+  [
+   "ARCHIVE.md",
+   "Archive: outdated pages",
+   "2025 pages kept for old links; not current"
+  ]
+ ],
+ "archive": [
   [
    "PRODUCTION_DEPLOYMENT.md",
    "Production deployment"
@@ -84,109 +161,12 @@
    "SD-WAN deployment"
   ],
   [
-   "IPSEC-ROADWARRIORS.md",
-   "IPsec road warriors"
-  ],
-  [
    "BGP_INTEGRATION.md",
-   "BGP"
-  ],
-  [
-   "FIREWALL-FEEDS.md",
-   "Firewall feeds"
-  ],
-  [
-   "GENTOO-INTEGRATION.md",
-   "Gentoo integration"
+   "BGP integration"
   ],
   [
    "PERFORMANCE_TUNING.md",
    "Performance tuning"
-  ],
-  [
-   "UPDATE-POLICY.md",
-   "Versions, updates and rollback"
-  ],
-  [
-   "THREAT-MODEL.md",
-   "Threat model"
-  ]
- ],
- "docs_index": [
-  [
-   "ISO-INSTALL.md",
-   "Installing from the ISO",
-   "Daily ISO, USB, installer, unattended installs, what is tested"
-  ],
-  [
-   "QUICKSTART.md",
-   "Quick start",
-   ""
-  ],
-  [
-   "UPDATE-POLICY.md",
-   "Versions, updates and rollback",
-   "Version numbers, supported versions, security-fix targets, update and rollback paths"
-  ],
-  [
-   "THREAT-MODEL.md",
-   "Threat model",
-   "Assets, trust boundaries, STRIDE per boundary, the control and CI test behind each, open review items"
-  ],
-  [
-   "PRODUCTION_DEPLOYMENT.md",
-   "Production deployment",
-   ""
-  ],
-  [
-   "OPERATIONS_RUNBOOK.md",
-   "Operations runbook",
-   ""
-  ],
-  [
-   "HIGH_AVAILABILITY.md",
-   "High availability",
-   ""
-  ],
-  [
-   "DISASTER_RECOVERY.md",
-   "Disaster recovery",
-   ""
-  ],
-  [
-   "MONITORING.md",
-   "Monitoring",
-   ""
-  ],
-  [
-   "SDWAN-DEPLOYMENT.md",
-   "SD-WAN deployment",
-   ""
-  ],
-  [
-   "IPSEC-ROADWARRIORS.md",
-   "IPsec road warriors",
-   ""
-  ],
-  [
-   "BGP_INTEGRATION.md",
-   "BGP",
-   ""
-  ],
-  [
-   "FIREWALL-FEEDS.md",
-   "Firewall feeds",
-   ""
-  ],
-  [
-   "GENTOO-INTEGRATION.md",
-   "Gentoo integration",
-   ""
-  ],
-  [
-   "PERFORMANCE_TUNING.md",
-   "Performance tuning",
-   ""
   ]
  ]
 }

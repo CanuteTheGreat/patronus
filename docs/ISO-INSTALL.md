@@ -119,7 +119,7 @@ before you type `ERASE` on the summary screen.
 
    ![WAN / LAN addressing](images/installer/patronus/05b-wan-lan-addressing-filled.png)
 
-5. **Administrator account** - REQUIRED password (min. 12 characters, mixed, no guessable words; confirm; strength meter), an optional SSH public key, the notification e-mail, and the opt-in for SSH password login (off by default, with a warning when ticked). The one password protects console login (`root`) and the web UI (`admin`).
+5. **Administrator account** - REQUIRED password (min. 12 characters, mixed, no guessable words; confirm; strength meter), an optional SSH public key, the notification e-mail, and the opt-in for SSH password login (off by default, with a warning when ticked). The password is for the console login (`root`). There is no web `admin` account: the web UI signs in with a system user of the installed box (group `patronus-admin`, see [WEB-LOGIN.md](WEB-LOGIN.md)), and `root` cannot sign in to the web UI. The installer also asks for a notification e-mail address and requires it.
 
    ![administrator account](images/installer/patronus/06b-administrator-account-filled.png)
 
@@ -133,13 +133,13 @@ before you type `ERASE` on the summary screen.
 
 8. **Finished** - the web UI URL, how to log in, and a *Reboot* button (remove the stick first).
 
-   ![finished](images/installer/patronus/09-finished.png)
+   Known problem (audit of 2026-12-22): older captures and this screen show `https://<ip>:8443/` and `admin` as the web login. Both are out of date. Fresh installs serve the web UI on the standard HTTPS port 443 (port 80 redirects to it), and `admin` is a reserved name that is not an account on the installed system. Use the system user from [WEB-LOGIN.md](WEB-LOGIN.md); the screen itself is product code and is not fixed yet.
 
 The screenshots are real QEMU screen captures of the VGA console (`qemu-test.py --flow tui-vga`), taken by
 the nightly test.
 
 After the install: remove the stick and boot. The web UI is at `https://<ip>` (self-signed
-certificate; user `admin`, the password you set). The first-boot ruleset puts anti-lockout (SSH + web UI) on the LAN; the WAN drops everything inbound.
+certificate; sign in with the system administrator user, not `admin`: see [WEB-LOGIN.md](WEB-LOGIN.md)). The first-boot ruleset puts anti-lockout (SSH + web UI) on the LAN; the WAN drops everything inbound.
 
 ## Graphical installer (default)
 
@@ -172,7 +172,7 @@ answer.toml` prints the plan of an answer file.
 | `hostname` | host name (FQDN) |
 | `disk` | file system, disk(s), partition layout (**ZFS** single/mirror by default, XFS fallback, ext4 manual) - see *File system and disk encryption* |
 | `extract` | copy the system image to the new root |
-| `rootpass` | administrator password (web `admin` + console `root`), e-mail, optional SSH key |
+| `rootpass` | administrator password (console `root`), e-mail, optional SSH key |
 | `netconfig` | interfaces and addressing (link state live; Wi-Fi) |
 | `services` | which optional services start at boot |
 | `hardening` | SSH on/off, key-only (password login is an opt-in with a warning), kernel/network sysctl hardening, login-first vs open console menu |
@@ -249,7 +249,7 @@ iface = "auto"                            # auto = the next wired NIC
 address = "192.168.1.1/24"
 ```
 
-The installed system has no built-in web `admin`: sign in to the web UI with the system user the installer created (group `patronus-admin`, PAM; see `docs/WEB-LOGIN.md`). Change its password with `passwd`.
+The installed system has no built-in web `admin`: the web UI signs in with a system user in group `patronus-admin` (PAM; see [WEB-LOGIN.md](WEB-LOGIN.md)), and `root` is refused there. Known problem (audit of 2026-12-22): an answer-file install created only `root`, so no web login existed after it, and console login with the example password hash did not work in that test. Until that is fixed, use the guided installer if you want a web login at once, or give an SSH key in the answer file and add a web user afterwards as WEB-LOGIN.md describes (that second route was not tested).
 The installer powers the machine off when it is done (`AUTOINSTALL-OK` on the console and in
 `/var/log/autoinstall.log`). Invalid answer files stop with `ANSWER-FILE-ERROR ...` lines and start the guided installer instead.
 
@@ -402,7 +402,7 @@ Leaving Secure Boot off also works. Details, the certificate fingerprint and the
 * **TPM disk encryption + Secure Boot on:** PCR 7 also records which certificate verified the boot files, so the first boot of
   a kernel signed with the machine key (after a kernel update) no longer matches the sealed policy and the console asks for
   the recovery key once. Automatic re-sealing is not implemented yet.
-* **Embedded tier (GL-AR750S, GL-AX1800 images):** these boards boot through U-Boot, not UEFI; UEFI Secure Boot does not apply.
+* **Embedded tier (GL-AR750S, GL-AX1800 images; in development, not booted on real units in the 2026-12-22 audit):** these boards boot through U-Boot, not UEFI; UEFI Secure Boot does not apply.
   Their images are verified by the sysupgrade checks and the release signatures; hardware-rooted verified boot depends on
   vendor-fused keys the boards do not expose.
 

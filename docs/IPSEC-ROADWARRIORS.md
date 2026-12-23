@@ -1,5 +1,7 @@
 # IPsec road warriors (IKEv2 remote access)
 
+> **Status (audit of 2026-12-22):** this feature does not work on the published ISO. strongSwan is not installed in the image (built without USE=ipsec), so creating a connection answers 501 and the tunnel status 503. It worked in the project's network test with a strongSwan build that has EAP support. Until the image ships strongSwan, treat this page as a design description, not as a feature you can use after a normal install. See [KNOWN-GAPS.md](KNOWN-GAPS.md).
+
 Lane F. Phones and laptops connect to the firewall with the IKEv2 client built
 into iOS, macOS, Android (strongSwan app) and Windows. Code:
 `crates/patronus-network/src/ipsec_rw.rs` (profiles, PKI, swanctl pieces, client

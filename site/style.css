@@ -88,3 +88,5 @@ footer p{margin:.3em 0}
  .dl tr{border-bottom-color:#ddd}
  .btn.ghost{border-color:#98a0ab}
 }
+.banner-warn{background:#2a1a0a;border:1px solid #7a4a12;color:#f3dcb8;padding:10px 14px;border-radius:8px}
+@media (prefers-color-scheme: light){.banner-warn{background:#fff3df;border-color:#d9a24a;color:#4a2e05}}

@@ -59,6 +59,77 @@ for b in bad:
     print("BROKEN", *b, file=sys.stderr)
 print(f"checked {pages} pages, {len(bad)} problems")
 
+# --- fault types found by the 2026-12-22 site survey (stale text, wrong titles, unbacked numbers, missing redirects) ---
+import json
+ARCH = os.path.join("docs", "archive") + os.sep
+STALE = [(re.compile(r"\*{0,2}Version\*{0,2}:?\*{0,2}\s*1\.0\.0"), "stale version text (no 1.0.0 exists)"),
+         (re.compile(r"Production[ -]Ready", re.I), "'Production Ready' claim"),
+         (re.compile(r"yourusername"), "placeholder repository URL"),
+         (re.compile(r"Last Updated:\s*2025"), "2025 'Last Updated' stamp"),
+         (re.compile("\u00c2|\u00e2\u20ac|\u00c3[\u00a0-\u00bf]"), "mojibake (UTF-8 read as Latin-1)")]
+problems = []
+pages_html = []
+for dp, _, fs in os.walk(D):
+    for f in fs:
+        if f.endswith(".html"):
+            pages_html.append(os.path.join(dp, f))
+for p in pages_html:
+    t = open(p, encoding="utf-8").read(); rp = os.path.relpath(p, D)
+    if rp != "404.html":
+        m = re.search(r"<title>([^<]*)</title>", t)
+        title = m.group(1) if m else ""
+        a, _, b = title.partition(" - ")
+        if not title or a.strip() == b.strip():
+            problems.append((rp, title, "title missing or repeats itself"))
+        if 'property="og:image"' not in t:
+            problems.append((rp, "", "no og:image"))
+    archived = rp.startswith(ARCH) and rp != os.path.join("docs", "archive", "index.html")
+    if archived and 'name="robots" content="noindex"' not in t:
+        problems.append((rp, "", "archived page without noindex"))
+    in_archive = rp.startswith(ARCH)   # archived pages (and their index) keep the old text behind the warning banner
+    for rx, why in STALE:
+        if in_archive and not why.startswith(("placeholder", "mojibake")):
+            continue
+        m = rx.search(t)
+        if m:
+            problems.append((rp, m.group(0), why))
+    if archived and "Outdated page" not in t:
+        problems.append((rp, "", "archived page without the warning banner"))
+# sitemap lists every indexable page (incl. /security/) and no archived page
+sm = open(os.path.join(D, "sitemap.xml"), encoding="utf-8").read()
+for p in pages_html:
+    rp = os.path.relpath(p, D)
+    if rp == "404.html": continue
+    url = "/" + rp[:-len("index.html")]
+    listed = f"<loc>https://patronus.errant.solutions{url}</loc>" in sm
+    arch = rp.startswith(ARCH) and rp != os.path.join("docs", "archive", "index.html")
+    if arch and listed: problems.append((rp, "", "archived page in the sitemap"))
+    if not arch and not listed: problems.append((rp, "", "page missing from sitemap.xml"))
+# the old addresses of archived pages keep answering (301 in nginx.conf)
+ngx = open(os.path.join(HERE, "nginx.conf"), encoding="utf-8").read()
+for d_ in os.listdir(os.path.join(D, "docs", "archive")):
+    if os.path.isdir(os.path.join(D, "docs", "archive", d_)) and d_ not in ngx:
+        problems.append((d_, "", "archived page without an nginx redirect from its old address"))
+if "charset utf-8" not in ngx:
+    problems.append(("nginx.conf", "", "no charset header (pages read as Latin-1 by some clients)"))
+# numbers on the site must equal the audit summary (site/audit-summary.json, from the audit's function ledger)
+AUD = json.load(open(os.path.join(HERE, "audit-summary.json")))
+txt = lambda rel: re.sub(r"<[^>]+>", " ", open(os.path.join(D, rel), encoding="utf-8").read())
+kgraw = open(os.path.join(D, "docs", "known-gaps", "index.html"), encoding="utf-8").read()
+home = txt("index.html"); kg = txt(os.path.join("docs", "known-gaps", "index.html"))
+want_home = f"{AUD['total']} compared, {AUD['works']} work, {AUD['partial']} partial, {AUD['missing']} missing, {AUD['broken']} broken, {AUD['unproven']} unproven"
+if want_home not in home:
+    problems.append(("index.html", want_home, "audit numbers on the home page do not match site/audit-summary.json"))
+for k in ("works", "partial", "missing", "broken", "unproven", "not_applicable"):
+    if not re.search(rf"<td>{k.replace('_', ' ').capitalize()}[^<]*</td>\s*<td>{AUD[k]}</td>", kgraw, re.I):
+        problems.append(("docs/known-gaps/", k, "audit number does not match site/audit-summary.json"))
+if sum(AUD[k] for k in ("works", "partial", "missing", "broken", "unproven", "not_applicable")) != AUD["total"]:
+    problems.append(("audit-summary.json", "", "categories do not add up to the total"))
+for p_, what, why in problems:
+    print(f"PROBLEM {p_}: {what!r} ({why})", file=sys.stderr)
+print(f"survey checks: {len(problems)} problems")
+bad.extend(problems)
+
 # --- gating unit checks (fake asset lists; no network) ---
 sys.path.insert(0, HERE)
 import gating
