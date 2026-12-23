@@ -56,6 +56,7 @@
 		<flag name="dnsmasq">Use dnsmasq as DNS server / DHCP and router-advertisement daemon</flag>
 		<flag name="geoip">GeoIP country filtering with the legacy GeoIP database</flag>
 		<flag name="geoip2">GeoIP country filtering with MaxMind GeoIP2 (libmaxminddb)</flag>
+		<flag name="ui-v2">The redesigned web UI (opt-in per user with ?ui=2, or for everyone with [web] ui = "v2" in patronus.toml); the old UI stays available</flag>
 		<flag name="guest">Guest network isolation</flag>
 		<flag name="ha">High availability: VRRP failover with keepalived and conntrack state sync</flag>
 		<flag name="hostapd">Access-point mode through hostapd</flag>

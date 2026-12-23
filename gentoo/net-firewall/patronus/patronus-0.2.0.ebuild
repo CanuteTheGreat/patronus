@@ -37,7 +37,7 @@ IUSE="
 	+vlan qos +tc
 	certificates acme certbot
 	ldap radius +totp +plugins
-	+segmentation wifi-ap
+	+segmentation wifi-ap +ui-v2
 	geoip geoip2
 	+aliases +insight
 	scheduled-rules
@@ -283,6 +283,7 @@ src_configure() {
 		$(usex plugins "plugins" "")
 		$(usex segmentation "segmentation" "")
 		$(usex wifi-ap "wifi-ap" "")
+		$(usex ui-v2 "ui-v2" "")
 	)
 
 	cargo_src_configure --no-default-features
@@ -383,6 +384,7 @@ src_install() {
 		use plugins && webfeatures+=( plugins )
 		use segmentation && webfeatures+=( segmentation )
 		use wifi-ap && webfeatures+=( wifi-ap )
+		use ui-v2 && webfeatures+=( ui-v2 )
 		use syslog && webfeatures+=( syslog )
 		use netflow && webfeatures+=( netflow )
 		use igmp && webfeatures+=( igmp )

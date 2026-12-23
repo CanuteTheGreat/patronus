@@ -37,7 +37,7 @@ IUSE="
 	+vlan qos +tc
 	certificates acme certbot
 	ldap radius +totp +plugins
-	+segmentation wifi-ap +wifi-client +guest
+	+segmentation wifi-ap +wifi-client +guest +ui-v2
 	+uci-import
 	geoip geoip2
 	+aliases +insight
@@ -272,6 +272,7 @@ src_configure() {
 		$(usex plugins "plugins" "")
 		$(usex segmentation "segmentation" "")
 		$(usex wifi-ap "wifi-ap" "")
+		$(usex ui-v2 "ui-v2" "")
 		$(usex guest "guest" "")
 		$(usex wifi-client "wifi-client" "")
 		$(usex uci-import "uci-import" "")
@@ -405,6 +406,7 @@ src_install() {
 		use plugins && webfeatures+=( plugins )
 		use segmentation && webfeatures+=( segmentation )
 		use wifi-ap && webfeatures+=( wifi-ap )
+		use ui-v2 && webfeatures+=( ui-v2 )
 		use guest && webfeatures+=( guest )
 		use wifi-client && webfeatures+=( wifi-client )
 		use syslog && webfeatures+=( syslog )
