@@ -52,7 +52,7 @@
       });
     }
     function done(r) {
-      if (r && r.ok) { if (!o.quiet) P.toast(label + ': done' + (r.data && r.data.warnings && r.data.warnings.length ? ' (' + r.data.warnings.length + ' warning' + (r.data.warnings.length > 1 ? 's' : '') + ')' : '')); return r; }
+      if (r && r.ok) { if (!o.quiet && !r.staged) P.toast(label + ': done' + (r.data && r.data.warnings && r.data.warnings.length ? ' (' + r.data.warnings.length + ' warning' + (r.data.warnings.length > 1 ? 's' : '') + ')' : '')); return r; }
       if (r && r.cancelled) return r;
       P.toast(label + ' did not work. ' + NET.why(r || {}), { kind: 'bad' });
       return r || { ok: false };
