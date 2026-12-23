@@ -1247,6 +1247,7 @@ pub async fn allow_above(State(state): State<AppState>, Json(b): Json<AllowAbove
             .clone()
             .unwrap_or_else(|| target.interface.clone()),
         interface_out: None,
+        direction: None,
         protocol: proto,
         source: b.source.clone().unwrap_or_else(|| "any".into()),
         destination: b.destination.clone().unwrap_or_else(|| "any".into()),
