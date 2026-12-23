@@ -185,6 +185,10 @@ that are not finished are listed separately under
   (USE=gps); a missing PPS device falls back to the GPS time instead of
   stopping chrony. Every value is a setting in the configuration, the API and
   the page. [C1304]
+- First-run setup wizard: seven steps (welcome, general, time, WAN, LAN, optional
+  password, review) set host name, domain, time zone, NTP servers, the WAN and
+  LAN ports and the DHCP pool; the dashboard reminder stays until the wizard is
+  completed or skipped. [C1710]
 - LAN service configuration survives a reboot (`patronus apply` rewrites
   the configs and starts the daemons), and service files are never
   written from unvalidated input. [C27]
