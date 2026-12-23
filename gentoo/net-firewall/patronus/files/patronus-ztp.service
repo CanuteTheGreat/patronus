@@ -13,6 +13,14 @@ Type=oneshot
 ExecStart=/usr/bin/patronus ztp
 User=root
 Group=root
+# stays root (netlink, nft, config store) but cannot gain more, shares no /tmp and leaves /home read-only
+# (read-only, not hidden: the gitops watcher may read root's ssh deploy key)
+NoNewPrivileges=true
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
 
 [Install]
 WantedBy=multi-user.target

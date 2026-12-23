@@ -14,3 +14,16 @@ ExecStart=/usr/bin/patronus ipdb update
 User=patronus
 Group=patronus
 Nice=10
+# downloader: nothing but the databases under /var/lib/patronus (feeds/, config.db) is writable
+NoNewPrivileges=true
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/patronus
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
