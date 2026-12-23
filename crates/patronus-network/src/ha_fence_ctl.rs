@@ -45,6 +45,19 @@ pub const NO_OWNER_MS: u64 = 15_000;
 /// middle of the peer's post-resume hold left the maintenance member as the owner for good: the peer has the
 /// higher priority but runs `nopreempt` (f-cyc1 cycle 8: 86 s until the operator's `maintenance off`).
 pub const HANDOFF_MS: u64 = 5_000;
+/// WAN proof: an owner whose WAN has no IPv4 lease this long after the link came up has a WAN that does not work (a cable,
+/// a bridge port, a guard that is still in place, an ISP that does not answer the shared MAC). If a healthy peer waits, the
+/// owner hands the WAN back by itself (WAN down, keepalived stopped, restarted as a plain backup later) and tells the peer
+/// (`wan_fail`) so the peer does not hand it over again. Without a peer to go to it keeps trying: no flapping.
+pub const WAN_PROOF_MS: u64 = 45_000;
+/// How long a member that failed its WAN proof keeps telling its peer so (a maintenance hand-off to it is refused meanwhile).
+pub const WAN_FAIL_HOLD_MS: u64 = 600_000;
+/// The controller writes what it hears from the peer here (about twice a second, only while the peer's message is fresh):
+/// `patronus ha-sync maintenance on` reads it, by the file's age, before it hands the WAN to the peer.
+pub const PEER_STATUS: &str = "/run/patronus/ha-peer";
+/// The failed WAN proof outlives a restart of the controller (`maintenance on|off` on either member re-applies HA and restarts it):
+/// a wall-clock expiry in seconds. Without it the restart forgot the failure and the next hand-over went to the dead WAN again.
+pub const WAN_FAIL_FILE: &str = "/run/patronus/ha-wan-fail";
 
 // ---------------------------------------------------------------------------
 // peer-view sync protocol
@@ -58,6 +71,8 @@ pub struct PeerMsg {
     pub phase: Phase,
     pub master: bool,
     pub wan_down: bool,
+    /// this member's last WAN proof failed (see [`WAN_PROOF_MS`]); absent in messages of older versions = false
+    pub wan_fail: bool,
 }
 
 fn phase_word(p: Phase) -> &'static str {
@@ -82,13 +97,14 @@ fn tag(secret: &str, body: &str) -> String {
 impl PeerMsg {
     pub fn render(&self, secret: &str) -> String {
         let body = format!(
-            "HAF1 node={} seq={} gen={} phase={} master={} wan_down={}",
+            "HAF1 node={} seq={} gen={} phase={} master={} wan_down={} wan_fail={}",
             self.node,
             self.seq,
             self.generation,
             phase_word(self.phase),
             self.master as u8,
-            self.wan_down as u8
+            self.wan_down as u8,
+            self.wan_fail as u8
         );
         format!("{body} tag={}", tag(secret, &body))
     }
@@ -118,6 +134,7 @@ impl PeerMsg {
             phase,
             master: *kv.get("master")? == "1",
             wan_down: *kv.get("wan_down")? == "1",
+            wan_fail: kv.get("wan_fail").is_some_and(|v| *v == "1"),
         })
     }
 }
@@ -180,6 +197,7 @@ impl PeerTracker {
                 superseded: m.phase == Phase::Superseded,
                 peer_wins_tie: m.node.as_str() < self.own_node.as_str(),
                 alive_no_owner: m.wan_down && m.phase != Phase::Owner,
+                wan_fail: m.wan_fail,
             },
             Some((t, m)) => PeerView {
                 generation: Some(m.generation),
@@ -192,6 +210,14 @@ impl PeerTracker {
                 dead_on_every_path: now.saturating_sub(self.started) >= self.fence_ms && quiet,
                 ..Default::default()
             },
+        }
+    }
+
+    /// The peer's latest message when it is fresh.
+    pub fn fresh_msg(&self, now: u64) -> Option<&PeerMsg> {
+        match &self.last {
+            Some((t, m)) if now.saturating_sub(*t) < FRESH_MS => Some(m),
+            _ => None,
         }
     }
 
@@ -281,6 +307,12 @@ pub struct Controller {
     pub maintenance: bool,
     /// since when the maintenance owner has had a healthy, released peer waiting to take over
     handoff_since: Option<u64>,
+    /// an IPv4 lease was seen since the WAN came up (the WAN works)
+    wan_proven: bool,
+    /// the last WAN proof failed; told to the peer until this time ([`WAN_FAIL_HOLD_MS`])
+    wan_fail_until: Option<u64>,
+    /// `wan_fail_until` is in force (what the peer message carries)
+    pub wan_failed: bool,
 }
 
 impl Controller {
@@ -299,7 +331,68 @@ impl Controller {
             stalled_since: None,
             maintenance: false,
             handoff_since: None,
+            wan_proven: false,
+            wan_fail_until: None,
+            wan_failed: false,
         }
+    }
+
+    /// Milliseconds the failed-proof flag still has to run, `None` without one.
+    pub fn wan_fail_remaining(&self, now: u64) -> Option<u64> {
+        self.wan_fail_until.map(|t| t.saturating_sub(now))
+    }
+
+    /// Take a failed proof over from before a restart of the controller.
+    pub fn restore_wan_fail(&mut self, now: u64, remaining_ms: u64) {
+        if remaining_ms > 0 {
+            self.wan_fail_until = Some(now + remaining_ms);
+            self.wan_failed = true;
+        }
+    }
+
+    /// The WAN proof (see [`WAN_PROOF_MS`]): an owner that has no IPv4 lease [`WAN_PROOF_MS`] after bringing the link up
+    /// hands the WAN back to a healthy peer by itself. Same safe order as the carrier-loss hand-over.
+    fn wan_proof(&mut self, i: &Inputs, a: &mut Vec<Action>) {
+        if let Some(t) = self.wan_fail_until {
+            if i.now >= t {
+                self.wan_fail_until = None;
+                self.wan_failed = false;
+            }
+        }
+        if !(self.st.phase == Phase::Owner && self.wan_up) {
+            return;
+        }
+        if i.ready.v4_lease {
+            self.wan_proven = true;
+            if self.wan_fail_until.take().is_some() {
+                self.wan_failed = false;
+            }
+            return;
+        }
+        if self.wan_proven
+            || i.now.saturating_sub(self.up_since) < WAN_PROOF_MS
+            || !i.peer.alive_no_owner
+            || i.peer.superseded
+            || i.peer.wan_fail
+        {
+            return;
+        }
+        self.st = self.st.on_backup();
+        self.wan_up = false;
+        self.announced = false;
+        self.carrier_fault = true;
+        self.fault_since = i.now;
+        self.wan_fail_until = Some(i.now + WAN_FAIL_HOLD_MS);
+        self.wan_failed = true;
+        a.push(Action::WanDown);
+        a.push(Action::Renew {
+            owner: false,
+            l2: false,
+            vrrp: true,
+        });
+        a.push(Action::StopKeepalived);
+        a.push(Action::ClearPriority);
+        a.push(Action::Persist(self.st));
     }
 
     /// The maintenance hand-off (see [`HANDOFF_MS`]). Same safe order as the carrier-loss hand-over:
@@ -310,7 +403,8 @@ impl Controller {
             && self.st.phase == Phase::Owner
             && self.wan_up
             && i.peer.alive_no_owner
-            && !i.peer.superseded;
+            && !i.peer.superseded
+            && !i.peer.wan_fail;
         match (waiting, self.handoff_since) {
             (true, None) => self.handoff_since = Some(i.now),
             (false, Some(_)) => self.handoff_since = None,
@@ -446,6 +540,7 @@ impl Controller {
                         a.push(Action::WanUp);
                         a.push(Action::SetPriority(f::owner_priority(self.st.generation)));
                         self.up_since = i.now;
+                        self.wan_proven = false;
                         self.announced = false;
                     } else if !i.carrier && i.now.saturating_sub(self.up_since) > CARRIER_GRACE_MS {
                         // master WAN carrier loss: hand over, WAN down first
@@ -480,6 +575,7 @@ impl Controller {
             Vrrp::Unknown => {}
         }
         self.maintenance_handoff(i, &mut a);
+        self.wan_proof(i, &mut a);
         self.no_owner_watchdog(i, &mut a);
         // 3. announce once the old owner is quiet
         if self.wan_up && !self.announced && i.quiet && self.st.phase == Phase::Owner {
@@ -508,6 +604,7 @@ impl Controller {
             phase: self.st.phase,
             master: vrrp == Vrrp::Master,
             wan_down: !self.wan_up,
+            wan_fail: self.wan_failed,
         }
     }
 }
@@ -667,6 +764,37 @@ fn clear_ha_state() {
     }
 }
 
+/// What the peer says, for `patronus ha-sync maintenance on` (which reads the file by its age). No fresh message: no file.
+fn unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn write_peer_status(m: Option<&PeerMsg>) {
+    match m {
+        Some(m) => {
+            let tmp = format!("{PEER_STATUS}.tmp");
+            let body = format!(
+                "node={} gen={} phase={} master={} wan_down={} wan_fail={}\n",
+                m.node,
+                m.generation,
+                phase_word(m.phase),
+                m.master as u8,
+                m.wan_down as u8,
+                m.wan_fail as u8
+            );
+            if std::fs::write(&tmp, body).is_ok() {
+                let _ = std::fs::rename(&tmp, PEER_STATUS);
+            }
+        }
+        None => {
+            let _ = std::fs::remove_file(PEER_STATUS);
+        }
+    }
+}
+
 fn wan_link(dev: &str, up: bool) -> bool {
     Command::new("ip")
         .args(["link", "set", "dev", dev, if up { "up" } else { "down" }])
@@ -726,20 +854,290 @@ fn log(msg: &str) {
     let _ = std::io::stdout().flush();
 }
 
+/// Is it safe to hand the WAN to the peer now (`patronus ha-sync maintenance on` on the member that owns it)? `own_phase` is the
+/// word of `ha-fence status`, `peer` the content of [`PEER_STATUS`] and its age. The peer's physical WAN path cannot be tried
+/// while this member owns the shared MAC, so what is checked is what the peer itself reports: it is heard on the sync link
+/// right now, it did not fail its last WAN proof, it does not claim the WAN. Whatever it cannot know the controller covers
+/// afterwards ([`WAN_PROOF_MS`]: no lease on the peer = the WAN comes back here by itself).
+pub fn maintenance_on_check(own_phase: &str, peer: Option<(&str, Duration)>) -> Result<(), String> {
+    if own_phase != "owner" {
+        return Ok(()); // this member does not hold the WAN: going into maintenance moves nothing
+    }
+    let Some((body, age)) = peer else {
+        return Err("the peer has not been heard on the sync link: handing the WAN over could leave the house offline".into());
+    };
+    if age > Duration::from_secs(3) {
+        return Err(format!(
+            "the peer was last heard {} s ago: handing the WAN over could leave the house offline",
+            age.as_secs()
+        ));
+    }
+    let kv: HashMap<&str, &str> = body
+        .split_whitespace()
+        .filter_map(|x| x.split_once('='))
+        .collect();
+    if kv.get("wan_fail") == Some(&"1") {
+        return Err("the peer failed to bring its own WAN up (no lease) and told us so less than 10 minutes ago: not handing the WAN to it".into());
+    }
+    if kv.get("master") == Some(&"1")
+        || kv.get("phase") == Some(&"owner")
+        || kv.get("wan_down") == Some(&"0")
+    {
+        return Err(
+            "the peer reports that its WAN is up: two members must not both hold it".into(),
+        );
+    }
+    Ok(())
+}
+
+/// `maintenance off` on the member that owns the WAN restarts its controller, and the restart gives the WAN up for a moment: to a peer
+/// that told us its own WAN does not work (`wan_fail=1`) that is the household offline. Refuse it, unless forced.
+pub fn maintenance_off_check(
+    own_phase: &str,
+    peer: Option<(&str, Duration)>,
+) -> Result<(), String> {
+    if own_phase != "owner" {
+        return Ok(());
+    }
+    if let Some((body, age)) = peer {
+        if age <= Duration::from_secs(3) && body.split_whitespace().any(|x| x == "wan_fail=1") {
+            return Err("this member owns the WAN and the peer's WAN does not work: leaving maintenance restarts the controller here and would hand the WAN to the peer".into());
+        }
+    }
+    Ok(())
+}
+
 /// The member's VRRP role. Fenced members run ungrouped instances; the notify script publishes each
 /// instance's state in `ha-inst.<name>` and an aggregate in `ha-state`. The instance files are the
 /// ground truth: the aggregate is derived from them here on every tick, so a stale or lost
 /// `ha-state` (two notify processes racing) can never hide a member that really is MASTER.
+fn vrrp_files_role_of(conf: &str) -> Option<Vrrp> {
+    aggregate_instances(conf, |n| read_trim(&format!("/run/patronus/ha-inst.{n}"))).or_else(|| {
+        read_trim("/run/patronus/ha-state")
+            .and_then(|s| s.split_whitespace().next().map(Vrrp::parse))
+    })
+}
+
+/// What the notify files alone say (Unknown when there is nothing yet).
+fn vrrp_files_role() -> Vrrp {
+    let conf = read_trim("/run/patronus/ha-keepalived.conf").unwrap_or_default();
+    vrrp_files_role_of(&conf).unwrap_or(Vrrp::Unknown)
+}
+
 fn vrrp_role() -> Vrrp {
     let conf = read_trim("/run/patronus/ha-keepalived.conf").unwrap_or_default();
-    if let Some(v) =
-        aggregate_instances(&conf, |n| read_trim(&format!("/run/patronus/ha-inst.{n}")))
-    {
-        return v;
+    let from_files = vrrp_files_role_of(&conf);
+    // the virtual addresses on the LAN are the second witness (keepalived puts them on at MASTER and takes them off when it
+    // leaves it, whatever its notify hook did): a hook that cannot run (f-cyc1 cycle 66, 35.5 s without an owner) no longer hides it
+    let vips = conf_vips(&conf);
+    let present = if vips.is_empty() {
+        None
+    } else {
+        vips_present(&vips)
+    };
+    reconcile_with_vips(from_files, vips.len(), present)
+}
+
+/// One `vrrp_instance` of a keepalived conf and its virtual addresses (`virtual_ipaddress { ADDR/LEN dev DEV }`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceVips {
+    pub name: String,
+    pub vips: Vec<(String, std::net::IpAddr)>,
+}
+
+pub fn conf_instances(conf: &str) -> Vec<InstanceVips> {
+    let mut out: Vec<InstanceVips> = Vec::new();
+    let mut inside = false;
+    for l in conf.lines() {
+        let t = l.trim();
+        if let Some(r) = t.strip_prefix("vrrp_instance ") {
+            out.push(InstanceVips {
+                name: r.split_whitespace().next().unwrap_or("").to_string(),
+                vips: Vec::new(),
+            });
+        } else if t.starts_with("virtual_ipaddress") && t.ends_with('{') {
+            inside = true;
+        } else if inside && t == "}" {
+            inside = false;
+        } else if inside {
+            let mut w = t.split_whitespace();
+            let addr = w.next().and_then(|a| a.split('/').next()?.parse().ok());
+            let dev = w.skip_while(|x| *x != "dev").nth(1);
+            if let (Some(addr), Some(dev), Some(cur)) = (addr, dev, out.last_mut()) {
+                cur.vips.push((dev.to_string(), addr));
+            }
+        }
     }
-    read_trim("/run/patronus/ha-state")
-        .and_then(|s| s.split_whitespace().next().map(Vrrp::parse))
-        .unwrap_or(Vrrp::Unknown)
+    out
+}
+
+/// The virtual addresses of a keepalived conf: (device, address).
+pub fn conf_vips(conf: &str) -> Vec<(String, std::net::IpAddr)> {
+    conf_instances(conf)
+        .into_iter()
+        .flat_map(|i| i.vips)
+        .collect()
+}
+
+/// Every address on every device now; `None` when the list cannot be read.
+fn present_addrs() -> Option<std::collections::HashSet<(String, std::net::IpAddr)>> {
+    let mut found = std::collections::HashSet::new();
+    // SAFETY: getifaddrs/freeifaddrs on a list we own; every pointer read is checked for null first.
+    unsafe {
+        let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut head) != 0 {
+            return None;
+        }
+        let mut p = head;
+        while !p.is_null() {
+            let e = &*p;
+            if !e.ifa_addr.is_null() {
+                let name = std::ffi::CStr::from_ptr(e.ifa_name)
+                    .to_string_lossy()
+                    .to_string();
+                let ip = match (*e.ifa_addr).sa_family as i32 {
+                    libc::AF_INET => {
+                        let a = &*(e.ifa_addr as *const libc::sockaddr_in);
+                        Some(std::net::IpAddr::from(a.sin_addr.s_addr.to_ne_bytes()))
+                    }
+                    libc::AF_INET6 => {
+                        let a = &*(e.ifa_addr as *const libc::sockaddr_in6);
+                        Some(std::net::IpAddr::from(a.sin6_addr.s6_addr))
+                    }
+                    _ => None,
+                };
+                if let Some(ip) = ip {
+                    found.insert((name, ip));
+                }
+            }
+            p = e.ifa_next;
+        }
+        libc::freeifaddrs(head);
+    }
+    Some(found)
+}
+
+/// How many of `vips` are on their devices now; `None` when the address list cannot be read.
+fn vips_present(vips: &[(String, std::net::IpAddr)]) -> Option<usize> {
+    let found = present_addrs()?;
+    Some(
+        vips.iter()
+            .filter(|(d, a)| found.contains(&(d.clone(), *a)))
+            .count(),
+    )
+}
+
+/// What the virtual addresses say each instance's notify file should be: MASTER when all of the instance's addresses are on their
+/// devices, BACKUP when none is and the file says MASTER, FAULT is never touched, anything else stays. Pure.
+pub fn plan_instance_repair(
+    insts: &[InstanceVips],
+    present: &std::collections::HashSet<(String, std::net::IpAddr)>,
+    file_of: impl Fn(&str) -> Option<String>,
+) -> Vec<(String, &'static str)> {
+    let mut out = Vec::new();
+    for i in insts {
+        if i.vips.is_empty() {
+            continue;
+        }
+        let cur = file_of(&i.name);
+        let n = i.vips.iter().filter(|v| present.contains(*v)).count();
+        let want = match (n, cur.as_deref()) {
+            (_, Some("FAULT")) => None,
+            (n, c) if n == i.vips.len() && c != Some("MASTER") => Some("MASTER"),
+            (0, Some("MASTER")) => Some("BACKUP"),
+            _ => None,
+        };
+        if let Some(w) = want {
+            out.push((i.name.clone(), w));
+        }
+    }
+    out
+}
+
+/// Publish what the virtual addresses say when the notify hook did not (it cannot run, or is far behind): the instance files and the
+/// aggregate `ha-state`, in the hook's own format and under its lock, so everything that reads them (the HA applier holds the
+/// services of a member that is not MASTER) agrees with the controller. Returns true when something was written.
+pub fn repair_published_state() -> bool {
+    use std::os::unix::io::AsRawFd;
+    let conf = read_trim("/run/patronus/ha-keepalived.conf").unwrap_or_default();
+    if conf.lines().any(|l| l.starts_with("vrrp_sync_group")) {
+        return false;
+    }
+    let insts = conf_instances(&conf);
+    let Some(present) = present_addrs() else {
+        return false;
+    };
+    let file_of = |n: &str| read_trim(&format!("/run/patronus/ha-inst.{n}"));
+    let plan = plan_instance_repair(&insts, &present, file_of);
+    if plan.is_empty() {
+        return false;
+    }
+    let Ok(lock) = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open("/run/patronus/ha-notify.lock")
+    else {
+        return false;
+    };
+    // the hook holds this lock for a few milliseconds: wait a little, never stall the tick
+    let mut locked = false;
+    for _ in 0..20 {
+        // SAFETY: flock on a descriptor we own.
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            locked = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if !locked {
+        return false;
+    }
+    for (name, st) in &plan {
+        let _ = std::fs::write(format!("/run/patronus/ha-inst.{name}"), format!("{st}\n"));
+    }
+    let agg = aggregate_instances(&conf, file_of).unwrap_or(Vrrp::Unknown);
+    let word = match agg {
+        Vrrp::Master => "MASTER",
+        Vrrp::Fault => "FAULT",
+        _ => "BACKUP",
+    };
+    let cur = read_trim("/run/patronus/ha-state")
+        .and_then(|s| s.split_whitespace().next().map(str::to_string));
+    if cur.as_deref() != Some(word) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let tmp = "/run/patronus/ha-state.tmp";
+        if std::fs::write(tmp, format!("{word} {now}\n")).is_ok() {
+            let _ = std::fs::rename(tmp, "/run/patronus/ha-state");
+        }
+    }
+    // SAFETY: releasing the lock we hold.
+    unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) };
+    log(&format!(
+        "NOTIFY_REPAIR {} (the notify hook had not published what the virtual addresses show)",
+        plan.iter()
+            .map(|(n, s)| format!("{n}={s}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    ));
+    true
+}
+
+/// The notify files say `files`; `present` of `total` virtual addresses are on the LAN. All of them there = this member
+/// is MASTER (unless a track script holds it in FAULT); none there cannot be MASTER. Anything in between, or no reading,
+/// leaves what the files say.
+pub fn reconcile_with_vips(files: Option<Vrrp>, total: usize, present: Option<usize>) -> Vrrp {
+    match (present, files) {
+        (Some(p), f) if total > 0 && p == total => match f {
+            Some(Vrrp::Fault) => Vrrp::Fault,
+            _ => Vrrp::Master,
+        },
+        (Some(0), Some(Vrrp::Master)) if total > 0 => Vrrp::Backup,
+        (_, f) => f.unwrap_or(Vrrp::Unknown),
+    }
 }
 
 /// MASTER only when every instance of the (ungrouped) keepalived conf is MASTER, FAULT if any is
@@ -976,6 +1374,15 @@ pub fn run(conf: Conf) -> Result<(), String> {
         .unwrap_or_default();
     let mut c = Controller::new(persisted);
     c.maintenance = conf_priority(&conf.keepalived_conf) == Some(crate::ha::MAINTENANCE_PRIORITY);
+    if let Some(rem) = read_trim(WAN_FAIL_FILE)
+        .and_then(|t| t.trim().parse::<u64>().ok())
+        .map(|exp| exp.saturating_sub(unix_secs()) * 1000)
+    {
+        c.restore_wan_fail(mono(), rem);
+        if c.wan_failed {
+            log(&format!("WAN_FAIL_RESTORED {} s left", rem / 1000));
+        }
+    }
     persist(&conf.state_file, c.st);
     log(&format!("BOOT_JOURNAL {}", c.st.render().trim()));
     let sock = UdpSocket::bind(format!("{}:{}", conf.listen, PEER_PORT))
@@ -1013,6 +1420,9 @@ pub fn run(conf: Conf) -> Result<(), String> {
     let probe_ok_at: std::sync::Arc<std::sync::atomic::AtomicU64> = Default::default();
     let mut probe_started = 0u64;
     let mut last_role = Vrrp::Unknown;
+    let mut last_peer_file = 0u64;
+    let mut wf_file = c.wan_failed;
+    let mut mismatch_since: Option<u64> = None;
     let mut buf = [0u8; 512];
     loop {
         let tick_start = Instant::now();
@@ -1061,7 +1471,39 @@ pub fn run(conf: Conf) -> Result<(), String> {
             at != 0 && now.saturating_sub(at) < PROBE_VALID_MS
         };
         let vrrp = vrrp_role();
+        // the notify hook normally follows a transition within milliseconds; one that has not published what the addresses show
+        // for 2 s is blind (see vrrp_role): publish for it
+        if vrrp_files_role() != vrrp {
+            let since = *mismatch_since.get_or_insert(now);
+            if now.saturating_sub(since) >= 2_000 {
+                repair_published_state();
+                mismatch_since = None;
+            }
+        } else {
+            mismatch_since = None;
+        }
         tracker.set_master(now, vrrp == Vrrp::Master);
+        if now.saturating_sub(last_peer_file) >= 500 {
+            last_peer_file = now;
+            write_peer_status(tracker.fresh_msg(now));
+            match c.wan_fail_remaining(now) {
+                Some(rem) if c.wan_failed => {
+                    if !wf_file {
+                        let _ = std::fs::write(
+                            WAN_FAIL_FILE,
+                            format!("{}\n", unix_secs() + rem / 1000),
+                        );
+                        wf_file = true;
+                    }
+                }
+                _ => {
+                    if wf_file {
+                        let _ = std::fs::remove_file(WAN_FAIL_FILE);
+                        wf_file = false;
+                    }
+                }
+            }
+        }
         if vrrp != last_role {
             log(&format!("VRRP {vrrp:?}"));
             last_role = vrrp;
@@ -1089,6 +1531,20 @@ pub fn run(conf: Conf) -> Result<(), String> {
                     }
                     let _ = std::fs::remove_file(READY);
                     sniffer = None;
+                    // a lease of the previous ownership must not pass for the proof of the next one (the WAN is down: nothing uses it)
+                    let _ = Command::new("ip")
+                        .args([
+                            "-4",
+                            "addr",
+                            "flush",
+                            "dev",
+                            &conf.wan_dev,
+                            "scope",
+                            "global",
+                        ])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
                     sh_bg(&conf.wan_down_cmd);
                     log(&format!("WAN_DOWN phase={:?}", c.st.phase));
                 }
@@ -1166,6 +1622,8 @@ pub fn run(conf: Conf) -> Result<(), String> {
                     log("ANNOUNCE");
                 }
                 Action::ServicesStart => {
+                    // the owner's services are applied from the published member state: it must not still say BACKUP (blind hook)
+                    repair_published_state();
                     std::fs::write(READY, "ready\n").map_err(|e| e.to_string())?;
                     if !conf.services_up.is_empty() && !sh(&conf.services_up) {
                         let _ = std::fs::remove_file(READY);
@@ -1235,6 +1693,7 @@ mod tests {
             phase: Phase::Owner,
             master: true,
             wan_down: false,
+            wan_fail: false,
         };
         let t = m.render("k");
         assert_eq!(PeerMsg::parse(&t, "k"), Some(m));
@@ -1253,6 +1712,7 @@ mod tests {
             phase: Phase::Backup,
             master: false,
             wan_down: true,
+            wan_fail: false,
         };
         t.record(100, m.clone());
         assert!(t.view(300, true).released);
@@ -1281,6 +1741,7 @@ mod tests {
             phase: Phase::Backup,
             master: false,
             wan_down: true,
+            wan_fail: false,
         };
         // the pre-claim message of a peer that is about to claim as well
         t.record(100, backup.clone());
@@ -1578,6 +2039,285 @@ mod tests {
         }
         let a = c.step(&inp(t + 50, Vrrp::Master, healthy_backup_peer()));
         assert!(a.contains(&Action::StopKeepalived), "{a:?}");
+    }
+
+    fn no_lease(now: u64, vrrp: Vrrp, peer: PeerView) -> Inputs {
+        let mut i = inp(now, vrrp, peer);
+        i.ready.v4_lease = false;
+        i
+    }
+
+    /// An owner that has just brought its WAN up and has no lease yet.
+    fn owner_without_lease() -> (Controller, u64) {
+        let mut c = Controller::new(State::default());
+        let mut t = 0;
+        while !c.wan_up {
+            c.step(&no_lease(t, Vrrp::Master, released()));
+            t += 50;
+            assert!(t < 5000, "never became owner");
+        }
+        (c, t)
+    }
+
+    /// An owner whose WAN never gets a lease (a bridge port, a guard still in place, an ISP that does not answer): after
+    /// WAN_PROOF_MS it hands the WAN to the healthy peer (WAN down first, then keepalived stops) and says so.
+    #[test]
+    fn owner_without_a_lease_hands_the_wan_back_to_a_healthy_peer() {
+        let (mut c, mut t) = owner_without_lease();
+        let t0 = c.up_since;
+        let peer = healthy_backup_peer();
+        while t < t0 + WAN_PROOF_MS {
+            let a = c.step(&no_lease(t, Vrrp::Master, peer));
+            assert!(!a.contains(&Action::StopKeepalived), "too early at {t}");
+            t += 50;
+        }
+        let a = c.step(&no_lease(t, Vrrp::Master, peer));
+        let wd = a
+            .iter()
+            .position(|x| *x == Action::WanDown)
+            .expect("WanDown");
+        let sk = a
+            .iter()
+            .position(|x| *x == Action::StopKeepalived)
+            .expect("StopKeepalived");
+        assert!(wd < sk, "{a:?}");
+        assert!(c.wan_failed && !c.wan_up && c.st.phase == Phase::Backup);
+        assert!(c.msg("n", 1, Vrrp::Backup).wan_fail, "the peer is told");
+        // it does not come back as master while the hand-over runs, and the flag expires
+        let a = c.step(&no_lease(t + 50, Vrrp::Master, released()));
+        assert!(!a.contains(&Action::WanUp), "{a:?}");
+        let mut u = t + 100;
+        while u < t + WAN_FAIL_HOLD_MS + 100 {
+            c.step(&no_lease(u, Vrrp::Backup, peer)); // 50 ms ticks: a longer gap would look like a pause
+            u += 50;
+        }
+        assert!(!c.wan_failed, "the flag expires");
+    }
+
+    #[test]
+    fn owner_without_a_lease_stays_when_there_is_nobody_better() {
+        // no peer, a peer held out, a peer that failed its own proof, a lease that arrived: never hand over
+        let cases: Vec<(&str, PeerView, bool)> = vec![
+            ("no peer", PeerView::default(), false),
+            (
+                "peer superseded",
+                PeerView {
+                    superseded: true,
+                    ..healthy_backup_peer()
+                },
+                false,
+            ),
+            (
+                "peer wan_fail",
+                PeerView {
+                    wan_fail: true,
+                    ..healthy_backup_peer()
+                },
+                false,
+            ),
+            ("lease seen", healthy_backup_peer(), true),
+        ];
+        for (name, peer, lease) in cases {
+            let (mut c, mut t) = owner_without_lease();
+            let tend = c.up_since + 3 * WAN_PROOF_MS;
+            while t < tend {
+                // the lease shows up once, early, and goes away again later (a renewal in progress): proven stays proven
+                let i = if lease && t < c.up_since + 1000 {
+                    inp(t, Vrrp::Master, peer)
+                } else {
+                    no_lease(t, Vrrp::Master, peer)
+                };
+                let a = c.step(&i);
+                assert!(
+                    !a.contains(&Action::StopKeepalived),
+                    "{name}: handed over at {t}"
+                );
+                t += 50;
+            }
+            assert!(c.wan_up && !c.wan_failed, "{name}");
+        }
+    }
+
+    /// The maintenance hand-off never goes to a peer that failed its own WAN proof (it would hand the WAN back and forth).
+    #[test]
+    fn maintenance_off_on_an_owner_is_refused_while_the_peer_wan_is_dead() {
+        let fresh = Duration::from_secs(1);
+        let bad = "node=bravo gen=3 phase=backup master=0 wan_down=1 wan_fail=1";
+        let ok = "node=bravo gen=3 phase=backup master=0 wan_down=1 wan_fail=0";
+        assert!(maintenance_off_check("owner", Some((bad, fresh))).is_err());
+        assert!(maintenance_off_check("owner", Some((ok, fresh))).is_ok());
+        assert!(maintenance_off_check("backup", Some((bad, fresh))).is_ok());
+        assert!(maintenance_off_check("owner", None).is_ok());
+    }
+
+    #[test]
+    fn a_failed_proof_survives_a_restart_of_the_controller() {
+        let mut c = Controller::new(State::default());
+        assert!(!c.wan_failed && c.wan_fail_remaining(0).is_none());
+        c.restore_wan_fail(1_000, 0);
+        assert!(!c.wan_failed, "an expired flag is not restored");
+        c.restore_wan_fail(1_000, 120_000);
+        assert!(c.wan_failed);
+        assert_eq!(c.wan_fail_remaining(21_000), Some(100_000));
+    }
+
+    #[test]
+    fn maintenance_handoff_skips_a_peer_whose_wan_failed() {
+        let (mut c, mut t) = owner_c(true);
+        let bad = PeerView {
+            wan_fail: true,
+            ..healthy_backup_peer()
+        };
+        let tend = t + 4 * HANDOFF_MS;
+        while t < tend {
+            let a = c.step(&inp(t, Vrrp::Master, bad));
+            assert!(!a.contains(&Action::StopKeepalived), "{a:?}");
+            t += 50;
+        }
+    }
+
+    #[test]
+    fn wan_fail_survives_the_wire_and_older_peers_read_as_false() {
+        let m = PeerMsg {
+            node: "a".into(),
+            seq: 1,
+            generation: 1,
+            phase: Phase::Backup,
+            master: false,
+            wan_down: true,
+            wan_fail: true,
+        };
+        assert_eq!(PeerMsg::parse(&m.render("k"), "k"), Some(m.clone()));
+        // a message of an older version has no wan_fail key (and is signed over its own body)
+        let body = "HAF1 node=a seq=1 gen=1 phase=backup master=0 wan_down=1";
+        let old = format!("{body} tag={}", tag("k", body));
+        assert_eq!(PeerMsg::parse(&old, "k").map(|x| x.wan_fail), Some(false));
+        let mut t = PeerTracker::new(0, 1500);
+        t.record(100, m);
+        assert!(t.view(200, true).wan_fail);
+    }
+
+    /// f-cyc1 cycle 66 (Dec 22 ~02:42 PST): alpha's notify hook could not run for 18-30 s around the failback, the notify files
+    /// kept saying BACKUP while keepalived was MASTER with both virtual addresses on the LAN: 35.5 s without an owner. The
+    /// addresses are the second witness.
+    #[test]
+    fn virtual_addresses_outrank_a_blind_notify_hook() {
+        use Vrrp::*;
+        assert_eq!(
+            reconcile_with_vips(Some(Backup), 2, Some(2)),
+            Master,
+            "hook blind, VIPs here"
+        );
+        assert_eq!(
+            reconcile_with_vips(None, 2, Some(2)),
+            Master,
+            "no file at all, VIPs here"
+        );
+        assert_eq!(
+            reconcile_with_vips(Some(Master), 2, Some(0)),
+            Backup,
+            "stale MASTER, VIPs gone"
+        );
+        assert_eq!(
+            reconcile_with_vips(Some(Fault), 2, Some(2)),
+            Fault,
+            "a track script holds it in FAULT"
+        );
+        assert_eq!(
+            reconcile_with_vips(Some(Backup), 2, Some(1)),
+            Backup,
+            "half of them: not master"
+        );
+        assert_eq!(
+            reconcile_with_vips(Some(Master), 2, Some(1)),
+            Master,
+            "mid-transition: the files decide"
+        );
+        assert_eq!(
+            reconcile_with_vips(Some(Backup), 2, None),
+            Backup,
+            "unreadable: the files decide"
+        );
+        assert_eq!(reconcile_with_vips(None, 0, None), Unknown);
+        assert_eq!(
+            reconcile_with_vips(Some(Master), 0, Some(0)),
+            Master,
+            "no VIPs configured: the files decide"
+        );
+    }
+
+    #[test]
+    fn maintenance_on_is_refused_without_a_healthy_peer() {
+        let ok = "node=b gen=3 phase=backup master=0 wan_down=1 wan_fail=0\n";
+        let fresh = Duration::from_millis(400);
+        assert!(maintenance_on_check("owner", Some((ok, fresh))).is_ok());
+        assert!(
+            maintenance_on_check("backup", None).is_ok(),
+            "not the owner: nothing to hand over"
+        );
+        assert!(maintenance_on_check("owner", None)
+            .unwrap_err()
+            .contains("not been heard"));
+        assert!(
+            maintenance_on_check("owner", Some((ok, Duration::from_secs(9))))
+                .unwrap_err()
+                .contains("9 s ago")
+        );
+        let bad = "node=b gen=3 phase=backup master=0 wan_down=1 wan_fail=1\n";
+        assert!(maintenance_on_check("owner", Some((bad, fresh)))
+            .unwrap_err()
+            .contains("failed to bring its own WAN up"));
+        let both = "node=b gen=3 phase=owner master=1 wan_down=0 wan_fail=0\n";
+        assert!(maintenance_on_check("owner", Some((both, fresh)))
+            .unwrap_err()
+            .contains("two members"));
+        let held = "node=b gen=3 phase=superseded master=0 wan_down=1 wan_fail=0\n";
+        assert!(
+            maintenance_on_check("owner", Some((held, fresh))).is_ok(),
+            "the hand-off waits for the hold to end by itself"
+        );
+    }
+
+    #[test]
+    fn a_blind_hook_is_repaired_from_the_virtual_addresses() {
+        let conf = "vrrp_instance v4 {\n    virtual_ipaddress {\n        10.66.69.1/24 dev ens18\n    }\n}\nvrrp_instance v6 {\n    virtual_ipaddress {\n        fda7::1/64 dev ens18\n    }\n}\n";
+        let insts = conf_instances(conf);
+        assert_eq!(insts.len(), 2);
+        let v4 = ("ens18".to_string(), "10.66.69.1".parse().unwrap());
+        let v6 = ("ens18".to_string(), "fda7::1".parse().unwrap());
+        let both: std::collections::HashSet<_> = [v4.clone(), v6.clone()].into_iter().collect();
+        let none = std::collections::HashSet::new();
+        let f = |m: &'static str| move |_: &str| Some(m.to_string());
+        // VIPs here, files say BACKUP: both instances are published as MASTER
+        assert_eq!(
+            plan_instance_repair(&insts, &both, f("BACKUP")),
+            vec![("v4".to_string(), "MASTER"), ("v6".to_string(), "MASTER")]
+        );
+        // nothing to do when the files agree, when no file exists and no address, or when a track script holds FAULT
+        assert!(plan_instance_repair(&insts, &both, f("MASTER")).is_empty());
+        assert!(plan_instance_repair(&insts, &none, f("BACKUP")).is_empty());
+        assert!(plan_instance_repair(&insts, &both, f("FAULT")).is_empty());
+        // files say MASTER but the addresses are gone: BACKUP; half the addresses: unchanged
+        assert_eq!(plan_instance_repair(&insts, &none, f("MASTER")).len(), 2);
+        let one: std::collections::HashSet<_> = [v4].into_iter().collect();
+        assert_eq!(
+            plan_instance_repair(&insts, &one, f("BACKUP")),
+            vec![("v4".to_string(), "MASTER")]
+        );
+        // no file at all and the addresses there: MASTER
+        assert_eq!(plan_instance_repair(&insts, &both, |_: &str| None).len(), 2);
+    }
+
+    #[test]
+    fn vips_are_read_from_the_keepalived_conf() {
+        let conf = "vrrp_instance v4 {\n    state BACKUP\n    virtual_ipaddress {\n        10.66.69.1/24 dev ens18\n    }\n    notify /x\n}\n\nvrrp_instance v6 {\n    virtual_ipaddress {\n        fda7:54c1:2161::1/64 dev ens18\n    }\n}\n";
+        let v = conf_vips(conf);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0], ("ens18".to_string(), "10.66.69.1".parse().unwrap()));
+        assert_eq!(
+            v[1].1,
+            "fda7:54c1:2161::1".parse::<std::net::IpAddr>().unwrap()
+        );
     }
 
     #[test]

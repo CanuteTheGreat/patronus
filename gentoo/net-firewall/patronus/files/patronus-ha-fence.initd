@@ -12,8 +12,30 @@ depend() {
     after patronus-firewall
 }
 
+# supervise-daemon refuses to start ("supervise-daemon: /usr/bin/patronus is already running") when the supervisor named in its pid file
+# is still alive, and a `stop` can return while the old supervisor is still leaving (its child dies, then respawn_delay, then it
+# exits). `maintenance on` followed by `maintenance off` within seconds restarts this service twice in a row and hit exactly that
+# (r14, f-gp1: "Failed to restart service ... already running", the controller stayed down). The old supervisor is waited for here,
+# before the start and again after the stop; one that is still there after 15 s is stuck and is taken down (only when its command
+# line is really this service's supervisor: a recycled pid is never touched).
+_supervisor_gone() {
+    local pf="/run/supervise-${RC_SVCNAME}.pid" pid n=0
+    while [ "$n" -lt 150 ]; do
+        pid=$(cat "$pf" 2>/dev/null) || return 0
+        [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || { rm -f "$pf"; return 0; }
+        sleep 0.1; n=$((n + 1))
+    done
+    if tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q "supervise-daemon ${RC_SVCNAME}"; then
+        kill -TERM "$pid" 2>/dev/null; sleep 1; kill -KILL "$pid" 2>/dev/null
+        sleep 0.3
+    fi
+    rm -f "$pf"
+    return 0
+}
+
 start_pre() {
     checkpath --directory --mode 0755 /run/patronus || return 1
+    _supervisor_gone
     test -r /etc/patronus/ha-fence.conf
 }
 
@@ -27,4 +49,5 @@ stop_post() {
         for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x keepalived >/dev/null || break; sleep 0.5; done
     fi
     stop_pre
+    _supervisor_gone
 }

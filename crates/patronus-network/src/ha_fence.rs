@@ -73,6 +73,8 @@ pub struct PeerView {
     /// the peer is alive (fresh message) and does NOT hold the WAN: its WAN is down and it is not
     /// owner. While this and our own "not owner" hold together, nobody owns the WAN.
     pub alive_no_owner: bool,
+    /// ... and its last attempt to bring its own WAN up failed (no lease in time): it is no place to hand the WAN to
+    pub wan_fail: bool,
 }
 
 impl State {

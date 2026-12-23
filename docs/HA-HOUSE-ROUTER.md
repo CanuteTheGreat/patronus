@@ -371,9 +371,55 @@ to keepalived. Config: `/etc/patronus/ha-fence.conf` (key=value: `node`,
   member also never wins the no-owner election against a peer that is not itself
   held out. **Stated bound:** a `maintenance on` hands the WAN to a healthy peer
   within the peer's hold release (about 8 s after a resume) + 5 s + the VRRP
-  election (about 3 s). **Risk:** the check before maintenance proves the peer is
-  alive, not that its WAN works; if the peer cannot take the WAN, the household is
-  without it until `maintenance off`.
+  election (about 3 s).
+- **Notify hook blind (2026-12-23).** The no-owner bound above held only while
+  the keepalived notify hook ran. With the hook unusable for 18-30 s (a
+  stuck `flock`, a full `/run`, a changed mode) the member's `ha-inst.*` files
+  stayed at BACKUP while keepalived was MASTER with both virtual addresses on the
+  LAN: 34-35.5 s without an owner in 10 of 10 lab cycles (the lab loop had widened
+  its own bound by the blind time and called them passes). The controller now
+  reads the virtual addresses of the keepalived conf on the LAN device as a
+  second witness every tick (`reconcile_with_vips`): all of them present = MASTER
+  (unless a track script holds FAULT), none present cannot be MASTER, anything in
+  between or an unreadable list leaves what the notify files say. Lab: such a
+  cycle now costs the same as a plain one (see the r15 result).
+- **WAN proof and take-back (2026-12-23).** A maintenance hand-off, a failover or a
+  boot hands the WAN to a member whose physical path (cable, bridge port, a guard
+  that is still in place, the ISP answering the shared MAC) cannot be tried while
+  the other member owns the MAC: two MACs on one modem is the very thing the fence
+  prevents. So it is proven afterwards: an owner without an IPv4 lease
+  `WAN_PROOF_MS` = **45 s** after bringing the link up hands the WAN back by
+  itself (same safe order as the carrier-loss hand-over: WAN down, keepalived
+  stopped, restarted as a plain backup 10 s later) **if a healthy peer waits**,
+  and tells that peer (`wan_fail=1` in HAF1, kept for 10 minutes) so the peer does
+  not hand it over again. Without a peer to go to it keeps trying (no flapping).
+  A stale lease of the previous ownership is flushed whenever the WAN goes down,
+  so the proof is always a fresh lease. `patronus ha-sync maintenance on` on the
+  owner now refuses (`--force` overrides) unless the peer is heard right now
+  (`/run/patronus/ha-peer`, written by the controller, judged by its age), did not
+  fail its own proof and does not claim the WAN. **Stated bound:** a peer whose WAN
+  does not work returns the WAN to the maintenance member within 45 s + keepalived
+  hand-over (about 10 s) + the lease (about 15 s); the household is without
+  internet for that long (measured in the lab: 57 s, no overlap). What cannot be
+  proven beforehand: the peer's physical WAN path. Three details that matter:
+  the failed proof is remembered across a restart of the controller
+  (`/run/patronus/ha-wan-fail`, wall-clock expiry), because `maintenance on|off`
+  re-applies HA and restarts it; a member in maintenance that nevertheless owns
+  the WAN (it was handed back to it: fence controller says owner, MASTER, READY,
+  the VIPs present) serves the household, it does not hold services as a standby
+  (found in the lab: owner, forwarding 0, 40 s more without internet);
+  `maintenance off` on the *owner* is refused while the peer's WAN is known dead
+  (the restart would give the WAN to it). `maintenance on` is also refused for a
+  moment after the peer's resume (not heard for 3 s): ask again after a few
+  seconds.
+- **Controller restart race (2026-12-23).** `maintenance off` straight after
+  `maintenance on` restarted the supervised controller twice in a row and once
+  failed with `supervise-daemon: /usr/bin/patronus is already running`: OpenRC's
+  supervise-daemon refuses a start while the supervisor named in
+  `/run/supervise-patronus-ha-fence.pid` is alive, and a `stop` can return while it
+  is still leaving. The init script now waits for that supervisor before the start
+  and after the stop (15 s, then the stuck supervisor is taken down after its
+  command line is checked).
 - **Peer sync protocol.** UDP port 3781 on the sync link, every 100 ms:
   `HAF1 node seq gen phase master wan_down tag`, `tag` = truncated SHA-256 of
   the shared secret and the body. A message older than 600 ms proves nothing.

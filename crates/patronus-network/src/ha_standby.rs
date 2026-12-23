@@ -111,14 +111,17 @@ pub async fn owns_vips(store: &ConfigStore, env: &LanEnv) -> bool {
     let Ok(settings) = crate::ha::settings(store).await else {
         return false;
     };
-    let active = if env.path(crate::ha_fence_ctl::CONF_FILE).exists() {
+    let fenced = env.path(crate::ha_fence_ctl::CONF_FILE).exists();
+    let active = if fenced {
         env.services.is_running("patronus-ha-fence")
             && env.path(crate::ha_fence_ctl::READY).is_file()
     } else {
         env.services.is_running("keepalived")
     };
+    // A member in maintenance has priority 1 and only ever owns the WAN when the peer could not (its WAN proof failed, the peer is gone): the fence
+    // controller made it the owner (MASTER, READY, the VIPs), and then the household must be served. Without the fence a maintenance member stays held.
     if !settings.enabled
-        || settings.maintenance
+        || (settings.maintenance && !fenced)
         || !active
         || !std::fs::read_to_string(env.path(crate::ha::STATE_FILE))
             .is_ok_and(|s| s.split_whitespace().next() == Some("MASTER"))

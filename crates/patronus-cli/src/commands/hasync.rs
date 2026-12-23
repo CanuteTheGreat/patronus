@@ -35,6 +35,9 @@ pub enum HaSyncCommands {
     Maintenance {
         /// on or off
         state: String,
+        /// hand the WAN over even though the peer is not heard or failed its own WAN (the operator accepts the risk)
+        #[arg(long)]
+        force: bool,
     },
     /// Member service policy: passive, vrrp or off
     Standby {
@@ -394,12 +397,38 @@ pub async fn run(action: HaSyncCommands, db: Option<PathBuf>) -> anyhow::Result<
                 if v { "on" } else { "off" }
             );
         }
-        HaSyncCommands::Maintenance { state } => {
+        HaSyncCommands::Maintenance { state, force } => {
             let on = match state.as_str() {
                 "on" => true,
                 "off" => false,
                 _ => return Err(anyhow!("state must be on or off")),
             };
+            if !force && std::path::Path::new(patronus_network::ha_fence_ctl::CONF_FILE).exists() {
+                // the WAN fence is in use: the owner only hands the WAN to a peer that is heard and did not fail its own WAN
+                let own = std::fs::read_to_string(patronus_network::ha_fence::FENCE_FILE)
+                    .unwrap_or_default();
+                let own = own
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("backup")
+                    .to_string();
+                let peer = std::fs::metadata(patronus_network::ha_fence_ctl::PEER_STATUS)
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.elapsed().ok())
+                    .and_then(|age| {
+                        std::fs::read_to_string(patronus_network::ha_fence_ctl::PEER_STATUS)
+                            .ok()
+                            .map(|b| (b, age))
+                    });
+                let peer = peer.as_ref().map(|(b, a)| (b.as_str(), *a));
+                if on {
+                    patronus_network::ha_fence_ctl::maintenance_on_check(&own, peer)
+                } else {
+                    patronus_network::ha_fence_ctl::maintenance_off_check(&own, peer)
+                }
+                .map_err(|m| anyhow!("maintenance refused: {m} (use --force to override)"))?;
+            }
             ha::save_settings(
                 &store,
                 &ha::SettingsInput {
