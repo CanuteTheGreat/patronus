@@ -436,8 +436,10 @@ impl RemoteApplier {
     /// every call); otherwise the local applier itself (root, containers,
     /// tests).
     pub fn wrap(local: Arc<dyn Applier>) -> Arc<dyn Applier> {
+        // every applier the web service drives is guarded: a staged-change review
+        // replays edits in a dry-run scope and must not reach the system
         if nix::unistd::geteuid().is_root() {
-            return local;
+            return Arc::new(patronus_config::DryGuard(local));
         }
         let socket = socket_path();
         tracing::info!(
@@ -445,11 +447,11 @@ impl RemoteApplier {
             local.name(),
             socket.display()
         );
-        Arc::new(Self {
+        Arc::new(patronus_config::DryGuard(Arc::new(Self {
             local,
             socket,
             auto: true,
-        })
+        })))
     }
 
     fn remote(&self) -> bool {

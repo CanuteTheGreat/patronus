@@ -1607,6 +1607,25 @@ pub fn spawn_schedule_task(fw: Arc<FirewallManager>) {
     });
 }
 
+/// Firewall applier of the staged-apply shadow run: changes nothing, anywhere.
+pub struct DryApplier;
+
+#[async_trait::async_trait]
+impl Applier for DryApplier {
+    fn name(&self) -> &'static str {
+        "firewall"
+    }
+    fn phase(&self) -> patronus_config::Phase {
+        patronus_config::Phase::Firewall
+    }
+    async fn apply(&self, _s: &ConfigStore) -> patronus_core::Result<patronus_config::ApplyReport> {
+        Ok(Default::default())
+    }
+    async fn render(&self, _s: &ConfigStore) -> patronus_core::Result<String> {
+        Ok(String::new())
+    }
+}
+
 /// Applier that changes nothing (tests that only exercise HTTP/auth).
 #[cfg(test)]
 pub(crate) struct NoopApplier;
