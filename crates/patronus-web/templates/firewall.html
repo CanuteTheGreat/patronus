@@ -4,6 +4,15 @@
 
 {% block extra_head %}
 <style>
+.rules-tools { display:flex; gap:.75rem; align-items:center; margin:.5rem 0; }
+.rules-tools input[type=search] { flex:1; max-width:34rem; }
+.sr-only { position:absolute; left:-9999px; }
+#rules-table.rules-compact td, #rules-table.rules-compact th { padding:.3rem .5rem; vertical-align:middle; }
+#rules-table .rule-actions { white-space:nowrap; }
+#rules-table .rule-actions .btn { padding:.15rem .4rem; margin-right:.15rem; }
+#rules-table .rule-desc { font-size:.78rem; color:var(--muted, #667085); max-width:18rem; }
+</style>
+<style>
     .fw-page .btn-sm { padding: 3px 8px; font-size: 0.85em; }
     .fw-page .tabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin: 20px 0; }
     .fw-page .tab-btn { padding: 10px 16px; border: none; background: none; color: var(--text); cursor: pointer; }
@@ -75,18 +84,33 @@
             <label class="check"><input type="checkbox" id="wg-private" onchange="setWanGuard()"> Block private networks and loopback (10/8, 172.16/12, 192.168/16, 100.64/10, 127/8, fc00::/7)</label>
             <label class="check"><input type="checkbox" id="wg-bogons" onchange="setWanGuard()"> Block bogon networks (reserved, documentation, multicast and future-use ranges)</label>
         </fieldset>
+        <div class="rules-tools">
+            <label for="rule-filter" class="sr-only">Filter rules</label>
+            <input type="search" id="rule-filter" placeholder="Filter rules: name, description, address, port, alias..." autocomplete="off" oninput="filterRules()">
+            <span id="rule-filter-count" class="hint" aria-live="polite"></span>
+        </div>
         <div class="table-container">
-        <table id="rules-table">
+        <table id="rules-table" class="rules-compact">
             <thead><tr>
-                <th>#</th><th>Name</th><th>Chain</th><th>Interface</th><th>Action</th><th>Proto</th>
+                <th>#</th><th>Actions</th><th>On</th><th>Name / description</th><th>Chain</th><th>Interface</th><th>Action</th><th>Proto</th>
                 <th>Source</th><th>Destination</th><th>Port</th><th>IP</th><th>Log</th>
-                <th>Schedule</th><th>On</th><th>Order / Edit</th>
+                <th>Schedule</th>
             </tr></thead>
             <tbody>
             {% for rule in filter_rules %}
-            <tr data-rule-id="{{ rule.id }}">
+            <tr data-rule-id="{{ rule.id }}" data-enabled="{{ rule.enabled }}" data-search="{{ rule.name }} {{ rule.description }} {{ rule.interface_display }} {{ rule.action }} {{ rule.protocol }} {{ rule.source }} {{ rule.destination }} {{ rule.port }} {{ rule.chain }}">
                 <td>{{ loop.index }}</td>
-                <td>{{ rule.name }}{% if rule.origin == "system" %} <span class="badge" title="Anti-lockout: always enforced, cannot be changed">system</span>{% endif %}{% if rule.origin == "default" %} <span class="badge" title="Seeded default">default</span>{% endif %}</td>
+                <td class="rule-actions">
+                    {% if rule.origin != "system" %}
+                    <button class="btn btn-secondary btn-sm" title="Move up" aria-label="Move up" onclick="moveRule({{ rule.id }}, 'up')">&#9650;</button>
+                    <button class="btn btn-secondary btn-sm" title="Move down" aria-label="Move down" onclick="moveRule({{ rule.id }}, 'down')">&#9660;</button>
+                    <button class="btn btn-primary btn-sm" data-act="edit" onclick="editRule({{ rule.id }})">Edit</button>
+                    <button class="btn btn-secondary btn-sm" data-act="clone" title="Clone this rule right below it" onclick="cloneRule({{ rule.id }})">Clone</button>
+                    <button class="btn btn-danger btn-sm" data-act="delete" onclick="del('/firewall/rules/{{ rule.id }}', 'rule')">Delete</button>
+                    {% endif %}
+                </td>
+                <td>{% if rule.origin != "system" %}<label class="switch" title="Enable or disable this rule"><input type="checkbox" class="rule-toggle" aria-label="Enabled" {% if rule.enabled %}checked{% endif %} onchange="toggleRule({{ rule.id }}, this)"></label>{% else %}<span class="badge success">On</span>{% endif %}</td>
+                <td>{{ rule.name }}{% if rule.origin == "system" %} <span class="badge" title="Anti-lockout: always enforced, cannot be changed">system</span>{% endif %}{% if rule.origin == "default" %} <span class="badge" title="Seeded default">default</span>{% endif %}{% if !rule.description.is_empty() %}<div class="rule-desc">{{ rule.description }}</div>{% endif %}</td>
                 <td>{{ rule.chain }}</td>
                 <td>{{ rule.interface_display }}{% if rule.interface_out != "any" %} &rarr; {{ rule.interface_out }}{% endif %}</td>
                 <td>{% if rule.action == "Accept" %}<span class="badge success">Accept</span>{% else if rule.action == "Drop" %}<span class="badge danger">Drop</span>{% else %}<span class="badge warning">{{ rule.action }}</span>{% endif %}</td>
@@ -97,15 +121,6 @@
                 <td>{{ rule.ip_version }}</td>
                 <td>{% if rule.log %}yes{% endif %}</td>
                 <td>{{ rule.schedule }}{% if !rule.gateway.is_empty() %}<br><span class="badge info" title="Policy routing: matching traffic leaves through this gateway">via {{ rule.gateway }}</span>{% endif %}</td>
-                <td>{% if rule.enabled %}<span class="badge success">On</span>{% else %}<span class="badge danger">Off</span>{% endif %}</td>
-                <td>
-                    {% if rule.origin != "system" %}
-                    <button class="btn btn-secondary btn-sm" title="Move up" onclick="moveRule({{ rule.id }}, 'up')">&#9650;</button>
-                    <button class="btn btn-secondary btn-sm" title="Move down" onclick="moveRule({{ rule.id }}, 'down')">&#9660;</button>
-                    <button class="btn btn-primary btn-sm" onclick="editRule({{ rule.id }})">Edit</button>
-                    <button class="btn btn-danger btn-sm" onclick="del('/firewall/rules/{{ rule.id }}', 'rule')">Delete</button>
-                    {% endif %}
-                </td>
             </tr>
             {% endfor %}
             </tbody>
@@ -679,6 +694,48 @@ function ifaceGet(sel) {
 function ifaceSet(sel, str) {
     const want = (str || 'any').split(',').map(x => x.trim());
     Array.from(sel.options).forEach(o => { o.selected = want.includes(o.value) && o.value !== 'any'; });
+}
+
+function filterRules() {
+    const q = document.getElementById('rule-filter').value.trim().toLowerCase();
+    let shown = 0, total = 0;
+    document.querySelectorAll('#rules-table tbody tr').forEach(tr => {
+        total++;
+        const hit = !q || (tr.dataset.search || '').toLowerCase().includes(q);
+        tr.style.display = hit ? '' : 'none';
+        if (hit) shown++;
+    });
+    document.getElementById('rule-filter-count').textContent = q ? shown + ' of ' + total + ' rules' : '';
+}
+
+function ruleBody(r) {
+    return {
+        name: r.name, action: r.action, chain: r.chain, interface: r.interface,
+        interface_out: r.chain === 'forward' ? r.interface_out : null,
+        ip_version: r.ip_version, protocol: r.protocol, source: r.source, destination: r.destination, port: r.port,
+        schedule: r.schedule || null, description: r.description, gateway: r.gateway || null,
+        log: r.log, enabled: r.enabled,
+    };
+}
+async function toggleRule(id, box) {
+    box.disabled = true;
+    try {
+        const r = await api('GET', '/firewall/rules/' + id);
+        const b = ruleBody(r); b.enabled = box.checked;
+        await api('PUT', '/firewall/rules/' + id, b);
+        flash('Rule ' + (b.enabled ? 'enabled' : 'disabled') + ' and applied.', true);
+        setTimeout(() => location.reload(), 600);
+    } catch (e) { box.checked = !box.checked; box.disabled = false; flash(e.message, false); }
+}
+async function cloneRule(id) {
+    try {
+        const r = await api('GET', '/firewall/rules/' + id);
+        const b = ruleBody(r); b.name = r.name + '-copy';
+        const row = document.querySelector('#rules-table tr[data-rule-id="' + id + '"]');
+        const next = row && row.nextElementSibling;
+        if (next && next.dataset.ruleId) b.before = parseInt(next.dataset.ruleId, 10);
+        await run(api('POST', '/firewall/rules', b));
+    } catch (e) { flash(e.message, false); }
 }
 
 function moveRule(id, direction) { run(api('POST', '/firewall/rules/' + id + '/move', { direction })); }
