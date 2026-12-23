@@ -18,7 +18,7 @@ repository's own overlay (`gentoo/net-firewall/patronus/`), with USE flags
 selecting what is compiled in (see [AGENTS.md](AGENTS.md)). It is written in
 Rust and enforces its firewall with the kernel's nftables.
 
-Yearly **support plans for businesses** (best-effort email support, no SLA) are available: [errant.solutions/support/patronus/#plans](https://errant.solutions/support/patronus/#plans). A paid stable update channel is **planned after a stable 1.0** (the free channel stays complete).
+**Paid support plans** for businesses come with the stable 1.0 release; none are on sale before that, and until then help is by the public ways on the [support page](https://errant.solutions/support/#plans) and the issue tracker. A paid stable update channel is **planned after a stable 1.0** (the free channel stays complete).
 
 Patronus is under active development. This README only states what the
 product does today, and **every claim below is proven by a test that runs in
