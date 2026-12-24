@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   var P = PK, $ = P.$, $$ = P.$$, esc = P.esc, ic = P.ic, root = $('#sys'), SYS = window.SYS;
-  var S = { me: null, users: null, groups: null, servers: null, keys: null, ssh: null, web: null, tab: (location.hash || '#me').slice(1) };
+  var S = { me: null, users: null, groups: null, servers: null, keys: null, ssh: null, web: null, settings: null, tab: (location.hash || '#me').slice(1) };
   var ROLE = { admin: 'Administrator', operator: 'Operator', readonly: 'Read-only', 'read-only': 'Read-only' };
   var rk = function (r) { return String(r || '').toLowerCase().replace('-', ''); };
   var admin = false;
@@ -15,20 +15,20 @@
     return SYS.get('/api/auth/me').then(function (me) {
       S.me = me; admin = rk(me.role) === 'admin';
       var jobs = [soft('/api/system/users')];
-      if (admin) jobs.push(soft('/api/system/groups'), soft('/api/system/auth-servers'), soft('/api/system/api-keys'), soft('/api/system/ssh'), soft('/api/system/web'));
+      if (admin) jobs.push(soft('/api/system/groups'), soft('/api/system/auth-servers'), soft('/api/system/api-keys'), soft('/api/system/ssh'), soft('/api/system/web'), soft('/api/system/settings'));
       return Promise.all(jobs);
     }).then(function (a) {
-      S.users = a[0]; if (admin) { S.groups = a[1]; S.servers = a[2]; S.keys = a[3]; S.ssh = a[4]; S.web = a[5]; }
+      S.users = a[0]; if (admin) { S.groups = a[1]; S.servers = a[2]; S.keys = a[3]; S.ssh = a[4]; S.web = a[5]; S.settings = a[6]; }
       if (!admin) S.tab = 'me';
       SYS.loaded(root); draw();
     }, function (e) { SYS.err(root, e, load); });
   }
-  var TABS = [['me', 'Your account'], ['users', 'Accounts'], ['groups', 'Groups'], ['servers', 'External login'], ['keys', 'API keys'], ['ssh', 'SSH'], ['web', 'Web interface']];
+  var TABS = [['me', 'Your account'], ['users', 'Accounts'], ['groups', 'Groups'], ['servers', 'External login'], ['keys', 'API keys'], ['ssh', 'SSH'], ['web', 'Web interface'], ['signin', 'Sign-in rules']];
   function draw() {
     var tabs = admin ? '<div class="toolbar"><div class="seg" role="tablist">' + TABS.map(function (t) { return '<button role="tab" data-tab="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '" aria-selected="' + (S.tab === t[0]) + '" data-testid="tab-' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div></div>' : '';
     root.innerHTML = SYS.head('Users & access', admin ? 'Who can sign in, what they may do, and how this router can be reached.' : 'Your own sign-in: password and two-factor code.') + (admin ? '' : SYS.denyNote().replace('read-only: you can look at everything here but not change it.', 'limited to your own account: here you can change your password and your two-factor sign-in.')) + tabs + '<div id="pane"></div>';
     $$('[data-tab]', root).forEach(function (b) { b.onclick = function () { S.tab = b.dataset.tab; history.replaceState(null, '', '#' + S.tab); draw(); }; });
-    var pane = $('#pane', root), f = { me: me_, users: users_, groups: groups_, servers: servers_, keys: keys_, ssh: ssh_, web: web_ }[S.tab] || me_;
+    var pane = $('#pane', root), f = { me: me_, users: users_, groups: groups_, servers: servers_, keys: keys_, ssh: ssh_, web: web_, signin: signin_ }[S.tab] || me_;
     pane.innerHTML = f(); P.table.label(pane); wire(pane);
   }
 
@@ -176,6 +176,43 @@
     }, { testid: 'web-drawer' });
   }
 
+  /* ------------ sign-in rules (the settings database: auth.* and the default look) ------------ */
+  var SIGNIN = {
+    'auth.admin_groups': ['Administrator groups', 'System groups whose members are administrators. Never left empty: an empty list falls back to the default.'],
+    'auth.operator_groups': ['Operator groups', 'System groups whose members may change settings but not accounts.'],
+    'auth.readonly_groups': ['Read-only groups', 'System groups whose members may look but not change.'],
+    'auth.allow_root': ['Root may sign in', 'Let the root account sign in to this web page with its system password.'],
+    'auth.legacy_local_login': ['Local-account sign-in', 'Let accounts from before this release sign in (read-only).'],
+    'ui.default': ['Default look', 'Which interface people get on first sign-in: the new one or the classic one.']
+  };
+  var isBool = function (k) { return k === 'auth.allow_root' || k === 'auth.legacy_local_login'; };
+  var yes = function (v) { return /^(true|1|yes|on)$/i.test(String(v)); };
+  function sRows() { return ((S.settings && S.settings.settings) || []).filter(function (r) { return SIGNIN[r.key]; }); }
+  function signin_() {
+    var rows = sRows(); if (!rows.length) return '<div class="card">' + P.empty('alert', 'Sign-in settings are not available', '') + '</div>';
+    return SYS.card('lock', 'Who may sign in, and as what', '', '<div class="tw"><table class="stack" data-testid="signin-table"><thead><tr><th>Setting</th><th>Value</th><th>Last changed</th><th></th></tr></thead><tbody>' + rows.map(function (r) {
+      var v = isBool(r.key) ? (yes(r.value) ? 'yes' : 'no') : (r.value ? esc(r.value) : '<span class="faint">(default: ' + esc(r.default) + ')</span>');
+      return '<tr data-key="' + esc(r.key) + '"><td><b>' + esc(SIGNIN[r.key][0]) + '</b><div class="faint" style="font-size:12px">' + esc(SIGNIN[r.key][1]) + '</div></td><td class="mono">' + v + '</td><td>' + (r.changed_by ? esc(r.changed_by) + '<div class="faint" style="font-size:12px">' + esc(SYS.when(r.changed_at)) + '</div>' : '<span class="faint">never (' + esc(r.source) + ')</span>') + '</td><td class="acts"><button class="btn sm" data-act="set-edit" data-id="' + esc(r.key) + '" data-testid="set-edit-' + esc(r.key) + '">Change</button> <button class="btn sm ghost" data-act="set-hist" data-id="' + esc(r.key) + '">History</button></td></tr>';
+    }).join('') + '</tbody></table></div><div class="hint" style="margin-top:8px">Every change is recorded with who made it and the old value, and can be put back from History. Changes apply at once.</div>');
+  }
+  function setEdit(key) {
+    var r = sRows().filter(function (x) { return x.key === key; })[0]; if (!r) return;
+    var ctl = isBool(key)
+      ? '<label class="row" style="gap:8px"><input type="checkbox" id="st-v"' + (yes(r.value) ? ' checked' : '') + '> ' + esc(SIGNIN[key][0]) + '</label>'
+      : (key === 'ui.default' ? '<select class="in" id="st-v">' + SYS.opts([['', 'Built-in default'], ['v2', 'New interface'], ['v1', 'Classic interface']], r.value) + '</select>' : '<input class="in full mono" id="st-v" value="' + esc(r.value) + '" placeholder="' + esc(r.default) + '">');
+    var h = SYS.drawer(SIGNIN[key][0], SYS.field(SIGNIN[key][0], ctl, esc(SIGNIN[key][1]) + (isBool(key) ? '' : ' Default: ' + esc(r.default) + '.'), 'st-v'), 'Save', function () {
+      var el = $('#st-v', h.el), v = el.type === 'checkbox' ? (el.checked ? 'true' : 'false') : el.value.trim();
+      return SYS.send('PUT', '/api/system/settings/' + encodeURIComponent(key), { value: v }, 'the setting').then(function () { P.toast('Saved'); load(); });
+    }, { testid: 'set-drawer' });
+  }
+  function setHist(key) {
+    SYS.get('/api/system/settings/' + encodeURIComponent(key) + '/history', 'the history').then(function (d) {
+      var l = d.history || [];
+      var h = SYS.drawer('History: ' + SIGNIN[key][0], l.length ? '<div class="tw"><table class="stack"><thead><tr><th>When</th><th>Who</th><th>From</th><th>To</th><th></th></tr></thead><tbody>' + l.map(function (x) { return '<tr><td>' + esc(SYS.when(x.changed_at)) + '</td><td>' + esc(x.changed_by) + '<div class="faint" style="font-size:12px">' + esc(x.source) + '</div></td><td class="mono">' + esc(x.old_value == null ? '(default)' : x.old_value) + '</td><td class="mono">' + esc(x.new_value == null ? '(default)' : x.new_value) + '</td><td class="acts"><button class="btn sm" data-rev="' + x.id + '">Put back &quot;from&quot;</button></td></tr>'; }).join('') + '</tbody></table></div>' : '<p class="muted">Never changed: the built-in default applies.</p>', 'Close', function () {}, { testid: 'set-hist' });
+      $$('[data-rev]', h.el).forEach(function (b) { b.onclick = function () { SYS.send('POST', '/api/system/settings/' + encodeURIComponent(key) + '/revert', { id: +b.dataset.rev }, 'the revert').then(function () { P.toast('Put back'); load(); }, SYS.fail); }; });
+    }, SYS.fail);
+  }
+
   function wire(el) {
     el.onclick = function (e) {
       var b = e.target.closest('[data-act]'); if (!b) return; var a = b.dataset.act, id = b.dataset.id;
@@ -190,6 +227,7 @@
       else if (a === 'srv-del') P.confirm({ title: 'Delete this server?', body: 'People who sign in through it can no longer do so. Their accounts stay (disable or delete them under Accounts).', danger: true, ok: 'Delete' }).then(function (y) { if (y) SYS.send('DELETE', '/api/system/auth-servers/' + id, null, 'the delete').then(function () { load(); }, SYS.fail); });
       else if (a === 'key-add') keyForm();
       else if (a === 'key-del') P.confirm({ title: 'Revoke ' + b.dataset.name + '?', body: 'Anything that uses this key stops working at once.', danger: true, ok: 'Revoke' }).then(function (y) { if (y) SYS.send('DELETE', '/api/system/api-keys/' + id, null, 'the revoke').then(function () { P.toast('Revoked'); load(); }, SYS.fail); });
+      else if (a === 'set-edit') setEdit(id); else if (a === 'set-hist') setHist(id);
       else if (a === 'ssh-edit') sshForm(); else if (a === 'web-edit') webForm();
     };
   }
