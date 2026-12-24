@@ -50,7 +50,10 @@ impl BuildInfo {
 
     /// Build time as Pacific text for our own reports, `unknown` when the build gave none.
     pub fn built_pacific(&self) -> String {
-        match self.built_epoch.and_then(|e| Utc.timestamp_opt(e, 0).single()) {
+        match self
+            .built_epoch
+            .and_then(|e| Utc.timestamp_opt(e, 0).single())
+        {
             Some(t) => pacific(t),
             None => "unknown".to_string(),
         }
@@ -103,7 +106,9 @@ pub fn fill_markers(html: &str) -> String {
         .replace("@PATRONUS_COMMIT@", b.commit_short())
         .replace(
             "@PATRONUS_BUILD_EPOCH@",
-            &b.built_epoch.map(|e| e.to_string()).unwrap_or_else(|| "unknown".into()),
+            &b.built_epoch
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "unknown".into()),
         )
 }
 
@@ -121,8 +126,15 @@ pub fn pacific(t: DateTime<Utc>) -> String {
     // DST starts 02:00 PST (10:00 UTC) and ends 02:00 PDT (09:00 UTC)
     let start = nth_sunday(3, 2).and_hms_opt(10, 0, 0).unwrap().and_utc();
     let end = nth_sunday(11, 1).and_hms_opt(9, 0, 0).unwrap().and_utc();
-    let (off, name) = if t >= start && t < end { (-7, "PDT") } else { (-8, "PST") };
-    format!("{} {name}", (t + Duration::hours(off)).format("%Y-%m-%d %H:%M"))
+    let (off, name) = if t >= start && t < end {
+        (-7, "PDT")
+    } else {
+        (-8, "PST")
+    };
+    format!(
+        "{} {name}",
+        (t + Duration::hours(off)).format("%Y-%m-%d %H:%M")
+    )
 }
 
 #[cfg(test)]
@@ -156,13 +168,20 @@ mod tests {
             b.line("patronus"),
             "patronus 0.3.0 (unknown, built unknown, commit unknown)"
         );
-        assert!(b.release_file("Patronus").contains("PATRONUS_COMMIT=unknown"));
+        assert!(b
+            .release_file("Patronus")
+            .contains("PATRONUS_COMMIT=unknown"));
         assert_eq!(b.json()["built_epoch"], Value::Null);
     }
 
     #[test]
     fn full_line_and_release_file() {
-        let b = BuildInfo::from_parts("0.3.0", "0123456789abcdef0123456789abcdef01234567", "1798081440", "release");
+        let b = BuildInfo::from_parts(
+            "0.3.0",
+            "0123456789abcdef0123456789abcdef01234567",
+            "1798081440",
+            "release",
+        );
         assert_eq!(
             b.line("patronus"),
             "patronus 0.3.0 (release, built 2026-12-23 19:04 PST, commit 01234567)"

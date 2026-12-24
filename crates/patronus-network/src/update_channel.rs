@@ -83,7 +83,10 @@ pub fn daily_atoms(repo_location: &Path) -> Vec<String> {
         .flatten()
         .filter_map(|e| {
             let n = e.file_name().to_string_lossy().into_owned();
-            let ver = n.strip_suffix(".ebuild")?.strip_prefix("patronus-")?.to_string();
+            let ver = n
+                .strip_suffix(".ebuild")?
+                .strip_prefix("patronus-")?
+                .to_string();
             let (_, p) = ver.split_once("_p")?;
             p.starts_with(|c: char| c.is_ascii_digit())
                 .then(|| format!("={PACKAGE}-{ver}"))
@@ -415,16 +418,30 @@ mod tests {
         }
         let daily = "=net-firewall/patronus-0.3.0_p202612231200".to_string();
         let rc = "=net-firewall/patronus-0.3.1_rc1".to_string();
-        assert_eq!(masked_atoms(&repo, Channel::Stable), vec![daily.clone(), rc]);
+        assert_eq!(
+            masked_atoms(&repo, Channel::Stable),
+            vec![daily.clone(), rc]
+        );
         assert_eq!(masked_atoms(&repo, Channel::Testing), vec![daily]);
         assert!(masked_atoms(&repo, Channel::Daily).is_empty());
         assert!(masked_atoms(&repo, Channel::Development).is_empty());
         // the post-sync script gives testing the same daily-only mask
         let etc = d.path().join("etc");
-        let paths = PortagePaths { etc_portage: etc.clone() };
+        let paths = PortagePaths {
+            etc_portage: etc.clone(),
+        };
         let sh = prerelease_mask_script(&settings(Channel::Testing, &repo), &paths);
-        assert!(std::process::Command::new("sh").arg("-c").arg(&sh).status().unwrap().success());
-        let got = std::fs::read_to_string(etc.join("package.mask/patronus-channel-prerelease")).unwrap();
-        assert!(got.contains("0.3.0_p202612231200") && !got.contains("rc1"), "{got}");
+        assert!(std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&sh)
+            .status()
+            .unwrap()
+            .success());
+        let got =
+            std::fs::read_to_string(etc.join("package.mask/patronus-channel-prerelease")).unwrap();
+        assert!(
+            got.contains("0.3.0_p202612231200") && !got.contains("rc1"),
+            "{got}"
+        );
     }
 }

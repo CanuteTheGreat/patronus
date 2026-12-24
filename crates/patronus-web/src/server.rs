@@ -158,7 +158,13 @@ pub fn cli_flags(args: &[String]) -> Option<(String, i32)> {
     let first = args.first()?;
     match first.as_str() {
         "-h" | "--help" => Some((help_text(), 0)),
-        "-V" | "--version" => Some((format!("{}\n", patronus_core::buildinfo::current().line("patronus-web")), 0)),
+        "-V" | "--version" => Some((
+            format!(
+                "{}\n",
+                patronus_core::buildinfo::current().line("patronus-web")
+            ),
+            0,
+        )),
         other => Some((
             format!(
                 "patronus-web: unexpected argument '{other}'\n\n{}",
@@ -193,7 +199,10 @@ PATRONUS_TLS_HOSTNAME (names in a generated certificate), RUST_LOG.
 Ports below 1024 need CAP_NET_BIND_SERVICE (the shipped OpenRC script and
 systemd unit grant it); a listener that cannot be bound is logged and skipped.
 "#
-    .replace("@VER@", &patronus_core::buildinfo::current().line("patronus-web"))
+    .replace(
+        "@VER@",
+        &patronus_core::buildinfo::current().line("patronus-web"),
+    )
 }
 
 #[cfg(test)]
