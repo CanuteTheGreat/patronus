@@ -1,0 +1,21 @@
+{
+ "_comment": "Published images the upgrade-path test installs before it updates with Portage. Nothing here is built for the test. 'sha256' pins the exact bytes; 'signed_sha256_url' + 'signature_url' (OpenPGP, keys/release-signing.asc) let a ROLLING asset (the daily pre-release is replaced in place by every nightly) move on: a new file is accepted only when the release key signed its sha256, and the run says so. An asset whose bytes match neither the pin nor its signature fails the run (the openrc x86_64 daily of 2026-12-18 is exactly that: replaced after it was signed).",
+ "previous": {
+  "what": "the previous published nightly (rolling 'daily' pre-release on the public GitHub mirror), server systemd x86_64",
+  "url": "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-systemd-daily-x86_64.iso",
+  "sha256": "a3d85178f707b90eff7ed5e6bbf1a79b2ab957724a08c70805445567da71294e",
+  "signed_sha256_url": "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-systemd-daily-x86_64.iso.sha256",
+  "signature_url": "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-systemd-daily-x86_64.iso.sha256.asc",
+  "init": "systemd"
+ },
+ "oldest": {
+  "what": "the oldest version still in use: v0.2.0, the only stable release (2026-10-30), x86_64 openrc. RED UNTIL REPAIRED: its x86_64 ISO on Forgejo is a corrupt file (zeros where the ISO9660 header belongs); the next-oldest x86_64 images (iso-2026.10.27, the Forgejo daily of 2026-11-04) do not boot to the installer under the current harness (GRUB's menu stays up after hotkey 4)",
+  "url": "https://git.canutethegreat.com/CanuteTheGreat/patronus/releases/download/v0.2.0/patronus-v0.2.0-x86_64.iso",
+  "sha256": "7b220db2643437dc944ca1ddd174a1b1c26c4bbd7fdfd67529e583191503f089",
+  "init": "openrc",
+  "media": "usb",
+  "pin_note": "the pin is the sha256 of the bytes served today; the release's own .sha256 says a0f4a44875f43d19a0ee889520c46c49d25f204b3b71cec8ae92257627afdd87 and matches neither them nor a valid ISO. When the owner re-publishes a good ISO, put its sha256 here",
+  "skip_if_unpublishable": true,
+  "owner": "live-iso publisher (re-publish a good v0.2.0 x86_64 ISO and its sha256)"
+ }
+}

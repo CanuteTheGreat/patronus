@@ -21,6 +21,12 @@ if [[ -f $work/checks.log ]]; then
     done < "$work/checks.log"
 fi
 if (( exit_code != 0 )); then
-    echo "Upgrade proof failed. Installer and Portage logs are in $work." >&2
+    echo "Upgrade proof failed. Installer and Portage logs are in $work; their tails follow." >&2
+    for f in install.log sync.log plan.log emerge.log fault-emerge.log; do
+        [[ -s $work/$f ]] || continue
+        printf '::group::%s (last 60 lines)\n' "$f" >&2
+        tail -n 60 "$work/$f" >&2
+        printf '::endgroup::\n' >&2
+    done
 fi
 exit "$exit_code"

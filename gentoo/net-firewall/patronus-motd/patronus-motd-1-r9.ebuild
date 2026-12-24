@@ -16,6 +16,10 @@ KEYWORDS="amd64 arm64 riscv"
 # -r3: the console menu's network pieces reach installed boxes through this normal emerge (no new image): files/net/{netdiag,netfix,consolemenu}.py
 # are byte-identical to gentoo/live-iso/common/overlay/usr/lib/live-installer/liveinst/ (project/tests/test_patronus_netfix.py fails when they
 # differ) plus the live-netfix boot service (OpenRC script + systemd unit), enabled in pkg_postinst. Port probes, option 2 that sticks, option 16.
+# -r9 also ships netlayout.py: consolemenu.py imports it (since the Horcrux sync that made the management link a bond/VLAN layout) and -r8 did not
+# ship it, so every box updated with `emerge @world` booted with live-netfix.service failed and the console menu dead (ImportError: cannot import
+# name 'netlayout'). Found by ci/upgrade-path (previous published nightly -> @world); test_patronus_netfix.py now checks that every liveinst module
+# the shipped files import is shipped too.
 RDEPEND="net-misc/openssh sys-apps/coreutils sys-apps/gawk sys-apps/iproute2"
 
 src_install() {
@@ -34,7 +38,7 @@ src_install() {
 	# /etc/motd is never emptied on a systemd full-tier system (installed-firstrun issue-live-and-motd-empty).
 	# network safety net + console menu (see -r3 above); the installer's other modules stay as the image shipped them
 	insinto /usr/lib/live-installer/liveinst
-	doins "${FILESDIR}"/net/netdiag.py "${FILESDIR}"/net/netfix.py "${FILESDIR}"/net/consolemenu.py
+	doins "${FILESDIR}"/net/netdiag.py "${FILESDIR}"/net/netfix.py "${FILESDIR}"/net/netlayout.py "${FILESDIR}"/net/consolemenu.py
 	newinitd "${FILESDIR}/net/live-netfix.initd" live-netfix
 	insinto /usr/lib/systemd/system
 	doins "${FILESDIR}/net/live-netfix.service"

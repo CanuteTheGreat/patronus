@@ -92,14 +92,19 @@ no_ft() { R '! grep -rqsE "^(ieee80211r=|mobility_domain=|wpa_key_mgmt=.*FT-)" /
 # BEFORE authenticating (ssh at LogLevel INFO prints it even though the attempt then fails), the live message of an interactive login
 # (facts read at login, nothing baked: no <this-ip>, no install date, no 8443 guess), /etc/issue written at boot
 BANNER='Authorized use only. Activity on this system is logged and monitored.'
+# TCG sshd can miss the 10 s banner window right after a boot's heavy checks (nightly 9221: "Connection timed out during
+# banner exchange" on both attempts of boot 2); retry only that transport error, never the assertion on the content
+ssh_retry() { local i o rc; for i in 1 2 3 4; do o=$("$@" 2>&1); rc=$?
+    case "$o" in *"timed out during banner exchange"*|*"Connection timed out"*|*"Connection reset"*|*"Connection closed by"*) sleep 15; continue;; esac
+    printf '%s\n' "$o"; return $rc; done; printf '%s\n' "$o"; return $rc; }
 motd_banner() {
-  [ "$(R 'cat /etc/issue.net')" = "$BANNER" ] || { echo "/etc/issue.net: $(R 'cat /etc/issue.net')"; return 1; }
-  sd=$(R '/usr/sbin/sshd -T -f /etc/ssh/sshd_config 2>&1' | tr 'A-Z' 'a-z')
+  [ "$(ssh_retry ssh "${SSHO[@]}" -o ConnectTimeout=60 -p $RP root@127.0.0.1 'cat /etc/issue.net')" = "$BANNER" ] || { echo "/etc/issue.net: $(R 'cat /etc/issue.net')"; return 1; }
+  sd=$(ssh_retry ssh "${SSHO[@]}" -o ConnectTimeout=60 -p $RP root@127.0.0.1 '/usr/sbin/sshd -T -f /etc/ssh/sshd_config 2>&1' | tr 'A-Z' 'a-z')
   case "$sd" in *"banner /etc/issue.net"*) ;; *) echo "sshd -T has no 'banner /etc/issue.net'"; return 1;; esac
-  pre=$(ssh -o LogLevel=INFO -o BatchMode=yes -o PreferredAuthentications=none -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p $RP root@127.0.0.1 true 2>&1 </dev/null)
+  pre=$(ssh_retry ssh -o LogLevel=INFO -o BatchMode=yes -o ConnectTimeout=60 -o PreferredAuthentications=none -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p $RP root@127.0.0.1 true </dev/null)
   case "$pre" in *"$BANNER"*) ;; *) echo "no banner before login: $pre"; return 1;; esac
   # stdin stays open while the (TCG-slow) login shell reads /etc/profile: an immediate EOF closes the session before the message is printed
-  li=$( { sleep 25; echo exit; } | ssh -tt "${SSHO[@]}" -p $RP root@127.0.0.1 2>&1 | tr -d '\r')
+  li=$( { sleep 25; echo exit; } | ssh -tt "${SSHO[@]}" -o ConnectTimeout=60 -p $RP root@127.0.0.1 2>&1 | tr -d '\r')
   for want in "Patronus embedded tier" "Version : build " "Role    :" "Web UI  : https://" "$BANNER"; do
     case "$li" in *"$want"*) ;; *) echo "login message lacks '$want': [$li]"; echo "diag: $(R 'sh -lic exit 2>&1 | head -5; ls -l /etc/profile /etc/profile.d /usr/libexec/patronus/motd 2>&1; /usr/libexec/patronus/motd motd 2>&1 | head -4' 2>&1)"; return 1;; esac
   done
