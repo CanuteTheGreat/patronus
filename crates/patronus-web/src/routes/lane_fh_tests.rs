@@ -1745,7 +1745,7 @@ async fn update_channel_is_typed_validated_and_admin_only() {
         b["effective"]["overlay_uri"],
         patronus_config::updates::DEFAULT_OVERLAY_URI
     );
-    assert_eq!(b["channels"].as_array().unwrap().len(), 4);
+    assert_eq!(b["channels"].as_array().unwrap().len(), 3);
     for bad in [
         json!({"channel": "nightly"}),
         json!({"overlay_uri": "ftp://example.org/x"}),

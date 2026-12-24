@@ -57,8 +57,7 @@ source, `crates/patronus-core/build.rs`, fed by `ci/buildinfo.sh`). A value the 
 
 Version numbers: a release is `X.Y.Z`. A daily build of main is named after the release it follows plus a stamp
 (`X.Y.Z_pYYYYMMDDHHMM` as a Gentoo version), so it sorts above that release and below the next one: a system on a daily
-build updates to the next release without a downgrade, and a system on a release is never offered a daily build
-unless it chose the daily channel.
+build updates to the next release without a downgrade.
 
 ## Release cadence
 
@@ -92,9 +91,8 @@ product site's download section; the signing key is `keys/release-signing.asc` i
 
   | Channel | Gets |
   |---|---|
-  | `stable` (default) | tagged releases only: pre-release ebuilds (`_alpha`, `_beta`, `_pre`, `_rc`), daily builds (`_p<stamp>`) and the live ebuild are masked |
-  | `testing` | tagged releases and release candidates (daily builds are masked) |
-  | `daily` | the published daily builds (`X.Y.Z_pSTAMP`) and every release; test builds, chosen on purpose |
+  | `stable` (default) | tagged releases only: pre-release ebuilds (`_alpha`, `_beta`, `_pre`, `_rc`) and the live ebuild are masked |
+  | `testing` | tagged releases and release candidates |
   | `development` | the live ebuild `net-firewall/patronus-9999`, built from `main` at every update |
 
   Updates come from the Patronus overlay, published by CI from the `gentoo/` directory of this repository
