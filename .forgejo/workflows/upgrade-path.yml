@@ -6,8 +6,8 @@ name: Patronus Full update and rollback
 # Nothing is built for this: the baseline images are the published ones named (and sha256-pinned) in
 # ci/upgrade-path/baselines.json.
 #   previous  the previous published nightly (rolling `daily` pre-release, systemd x86_64)
-#   oldest    the oldest version still in use: v0.2.0, the only stable release ever published (openrc x86_64). RED until its x86_64 ISO is
-#             re-published: the file on Forgejo is corrupt (fetch-baseline.sh says so in two minutes, nothing is installed)
+#   oldest    the oldest version still in use: v0.2.0, the only stable release ever published (openrc x86_64). SKIPPED (warning, not a pass) until a good x86_64
+#             ISO is re-published: the Forgejo file is corrupt, bug owned by the live-iso publisher
 # Schedule only (no push trigger): one run a night. 05:37 UTC = 21:37 PST: after the evening vmtest (17:40 UTC) and the site deploys
 # (18:30 and 03:30 UTC), before kernel-track (09:23) and the image nightlies (Horcrux 09:17-15:17 UTC, Patronus 10:30 and 10:45). Runs on the kvm-x86_64 lane, one baseline after the other: the update recompiles the ZFS kernel modules in the guest,
 # so expect 1.5 to 2.5 h per baseline.
@@ -59,6 +59,12 @@ jobs:
           set -euo pipefail
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          bash ci/upgrade-path/fetch-baseline.sh "$BASELINE" "$work/baseline.iso"
+          rc=0
+          bash ci/upgrade-path/fetch-baseline.sh "$BASELINE" "$work/baseline.iso" || rc=$?
+          if [ "$rc" = 3 ]; then
+            echo "::warning::SKIPPED baseline $BASELINE: its published image is unusable (see the line above). NOT a pass: this baseline is uncovered until the live-iso publisher re-publishes a good image."
+            exit 0
+          fi
+          [ "$rc" = 0 ] || exit "$rc"
           set -a; . "$work/baseline.iso.env"; set +a
           bash ci/upgrade-path/run-upgrade-audit.sh "$work/baseline.iso" "$work/proof"
