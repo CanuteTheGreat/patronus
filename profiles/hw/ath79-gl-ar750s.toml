@@ -76,8 +76,8 @@ margin_kib     = 192     # must stay free for growth between releases. 256 -> 19
                          # 320 KiB in one day (nightly 58997 red); it is now a Cargo feature the NOR build leaves out, and the goal is 600 KiB free (docs 6k)
 # systemd does not fit the 16 MiB NOR and is not built for it (assemble.sh refuses NOR_PROFILE + systemd; nor-ci.sh measures it only for the trend):
 # measured 2026-12-24, kernel 3008 + root 13184 + settings 1024 KiB = 17216 of 16000 KiB, 1216 KiB over (1408 KiB with the 192 KiB margin).
-# The OpenRC NOR root is the NOR product; systemd is offered on the NAND image of the same board. Informational, not a gate:
-systemd_nor_free_kib = -1216
+# The OpenRC NOR root is the NOR product; systemd is offered on the NAND image of the same board. Informational, not a gate (recorded overage, KiB free; the NOR systemd image is not built at all):
+systemd_known_free_kib = -1216
 
 [status]
 level          = "tested"
