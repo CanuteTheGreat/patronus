@@ -11,3 +11,7 @@ usr/sbin/ubiupdatevol
 usr/sbin/ubinfo
 usr/sbin/nanddump
 usr/sbin/nandwrite
+usr/sbin/mkfs.jffs2
+usr/lib/libz.so*
+usr/sbin/lsmtd
+usr/sbin/mtdpart
