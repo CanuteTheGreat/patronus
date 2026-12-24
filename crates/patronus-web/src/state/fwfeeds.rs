@@ -205,24 +205,52 @@ impl FirewallManager {
             .load_system_config(feeds::CFG_LOG_DEFAULT_DENY)
             .await
             .map_err(Self::e)?
-            .map(|v| v == "1")
-            .unwrap_or(false))
+            .map(|v| v != "0")
+            .unwrap_or(true))
+    }
+
+    /// Packets per second of default-deny logging that reach the log.
+    pub async fn log_default_deny_rate(&self) -> anyhow::Result<u32> {
+        Ok(self
+            .store
+            .load_system_config(feeds::CFG_LOG_DEFAULT_DENY_RATE)
+            .await
+            .map_err(Self::e)?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(5))
     }
 
     /// Log (rate limited) what the default policy drops.
-    pub async fn set_log_default_deny(&self, on: bool) -> anyhow::Result<()> {
+    pub async fn set_log_default_deny(&self, on: bool, rate: Option<u32>) -> anyhow::Result<()> {
         let _g = self.edit.lock().await;
         let old = self.log_default_deny().await?;
+        let old_rate = self
+            .store
+            .load_system_config(feeds::CFG_LOG_DEFAULT_DENY_RATE)
+            .await
+            .map_err(Self::e)?;
         self.snapshot("default-deny logging".into()).await?;
         self.store
             .save_system_config(feeds::CFG_LOG_DEFAULT_DENY, if on { "1" } else { "0" })
             .await
             .map_err(Self::e)?;
+        if let Some(r) = rate {
+            self.store
+                .save_system_config(feeds::CFG_LOG_DEFAULT_DENY_RATE, &r.to_string())
+                .await
+                .map_err(Self::e)?;
+        }
         if let Err(e) = self.push().await {
             let _ = self
                 .store
                 .save_system_config(feeds::CFG_LOG_DEFAULT_DENY, if old { "1" } else { "0" })
                 .await;
+            if let Some(o) = old_rate {
+                let _ = self
+                    .store
+                    .save_system_config(feeds::CFG_LOG_DEFAULT_DENY_RATE, &o)
+                    .await;
+            }
             return Err(e);
         }
         self.audit(

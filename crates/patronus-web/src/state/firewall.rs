@@ -1607,6 +1607,25 @@ pub fn spawn_schedule_task(fw: Arc<FirewallManager>) {
     });
 }
 
+/// Firewall applier of the staged-apply shadow run: changes nothing, anywhere.
+pub struct DryApplier;
+
+#[async_trait::async_trait]
+impl Applier for DryApplier {
+    fn name(&self) -> &'static str {
+        "firewall"
+    }
+    fn phase(&self) -> patronus_config::Phase {
+        patronus_config::Phase::Firewall
+    }
+    async fn apply(&self, _s: &ConfigStore) -> patronus_core::Result<patronus_config::ApplyReport> {
+        Ok(Default::default())
+    }
+    async fn render(&self, _s: &ConfigStore) -> patronus_core::Result<String> {
+        Ok(String::new())
+    }
+}
+
 /// Applier that changes nothing (tests that only exercise HTTP/auth).
 #[cfg(test)]
 pub(crate) struct NoopApplier;
@@ -1684,6 +1703,7 @@ mod tests {
             ip_version: None,
             gateway: None,
             before: None,
+            expires_in: None,
         }
     }
 
@@ -1818,10 +1838,10 @@ mod tests {
             .map(|(_, _, _, s)| s)
             .collect();
         for want in [
-            "before create firewall rule",
-            "before update firewall rule",
-            "before create NAT rule",
-            "before delete NAT rule",
+            "create firewall rule",
+            "update firewall rule",
+            "create NAT rule",
+            "delete NAT rule",
         ] {
             assert!(
                 summaries.iter().any(|s| s.starts_with(want)),
@@ -2259,7 +2279,35 @@ mod tests {
             .args(["list", "table", "inet", "patronus"])
             .output()
             .expect("nft list table");
-        String::from_utf8_lossy(&out.stdout).into_owned()
+        // rules carry a hit counter and a machine tag (`counter packets 0 bytes 0 ... "name #r12"`):
+        // these tests look at the rule as written
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.lines()
+            .map(|l| {
+                let mut l = l.to_string();
+                if let Some(i) = l.find(" counter packets ") {
+                    let rest = &l[i + 1..];
+                    let end = rest
+                        .find(" bytes ")
+                        .map(|b| {
+                            let after = &rest[b + 7..];
+                            b + 7
+                                + after
+                                    .find(|c: char| !c.is_ascii_digit())
+                                    .unwrap_or(after.len())
+                        })
+                        .unwrap_or(0);
+                    l.replace_range(i..i + 1 + end, "");
+                }
+                if let Some(i) = l.rfind(" #") {
+                    if l.ends_with('"') {
+                        l.replace_range(i..l.len() - 1, "");
+                    }
+                }
+                l
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     async fn real() -> (FirewallManager, Arc<ConfigStore>) {

@@ -330,6 +330,12 @@ async fn real_alert_reaches_webhook_ntfy_and_mail_sinks() {
     s.snapshot("web", "baseline").await.unwrap();
     let mut w = Watcher::new(state.clone());
     assert!(w.tick().await.is_empty(), "first look is the baseline");
+    // a generation records a state: the store must really differ from the baseline
+    state
+        .config_store
+        .save_system_config("test.alert_proof", "changed")
+        .await
+        .unwrap();
     state
         .config_store
         .snapshot("web", "before alert proof")

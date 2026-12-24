@@ -12,6 +12,9 @@ pub mod config_merge_files;
 pub mod dashboard;
 pub mod declarative;
 pub mod defaults;
+pub mod gendiff;
+pub mod generations;
+pub mod genfile;
 pub mod hasync;
 pub mod logview;
 pub mod mgmt;
@@ -25,7 +28,9 @@ pub mod store;
 pub mod updates;
 pub mod webui;
 
-pub use applier::{Applier, ApplierOutcome, ApplierRegistry, ApplyReport, ApplyRunReport, Phase};
+pub use applier::{
+    Applier, ApplierOutcome, ApplierRegistry, ApplyReport, ApplyRunReport, DryGuard, Phase,
+};
 pub use apply::{
     ApplyEngine, ApplyResult, ChangeOp, ConfigChange, ConfigSnapshot, DiffResult, StateManager,
 };

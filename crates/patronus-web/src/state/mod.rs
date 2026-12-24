@@ -21,8 +21,11 @@ pub mod certs;
 #[cfg(feature = "dns")]
 pub mod dnsfilter;
 pub mod firewall;
+pub mod fwexpiry;
 pub mod fwfeeds;
+pub mod fwhits;
 pub mod fwlog;
+pub mod fwtrace;
 #[cfg(feature = "ha")]
 pub mod ha_maint;
 #[cfg(feature = "ha")]
@@ -41,6 +44,7 @@ pub mod segmentation;
 #[cfg(feature = "wifi-ap")]
 pub mod segmentation_wifi;
 pub mod speedtest;
+pub mod staged;
 pub mod stats;
 pub mod system;
 pub mod telemetry;
@@ -99,6 +103,9 @@ impl AppState {
         config_store: Arc<ConfigStore>,
         firewall_applier: Arc<dyn Applier>,
     ) -> anyhow::Result<Self> {
+        // a dry-run scope (staged-change review) reaches no applier, whatever was passed in
+        let firewall_applier: Arc<dyn Applier> =
+            Arc::new(patronus_config::DryGuard(firewall_applier));
         let tunnels = Arc::new(TunnelsManager::new(
             config_store.clone(),
             firewall_applier.clone(),
@@ -241,6 +248,10 @@ pub async fn startup(db: Option<std::path::PathBuf>) -> anyhow::Result<AppState>
     fwfeeds::spawn_feed_task(state.firewall.clone());
     // NFLOG collector behind the firewall log viewer
     fwlog::spawn_collector(state.firewall.clone());
+    // hit counters per rule (cumulative, with the time of the last hit)
+    fwhits::spawn_sampler(state.config_store.clone());
+    // rules that remove themselves after a time
+    fwexpiry::spawn(state.clone());
     // device segmentation: parental time limits + the time's-up page, DNS query log
     #[cfg(feature = "segmentation")]
     {
