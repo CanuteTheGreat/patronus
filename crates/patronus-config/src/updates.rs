@@ -72,7 +72,7 @@ impl Channel {
         match s.trim().to_ascii_lowercase().as_str() {
             "stable" | "release" => Some(Channel::Stable),
             "testing" | "rc" => Some(Channel::Testing),
-            "daily" | "nightly" => Some(Channel::Daily),
+            "daily" => Some(Channel::Daily),
             "development" | "devel" | "dev" | "live" => Some(Channel::Development),
             _ => None,
         }
