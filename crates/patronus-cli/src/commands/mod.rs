@@ -41,6 +41,7 @@ pub mod status;
 pub mod tunnel;
 pub mod udprelay;
 pub mod update;
+pub mod update_settings;
 pub mod users;
 pub mod validate;
 pub mod web;

@@ -193,6 +193,7 @@ fi
 LOG_INIT=openrc; [ -z "${SYSTEMD_TREE:-}" ] || LOG_INIT=systemd
 sh "$HERE/../../embedded-common/install-boot-logs" "$R" "$LOG_INIT"
 sh "$HERE/../../embedded-common/install-health" "$R" "$LOG_INIT"
+sh "$HERE/../../embedded-common/install-update" "$R" "$LOG_INIT"
 sh "$HERE/../../embedded-common/install-motd" "$R" "$LOG_INIT"
 sh "$HERE/../../embedded-common/install-rustinion" "$R" "$LOG_INIT"
 # busybox applet links for every applet the image has no real tool for (ash runs what PATH finds:
@@ -236,6 +237,7 @@ rm -rf "$R/var/run"; ln -s ../run "$R/var/run"   # FHS; the systemd variant's dn
 cat > "$R/etc/patronus-release" <<EOF
 $(PB_ROOT=$HERE/../../.. pb_release_lines "$HERE/../../..")
 PATRONUS_TIER=embedded
+$([ -z "${NOR_PROFILE:-}" ] || echo ROOT_PROFILE=nor)
 ETPH=$ETPH_VERSION
 BOARD=$HW_DEVICE_OPENWRT_BOARD
 BUILD=$TAG

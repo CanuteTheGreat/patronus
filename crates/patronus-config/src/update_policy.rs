@@ -1293,6 +1293,85 @@ mod tests {
         assert_eq!(load_status(&store).await, s);
     }
 
+    /// The vectors the small routers' shell port (ci/embedded-common/update-pick.awk) is tested with: the same file, so the
+    /// two implementations cannot drift apart.
+    #[test]
+    fn shell_vectors_match() {
+        let text = include_str!("../../../ci/embedded-common/tests/update-vectors.tsv");
+        let mut n = 0;
+        let mut bad: Vec<String> = Vec::new();
+        for line in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+            let f: Vec<&str> = line.split('|').collect();
+            n += 1;
+            match f[0] {
+                "ver" => match (Version::parse(f[1]), f[2]) {
+                    (Some(v), "ok") => {
+                        assert_eq!(v.to_string(), f[3], "{line}");
+                        assert_eq!(v.series(), f[4], "{line}");
+                        assert_eq!(v.track().as_str(), f[5], "{line}");
+                    }
+                    (None, "bad") => {}
+                    (r, _) => panic!("{line}: parsed as {r:?}"),
+                },
+                "cmp" => {
+                    let o = v(f[1]).cmp(&v(f[2]));
+                    let want = match f[3] {
+                        "lt" => Ordering::Less,
+                        "eq" => Ordering::Equal,
+                        _ => Ordering::Greater,
+                    };
+                    assert_eq!(o, want, "{line}");
+                }
+                "pick" => {
+                    let entries = f[5]
+                        .split(';')
+                        .filter(|e| !e.is_empty())
+                        .map(|e| {
+                            let mut p = e.split(':');
+                            let track = Track::parse(p.next().unwrap()).unwrap();
+                            let mut en = entry(track, p.next().unwrap(), "embedded", p.next().unwrap_or(""));
+                            en.arch = String::new();
+                            en
+                        })
+                        .collect();
+                    let idx = Index {
+                        schema: 1,
+                        product: "patronus".into(),
+                        generated: "2026-12-23T00:00:00Z".into(),
+                        supported_series: f[4].split(',').filter(|s| !s.is_empty()).map(String::from).collect(),
+                        entries,
+                    };
+                    let m = Machine {
+                        arch: "aarch64".into(),
+                        init: "openrc".into(),
+                        tier: "embedded".into(),
+                        board: "b1".into(),
+                    };
+                    let (p, e) = idx.pick_for(
+                        &v(f[0 + 1]),
+                        Track::parse(f[2]).unwrap(),
+                        Policy::parse(f[3]).unwrap(),
+                        &m,
+                    );
+                    let got = [
+                        p.install.clone().unwrap_or_default(),
+                        p.newer_series.clone().unwrap_or_default(),
+                        p.newest.clone().unwrap_or_default(),
+                        (p.track_behind as u8).to_string(),
+                        (p.series_closed as u8).to_string(),
+                    ];
+                    if got.to_vec() != f[6..11].to_vec() {
+                        bad.push(format!("{line}\n    rust says: {}", got.join("|")));
+                    }
+                    assert_eq!(e.map(|e| e.version).is_some(), !f[6].is_empty(), "{line}");
+                }
+                other => panic!("unknown vector kind {other}"),
+            }
+        }
+        assert!(bad.is_empty(), "vector lines that disagree with the Rust code:\n{}", bad.join("\n"));
+        assert!(n > 60, "vectors were read ({n})");
+    }
+
     #[test]
     fn parse_aliases() {
         assert_eq!(Track::parse("Development"), Some(Track::Daily));

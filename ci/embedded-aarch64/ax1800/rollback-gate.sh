@@ -24,7 +24,12 @@
 #   without a reset; when the restart cannot work the supervisor reboots the box, it comes back healthy and the restart is reported), wd-hang (userspace stopped: the bite resets, unclean boot reported),
 #   wd-revert (a confirmed image that hangs after every start: after 3 unclean boots the PREVIOUS image comes back), wd-cut (power cut
 #   half-way through the image write: the trial boots a half-written root and the bootloader puts the old image back).
-# Env: VIRT_KERNEL, UNIT_DIR (ci_ed25519), RESULTS, BOOT_TIMEOUT, SCENARIOS (default all), GUARD_WINDOW (default 120).
+# Updater end to end (UPDATER=0 skips; docs 13): the guest's own `patronus-update` fetches a newer SIGNED release from a local index server
+#   (10.0.2.2), verifies it and stages it with the real patronus-flash; the harness then plays upgrade-install stage 2 as for every scenario
+#   here. A good release boots once, passes the guard's checks and boot-report says kept; a signed release with a dead web UI falls back
+#   by itself and boot-report says so. NOT proven here: the UBI write of the install (nandsim-proof.sh) and the signed tar's own kernel (the
+#   tar carries a small FIT stand-in so the board checks pass; the harness boots the virt kernel).
+# Env: VIRT_KERNEL, UNIT_DIR (ci_ed25519), RESULTS, BOOT_TIMEOUT, SCENARIOS (default all), GUARD_WINDOW (default 120), UPDATER, GATE_UPORT.
 # Prints PASS/FAIL per check and "FAILED: none" when all passed.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -52,6 +57,16 @@ unsquashfs -q -d "$W/r" "$SQ" >/dev/null || { echo "unsquashfs failed"; exit 1; 
 KV=$(ls "$W/r/lib/modules"); rm -rf "$W/r/lib/modules/$KV" "$W/r/etc/modules.d"; mkdir -p "$W/r/etc/modules.d"
 sh "$HERE/fetch-kmods.sh" virt "$W/r" "${KMOD_CACHE:-/cache/kmods}" || exit 1
 depmod -b "$W/r" "$KV"; : > "$W/r/etc/patronus/qemu-kmods"
+# updater end to end (UPD=1, docs/embedded-routers.md 13): a throwaway release key replaces the shipped keyring in every test root
+# (so the image's own gpgv checks verify the gate's images), and update.env points the updater at the host's index server
+UPD=${UPDATER:-1}; UPORT=${GATE_UPORT:-8099}
+if [ "$UPD" = 1 ]; then
+  GU=$W/gu; GF=$W/gf; mkdir -m700 "$GU" "$GF"
+  for h in "$GU" "$GF"; do gpg --homedir "$h" --batch --pinentry-mode loopback --passphrase '' --quick-generate-key "patronus gate release <gate@invalid.example>" ed25519 sign never >/dev/null 2>&1; done
+  UFPR=$(gpg --homedir "$GU" --with-colons --fingerprint 2>/dev/null | awk -F: '/^fpr:/ {print $10; exit}')
+  gpg --homedir "$GU" --export > "$W/r/usr/share/openpgp-keys/errantsolutions.gpg"
+  printf 'UPDATE_INDEX_URL=http://10.0.2.2:%s/update-index.json\n' "$UPORT" > "$W/r/etc/patronus/update.env"
+fi
 cat > "$W/r/etc/patronus/boot-guard.board" <<EOF
 # QEMU virt + qemu_arm64 U-Boot (rollback-gate.sh): virtio disks play the UBI volumes
 GUARD_ENV_MTD=/dev/vdc
@@ -116,6 +131,42 @@ EOS
     mksquashfs "$W/m" "$W/$n.sq" -comp xz -b 256K -noappend -no-xattrs -all-root -quiet >/dev/null; rm -rf "$W/m"
     bs=$(stat -c %s "$W/$n.sq"); pad=$(( (bs + 4095) / 4096 * 4096 )); truncate -s $pad "$W/$n.sq"; }
   mkroot_w wgood wgood; mkroot_w whang whang; mkroot_w whostapdx whostapdx
+fi
+# updater images: signed AX-shaped sysupgrade tars of two newer releases (98.0.0 good, 98.0.1 with a dead web UI) + the indexes
+if [ "$UPD" = 1 ]; then
+  mkupd() { # name version [webdead]
+    n=$1; v=$2; rm -rf "$W/m"; cp -a "$W/r" "$W/m"
+    sed -i "s/^BUILD=.*/BUILD=rbgate-$n-$INIT/; s/^PATRONUS_VERSION=.*/PATRONUS_VERSION=$v/; s/^PATRONUS_CHANNEL=.*/PATRONUS_CHANNEL=release/" "$W/m/etc/patronus-release"
+    grep -q '^PATRONUS_VERSION=' "$W/m/etc/patronus-release" || echo "PATRONUS_VERSION=$v" >> "$W/m/etc/patronus-release"
+    case "${3:-}" in webdead) rm -f "$W/m/usr/bin/patronus-web"; printf '#!/bin/sh\necho "rbgate: web UI broken on purpose" >&2\nexit 1\n' > "$W/m/usr/bin/patronus-web"; chmod 755 "$W/m/usr/bin/patronus-web";; esac
+    mksquashfs "$W/m" "$W/$n.sq" -comp xz -b 256K -noappend -no-xattrs -all-root -quiet >/dev/null
+    bs=$(stat -c %s "$W/$n.sq"); pad=$(( (bs + 4095) / 4096 * 4096 )); truncate -s $pad "$W/$n.sq"
+    T=$W/ut/$n/sysupgrade-glinet_gl-ax1800; mkdir -p "$T"
+    cp "$W/$n.sq" "$T/root"; cp "$W/m/etc/patronus-release" "$T/patronus-release"; echo CONTROL > "$T/CONTROL"
+    printf '\320\015\376\355' > "$T/kernel"; head -c 400000 /dev/urandom >> "$T/kernel"
+    (cd "$T" && sha256sum kernel root > patronus.sha256 && gpg --homedir "$GU" --batch --pinentry-mode loopback --passphrase '' --detach-sign --output "$W/ut/$n.sig" patronus.sha256 2>/dev/null)
+    (cd "$W/ut/$n" && tar cf "$W/ut/$n.tar" --owner=0 --group=0 --sort=name sysupgrade-glinet_gl-ax1800)
+    python3 "$HERE/fwmeta.py" add "$W/ut/$n.tar" glinet,gl-ax1800 --version "$n" --sig "$W/ut/$n.sig"
+    gpg --homedir "$GU" --batch --pinentry-mode loopback --passphrase '' --armor --detach-sign --output "$W/ut/$n.tar.asc" "$W/ut/$n.tar" 2>/dev/null
+    rm -rf "$W/m"; }
+  mkupd updgood 98.0.0; mkupd updbad 98.0.1 webdead
+  gpg --homedir "$GU" --armor --export > "$W/u.pub.asc"
+  UPUB() { RELEASE_SIGNING_KEY=$(gpg --homedir "$GU" --armor --export-secret-keys 2>/dev/null) python3 "$HERE/../../update-index.py" publish --pubkey "$W/u.pub.asc" --no-budget "$@" >/dev/null; }
+  mkdir -p "$W/ud1" "$W/ud2" "$W/udf" "$W/uw"
+  UPUB --dir "$W/ud1" --image "$W/ut/updgood.tar"
+  cp "$W/ud1/"* "$W/ud2/"; UPUB --dir "$W/ud2" --image "$W/ut/updbad.tar"
+  cp "$W/ud1/"* "$W/udf/"; gpg --homedir "$GF" --batch --pinentry-mode loopback --passphrase '' --armor --detach-sign --yes --output "$W/udf/update-index.json.asc" "$W/udf/update-index.json" 2>/dev/null
+  cat > "$W/useropen.py" <<'PY'
+import http.server, sys
+d, logf, port = sys.argv[1:4]
+class H(http.server.SimpleHTTPRequestHandler):
+    def __init__(s, *a, **k): super().__init__(*a, directory=d, **k)
+    def log_message(s, fmt, *a): open(logf, "a").write(f"{s.command} {s.path}\n")
+http.server.ThreadingHTTPServer(("127.0.0.1", int(port)), H).serve_forever()
+PY
+  USRV=; userve() { rm -rf "$W/uw"/*; cp "$W/$1/"* "$W/uw/"; : > "$W/uhttp.log"; }
+  userve udf; python3 "$W/useropen.py" "$W/uw" "$W/uhttp.log" "$UPORT" 2>/dev/null & USRV=$!
+  trap 'kill $QP $USRV 2>/dev/null; rm -rf "$W"' EXIT
 fi
 rm -rf "$W/r" "$W/rw"
 # a kernel nobody can boot: same size, no ARM64 Image magic
@@ -244,6 +295,85 @@ for sc in $SCEN; do
   stop
   cp "$ENVF" "$RES/env-after-$sc.img" 2>/dev/null
 done
+
+# 3a. the updater end to end (UPD=1): the guest's own patronus-update fetches a newer signed image from the host's index server,
+#     verifies and stages it with the real patronus-flash; the harness plays upgrade-install's stage 2 as in every scenario here
+#     (the UBI side is proven on nandsim); then the board's guard decides: a good release stays, a signed but broken one is put back
+if [ "$UPD" = 1 ]; then
+  echo "== updater end to end"
+  GFAKES='mkdir -p /tmp/fk && printf "glinet,gl-ax1800\0qcom,ipq6018\0" > /tmp/fk/compat && cat > /tmp/fk/ubinfo <<"EOF"
+#!/bin/sh
+case "${2:-}" in
+  -N) case "$3" in kernel) echo "Volume ID:   0 (on ubi0)"; echo "Size:  800 LEBs (x bytes)";; rootfs) echo "Volume ID:   1 (on ubi0)"; echo "Size:  800 LEBs (x bytes)";; *) exit 1;; esac;;
+  *) echo "Amount of available logical eraseblocks: 2000 (x bytes)";;
+esac
+EOF
+chmod +x /tmp/fk/ubinfo; cat > /tmp/fk/guard <<"EOF"
+#!/bin/sh
+[ "$1" = can-arm ] && { echo "ok (rollback-gate: the harness arms the trial)"; exit 0; }
+exec /usr/sbin/patronus-guard "$@"
+EOF
+chmod +x /tmp/fk/guard'
+  UENV="PU_FPR=$UFPR PATRONUS_DT_COMPAT=/tmp/fk/compat FW_UBINFO=/tmp/fk/ubinfo GUARD_BIN=/tmp/fk/guard"
+  ustat() { R cat /var/lib/patronus/update/status.json 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin).get('$1',''))"; }
+  umsg() { ustat message; }
+  # --- first boot on good2: refusals that need no reboot, then the install
+  boot
+  if wait_ssh && wait_guard '"installed":true' >/dev/null; then
+    R "$GFAKES"
+    R 'ls /usr/libexec/patronus/patronus-update /usr/libexec/patronus/update-pick.awk >/dev/null && patronus update-settings | sed -n "1,3p"' > "$W/us.txt" 2>&1 && grep -q '^UPDATE_POLICY=none' "$W/us.txt" && pass "updater: shipped in the image; patronus update-settings answers, default policy none" || { fail "updater files/settings: $(cat "$W/us.txt")"; }
+    t1=$(date +%s); until case "$(R 'rc-service patronus-update status 2>&1 || systemctl is-active patronus-update 2>&1')" in *started*|*active*) true;; *) false;; esac; do [ $(( $(date +%s) - t1 )) -gt 180 ] && break; sleep 5; done
+    case "$(R 'rc-service patronus-update status 2>&1 || systemctl is-active patronus-update 2>&1')" in *started*|*active*) pass "updater: the service is running";; *) fail "updater: service not running";; esac
+    : > "$W/uhttp.log"
+    o=$(R "$UENV patronus-update install --all-series" 2>&1); rc=$?
+    [ $rc != 0 ] && case "$o" in *"not the release key"*) true;; *) false;; esac && pass "updater in QEMU: an index signed by a foreign key is refused" || fail "foreign-signed index: rc=$rc $o"
+    case "$(cat "$W/uhttp.log")" in *.tar*) fail "an image was requested after a bad index signature";; *) pass "updater in QEMU: no image requested after a bad index signature";; esac
+    userve ud1
+    o=$(R "$UENV patronus-update install --all-series" 2>&1); rc=$?
+    if [ $rc = 0 ] && R 'test -f /data/.upgrade/ready'; then
+      pass "updater in QEMU: newer signed image fetched, verified (gpgv, sha256, patronus-flash check) and staged: $(echo "$o" | tail -1 | cut -c1-120)"
+      [ "$(ustat last_result)" = updated ] && [ "$(ustat to_version)" = 98.0.0 ] && pass "updater: status.json says updated to 98.0.0" || fail "status.json: $(R cat /var/lib/patronus/update/status.json)"
+      grep -vE '^(GET /update-index\.json(\.asc)?|GET /patronus-98\.0\.0-glinet_gl-ax1800-(openrc|systemd)-sysupgrade\.tar(\.asc)?)$' "$W/uhttp.log" >/dev/null && fail "updater: unexpected requests: $(cat "$W/uhttp.log")" || pass "updater: the only requests were GETs of the index, its signature, the image and its signature"
+      R 'cat /data/.upgrade/root' > "$W/updgood.staged" 2>/dev/null
+      cmp -s "$W/updgood.staged" "$W/updgood.sq" && pass "updater: the staged root is byte for byte the image the index signed" || fail "staged root differs"
+      R 'rm -rf /data/.upgrade; sync'
+    else fail "updater: install did not stage (rc=$rc): $o"; note "$(umsg)"; fi
+  else fail "updater: first boot"; tail -15 "$SER"; fi
+  stop
+  # --- the good release: trial boot, health passes, kept
+  if upgrade updgood; then
+    boot
+    if wait_ssh && s=$(wait_guard '"state":"ok"'); then
+      R 'grep -q "^BUILD=rbgate-updgood-" /etc/patronus-release' && pass "updater: the new release (98.0.0) booted once and its health checks passed" || fail "not running updgood"
+      R "$UENV patronus-update boot-report" >/dev/null 2>&1
+      [ "$(ustat last_result)" = updated ] && case "$(umsg)" in *"passed its start-up checks; it is kept"*) true;; *) false;; esac && pass "updater: boot-report says kept" || fail "boot-report after the good release: $(R cat /var/lib/patronus/update/status.json)"
+      web_ok && pass "updater: updgood web UI up" || fail "updgood web"
+    else fail "updgood did not confirm"; note "$s"; fi
+  else fail "arm updgood"; fi
+  stop; CUR=updgood; CURK=$K
+  # --- the signed but broken release: falls back by itself
+  userve ud2
+  boot
+  if wait_ssh && wait_guard '"state":"ok"' >/dev/null; then
+    R "$GFAKES"
+    o=$(R "$UENV patronus-update install" 2>&1); rc=$?
+    if [ $rc = 0 ] && R 'test -f /data/.upgrade/ready'; then
+      pass "updater in QEMU: 98.0.1 (same series) fetched, verified and staged"
+      R 'cat /data/.upgrade/root' > "$W/updbad.staged" 2>/dev/null; cmp -s "$W/updbad.staged" "$W/updbad.sq" && pass "updater: staged root = the signed image" || fail "updbad staged root differs"
+      R 'rm -rf /data/.upgrade; sync'
+    else fail "updater: updbad install did not stage (rc=$rc): $o"; fi
+  else fail "updater: boot before updbad"; fi
+  stop
+  if upgrade updbad; then
+    t0=$(date +%s); boot
+    if wait_ssh && s=$(wait_guard "\"event\":\"reverted\",\"detail\":\"trial of rbgate-updbad-$INIT failed"); then
+      R 'grep -q "^BUILD=rbgate-updgood-" /etc/patronus-release' && pass "updater: the broken release fell back by itself to 98.0.0 in $(( $(date +%s) - t0 ))s" || fail "not back on updgood"
+      R "$UENV patronus-update boot-report" >/dev/null 2>&1
+      [ "$(ustat last_result)" = rolled-back ] && case "$(umsg)" in *"put back by itself"*) true;; *) false;; esac && pass "updater: boot-report says the previous image was put back by itself" || fail "boot-report after the revert: $(R cat /var/lib/patronus/update/status.json)"
+    else fail "updbad did not fall back"; note "$s"; tail -20 "$SER" | sed 's/^/    /'; fi
+  else fail "arm updbad"; fi
+  stop; CUR=updgood; CURK=$K
+fi
 
 # 3b. watchdog scenarios (see the header): a CONFIRMED image runs, the stand-in watchdog is armed by userspace and judged
 if [ "$WDOG" = 1 ]; then

@@ -8,7 +8,7 @@
 #   qemu   qemu-gate.sh for this variant (QEMU aarch64 virt; TCG on hosts without KVM)
 #   resilience  boot-resilience-gate.sh: two APs booted at once with the router dead / slow / late, power cuts, damaged settings
 #   rollback  rollback-gate.sh: the image's boot rollback under a real U-Boot (good image confirms, bad images revert)
-#   down   copy summaries/results/serial logs out to ./ci-out, remove the container
+#   down   copy summaries/results/serial logs and the signed sysupgrade tar (+ .asc: what ci/update-publish.sh publishes) out to ./ci-out, remove the container
 set -euo pipefail
 CMD=${1:?usage: ci-docker.sh up|build|qemu|resilience|rollback|down <openrc|systemd>}; V=${2:?variant}
 case "$V" in openrc|systemd) ;; *) echo "variant must be openrc or systemd"; exit 2;; esac
@@ -41,7 +41,7 @@ rollback)
     sh -c "bash /w/src/$H/rollback-gate.sh $V \$(ls -d /out/images/$V/*/ | head -1)" ;;
 down)
   mkdir -p ci-out
-  docker exec "$C" sh -c 'cd /out && tar cf - summary.txt images/*/*/sizes.txt images/*/*/nand-budget.txt images/*/*/sha256sums images/*/*/sha256sums.asc qemu-* resilience-*/results.txt resilience-*/*/serial-* resilience-*/*/hub.log rb-*/results.txt rb-*/serial-* build-patronus-cli.log 2>/dev/null' | tar xf - -C ci-out 2>/dev/null || true
+  docker exec "$C" sh -c 'cd /out && tar cf - summary.txt images/*/*/sizes.txt images/*/*/nand-budget.txt images/*/*/sha256sums images/*/*/sha256sums.asc images/*/*/patronus-*-sysupgrade.tar images/*/*/patronus-*-sysupgrade.tar.asc qemu-* resilience-*/results.txt resilience-*/*/serial-* resilience-*/*/hub.log rb-*/results.txt rb-*/serial-* build-patronus-cli.log 2>/dev/null' | tar xf - -C ci-out 2>/dev/null || true
   docker rm -f "$C" >/dev/null 2>&1 || true
   ls -R ci-out | head -40 ;;
 *) echo "unknown command $CMD"; exit 2 ;;

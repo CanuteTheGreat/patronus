@@ -108,6 +108,10 @@ enum Commands {
         ddns_disabled: bool,
     },
 
+    /// The update settings as KEY=VALUE lines, for the small routers' updater script (read only)
+    #[command(name = "update-settings", hide = true)]
+    UpdateSettings,
+
     /// Called by hostapd (through `hostapd_cli -a`) when a station joins with
     /// a Patronus key id: a pending Wi-Fi device learns its MAC (USE=wifi-ap)
     #[cfg(feature = "wifi-ap")]
@@ -1248,6 +1252,8 @@ async fn main() -> anyhow::Result<()> {
             let r6 = router6.zip(router6_mac.as_deref());
             commands::l2nudge::run(&iface, &station, station_ip, gw, r6)?;
         }
+
+        Commands::UpdateSettings => commands::update_settings::run(cli.db).await?,
 
         #[cfg(feature = "wifi-ap")]
         Commands::WifiEvent { iface, mac, keyid } => {

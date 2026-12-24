@@ -1,0 +1,470 @@
+#!/bin/sh
+# patronus-update: the small routers' (GL-AX1800, GL-AR750S "Slate") updater. POSIX sh + busybox; the version/policy logic is
+# update-pick.awk, a port of patronus_config::update_policy that is tested against the same vectors as the Rust code.
+#
+#   patronus-update check              look at the index now (works whatever the policy is, the Check button); installs nothing
+#   patronus-update install [--now] [--all-series]
+#                                      the Update button: install what the track offers; --now restarts to boot it
+#   patronus-update auto               what the timer runs every 5 minutes: does nothing unless the policy is In-series or All
+#                                      AND the local time is inside the owner's window at or after this device's offset AND
+#                                      tonight's attempt has not been made; policy None never touches the network
+#   patronus-update loop               the service: `auto` every 5 minutes (OpenRC supervise-daemon / systemd service)
+#   patronus-update status             the last result (status.json) in words
+#   patronus-update settings           the settings this run uses
+#   patronus-update boot-report        after a restart: did the new image stay, or did the guard put the old one back?
+#   patronus-update pick <index.json> <installed> <track> <policy> [arch init tier board]    (tests: the pure decision)
+#
+# WHAT IT CONTACTS (docs/UPDATE-POLICY.md "Small routers", PRIVACY.md): ONE host, the index host in update.env/UPDATE_INDEX_URL, with
+# plain GET requests: update-index.json, update-index.json.asc and, only when an update is going to be installed, the image
+# and its .asc. No identifier, no query string, no cookie, no body: the host sees an address and a user agent ("Wget") and
+# which files were asked for. An image URL on any other host is refused.
+#
+# WHAT PROTECTS AN UPDATE (each step fails closed, a refusal changes nothing):
+#   1. the index is verified with gpgv against the release keyring shipped in the image (the key's fingerprint is pinned too);
+#      no gpgv (the 16 MiB NOR tier) = the index is shown as "unverified, informational" and NOTHING is ever installed
+#   2. the entry must name this board, arch, init and tier; the version must be newer than the running one on the chosen track
+#      and the policy (series rules) must allow it; a track that is behind the installed version never downgrades
+#   3. free space is checked BEFORE downloading ("full disk refused"); the download is cut at the signed size
+#   4. size + sha256 from the signed index, then the image's own .asc (gpgv), then `patronus-flash check` (signature inside the
+#      image, board, hashes, layout); only then `patronus-flash sysupgrade`, which writes only the slot that is not running
+#   5. the restart happens only when the owner allowed it (update.restart_in_window) and we are inside the window; otherwise
+#      nothing is staged and the page says "needs a restart"
+#   6. the new image is judged by the board's own guard (AX1800: U-Boot trial + watchdog; Slate: patronus-guard, 600 s); this
+#      script does not duplicate that: boot-report only tells the page what happened.
+#
+# Settings come from `patronus update-settings` (reads the config store; KEY=VALUE lines) over /etc/patronus/update.env.
+# Nothing here writes the store. Output for the web page: $PU_DIR/status.json (RunStatus) and $PU_DIR/index.json (the checked index).
+# Test hooks: PU_DIR PU_ENV PU_RELEASE PU_INIT_FILE PU_FLASH PU_GUARD PU_GPGV PU_KEYRING PU_FPR PU_WGET PU_DATA PU_TMP PU_NOW PU_HM PU_TODAY
+#             PU_UBI_SYS PU_SETTINGS_CMD PU_CRASH_AT PU_UNAME_M PU_UPTIME PU_AWK_DIR PU_SKIP_BUSY
+set -u
+PU_DIR=${PU_DIR:-/var/lib/patronus/update}
+PU_ENV=${PU_ENV:-/etc/patronus/update.env}
+PU_RELEASE=${PU_RELEASE:-/etc/patronus-release}
+PU_INIT_FILE=${PU_INIT_FILE:-/etc/patronus-init}
+PU_FLASH=${PU_FLASH:-/usr/sbin/patronus-flash}
+PU_GUARD=${PU_GUARD:-/usr/sbin/patronus-guard}
+PU_GPGV=${PU_GPGV:-gpgv}
+PU_KEYRING=${PU_KEYRING:-/usr/share/openpgp-keys/errantsolutions.gpg}
+PU_FPR=${PU_FPR:-5439354939B9C0552A68E9BBE323A6A3AC0A6506}
+PU_WGET=${PU_WGET:-wget}
+PU_DATA=${PU_DATA:-/data}
+PU_TMP=${PU_TMP:-/tmp}
+PU_AWK_DIR=${PU_AWK_DIR:-/usr/libexec/patronus}
+PU_UBI_SYS=${PU_UBI_SYS:-/sys/class/ubi}
+DEFAULT_URL=https://git.canutethegreat.com/api/packages/CanuteTheGreat/generic/patronus-update/current/update-index.json
+WORK=$PU_TMP/patronus-update
+STATE=$PU_DIR/state.env
+
+log() { echo "patronus-update: $*"; logger -t patronus-update "$*" 2>/dev/null || true; }
+crash_at() { [ "${PU_CRASH_AT:-}" = "$1" ] && { echo "patronus-update: simulated power cut at $1" >&2; exit 99; }; return 0; }
+jesc() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+now() { if [ -n "${PU_NOW:-}" ]; then echo "$PU_NOW"; else date +%s; fi; }
+
+# ------------------------------------------------------------------------------------------------ settings
+UPDATE_TRACK=stable; UPDATE_POLICY=none; UPDATE_WINDOW_START=03:00; UPDATE_WINDOW_END=05:00; UPDATE_OFFSET_MIN=; UPDATE_RESTART_IN_WINDOW=no
+UPDATE_INDEX_URL=$DEFAULT_URL
+# KEY=VALUE lines, only the keys we know, values restricted to harmless characters: never sourced as shell
+apply_settings() {
+  while IFS='=' read -r k v; do
+    case "$v" in *[!A-Za-z0-9:./_@%+,-]*) continue;; esac
+    case "$k" in
+      UPDATE_TRACK) case "$v" in stable|testing|daily) UPDATE_TRACK=$v;; esac ;;
+      UPDATE_POLICY) case "$v" in none|in-series|all) UPDATE_POLICY=$v;; esac ;;
+      UPDATE_WINDOW_START) UPDATE_WINDOW_START=$v ;;
+      UPDATE_WINDOW_END) UPDATE_WINDOW_END=$v ;;
+      UPDATE_OFFSET_MIN) UPDATE_OFFSET_MIN=$v ;;
+      UPDATE_RESTART_IN_WINDOW) case "$v" in 1|yes|true|on) UPDATE_RESTART_IN_WINDOW=yes;; *) UPDATE_RESTART_IN_WINDOW=no;; esac ;;
+      UPDATE_INDEX_URL) case "$v" in http://*|https://*) UPDATE_INDEX_URL=$v;; esac ;;
+    esac
+  done
+}
+load_settings() {
+  [ -r "$PU_ENV" ] && apply_settings < "$PU_ENV"
+  if [ -n "${PU_SETTINGS_CMD:-}" ]; then out=$($PU_SETTINGS_CMD 2>/dev/null) && apply_settings <<EOF
+$out
+EOF
+  elif command -v patronus >/dev/null 2>&1; then out=$(patronus update-settings 2>/dev/null) && apply_settings <<EOF
+$out
+EOF
+  fi
+  return 0
+}
+
+# ------------------------------------------------------------------------------------------ the machine
+rel() { sed -n "s/^$1=//p" "$PU_RELEASE" 2>/dev/null | head -n 1 | tr -d '"'; }
+detect_machine() {
+  M_BOARD=$(rel BOARD); M_ROOT=$(rel ROOT_PROFILE)
+  M_INIT=$(sed -n 's/^INIT=//p' "$PU_INIT_FILE" 2>/dev/null | head -n 1); [ -n "$M_INIT" ] || M_INIT=$(rel INIT)
+  M_TIER=embedded
+  m=${PU_UNAME_M:-$(uname -m)}
+  case "$m" in aarch64|arm64) M_ARCH=aarch64;; mips*) M_ARCH=mips;; *) M_ARCH=$m;; esac
+  # the 16 MiB NOR-only root is a different image of the same board: its own index entries
+  [ "$M_ROOT" = nor ] && M_BOARD=glinet,gl-ar750s-nor
+  # what this board's updater may do (docs/embedded-routers.md "Automatic updates on the small routers")
+  case "$M_BOARD" in
+    glinet,gl-ax1800) M_KIND=ax1800 ;;
+    glinet,gl-ar750s-nor-nand) M_KIND=slate-nand ;;
+    glinet,gl-ar750s-nor) M_KIND=slate-nor ;;
+    *) M_KIND=unknown ;;
+  esac
+  # the version as Portage writes it: a daily build is <version>_p<UTC build time to the minute>
+  V=$(rel PATRONUS_VERSION); CH=$(rel PATRONUS_CHANNEL); EP=$(rel PATRONUS_BUILD_EPOCH)
+  INSTALLED=$V
+  if [ "$CH" = daily ]; then
+    case "$EP" in ''|*[!0-9]*) ;; *) st=$(date -u -d "@$EP" +%Y%m%d%H%M 2>/dev/null) && [ -n "$st" ] && INSTALLED=${V}_p$st ;; esac
+  fi
+  BUILD_EPOCH=$EP
+}
+
+# ----------------------------------------------------------------------------------- state and status
+st_load() { LAST_CHECK=0; LAST_RUN=0; LAST_RESULT=none; MESSAGE=; FROM=; TO=; REBOOT_NEEDED=false; NEWEST_SEEN=; NOTE=; LAST_ATTEMPT_DAY=; NEXT_RUN=0
+  UNVERIFIED=no; [ -f "$STATE" ] && while IFS='=' read -r k v; do case "$k" in
+    LAST_CHECK|LAST_RUN|NEXT_RUN) case "$v" in ''|*[!0-9]*) ;; *) eval "$k=$v";; esac;;
+    LAST_RESULT) case "$v" in ok|updated|up-to-date|skipped|failed|rolled-back|none) LAST_RESULT=$v;; esac;;
+    REBOOT_NEEDED) case "$v" in true|false) REBOOT_NEEDED=$v;; esac;;
+    UNVERIFIED) case "$v" in yes|no) UNVERIFIED=$v;; esac;;
+    LAST_ATTEMPT_DAY) case "$v" in ''|*[!0-9-]*) ;; *) LAST_ATTEMPT_DAY=$v;; esac;;
+    MESSAGE|FROM|TO|NEWEST_SEEN|NOTE) eval "$k=\$v";; esac; done < "$STATE"; return 0; }
+st_save() { # render state.env (ours) and status.json (RunStatus, read by the web page) atomically
+  mkdir -p "$PU_DIR" 2>/dev/null; chmod 755 "$PU_DIR" 2>/dev/null
+  { for k in LAST_CHECK LAST_RUN NEXT_RUN LAST_RESULT REBOOT_NEEDED UNVERIFIED LAST_ATTEMPT_DAY; do eval "v=\$$k"; echo "$k=$v"; done
+    for k in MESSAGE FROM TO NEWEST_SEEN NOTE; do eval "v=\$$k"; printf '%s=%s\n' "$k" "$(printf '%s' "$v" | tr -d '\n\r')"; done; } > "$STATE.new" && mv "$STATE.new" "$STATE"
+  note=$NOTE; [ "$UNVERIFIED" = yes ] && note="unverified, informational: $NOTE"
+  printf '{"last_check":%s,"last_run":%s,"last_result":"%s","message":"%s","from_version":"%s","to_version":"%s","regressions":[],"reboot_needed":%s,"newest_seen":"%s","note":"%s","last_attempt_day":"%s","ha_note":"","next_run":%s,"unverified":%s}\n' \
+    "$LAST_CHECK" "$LAST_RUN" "$LAST_RESULT" "$(jesc "$MESSAGE")" "$(jesc "$FROM")" "$(jesc "$TO")" "$REBOOT_NEEDED" "$(jesc "$NEWEST_SEEN")" "$(jesc "$note")" \
+    "$LAST_ATTEMPT_DAY" "$NEXT_RUN" "$([ "$UNVERIFIED" = yes ] && echo true || echo false)" > "$PU_DIR/status.json.new" && chmod 644 "$PU_DIR/status.json.new" && mv "$PU_DIR/status.json.new" "$PU_DIR/status.json"
+}
+say() { echo "$*"; }
+
+# ------------------------------------------------------------------------------------------- the window
+hm_min() { case "$1" in [0-9]:[0-5][0-9]|[01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) h=${1%%:*}; m=${1##*:}; echo $(( ${h#0} * 60 + ${m#0} ));; *) return 1;; esac; }
+window_load() {
+  W_S=$(hm_min "$UPDATE_WINDOW_START") && W_E=$(hm_min "$UPDATE_WINDOW_END") || { W_S=180; W_E=300; }
+  W_LEN=$(( (W_E + 1440 - W_S) % 1440 ))
+  [ "$W_LEN" -ge 45 ] || { W_S=180; W_E=300; W_LEN=120; }            # Window::parse refuses a window under 45 minutes: the default
+  W_MAXOFF=$(( W_LEN > 30 ? W_LEN - 30 : 0 ))
+  off=$UPDATE_OFFSET_MIN
+  case "$off" in ''|*[!0-9]*) # not drawn yet: a stable per-device number from the NIC addresses
+    off=$(cat /sys/class/net/*/address 2>/dev/null | cksum | cut -d' ' -f1); off=$(( off % (W_MAXOFF + 1) )) ;; esac
+  [ "$off" -gt "$W_MAXOFF" ] && off=$W_MAXOFF
+  W_OFF=$off
+}
+local_tz() { [ -n "${TZ:-}" ] && return; for f in /etc/patronus/ap.env /etc/patronus/board.sh; do
+    t=$(sed -n 's/^AP_TZ=\(.*\)$/\1/p;s/^export TZ=\(.*\)$/\1/p' "$f" 2>/dev/null | head -n 1 | tr -d "\"'"); [ -n "$t" ] && { TZ=$t; export TZ; return; }; done; return 0; }
+# sets NOW_MIN (minute of day), NOW_SOD (second of day), TODAY (local date)
+local_clock() { local_tz
+  if [ -n "${PU_HM:-}" ]; then NOW_MIN=$(hm_min "$PU_HM"); NOW_SOD=$((NOW_MIN * 60)); TODAY=${PU_TODAY:-$(date +%Y-%m-%d)}; return; fi
+  set -- $(date '+%H %M %S %Y-%m-%d'); NOW_MIN=$(( ${1#0} * 60 + ${2#0} )); NOW_SOD=$(( NOW_MIN * 60 + ${3#0} )); TODAY=$4; }
+in_window_now() { d=$(( (NOW_MIN + 1440 - W_S) % 1440 )); [ "$d" -lt "$W_LEN" ] && [ "$d" -ge "$W_OFF" ]; }
+next_run_epoch() { at=$(( (W_S + W_OFF) % 1440 * 60 )); delta=$(( (at - NOW_SOD + 86400) % 86400 )); [ "$delta" -eq 0 ] && delta=86400
+  [ "$LAST_ATTEMPT_DAY" = "$TODAY" ] && [ "$at" -gt "$NOW_SOD" ] && delta=$((delta + 86400)); echo $(( $(now) + delta )); }
+# The boards have no RTC: early boot restarts the clock at the last time the box knew, or 1970. A clock before this image was built (or
+# before 2026) is not a time source yet: no window decision is made on it.
+clock_sane() { t=$(now); [ "$t" -gt 1767225600 ] && { case "$BUILD_EPOCH" in ''|*[!0-9]*) true;; *) [ "$t" -ge "$BUILD_EPOCH" ];; esac; }; }
+
+# -------------------------------------------------------------------------------------- download helpers
+url_host() { u=${1#*://}; u=${u%%/*}; echo "${u%%:*}"; }
+base_url() { echo "${UPDATE_INDEX_URL%/*}"; }
+fetch() { # url dest [maxbytes]: GET only, cut at maxbytes (the signed size) so a lying server cannot fill the disk
+  if [ -n "${3:-}" ]; then $PU_WGET -q -T 30 -O - "$1" 2>/dev/null | head -c "$(( $3 + 1 ))" > "$2"; [ -s "$2" ] && return 0; rm -f "$2"; return 1
+  else $PU_WGET -q -T 30 -O "$2" "$1" 2>/dev/null && [ -s "$2" ] && return 0; rm -f "$2"; return 1; fi
+}
+free_kib() { df -Pk "$1" 2>/dev/null | awk 'NR==2 {print $4}'; }
+sha_of() { sha256sum "$1" | cut -d' ' -f1; }
+size_of() { wc -c < "$1" | tr -d ' '; }
+
+# gpgv with the release keyring: 0 only for a good signature by the pinned release key
+# 1 bad/missing  2 signed by another key  3 no gpgv  4 no keyring  5 revoked key
+# The Slate's reduced gpgv (docs 6i) has no CRC24 and CRASHES on an armoured signature (measured in QEMU: "md_enable: algorithm 304 not
+# available", signal 11): every signature is converted to binary here first (busybox sed + base64), whatever gpgv build is on the box.
+dearmor() { sed -n '/^-----BEGIN PGP SIGNATURE-----/,/^-----END PGP SIGNATURE-----/{/^-----/d;/^[A-Za-z-]*: /d;/^=/d;/^[[:space:]]*$/d;p}' "$1" | tr -d '\r' | base64 -d 2>/dev/null; }
+verify_sig() { # sig data
+  command -v "$PU_GPGV" >/dev/null 2>&1 || return 3
+  [ -s "$PU_KEYRING" ] || return 4
+  g=$WORK/gnupg; rm -rf "$g"; mkdir -p "$g"; chmod 700 "$g"
+  sg=$1; case "$(head -c 10 "$1" 2>/dev/null)" in "-----BEGIN") dearmor "$1" > "$g/sig.bin"; [ -s "$g/sig.bin" ] || { rm -rf "$g"; return 1; }; sg=$g/sig.bin;; esac
+  s=$(GNUPGHOME=$g "$PU_GPGV" --ignore-time-conflict --status-fd 1 --keyring "$PU_KEYRING" "$sg" "$2" 2>/dev/null); rm -rf "$g"
+  case "$s" in *"[GNUPG:] REVKEYSIG "*) return 5;; esac
+  case "$s" in *"[GNUPG:] NO_PUBKEY "*|*"[GNUPG:] ERRSIG "*) return 2;; esac    # signed by a key that is not in the release keyring
+  fp=$(echo "$s" | sed -n 's/^\[GNUPG:\] VALIDSIG \([0-9A-Fa-f]*\) .*/\1/p' | head -n 1 | tr 'a-f' 'A-F')
+  case "$s" in *"[GNUPG:] GOODSIG "*) ;; *) return 1;; esac
+  [ "$fp" = "$PU_FPR" ] || return 2
+  return 0
+}
+
+# ----------------------------------------------------------------------------------------- the decision
+run_pick() { # index track policy -> P_* from update-pick.awk
+  P_INSTALL=; P_NEWER=; P_NEWEST=; P_BEHIND=0; P_CLOSED=0; P_NOTE=; P_ERR=; P_AVAIL=; P_GEN=; P_INST_OK=1
+  E_TRACK=; E_VERSION=; E_DATE=; E_IMAGE=; E_SIZE=; E_SHA=; E_SIG=
+  out=$(awk -v inst="$INSTALLED" -v track="$2" -v pol="$3" -v arch="$M_ARCH" -v init="$M_INIT" -v tier="$M_TIER" -v board="$M_BOARD" \
+    -f "$PU_AWK_DIR/update-pick.awk" "$1" 2>/dev/null) || { P_ERR=$(echo "$out" | sed -n 's/^ERR=//p' | head -n 1); [ -n "$P_ERR" ] || P_ERR="the index could not be read"; return 1; }
+  while IFS='=' read -r k v; do case "$k" in
+    install) P_INSTALL=$v;; newer_series) P_NEWER=$v;; newest) P_NEWEST=$v;; behind) P_BEHIND=$v;; closed) P_CLOSED=$v;; note) P_NOTE=$v;;
+    avail) P_AVAIL=$v;; generated) P_GEN=$v;; inst_ok) P_INST_OK=$v;;
+    entry_track) E_TRACK=$v;; entry_version) E_VERSION=$v;; entry_date) E_DATE=$v;; entry_image) E_IMAGE=$v;; entry_size) E_SIZE=$v;; entry_sha256) E_SHA=$v;; entry_sig) E_SIG=$v;;
+  esac; done <<EOF
+$out
+EOF
+  return 0
+}
+
+# ------------------------------------------------------------------------------------------------- run
+# Fetch + verify the index into $PU_DIR/index.json. Sets IDX_VERIFIED=yes|no. Returns 1 with FAIL_MSG set.
+get_index() {
+  rm -rf "$WORK"; mkdir -p "$WORK" || { FAIL_MSG="no room for a work directory ($WORK)"; return 1; }
+  fetch "$UPDATE_INDEX_URL" "$WORK/index.json" 1048576 || { FAIL_MSG="the update index could not be fetched ($(url_host "$UPDATE_INDEX_URL"))"; return 1; }
+  crash_at after-index
+  IDX_VERIFIED=no
+  if command -v "$PU_GPGV" >/dev/null 2>&1 && [ -s "$PU_KEYRING" ]; then
+    fetch "$UPDATE_INDEX_URL.asc" "$WORK/index.json.asc" 65536 || { FAIL_MSG="the index signature is missing (update-index.json.asc): the index is refused"; return 1; }
+    verify_sig "$WORK/index.json.asc" "$WORK/index.json"; case $? in
+      0) IDX_VERIFIED=yes;;
+      2) FAIL_MSG="the index is signed by a key that is not the release key: refused"; return 1;;
+      5) FAIL_MSG="the index is signed by a REVOKED release key: refused"; return 1;;
+      *) FAIL_MSG="the index signature is bad or missing: the index is refused"; return 1;; esac
+  else
+    case "$M_KIND" in slate-nor) ;; *) FAIL_MSG="this firmware cannot verify signatures (no gpgv or release keyring): the index is not used"; return 1;; esac
+  fi
+  run_pick "$WORK/index.json" "$UPDATE_TRACK" "$UPDATE_POLICY" || { FAIL_MSG="the update index is invalid: $P_ERR"; return 1; }
+  # freshness (the same rule as the web UI's feed check): an index older than the running build is a stale or replayed one
+  gd=$(echo "$P_GEN" | cut -c1-10); bd=; case "$BUILD_EPOCH" in ''|*[!0-9]*) ;; *) bd=$(date -u -d "@$BUILD_EPOCH" +%Y-%m-%d 2>/dev/null);; esac
+  case "$gd" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;; *) FAIL_MSG="the index has no valid generated date: refused"; return 1;; esac
+  if [ -n "$bd" ] && [ "$gd" \< "$bd" ]; then FAIL_MSG="the index is dated $gd, older than the running build ($bd): refused (a stale or replayed index)"; return 1; fi
+  [ "$P_INST_OK" = 1 ] || { FAIL_MSG=$P_NOTE; return 1; }
+  # keep the checked index where the page reads it (Index::parse); an unverified one is marked
+  mkdir -p "$PU_DIR"; cp "$WORK/index.json" "$PU_DIR/index.json.new" && chmod 644 "$PU_DIR/index.json.new" && mv "$PU_DIR/index.json.new" "$PU_DIR/index.json"
+  if [ "$IDX_VERIFIED" = yes ]; then rm -f "$PU_DIR/index.unverified"; else : > "$PU_DIR/index.unverified"; fi
+  return 0
+}
+
+# what stops an update on this board, before anything is downloaded: sets BLOCK_MSG (empty = fine)
+board_blocks() {
+  BLOCK_MSG=
+  case "$M_KIND" in
+    ax1800|slate-nand) ;;
+    slate-nor) BLOCK_MSG="Automatic updates are not offered on the 16 MiB NOR router: there is no room for a second root image to write beside the running one, and no signature checker. Install a new image by hand."; return;;
+    *) BLOCK_MSG="This board ($M_BOARD) is not one the updater knows: nothing is installed."; return;;
+  esac
+  [ "$IDX_VERIFIED" = yes ] || { BLOCK_MSG="The index could not be verified: nothing is installed."; return; }
+  [ -x "$PU_FLASH" ] || { BLOCK_MSG="patronus-flash is missing: nothing is installed."; return; }
+  case "$M_KIND" in
+    ax1800)
+      if [ -f "$PU_DATA/.upgrade/ready" ]; then BLOCK_MSG="An upgrade is already staged and installs at the next restart."; return; fi
+      if [ -x "$PU_GUARD" ]; then g=$("$PU_GUARD" status --json 2>/dev/null | tr -d ' \n'); case "$g" in
+        *'"state":"trial"'*|*'"state":"revert"'*|*'"state":"revert-failed"'*) BLOCK_MSG="The running image is still on trial (or being put back): no update on top of it."; return;; esac
+        # no previous image yet (a freshly flashed unit) is normal: the install saves the running image as the way back (patronus-flash
+        # sysupgrade -> patronus-guard can-arm/arm) and refuses by itself when that is not possible (no bootloader script, no room)
+      fi ;;
+    slate-nand)
+      [ -f "$PU_DATA/.guard-proven" ] || [ -f "$PU_DATA/.guard-auto" ] || { BLOCK_MSG="The running root has not been confirmed healthy yet: no update on top of it."; return; } ;;
+  esac
+}
+
+# free space before the download: sets SPACE_MSG (empty = enough) and DL_DIR. $1 = image size in bytes.
+space_check() {
+  SPACE_MSG=; DL_DIR=; sz=$1; need_k=$(( sz / 1024 + 1 )); mar=$(( 8 * 1024 ))
+  tmpf=$(free_kib "$PU_TMP"); datf=$(free_kib "$PU_DATA"); tmpf=${tmpf:-0}; datf=${datf:-0}
+  case "$M_KIND" in
+    ax1800) # the tar lands in RAM (tmp) or on /data; patronus-flash then extracts kernel+root into /data/.upgrade.new
+      if [ "$tmpf" -ge $(( need_k + mar )) ] && [ "$datf" -ge $(( need_k + mar )) ]; then DL_DIR=$PU_TMP
+      elif [ "$datf" -ge $(( 2 * need_k + mar )) ]; then DL_DIR=$PU_DATA
+      else SPACE_MSG="Not enough free space for the $(( sz / 1048576 )) MiB image (memory disk $(( tmpf / 1024 )) MiB free, settings volume $(( datf / 1024 )) MiB free): nothing was downloaded."; fi ;;
+    slate-nand) # the root is unpacked into RAM (tmp) before it is written to a new volume beside the running one
+      if [ "$tmpf" -ge $(( 2 * need_k + mar )) ]; then DL_DIR=$PU_TMP
+      elif [ "$tmpf" -ge $(( need_k + mar )) ] && [ "$datf" -ge $(( need_k + mar )) ]; then DL_DIR=$PU_DATA
+      else SPACE_MSG="Not enough free space for the $(( sz / 1048576 )) MiB image (memory disk $(( tmpf / 1024 )) MiB free, settings volume $(( datf / 1024 )) MiB free): nothing was downloaded."; fi
+      # and flash room beside the running root and the previous one: never drop rootfs_prev (the way back) to make room
+      if [ -z "$SPACE_MSG" ]; then
+        ubi=$(ls -d "$PU_UBI_SYS"/ubi[0-9] 2>/dev/null | head -n 1)
+        if [ -n "$ubi" ]; then av=$(cat "$ubi/avail_eraseblocks" 2>/dev/null); eb=$(cat "$ubi/eraseblock_size" 2>/dev/null)
+          if [ -n "$av" ] && [ -n "$eb" ] && [ $(( av * eb )) -lt $(( sz + eb )) ]; then SPACE_MSG="Not enough flash beside the running and the previous root ($(( av * eb / 1048576 )) MiB free for a $(( sz / 1048576 )) MiB root): the way back is never overwritten, nothing was downloaded."; fi
+        fi
+      fi ;;
+  esac
+}
+
+# the whole run. $1 = auto|check|install ; $2 = --now|"" ; $3 = any-series
+do_run() {
+  mode=$1; opt_now=$2; any_series=${3:-}
+  load_settings; detect_machine; window_load; local_clock; st_load
+  pol=$UPDATE_POLICY
+  [ "$mode" = install ] && { [ "$pol" = none ] && pol=in-series; [ -n "$any_series" ] && pol=all; }
+  t=$(now)
+  recover
+  LAST_CHECK=$t
+  if ! clock_sane; then LAST_RESULT=skipped; MESSAGE="The clock is not set yet (no time source): no update check was made."; st_save; say "$MESSAGE"; return 0; fi
+  [ "$mode" = auto ] && LAST_ATTEMPT_DAY=$TODAY
+  LAST_RUN=$t
+  NOTE=; TO=; FROM=$INSTALLED; REBOOT_NEEDED=false
+  UNVERIFIED=no
+  if ! get_index; then LAST_RESULT=failed; MESSAGE=$FAIL_MSG; NEXT_RUN=$(next_run_epoch); st_save; log "$MESSAGE"; say "$MESSAGE"; rm -rf "$WORK"; return 1; fi
+  [ "$IDX_VERIFIED" = yes ] || UNVERIFIED=yes
+  # run_pick was made with the stored policy; redo it with the policy of this run (a manual Update on policy None looks in-series)
+  [ "$pol" = "$UPDATE_POLICY" ] || run_pick "$WORK/index.json" "$UPDATE_TRACK" "$pol"
+  NEWEST_SEEN=$P_NEWEST; NOTE=$P_NOTE
+  if [ -z "$P_INSTALL" ]; then
+    LAST_RESULT=up-to-date; MESSAGE=$P_NOTE
+    [ -z "$P_NEWER" ] || LAST_RESULT=ok
+    [ "$P_BEHIND" = 1 ] && MESSAGE="You stay on $INSTALLED: the newest version of this track is $P_NEWEST. Nothing is downgraded; updates resume when the track passes $INSTALLED."
+    [ "$M_KIND" = slate-nor ] && [ -n "$P_NEWEST" ] && [ "$P_BEHIND" = 0 ] && MESSAGE="$MESSAGE (automatic updates are not offered on this board)"
+    NEXT_RUN=$(next_run_epoch); st_save; say "$MESSAGE"; rm -rf "$WORK"; return 0
+  fi
+  TO=$P_INSTALL; FROM=$INSTALLED
+  # ---- something newer is allowed by the policy
+  board_blocks
+  if [ -n "$BLOCK_MSG" ]; then LAST_RESULT=skipped; MESSAGE="Version $P_INSTALL is available. $BLOCK_MSG"; NEXT_RUN=$(next_run_epoch); st_save; say "$MESSAGE"; rm -rf "$WORK"; return 0; fi
+  restart_ok=no; [ "$UPDATE_RESTART_IN_WINDOW" = yes ] && in_window_now && restart_ok=yes
+  [ "$mode" = install ] && [ -n "$opt_now" ] && restart_ok=yes
+  if [ "$mode" = check ]; then
+    LAST_RESULT=skipped; MESSAGE="Update available: version $P_INSTALL. It needs a restart to take effect."
+    NEXT_RUN=$(next_run_epoch); st_save; say "$MESSAGE"; rm -rf "$WORK"; return 0
+  fi
+  if [ "$mode" = auto ] && [ "$restart_ok" != yes ]; then
+    LAST_RESULT=skipped; MESSAGE="Update available, needs a restart: version $P_INSTALL. Nothing was staged: restarting inside the update window is not allowed (System > Updates)."
+    NEXT_RUN=$(next_run_epoch); st_save; say "$MESSAGE"; rm -rf "$WORK"; return 0
+  fi
+  install_image
+  rc=$?; rm -rf "$WORK"; return $rc
+}
+
+# ----------------------------------------------------------------------------------------- the install
+fail_run() { LAST_RESULT=failed; MESSAGE=$1; REBOOT_NEEDED=false; NEXT_RUN=$(next_run_epoch); st_save; log "$1"; say "$1"; return 1; }
+install_image() {
+  # the entry fields come from the signed index but are still checked like input
+  case "$E_SIZE" in ''|*[!0-9]*|0) fail_run "The index entry for $P_INSTALL has no usable size: refused."; return 1;; esac
+  case "$E_SHA" in *[!0-9a-f]*|"") fail_run "The index entry for $P_INSTALL has no usable sha256: refused."; return 1;; esac
+  [ "${#E_SHA}" = 64 ] || { fail_run "The index entry for $P_INSTALL has no usable sha256: refused."; return 1; }
+  [ -n "$E_SIG" ] || { fail_run "The index entry for $P_INSTALL carries no signature file: refused."; return 1; }
+  for f in "$E_IMAGE" "$E_SIG"; do case "$f" in
+    "") fail_run "The index entry for $P_INSTALL names no image: refused."; return 1;;
+    *..*|*[!A-Za-z0-9._/:+%@-]*) fail_run "The index entry names a file with odd characters: refused."; return 1;;
+    http://*|https://*) [ "$(url_host "$f")" = "$(url_host "$UPDATE_INDEX_URL")" ] || { fail_run "The image is not on the index host ($(url_host "$f")): refused."; return 1; } ;;
+    /*) fail_run "The index entry names an absolute path: refused."; return 1;; esac; done
+  img_url=$E_IMAGE; case "$img_url" in http://*|https://*) ;; *) img_url=$(base_url)/$E_IMAGE;; esac
+  sig_url=$E_SIG; case "$sig_url" in http://*|https://*) ;; *) sig_url=$(base_url)/$E_SIG;; esac
+  space_check "$E_SIZE"
+  [ -z "$SPACE_MSG" ] || { fail_run "$SPACE_MSG"; return 1; }
+  crash_at before-download
+  mkdir -p "$DL_DIR/.patronus-update" || { fail_run "cannot create the download directory in $DL_DIR"; return 1; }
+  DL=$DL_DIR/.patronus-update; rm -rf "$DL"/*; img=$DL/image.tar
+  fetch "$img_url" "$img.part" "$E_SIZE" || { rm -rf "$DL"; fail_run "The image could not be downloaded."; return 1; }
+  crash_at mid-download
+  [ "$(size_of "$img.part")" = "$E_SIZE" ] && [ "$(sha_of "$img.part")" = "$E_SHA" ] || { rm -rf "$DL"; fail_run "The downloaded image does not match the signed index (size or sha256): removed, nothing installed."; return 1; }
+  mv "$img.part" "$img"
+  crash_at after-download
+  fetch "$sig_url" "$DL/image.tar.asc" 65536 || { rm -rf "$DL"; fail_run "The image's signature file could not be downloaded: refused."; return 1; }
+  verify_sig "$DL/image.tar.asc" "$img"; case $? in 0) ;; 2) rm -rf "$DL"; fail_run "The image is signed by a key that is not the release key: refused."; return 1;;
+    *) rm -rf "$DL"; fail_run "The image's signature is bad or missing: refused, nothing installed."; return 1;; esac
+  crash_at after-verify
+  chk=$("$PU_FLASH" check "$img" 2>&1) || { rm -rf "$DL"; fail_run "The image was refused by the board's own check (patronus-flash check): $(echo "$chk" | tail -n 1 | sed 's/^patronus-flash: //')"; return 1; }
+  crash_at after-check
+  # the pending record first: a power cut from here on is sorted out by boot-report / the next run
+  { echo "FROM=$FROM"; echo "TO=$TO"; echo "AT=$(now)"; } > "$PU_DIR/pending.new" && mv "$PU_DIR/pending.new" "$PU_DIR/pending"; sync
+  crash_at before-flash
+  if [ "$restart_ok" = yes ]; then
+    # the status is written first: the restart ends this process
+    LAST_RESULT=updated; REBOOT_NEEDED=false; NEXT_RUN=$(next_run_epoch)
+    MESSAGE="Version $TO is being installed; the router restarts now. The previous image stays as the way back."; st_save
+    log "installing $TO (was $FROM), restarting"
+    if ! out=$("$PU_FLASH" sysupgrade "$img" --now 2>&1); then rm -rf "$DL"; rm -f "$PU_DIR/pending"; fail_run "The install failed (patronus-flash): $(echo "$out" | tail -n 1 | sed 's/^patronus-flash: //'). The running image is unchanged."; return 1; fi
+  else
+    if ! out=$("$PU_FLASH" sysupgrade "$img" 2>&1); then rm -rf "$DL"; rm -f "$PU_DIR/pending"; fail_run "The install failed (patronus-flash): $(echo "$out" | tail -n 1 | sed 's/^patronus-flash: //'). The running image is unchanged."; return 1; fi
+    LAST_RESULT=updated; REBOOT_NEEDED=true; NEXT_RUN=$(next_run_epoch)
+    MESSAGE="Version $TO is installed and waits for a restart; it is booted once as a trial and kept only when its health checks pass."; st_save
+  fi
+  rm -rf "$DL"
+  crash_at after-flash
+  say "$MESSAGE"; return 0
+}
+
+# a run that was cut short leaves only things that can be thrown away: parts of a download, a half-extracted upgrade. A staged
+# upgrade that was complete stays (it is installed and judged at the next restart).
+recover() {
+  for d in "$PU_TMP" "$PU_DATA"; do rm -rf "$d/.patronus-update"; done; rm -rf "$WORK"
+  rm -rf "$PU_DATA/.upgrade.new" 2>/dev/null
+  rm -f "$PU_DIR"/*.new 2>/dev/null
+  return 0
+}
+
+# after a restart: compare what runs with what an update was meant to install (pending record from install_image)
+boot_report() {
+  load_settings; detect_machine; st_load
+  [ -f "$PU_DIR/pending" ] || { echo "no update was pending"; return 0; }
+  pf=; pt=; pa=; while IFS='=' read -r k v; do case "$k" in FROM) pf=$v;; TO) pt=$v;; AT) pa=$v;; esac; done < "$PU_DIR/pending"
+  up=${PU_UPTIME:-$(cut -d. -f1 /proc/uptime 2>/dev/null)}; booted=$(( $(now) - ${up:-0} ))
+  # the restart that installs it has not happened yet
+  if [ -f "$PU_DATA/.upgrade/ready" ]; then echo "update to $pt is staged and waits for a restart"; return 0; fi
+  [ "$booted" -gt "${pa:-0}" ] || { echo "no restart since the update was installed"; return 0; }
+  guard_state=; guard_rev=0
+  if [ -x "$PU_GUARD" ]; then gj=$("$PU_GUARD" status --json 2>/dev/null | tr -d ' \n')
+    guard_state=$(echo "$gj" | sed -n 's/.*"state":"\([a-z-]*\)".*/\1/p')
+    # the guard's event log: the newest "reverted" event (the bootloader put the previous image back); only one after this update counts
+    guard_rev=$(echo "$gj" | sed -n 's/.*"time":\([0-9]*\),"event":"reverted".*/\1/p' | tail -n 1); guard_rev=${guard_rev:-0}
+  fi
+  t=$(now)
+  if [ "$INSTALLED" = "$pt" ]; then
+    # AX1800: the bootloader trial is over when the guard's state is no longer trial/revert. Slate: the root is "proven" once confirmed.
+    case "$guard_state" in trial|revert) echo "version $pt is running on trial: waiting for its health checks"; return 0;; esac
+    if [ "$M_KIND" = slate-nand ] && [ ! -f "$PU_DATA/.guard-proven" ] && [ ! -f "$PU_DATA/.guard-auto" ]; then echo "version $pt is running on trial: waiting for its health checks"; return 0; fi
+    LAST_RESULT=updated; MESSAGE="Version $pt is running and passed its start-up checks; it is kept."; REBOOT_NEEDED=false; FROM=$pf; TO=$pt; LAST_RUN=$t
+    st_save; rm -f "$PU_DIR/pending"; log "$MESSAGE"; echo "$MESSAGE"; return 0
+  fi
+  if [ "$INSTALLED" = "$pf" ]; then
+    case "$guard_state" in trial) echo "still on trial"; return 0;; esac
+    reverted=no; [ "$guard_state" = reverted ] && reverted=yes
+    [ "$guard_rev" -ge $(( ${pa:-0} - 120 )) ] && [ "$guard_rev" -gt 0 ] && reverted=yes
+    [ "$M_KIND" = slate-nand ] && [ "$(cat "$PU_DATA/.root-prev-kind" 2>/dev/null)" = failed ] && reverted=yes
+    if [ "$reverted" = yes ]; then
+      LAST_RESULT=rolled-back; MESSAGE="Version $pt did not pass its start-up checks; the previous image ($pf) was put back by itself."
+    else
+      LAST_RESULT=failed; MESSAGE="The update to $pt was interrupted before it was installed (power cut?): the running image ($pf) is unchanged and the update is tried again at the next run."
+    fi
+    REBOOT_NEEDED=false; FROM=$pf; TO=$pt; LAST_RUN=$t
+    st_save; rm -f "$PU_DIR/pending"; log "$MESSAGE"; echo "$MESSAGE"; return 0
+  fi
+  # neither: somebody installed something else meanwhile
+  rm -f "$PU_DIR/pending"; echo "the pending update record was stale and is dropped"; return 0
+}
+
+lock() { mkdir -p "$PU_DIR"; if mkdir "$PU_DIR/lock" 2>/dev/null; then echo $$ > "$PU_DIR/lock/pid"; trap 'rm -rf "$PU_DIR/lock"' EXIT; return 0; fi
+  p=$(cat "$PU_DIR/lock/pid" 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then return 1; fi
+  rm -rf "$PU_DIR/lock"; mkdir "$PU_DIR/lock" 2>/dev/null && { echo $$ > "$PU_DIR/lock/pid"; trap 'rm -rf "$PU_DIR/lock"' EXIT; return 0; }; return 1; }
+
+cmd_status() { load_settings; detect_machine; st_load; window_load
+  echo "installed:  $INSTALLED ($M_BOARD, $M_INIT)"
+  echo "track:      $UPDATE_TRACK   updates: $UPDATE_POLICY   restart inside the window: $UPDATE_RESTART_IN_WINDOW"
+  echo "window:     $(printf '%02d:%02d' $((W_S/60)) $((W_S%60))) to $(printf '%02d:%02d' $((W_E/60)) $((W_E%60))) local, this device starts $W_OFF min in"
+  echo "last check: $LAST_CHECK   result: $LAST_RESULT"; echo "message:    $MESSAGE"; [ "$NEXT_RUN" = 0 ] || echo "next run:   $NEXT_RUN"
+  [ "$UNVERIFIED" = yes ] && echo "(unverified, informational: this board cannot check the index signature)"
+  [ "$REBOOT_NEEDED" = true ] && echo "a restart is needed"; return 0; }
+
+case "${1:-}" in
+check) lock || { echo "another update run is active"; exit 1; }; do_run check "" ;;
+install) lock || { echo "another update run is active"; exit 1; }; now_opt=; any=
+  for a in "$@"; do case "$a" in --now) now_opt=--now;; --all-series) any=1;; esac; done; do_run install "$now_opt" "$any" ;;
+auto)
+  load_settings
+  # an update that was installed: say how its first boot went (no network, whatever the policy)
+  [ -f "$PU_DIR/pending" ] && lock && { boot_report >/dev/null 2>&1; rm -rf "$PU_DIR/lock"; }
+  # policy None: no network contact at all, not even a look at the clock. (The Check button still works: `check`.)
+  [ "$UPDATE_POLICY" = none ] && exit 0
+  detect_machine; window_load; local_clock; st_load
+  clock_sane || exit 0
+  in_window_now || exit 0
+  [ "$LAST_ATTEMPT_DAY" = "$TODAY" ] && exit 0
+  lock || exit 0
+  do_run auto "" ;;
+loop) # what the service runs: every 5 minutes `auto` (which does nothing outside the owner's window / under policy None)
+  # the first look comes a couple of minutes after the start: the boot is busy (the web UI, the radios) and nothing here is urgent
+  sleep "${PU_LOOP_FIRST:-120}"; while :; do sh "$0" auto >/dev/null 2>&1; sleep "${PU_LOOP_SECS:-300}"; done ;;
+status) cmd_status ;;
+settings) load_settings; detect_machine; window_load; echo "UPDATE_TRACK=$UPDATE_TRACK"; echo "UPDATE_POLICY=$UPDATE_POLICY"; echo "UPDATE_WINDOW=$UPDATE_WINDOW_START-$UPDATE_WINDOW_END"
+  echo "UPDATE_OFFSET_MIN=$W_OFF"; echo "UPDATE_RESTART_IN_WINDOW=$UPDATE_RESTART_IN_WINDOW"; echo "UPDATE_INDEX_URL=$UPDATE_INDEX_URL"; echo "MACHINE=$M_ARCH/$M_INIT/$M_TIER/$M_BOARD kind=$M_KIND installed=$INSTALLED" ;;
+boot-report) lock || exit 0; boot_report ;;
+pick) [ $# -ge 5 ] || { sed -n '2,16p' "$0"; exit 2; }
+  INSTALLED=$3; M_ARCH=${6:-aarch64}; M_INIT=${7:-openrc}; M_TIER=${8:-embedded}; M_BOARD=${9:-glinet,gl-ax1800}
+  run_pick "$2" "$4" "$5" || { echo "ERR=$P_ERR"; exit 1; }
+  echo "install=$P_INSTALL"; echo "newer_series=$P_NEWER"; echo "newest=$P_NEWEST"; echo "behind=$P_BEHIND"; echo "closed=$P_CLOSED"; echo "note=$P_NOTE"; echo "avail=$P_AVAIL"
+  echo "entry_image=$E_IMAGE"; echo "entry_size=$E_SIZE" ;;
+*) sed -n '2,16p' "$0"; exit 2 ;;
+esac
