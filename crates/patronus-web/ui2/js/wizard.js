@@ -1,9 +1,9 @@
-/* Setup wizard: Internet port, your network, check and apply. Reads /api/setup/status, writes /api/setup/apply. */
+/* Setup wizard: Internet port, your network, updates (track and policy), check and apply. Reads /api/setup/status, writes /api/setup/apply. */
 (function () {
   'use strict';
   var P = PK, $ = P.$, esc = P.esc; P.shell.init();
   var body = $('#wizbody'); if (!body) return;
-  var S = { step: 1, ports: [], wanPort: '', wanMode: 'dhcp', wanIp: '', wanGw: '', lanPort: '', lanIp: '', dhcp: true, dhcpStart: '', dhcpEnd: '', dns: '', done: false };
+  var S = { step: 1, ports: [], wanPort: '', wanMode: 'dhcp', wanIp: '', wanGw: '', lanPort: '', lanIp: '', dhcp: true, dhcpStart: '', dhcpEnd: '', dns: '', done: false, upd: null, updTrack: '', updPolicy: 'in-series' };
   var next = $('#next'), back = $('#back'), steps = $$('#steps i'), sub = $('.authcard .muted');
   function $$(s) { return PK.$$(s); }
   function poolFrom(cidr) { var m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/.exec(cidr || ''); if (!m || +m[5] < 16 || +m[5] > 29) return ['', '']; var b = m[1] + '.' + m[2] + '.' + m[3] + '.'; return +m[5] === 24 ? [b + '100', b + '240'] : ['', '']; }
@@ -13,8 +13,8 @@
   function err(msg) { var e = $('#wiz-err'); if (e) { e.innerHTML = msg ? P.banner('bad', P.ic('alert', 'sm') + '<span>' + esc(msg) + '</span>') : ''; } }
   function draw() {
     steps.forEach(function (s, i) { s.classList.toggle('on', i < S.step); });
-    sub.textContent = 'Step ' + S.step + ' of 3';
-    back.hidden = S.step === 1 || S.done; next.textContent = S.step === 3 ? 'Apply and finish' : 'Continue';
+    sub.textContent = 'Step ' + S.step + ' of 4';
+    back.hidden = S.step === 1 || S.done; next.textContent = S.step === 4 ? 'Apply and finish' : 'Continue';
     var h = '<div id="wiz-err"></div>';
     if (S.step === 1) {
       h += '<h2>Connect to the internet</h2><p class="muted" style="margin:4px 0 14px">Pick the port the modem or provider cable is plugged into.</p>' +
@@ -27,6 +27,8 @@
         '<div class="fg"><label class="lb" for="li">Router address on your network</label><input class="in full mono" id="li" value="' + esc(S.lanIp) + '" placeholder="192.168.1.1/24"></div></div>' +
         '<label class="opt ' + (S.dhcp ? 'on' : '') + '"><input type="checkbox" id="dh"' + (S.dhcp ? ' checked' : '') + '><div><b>Hand out addresses automatically (DHCP)</b><div class="hint">Devices on this network get an address from the pool below.</div></div></label>' +
         (S.dhcp ? '<div class="grid g2"><div class="fg"><label class="lb" for="ds">Pool start</label><input class="in full mono" id="ds" value="' + esc(S.dhcpStart) + '"></div><div class="fg"><label class="lb" for="de">Pool end</label><input class="in full mono" id="de" value="' + esc(S.dhcpEnd) + '"></div></div>' : '');
+    } else if (S.step === 3) {
+      h += updatesStep();
     } else {
       h += '<h2>' + (S.done ? 'Done' : 'Check and apply') + '</h2>' + (S.done ? '' : '<p class="muted" style="margin:4px 0 12px">This is exactly what will change. If a step fails, the router puts back what it had and says why; nothing is left half done.</p>') +
         '<div class="diffbox" data-testid="wizard-diff">' + diffLines().map(function (l) { return '<div class="diffl add">+ ' + esc(l) + '</div>'; }).join('') + '</div>' +
@@ -36,7 +38,27 @@
   }
   function diffLines() {
     var l = ['Internet port ' + S.wanPort + ': ' + (S.wanMode === 'static' ? 'fixed address ' + S.wanIp + ' via ' + S.wanGw : 'automatic address (DHCP)'), 'Network port ' + S.lanPort + ': router address ' + S.lanIp];
-    l.push(S.dhcp ? 'DHCP on ' + S.lanPort + ': pool ' + S.dhcpStart + ' to ' + S.dhcpEnd : 'DHCP off: devices need fixed addresses'); return l;
+    l.push(S.dhcp ? 'DHCP on ' + S.lanPort + ': pool ' + S.dhcpStart + ' to ' + S.dhcpEnd : 'DHCP off: devices need fixed addresses');
+    l.push('Updates: ' + (S.updTrack ? 'track ' + trackLabel(S.updTrack) + ', ' : '') + polLabel(S.updPolicy)); return l;
+  }
+  var NONE_WARN = 'Nothing is installed and nothing is checked automatically. Check and Update still work when you press them. Security fixes will not arrive.';
+  var POL = { 'none': ['None', NONE_WARN], 'in-series': ['In-series', 'Only updates inside the installed series (1.2 to 1.5, never 2.0; before 1.0: 0.3.1 to 0.3.4, never 0.4.0). A newer series is shown, never installed.'], 'all': ['All', 'Also moves to a new series.'] };
+  function polLabel(p) { return POL[p] ? POL[p][0] : p; }
+  function trackLabel(t) { var x = ((S.upd && S.upd.tracks) || []).filter(function (y) { return y.track === t; })[0]; return x ? x.label : t; }
+  function updatesStep() {
+    var u = S.upd || { tracks: [] }, tr = u.tracks || [];
+    var rows = tr.map(function (t) {
+      return t.available ? '<option value="' + esc(t.track) + '"' + (t.track === S.updTrack ? ' selected' : '') + '>' + esc(t.label) + ' (' + esc(t.describe) + '): ' + esc(t.version) + ', ' + esc(t.date) + '</option>' : '';
+    }).join('');
+    var stable = tr.filter(function (t) { return t.track === 'stable'; })[0];
+    var h = '<h2>Updates</h2><p class="muted" style="margin:4px 0 14px">Which versions this router follows, and how much it may install by itself. You can change both later in System, Updates.</p>';
+    if (rows) h += '<div class="fg"><label class="lb" for="ut">Track</label><select class="in full" id="ut" data-testid="wizard-track">' + rows + '</select>' + (stable && !stable.available ? '<div class="hint" data-testid="wizard-no-stable">Stable has no release yet. Only the tracks listed here exist for this router.</div>' : '') + '</div>';
+    else h += '<div class="fg"><div class="lb">Track</div><div class="hint" data-testid="wizard-no-tracks">' + (u.checked ? 'Stable has no release yet.' : 'Not checked yet: the tracks this router can follow are found by the first update check.') + ' The track stays as it is.</div></div>';
+    h += '<div class="lb" style="margin-top:8px">Updates</div>' + ['in-series', 'all', 'none'].map(function (k) {
+      return '<label class="opt ' + (S.updPolicy === k ? 'on' : '') + '"><input type="radio" name="up" value="' + k + '"' + (S.updPolicy === k ? ' checked' : '') + '><div><b>' + POL[k][0] + (k === 'in-series' ? ' (recommended)' : '') + '</b><div class="hint">' + esc(POL[k][1]) + '</div></div></label>';
+    }).join('');
+    if (S.updPolicy === 'none') h += '<div class="banner warn" data-testid="wizard-none-warning" style="margin-top:8px">' + P.ic('alert', 'sm') + '<span>' + NONE_WARN + '</span></div>';
+    return h;
   }
   function bind() {
     var g = function (i) { return document.getElementById(i); };
@@ -50,6 +72,10 @@
       g('dh').onchange = function () { S.dhcp = this.checked; draw(); };
       if (g('ds')) { g('ds').oninput = function () { S.dhcpStart = this.value.trim(); }; g('de').oninput = function () { S.dhcpEnd = this.value.trim(); }; }
     }
+    else if (S.step === 3) {
+      if (g('ut')) g('ut').onchange = function () { S.updTrack = this.value; };
+      PK.$$('input[name=up]').forEach(function (r) { r.onchange = function () { S.updPolicy = r.value; draw(); }; });
+    }
     var f = body.querySelector('input,select'); if (f && S.step < 3) f.focus();
   }
   function validate() {
@@ -60,10 +86,11 @@
   next.onclick = function () {
     if (S.done) { location.href = '/'; return; }
     var m = validate(); if (m) { err(m); return; } err('');
-    if (S.step < 3) { S.step++; draw(); return; }
+    if (S.step < 4) { S.step++; draw(); return; }
     next.classList.add('busy'); back.hidden = true;
     var b = { wan_interface: S.wanPort, wan_mode: S.wanMode, lan_interface: S.lanPort, lan_ipv4: S.lanIp, dhcp: S.dhcp };
     if (S.wanMode === 'static') { b.wan_ipv4 = S.wanIp; b.wan_gateway = S.wanGw; } if (S.dhcp) { b.dhcp_start = S.dhcpStart; b.dhcp_end = S.dhcpEnd; }
+    if (S.updTrack) b.update_track = S.updTrack; b.update_policy = S.updPolicy;
     P.api.json('/api/setup/apply', { method: 'POST', body: b }).then(function (r) {
       if (!r.ok) {
         next.classList.remove('busy'); back.hidden = false; var m2 = (r.data && r.data.error) || '';
@@ -81,6 +108,13 @@
     var wan = S.ports.filter(function (p) { return p.role === 'wan'; })[0] || S.ports.filter(function (p) { return p.up; })[0] || S.ports[0];
     S.wanPort = wan.name; var lan = S.ports.filter(function (p) { return p.role === 'lan' && p.name !== wan.name; })[0] || S.ports.filter(function (p) { return p.name !== wan.name; })[0]; S.lanPort = lan ? lan.name : '';
     S.lanIp = d.suggested_lan || '192.168.1.1/24'; var pl = poolFrom(S.lanIp); S.dhcpStart = pl[0]; S.dhcpEnd = pl[1];
+    S.upd = d.updates || null;
+    // Stable + In-series are the defaults, but only when Stable is really offered; otherwise the
+    // newest offered track is shown and nothing is invented
+    var offered = ((S.upd && S.upd.tracks) || []).filter(function (t) { return t.available; });
+    var st = offered.filter(function (t) { return t.track === 'stable'; })[0];
+    S.updTrack = st ? 'stable' : (offered[0] ? offered[0].track : '');
+    if (d.updates && d.updates.settings && d.updates.settings.chosen) { S.updPolicy = d.updates.settings.policy; if (d.updates.settings.track && offered.some(function (t) { return t.track === d.updates.settings.track; })) S.updTrack = d.updates.settings.track; }
     if (d.completed) body.insertAdjacentHTML('beforebegin', P.banner('warn', P.ic('alert', 'sm') + '<span>This router was already set up. Running the wizard again changes its ports and addresses.</span>'));
     draw();
   });

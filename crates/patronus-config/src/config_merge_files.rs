@@ -126,7 +126,7 @@ pub fn validate(file: &str, text: &str) -> Result<(), String> {
             one_of(
                 &t,
                 &["update", "channel"],
-                &["stable", "testing", "development"],
+                &["stable", "testing", "daily", "development"],
             )?;
             for k in ["overlay_uri", "binhost_uri", "repo_location"] {
                 ty(&t, &["update", k], "string")?;

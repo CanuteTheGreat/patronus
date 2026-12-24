@@ -284,6 +284,8 @@ pub async fn status(State(state): State<AppState>) -> Response {
         "role": role.as_str(),
         "wizard": role.wizard_applies(),
         "interfaces": ifs,
+        // the first-run question: tracks that are really offered, with their newest version
+        "updates": crate::routes::api::update_policy::current_view(&state.config_store).await,
     }))
     .into_response()
 }
@@ -321,6 +323,12 @@ pub struct SetupBody {
     /// Upstream NTP servers (comma or space separated): the same setting as the NTP page.
     #[serde(default)]
     pub ntp_servers: Option<String>,
+    /// The first-run question about updates: the track (only one that is offered) and the policy
+    /// (none, in-series, all). Absent = not asked: the system stays manual.
+    #[serde(default)]
+    pub update_track: Option<String>,
+    #[serde(default, alias = "update_updates")]
+    pub update_policy: Option<String>,
 }
 
 /// The wizard's general and time settings, checked before anything is changed.
@@ -569,6 +577,28 @@ pub async fn apply(
     }
     #[cfg(not(feature = "ntp"))]
     let _ = ntp_servers;
+    if b.update_track.is_some() || b.update_policy.is_some() {
+        let input = patronus_config::update_policy::ConfigInput {
+            track: b.update_track.clone(),
+            policy: b.update_policy.clone(),
+            ..Default::default()
+        };
+        if let Err(e) =
+            patronus_network::update_view::change_settings(&state.config_store, input).await
+        {
+            let m = e.to_string();
+            let code = if m.contains("Invalid") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            return abort(&state, &cp, code, "Saving the update settings", &m).await;
+        }
+        if patronus_network::sysops::has_portage() {
+            crate::routes::api::update_policy::render_masks(&state).await;
+        }
+        applied.push("updates".into());
+    }
     let _ = patronus_network::lan::set_setting(&state.config_store, DONE_KEY, "1").await;
     let _ = state
         .config_store
@@ -737,6 +767,8 @@ mod tests {
             domain: Some(d.into()),
             timezone: Some(t.into()),
             ntp_servers: None,
+            update_track: None,
+            update_policy: None,
         };
         let g = general_input(&body("fw1", "lab.example", "America/Los_Angeles")).unwrap();
         assert_eq!(g.hostname.as_deref(), Some("fw1"));

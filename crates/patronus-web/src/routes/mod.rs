@@ -859,6 +859,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::routing::router())
         .merge(api::interfaces::router())
         .merge(api::system::router())
+        .merge(api::update_policy::router())
         .merge(api::generations::router())
         .merge(api::apikeys::router())
         .merge(api::groups::router())

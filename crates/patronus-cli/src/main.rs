@@ -108,6 +108,10 @@ enum Commands {
         ddns_disabled: bool,
     },
 
+    /// The update settings as KEY=VALUE lines, for the small routers' updater script (read only)
+    #[command(name = "update-settings", hide = true)]
+    UpdateSettings,
+
     /// Called by hostapd (through `hostapd_cli -a`) when a station joins with
     /// a Patronus key id: a pending Wi-Fi device learns its MAC (USE=wifi-ap)
     #[cfg(feature = "wifi-ap")]
@@ -195,10 +199,16 @@ enum Commands {
         action: IpdbCommands,
     },
 
-    /// Updates (standard tier, Portage): channel + mirror, check, apply
+    /// Updates: track and policy, status, check, apply (`patronus update` = status)
     Update {
         #[command(subcommand)]
-        action: UpdateCommands,
+        action: Option<UpdateCommands>,
+    },
+
+    /// Automatic updates of a full router (the hourly timer calls `run`; the engine decides)
+    Autoupdate {
+        #[command(subcommand)]
+        action: AutoupdateCommands,
     },
 
     /// Configuration history
@@ -861,7 +871,7 @@ enum IpdbCommands {
 enum UpdateCommands {
     /// Show (or with options set) the update channel and mirror
     Channel {
-        /// stable, testing or development
+        /// stable, testing or daily (development = daily); the same setting as `update set --track`
         #[arg(long)]
         set: Option<String>,
         /// Overlay mirror (git or rsync URL; "" = the default)
@@ -870,6 +880,25 @@ enum UpdateCommands {
         /// Binary package host URL, or "none"
         #[arg(long)]
         binhost: Option<String>,
+    },
+    /// Track and Updates: what is chosen, what is available, the window and the device's start time
+    Settings,
+    /// The tracks this machine can follow, each with its newest version and date
+    Tracks,
+    /// Change the update settings: --track stable|testing|daily, --updates none|in-series|all, --window HH:MM-HH:MM, --restart-in-window yes|no
+    Set {
+        /// stable, testing or daily (only a track that is offered)
+        #[arg(long)]
+        track: Option<String>,
+        /// none, in-series or all
+        #[arg(long, alias = "policy")]
+        updates: Option<String>,
+        /// Nightly window (local time), full routers: 03:00-05:00
+        #[arg(long)]
+        window: Option<String>,
+        /// Small routers: allow the restart an update needs inside the window (yes or no)
+        #[arg(long)]
+        restart_in_window: Option<String>,
     },
     /// (Re)write Portage's update configuration from the current settings (repos.conf etc.); changes nothing else
     Configure,
@@ -886,6 +915,31 @@ enum UpdateCommands {
     },
     /// The last check and the running/last job
     Status,
+}
+
+#[derive(Subcommand)]
+enum AutoupdateCommands {
+    /// One trigger: in the window, on the policy's terms, with snapshot, health check and rollback (root)
+    Run {
+        /// Ignore the window and the once-a-night rule (policy None, holds, locks and HA still apply)
+        #[arg(long)]
+        now: bool,
+    },
+    /// The last result, reboot-needed, any interrupted run
+    Status,
+    /// What a run would do now (nothing is changed or contacted)
+    Plan,
+    /// Measure WAN, DNS, DHCP, firewall, VPN and the web page as the updater does
+    Health,
+    /// HA pair: the peer's operator API key (read its update mark) and the minutes the first node must be healthy
+    Ha {
+        /// Operator API key made on the OTHER node
+        #[arg(long)]
+        peer_key: Option<String>,
+        /// Minutes the first node must have been healthy before the second starts (default 30)
+        #[arg(long)]
+        soak_min: Option<u32>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1258,6 +1312,8 @@ async fn main() -> anyhow::Result<()> {
             commands::l2nudge::run(&iface, &station, station_ip, gw, r6)?;
         }
 
+        Commands::UpdateSettings => commands::update_settings::run(cli.db).await?,
+
         #[cfg(feature = "wifi-ap")]
         Commands::WifiEvent { iface, mac, keyid } => {
             commands::wifi::event(cli.db, iface, mac, keyid).await?;
@@ -1445,7 +1501,7 @@ async fn main() -> anyhow::Result<()> {
             IpdbCommands::Update { force } => commands::ipdb::update(cli.db, force).await?,
             IpdbCommands::Status => commands::ipdb::status(cli.db).await?,
         },
-        Commands::Update { action } => match action {
+        Commands::Update { action } => match action.unwrap_or(UpdateCommands::Status) {
             UpdateCommands::Channel {
                 set,
                 mirror,
@@ -1458,7 +1514,33 @@ async fn main() -> anyhow::Result<()> {
             UpdateCommands::Apply { scope } => {
                 commands::update::job(cli.db.as_deref(), "update_apply", false, &scope).await?
             }
-            UpdateCommands::Status => commands::update::status()?,
+            UpdateCommands::Status => commands::update::full_status(cli.db.as_deref()).await?,
+            UpdateCommands::Settings => commands::update::settings(cli.db.as_deref()).await?,
+            UpdateCommands::Tracks => commands::update::tracks(cli.db.as_deref()).await?,
+            UpdateCommands::Set {
+                track,
+                updates,
+                window,
+                restart_in_window,
+            } => {
+                commands::update::set(cli.db.as_deref(), track, updates, window, restart_in_window)
+                    .await?
+            }
+        },
+
+        Commands::Autoupdate { action } => match action {
+            AutoupdateCommands::Run { now } => {
+                let rc = commands::autoupdate::run(cli.db.as_deref(), now).await?;
+                if rc != 0 {
+                    std::process::exit(rc);
+                }
+            }
+            AutoupdateCommands::Status => commands::autoupdate::status(cli.db.as_deref()).await?,
+            AutoupdateCommands::Plan => commands::autoupdate::plan(cli.db.as_deref()).await?,
+            AutoupdateCommands::Health => commands::autoupdate::health(cli.db.as_deref()).await?,
+            AutoupdateCommands::Ha { peer_key, soak_min } => {
+                commands::autoupdate::ha_settings(cli.db.as_deref(), peer_key, soak_min).await?
+            }
         },
 
         Commands::CaptivePortal { action } => match action {

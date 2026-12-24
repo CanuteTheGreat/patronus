@@ -26,6 +26,7 @@ pub mod seg_wifi;
 pub mod seg_wifi_chan;
 pub mod settings;
 pub mod store;
+pub mod update_policy;
 pub mod updates;
 pub mod webui;
 

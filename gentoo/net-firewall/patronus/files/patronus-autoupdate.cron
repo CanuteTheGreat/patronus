@@ -1,0 +1,8 @@
+#!/bin/sh
+# Hourly trigger of the Patronus automatic update (installed to /etc/cron.hourly by the OpenRC half
+# of the ebuild; systemd installs patronus-autoupdate.timer instead). The program decides by itself
+# whether this hour is its turn (policy, window, offset, once per night, holds): most hours it does
+# nothing and contacts nothing. Runs as root (emerge, zfs, service restarts).
+[ -x /usr/bin/patronus ] || exit 0
+[ -d /var/lib/patronus ] || exit 0
+nice -n 10 ionice -c 3 /usr/bin/patronus autoupdate run 2>&1 | logger -t patronus-autoupdate

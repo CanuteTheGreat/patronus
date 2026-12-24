@@ -135,6 +135,10 @@ src_install() {
 	# monthly DB-IP country/ASN refresh behind the traffic insight page (the systemd twin is the .timer above)
 	exeinto /etc/cron.monthly
 	newexe files/patronus-ipdb.cron patronus-ipdb
+	# hourly trigger of the automatic update on OpenRC (the program decides; policy None = nothing happens)
+	exeinto /etc/cron.hourly
+	newexe files/patronus-autoupdate.cron patronus-autoupdate
+	keepdir /var/lib/patronus/autoupdate
 
 	insinto /etc/patronus
 	doins files/patronus.toml files/web-auth.toml

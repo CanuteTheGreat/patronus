@@ -43,7 +43,7 @@ for f in "$O"/usr/libexec/patronus/*; do case "${f##*/}" in fwcheck.sh) continue
 # 1c. every command the flash guard / installer runs on the box exists there: a busybox applet (busybox-applets.txt) or a
 #     packaged tool (mtd-utils UBI tools); od was missing once and the guard refused every image on the QEMU gate
 for c in od tail head tr cut mktemp sha256sum wc cmp date logger mknod pivot_root sed grep sleep tar dd mount umount cat ls \
-         basename mv rm cp sync mkdir rmdir uname reboot base64 chmod printf; do
+         basename mv rm cp sync mkdir rmdir uname reboot base64 chmod printf wget awk df cksum kill; do
   grep -qx "$c" "$D/busybox-applets.txt" && ok "busybox applet for $c (flash guard/installer)" || no "no busybox applet for $c (used on the box by fwcheck.sh/upgrade-install)"; done
 
 # 2. check-rootfs.sh
@@ -81,7 +81,7 @@ mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/bin" "$r/sbin" "$r/usr/bin" "
   for s in patronus-board patronus-apply patronus-applyd patronus-web sshd patronus-etph chronyd patronus-crond; do : > "$r/etc/init.d/$s"; chmod +x "$r/etc/init.d/$s"; done
   cp "$D/overlay-openrc/etc/init.d/patronus-syslogd" "$r/etc/init.d/"; cp "$O/etc/mdev.conf" "$r/etc/"
   sh "$D/../../embedded-common/install-boot-logs" "$r" openrc
-  sh "$D/../../embedded-common/install-health" "$r" openrc
+  sh "$D/../../embedded-common/install-health" "$r" openrc; sh "$D/../../embedded-common/install-update" "$r" openrc
   sh "$D/../../embedded-common/install-motd" "$r" openrc
   sh "$D/../../embedded-common/install-rustinion" "$r" openrc
   ln -s /etc/init.d/patronus-etph "$r/etc/runlevels/default/patronus-etph"; echo "$r"; }
@@ -1636,6 +1636,8 @@ apft_env; echo 'FT_h=1' >> $F/ap.env; : > $F/restarts; apft disable h > /dev/nul
 # 4. package-managed accounts (shared with the Slate)
 if out=$(sh "$D/../../embedded-common/tests/accounts-sync.sh" 2>&1); then ok "accounts-sync: $(echo "$out" | tail -1)"; else no "accounts-sync tests"; echo "$out" | grep FAIL | sed 's/^/    /'; fi
 
+# 5a. the updater (shared with the Slate): pick vectors shared with the Rust tests, publisher, signatures, install, recovery
+if out=$(sh "$D/../../embedded-common/tests/update-test.sh" 2>&1); then ok "updater: $(echo "$out" | tail -1)"; else no "updater tests"; echo "$out" | grep "^FAIL" | sed 's/^/    /'; fi
 # 5. health supervisor (shared with the Slate)
 if out=$(sh "$D/../../embedded-common/tests/health-test.sh" 2>&1); then ok "health supervisor: $(echo "$out" | tail -1)"; else no "health supervisor tests"; echo "$out" | grep FAIL | sed 's/^/    /'; fi
 if out=$(sh "$D/../../embedded-common/tests/motd-test.sh" 2>&1); then ok "login message: $(echo "$out" | tail -1)"; else no "login message tests"; echo "$out" | grep -v ^PASS | sed "s/^/    /"; fi

@@ -39,6 +39,7 @@ pub mod status;
 pub mod svc;
 pub mod system;
 pub mod telemetry;
+pub mod update_policy;
 pub mod vpn;
 pub mod wifi;
 pub mod wifi_uplink;

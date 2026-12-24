@@ -124,6 +124,12 @@ case "${INIT:-}" in
   openrc) [ "$(readlink "$R/etc/runlevels/default/patronus-health")" = /etc/init.d/patronus-health ] || fail "health supervisor is not enabled in OpenRC" ;;
   systemd) [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-health.service")" = ../patronus-health.service ] || fail "health supervisor is not enabled in systemd" ;;
 esac
+# Updater (docs/UPDATE-POLICY.md "Small routers"): the script, the pick logic it needs, its service. Policy None by default: it asks nothing.
+[ -x "$R/usr/libexec/patronus/patronus-update" ] && [ -s "$R/usr/libexec/patronus/update-pick.awk" ] || fail "updater (patronus-update + update-pick.awk) missing"
+case "${INIT:-}" in
+  openrc) [ "$(readlink "$R/etc/runlevels/default/patronus-update")" = /etc/init.d/patronus-update ] || fail "updater is not enabled in OpenRC" ;;
+  systemd) [ "$(readlink "$R/etc/systemd/system/multi-user.target.wants/patronus-update.service")" = ../patronus-update.service ] || fail "updater is not enabled in systemd" ;;
+esac
 # Login message + pre-login banner: generator, banner text, profile hook, /etc/issue pointer, boot writer, dropbear started with -b.
 [ -x "$R/usr/libexec/patronus/motd" ] || fail "login message generator missing"
 [ "$(cat "$R/etc/issue.net" 2>/dev/null)" = "Authorized use only. Activity on this system is logged and monitored." ] || fail "pre-login banner text (/etc/issue.net) missing or wrong"

@@ -24,13 +24,17 @@ on:
         description: 'optional comma list of images to build: ax1800-openrc,ax1800-systemd,slate-nor (empty = all)'
         required: false
         default: ''
+      channel:
+        description: 'what the build says it is: daily (default) or release (a tagged release; the update index lists it on the stable track)'
+        required: false
+        default: 'daily'
 
 concurrency:
   group: "patronus-nightly-heavy-${{ github.event_name == 'schedule' && 'sched' || github.ref }}"
   cancel-in-progress: false
 
 env:
-  PATRONUS_BUILD_CHANNEL: daily   # what this build is: shown by `patronus --version`, the web UI and /etc/patronus-release (ci/buildinfo.sh)
+  PATRONUS_BUILD_CHANNEL: ${{ github.event.inputs.channel || 'daily' }}   # what this build is: shown by `patronus --version`, the web UI and /etc/patronus-release (ci/buildinfo.sh)
 
 jobs:
   ax1800-openrc:
@@ -66,6 +70,14 @@ jobs:
           cat ci-out/qemu-*/results.txt 2>/dev/null || true
           cat ci-out/resilience-*/results.txt 2>/dev/null || true
           cat ci-out/rb-*/results.txt 2>/dev/null || true
+      - name: Publish to the update index (signed images only; nothing when the publish secrets are not set)
+        # What the small routers' updater reads (docs/UPDATE-POLICY.md "Small routers"): the gated, release-signed image is added to the
+        # Forgejo generic package `patronus-update`. A failed publish never fails the image build.
+        continue-on-error: true
+        env:
+          UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: bash ci/update-publish.sh ci-out/images/openrc/*/patronus-*-sysupgrade.tar
 
   ax1800-systemd:
     name: GL-AX1800 systemd image (build, NAND budget, QEMU gate)
@@ -97,6 +109,14 @@ jobs:
           cat ci-out/summary.txt 2>/dev/null || true
           cat ci-out/qemu-*/results.txt 2>/dev/null || true
           cat ci-out/rb-*/results.txt 2>/dev/null || true
+      - name: Publish to the update index (signed images only; nothing when the publish secrets are not set)
+        # What the small routers' updater reads (docs/UPDATE-POLICY.md "Small routers"): the gated, release-signed image is added to the
+        # Forgejo generic package `patronus-update`. A failed publish never fails the image build.
+        continue-on-error: true
+        env:
+          UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: bash ci/update-publish.sh ci-out/images/systemd/*/patronus-*-sysupgrade.tar
 
   slate-nor:
     name: NOR tier size budget (16 MiB NOR-only routers, OpenRC and systemd variants)
