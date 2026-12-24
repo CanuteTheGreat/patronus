@@ -137,3 +137,9 @@ usr/sbin/mkfs.jffs2
 usr/lib/libmount.so*
 usr/lib/libblkid.so*
 usr/lib/libuuid.so*
+sbin/sulogin
+usr/bin/getent
+usr/bin/rename
+usr/bin/look
+usr/share/zsh
+usr/share/nftables
