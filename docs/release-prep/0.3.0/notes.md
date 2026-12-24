@@ -6,7 +6,7 @@ Patronus 0.3.0 is a big step: a new web interface, a certificate manager with Le
 - The web interface now answers on the standard ports: HTTPS on 443, and plain HTTP on 80 which only redirects to HTTPS (it used to be 8443).
 - A certificate manager: your own certificate authority, import and export, expiry warnings, and Let's Encrypt (ACME) certificates that renew themselves.
 - A much more robust high-availability pair: a confirmed maintenance hand-off, configuration sync, a passive standby and a "fence" that stops both routers from claiming the internet link at once.
-- Update channels (stable, testing, daily, development) with a System > Updates page, plus a kept copy of the replaced version so you can go back. Installed systems follow releases unless you pick a channel that carries more.
+- Update channels (stable, testing, development) with a System > Updates page, plus a kept copy of the replaced version so you can go back.
 - Embedded routers and access points (GL-AR750S, GL-AX1800) get signed firmware, a hardware watchdog with automatic return to the previous image, and Wi-Fi roaming improvements.
 - Better multi-uplink behaviour: replies leave by the uplink the request came in on, IPv6 follows the active uplink, and gateway health checks are tunable.
 - Setup safety nets: `patronus doctor` and a support bundle, detection of swapped WAN/LAN cables, and a LAN port that is never left without an address.
@@ -50,7 +50,6 @@ Patronus 0.3.0 is a big step: a new web interface, a certificate manager with Le
 - A live status widget on the dashboard (interfaces, uplinks with round-trip time, services with a Restart button), a traffic tile, and a TCP port test.
 
 #### System & updates
-- A `daily` update channel for the rolling test builds (off unless you choose it); stable and testing never install a daily build.
 - Every place that shows the version now shows the real build: `patronus --version`, `patronus status`, the web UI (About and the side bar, in your browser's time zone), `/api/system/build`, support bundles, `/etc/patronus-release` on every tier and the device report to Rustinion say the version, whether it is a release or a daily build, when it was built and from which commit.
 - Update channels and an updates card in System, with a configurable mirror and optional binary package host; installed systems update as an ordinary Gentoo package.
 - Your configuration files in `/etc/patronus` are merged with the new defaults on every update, with backups and a "restore the files from before the update" button.
@@ -160,7 +159,7 @@ Patronus is pre-1.0. Before 1.0 a minor release may change behaviour, so read th
 - The new web interface (UI v2) is the default (USE flag `ui-v2`, on by default).
 - Reply routing is on for WAN interfaces: replies leave by the uplink the request came in on. Switch it off per interface if you relied on the old behaviour.
 - The access point country is never guessed; set it in the Wi-Fi settings or the access point will show a banner.
-- Update channels: **stable (default)**, **testing**, **daily** and **development** (System > Updates, `patronus update channel`). Stable gets tagged releases only. Patronus never updates itself on a timer; you click Check and Update. The new **daily** channel carries the rolling daily builds of main; leave it off unless you want test builds. A system on a daily build moves to the next release without a downgrade.
+- Update channels: **stable (default)**, **testing** and **development** (System > Updates, `patronus update channel`). Stable gets tagged releases only. Patronus never updates itself on a timer; you click Check and Update. (Release notes for later versions will say if the update settings change.)
 - The new pages apply a change at once; the "Review & apply" step is used when the router offers it.
 - New USE flags: `ui-v2`, `wifi-client`, `guest`, `uci-import`, `license-bundle` (default on) and `gps`, `mdns`, `udp-relay`, `kea-ddns`, `reverse-proxy` (default off). Run the update with `--newuse` (already in the command above).
 - Removed: the `listen_port` and `use_tls` keys, `[dhcp] enabled`, `horcrux-be` as a separate tool (compatibility name only), nano in the live images.
