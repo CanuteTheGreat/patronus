@@ -7,6 +7,10 @@
   ci/changelog.py --release 0.2.0     # write CHANGELOG.md as if HEAD were tagged v0.2.0 (ci/release.sh uses it)
   ci/changelog.py --section v0.2.0    # print one version's section (release notes for the Forgejo release)
 
+A release may carry hand-written, plain-words notes in docs/release-notes/X.Y.Z.md (the text under the version
+heading, which is generated). When that file exists in the release's tree it replaces the list generated from
+commit subjects; the weekly release job (ci/release-job.py) and the 0.3.0 release both write one.
+
 Versions up to v0.2.0 were written by hand; their text is kept verbatim in ci/changelog-legacy.md and printed
 after the generated sections, and only newer tags are generated. Only released versions are listed (no "Unreleased" section), so the file changes only when a release is cut
 and `--check` is stable on every other commit. Commits are grouped by their subject prefix ("feat:", "fix(ui):",
@@ -132,6 +136,23 @@ def legacy_versions():
     return set(re.findall(r"^## \[([^\]]+)\]", legacy_text(), re.M))
 
 
+def release_notes(tag, ref, leaks):
+    """Hand-written notes of a release (docs/release-notes/X.Y.Z.md in the tree of `ref`; for HEAD the working
+    tree, so ci/release.sh can write the file and the release commit in one step), or None."""
+    rel = f"docs/release-notes/{tag[1:]}.md"
+    try:
+        if ref == "HEAD" and os.path.exists(rel):
+            text = open(rel).read()
+        else:
+            text = git("show", f"{ref}:{rel}")
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    text = text.strip("\n")
+    if leaks(text):
+        sys.exit(f"{rel} contains text the public-repo leak guard refuses")
+    return text + "\n"
+
+
 def render(versions, leaks):
     """versions: list of (tag, git-ref) oldest first."""
     order = [t for t, _ in SECTIONS] + ["Other changes"]
@@ -143,6 +164,11 @@ def render(versions, leaks):
             prev = ref  # hand-written section; generated sections start after it
             continue
         rng = f"{prev}..{ref}" if prev else ref
+        notes = release_notes(tag, ref, leaks)
+        if notes is not None:
+            parts.append(f"## [{tag[1:]}] - {tag_date(ref)}\n\n{notes}")
+            prev = ref
+            continue
         body = entries(rng, leaks)
         lines = [f"## [{tag[1:]}] - {tag_date(ref)}", ""]
         if not prev:

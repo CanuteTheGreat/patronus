@@ -1,0 +1,5 @@
+{
+  "version": "0.3.0",
+  "notes": "docs/release-prep/0.3.0/notes.md",
+  "why": "first release since 0.2.0: new web interface, certificates, high availability, update channels, signed embedded firmware"
+}

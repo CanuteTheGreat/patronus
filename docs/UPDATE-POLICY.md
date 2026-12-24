@@ -44,6 +44,30 @@ Security fix targets (best effort, one maintainer, not a contract):
 Report vulnerabilities as described in [SECURITY.md](../SECURITY.md); do not open a public issue for
 them. Fixes are named in the CHANGELOG under "Security" once a release carries them.
 
+## Which build is this?
+
+Every place that shows the version shows the real build, not only the number: the version, whether it is a
+**release** or a **daily** build, when it was built and from which commit. `patronus --version` prints
+`patronus 0.3.0 (release, built 2026-12-23 19:04 PST, commit 0123abcd)`; the same facts are in
+`patronus status`, System > About and the side bar of the web UI (the time in your browser's own zone),
+`GET /api/system/build`, support bundles, `/etc/patronus-release` on every tier (standard, container and the
+embedded images) and the device report to Rustinion. The build fills them in (CI, the ebuild, the image build; one
+source, `crates/patronus-core/build.rs`, fed by `ci/buildinfo.sh`). A value the build did not supply reads
+`unknown`; nothing is guessed, and the same source built twice gives the same binary.
+
+Version numbers: a release is `X.Y.Z`. A daily build of main is named after the release it follows plus a stamp
+(`X.Y.Z_pYYYYMMDDHHMM` as a Gentoo version), so it sorts above that release and below the next one: a system on a daily
+build updates to the next release without a downgrade, and a system on a release is never offered a daily build
+unless it chose the daily channel.
+
+## Release cadence
+
+A weekly job (Tuesday morning, Pacific; `ci/release-job.py`) cuts a patch release when something a user would notice
+changed since the last release, main is green and the upgrade gate passes. A bigger feature makes it a minor release
+(a `Release: minor` commit trailer, a `feat:` subject, or a `minor:` line in `RELEASE-NOTES.md`). Otherwise it skips and
+says why. Every release comes with a short plain list of changes (`docs/release-notes/X.Y.Z.md`). Daily builds go on
+every night and are marked daily.
+
 ## Release channels
 
 | Channel | What it is | When |
@@ -68,8 +92,9 @@ product site's download section; the signing key is `keys/release-signing.asc` i
 
   | Channel | Gets |
   |---|---|
-  | `stable` (default) | tagged releases only: pre-release ebuilds (`_alpha`, `_beta`, `_pre`, `_rc`) and the live ebuild are masked |
-  | `testing` | tagged releases and release candidates |
+  | `stable` (default) | tagged releases only: pre-release ebuilds (`_alpha`, `_beta`, `_pre`, `_rc`), daily builds (`_p<stamp>`) and the live ebuild are masked |
+  | `testing` | tagged releases and release candidates (daily builds are masked) |
+  | `daily` | the published daily builds (`X.Y.Z_pSTAMP`) and every release; test builds, chosen on purpose |
   | `development` | the live ebuild `net-firewall/patronus-9999`, built from `main` at every update |
 
   Updates come from the Patronus overlay, published by CI from the `gentoo/` directory of this repository
