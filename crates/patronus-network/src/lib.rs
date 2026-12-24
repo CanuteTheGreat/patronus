@@ -7,6 +7,10 @@ use patronus_core::{types::Interface, Result};
 pub use ipnetwork;
 
 pub mod acme;
+pub mod autoupdate;
+#[cfg(feature = "ha")]
+pub mod autoupdate_ha;
+pub mod health;
 pub mod acme_dns;
 pub mod acme_http;
 pub mod activity;

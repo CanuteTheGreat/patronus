@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+# One-shot run of the Patronus automatic update, for a hand start or a monitoring hook:
+#   rc-service patronus-autoupdate start
+# (the hourly trigger on OpenRC is /etc/cron.hourly/patronus-autoupdate; this script is the same
+# program, nothing stays running). The program decides whether it is this device's time; add
+# nothing to a runlevel.
+description="Patronus automatic update: one run (policy, window and night are decided by the program)"
+
+depend() {
+	need net
+	after patronus-firewall patronus-services
+}
+
+start() {
+	ebegin "Patronus automatic update (one run)"
+	nice -n 10 /usr/bin/patronus autoupdate run
+	eend $?
+}

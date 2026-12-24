@@ -1,0 +1,35 @@
+[Unit]
+# Triggered hourly by patronus-autoupdate.timer. The program decides by itself whether this hour is
+# its turn (policy not None, inside the update window and after this device's offset, once per local
+# night, no hold file, no other emerge): most triggers do nothing and contact nothing. See
+# docs/UPDATE-POLICY.md, "Automatic updates".
+Description=Patronus automatic update (policy, window and night are decided by the program)
+After=network-online.target patronus-firewall.service patronus-services.service
+Wants=network-online.target
+ConditionPathExists=/var/lib/patronus
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/patronus autoupdate run
+# an update (emerge, a source build) takes as long as it takes: the program kills a stalled emerge itself
+TimeoutStartSec=infinity
+Nice=10
+IOSchedulingClass=idle
+# Runs as root: emerge/quickpkg write /usr, /etc, /var and /boot, `patronus-be snapshot` runs zfs,
+# and the Patronus services are restarted. Everything that can be shut is shut:
+# no NoNewPrivileges (Portage's ebuild phases and sandbox call setuid helpers), no ProtectSystem
+# (the package manager's whole job is writing the system), no PrivateDevices (/dev/zfs).
+PrivateTmp=yes
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=no
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# what emerge (user/mount/net sandbox, chown, drop to the portage user), zfs, ping and the service
+# restarts need; nothing else (no CAP_SYS_MODULE, SYS_BOOT, SYS_RAWIO, SYS_TIME, MAC_ADMIN, BPF)
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_KILL CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_SYS_ADMIN CAP_SYS_CHROOT CAP_SYS_PTRACE CAP_SYS_NICE CAP_SYS_RESOURCE CAP_NET_ADMIN CAP_NET_RAW CAP_MKNOD CAP_LINUX_IMMUTABLE

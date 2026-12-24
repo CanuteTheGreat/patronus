@@ -97,6 +97,61 @@ Other Gentoo packages on the machine are updated by the automatic update with In
 is needed. The version order is Portage's: `0.4.0_rc1` < `0.4.0`, a daily build `0.3.1_p<stamp>` sits above `0.3.1` and below
 `0.3.2`.
 
+## Automatic updates (full routers)
+
+Full routers (the Gentoo / standard tier) can update themselves once a night. It is off until the owner chooses a policy
+other than **None**; with **None** the hourly trigger returns at once, locks nothing, writes nothing and contacts nothing.
+
+**When.** An hourly trigger (systemd `patronus-autoupdate.timer`, OpenRC `/etc/cron.hourly/patronus-autoupdate`) starts
+`patronus autoupdate run` as root. The program, not the timer, decides: only inside the window (default 03:00 to 05:00 local, settings
+`update.window_start` / `update.window_end`), only after this device's start (window start plus the random offset
+`update.offset_min`, drawn once per device so a fleet does not all start at 03:00), at most **one attempt per local night**
+(`last_attempt_day`), never while a hold file exists (`/run/patronus-autoupdate.hold`, `/etc/patronus/autoupdate.hold`; a number inside
+is "until that epoch") and never while another `emerge` runs. `patronus autoupdate plan` shows what it would do now and changes nothing.
+
+**What, in this order.**
+
+1. *Snapshot possible?* A ZFS root and `patronus-be` are needed. **No snapshot, no automatic update**: the page says
+   "skipped" with the reason, before any network contact.
+2. Sync the Patronus overlay (`emaint sync -r patronus`; a failed sync is retried twice, 2 minutes apart).
+3. Decide from the overlay's `net-firewall/patronus-*.ebuild` names with the track and the policy (the rules above:
+   In-series stays inside the series, a newer series is shown, nothing is ever downgraded). Nothing allowed = "up to date" with the
+   note for the page.
+4. HA pair: see below. 5. Disk: refuse ("skipped", nothing changed) when the root file system has less than 1 GiB plus twice the installed
+   package free, or the build area (`/var/tmp/portage`) less than 2 GiB.
+6. Take the boot-environment snapshot (`patronus-be snapshot pre-upgrade-autoupdate-<time>`).
+7. Measure **health before**: the default route and a ping of its gateway (WAN), a DNS lookup through the local resolver, the DHCP
+   server process, the nft table `inet patronus` loaded and its rule count, each enabled WireGuard interface and IPsec tunnel,
+   the web page answering. Something that cannot be measured (tool missing, not configured) is *unknown*, never a failure.
+8. Make the way back: `quickpkg` of the installed package (with its configuration) and a consistent copy of the configuration store.
+9. `emerge =net-firewall/patronus-<allowed version>`: only that version. Then the Patronus services are restarted (never a reboot).
+10. Measure **health after**, retried for about two minutes. If anything that worked before is worse (a WAN that was already down is not),
+    the previous version is put back by itself from the `quickpkg` (`emerge --usepkgonly`, no reboot), the store copy is restored if a
+    migration ran, the services restart and the health is measured again. The page shows **rolled back**, what got worse and why.
+11. Other packages (policy In-series and All; with None the program never gets here): `emerge --update --changed-use --newuse --deep
+    --with-bdeps=y @world --exclude net-firewall/patronus`. If something gets worse only after these, they cannot be put back by
+    themselves: the page says so and names the snapshot to boot from.
+12. A kernel, firmware or another package that needs a reboot is recorded (`reboot needed`, with the reason, also `/run/reboot-required`);
+    nothing is rebooted.
+
+**Power cut or crash in the middle.** Before every step that changes the machine a journal (`/var/lib/patronus/autoupdate/run.json`)
+is written. The lock is a kernel `flock`, so a dead run leaves no stale lock. The next hourly trigger (any hour, not only in the
+window) finds the journal and looks at what Portage left: nothing installed yet = nothing to undo, the night stays open; a half merge
+(`-MERGING-` directory, two versions recorded) = the previous version is put back; the new version installed whole = it is measured
+and kept or rolled back like above; an interrupted rollback is done again.
+
+**Two nodes (HA).** One node at a time. The **backup** node updates first; the active node only after the peer reports that it
+runs the new version and has been **healthy for 30 minutes** (store key `update.ha_soak_min`), and it hands its addresses over first
+(the same confirmed hand-off as the HA page). Never both at once: a node that is updating says so in its mark. A node that cannot read its peer
+does **nothing** automatic. If the peer's update was rolled back, this node does not follow. The mark of each node
+(`update.ha_mark`: version, state, healthy since) is served at `GET /api/ha/update-mark` and read by the peer with an operator API key made on
+the peer and stored here as `update.ha_peer_key`, over HTTPS with the peer's key pinned like the HA configuration sync.
+
+**Least privilege.** The service runs as root because emerge, quickpkg, `zfs` (through `patronus-be`) and the service restarts need it.
+It is a one-shot with no listening socket, a capability bounding set limited to what those need, `PrivateTmp`, `ProtectHome`,
+`ProtectKernelModules`, `ProtectControlGroups`; `NoNewPrivileges` and `ProtectSystem` are not set because the package manager's job is
+writing the system (PRIVILEGES.md names every unit).
+
 ## Release cadence
 
 A weekly job (Tuesday morning, Pacific; `ci/release-job.py`) cuts a patch release when something a user would notice
@@ -142,10 +197,10 @@ product site's download section; the signing key is `keys/release-signing.asc` i
   card (and every check/apply) writes `repos.conf/patronus.conf`, `package.accept_keywords/patronus-channel`,
   `package.mask/patronus-channel(-prerelease)` and `binrepos.conf/patronus.conf` under `/etc/portage`, each
   marked "managed by Patronus"; nothing else in `/etc/portage` is changed.
-* Patronus never updates itself on a timer and never contacts a Patronus server on its own (see
-  [PRIVACY.md](PRIVACY.md)): only **Check** syncs the overlay mirror.
-* There is **no unattended update service today**: the administrator clicks **Check** and **Update** (or runs
-  Portage by hand, `emaint sync -r patronus && emerge -uDN @world`), or reinstalls from a newer ISO and imports
+* With the update policy **None** (the default of an existing system) Patronus never updates itself on a timer and never
+  contacts a Patronus server on its own (see [PRIVACY.md](PRIVACY.md)): only **Check** syncs the overlay mirror. With another policy a full
+  router updates itself once a night, see "Automatic updates (full routers)" above. The administrator can always click **Check** and
+  **Update** (or run Portage by hand, `emaint sync -r patronus && emerge -uDN @world`), or reinstall from a newer ISO and import
   the exported configuration.
 * The Packages page of the web UI installs and updates the optional daemons only (it runs `emerge` with
   binary packages on an administrator's click).
