@@ -15,3 +15,5 @@ usr/sbin/mkfs.jffs2
 usr/lib/libz.so*
 usr/sbin/lsmtd
 usr/sbin/mtdpart
+usr/bin/hexdump
+usr/bin/ionice

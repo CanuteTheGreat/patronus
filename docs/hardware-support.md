@@ -29,7 +29,7 @@ it does not meet.
 
 **Explicit exceptions (never silent):**
 
-* **GL-AR750S, systemd root on the 16 MiB NOR layout:** ETPhoneHome does not fit (root 12736 KiB, 768 KiB over the 16000 KiB firmware partition; the OpenRC NOR root and both NAND roots fit it). The recorded overage is `systemd_known_free_kib` in `profiles/hw/ath79-gl-ar750s.toml`; `nor-ci.sh` tolerates exactly that and fails if it grows. That variant ships without the client until the root shrinks; the OpenRC NOR variant is the one for a 16 MiB NOR unit.
+* **GL-AR750S, systemd root on the 16 MiB NOR layout: not offered.** The systemd root is about 1.5 MiB larger than the OpenRC one (13440 vs 11584 KiB measured 2026-12-24) and does not fit the 16000 KiB firmware partition next to the 3008 KiB kernel and the 1024 KiB settings partition; `assemble.sh` refuses to build it (exit 3, with the numbers). The OpenRC NOR variant is the one for a 16 MiB NOR-only unit, and the board in its NOR+NAND form (what the owner's Slate is) offers systemd from the NAND image. Details: docs/embedded-routers.md section 6k.
 * **riscv64 live ISO:** upstream ETPhoneHome publishes no riscv64 build; the image drops the `etphonehome` service from its profile at build time (`project-image-packages` prints it).
 
 64 MB RAM devices are not in any tier: the measured embedded footprint leaves too little headroom with the web UI. A CLI-only
