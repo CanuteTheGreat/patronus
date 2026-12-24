@@ -364,9 +364,7 @@ pub async fn ap_role_guard(
         })
         .render()
         {
-            Ok(h) => {
-                Html(patronus_core::buildinfo::fill_markers(&h)).into_response()
-            }
+            Ok(h) => Html(patronus_core::buildinfo::fill_markers(&h)).into_response(),
             Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to render page"),
         };
     }

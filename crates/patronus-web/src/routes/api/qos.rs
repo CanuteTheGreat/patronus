@@ -66,9 +66,7 @@ mod built {
         })
         .render()
         {
-            Ok(h) => {
-                Html(patronus_core::buildinfo::fill_markers(&h)).into_response()
-            }
+            Ok(h) => Html(patronus_core::buildinfo::fill_markers(&h)).into_response(),
             Err(e) => {
                 tracing::error!("render qos: {e}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "Failed to render page").into_response()

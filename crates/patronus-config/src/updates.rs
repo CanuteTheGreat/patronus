@@ -83,7 +83,9 @@ impl Channel {
         match self {
             Channel::Stable => "tagged releases only",
             Channel::Testing => "releases and release candidates",
-            Channel::Daily => "the daily builds of the main branch (test builds, every release too)",
+            Channel::Daily => {
+                "the daily builds of the main branch (test builds, every release too)"
+            }
             Channel::Development => "the main branch, built from source at every update",
         }
     }
