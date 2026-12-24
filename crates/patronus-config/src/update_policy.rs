@@ -131,9 +131,9 @@ impl Policy {
 
     pub fn describe(self) -> &'static str {
         match self {
-            Policy::None => "nothing is installed and nothing is checked automatically",
-            Policy::InSeries => "only updates inside the installed series",
-            Policy::All => "every update, including a new series",
+            Policy::None => NONE_WARNING,
+            Policy::InSeries => "Only updates inside the installed series (1.2 to 1.5, never 2.0; before 1.0: 0.3.1 to 0.3.4, never 0.4.0). A newer series is shown, never installed.",
+            Policy::All => "Also moves to a new series.",
         }
     }
 
@@ -153,8 +153,9 @@ impl Policy {
 }
 
 /// The plain sentence the page shows next to `None` (SPEC: say it plainly).
-pub const NONE_WARNING: &str =
-    "Security fixes will not arrive. The Check and Update buttons still work.";
+pub const NONE_WARNING: &str = "Nothing is installed and nothing is checked automatically. Check and Update still work when you press them. Security fixes will not arrive.";
+/// Shown under the track picker when Stable has no release yet (same words as Horcrux).
+pub const STABLE_NONE_YET: &str = "Stable has no release yet";
 
 // ---------------------------------------------------------------------------------------- version
 
@@ -397,8 +398,7 @@ pub fn pick(
         p.track_behind = newest < installed;
         p.note = if p.track_behind {
             format!(
-                "This track's newest version ({newest}) is older than the installed {installed}; \
-                 nothing is changed until the track passes it."
+                "Staying on {installed} until this track passes it (no downgrade); its newest version is {newest}."
             )
         } else {
             "Up to date.".into()
@@ -438,17 +438,15 @@ pub fn pick(
         ),
         (Some(i), None, _) => format!("Version {i} will be installed."),
         (None, Some(s), _) => {
-            let mut t = format!(
-                "Version {s} is a new series ({}). It is shown, not installed: the policy is In-series.",
-                Version::series_of(s).unwrap_or_default()
-            );
+            let ns = Version::series_of(s).unwrap_or_default();
             if p.series_closed {
-                t.push_str(&format!(
-                    " The installed series {} gets no more fixes.",
+                format!(
+                    "{} gets no more fixes; {ns} is available (version {s}). It is shown, not installed: Updates is In-series.",
                     installed.series()
-                ));
+                )
+            } else {
+                format!("Version {s} is a new series ({ns}). It is shown, not installed: Updates is In-series.")
             }
-            t
         }
         (None, None, _) => "Up to date.".into(),
     };
@@ -460,8 +458,7 @@ pub fn track_change_note(installed: &Version, newest_on_track: Option<&Version>)
     let n = newest_on_track?;
     (n < installed).then(|| {
         format!(
-            "You stay on {installed}: the newest version of this track is {n}. \
-             Nothing is downgraded; updates resume when the track passes {installed}."
+            "Staying on {installed} until this track passes it (no downgrade); its newest version is {n}."
         )
     })
 }
@@ -1062,7 +1059,7 @@ mod tests {
         let p = pick(&v("0.3.4"), Policy::InSeries, &c, &["0.4".into()]);
         assert_eq!(p.install, None);
         assert!(p.series_closed, "0.3 no longer listed as supported");
-        assert!(p.note.contains("gets no more fixes"));
+        assert!(p.note.contains("0.3 gets no more fixes; 0.4 is available"), "{}", p.note);
         let p = pick(&v("0.3.4"), Policy::All, &c, &[]);
         assert_eq!(p.install.as_deref(), Some("0.4.1"));
         let p = pick(&v("0.3.4"), Policy::None, &c, &[]);
@@ -1075,8 +1072,8 @@ mod tests {
         let c = vec![v("0.3.0"), v("0.3.1")];
         let p = pick(&v("0.3.4_p202612230000"), Policy::All, &c, &[]);
         assert!(p.track_behind && p.install.is_none());
-        assert!(p.note.contains("nothing is changed"));
-        assert!(track_change_note(&v("0.3.4"), Some(&v("0.3.1"))).unwrap().contains("Nothing is downgraded"));
+        assert!(p.note.contains("Staying on 0.3.4_p202612230000 until this track passes it (no downgrade)"), "{}", p.note);
+        assert!(track_change_note(&v("0.3.4"), Some(&v("0.3.1"))).unwrap().contains("(no downgrade)"));
         assert!(track_change_note(&v("0.3.1"), Some(&v("0.3.4"))).is_none());
         // once the track passes the installed version it updates
         let c = vec![v("0.3.5")];
