@@ -78,7 +78,10 @@ build)
   arch=${2:?x86_64|aarch64}; out=${3:?outdir}
   case "$arch:$(uname -m)" in x86_64:x86_64|aarch64:aarch64|aarch64:arm64) ;; *) echo "build $arch on a $(uname -m) host: the payload is built natively" >&2; exit 2 ;; esac
   mkdir -p "$out"; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-  DOCKER_BUILDKIT=1 docker build -f gentoo/live-iso/project/Dockerfile.app --build-arg JOBS="${JOBS:-4}" --output "type=local,dest=$tmp" . \
+  . ci/buildinfo.sh   # commit + commit time from git; channel from the workflow (payload-nightly: daily)
+  DOCKER_BUILDKIT=1 docker build -f gentoo/live-iso/project/Dockerfile.app --build-arg JOBS="${JOBS:-4}" \
+    --build-arg PATRONUS_BUILD_COMMIT="${PATRONUS_BUILD_COMMIT:-}" --build-arg PATRONUS_BUILD_EPOCH="${PATRONUS_BUILD_EPOCH:-}" \
+    --build-arg PATRONUS_BUILD_CHANNEL="${PATRONUS_BUILD_CHANNEL:-}" --output "type=local,dest=$tmp" . \
     > "$out/app-build-$arch.log" 2>&1 || { tail -40 "$out/app-build-$arch.log"; echo "application build failed"; exit 1; }
   P=$tmp/out/usr/share/patronus-image/payload
   { [ -x "$P/bin/patronus-cli" ] && [ -d "$P/files" ]; } || { echo "no payload in the build output"; ls "$tmp"; exit 1; }

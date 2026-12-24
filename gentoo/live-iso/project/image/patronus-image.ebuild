@@ -94,6 +94,19 @@ src_install() {
 	dobin files/patronus-ha-leases
 	dosym patronus-cli /usr/bin/patronus
 
+	# the release file: version, channel, commit and build time of THIS payload (written by the application stage; a
+	# payload without one says unknown). Real file under /usr/lib, linked from /etc (CONFIG_PROTECT never freezes it).
+	{
+		echo "PATRONUS_TIER=standard"
+		if [[ -s buildinfo ]]; then cat buildinfo; else
+			printf 'PATRONUS_VERSION=%s\nPATRONUS_CHANNEL=unknown\nPATRONUS_COMMIT=unknown\nPATRONUS_BUILD_EPOCH=unknown\nPATRONUS_BUILD_TIME="unknown"\n' "${PV%%_p*}"
+		fi
+		echo "PATRONUS_PACKAGE=${PF}"
+	} > "${T}/patronus-release" || die
+	insinto /usr/lib
+	doins "${T}/patronus-release"
+	dosym ../usr/lib/patronus-release /etc/patronus-release
+
 	# Horcrux guest agent (x86_64 images; staged by the application stage): the host asks it about hibernate readiness and runs
 	# it through the QEMU agent channel, so the binary is what matters; the service (both inits) serves Horcrux Console.
 	# The package never enables it: patronus-qga-enable does, inside a Horcrux/QEMU guest only.

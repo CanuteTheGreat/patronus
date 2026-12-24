@@ -322,10 +322,36 @@ src_compile() {
 		export RUSTFLAGS="${RUSTFLAGS} -C target-cpu=generic-rv64"
 	fi
 
+	# what this build is, for `patronus --version`, the web UI, the API and the release file. Commit = the checkout git-r3 made,
+	# time = that commit's own time (never the clock: the same commit builds the same binary). Anything we cannot read stays unknown (crates/patronus-core/build.rs).
+	export PATRONUS_BUILD_COMMIT="${EGIT_VERSION}"
+	# a tagged release builds as `release`, the live ebuild (main) as `daily`
+	export PATRONUS_BUILD_CHANNEL=$([[ ${PV} == 9999 ]] && echo daily || echo release)
+	local gd
+	for gd in "${EGIT3_STORE_DIR:-${PORTAGE_ACTUAL_DISTDIR:-${DISTDIR}}/git3-src}"/*; do
+		[[ -d ${gd} && -n ${EGIT_VERSION} ]] || continue
+		git --git-dir="${gd}" cat-file -e "${EGIT_VERSION}^{commit}" 2>/dev/null || continue
+		PATRONUS_BUILD_EPOCH=$(git --git-dir="${gd}" show -s --format=%ct "${EGIT_VERSION}") && export PATRONUS_BUILD_EPOCH
+		break
+	done
+
 	cargo_src_compile
 }
 
 src_install() {
+	# the release file (every tier has /etc/patronus-release): what this install is. Commit and time come from the git
+	# checkout (src_compile), so a rebuild of the same commit is identical.
+	{
+		echo "PATRONUS_TIER=standard"
+		echo "PATRONUS_VERSION=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' "${S}/Cargo.toml" | head -n1)"
+		echo "PATRONUS_CHANNEL=${PATRONUS_BUILD_CHANNEL:-unknown}"
+		echo "PATRONUS_COMMIT=${PATRONUS_BUILD_COMMIT:-unknown}"
+		echo "PATRONUS_BUILD_EPOCH=${PATRONUS_BUILD_EPOCH:-unknown}"
+		echo "PATRONUS_PACKAGE=${PF}"
+	} > "${T}/patronus-release" || die
+	insinto /usr/lib
+	doins "${T}/patronus-release"
+	dosym ../usr/lib/patronus-release /etc/patronus-release
 	if use ha; then
 		dobin "${FILESDIR}/patronus-ha-leases"
 	fi

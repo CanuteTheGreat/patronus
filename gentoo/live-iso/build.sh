@@ -49,7 +49,11 @@ cd "$HERE"; [ -x project/prepare.sh ] && (cd "$HERE" && sh project/prepare.sh)
 
 if [ -z "${REUSE_ROOTFS:-}" ]; then
 lap "stage 1: application (cargo/trunk)"
-docker build $PLAT -f project/Dockerfile.app --build-arg JOBS=$JOBS -t $TAG-app "$REPO" > "$OUT/app-build.log" 2>&1 \
+# the build tells the binaries and the release file what it is (commit and commit time from git, channel only when the workflow says)
+. "$REPO/ci/buildinfo.sh"
+docker build $PLAT -f project/Dockerfile.app --build-arg JOBS=$JOBS \
+    --build-arg PATRONUS_BUILD_COMMIT="${PATRONUS_BUILD_COMMIT:-}" --build-arg PATRONUS_BUILD_EPOCH="${PATRONUS_BUILD_EPOCH:-}" \
+    --build-arg PATRONUS_BUILD_CHANNEL="${PATRONUS_BUILD_CHANNEL:-}" -t $TAG-app "$REPO" > "$OUT/app-build.log" 2>&1 \
     || { echo "application build failed (full log: $OUT/app-build.log)"; tail -40 "$OUT/app-build.log"; exit 1; }
 lap "stage 2: gentoo rootfs (stage3 + binhost + ccache)"
 docker build $PLAT $ARCHARGS -f common/Dockerfile.rootfs --build-arg APP_IMAGE=$TAG-app --build-arg PROJECT=$PROJECT \
