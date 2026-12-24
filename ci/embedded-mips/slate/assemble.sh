@@ -62,6 +62,9 @@ rm -f "$R"/etc/init.d/busybox-* "$R"/etc/conf.d/busybox-*   # USE=syslog's scrip
 rm -f "$R"/usr/lib/libgmpxx.so* "$R"/usr/lib/*.o
 # util-linux/iproute2 tools the router never runs (busybox covers mount/umount/unshare/nsenter)
 while read -r f; do [ -n "$f" ] && rm -rf "$R"/$f; done < "$HERE/prune.txt"
+# NOR tier only: util-linux mount/umount/mountpoint/blkid/findfs go (busybox has all five applets: the applet-link loop below takes them over) and with them
+# libmount + libblkid, which nothing else in the NOR root links (readelf NEEDED, 2026-12-24): ~215 KiB of squashfs. The NAND images keep the util-linux tools.
+if [ -n "${NOR_PROFILE:-}" ]; then while read -r f; do [ -n "$f" ] && rm -rf "$R"/$f; done < "$HERE/prune-nor.txt"; fi
 # time zones (System > General on the router role takes a zoneinfo name): the build host's zoneinfo database, only the regions in ZONEINFO_DIRS
 # (about 100 KiB in the squashfs; hard links are kept). ZONEINFO_SRC = where it is, ZONEINFO=0 = a root without time zones (the page then says so)
 if [ "${ZONEINFO:-1}" != 0 ]; then ZI=${ZONEINFO_SRC:-/usr/share/zoneinfo}

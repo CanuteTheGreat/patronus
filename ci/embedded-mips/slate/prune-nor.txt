@@ -1,0 +1,7 @@
+bin/mount
+bin/umount
+bin/mountpoint
+sbin/blkid
+sbin/findfs
+usr/lib/libmount.so*
+usr/lib/libblkid.so*
