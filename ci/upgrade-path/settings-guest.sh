@@ -22,6 +22,19 @@ wait_boot() {
     echo "Guest did not reach SSH on a new boot" >&2; return 1
 }
 reboot_guest() { local p; p=$(boot_id); guest reboot || true; wait_boot "$p"; }
+# A capture is "--- name" sections. The ruleset is compared apart: when the new tree ships a different firewall renderer than the previous
+# release (other lanes), its text legitimately differs from the previous release's. RULESET_REF then names the ruleset section a
+# control upgrade of main WITHOUT the settings change produced; the settings change must not alter that by one byte.
+without_ruleset() { awk '/^--- /{skip=($0=="--- ruleset")} !skip' "$1"; }
+ruleset_of() { awk '/^--- /{on=($0=="--- ruleset"); next} on' "$1"; }
+compare_after() { # compare_after BEFORE AFTER WHAT
+    diff -u <(without_ruleset "$1") <(without_ruleset "$2") || { echo "effective settings, routes or ports differ: $3" >&2; return 1; }
+    if [[ -n ${RULESET_REF:-} ]]; then
+        diff -u <(ruleset_of "$RULESET_REF") <(ruleset_of "$2") || { echo "nft ruleset differs from the control upgrade of main: $3" >&2; return 1; }
+    else
+        diff -u <(ruleset_of "$1") <(ruleset_of "$2") || { echo "nft ruleset differs: $3" >&2; return 1; }
+    fi
+}
 restart_services() {
     case $init in
         openrc) guest 'rc-service patronus-applyd restart; rc-service patronus-web restart' >/dev/null 2>&1 ;;
@@ -98,6 +111,12 @@ G
 new_product=$(guest 'portageq best_version / net-firewall/patronus')
 [[ $new_product == *"$newver"* ]] || { echo "the payload did not install: $new_product" >&2; exit 1; }
 check "upgraded to $new_product (package merge ran the configuration merge)"
+if [[ -n ${SETTINGS_CONTROL:-} ]]; then # control run: main without the settings change; only the ruleset it renders is wanted
+    reboot_guest
+    capture "$work/upgraded"
+    check "control: upgraded main, rebooted, captured the ruleset"
+    exit 0
+fi
 # the DB has the values, the history says who, the old file still carries its key
 guest bash -s <<'G'
 set -eu
@@ -119,7 +138,7 @@ check 'old file values are in the database once (web.*, update.*, auth.*) with h
 # ---- 3. reboot, compare -----------------------------------------------------------------------------------------------------
 reboot_guest
 capture "$work/upgraded"
-diff -u "$work/before" "$work/upgraded" || { echo 'effective settings, ruleset or routes differ after the upgrade reboot' >&2; exit 1; }
+compare_after "$work/before" "$work/upgraded" 'after the upgrade reboot' || exit 1
 check 'after the upgrade reboot: effective settings, nft ruleset, routes and both web ports are identical to before'
 guest bash -s <<'G'
 set -eu
