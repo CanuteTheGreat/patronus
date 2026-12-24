@@ -32,6 +32,14 @@ when something wrote the store outside a change set) and opens the next change s
 the newest generation is always the live configuration. A change that ended identical to the newest generation
 records nothing, so a change a manager undid after a failed apply leaves no generation.
 
+**Which generation undoes a change?** A generation is the configuration as it was right *after* its change, the same
+as a pfSense or OPNsense history row: restoring the row "create firewall rule x" keeps rule x. To undo the change,
+restore the generation just below it. Restoring a generation that equals what is running changes nothing, and the
+answer says so (`applied` carries "... nothing changed ...") instead of reading like an undo. Every restore path
+(history API, `generations/:id/rollback`, backups, uploads, `patronus config rollback|import`, deploy) puts the
+store, the kernel and the daemons in line before it answers; `ci/netlab/failure-restore-effect.sh` checks both
+directions against the real ruleset and traffic.
+
 Rollback = restore the document, apply it, and that is **a new generation** (`rollback to generation N`), so it can be
 rolled back too. Anti-lockout system rules are re-added whatever the document says
 (`defaults::ensure_system_rules`).

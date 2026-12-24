@@ -235,6 +235,29 @@ impl SystemManager {
                     .to_string(),
             );
         }
+        // A generation holds the configuration as it was right AFTER its change (as in pfSense and OPNsense).
+        // Restoring the newest one, or one that equals the running configuration, therefore changes nothing:
+        // say so, instead of an "ok" that reads like an undo of the change in its label.
+        if let Ok(now) = store.export_json().await {
+            // the store itself adds `setup.completed` to a restored configuration: not a difference
+            let plain = |d: &Value| {
+                let mut d = d.clone();
+                if let Some(rows) = d
+                    .pointer_mut("/tables/lan_settings")
+                    .and_then(Value::as_array_mut)
+                {
+                    rows.retain(|r| {
+                        r.get("key").and_then(Value::as_str) != Some("setup.completed")
+                    });
+                }
+                patronus_config::generations::content_hash(&d)
+            };
+            if plain(&now) == plain(&doc) {
+                notes.push(format!(
+                    "{what} is the configuration that is running now, so nothing changed. A generation holds the configuration as it was right after its change: to undo a change, go back to the generation just below it"
+                ));
+            }
+        }
         let message = match kind {
             "rollback" => format!("rollback to {what}"),
             "import" => format!("import of {what}"),

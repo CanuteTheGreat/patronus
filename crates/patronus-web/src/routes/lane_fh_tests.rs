@@ -934,6 +934,21 @@ async fn configuration_history_lists_revisions_and_restores_one() {
     assert_eq!(s, StatusCode::OK);
     assert!(page.contains("id=\"history-table\""));
 
+    // the newest generation IS the running configuration (it holds the state right after its change):
+    // restoring it changes nothing, and the answer says so instead of reading like an undo
+    let newest = rows[0]["id"].as_i64().unwrap();
+    let (s, b) = t
+        .call(
+            &c,
+            Method::POST,
+            &format!("/api/system/history/{newest}/restore"),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert!(b.to_string().contains("nothing changed"), "{b}");
+    assert_eq!(marker().await.as_deref(), Some("two"));
+
     // restore revision `first`: config back, applied, previous state kept
     let applies = t.restore_fake.applies.load(Ordering::SeqCst);
     let (s, b) = t

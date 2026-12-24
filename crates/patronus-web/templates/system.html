@@ -1198,9 +1198,9 @@ async function fwFeedDownload() {
         pre.textContent = out.join('\n');
     }
     async function restoreRevision(id) {
-        if (!confirm('Put the configuration of revision ' + id + ' back and apply it now? The current configuration is kept as a new revision.')) return;
+        if (!confirm('Put the configuration back to how it was right after revision ' + id + ' (the "Change" in that row is already included) and apply it now?\n\nTo undo a change, restore the revision just below it. The current configuration is kept as a new revision.')) return;
         const j = await post('/api/system/history/' + id + '/restore', {});
-        if (j) { alert('Restored revision ' + j.restored + '.'); location.reload(); }
+        if (j) { alert('Restored revision ' + j.restored + '.' + (j.applied || []).filter(x => /nothing changed/.test(x)).map(x => '\n\n' + x).join('')); location.reload(); }
     }
     document.addEventListener('DOMContentLoaded', loadHistory);
     async function restoreStored(name) {
