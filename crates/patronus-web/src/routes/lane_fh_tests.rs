@@ -1745,7 +1745,7 @@ async fn update_channel_is_typed_validated_and_admin_only() {
         b["effective"]["overlay_uri"],
         patronus_config::updates::DEFAULT_OVERLAY_URI
     );
-    assert_eq!(b["channels"].as_array().unwrap().len(), 4);
+    assert_eq!(b["channels"].as_array().unwrap().len(), 3, "stable, testing, daily");
     for bad in [
         json!({"channel": "nightly"}),
         json!({"overlay_uri": "ftp://example.org/x"}),
@@ -1828,16 +1828,21 @@ async fn update_settings_are_admin_only_logged_and_refuse_a_track_that_is_not_av
     assert_eq!(b["settings"]["policy"], "none");
     assert_eq!(b["settings"]["chosen"], false);
     assert_eq!(b["checked"], false);
-    assert_eq!(
-        b["none_warning"],
-        "Security fixes will not arrive. The Check and Update buttons still work."
-    );
+    assert_eq!(b["none_warning"], patronus_config::update_policy::NONE_WARNING);
+    assert!(b["none_warning"].as_str().unwrap().ends_with("Security fixes will not arrive."));
+    assert_eq!(b["policy"]["updates"], "none");
+    assert_eq!(b["effective_track"], "stable");
+    assert_eq!(b["reboot_required"], false);
+    let (s, b) = t.call(&c, Method::GET, "/api/system/updates/policy", None).await;
+    assert_eq!((s, b["track"].as_str(), b["updates"].as_str()), (StatusCode::OK, Some("stable"), Some("none")));
+    let (s, b) = t.call(&c, Method::GET, "/api/system/updates/status", None).await;
+    assert_eq!((s, b["policy"]["updates"].as_str()), (StatusCode::OK, Some("none")));
     assert!(b["tracks"].as_array().unwrap().iter().all(|x| x["available"] == false));
     // a track change before anything is known is refused, plainly
     let (s, b) = t
         .call(&c, Method::PUT, "/api/system/updates/settings", Some(json!({"track": "daily"})))
         .await;
-    assert_eq!(s, StatusCode::CONFLICT, "{b}");
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
     assert!(b["error"].as_str().unwrap().contains("not known yet"));
     // the overlay was synced: a release and a release candidate exist, no daily build
     let overlay = overlay_with(&["patronus-0.3.1.ebuild", "patronus-0.4.0_rc1.ebuild", "patronus-9999.ebuild"]);

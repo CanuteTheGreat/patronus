@@ -765,6 +765,8 @@ mod tests {
             domain: Some(d.into()),
             timezone: Some(t.into()),
             ntp_servers: None,
+            update_track: None,
+            update_policy: None,
         };
         let g = general_input(&body("fw1", "lab.example", "America/Los_Angeles")).unwrap();
         assert_eq!(g.hostname.as_deref(), Some("fw1"));

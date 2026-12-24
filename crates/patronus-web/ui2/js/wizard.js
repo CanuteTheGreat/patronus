@@ -41,8 +41,8 @@
     l.push(S.dhcp ? 'DHCP on ' + S.lanPort + ': pool ' + S.dhcpStart + ' to ' + S.dhcpEnd : 'DHCP off: devices need fixed addresses');
     l.push('Updates: ' + (S.updTrack ? 'track ' + trackLabel(S.updTrack) + ', ' : '') + polLabel(S.updPolicy)); return l;
   }
-  var POL = { 'none': ['None', 'Nothing is installed and nothing is checked automatically. Check and Update still work when you press them.'], 'in-series': ['In-series', 'Only updates inside the installed series (1.2 to 1.5, never 2.0; before 1.0: 0.3.1 to 0.3.4, never 0.4.0). A newer series is shown, never installed.'], 'all': ['All', 'Also moves to a new series.'] };
-  var NONE_WARN = 'Security fixes will not arrive. The Check and Update buttons still work.';
+  var NONE_WARN = 'Nothing is installed and nothing is checked automatically. Check and Update still work when you press them. Security fixes will not arrive.';
+  var POL = { 'none': ['None', NONE_WARN], 'in-series': ['In-series', 'Only updates inside the installed series (1.2 to 1.5, never 2.0; before 1.0: 0.3.1 to 0.3.4, never 0.4.0). A newer series is shown, never installed.'], 'all': ['All', 'Also moves to a new series.'] };
   function polLabel(p) { return POL[p] ? POL[p][0] : p; }
   function trackLabel(t) { var x = ((S.upd && S.upd.tracks) || []).filter(function (y) { return y.track === t; })[0]; return x ? x.label : t; }
   function updatesStep() {

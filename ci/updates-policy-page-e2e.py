@@ -25,7 +25,7 @@ USER = os.environ["E2E_USER"]
 PASSWORD = os.environ["E2E_PASSWORD"]
 SHOTS = os.environ.get("E2E_SHOTS", "")
 BROWSERS = (sys.argv[1] if len(sys.argv) > 1 else "chromium").split(",")
-NONE_WARNING = "Security fixes will not arrive. The Check and Update buttons still work."
+NONE_WARNING = "Nothing is installed and nothing is checked automatically. Check and Update still work when you press them. Security fixes will not arrive."
 failures = []
 
 
@@ -107,7 +107,7 @@ def run(pw, name):
     check("Track: the selected track is the stored one (stable)", page.is_checked("[data-testid=track-stable]"))
     behind = page.locator("[data-testid=track-behind]")
     check("Track: Stable is behind the installed 0.3.4 and the page says nothing is downgraded",
-          behind.count() == 1 and "You stay on 0.3.4" in behind.inner_text() and "Nothing is downgraded" in behind.inner_text(), behind.all_inner_texts())
+          behind.count() == 1 and "Staying on 0.3.4 until this track passes it (no downgrade)" in behind.inner_text(), behind.all_inner_texts())
     page.click("[data-testid=track-testing]")
     check("Track: Testing is not behind, so the note goes away", page.locator("[data-testid=track-behind]").count() == 0)
 
@@ -141,11 +141,11 @@ def run(pw, name):
     save_and_settle(page)
     note = page.locator("[data-testid=series-note]")
     check("In-series on Testing: the 0.4 series is shown, not installed",
-          note.count() == 1 and "new series (0.4)" in note.inner_text() and "shown, not installed: the policy is In-series" in note.inner_text(), note.all_inner_texts())
+          note.count() == 1 and "new series (0.4)" in note.inner_text() and "shown, not installed: Updates is In-series" in note.inner_text(), note.all_inner_texts())
     s = api(page, "GET", "/api/system/updates/settings")["data"]
     check("Track Testing is stored and the policy did not move", s["settings"]["track"] == "testing" and s["settings"]["policy"] == "in-series", s["settings"])
     # a track that does not exist is refused by the API (the page never offers it)
-    r = api(page, "PUT", "/api/system/updates/settings", {"track": "nightly"})
+    r = api(page, "PUT", "/api/system/updates/policy", {"track": "nightly"})
     check("API: an unknown track is refused", r["status"] == 400, r)
 
     # 4. status
@@ -159,17 +159,19 @@ def run(pw, name):
     shot(page, "updates-desktop")
 
     # 5. an operator may look, not save
-    page.evaluate("fetch('/api/auth/logout', {method:'POST', credentials:'same-origin'})")
-    op = os.environ.get("E2E_OPERATOR_USER")
-    if op:
+    pwd = "Oper-Passw0rd-" + str(os.getpid())
+    made = api(page, "POST", "/api/system/users", {"username": "e2e-operator", "password": pwd, "role": "operator"})
+    if made["status"] in (200, 201):
         ctx2 = b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900})
         p2 = ctx2.new_page()
-        login(p2, op, os.environ["E2E_OPERATOR_PASSWORD"])
+        login(p2, "e2e-operator", pwd)
         open_page(p2)
         check("A read-only account sees the page but Save is disabled", p2.is_disabled("[data-testid=save-settings]"))
-        r = api(p2, "PUT", "/api/system/updates/settings", {"policy": "none"})
+        r = api(p2, "PUT", "/api/system/updates/policy", {"updates": "none"})
         check("A non-admin PUT is refused", r["status"] == 403, r)
         ctx2.close()
+    else:
+        check("could create an operator account for the permission check", False, made)
     ctx.close()
 
     # 6. phone

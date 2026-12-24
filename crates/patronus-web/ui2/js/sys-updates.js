@@ -46,7 +46,7 @@
     var acts = list.length ? '<button class="btn" data-act="apply-world"' + (job().state === 'running' ? ' disabled' : SYS.dis) + ' data-testid="install-world">Update everything (' + list.length + ')</button>' : '';
     return SYS.card('list', 'What a check found', 'checked ' + esc(SYS.when(lc.checked_at)), list.length ? '<div class="tw"><table class="stack" data-testid="pending-table"><thead><tr><th>Package</th><th>Version</th><th>Kind</th></tr></thead><tbody>' + rows + '</tbody></table></div><div class="hint" style="margin-top:8px"><b>Update now</b> only replaces Patronus. <b>Update everything</b> also updates the rest of the system and can take a long time.</div>' : P.empty('check', 'Nothing to update', 'Every package is at the newest version in the track you follow.'), acts, 'pending-card');
   }
-  var NONE_WARN = 'Security fixes will not arrive. The Check and Update buttons still work.';
+  var NONE_WARN = 'Nothing is installed and nothing is checked automatically. Check and Update still work when you press them. Security fixes will not arrive.';
   var RESULT = { none: 'No automatic update has run yet', updated: 'Updated', 'up-to-date': 'Up to date', ok: 'Done', skipped: 'Skipped', failed: 'Failed', 'rolled-back': 'Rolled back' };
   function draftOf(v) { var s = v.settings; return { track: s.track, policy: s.policy, ws: s.window_start, we: s.window_end, restart: !!s.restart_in_window }; }
   function dirty() {
@@ -56,7 +56,7 @@
   function trackOf(v, id) { return (v.tracks || []).filter(function (t) { return t.track === id; })[0]; }
   function statusCard() {
     var v = S.set; if (!v) return '';
-    var st = v.status, inst = v.installed;
+    var st = v.status, inst = v.installed_info;
     var res = RESULT[st.last_result] || st.last_result;
     var rows = [['Installed', inst ? 'Patronus ' + inst.version + ' (series ' + inst.series + ')' : 'unknown'],
       ['Last check', st.last_check ? SYS.when(st.last_check) : 'never'],
@@ -85,12 +85,12 @@
     var cur = trackOf(v, d.track);
     if (cur && cur.behind_note) notes += '<div class="banner info" style="margin-top:8px" data-testid="track-behind">' + ic('alert', 'sm') + '<span>' + esc(cur.behind_note) + '</span></div>';
     var pol = (v.policies || []).map(function (p) {
-      var words = { none: 'Nothing is installed and nothing is checked automatically. Check and Update still work when you press them.', 'in-series': 'Only updates inside the installed series (1.2 to 1.5, never 2.0; before 1.0: 0.3.1 to 0.3.4, never 0.4.0). A newer series is shown, never installed.', all: 'Also moves to a new series.' }[p.id] || p.describe;
+      var words = p.describe;
       return '<label class="opt ' + (d.policy === p.id ? 'on' : '') + '"><input type="radio" name="pol" value="' + esc(p.id) + '"' + (d.policy === p.id ? ' checked' : '') + SYS.dis + ' data-testid="policy-' + esc(p.id) + '"><div><b>' + esc(p.label) + '</b><div class="hint">' + esc(words) + '</div></div></label>';
     }).join('');
     var pn = '';
     if (d.policy === 'none') pn += '<div class="banner warn" style="margin-top:8px" data-testid="none-warning">' + ic('alert', 'sm') + '<span>' + esc(NONE_WARN) + '</span></div>';
-    if (d.policy === s.policy && v.pick && v.pick.note && !v.pick.track_behind) pn += '<div class="banner info" style="margin-top:8px" data-testid="series-note">' + ic('check', 'sm') + '<span>' + esc(v.pick.note) + (v.closed_note && v.pick.note.indexOf(v.closed_note) < 0 ? ' ' + esc(v.closed_note) : '') + '</span></div>';
+    if (d.policy === s.policy && v.pick && v.pick.note && !v.pick.track_behind) pn += '<div class="banner info" style="margin-top:8px" data-testid="series-note">' + ic('check', 'sm') + '<span>' + esc(v.pick.note) + '</span></div>';
     else if (d.policy !== s.policy) pn += '<div class="hint" data-testid="series-pending">Save to see what this policy does with the versions available now.</div>';
     var win = '';
     if (emb) win += '<label class="opt ' + (d.restart ? 'on' : '') + '"><input type="checkbox" id="u-restart"' + (d.restart ? ' checked' : '') + SYS.dis + ' data-testid="restart-in-window"><div><b>Allow the restart in the window</b><div class="hint">An update of this router needs a restart. Until you allow it, newer versions are shown but nothing is installed automatically.</div></div></label>';

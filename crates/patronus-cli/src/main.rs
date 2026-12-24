@@ -195,10 +195,10 @@ enum Commands {
         action: IpdbCommands,
     },
 
-    /// Updates (standard tier, Portage): channel + mirror, check, apply
+    /// Updates: track and policy, status, check, apply (`patronus update` = status)
     Update {
         #[command(subcommand)]
-        action: UpdateCommands,
+        action: Option<UpdateCommands>,
     },
 
     /// Configuration history
@@ -875,14 +875,14 @@ enum UpdateCommands {
     Settings,
     /// The tracks this machine can follow, each with its newest version and date
     Tracks,
-    /// Change the update settings: --track stable|testing|daily, --policy none|in-series|all, --window HH:MM-HH:MM, --restart-in-window yes|no
+    /// Change the update settings: --track stable|testing|daily, --updates none|in-series|all, --window HH:MM-HH:MM, --restart-in-window yes|no
     Set {
         /// stable, testing or daily (only a track that is offered)
         #[arg(long)]
         track: Option<String>,
         /// none, in-series or all
-        #[arg(long)]
-        policy: Option<String>,
+        #[arg(long, alias = "policy")]
+        updates: Option<String>,
         /// Nightly window (local time), full routers: 03:00-05:00
         #[arg(long)]
         window: Option<String>,
@@ -1372,7 +1372,7 @@ async fn main() -> anyhow::Result<()> {
             IpdbCommands::Update { force } => commands::ipdb::update(cli.db, force).await?,
             IpdbCommands::Status => commands::ipdb::status(cli.db).await?,
         },
-        Commands::Update { action } => match action {
+        Commands::Update { action } => match action.unwrap_or(UpdateCommands::Status) {
             UpdateCommands::Channel {
                 set,
                 mirror,
@@ -1390,11 +1390,11 @@ async fn main() -> anyhow::Result<()> {
             UpdateCommands::Tracks => commands::update::tracks(cli.db.as_deref()).await?,
             UpdateCommands::Set {
                 track,
-                policy,
+                updates,
                 window,
                 restart_in_window,
             } => {
-                commands::update::set(cli.db.as_deref(), track, policy, window, restart_in_window)
+                commands::update::set(cli.db.as_deref(), track, updates, window, restart_in_window)
                     .await?
             }
         },

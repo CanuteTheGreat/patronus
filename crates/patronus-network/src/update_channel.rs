@@ -166,7 +166,8 @@ pub fn installed_version() -> Option<Version> {
     let vdb = std::env::var_os("PATRONUS_VDB")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/var/db/pkg"));
-    std::fs::read_dir(vdb.join(PACKAGE))
+    // /var/db/pkg/<category>/<package>-<version>: list the category, not a directory named like the package
+    std::fs::read_dir(vdb.join(PACKAGE.split('/').next().unwrap_or("net-firewall")))
         .ok()?
         .flatten()
         .filter_map(|e| {

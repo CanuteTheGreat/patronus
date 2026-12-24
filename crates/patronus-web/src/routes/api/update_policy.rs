@@ -109,8 +109,8 @@ pub struct Put {
     #[serde(default)]
     track: Option<String>,
     /// `policy` (Patronus) or `updates` (the Horcrux spelling)
-    #[serde(default, alias = "updates")]
-    policy: Option<String>,
+    #[serde(default, alias = "policy")]
+    updates: Option<String>,
     #[serde(default)]
     window_start: Option<String>,
     #[serde(default)]
@@ -129,7 +129,7 @@ pub async fn put_settings(
     let cur = up::load(store).await;
     let input = ConfigInput {
         track: i.track.clone(),
-        policy: i.policy.clone(),
+        policy: i.updates.clone(),
         window_start: i.window_start.clone(),
         window_end: i.window_end.clone(),
         restart_in_window: i.restart_in_window,
@@ -182,9 +182,25 @@ pub async fn put_settings(
     Json(v).into_response()
 }
 
+/// GET /api/system/updates/policy -> {"track","updates","window_start","window_end","restart_in_window"}
+/// (the names Horcrux uses too; PUT takes the same fields, admins only).
+pub async fn get_policy(State(state): State<AppState>) -> Response {
+    let c = up::load(state.lan.store()).await;
+    Json(json!({
+        "track": c.track.as_str(),
+        "updates": c.policy.as_str(),
+        "window_start": c.window_start,
+        "window_end": c.window_end,
+        "restart_in_window": c.restart_in_window,
+    }))
+    .into_response()
+}
+
 pub fn router() -> Router<AppState> {
-    Router::new().route(
-        "/system/updates/settings",
-        get(get_settings).put(put_settings),
-    )
+    Router::new()
+        // the page reads and writes the full picture here
+        .route("/system/updates/settings", get(get_settings).put(put_settings))
+        .route("/system/updates/policy", get(get_policy).put(put_settings))
+        // the shared status shape (NAMES.md) plus what the page needs
+        .route("/system/updates/status", get(get_settings))
 }

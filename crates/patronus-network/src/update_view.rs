@@ -208,7 +208,7 @@ fn unavailable_words(t: Track, checked: bool) -> String {
         return "Not checked yet.".into();
     }
     match t {
-        Track::Stable => "Stable has no release yet".into(),
+        Track::Stable => patronus_config::update_policy::STABLE_NONE_YET.into(),
         Track::Testing => "Testing has no release candidate ahead of the newest release".into(),
         Track::Daily => "Daily has no build ahead of the newest release yet".into(),
     }
@@ -296,11 +296,6 @@ pub fn view(
                 track_change_note(i, Some(&n))
             })
         });
-    let closed_note = pick
-        .as_ref()
-        .filter(|p| p.series_closed)
-        .zip(installed)
-        .map(|(_, i)| format!("The installed series {} gets no more fixes.", i.series()));
     let (next_min, next_text) = next_run(cfg, embedded, now_min, today, status);
     let w = cfg.window();
     let device_start = cfg
@@ -308,6 +303,17 @@ pub fn view(
         .map(|o| fmt_hm((w.start + o.min(w.max_offset())) % 1440));
     let reboot_word = if embedded { "restart" } else { "reboot" };
     json!({
+        // the field names Horcrux and Patronus share (NAMES.md): GET .../updates/status
+        "policy": { "track": cfg.track.as_str(), "updates": cfg.policy.as_str() },
+        "effective_track": cfg.track.as_str(),
+        "series": installed.map(|v| v.series()),
+        "series_note": pick.as_ref().filter(|p| !p.track_behind && !p.note.is_empty()).map(|p| p.note.clone()),
+        "newer_series": pick.as_ref().and_then(|p| p.newer_series.clone()),
+        "hold_note": behind_note.clone(),
+        "last_check": status.last_check,
+        "last_result": if status.last_result.is_empty() { "none" } else { status.last_result.as_str() },
+        "next_run": next_text.clone(),
+        "reboot_required": status.reboot_needed,
         "settings": {
             "track": cfg.track.as_str(),
             "policy": cfg.policy.as_str(),
@@ -320,7 +326,8 @@ pub fn view(
         },
         "tier": m.tier,
         "embedded": embedded,
-        "installed": installed.map(|v| json!({"version": v.to_string(), "series": v.series(), "track": v.track().as_str()})),
+        "installed": installed.map(|v| v.to_string()),
+        "installed_info": installed.map(|v| json!({"version": v.to_string(), "series": v.series(), "track": v.track().as_str()})),
         "checked": checked,
         "index_error": index_error,
         "tracks": tracks,
@@ -332,7 +339,6 @@ pub fn view(
             "series_closed": p.series_closed, "track_behind": p.track_behind, "note": p.note,
         })),
         "behind_note": behind_note,
-        "closed_note": closed_note,
         "window": {
             "start": cfg.window_start, "end": cfg.window_end, "offset_min": cfg.offset_min,
             "device_start": device_start,
@@ -462,12 +468,12 @@ mod tests {
         let x = view(&cfg, &st, Some(&v("0.3.0")), Some(&i), None, &std_machine(), 600, "2026-12-23");
         assert_eq!(
             x["none_warning"],
-            "Security fixes will not arrive. The Check and Update buttons still work."
+            patronus_config::update_policy::NONE_WARNING
         );
         // a track behind the installed version: nothing is downgraded, and it says so
         let x = view(&cfg, &st, Some(&v("0.5.0")), Some(&i), None, &std_machine(), 600, "2026-12-23");
         assert_eq!(x["pick"]["track_behind"], true);
-        assert!(x["behind_note"].as_str().unwrap().starts_with("You stay on 0.5.0: the newest version of this track is 0.4.0."));
+        assert!(x["behind_note"].as_str().unwrap().starts_with("Staying on 0.5.0 until this track passes it (no downgrade)"));
         assert!(x["tracks"][0]["behind_note"].is_string());
     }
 

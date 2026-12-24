@@ -328,7 +328,7 @@ pub async fn set(
         Some(o) => anyhow::bail!("Invalid --restart-in-window '{o}': yes or no"),
     };
     if track.is_none() && policy.is_none() && ws.is_none() && restart_in_window.is_none() {
-        anyhow::bail!("nothing to set: give --track, --policy, --window or --restart-in-window");
+        anyhow::bail!("nothing to set: give --track, --updates, --window or --restart-in-window");
     }
     let input = up::ConfigInput {
         track,
