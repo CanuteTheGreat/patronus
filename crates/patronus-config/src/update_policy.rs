@@ -414,16 +414,8 @@ pub fn pick(
     let mut best_series: Option<&Version> = None;
     for c in candidates {
         match judge(installed, c, policy) {
-            Verdict::Install => {
-                if best_ok.map_or(true, |b| c > b) {
-                    best_ok = Some(c)
-                }
-            }
-            Verdict::NewerSeries => {
-                if best_series.map_or(true, |b| c > b) {
-                    best_series = Some(c)
-                }
-            }
+            Verdict::Install if best_ok.is_none_or(|b| c > b) => best_ok = Some(c),
+            Verdict::NewerSeries if best_series.is_none_or(|b| c > b) => best_series = Some(c),
             _ => {}
         }
     }
@@ -678,6 +670,11 @@ impl Window {
         (self.end + 1440 - self.start) % 1440
     }
 
+    /// A zero-length window (start == end); `Window::new` refuses it, so this is only for completeness.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// Latest offset that still leaves [`MIN_RUN_MINUTES`] of the window.
     pub fn max_offset(&self) -> u32 {
         self.len().saturating_sub(MIN_RUN_MINUTES)
@@ -698,7 +695,7 @@ impl Window {
     /// May the updater start now? Inside the window, at or after `start + offset`.
     pub fn may_start(&self, now: u32, offset: u32) -> bool {
         self.since_start(now)
-            .map_or(false, |d| d >= offset.min(self.max_offset()))
+            .is_some_and(|d| d >= offset.min(self.max_offset()))
     }
 
     /// Minutes until the next permitted start (0 = now), local clock.
@@ -924,7 +921,7 @@ pub async fn load(store: &ConfigStore) -> UpdateConfig {
     c.offset_min = get(store, K_OFFSET).await.and_then(|s| s.parse().ok());
     c.restart_in_window = get(store, K_RESTART_OK)
         .await
-        .map_or(false, |s| matches!(s.as_str(), "1" | "yes" | "true" | "on"));
+        .is_some_and(|s| matches!(s.as_str(), "1" | "yes" | "true" | "on"));
     c.chosen = get(store, K_CHOSEN).await.is_some();
     c
 }
@@ -1336,9 +1333,7 @@ mod tests {
             .map(|r| r.what)
             .collect();
         assert!(r.contains(&"WAN".to_string()) && r.contains(&"DNS".to_string()));
-        assert!(
-            r.contains(&"Web page".to_string()) && r.contains(&"VPN ipsec1".to_string()) == false
-        );
+        assert!(r.contains(&"Web page".to_string()) && !r.contains(&"VPN ipsec1".to_string()));
         assert!(
             r.iter().filter(|w| *w == "Firewall").count() == 1,
             "rule count fell 40 -> 10"
@@ -1521,7 +1516,7 @@ mod tests {
                         board: "b1".into(),
                     };
                     let (p, e) = idx.pick_for(
-                        &v(f[0 + 1]),
+                        &v(f[1]),
                         Track::parse(f[2]).unwrap(),
                         Policy::parse(f[3]).unwrap(),
                         &m,

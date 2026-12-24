@@ -232,9 +232,9 @@ tested against the **same vector file** (`ci/embedded-common/tests/update-vector
 
 **What it contacts.** One host, the index host, with plain `GET` requests: `update-index.json`, `update-index.json.asc`
 and, only when an update is going to be installed, the image and its `.asc`. No identifier, no query string, no cookie,
-no body. The host sees an address, the user agent and which files were asked for. The default index is the Forgejo generic
-package `patronus-update` (`https://git.canutethegreat.com/api/packages/CanuteTheGreat/generic/patronus-update/current/`);
-an image URL on any other host is refused. **Policy None makes no request at all**; the Check button still works.
+no body. The host sees an address, the user agent and which files were asked for. The default index is the project's anonymous
+`patronus-update` download package (its address is the `UPDATE_INDEX_URL` default in `/etc/patronus/update.env`, and the
+host name is shown on the System > Updates page); an image URL on any other host is refused. **Policy None makes no request at all**; the Check button still works.
 
 **When.** A small service runs `patronus-update auto` every 5 minutes. It does nothing unless the policy is In-series or
 All, the local time is inside the owner's window at or after this device's offset, and tonight's attempt has not been made

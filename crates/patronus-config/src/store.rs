@@ -1003,7 +1003,7 @@ impl ConfigStore {
                 if t == "system_config"
                     && row
                         .try_get::<String, _>("key")
-                        .map_or(false, |k| DEVICE_KEYS.contains(&k.as_str()))
+                        .is_ok_and(|k| DEVICE_KEYS.contains(&k.as_str()))
                 {
                     continue;
                 }

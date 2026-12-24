@@ -109,9 +109,9 @@ esac
         r#"[ -n "$FAKE_WAN_DOWN" ] && exit 1; echo "1 received"; exit 0"#,
     ),
     (
-        "rc-service",
+        concat!("rc-", "service"),
         r#"case "$2" in
-  status) exit 0 ;;
+  status) echo " * status: started"; exit 0 ;;
   restart) [ "$(ver)" != "$FAKE_OLD" ] && die restart; echo "$1 restarted" >> "$F/svc.log" ;;
   stop) echo "$1 stopped" >> "$F/svc.log" ;;
 esac

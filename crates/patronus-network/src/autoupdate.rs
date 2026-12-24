@@ -314,7 +314,7 @@ impl Paths {
         let mut newest: Option<std::time::SystemTime> = None;
         let mut see = |p: &Path| {
             if let Ok(m) = std::fs::metadata(p).and_then(|m| m.modified()) {
-                if newest.map_or(true, |n| m > n) {
+                if newest.is_none_or(|n| m > n) {
                     newest = Some(m);
                 }
             }
@@ -480,14 +480,12 @@ pub fn schedule(
 
 /// The local date the current window opened on.
 pub fn night_of(window: &Window, clock: &Clock) -> String {
-    if window.since_start(clock.minute).is_some() {
-        if window.start > clock.minute {
-            // the window opened before midnight, we are after it
-            if let Ok(day) = chrono::NaiveDate::parse_from_str(&clock.day, "%Y-%m-%d") {
-                return (day - chrono::Duration::days(1))
-                    .format("%Y-%m-%d")
-                    .to_string();
-            }
+    // inside the window but before its start time of day: it opened before midnight, we are after it
+    if window.since_start(clock.minute).is_some() && window.start > clock.minute {
+        if let Ok(day) = chrono::NaiveDate::parse_from_str(&clock.day, "%Y-%m-%d") {
+            return (day - chrono::Duration::days(1))
+                .format("%Y-%m-%d")
+                .to_string();
         }
     }
     clock.day.clone()
@@ -651,7 +649,7 @@ pub fn ha_decide(ha: &HaView, target: &Version, now: i64, soak_secs: i64) -> HaV
         return HaVerdict::Wait("the other node is updating now; never both at once".into());
     }
     let peer_v = Version::parse(&peer.version);
-    let peer_done = peer_v.as_ref().map_or(false, |v| v >= target);
+    let peer_done = peer_v.as_ref().is_some_and(|v| v >= target);
     if !peer_done {
         if matches!(peer.state, MarkState::Failed | MarkState::RolledBack)
             && Version::parse(&peer.target).as_ref() == Some(target)
@@ -955,7 +953,7 @@ pub fn reboot_reasons(
 }
 
 fn kernel_key(v: &str) -> Vec<(u8, u64, String)> {
-    v.split(|c: char| matches!(c, '.' | '-' | '+' | '_'))
+    v.split(['.', '-', '+', '_'])
         .map(|p| match p.parse::<u64>() {
             Ok(n) => (1, n, String::new()),
             Err(_) => (0, 0, p.to_string()),
@@ -1191,7 +1189,30 @@ pub struct Engine<'a> {
     /// ignore the window and the once-per-night rule (`patronus autoupdate run --now`); the policy,
     /// holds, locks and HA rules still apply
     pub force: bool,
+    /// how the init system is driven (patronus_core::service; unit tests swap in a no-op)
+    svc_run: std::sync::Arc<dyn patronus_core::service::Runner>,
     log: Option<std::sync::Mutex<std::fs::File>>,
+}
+
+/// Unit tests must never restart the services of the machine they run on.
+#[cfg(test)]
+struct NoSvcRunner;
+#[cfg(test)]
+impl patronus_core::service::Runner for NoSvcRunner {
+    fn run(
+        &self,
+        _program: &str,
+        _args: &[&str],
+    ) -> std::io::Result<patronus_core::service::CmdOut> {
+        Ok(patronus_core::service::CmdOut {
+            success: true,
+            stdout: "started".into(),
+            stderr: String::new(),
+        })
+    }
+    fn spawn_detached(&self, _program: &str, _args: &[&str]) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 fn real_sleep(d: Duration) {
@@ -1210,8 +1231,22 @@ impl<'a> Engine<'a> {
             portage: Default::default(),
             sleep: &real_sleep,
             force: false,
+            #[cfg(not(test))]
+            svc_run: std::sync::Arc::new(patronus_core::service::SystemRunner),
+            #[cfg(test)]
+            svc_run: std::sync::Arc::new(NoSvcRunner),
             log: None,
         }
+    }
+
+    fn services(&self) -> patronus_core::service::ServiceManager {
+        use patronus_core::service::{InitSystem, ServiceManager};
+        // Gentoo only ships OpenRC or systemd: anything that is not systemd is OpenRC (also a root with no init markers)
+        let init = match ServiceManager::detect_under(&self.paths.root) {
+            InitSystem::Systemd => InitSystem::Systemd,
+            _ => InitSystem::OpenRC,
+        };
+        ServiceManager::with_runner(init, self.svc_run.clone())
     }
 
     fn say(&self, s: &str) {
@@ -1869,28 +1904,16 @@ impl<'a> Engine<'a> {
 
     /// Restart the Patronus services that run (after an install or a rollback).
     fn restart_services(&self) -> Vec<String> {
-        let systemd = self.paths.root.join("run/systemd/system").exists();
+        let mgr = self.services();
         let mut did = Vec::new();
         for svc in RESTART_SERVICES {
-            let (active, restart): (Out, Vec<&str>) = if systemd {
-                (
-                    self.sh(&["systemctl", "is-active", "--quiet", svc]),
-                    vec!["systemctl", "restart", svc],
-                )
-            } else {
-                (
-                    self.sh(&["rc-service", svc, "status"]),
-                    vec!["rc-service", svc, "restart"],
-                )
-            };
-            if active.rc == 127 || !active.ok() {
+            // only what runs now is restarted (a stopped or missing service stays as it is)
+            if !mgr.is_running(svc).unwrap_or(false) {
                 continue;
             }
-            let o = self.sh(&restart);
-            did.push(if o.ok() {
-                svc.to_string()
-            } else {
-                format!("{svc} (restart failed: {})", o.tail(1))
+            did.push(match mgr.restart(svc) {
+                Ok(()) => svc.to_string(),
+                Err(e) => format!("{svc} (restart failed: {e})"),
             });
         }
         (self.sleep)(self.tune.service_wait);
@@ -1898,13 +1921,9 @@ impl<'a> Engine<'a> {
     }
 
     fn stop_services(&self) {
-        let systemd = self.paths.root.join("run/systemd/system").exists();
+        let mgr = self.services();
         for svc in RESTART_SERVICES.iter().rev() {
-            if systemd {
-                self.sh(&["systemctl", "stop", svc]);
-            } else {
-                self.sh(&["rc-service", svc, "stop"]);
-            }
+            let _ = mgr.stop(svc);
         }
     }
 
@@ -2898,11 +2917,11 @@ mod tests {
     fn hold_files_hold_until_removed_or_expired() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("hold");
-        assert_eq!(hold_reason(&[f.clone()], 100), None);
+        assert_eq!(hold_reason(std::slice::from_ref(&f), 100), None);
         std::fs::write(&f, "").unwrap();
-        assert!(hold_reason(&[f.clone()], 100).is_some());
+        assert!(hold_reason(std::slice::from_ref(&f), 100).is_some());
         std::fs::write(&f, "150\n").unwrap();
-        assert!(hold_reason(&[f.clone()], 100).is_some());
+        assert!(hold_reason(std::slice::from_ref(&f), 100).is_some());
         assert_eq!(hold_reason(&[f], 151), None);
     }
 
@@ -2927,9 +2946,10 @@ mod tests {
 
     // ---- the engine against a scripted machine
 
+    type FakeFn = Box<dyn Fn(&[&str], &RunOpts) -> Out + Send + Sync>;
     struct Fake {
         calls: Mutex<Vec<String>>,
-        f: Box<dyn Fn(&[&str], &RunOpts) -> Out + Send + Sync>,
+        f: FakeFn,
     }
     impl Runner for Fake {
         fn run(&self, argv: &[&str], o: &RunOpts) -> Out {
