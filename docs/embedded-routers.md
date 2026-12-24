@@ -446,6 +446,71 @@ Host tests: `tests/wifi-follow-test.sh` (backoff, drop/return/hold doubling, res
 `UPLINK5=off`), `tests/board-settings-test.sh` (JSON, typed key, fallback on a bad value, escaping), `tests/run.sh` (check-rootfs,
 pin). On a unit: the A/B phases above and a 12 h soak.
 
+### 6k. NOR size budget: what grew on 2026-12-24, what was cut, systemd on NOR (2026-12-24, nightly 58997)
+
+**What happened.** The nightly *NOR tier size budget* went red: OpenRC root 12032 KiB (kernel 3008 + root + settings 1024 = 16064 of 16000, free -64
+against 192 wanted); it was 11712 KiB (free 256) in the green run of 2026-12-23 14:06 (`e7df7a22`). The systemd root went 13632 -> 13888 KiB.
+Measured by building both commits with unstripped binaries (`nm -S`, per crate and module) and reading the squashfs file by file:
+
+| what | raw (symbols) | note |
+|---|---|---|
+| certificate manager: `patronus_network::{certmgr 194 KB, acme 94, acme_dns 56, acme_http 7}`, web `routes::api::certs` 235 KB, `state::certs` 28, `patronus cert` CLI 37, `acme_challenge`, `tls` | about 660 KB of 880 KB symbol growth | ungated: compiled into every tier, nobody asked for it on a router |
+| firewall interface groups, packages, routes, setup, a dozen smaller changes | about 200 KB | real router features, kept |
+| `ui2` (the new web UI): templates, 50 page scripts, kit.css/js, Rust shell | **0 bytes in the NOR image** | `ui-v2` is a Cargo feature that no router feature list enables (the Rust modules are `#[cfg(feature = "ui-v2")]` inside); the only "both UIs inside" is on the standard tier. Nothing to compare with the redesign inventory for this tier |
+| binary, stripped | 16.83 MB -> 17.94 MB (+1.06 MiB) | = +320 KiB of squashfs |
+
+**What was cut (no function dropped silently).**
+
+1. The certificate manager is the Cargo feature `certs` (patronus-network, patronus-web, patronus-cli). Default on for every build that had it
+   (standard tier, Gentoo ebuild, GL-AX1800, the NAND Slate image); `ipsec` and `openvpn` switch it on. The **NOR image builds without it**
+   (`nor-ci.sh` sets `CLI_FEATURES`): `/certificates` stays in the menu, marked "(unavailable)", the page says why, and System > "Not available on
+   this device" lists it. The NOR unit keeps its self-signed web certificate and can still use a certificate file set in System > Web.
+2. `--exclude-libs,ALL` for the multi-call binary: the static OpenSSL no longer exports its 4069 symbols in the PIE's `.dynsym` (200 KB raw).
+3. MIPS `.pdr`/`.mdebug`/`.comment` sections removed from prebuilt ELF files (ETPhoneHome carries 320 KB of `.pdr`), after the ETPhoneHome step.
+4. Util-linux/iproute2 programs the product never runs and that busybox covers or that nothing calls (`genl nstat uuidgen getcap setcap getpcaps
+   swapon swapoff mkswap fstrim losetup blkdiscard eject`), plus the orphaned `libnl-route-3`, `libuuid`, `libpsx` (`prune.txt`, every variant;
+   `readelf -d` NEEDED checked on the OpenRC and the systemd root).
+5. NOR root only (`prune-nor.txt`): busybox `mount umount mountpoint blkid findfs hwclock hexdump ionice` replace util-linux (the applet-link loop in
+   `assemble.sh` takes over), so `libmount`/`libblkid` (215 KiB) go too. The NAND images keep util-linux. Proven by booting the NOR root in QEMU (below).
+6. squashfs: the NOR root already uses 1 MiB xz blocks. xz BCJ filters do not exist for MIPS in the kernel's squashfs decoder, so there is no
+   code filter to add; zstd is worse than xz on this data.
+
+**Numbers (OpenRC NOR root, kernel 3008, settings 1024, erase blocks of 64 KiB).** With the autoupdate branch merged in (its updater costs
++64 KiB, 46 KB of scripts and the policy code; NOR is not offered updates anyway, see below):
+
+| build | root KiB | free KiB |
+|---|---|---|
+| green 2026-12-23 `e7df7a22` | 11712 | 256 |
+| red 2026-12-24 `7a2e39d4` (main) | 12032 | -64 |
+| main + autoupdate-20261223 | 12096 | -128 |
+| this branch + autoupdate-20261223 (measured 2026-12-24) | 11328 | 640 |
+| this branch alone (measured 2026-12-24, QEMU bundle build) | 11200 | 768 |
+
+**Updater / second slot (branch autoupdate-20261223).** A second root slot cannot exist on the 16 MiB NOR (one 11.4 MiB root already uses most of the
+firmware partition) and the NOR root has no `gpgv` (it would cost 576 KiB), so the updater is "unverified, informational" there and never installs: NOR
+units are reflashed by hand. NAND (the owner's Slate, `glinet,gl-ar750s-nor-nand`) and AX1800 have the second slot in UBI and are not under this budget.
+The updater's files are in the numbers above.
+
+**systemd on NOR: not realistic, not offered.** kernel 3008 + settings 1024 leave 11968 KiB for the root; the systemd root measures 13184 KiB,
+1216 KiB over before the 192 KiB margin, and systemd's own tree is ~1.9 MiB larger than OpenRC's. Getting there would mean dropping ETPhoneHome (owner
+rule: always baked in) or the web UI. `assemble.sh` now refuses NOR + systemd (exit 3, numbers in the message) unless `NOR_SYSTEMD_MEASURE=1`;
+`nor-ci.sh` measures it that way every night only to show the trend, and says "NO IMAGE for the 16 MiB NOR".
+
+**Does the GL-AR750S have NAND?** Yes: the GL-AR750S is sold as NOR 16 MiB + NAND 128 MiB, OpenWrt board `glinet,gl-ar750s-nor-nand` (the stock
+image the profile pins; the owner's unit "Hogwarts Express" is this one and runs its Patronus root from UBI on NAND, OpenRC or systemd, 70 MiB of
+NAND free). What NAND allows: a 14.5-16.5 MiB root with everything (certificates, util-linux tools, systemd), a second root slot and `rootfs_prev`
+(guard rollback, updates), a 16 MiB settings volume with wear levelling. What it risks: the kernel stays in NOR (a kernel change is not atomic with
+the root), NAND wears and ages (bad blocks, UBI scrubbing, the settings volume is written all day: log volume and the stat tables matter), SPI-NAND
+UBI attach needs the right page size or the unit does not boot, and a NOR-only build must not be flashed onto it (and the other way round): the
+board id in the fwtool metadata is `glinet,gl-ar750s-nor-nand`, the NOR-only board is `glinet,gl-ar750s-nor`. The NOR budget gate therefore protects
+the NOR-only variant; the owner's unit is not limited by it.
+
+**Push report.** `.forgejo/workflows/size-report.yml` runs `ci/size-report.py` on every push that touches the web UI or the embedded tier (no build): the
+budget, web asset groups (raw/gzip/xz and delta against the merge base; which are in the NOR image), embedded tier files, new always-built Rust modules in
+the router crates with an estimated squashfs cost, and the router feature lists. It fails for what is certain without a build (a forbidden feature such as
+`certs` or `ui-v2` in the NOR list, an asset group over its cap in `ci/size-budget.json`) and warns for the rest. The nightly job stays the real gate.
+Update `ci/size-budget.json` `last_measured` whenever the nightly numbers move on purpose.
+
 ### 6j. Guard order: previous Patronus first, stock last; a proven image is never judged on the uplink (2026-12-10)
 
 Ron, after a house power cut sent a long-proven Slate image back to stock OpenWrt with no ssh keys: "It should go to the
@@ -694,7 +759,7 @@ on both. First real-unit install 2026-11-16 (OpenRC, from OpenWrt 25.12.6, as a 
   comes from Alpine packages (`stage-rootfs.sh`: busybox, hostapd, iw, iproute2, dropbear, mtd-utils UBI tools, nftables, PAM,
   wireless-regdb, libucontext and libmount for systemd); `patronus-cli` is one multi-call binary (`patronus-web` is a link)
   built with the stable toolchain for `aarch64-unknown-linux-musl` (14 MB stripped, features
-  `nftables,cli,dhcp-server,dns-server,uci-import,wifi-ap,web-multicall,vpn-wireguard,ntp-server,syslog`; 12.10).
+  `nftables,cli,dhcp-server,dns-server,uci-import,wifi-ap,web-multicall,vpn-wireguard,ntp-server,syslog,certs`; 12.10).
 - OpenRC is built from source (`stage-openrc.sh`, 0.63.2, sha256-pinned): Alpine's package is built for busybox init and has
   no `openrc-init`/`openrc-shutdown`, so it cannot be PID 1. systemd 262.2 is built as for the Slate (`stage-systemd.sh`).
   systemd `dlopen()`s libmount to mount the API filesystems: without `libmount.so.1` PID 1 freezes with "Failed to mangle
@@ -1108,7 +1173,7 @@ The MIPS harnesses (`t_e2e.py`, `t_slate.py`) read the code over the console/ssh
 ### 12.10 Router-tier features: WireGuard, the NTP server and remote syslog (2026-11-17)
 
 The GL-AX1800 image builds `patronus-cli` with `nftables,cli,dhcp-server,dns-server,uci-import,wifi-ap,web-multicall,
-vpn-wireguard,ntp-server,syslog` (`stage-patronus.sh`; the list is recorded as `FEATURES=` in `/etc/patronus-release` and
+vpn-wireguard,ntp-server,syslog,certs` (`stage-patronus.sh`; the list is recorded as `FEATURES=` in `/etc/patronus-release` and
 `check-rootfs.sh` requires each feature's runtime pieces). The web UI shows the VPN (WireGuard), NTP and Syslog pages
 because `/api/features` now lists `wireguard`, `ntp` and `syslog`.
 

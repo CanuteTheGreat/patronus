@@ -40,12 +40,12 @@ B=$(readlink -f "$1"); TAG=$2
 if [ -n "${OPENRC_TREE:-}" ] && [ -n "${SYSTEMD_TREE:-}" ]; then echo "assemble.sh: set OPENRC_TREE or SYSTEMD_TREE, not both"; exit 2; fi
 if [ -z "${OPENRC_TREE:-}${SYSTEMD_TREE:-}" ]; then echo "assemble.sh: set OPENRC_TREE (OpenRC variant) or SYSTEMD_TREE (systemd variant)"; exit 2; fi
 # The systemd variant does not fit the 16 MiB NOR flash and is not built for it (numbers: docs/embedded-routers.md 6k): kernel 3008 + systemd root
-# ~13.9 MiB + settings 1024 KiB is ~1.9 MiB over the 16000 KiB firmware partition, with the ETPhoneHome rule and the Wi-Fi/web tier in. Refuse
+# ~12.9 MiB + settings 1024 KiB is ~1.2 MiB over the 16000 KiB firmware partition, with the ETPhoneHome rule and the Wi-Fi/web tier in. Refuse
 # loudly instead of producing an image that cannot be written. NOR_SYSTEMD_MEASURE=1 (nor-ci.sh, qemu-bundle.sh) builds it anyway to MEASURE or
 # to test in QEMU; such a root is never flashed (nor-budget.sh says OVER).
 if [ -n "${NOR_PROFILE:-}" ] && [ -n "${SYSTEMD_TREE:-}" ] && [ "${NOR_SYSTEMD_MEASURE:-}" != 1 ]; then
-  echo "assemble.sh: REFUSED: there is no systemd image for the 16 MiB NOR (GL-AR750S NOR-only). Measured on 2026-12-24 the systemd root is 13888 KiB against 11968 KiB"
-  echo "             available (16000 firmware - 3008 kernel - 1024 settings), 1920 KiB too big before the 192 KiB margin. Use the OpenRC variant on NOR; systemd is"
+  echo "assemble.sh: REFUSED: there is no systemd image for the 16 MiB NOR (GL-AR750S NOR-only). Measured on 2026-12-24 the systemd root is 13184 KiB against 11968 KiB"
+  echo "             available (16000 firmware - 3008 kernel - 1024 settings), 1216 KiB too big before the 192 KiB margin. Use the OpenRC variant on NOR; systemd is"
   echo "             offered on the NAND image of the same board (nor-nand). See docs/embedded-routers.md 6k."
   exit 3
 fi
