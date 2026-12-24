@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   var P = PK, D = window.DEV, esc = P.esc, ic = P.ic, $ = P.$, $$ = P.$$, boot = D.boot('dev'), root = D.root('dev'), can = D.can(boot);
-  var st = { data: boot.data || null, q: '', chip: 'all', net: 'all', open: null };
+  var st = { data: boot.data || null, q: '', chip: 'all', net: 'all', open: null, live: null };
   function byMac(m) { return (st.data.devices || []).filter(function (d) { return d.mac === m; })[0]; }
   function match(d) {
     if (st.chip === 'online' && !d.online) return false; if (st.chip === 'offline' && d.online) return false; if (st.chip === 'new' && !d['new']) return false;
@@ -21,12 +21,29 @@
   function rows() {
     var list = (st.data.devices || []).filter(match);
     if (!list.length) return '<div class="card">' + P.empty('laptop', (st.data.devices || []).length ? 'No device matches' : 'No devices seen yet', (st.data.devices || []).length ? 'Check the spelling, or look at all networks.' : 'A device appears here when it asks for an address or answers the router. Connect something to a LAN port or Wi-Fi.', (st.data.devices || []).length ? '<button class="btn" data-clear>Clear filters</button>' : '') + '</div>';
-    return '<div class="tw"><table class="dense stack" data-testid="dev-table"><thead><tr><th>Name <span class="faint">(click to rename)</span></th><th>Network</th><th>Address</th><th class="hp">MAC</th><th>Status</th><th class="num">Last 24 h</th><th></th></tr></thead><tbody>' + list.map(function (d) {
+    return '<div class="tw"><table class="dense stack" data-testid="dev-table"><thead><tr><th>Name <span class="faint">(click to rename)</span></th><th>Network</th><th>Address</th><th class="hp">MAC</th><th>Status</th><th class="num hp">Now</th><th class="num">Last 24 h</th><th></th></tr></thead><tbody>' + list.map(function (d) {
       var seen = d.online ? '<span class="muted">Online' + (d.wifi ? ' · Wi-Fi' : '') + '</span>' : d.present ? '<span class="muted">Idle</span>' : '<span class="faint">Not seen now' + (d.seg && d.seg.last_seen ? ' · last ' + esc(D.when(d.seg.last_seen)) : '') + '</span>';
       return '<tr data-mac="' + esc(d.mac) + '" data-testid="dev-row"><td><span class="row" style="gap:6px"><i class="dot ' + D.dot(d) + '"></i>' + ic(D.icon(d), 'sm') + '<button class="linkbtn dname" data-rn title="' + (can ? 'Rename ' : 'Name: ') + esc(d.name) + ' (named from: ' + esc(d.name_from) + ')" data-testid="dev-name" style="font-weight:600;background:none;border:0;color:inherit;padding:0;cursor:' + (can ? 'text' : 'default') + '">' + esc(d.name) + '</button>' + pills(d) + '</span></td>'
-        + '<td>' + (d.network ? '<span class="net-tag">' + esc(d.network) + '</span>' : '<span class="faint">—</span>') + '</td><td class="mono">' + esc(d.ip || '—') + (d.fixed ? ' <span class="faint" title="Fixed address">' + ic('lock', 'sm') + '</span>' : '') + '</td><td class="hp mono muted">' + esc(d.mac) + '</td><td>' + seen + '</td><td class="num">' + usage(d) + '</td>'
+        + '<td>' + (d.network ? '<span class="net-tag">' + esc(d.network) + '</span>' : '<span class="faint">—</span>') + '</td><td class="mono">' + esc(d.ip || '—') + (d.fixed ? ' <span class="faint" title="Fixed address">' + ic('lock', 'sm') + '</span>' : '') + '</td><td class="hp mono muted">' + esc(d.mac) + '</td><td>' + seen + '</td><td class="num hp">' + now(d) + '</td><td class="num">' + usage(d) + '</td>'
         + '<td><div class="acts"><button class="btn sm" data-open aria-label="Open ' + esc(d.name) + '" data-testid="dev-open">Open</button></div></td></tr>';
     }).join('') + '</tbody></table></div>';
+  }
+  function now(d) {
+    if (!st.live) return '<span class="faint" title="Measured from the connection table; shows after the second look">—</span>';
+    var r = (d.ips || []).map(function (ip) { return st.live[ip]; }).filter(Boolean), t = r.reduce(function (a, x) { return a + x.up_bps + x.down_bps; }, 0);
+    return t > 0 ? '<span class="mono" title="down ' + esc(D.bps(r.reduce(function (a, x) { return a + x.down_bps; }, 0))) + ' / up ' + esc(D.bps(r.reduce(function (a, x) { return a + x.up_bps; }, 0))) + '">' + esc(D.bps(t)) + '</span>' : '<span class="faint">idle</span>';
+  }
+  function pollNow() {
+    D.get('/api/v1/ui/dev/live').then(function (r) {
+      if (r.ok && r.data.ready) { var m = {}; (r.data.devices || []).forEach(function (x) { m[x.ip] = x; }); st.live = m; if (!st.renaming) body(); }
+    }).then(function () { setTimeout(pollNow, 5000); }, function () { setTimeout(pollNow, 15000); });
+  }
+  function csv() {
+    var q = function (v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    var rows = [['Name', 'Address', 'MAC', 'Network', 'Group', 'Status', 'Last 24 h up (bytes)', 'Last 24 h down (bytes)']].concat((st.data.devices || []).filter(match).map(function (d) {
+      return [d.name, (d.ips || []).join(' '), d.mac, d.network || '', d.seg ? d.seg.group : '', d.online ? 'online' : d.present ? 'idle' : 'not seen', d.up_24h == null ? '' : d.up_24h, d.down_24h == null ? '' : d.down_24h];
+    }));
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.map(function (r) { return r.map(q).join(','); }).join('\n') + '\n'], { type: 'text/csv' })); a.download = 'devices.csv'; document.body.appendChild(a); a.click(); a.remove();
   }
   function chips() {
     var ds = st.data.devices || [], n = function (f) { return ds.filter(f).length; };
@@ -41,7 +58,7 @@
     return (d.online || 0) + ' online of ' + (d.devices || []).length + ' · every device has a name, not just an address' + (miss.length ? ' · could not read ' + miss.join(' and ') : '');
   }
   function frame() {
-    root.innerHTML = D.head('devices', 'Devices', sub(), '', boot)
+    root.innerHTML = D.head('devices', 'Devices', sub(), '<button class="btn" data-export data-testid="dev-export">' + ic('download', 'sm') + 'Export</button>', boot)
       + (st.data.accounting === 'off' ? P.banner('info', ic('alert', 'sm') + '<span>Per-device traffic is not being counted yet. It starts by itself within a minute of connection tracking loading; <a class="tile-link" href="/traffic/settings">details</a>.</span>') : '')
       + '<div class="toolbar"><label class="field" style="width:300px">' + ic('search', 'sm') + '<input class="q in" type="search" id="dvq" style="height:26px;border:0;background:none" placeholder="Name, address, MAC, group…  ( / )" value="' + esc(st.q) + '" aria-label="Filter devices" data-testid="dev-filter"></label><div class="chips" id="dvchips"></div><select class="in" id="dnet" aria-label="Network" style="height:28px"><option value="all">All networks</option>' + nets().map(function (n) { return '<option ' + (st.net === n ? 'selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select></div><div id="dvbody"></div>';
     $('#dvchips').innerHTML = chips(); body(); wire();
@@ -52,6 +69,7 @@
     $('#dnet').addEventListener('change', function (e) { st.net = e.target.value; body(); });
     root.addEventListener('click', function (e) {
       var c = e.target.closest('[data-chip]'); if (c) { st.chip = c.dataset.chip; body(); return; }
+      if (e.target.closest('[data-export]')) { csv(); return; }
       if (e.target.closest('[data-clear]')) { st.q = ''; st.chip = 'all'; st.net = 'all'; q.value = ''; $('#dnet').value = 'all'; body(); return; }
       var tr = e.target.closest('tr[data-mac]'); if (!tr) return;
       if (e.target.closest('[data-open]')) { openDrawer(tr.dataset.mac); return; }
@@ -138,5 +156,6 @@
   PK.palette.register([{ group: 'Pages', title: 'Devices', icon: 'laptop', href: '/devices', words: 'devices clients names who is on my network' }, { group: 'Actions', title: 'Rename a device', icon: 'edit', run: function () { location.href = '/devices'; }, words: 'rename device name' }]);
   PK.palette.provider(function (q) { q = q.toLowerCase(); return (st.data && st.data.devices || []).filter(function (d) { return (d.name + ' ' + (d.ips || []).join(' ') + ' ' + d.mac).toLowerCase().indexOf(q) >= 0; }).slice(0, 6).map(function (d) { return { group: 'Devices', title: d.name, sub: (d.ip || '') + ' · ' + d.mac, icon: D.icon(d), run: function () { openDrawer(d.mac); } }; }); });
   PK.shortcuts.go('d', 'Devices', '/devices');
+  pollNow();
   PK.live.start({ url: '/api/v1/ui/dev/devices', every: 10, onData: function (d) { st.data = d; var s = $('.ph .sub'); if (s) s.textContent = sub(); if (!st.renaming) body(); } });
 })();

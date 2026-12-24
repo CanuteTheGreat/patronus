@@ -9,7 +9,7 @@
       if (!a[0]) { D.err(root, 'the traffic settings', load); return; } draw(a[0], a[1] || { rows: [] }, a[2] || {}, a[3] || { periods: [], settings: {} }, a[4], a[6] || {});
     });
   }
-  function dbRow(name, d) { if (!d) return ''; return '<div class="row" style="height:28px;gap:8px"><b>' + esc(name) + '</b><span class="muted grow">' + (d.present ? 'loaded' + (d.updated ? ' · updated ' + esc(D.when(d.updated)) : '') : 'not loaded') + (d.status ? ' · ' + esc(d.status) : '') + '</span>' + P.pill(d.present ? 'ok' : 'warn', d.present ? 'ready' : 'missing') + '</div>'; }
+  function dbRow(name, d) { if (!d) return ''; return '<div style="display:flex;gap:8px;align-items:flex-start;padding:5px 0"><b style="flex:none;width:120px">' + esc(name) + '</b><span class="muted grow" style="min-width:0;overflow-wrap:anywhere">' + (d.present ? 'loaded' + (d.updated ? ' · updated ' + esc(D.when(d.updated)) : '') : 'not loaded') + (d.status ? ' · ' + esc(d.status) : '') + '</span>' + P.pill(d.present ? 'ok' : 'warn', d.present ? 'ready' : 'missing') + '</div>'; }
   function draw(s, ex, db, usage, up, ov) {
     var acct = boot.accounting, ro = can ? '' : ' disabled';
     var accTxt = acct === 'on' ? P.pill('ok', 'Byte counting is on') : acct === 'off' ? P.pill('warn', 'Byte counting is off') : P.pill('', 'Connection tracking not loaded');

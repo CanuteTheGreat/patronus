@@ -523,27 +523,30 @@ src_install() {
 pkg_postinst() {
 	elog "Patronus firewall has been installed."
 	elog ""
-	if use systemd; then
-		elog "To start the web interface (systemd):"
-		elog "  systemctl start patronus-web"
-		elog "  systemctl enable --now patronus-applyd  # lets the web UI start DHCP clients / PPPoE and apply DHCP/DNS/NTP"
-		use gitops && elog "  systemctl enable --now patronus-gitops  # GitOps: set [gitops] repo_url in /etc/patronus/patronus.toml first"
-		elog "  systemctl enable patronus-web"
-		elog ""
-		use insight && elog "  systemctl enable --now patronus-ipdb.timer  # monthly DB-IP country/ASN database update (traffic insight)"
-		elog "Boot-time apply of the stored config (sysctl, interfaces, routes,"
-		elog "firewall/NAT, services; seeds a safe default ruleset on first boot):"
-		elog "  systemctl enable --now patronus-firewall   # runs 'patronus apply'"
-	fi
-	if use openrc; then
-		elog "To start the web interface (OpenRC):"
-		elog "  rc-service patronus-web start"
-		elog "  rc-update add patronus-web default"
-		elog "  rc-update add patronus-applyd default  # lets the web UI start DHCP clients / PPPoE and apply DHCP/DNS/NTP"
-		use gitops && elog "  rc-update add patronus-gitops default  # GitOps: set [gitops] repo_url in /etc/patronus/patronus.toml first"
-		elog ""
-		elog "Boot-time apply of the stored config (OpenRC; runs 'patronus apply'):"
-		elog "  rc-update add patronus-firewall boot && rc-service patronus-firewall start"
+	# First install only: an update neither repeats the how-to-start text nor touches the services.
+	if [[ -z ${REPLACING_VERSIONS} ]]; then
+		if use systemd; then
+			elog "To start the web interface (systemd):"
+			elog "  systemctl start patronus-web"
+			elog "  systemctl enable --now patronus-applyd  # lets the web UI start DHCP clients / PPPoE and apply DHCP/DNS/NTP"
+			use gitops && elog "  systemctl enable --now patronus-gitops  # GitOps: set [gitops] repo_url in /etc/patronus/patronus.toml first"
+			elog "  systemctl enable patronus-web"
+			elog ""
+			use insight && elog "  systemctl enable --now patronus-ipdb.timer  # monthly DB-IP country/ASN database update (traffic insight)"
+			elog "Boot-time apply of the stored config (sysctl, interfaces, routes,"
+			elog "firewall/NAT, services; seeds a safe default ruleset on first boot):"
+			elog "  systemctl enable --now patronus-firewall   # runs 'patronus apply'"
+		fi
+		if use openrc; then
+			elog "To start the web interface (OpenRC):"
+			elog "  rc-service patronus-web start"
+			elog "  rc-update add patronus-web default"
+			elog "  rc-update add patronus-applyd default  # lets the web UI start DHCP clients / PPPoE and apply DHCP/DNS/NTP"
+			use gitops && elog "  rc-update add patronus-gitops default  # GitOps: set [gitops] repo_url in /etc/patronus/patronus.toml first"
+			elog ""
+			elog "Boot-time apply of the stored config (OpenRC; runs 'patronus apply'):"
+			elog "  rc-update add patronus-firewall boot && rc-service patronus-firewall start"
+		fi
 	fi
 	elog ""
 	elog "Default web interface: http://localhost:8080"
