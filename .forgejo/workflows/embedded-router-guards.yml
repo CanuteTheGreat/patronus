@@ -123,6 +123,8 @@ jobs:
           cargo clippy -p patronus-cli --no-default-features --features nftables,cli,dhcp-server,dns-server,uci-import -- -D warnings
           # the router image's multi-call binary (patronus-web = link to patronus-cli, OpenSSL TLS)
           cargo clippy -p patronus-cli --no-default-features --features nftables,cli,dhcp-server,dns-server,uci-import,web-multicall -- -D warnings
+          # the same with the certificate manager (the NAND Slate and AX1800 images build it, the NOR image does not)
+          cargo clippy -p patronus-cli --no-default-features --features nftables,cli,dhcp-server,dns-server,uci-import,web-multicall,certs -- -D warnings
       - name: Tests (router feature set + udhcpc script)
         run: |
           cargo test -p patronus-cli --no-default-features --features nftables,cli,dhcp-server,dns-server,uci-import

@@ -17,6 +17,9 @@ W=${NOR_CI_DIR:-/tmp/nor-ci}; rm -rf "$W"; mkdir -p "$W"/{unit/hostapd,out,stock
 # 1. binaries (stage-patronus.sh copies /w/src; the builder image's scripts expect /w and /out)
 mkdir -p /w /out; rm -rf /w/src; mkdir -p /w/src; tar cf - -C "$SRC" --exclude=./target --exclude=./.git . | tar xf - -C /w/src
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/out/target-s}
+# the NOR router set: the NAND/AX1800 default plus nothing, minus `certs` (certificate manager + ACME: ~0.7 MB of the binary, measured 2026-12-24;
+# the NOR page says "not available on this device" and docs/embedded-routers.md 6k gives the numbers). NOR_CI_FEATURES overrides it.
+export CLI_FEATURES=${NOR_CI_FEATURES:-nftables,cli,dhcp-server,dns-server,uci-import,web-multicall}
 bash "$HERE/stage-patronus.sh"
 # gpgv (patronus-flash checks the release signature of upgrade images with it; check-rootfs refuses a root without it): built once into
 # /rootfs by gpgv-build.sh (the current builder image may predate it), so pack.sh carries it
@@ -42,7 +45,7 @@ rc=0
 for v in ${NOR_CI_VARIANTS:-openrc systemd}; do
   if [ $v = openrc ]; then export OPENRC_TREE=/out/pack/openrc.tar; unset SYSTEMD_TREE SYSTEMD_LIBS
   else unset OPENRC_TREE; export SYSTEMD_TREE=$P/systemd-strip.tar SYSTEMD_LIBS=$P/libucontext.so.1; fi
-  NOR_PROFILE=1 STOCK_ROOT=$W/stock/root STOCK_SYSUPGRADE=$STOCK_SU UNIT_DIR=$U OUT_DIR=$W/out TMPDIR=$W SOURCE_REV="ci $(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo ?)" \
+  NOR_SYSTEMD_MEASURE=1 NOR_PROFILE=1 STOCK_ROOT=$W/stock/root STOCK_SYSUPGRADE=$STOCK_SU UNIT_DIR=$U OUT_DIR=$W/out TMPDIR=$W SOURCE_REV="ci $(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo ?)" \
     bash "$HERE/assemble.sh" /out/pack nor-$v > "$W/assemble-$v.log" 2>&1 || { tail -30 "$W/assemble-$v.log"; exit 1; }
   echo "== $v"
   out=$(sh "$HERE/nor-budget.sh" "$W/out/nor-$v/root.squashfs" "$W"/kern/*/kernel) && b=0 || b=$?
@@ -55,7 +58,7 @@ for v in ${NOR_CI_VARIANTS:-openrc systemd}; do
     # OpenRC variant, which is the strict gate here. The systemd/NOR numbers are still printed (and the root must still
     # assemble), but a tolerated-overage tripwire only broke every feature branch, so it no longer fails the job.
     if [ $v = systemd ] && [ -n "$free" ]; then
-      echo "NOR systemd + ETPhoneHome: DOES NOT FIT the 16 MiB NOR (free $free KiB, need 192): known limit, informational; NAND is the ETPhoneHome tier, the NOR tier ships OpenRC"
+      echo "NOR systemd: NO IMAGE for the 16 MiB NOR (free $free KiB, need 192, ~1.9 MiB short): refused by design, assemble.sh does not build it without NOR_SYSTEMD_MEASURE; measured here only to keep the trend visible. The NOR tier ships OpenRC, systemd is on the NAND image (docs/embedded-routers.md 6k)"
     else rc=1; fi
   fi
 done

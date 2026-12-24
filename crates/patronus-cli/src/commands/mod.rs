@@ -7,6 +7,7 @@ pub mod apwifi;
 pub mod autoupdate;
 pub mod bgp;
 pub mod captiveportal;
+#[cfg(feature = "certs")]
 pub mod cert;
 pub mod config_merge;
 pub mod daemon;

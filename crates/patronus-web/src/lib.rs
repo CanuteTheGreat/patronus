@@ -241,6 +241,7 @@ pub fn redirect_location(host_header: &str, path_and_query: &str, https_port: u1
 /// `GET /.well-known/acme-challenge/<token>`: the key authorization of a pending ACME
 /// HTTP-01 order (a file the order wrote), nothing else. The only thing the plain-HTTP
 /// listener serves besides the redirect.
+#[cfg(feature = "certs")]
 async fn acme_challenge(
     axum::extract::Path(token): axum::extract::Path<String>,
 ) -> axum::response::Response {
@@ -254,12 +255,13 @@ async fn acme_challenge(
 
 fn redirect_app(https_port: u16) -> axum::Router {
     use axum::http::{header, HeaderMap, StatusCode, Uri};
-    axum::Router::new()
-        .route(
-            "/.well-known/acme-challenge/:token",
-            axum::routing::get(acme_challenge),
-        )
-        .fallback(move |headers: HeaderMap, uri: Uri| async move {
+    let app = axum::Router::new();
+    #[cfg(feature = "certs")]
+    let app = app.route(
+        "/.well-known/acme-challenge/:token",
+        axum::routing::get(acme_challenge),
+    );
+    app.fallback(move |headers: HeaderMap, uri: Uri| async move {
             let host = headers
                 .get(header::HOST)
                 .and_then(|h| h.to_str().ok())
@@ -632,6 +634,7 @@ mod listener_tests {
         assert_eq!(redirect_location("a", "*", 443), "https://a/");
     }
 
+    #[cfg(feature = "certs")]
     #[tokio::test]
     async fn port_80_serves_only_acme_challenge_files_and_redirects_the_rest() {
         use tower::ServiceExt;

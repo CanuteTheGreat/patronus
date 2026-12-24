@@ -6,8 +6,11 @@ use patronus_core::{types::Interface, Result};
 
 pub use ipnetwork;
 
+#[cfg(feature = "certs")]
 pub mod acme;
+#[cfg(feature = "certs")]
 pub mod acme_dns;
+#[cfg(feature = "certs")]
 pub mod acme_http;
 pub mod activity;
 pub mod apdev;
@@ -21,6 +24,7 @@ pub mod autoupdate_ha;
 pub mod bond;
 pub mod bootguard;
 pub mod bridge;
+#[cfg(feature = "certs")]
 pub mod certmgr;
 pub mod dhcp_client;
 pub mod diag;

@@ -316,6 +316,7 @@ enum Commands {
     },
 
     /// Certificates: own CAs, issue, export, revoke, expiry check
+    #[cfg(feature = "certs")]
     Cert {
         #[command(subcommand)]
         action: CertCommands,
@@ -541,6 +542,7 @@ pub enum GuestCommands {
     VoucherDelete { id: i64 },
 }
 
+#[cfg(feature = "certs")]
 #[derive(Subcommand)]
 enum CertCommands {
     /// List CAs and certificates with their expiry status
@@ -1220,6 +1222,7 @@ async fn main() -> anyhow::Result<()> {
             commands::hasync::run(action, cli.db).await?;
         }
 
+        #[cfg(feature = "certs")]
         Commands::Cert { action } => {
             commands::cert::run(action, cli.db).await?;
         }
