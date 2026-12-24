@@ -38,6 +38,7 @@ pub mod sysctl;
 pub mod sysops;
 pub mod system_dhcpcd;
 pub mod update_channel;
+pub mod update_view;
 pub mod uplink_probe;
 pub mod vpn;
 

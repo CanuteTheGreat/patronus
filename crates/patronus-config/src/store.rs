@@ -76,6 +76,11 @@ impl RuleOrigin {
 /// no entry for them (it predates them).
 const KEEP_WHEN_ABSENT: &[&str] = &["web_users"];
 
+/// `system_config` keys that belong to THIS device, not to its configuration: the update
+/// run status and the device's fixed random offset in the update window. They never leave in an
+/// export and an import keeps the live values (the other `update.*` keys travel).
+pub const DEVICE_KEYS: &[&str] = &["update.status", "update.offset_min"];
+
 const NON_CONFIG_TABLES: &[&str] = &[
     "schema_migrations",
     "config_revisions",
@@ -995,6 +1000,13 @@ impl ConfigStore {
                 .map_err(db_err("Failed to export table"))?;
             let mut out = Vec::new();
             for row in rows {
+                if t == "system_config"
+                    && row
+                        .try_get::<String, _>("key")
+                        .map_or(false, |k| DEVICE_KEYS.contains(&k.as_str()))
+                {
+                    continue;
+                }
                 let mut obj = Map::new();
                 for (i, col) in row.columns().iter().enumerate() {
                     let is_null;
@@ -1048,6 +1060,24 @@ impl ConfigStore {
             }
         }
         let mut tx = self.pool()?.begin().await.map_err(db_err("begin import"))?;
+        // this device's own rows of system_config (update status, window offset) survive
+        let mut device_rows: Vec<(String, String, i64)> = Vec::new();
+        if known.iter().any(|t| t == "system_config") {
+            for k in DEVICE_KEYS {
+                if let Some(r) = sqlx::query("SELECT value, updated_at FROM system_config WHERE key = ?")
+                    .bind(*k)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(db_err("read device keys"))?
+                {
+                    device_rows.push((
+                        k.to_string(),
+                        r.try_get::<String, _>(0).unwrap_or_default(),
+                        r.try_get::<i64, _>(1).unwrap_or(0),
+                    ));
+                }
+            }
+        }
         sqlx::query("PRAGMA defer_foreign_keys = ON")
             .execute(&mut *tx)
             .await
@@ -1097,6 +1127,18 @@ impl ConfigStore {
                 }
                 q.execute(&mut *tx).await.map_err(db_err("import row"))?;
             }
+        }
+        for (k, v, at) in &device_rows {
+            sqlx::query(
+                "INSERT INTO system_config (key, value, updated_at) VALUES (?, ?, ?)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            )
+            .bind(k)
+            .bind(v)
+            .bind(at)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err("keep device keys"))?;
         }
         tx.commit().await.map_err(db_err("commit import"))?;
         // An import replaces every table, `lan_settings` with them: a document written
@@ -1345,6 +1387,42 @@ mod tests {
         r.protocol = Some(Protocol::Tcp);
         r.dport = Some(PortSpec::Multiple(vec![22, 8443]));
         r
+    }
+
+    #[tokio::test]
+    async fn update_settings_travel_but_status_and_offset_stay_on_the_device() {
+        let a = ConfigStore::open_in_memory().await.unwrap();
+        for (k, v) in [
+            ("update.track", "testing"),
+            ("update.policy", "all"),
+            ("update.window_start", "01:00"),
+            ("update.window_end", "04:00"),
+            ("update.restart_in_window", "yes"),
+            ("update.chosen", "yes"),
+            ("update.offset_min", "37"),
+            ("update.status", "{\"last_result\":\"updated\"}"),
+        ] {
+            a.save_system_config(k, v).await.unwrap();
+        }
+        let doc = a.export_json().await.unwrap();
+        let rows = doc["tables"]["system_config"].to_string();
+        assert!(rows.contains("update.track") && rows.contains("update.restart_in_window"));
+        assert!(!rows.contains("update.offset_min") && !rows.contains("update.status"));
+        // another device: its own offset and status stay, the settings arrive
+        let b = ConfigStore::open_in_memory().await.unwrap();
+        b.save_system_config("update.offset_min", "5").await.unwrap();
+        b.save_system_config("update.status", "{\"last_result\":\"failed\"}")
+            .await
+            .unwrap();
+        b.import_json(&doc).await.unwrap();
+        let g = |k: &'static str| {
+            let b = &b;
+            async move { b.load_system_config(k).await.unwrap().unwrap_or_default() }
+        };
+        assert_eq!(g("update.track").await, "testing");
+        assert_eq!(g("update.policy").await, "all");
+        assert_eq!(g("update.offset_min").await, "5");
+        assert!(g("update.status").await.contains("failed"));
     }
 
     #[tokio::test]

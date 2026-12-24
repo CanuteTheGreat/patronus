@@ -1805,6 +1805,171 @@ async fn update_channel_is_typed_validated_and_admin_only() {
     }
 }
 
+/// A synced-overlay directory with these ebuild files (the standard tier's source of available tracks).
+fn overlay_with(files: &[&str]) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("patronus-overlay-{}", uuid::Uuid::new_v4()));
+    let p = d.join("net-firewall/patronus");
+    std::fs::create_dir_all(&p).unwrap();
+    for f in files {
+        std::fs::write(p.join(f), "").unwrap();
+    }
+    d
+}
+
+#[tokio::test]
+async fn update_settings_are_admin_only_logged_and_refuse_a_track_that_is_not_available() {
+    let t = setup().await;
+    let c = t.admin().await;
+    let store = t.state.config_store.clone();
+    // an existing system that was never asked: Stable, Updates None, not chosen, nothing checked yet
+    let (s, b) = t.call(&c, Method::GET, "/api/system/updates/settings", None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["settings"]["track"], "stable");
+    assert_eq!(b["settings"]["policy"], "none");
+    assert_eq!(b["settings"]["chosen"], false);
+    assert_eq!(b["checked"], false);
+    assert_eq!(
+        b["none_warning"],
+        "Security fixes will not arrive. The Check and Update buttons still work."
+    );
+    assert!(b["tracks"].as_array().unwrap().iter().all(|x| x["available"] == false));
+    // a track change before anything is known is refused, plainly
+    let (s, b) = t
+        .call(&c, Method::PUT, "/api/system/updates/settings", Some(json!({"track": "daily"})))
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{b}");
+    assert!(b["error"].as_str().unwrap().contains("not known yet"));
+    // the overlay was synced: a release and a release candidate exist, no daily build
+    let overlay = overlay_with(&["patronus-0.3.1.ebuild", "patronus-0.4.0_rc1.ebuild", "patronus-9999.ebuild"]);
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/system/updates/channel",
+            Some(json!({"repo_location": overlay.to_str().unwrap()})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (_, b) = t.call(&c, Method::GET, "/api/system/updates/settings", None).await;
+    let offered: Vec<_> = b["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| x["available"] == true)
+        .map(|x| x["track"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(offered, ["stable", "testing"], "never a track with nothing of its own");
+    assert_eq!(b["tracks"][0]["version"], "0.3.1");
+    assert_eq!(b["tracks"][1]["version"], "0.4.0_rc1");
+    // daily is not offered: refused, and nothing changed
+    let (s, b) = t
+        .call(&c, Method::PUT, "/api/system/updates/settings", Some(json!({"track": "daily", "policy": "all"})))
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    assert!(b["error"].as_str().unwrap().contains("no version for this machine"));
+    let (_, b) = t.call(&c, Method::GET, "/api/system/updates/settings", None).await;
+    assert_eq!(b["settings"]["track"], "stable");
+    assert_eq!(b["settings"]["policy"], "none", "a refused save changes nothing at all");
+    for bad in [
+        json!({"track": "nightly"}),
+        json!({"policy": "sometimes"}),
+        json!({"window_start": "25:00"}),
+        json!({"window_start": "03:00", "window_end": "03:20"}),
+    ] {
+        let (s, b) = t.call(&c, Method::PUT, "/api/system/updates/settings", Some(bad.clone())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad} -> {b}");
+    }
+    // the policy and the window never change the track; the policy arrives under its Horcrux name too
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/system/updates/settings",
+            Some(json!({"updates": "in-series", "window_start": "02:00", "window_end": "05:00"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["settings"]["policy"], "in-series");
+    assert_eq!(b["settings"]["track"], "stable");
+    assert_eq!(b["settings"]["chosen"], true);
+    assert_eq!(b["window"]["start"], "02:00");
+    let off = b["settings"]["offset_min"].as_u64().expect("the device offset is drawn once");
+    assert!(off <= 150);
+    assert!(b["window"]["device_start"].is_string());
+    // testing is offered: the change goes through, the offset stays
+    let (s, b) = t
+        .call(&c, Method::PUT, "/api/system/updates/settings", Some(json!({"track": "testing"})))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["settings"]["track"], "testing");
+    assert_eq!(b["settings"]["offset_min"].as_u64().unwrap(), off);
+    // saving the track you are on is fine even once it is no longer offered
+    std::fs::remove_file(overlay.join("net-firewall/patronus/patronus-0.4.0_rc1.ebuild")).unwrap();
+    let (s, b) = t
+        .call(&c, Method::PUT, "/api/system/updates/settings", Some(json!({"track": "testing", "policy": "all"})))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["selected_track_available"], false);
+    // logged
+    let rows: Vec<(String,)> = sqlx::query_as("SELECT action FROM audit_log WHERE entity_type = 'update-settings'")
+        .fetch_all(store.pool().unwrap())
+        .await
+        .unwrap();
+    assert!(rows.len() >= 3, "every accepted save is in the log: {rows:?}");
+    // a non-admin may look but not change
+    let (s, _) = t
+        .call(
+            &c,
+            Method::POST,
+            "/api/system/users",
+            Some(json!({"username":"viewer4","password":"Viewer-Passw0rd-4","role":"operator"})),
+        )
+        .await;
+    assert!(s.is_success());
+    let (_, vc, _) = t.login("viewer4", "Viewer-Passw0rd-4", None).await;
+    let vc = vc.unwrap();
+    let (s, _) = t.call(&vc, Method::GET, "/api/system/updates/settings", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = t
+        .call(&vc, Method::PUT, "/api/system/updates/settings", Some(json!({"policy": "none"})))
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (_, b) = t.call(&c, Method::GET, "/api/system/updates/settings", None).await;
+    assert_eq!(b["settings"]["policy"], "all");
+    std::fs::remove_dir_all(overlay).ok();
+}
+
+#[tokio::test]
+async fn a_stored_development_channel_is_daily_and_the_old_channel_api_maps_to_the_track() {
+    let t = setup().await;
+    let c = t.admin().await;
+    let store = t.state.config_store.clone();
+    // an old system: the channel was `development`, nobody changes track by updating
+    store.save_system_config("update.channel", "development").await.unwrap();
+    let (_, b) = t.call(&c, Method::GET, "/api/system/updates/settings", None).await;
+    assert_eq!(b["settings"]["track"], "daily");
+    assert_eq!(b["settings"]["policy"], "none", "an update brings the setting, not a new behaviour");
+    assert_eq!(b["settings"]["chosen"], false);
+    let (_, b) = t.call(&c, Method::GET, "/api/system/updates/channel", None).await;
+    assert_eq!(b["effective"]["channel"], "daily");
+    // the old endpoint still works and sets the track (development = daily); it does not choose a policy
+    let (s, b) = t
+        .call(&c, Method::PUT, "/api/system/updates/channel", Some(json!({"channel": "testing"})))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["effective"]["channel"], "testing");
+    let (_, b) = t.call(&c, Method::GET, "/api/system/updates/settings", None).await;
+    assert_eq!(b["settings"]["track"], "testing");
+    assert_eq!(b["settings"]["chosen"], false);
+    let (s, _) = t
+        .call(&c, Method::PUT, "/api/system/updates/channel", Some(json!({"channel": "development"})))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, b) = t.call(&c, Method::GET, "/api/system/updates/settings", None).await;
+    assert_eq!(b["settings"]["track"], "daily");
+    assert_eq!(store.load_system_config("update.channel").await.unwrap().unwrap_or_default(), "");
+}
+
 #[cfg(feature = "ha")]
 #[tokio::test]
 async fn ha_is_managed_through_the_api_and_undone_when_the_applier_refuses() {

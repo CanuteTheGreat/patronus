@@ -132,8 +132,8 @@ fn setup(ap_mode: bool, can_modify: bool) -> Response {
         )
     } else {
         format!(
-            r#"<div class="authcard wide" id="wiz" data-testid="wizard">{}<div class="steps" id="steps" aria-hidden="true"><i></i><i></i><i></i></div><div id="wizbody" aria-live="polite"><div class="muted">Looking at the ports of this router…</div></div><div class="row" style="margin-top:18px"><button class="btn" id="back" hidden>Back</button><span class="sp"></span><a class="muted" href="/" id="cancel">Cancel</a><button class="btn pri" id="next" data-testid="wizard-next">Continue</button></div></div>"#,
-            brand_row("Set up Patronus", "Step 1 of 3")
+            r#"<div class="authcard wide" id="wiz" data-testid="wizard">{}<div class="steps" id="steps" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div id="wizbody" aria-live="polite"><div class="muted">Looking at the ports of this router…</div></div><div class="row" style="margin-top:18px"><button class="btn" id="back" hidden>Back</button><span class="sp"></span><a class="muted" href="/" id="cancel">Cancel</a><button class="btn pri" id="next" data-testid="wizard-next">Continue</button></div></div>"#,
+            brand_row("Set up Patronus", "Step 1 of 4")
         )
     };
     shell::bare(

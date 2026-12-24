@@ -4,14 +4,14 @@
 (function () {
   'use strict';
   var P = PK, $ = P.$, $$ = P.$$, esc = P.esc, ic = P.ic, root = $('#sys'), SYS = window.SYS;
-  var S = { up: null, ch: null, merge: null, fw: null, feed: null }, stopPoll = null;
+  var S = { up: null, ch: null, set: null, draft: null, merge: null, fw: null, feed: null }, stopPoll = null;
 
   function load() {
     SYS.loading(root);
     var soft = function (u) { return P.api.json(u).then(function (r) { return r.ok ? r.data : null; }); };
     return SYS.get('/api/system/updates').then(function (up) {
-      return Promise.all([soft('/api/system/updates/channel'), soft('/api/system/config-merge'), soft('/api/system/firmware')]).then(function (a) {
-        S.up = up; S.ch = a[0]; S.merge = a[1]; S.fw = a[2] && a[2].available ? a[2] : null; SYS.loaded(root); draw(); watch();
+      return Promise.all([soft('/api/system/updates/channel'), soft('/api/system/config-merge'), soft('/api/system/firmware'), soft('/api/system/updates/settings')]).then(function (a) {
+        S.up = up; S.ch = a[0]; S.merge = a[1]; S.fw = a[2] && a[2].available ? a[2] : null; S.set = a[3]; S.draft = a[3] ? draftOf(a[3]) : null; SYS.loaded(root); draw(); watch();
       });
     }, function (e) { SYS.err(root, e, load); });
   }
@@ -28,7 +28,7 @@
     else { title = 'Patronus ' + u.version; sub = 'Not checked for updates yet. Press Check now.'; }
     var btn = '';
     if (u.portage) btn = '<button class="btn" data-act="check"' + (run ? ' disabled' : SYS.dis) + ' data-testid="check-now">' + ic('refresh', 'sm') + 'Check now</button>' +
-      '<button class="btn pri" data-act="apply-patronus"' + (run || !p ? ' disabled' : SYS.dis) + ' data-testid="install-patronus" title="' + (p ? '' : 'Nothing newer found. Check first.') + '">' + ic('download', 'sm') + 'Install Patronus ' + (p ? esc(p.version) : '') + '</button>';
+      '<button class="btn pri" data-act="apply-patronus"' + (run || !p ? ' disabled' : SYS.dis) + ' data-testid="install-patronus" title="' + (p ? 'Installs even if the policy would not do it by itself.' : 'Nothing newer found. Check first.') + '">' + ic('download', 'sm') + 'Update now' + (p ? ' to ' + esc(p.version) : '') + '</button>';
     return '<div class="hero ' + kind + '" data-testid="update-hero"><div class="ico">' + ic(kind ? 'alert' : 'check', 'lg') + '</div><div><h2>' + title + '</h2><div class="muted">' + esc(sub) + '</div></div><span class="sp"></span>' + btn + '</div>';
   }
   function jobCard() {
@@ -44,14 +44,67 @@
     var lc = pend(), list = lc.pending || []; if (!S.up.portage || !lc.checked_at) return '';
     var rows = list.map(function (x) { return '<tr><td class="mono">' + esc(x.atom) + '</td><td>' + esc(x.from || '(new)') + ' → <b>' + esc(x.version) + '</b></td><td>' + esc({ N: 'New', U: 'Upgrade', D: 'Downgrade', R: 'Rebuild' }[x.kind] || x.kind) + '</td></tr>'; }).join('');
     var acts = list.length ? '<button class="btn" data-act="apply-world"' + (job().state === 'running' ? ' disabled' : SYS.dis) + ' data-testid="install-world">Update everything (' + list.length + ')</button>' : '';
-    return SYS.card('list', 'What a check found', 'checked ' + esc(SYS.when(lc.checked_at)), list.length ? '<div class="tw"><table class="stack" data-testid="pending-table"><thead><tr><th>Package</th><th>Version</th><th>Kind</th></tr></thead><tbody>' + rows + '</tbody></table></div><div class="hint" style="margin-top:8px"><b>Install Patronus</b> only replaces Patronus. <b>Update everything</b> also updates the rest of the system and can take a long time.</div>' : P.empty('check', 'Nothing to update', 'Every package is at the newest version in the channel you follow.'), acts, 'pending-card');
+    return SYS.card('list', 'What a check found', 'checked ' + esc(SYS.when(lc.checked_at)), list.length ? '<div class="tw"><table class="stack" data-testid="pending-table"><thead><tr><th>Package</th><th>Version</th><th>Kind</th></tr></thead><tbody>' + rows + '</tbody></table></div><div class="hint" style="margin-top:8px"><b>Update now</b> only replaces Patronus. <b>Update everything</b> also updates the rest of the system and can take a long time.</div>' : P.empty('check', 'Nothing to update', 'Every package is at the newest version in the track you follow.'), acts, 'pending-card');
   }
-  function channelCard() {
-    var c = S.ch; if (!c) return ''; var e = c.effective || {};
-    var sel = '<select class="in" id="ch-sel" data-testid="channel"' + SYS.dis + '>' + (c.channels || []).map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === e.channel ? ' selected' : '') + '>' + esc(x.id) + '</option>'; }).join('') + '</select>';
-    var desc = (c.channels || []).map(function (x) { return '<li><b>' + esc(x.id) + '</b>: ' + esc(x.description) + '</li>'; }).join('');
-    return SYS.card('route', 'Update channel', 'how early you get new versions', '<div class="row" style="gap:10px;flex-wrap:wrap">' + sel + '<button class="btn pri" data-act="save-channel"' + SYS.dis + ' data-testid="save-channel">Save</button><span class="sp"></span><button class="btn ghost" data-act="mirror">Mirror and binary host…</button></div><ul class="hint" style="margin:10px 0 0 18px;padding:0">' + desc + '</ul>' +
-      '<div class="hint">Changing the channel only changes where the <i>next check</i> looks. It never installs anything by itself.</div>', '', 'channel-card');
+  var NONE_WARN = 'Security fixes will not arrive. The Check and Update buttons still work.';
+  var RESULT = { none: 'No automatic update has run yet', updated: 'Updated', 'up-to-date': 'Up to date', ok: 'Done', skipped: 'Skipped', failed: 'Failed', 'rolled-back': 'Rolled back' };
+  function draftOf(v) { var s = v.settings; return { track: s.track, policy: s.policy, ws: s.window_start, we: s.window_end, restart: !!s.restart_in_window }; }
+  function dirty() {
+    var v = S.set, d = S.draft; if (!v || !d) return false; var s = v.settings;
+    return d.track !== s.track || d.policy !== s.policy || d.ws !== s.window_start || d.we !== s.window_end || d.restart !== !!s.restart_in_window;
+  }
+  function trackOf(v, id) { return (v.tracks || []).filter(function (t) { return t.track === id; })[0]; }
+  function statusCard() {
+    var v = S.set; if (!v) return '';
+    var st = v.status, inst = v.installed;
+    var res = RESULT[st.last_result] || st.last_result;
+    var rows = [['Installed', inst ? 'Patronus ' + inst.version + ' (series ' + inst.series + ')' : 'unknown'],
+      ['Last check', st.last_check ? SYS.when(st.last_check) : 'never'],
+      ['Last result', res + (st.message ? ': ' + st.message : '')],
+      ['Next run', st.next_run],
+      [st.reboot_word === 'restart' ? 'Restart needed' : 'Reboot needed', st.reboot_needed ? 'Yes: the new version is installed, the running one is the old one.' : 'No']];
+    if (st.ha_note) rows.push(['High availability', st.ha_note]);
+    var rb = '';
+    if (st.rolled_back) {
+      rb = '<div class="banner bad" style="margin-bottom:12px" data-testid="rolled-back">' + ic('alert', 'sm') + '<span><b>The last automatic update was rolled back.</b> ' + esc(st.to_version ? 'Version ' + st.to_version + ' did not stay' : 'The new version did not stay') + (st.from_version ? '; the router is back on ' + esc(st.from_version) : '') + '. After it was installed, this got worse:' +
+        '<ul style="margin:6px 0 0 18px;padding:0" data-testid="regressions">' + ((st.regressions || []).length ? st.regressions.map(function (r) { return '<li><b>' + esc(r.what) + '</b>: ' + esc(r.detail) + '</li>'; }).join('') : '<li>' + esc(st.message || 'the checks did not pass') + '</li>') + '</ul></span></div>';
+    }
+    return SYS.card('check', 'Status', 'what the updater did and will do', rb + SYS.kvs(rows), '', 'status-card');
+  }
+  function settingsCard() {
+    var v = S.set; if (!v) return '';
+    var d = S.draft, s = v.settings, emb = v.embedded;
+    var offered = (v.tracks || []).filter(function (t) { return t.available; });
+    var trk = offered.length ? offered.map(function (t) {
+      var sel = t.track === d.track;
+      return '<label class="opt ' + (sel ? 'on' : '') + '"><input type="radio" name="trk" value="' + esc(t.track) + '"' + (sel ? ' checked' : '') + SYS.dis + ' data-testid="track-' + esc(t.track) + '"><div><b>' + esc(t.label) + '</b> <span class="muted">(' + esc(t.describe) + ')</span><div class="hint">Newest: <b>' + esc(t.version) + '</b>, ' + esc(t.date) + '</div></div></label>';
+    }).join('') : '<div class="muted" data-testid="no-tracks">' + (v.checked ? 'No track has a version for this router yet.' : 'Not checked yet. Press Check now to find out which tracks exist for this router.') + '</div>';
+    var stable = trackOf(v, 'stable'), notes = '';
+    if (v.checked && stable && !stable.available) notes += '<div class="hint" data-testid="no-stable">' + esc(stable.unavailable_note) + '. Only tracks that have something for this router are offered.</div>';
+    if (v.checked && !v.selected_track_available && d.track === s.track) notes += '<div class="banner warn" style="margin-top:8px" data-testid="track-missing">' + ic('alert', 'sm') + '<span>The ' + esc(s.track) + ' track has no version for this router at the moment, so nothing is installed from it.</span></div>';
+    var cur = trackOf(v, d.track);
+    if (cur && cur.behind_note) notes += '<div class="banner info" style="margin-top:8px" data-testid="track-behind">' + ic('alert', 'sm') + '<span>' + esc(cur.behind_note) + '</span></div>';
+    var pol = (v.policies || []).map(function (p) {
+      var words = { none: 'Nothing is installed and nothing is checked automatically. Check and Update still work when you press them.', 'in-series': 'Only updates inside the installed series (1.2 to 1.5, never 2.0; before 1.0: 0.3.1 to 0.3.4, never 0.4.0). A newer series is shown, never installed.', all: 'Also moves to a new series.' }[p.id] || p.describe;
+      return '<label class="opt ' + (d.policy === p.id ? 'on' : '') + '"><input type="radio" name="pol" value="' + esc(p.id) + '"' + (d.policy === p.id ? ' checked' : '') + SYS.dis + ' data-testid="policy-' + esc(p.id) + '"><div><b>' + esc(p.label) + '</b><div class="hint">' + esc(words) + '</div></div></label>';
+    }).join('');
+    var pn = '';
+    if (d.policy === 'none') pn += '<div class="banner warn" style="margin-top:8px" data-testid="none-warning">' + ic('alert', 'sm') + '<span>' + esc(NONE_WARN) + '</span></div>';
+    if (d.policy === s.policy && v.pick && v.pick.note && !v.pick.track_behind) pn += '<div class="banner info" style="margin-top:8px" data-testid="series-note">' + ic('check', 'sm') + '<span>' + esc(v.pick.note) + (v.closed_note && v.pick.note.indexOf(v.closed_note) < 0 ? ' ' + esc(v.closed_note) : '') + '</span></div>';
+    else if (d.policy !== s.policy) pn += '<div class="hint" data-testid="series-pending">Save to see what this policy does with the versions available now.</div>';
+    var win = '';
+    if (emb) win += '<label class="opt ' + (d.restart ? 'on' : '') + '"><input type="checkbox" id="u-restart"' + (d.restart ? ' checked' : '') + SYS.dis + ' data-testid="restart-in-window"><div><b>Allow the restart in the window</b><div class="hint">An update of this router needs a restart. Until you allow it, newer versions are shown but nothing is installed automatically.</div></div></label>';
+    if (!emb || d.restart) {
+      var dev = v.window.device_start;
+      win += '<div class="grid g2" style="margin-top:8px"><div class="fg"><label class="lb" for="u-ws">Window starts</label><input class="in" type="time" id="u-ws" value="' + esc(d.ws) + '"' + SYS.dis + ' data-testid="window-start"></div>' +
+        '<div class="fg"><label class="lb" for="u-we">Window ends</label><input class="in" type="time" id="u-we" value="' + esc(d.we) + '"' + SYS.dis + ' data-testid="window-end"></div></div>' +
+        '<div class="hint" data-testid="device-start">' + (dev ? 'Automatic updates run once a night inside this window. <b>Your device starts at ' + esc(dev) + '</b>: a random time in the window, fixed for this device so a fleet does not update all at once.' : 'Automatic updates run once a night inside this window, at a random time that is fixed for this device when you save.') + '</div>';
+    }
+    var body = '<h3 style="margin:0 0 6px;font-size:13px">Track</h3>' + trk + notes +
+      '<h3 style="margin:16px 0 6px;font-size:13px">Updates</h3>' + pol + pn +
+      '<h3 style="margin:16px 0 6px;font-size:13px">' + (emb ? 'Restart and window' : 'Window') + '</h3>' + win;
+    var acts = '<button class="btn ghost" data-act="mirror">Mirror and binary host…</button><button class="btn pri" data-act="save-settings"' + (dirty() ? '' : ' disabled') + SYS.dis + ' data-testid="save-settings">Save</button>';
+    return SYS.card('route', 'Track and updates', 'which versions this router follows, and what it may install by itself', body, acts, 'settings-card');
   }
   function mergeCard() {
     var m = S.merge; if (!m) return '';
@@ -76,9 +129,19 @@
     return SYS.card('bolt', 'Firmware', '', body, '', 'fw-card');
   }
   function draw() {
-    root.innerHTML = SYS.head('Updates', 'Which version runs, whether there is a newer one, and what an update did to your settings.', '') + SYS.denyNote() + hero() + '<div style="height:16px"></div>' + jobCard() + pendingCard() + channelCard() + mergeCard() + fwCard() +
-      '<div class="hint">This router installs an update only when you press the button. It does not update itself on a schedule.</div>';
+    root.innerHTML = SYS.head('Updates', 'Which version runs, whether there is a newer one, and what an update did to your settings.', '') + SYS.denyNote() + hero() + '<div style="height:16px"></div>' + jobCard() + statusCard() + settingsCard() + pendingCard() + mergeCard() + fwCard() +
+      '<div class="hint" data-testid="auto-hint">' + (S.set && S.set.settings.policy !== 'none' && S.set.settings.chosen ? 'Automatic updates follow the settings above. The buttons always work, whatever the policy says.' : 'This router installs an update only when you press the button. It does not update itself on a schedule.') + '</div>';
+    bindSettings();
     P.table.label(root);
+  }
+  function bindSettings() {
+    var d = S.draft; if (!d) return;
+    $$('input[name=trk]', root).forEach(function (r) { r.onchange = function () { d.track = r.value; draw(); }; });
+    $$('input[name=pol]', root).forEach(function (r) { r.onchange = function () { d.policy = r.value; draw(); }; });
+    var rs = $('#u-restart', root); if (rs) rs.onchange = function () { d.restart = rs.checked; draw(); };
+    var ws = $('#u-ws', root), we = $('#u-we', root);
+    if (ws) ws.onchange = function () { d.ws = ws.value; var b = $('[data-act=save-settings]', root); if (b && SYS.canEdit) b.disabled = !dirty(); };
+    if (we) we.onchange = function () { d.we = we.value; var b = $('[data-act=save-settings]', root); if (b && SYS.canEdit) b.disabled = !dirty(); };
   }
   function watch() {
     if (stopPoll) stopPoll(); stopPoll = null;
@@ -103,9 +166,17 @@
   root.addEventListener('click', function (e) {
     var b = e.target.closest('[data-act]'); if (!b) return; var a = b.dataset.act;
     if (a === 'check') start('/api/system/updates/check', { sync: true }, 'The check');
-    else if (a === 'apply-patronus') P.confirm({ title: 'Install Patronus ' + (pend().patronus ? pend().patronus.version : '') + '?', body: 'Patronus is replaced and its services restart. Your settings are kept; the configuration files are merged and the changes listed here afterwards. The web page may be unreachable for a moment.', ok: 'Install' }).then(function (y) { if (y) start('/api/system/updates/apply', { scope: 'patronus' }, 'The Patronus update'); });
+    else if (a === 'apply-patronus') P.confirm({ title: 'Update Patronus ' + (pend().patronus ? pend().patronus.version : '') + ' now?', body: 'Patronus is replaced and its services restart. Your settings are kept; the configuration files are merged and the changes listed here afterwards. The web page may be unreachable for a moment.', ok: 'Update now' }).then(function (y) { if (y) start('/api/system/updates/apply', { scope: 'patronus' }, 'The Patronus update'); });
     else if (a === 'apply-world') P.confirm({ title: 'Update everything?', html: '<p>This updates <b>' + (pend().pending || []).length + ' packages</b> including the system itself. It can take a long time and restarts services. Patronus keeps your settings.</p><p class="hint">If the router is part of a high-availability pair it hands over to the other one first.</p>', danger: true, ok: 'Update everything' }).then(function (y) { if (y) start('/api/system/updates/apply', { scope: 'world' }, 'The full update'); });
-    else if (a === 'save-channel') { var v = $('#ch-sel').value; b.classList.add('busy'); SYS.stage('/api/system/updates/channel', { method: 'PUT', body: { channel: v }, label: 'Update channel: ' + v, what: 'the channel', done: 'Channel set to ' + v + '. The next check uses it.' }).then(function () { b.classList.remove('busy'); load(); }, function (er) { b.classList.remove('busy'); SYS.fail(er, 'Not saved'); }); }
+    else if (a === 'save-settings') {
+      var v = S.set, d = S.draft, st = v.settings, body = {};
+      if (d.track !== st.track) body.track = d.track;
+      if (d.policy !== st.policy) body.policy = d.policy;
+      if (d.ws !== st.window_start || d.we !== st.window_end) { body.window_start = d.ws; body.window_end = d.we; }
+      if (d.restart !== !!st.restart_in_window) body.restart_in_window = d.restart;
+      b.classList.add('busy');
+      SYS.stage('/api/system/updates/settings', { method: 'PUT', body: body, label: 'Update settings', what: 'the update settings', done: 'Update settings saved.' }).then(function () { b.classList.remove('busy'); load(); }, function (er) { b.classList.remove('busy'); SYS.fail(er, 'Not saved'); });
+    }
     else if (a === 'mirror') mirror();
     else if (a === 'merge-diff') mergeDiff(b.dataset.file);
     else if (a === 'merge-revert') P.confirm({ title: 'Put the old ' + b.dataset.file + ' back?', body: 'The file goes back to how it was before the update, and keys the update added are gone again. Patronus may need a restart to read it. The settings you have now are saved in History first.', danger: true, ok: 'Put it back' }).then(function (y) { if (y) SYS.send('POST', '/api/system/config-merge/revert', { file: b.dataset.file }, 'the restore').then(function () { P.toast('Old ' + b.dataset.file + ' put back'); load(); }, function (er) { SYS.fail(er); }); });
@@ -142,7 +213,7 @@
 
   SYS.actions([
     { title: 'Check for updates', icon: 'refresh', words: 'update upgrade new version', href: '/system/updates' },
-    { title: 'Change the update channel', icon: 'route', words: 'stable testing development', href: '/system/updates' }
+    { title: 'Change the update track or policy', icon: 'route', words: 'stable testing daily development none in-series all automatic', href: '/system/updates' }
   ]);
   load();
   fetch('/api/system/firmware/feed', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d) { S.feed = d.feed; var i = $('#fw-feed'); if (i) i.value = d.feed || ''; } }).catch(function () {});

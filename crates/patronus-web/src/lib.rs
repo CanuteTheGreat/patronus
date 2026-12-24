@@ -326,6 +326,12 @@ pub async fn serve_web(
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let store = state.config_store.clone();
+    // the update policy's Portage masks are rendered from the stored setting at every start: a manual
+    // update that restarted this service before it could put them back leaves nothing lifted
+    {
+        let st = state.clone();
+        tokio::spawn(async move { crate::routes::api::update_policy::render_masks(&st).await });
+    }
     let app = with_secure_cookies(prepare_app(state));
     let tls_config =
         tls::configured_or_self_signed(&settings.tls_cert, &settings.tls_key, tls_dir).await?;
