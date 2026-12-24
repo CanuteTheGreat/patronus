@@ -153,7 +153,9 @@ ln -sf /tmp/resolv.conf.auto "$R/etc/resolv.conf"
 ln -sf /proc/self/mounts "$R/etc/mtab"
 rm -rf "$R/var/run"; ln -s ../run "$R/var/run"
 . "$R/etc/patronus-init"
+. "$HERE/../../buildinfo.sh"
 cat > "$R/etc/patronus-release" <<EOT
+$(PB_ROOT=$HERE/../../.. pb_release_lines "$HERE/../../..")
 PATRONUS_TIER=embedded
 ETPH=$ETPH_VERSION
 FEATURES=$(cat "$B/features" 2>/dev/null || echo unknown)

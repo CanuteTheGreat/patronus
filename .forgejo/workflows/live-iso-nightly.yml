@@ -29,6 +29,9 @@ concurrency:
   group: "patronus-nightly-heavy-${{ github.event_name == 'schedule' && 'sched' || github.ref }}"
   cancel-in-progress: false
 
+env:
+  PATRONUS_BUILD_CHANNEL: daily   # what this build is: shown by `patronus --version`, the web UI and /etc/patronus-release (ci/buildinfo.sh)
+
 jobs:
   gate:
     name: No-stacking gate

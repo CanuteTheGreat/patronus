@@ -29,7 +29,7 @@ build)
   # the release signing key goes in through stdin into a 0600 file (never on a command line or in the container's env), ci-build.sh
   # reads and deletes it after assemble.sh; no key = assemble.sh refuses to make an unsigned image
   if [ -n "${RELEASE_SIGNING_KEY:-}" ]; then printf '%s\n' "$RELEASE_SIGNING_KEY" | docker exec -i "$C" sh -c 'umask 077; cat > /w/.release-signing-key'; fi
-  docker exec -e VARIANTS="$V" -e SOURCE_REV="$SHA" -e TAG="ci-$(echo "$SHA" | cut -c1-8)" "$C" bash /w/src/$H/ci-build.sh ;;
+  docker exec -e VARIANTS="$V" -e SOURCE_REV="$SHA" -e SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD 2>/dev/null || true)" -e PATRONUS_BUILD_CHANNEL="${PATRONUS_BUILD_CHANNEL:-}" -e TAG="ci-$(echo "$SHA" | cut -c1-8)" "$C" bash /w/src/$H/ci-build.sh ;;
 qemu)
   docker exec -e VIRT_KERNEL=/out/stock/virt-kernel.bin -e UNIT_DIR=/out/unit -e RESULTS=/out/qemu-$V "$C" \
     sh -c "bash /w/src/$H/qemu-gate.sh $V \$(ls -d /out/images/$V/*/ | head -1)" ;;
