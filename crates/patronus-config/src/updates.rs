@@ -12,8 +12,8 @@
 //!   masked;
 //! * `testing`: tagged releases and release candidates; the live ebuild stays
 //!   masked;
-//! * `development`: the live ebuild (`net-firewall/patronus-9999`), built from
-//!   the main branch at every update.
+//! * `daily`: the published daily builds of the main branch (and every release);
+//!   the old `development` is this channel now.
 //!
 //! Layers, lowest to highest (a higher layer replaces a lower one key by key):
 //! built-in defaults < `[update]` of `/etc/patronus/patronus.toml` (`channel`,
@@ -46,17 +46,18 @@ pub enum Channel {
     #[default]
     Stable,
     Testing,
-    Development,
+    /// The published daily builds (`<release>_p<stamp>`), a test build of main: only when chosen.
+    Daily,
 }
 
 impl Channel {
-    pub const ALL: [Channel; 3] = [Channel::Stable, Channel::Testing, Channel::Development];
+    pub const ALL: [Channel; 3] = [Channel::Stable, Channel::Testing, Channel::Daily];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Channel::Stable => "stable",
             Channel::Testing => "testing",
-            Channel::Development => "development",
+            Channel::Daily => "daily",
         }
     }
 
@@ -64,7 +65,8 @@ impl Channel {
         match s.trim().to_ascii_lowercase().as_str() {
             "stable" | "release" => Some(Channel::Stable),
             "testing" | "rc" => Some(Channel::Testing),
-            "development" | "devel" | "dev" | "live" => Some(Channel::Development),
+            "daily" => Some(Channel::Daily),
+            "development" | "devel" | "dev" | "live" => Some(Channel::Daily),
             _ => None,
         }
     }
@@ -74,7 +76,9 @@ impl Channel {
         match self {
             Channel::Stable => "tagged releases only",
             Channel::Testing => "releases and release candidates",
-            Channel::Development => "the main branch, built from source at every update",
+            Channel::Daily => {
+                "the daily builds of the main branch (test builds, every release too)"
+            }
         }
     }
 }
@@ -90,6 +94,13 @@ pub struct UpdateSettings {
     pub binhost_uri: String,
     /// Absolute directory of the overlay on the device.
     pub repo_location: String,
+    /// The update policy once the owner has chosen one (`None` = never asked: no policy masks,
+    /// the system keeps its manual behaviour). Rendered into `package.mask/patronus-policy`.
+    #[serde(default)]
+    pub policy: Option<crate::update_policy::Policy>,
+    /// A manual Check/Update click: the policy masks are lifted for this run.
+    #[serde(default)]
+    pub manual: bool,
 }
 
 impl Default for UpdateSettings {
@@ -99,6 +110,8 @@ impl Default for UpdateSettings {
             overlay_uri: DEFAULT_OVERLAY_URI.into(),
             binhost_uri: String::new(),
             repo_location: DEFAULT_REPO_LOCATION.into(),
+            policy: None,
+            manual: false,
         }
     }
 }
@@ -306,7 +319,7 @@ pub async fn save(store: &ConfigStore, input: &UpdateInput) -> Result<Vec<(&'sta
                 Some(ch) => set(K_CHANNEL, ch.as_str().into()),
                 None => {
                     return Err(Error::Config(format!(
-                        "Invalid update settings: unknown channel '{t}' (stable, testing or development)"
+                        "Invalid update settings: unknown channel '{t}' (stable, testing or daily)"
                     )))
                 }
             }
@@ -358,7 +371,7 @@ mod tests {
         let l = Layer::from_toml(
             "[web]\nhttps_port = 443\n[update]\nchannel = \"devel\"\noverlay_uri = \"rsync://mirror.example/patronus\"\nbinhost_uri = \"\"\n",
         );
-        assert_eq!(l.channel, Some(Channel::Development));
+        assert_eq!(l.channel, Some(Channel::Daily), "development is daily now");
         let s = UpdateSettings::default().overlay(&l);
         assert_eq!(s.sync_type(), "rsync");
         assert_eq!(s.binhost_uri, "");

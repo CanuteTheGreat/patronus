@@ -250,6 +250,29 @@ mod built {
         }
     }
 
+    /// GET /api/ha/update-mark -- what this node tells its peer about its automatic updates
+    /// (version, state, since when healthy; written by `patronus autoupdate run`). The peer reads it
+    /// with an operator API key to decide the order of the pair; it holds no secret.
+    async fn update_mark(State(state): State<AppState>) -> Response {
+        let raw = state
+            .config_store
+            .load_system_config(patronus_network::autoupdate::K_HA_MARK)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+        match raw {
+            Some(m) => Json(json!({ "mark": m })).into_response(),
+            None => (
+                StatusCode::NOT_FOUND,
+                Json(
+                    json!({"ok": false, "error": "this node has not published an update mark yet"}),
+                ),
+            )
+                .into_response(),
+        }
+    }
+
     /// POST /api/ha/vips
     async fn add_vip(State(state): State<AppState>, Json(i): Json<ha::VipInput>) -> Response {
         match state.lan.save_vip(None, i).await {
@@ -310,6 +333,7 @@ mod built {
                 post(sync_receive).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
             )
             .route("/ha/sync/history", get(sync_history))
+            .route("/ha/update-mark", get(update_mark))
             .route("/ha/vips", post(add_vip))
             .route("/ha/vips/:id", put(put_vip).delete(del_vip))
     }

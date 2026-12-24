@@ -57,7 +57,100 @@ source, `crates/patronus-core/build.rs`, fed by `ci/buildinfo.sh`). A value the 
 
 Version numbers: a release is `X.Y.Z`. A daily build of main is named after the release it follows plus a stamp
 (`X.Y.Z_pYYYYMMDDHHMM` as a Gentoo version), so it sorts above that release and below the next one: a system on a daily
-build updates to the next release without a downgrade.
+build updates to the next release without a downgrade, and a system on a release is never offered a daily build
+unless it chose the daily channel.
+
+## Track and update policy (the two settings)
+
+Two independent settings, the same names and order in Patronus and Horcrux (web page System > Updates, `patronus update`,
+the API, the first-run wizard and the configuration export). They live in the configuration store
+(`update.track`, `update.policy`, `update.window_start`, `update.window_end`); changing them needs an administrator and is logged.
+
+**Track**: picked from the tracks that are really available for this machine, read from the published index by
+product, architecture, init system and tier (never a fixed list, never an empty track). Today: **Stable** (releases),
+**Testing** (release candidates), **Daily** (the newest build of main). Each shows its newest version and date. A track is
+offered only when it carries something of its own: Testing while a release candidate is ahead of the newest release,
+Daily while a daily build is. The old channel `development` is **Daily** now; stored values migrate and nobody changes
+track by updating.
+
+**Updates**:
+
+| Policy | What happens |
+|---|---|
+| **None** | Nothing is installed and nothing is checked automatically. The manual Check and Update buttons keep working. The page says plainly: "Security fixes will not arrive." |
+| **In-series** | Only updates inside the installed series. The series is the major number from 1.0 on (1.2 -> 1.5, not 2.0); before 1.0 it is `0.MINOR` (0.3.1 -> 0.3.4, not 0.4.0), because before 1.0 a minor release may break compatibility. A newer series is shown, never installed. When the installed series gets no more fixes the page says so. |
+| **All** | Also moves to a new series. |
+
+Defaults: a new install gets **Stable** and **In-series** (asked once in the first-run wizard). An existing system keeps
+what it does today: it stays manual (**None**) until its owner chooses; an update brings the setting, not a new behaviour.
+
+**No downgrade.** Changing to a track whose newest version is older than the installed one never downgrades: the machine
+stays where it is until that track passes the installed version, and the page says so.
+
+**The policy holds in Portage itself.** On the standard tier the setting is written as masks
+(`/etc/portage/package.mask/patronus-policy`, marked "managed by Patronus"): In-series masks every version from the next
+series up, None masks everything newer than the installed version, so a hand-run `emerge -uDN @world` respects the setting
+too. The manual Check and Update buttons lift the mask for that one run. A system whose owner never chose gets no mask.
+Other Gentoo packages on the machine are updated by the automatic update with In-series and All, and left alone with None.
+
+**Also shown on the page**: last check, last result, next run, and whether a reboot (or, on a small router, a restart)
+is needed. The version order is Portage's: `0.4.0_rc1` < `0.4.0`, a daily build `0.3.1_p<stamp>` sits above `0.3.1` and below
+`0.3.2`.
+
+## Automatic updates (full routers)
+
+Full routers (the Gentoo / standard tier) can update themselves once a night. It is off until the owner chooses a policy
+other than **None**; with **None** the hourly trigger returns at once, locks nothing, writes nothing and contacts nothing.
+
+**When.** An hourly trigger (systemd `patronus-autoupdate.timer`, OpenRC `/etc/cron.hourly/patronus-autoupdate`) starts
+`patronus autoupdate run` as root. The program, not the timer, decides: only inside the window (default 03:00 to 05:00 local, settings
+`update.window_start` / `update.window_end`), only after this device's start (window start plus the random offset
+`update.offset_min`, drawn once per device so a fleet does not all start at 03:00), at most **one attempt per local night**
+(`last_attempt_day`), never while a hold file exists (`/run/patronus-autoupdate.hold`, `/etc/patronus/autoupdate.hold`; a number inside
+is "until that epoch") and never while another `emerge` runs. `patronus autoupdate plan` shows what it would do now and changes nothing.
+
+**What, in this order.**
+
+1. *Snapshot possible?* A ZFS root and `patronus-be` are needed. **No snapshot, no automatic update**: the page says
+   "skipped" with the reason, before any network contact.
+2. Sync the Patronus overlay (`emaint sync -r patronus`; a failed sync is retried twice, 2 minutes apart).
+3. Decide from the overlay's `net-firewall/patronus-*.ebuild` names with the track and the policy (the rules above:
+   In-series stays inside the series, a newer series is shown, nothing is ever downgraded). Nothing allowed = "up to date" with the
+   note for the page.
+4. HA pair: see below. 5. Disk: refuse ("skipped", nothing changed) when the root file system has less than 1 GiB plus twice the installed
+   package free, or the build area (`/var/tmp/portage`) less than 2 GiB.
+6. Take the boot-environment snapshot (`patronus-be snapshot pre-upgrade-autoupdate-<time>`).
+7. Measure **health before**: the default route and a ping of its gateway (WAN), a DNS lookup through the local resolver, the DHCP
+   server process, the nft table `inet patronus` loaded and its rule count, each enabled WireGuard interface and IPsec tunnel,
+   the web page answering. Something that cannot be measured (tool missing, not configured) is *unknown*, never a failure.
+8. Make the way back: `quickpkg` of the installed package (with its configuration) and a consistent copy of the configuration store.
+9. `emerge =net-firewall/patronus-<allowed version>`: only that version. Then the Patronus services are restarted (never a reboot).
+10. Measure **health after**, retried for about two minutes. If anything that worked before is worse (a WAN that was already down is not),
+    the previous version is put back by itself from the `quickpkg` (`emerge --usepkgonly`, no reboot), the store copy is restored if a
+    migration ran, the services restart and the health is measured again. The page shows **rolled back**, what got worse and why.
+11. Other packages (policy In-series and All; with None the program never gets here): `emerge --update --changed-use --newuse --deep
+    --with-bdeps=y @world --exclude net-firewall/patronus`. If something gets worse only after these, they cannot be put back by
+    themselves: the page says so and names the snapshot to boot from.
+12. A kernel, firmware or another package that needs a reboot is recorded (`reboot needed`, with the reason, also `/run/reboot-required`);
+    nothing is rebooted.
+
+**Power cut or crash in the middle.** Before every step that changes the machine a journal (`/var/lib/patronus/autoupdate/run.json`)
+is written. The lock is a kernel `flock`, so a dead run leaves no stale lock. The next hourly trigger (any hour, not only in the
+window) finds the journal and looks at what Portage left: nothing installed yet = nothing to undo, the night stays open; a half merge
+(`-MERGING-` directory, two versions recorded) = the previous version is put back; the new version installed whole = it is measured
+and kept or rolled back like above; an interrupted rollback is done again.
+
+**Two nodes (HA).** One node at a time. The **backup** node updates first; the active node only after the peer reports that it
+runs the new version and has been **healthy for 30 minutes** (store key `update.ha_soak_min`), and it hands its addresses over first
+(the same confirmed hand-off as the HA page). Never both at once: a node that is updating says so in its mark. A node that cannot read its peer
+does **nothing** automatic. If the peer's update was rolled back, this node does not follow. The mark of each node
+(`update.ha_mark`: version, state, healthy since) is served at `GET /api/ha/update-mark` and read by the peer with an operator API key made on
+the peer and stored here as `update.ha_peer_key`, over HTTPS with the peer's key pinned like the HA configuration sync.
+
+**Least privilege.** The service runs as root because emerge, quickpkg, `zfs` (through `patronus-be`) and the service restarts need it.
+It is a one-shot with no listening socket, a capability bounding set limited to what those need, `PrivateTmp`, `ProtectHome`,
+`ProtectKernelModules`, `ProtectControlGroups`; `NoNewPrivileges` and `ProtectSystem` are not set because the package manager's job is
+writing the system (PRIVILEGES.md names every unit).
 
 ## Release cadence
 
@@ -91,8 +184,9 @@ product site's download section; the signing key is `keys/release-signing.asc` i
 
   | Channel | Gets |
   |---|---|
-  | `stable` (default) | tagged releases only: pre-release ebuilds (`_alpha`, `_beta`, `_pre`, `_rc`) and the live ebuild are masked |
-  | `testing` | tagged releases and release candidates |
+  | `stable` (default) | tagged releases only: pre-release ebuilds (`_alpha`, `_beta`, `_pre`, `_rc`), daily builds (`_p<stamp>`) and the live ebuild are masked |
+  | `testing` | tagged releases and release candidates (daily builds are masked) |
+  | `daily` | the published daily builds (`X.Y.Z_pSTAMP`) and every release; test builds, chosen on purpose |
   | `development` | the live ebuild `net-firewall/patronus-9999`, built from `main` at every update |
 
   Updates come from the Patronus overlay, published by CI from the `gentoo/` directory of this repository
@@ -103,10 +197,10 @@ product site's download section; the signing key is `keys/release-signing.asc` i
   card (and every check/apply) writes `repos.conf/patronus.conf`, `package.accept_keywords/patronus-channel`,
   `package.mask/patronus-channel(-prerelease)` and `binrepos.conf/patronus.conf` under `/etc/portage`, each
   marked "managed by Patronus"; nothing else in `/etc/portage` is changed.
-* Patronus never updates itself on a timer and never contacts a Patronus server on its own (see
-  [PRIVACY.md](PRIVACY.md)): only **Check** syncs the overlay mirror.
-* There is **no unattended update service today**: the administrator clicks **Check** and **Update** (or runs
-  Portage by hand, `emaint sync -r patronus && emerge -uDN @world`), or reinstalls from a newer ISO and imports
+* With the update policy **None** (the default of an existing system) Patronus never updates itself on a timer and never
+  contacts a Patronus server on its own (see [PRIVACY.md](PRIVACY.md)): only **Check** syncs the overlay mirror. With another policy a full
+  router updates itself once a night, see "Automatic updates (full routers)" above. The administrator can always click **Check** and
+  **Update** (or run Portage by hand, `emaint sync -r patronus && emerge -uDN @world`), or reinstall from a newer ISO and import
   the exported configuration.
 * The Packages page of the web UI installs and updates the optional daemons only (it runs `emerge` with
   binary packages on an administrator's click).
@@ -127,6 +221,65 @@ runs out, the boot loader returns to the previous slot by itself. Firmware image
 signature and a device refuses an unsigned or wrongly signed image. Which board has the A/B layout, and
 which does not (some boards have no automatic rollback), is listed per board in that document; the System
 page shows what the device in front of you offers.
+
+<!-- BEGIN small routers (lane SMALL): GL-AX1800 and GL-AR750S. Facts: docs/embedded-routers.md section 13 -->
+## Small routers (GL-AX1800 "Flint", GL-AR750S "Slate")
+
+The small routers update from a **signed index** with `patronus-update` (a shell script plus `update-pick.awk`, in both
+images, OpenRC and systemd). It applies the same rules as the rest of this page: tracks, policy, series, the owner's window
+and the per-device offset. The decision code is a line-for-line port of `patronus_config::update_policy`, and both are
+tested against the **same vector file** (`ci/embedded-common/tests/update-vectors.tsv`), so they cannot drift.
+
+**What it contacts.** One host, the index host, with plain `GET` requests: `update-index.json`, `update-index.json.asc`
+and, only when an update is going to be installed, the image and its `.asc`. No identifier, no query string, no cookie,
+no body. The host sees an address, the user agent and which files were asked for. The default index is the project's anonymous
+`patronus-update` download package (its address is the `UPDATE_INDEX_URL` default in `/etc/patronus/update.env`, and the
+host name is shown on the System > Updates page); an image URL on any other host is refused. **Policy None makes no request at all**; the Check button still works.
+
+**When.** A small service runs `patronus-update auto` every 5 minutes. It does nothing unless the policy is In-series or
+All, the local time is inside the owner's window at or after this device's offset, and tonight's attempt has not been made
+(one attempt per local day). A device without a time source (no RTC, date still 1970) skips the run.
+
+**What protects an update** (each step fails closed, a refusal changes nothing):
+
+1. the index is verified with `gpgv` against the release key shipped in the image (fingerprint pinned; a revoked key is refused);
+2. the entry must name this board, architecture, init system and tier; the version must be newer than the running one on the
+   chosen track and allowed by the policy; a track that is behind the installed version never downgrades;
+3. free space (memory disk and `/data`, and on the Slate the flash beside the running and the previous root) is checked
+   **before** the download ("full disk refused"); the download is cut at the signed size;
+4. size and sha256 from the signed index, the image's own `.asc`, `patronus-flash check` (the signature inside the image, board,
+   hashes, layout), then `patronus-flash sysupgrade`, which writes only the slot that is not running;
+5. the restart happens only when the owner allowed it (`update.restart_in_window`) and the time is inside the window; otherwise
+   nothing is staged and the page says **"Update available, needs a restart"**;
+6. the board's own guard decides whether the new image stays. The updater does not duplicate that: `boot-report` only tells
+   the page what happened (kept, or "put the old image back by itself").
+
+| | GL-AX1800 | GL-AR750S, NAND variant | GL-AR750S, 16 MiB NOR variant |
+|---|---|---|---|
+| Automatic updates | yes | yes | **not offered** |
+| Second copy of the system | `kernel_prev` / `rootfs_prev` | `rootfs_prev` (UBI volume kept) | none: no room for a second root |
+| Install | staged in `/data/.upgrade`, installed at the next boot | `rootfs_new` volume, then an atomic UBI rename | |
+| Judged by | U-Boot trial boot + hardware watchdog | `patronus-guard`, 600 s grace | |
+| Put back by | the boot loader after N failed boots | the guard (`rollback-prev` by hand) | |
+| Index signature checked on the device | `gpgv` | `gpgv` | **no `gpgv` in the image** |
+
+On the NOR variant the updater only **shows** the newer version, flagged "unverified, informational", and never installs
+anything. It reports: "Automatic updates are not offered on the 16 MiB NOR router: there is no room for a second root image
+to write beside the running one, and no signature checker. Install a new image by hand."
+
+**Output for the web page.** `/var/lib/patronus/update/status.json` (RunStatus, plus `next_run` and `unverified`) and
+`/var/lib/patronus/update/index.json` (the index that was checked; parse it with `Index::parse`). The updater never writes
+the settings store. Settings arrive through `patronus update-settings` (read only) over `/etc/patronus/update.env`.
+
+**Publishing.** `ci/update-index.py` builds and signs the index from release-signed images and refuses what does not belong
+(a foreign or missing signature, an image whose build says neither release nor daily, a NOR image that does not fit
+`nor-budget.sh`, an AX1800 image over `nand-budget.sh`); `ci/update-publish.sh` uploads it. The nightly image workflow
+publishes a gated image after its QEMU and rollback gates (when the `UPDATE_PUBLISH_TOKEN` secret exists); dispatching it
+with `channel=release` on a release tag lists the image on the **stable** track. Generic CI images carry a throwaway unit
+identity, so a house device with a baked per-unit identity stays on policy None and is updated by hand.
+
+Details, the privacy statement and what is and is not proven: [embedded-routers.md section 13](embedded-routers.md).
+<!-- END small routers -->
 
 ## Rolling back
 

@@ -4,6 +4,7 @@ pub mod apply;
 pub mod applyd;
 #[cfg(feature = "wifi-ap")]
 pub mod apwifi;
+pub mod autoupdate;
 pub mod bgp;
 pub mod captiveportal;
 pub mod cert;
@@ -41,6 +42,7 @@ pub mod status;
 pub mod tunnel;
 pub mod udprelay;
 pub mod update;
+pub mod update_settings;
 pub mod users;
 pub mod validate;
 pub mod web;

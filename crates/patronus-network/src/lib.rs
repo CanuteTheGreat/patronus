@@ -15,6 +15,9 @@ pub mod apnames;
 pub mod applyd;
 pub mod apsurvey;
 pub mod apwifi;
+pub mod autoupdate;
+#[cfg(feature = "ha")]
+pub mod autoupdate_ha;
 pub mod bond;
 pub mod bootguard;
 pub mod bridge;
@@ -22,6 +25,7 @@ pub mod certmgr;
 pub mod dhcp_client;
 pub mod diag;
 pub mod general;
+pub mod health;
 pub mod interfaces;
 pub mod lan;
 pub mod linkstate;
@@ -38,6 +42,7 @@ pub mod sysctl;
 pub mod sysops;
 pub mod system_dhcpcd;
 pub mod update_channel;
+pub mod update_view;
 pub mod uplink_probe;
 pub mod vpn;
 

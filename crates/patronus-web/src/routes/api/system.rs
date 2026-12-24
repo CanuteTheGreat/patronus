@@ -577,10 +577,14 @@ pub struct UpdateRequest {
 async fn update_job(state: AppState, action: &str, req: UpdateRequest) -> Response {
     // the configured channel + mirror travel with the job: sysops writes them into
     // Portage's configuration before the sync/emerge
-    let chan = patronus_config::updates::resolve(Some(state.lan.store())).await;
+    // (a button press: manual, so the update policy's masks are lifted for this run and put back when it ends)
+    let chan = super::update_policy::portage_settings(state.lan.store(), true).await;
     let params = json!({"scope": req.scope, "sync": req.sync, "channel_settings": chan});
     match state.system.system_op(action, params).await {
-        Ok(v) => (StatusCode::ACCEPTED, Json(v)).into_response(),
+        Ok(v) => {
+            super::update_policy::rerender_after_job(state.clone());
+            (StatusCode::ACCEPTED, Json(v)).into_response()
+        }
         Err(e) => {
             let m = e.to_string();
             let code = if m.starts_with("Invalid") {
@@ -640,7 +644,7 @@ pub async fn apply_updates(
 /// values and the choices.
 pub async fn get_update_channel(State(state): State<AppState>) -> Response {
     use patronus_config::updates::{self, Channel};
-    let effective = updates::resolve(Some(state.lan.store())).await;
+    let effective = super::update_policy::portage_settings(state.lan.store(), false).await;
     let stored: serde_json::Map<String, serde_json::Value> = updates::stored(state.lan.store())
         .await
         .into_iter()
@@ -668,13 +672,45 @@ pub async fn get_update_channel(State(state): State<AppState>) -> Response {
 pub async fn put_update_channel(
     State(state): State<AppState>,
     admin: AdminUser,
-    Json(i): Json<patronus_config::updates::UpdateInput>,
+    Json(mut i): Json<patronus_config::updates::UpdateInput>,
 ) -> Response {
-    use patronus_config::updates;
+    use patronus_config::{update_policy as up, updates};
     let store = state.lan.store();
+    // the channel IS the track now (`development` is `daily`): it is stored as the track
+    let track_change: Option<String> = match i.channel.take() {
+        None => None,
+        Some(c) if c.trim().is_empty() => Some(String::new()),
+        Some(c) => match up::Track::parse(&c) {
+            Some(t) => Some(t.as_str().to_string()),
+            None => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    format!(
+                        "Invalid update settings: unknown channel '{}' (stable, testing or daily)",
+                        c.trim()
+                    ),
+                )
+            }
+        },
+    };
     let _ = store
         .snapshot(&admin.session.username, "before change update channel")
         .await;
+    let track_before: Vec<(&'static str, String)> = {
+        let mut v = Vec::new();
+        for k in [up::K_TRACK, updates::K_CHANNEL] {
+            v.push((
+                k,
+                store
+                    .load_system_config(k)
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default(),
+            ));
+        }
+        v
+    };
     let before = match updates::save(store, &i).await {
         Ok(b) => b,
         Err(e) => {
@@ -687,7 +723,20 @@ pub async fn put_update_channel(
             return error(code, m);
         }
     };
-    let eff = updates::resolve(Some(store)).await;
+    let new_track = if i.reset && track_change.is_none() {
+        Some(String::new())
+    } else {
+        track_change
+    };
+    if let Some(t) = &new_track {
+        for (k, v) in [(up::K_TRACK, t.as_str()), (updates::K_CHANNEL, "")] {
+            if let Err(e) = store.save_system_config(k, v).await {
+                let _ = updates::restore(store, &before).await;
+                return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+            }
+        }
+    }
+    let eff = super::update_policy::portage_settings(store, false).await;
     let mut portage = serde_json::Value::Null;
     if patronus_network::sysops::has_portage() {
         match state
@@ -699,6 +748,9 @@ pub async fn put_update_channel(
             Err(e) => {
                 if let Err(re) = updates::restore(store, &before).await {
                     tracing::error!("could not undo the update settings: {re}");
+                }
+                if let Err(re) = updates::restore(store, &track_before).await {
+                    tracing::error!("could not undo the update track: {re}");
                 }
                 return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
             }

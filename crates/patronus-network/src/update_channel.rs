@@ -16,6 +16,7 @@
 //! * `binrepos.conf/patronus.conf`: the optional binary package host (removed
 //!   when none is set).
 
+use patronus_config::update_policy::{Policy, Version};
 use patronus_config::updates::{Channel, UpdateSettings, REPO_NAME};
 use patronus_core::{Error, Result};
 use serde_json::{json, Value};
@@ -75,6 +76,43 @@ pub fn prerelease_atoms(repo_location: &Path) -> Vec<String> {
     v
 }
 
+/// Published daily builds of the overlay directory: `<release>_p<stamp>` (the stamp is digits).
+pub fn daily_atoms(repo_location: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(repo_location.join(PACKAGE))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let ver = n
+                .strip_suffix(".ebuild")?
+                .strip_prefix("patronus-")?
+                .to_string();
+            let (_, p) = ver.split_once("_p")?;
+            p.starts_with(|c: char| c.is_ascii_digit())
+                .then(|| format!("={PACKAGE}-{ver}"))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// What a channel keeps off the machine, from the synced overlay: stable refuses pre-releases and daily
+/// builds, testing refuses daily builds, daily and development refuse nothing here. Installed systems
+/// follow releases unless an administrator picked a channel that carries more.
+pub fn masked_atoms(repo_location: &Path, ch: Channel) -> Vec<String> {
+    let mut v = match ch {
+        Channel::Stable => prerelease_atoms(repo_location),
+        _ => Vec::new(),
+    };
+    if matches!(ch, Channel::Stable | Channel::Testing) {
+        v.extend(daily_atoms(repo_location));
+    }
+    v.sort();
+    v.dedup();
+    v
+}
+
 /// The files for `s` (relative to /etc/portage), `None` content = remove.
 pub fn render(
     s: &UpdateSettings,
@@ -92,19 +130,13 @@ pub fn render(
     }
     let kw = match s.channel {
         // releases are ~arch before 1.0; the accounts carry no keywords
-        Channel::Stable | Channel::Testing => format!(
-            "{HEADER}{PACKAGE} ~{arch}\nacct-user/patronus **\nacct-group/patronus **\n"
-        ),
-        Channel::Development => format!(
-            "{HEADER}{PACKAGE} ~{arch}\n={PACKAGE}-9999 **\nacct-user/patronus **\nacct-group/patronus **\n"
-        ),
+        Channel::Stable | Channel::Testing | Channel::Daily => {
+            format!("{HEADER}{PACKAGE} ~{arch}\nacct-user/patronus **\nacct-group/patronus **\n")
+        }
     };
-    let mask = match s.channel {
-        Channel::Stable | Channel::Testing => format!("{HEADER}={PACKAGE}-9999\n"),
-        Channel::Development => HEADER.to_string(),
-    };
+    let mask = format!("{HEADER}={PACKAGE}-9999\n");
     let pre = match s.channel {
-        Channel::Stable => {
+        Channel::Stable | Channel::Testing => {
             let mut t = HEADER.to_string();
             for a in prerelease {
                 t.push_str(a);
@@ -129,6 +161,61 @@ pub fn render(
     ]
 }
 
+/// The installed Patronus package version, from Portage's package database.
+pub fn installed_version() -> Option<Version> {
+    let vdb = std::env::var_os("PATRONUS_VDB")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/var/db/pkg"));
+    // /var/db/pkg/net-firewall/patronus-0.3.1 (a directory per installed version; other packages of
+    // the category, patronus-installer-..., do not parse as a version)
+    std::fs::read_dir(vdb.join("net-firewall"))
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            Version::parse(n.strip_prefix("patronus-")?)
+        })
+        .max()
+}
+
+/// Portage atoms the update policy keeps off the machine, so a hand-run `emerge -uDN @world`
+/// respects it too (the setting is the one source; nothing here is a second copy of it):
+/// `in-series` masks every version from the next series up; `none` masks everything newer than
+/// what is installed. `all`, a policy that was never chosen and a manual click mask nothing.
+pub fn policy_atoms(s: &UpdateSettings, installed: Option<&Version>) -> Vec<String> {
+    if s.manual {
+        return Vec::new();
+    }
+    match (s.policy, installed) {
+        (Some(Policy::InSeries), Some(v)) if !v.live => {
+            // the lowest version of the next series; `_alpha` sorts below every 0.4.x, 0.4.0_rc1 included
+            let next = if v.major() == 0 {
+                format!("0.{}_alpha", v.minor() + 1)
+            } else {
+                format!("{}_alpha", v.major() + 1)
+            };
+            vec![format!(">={PACKAGE}-{next}")]
+        }
+        (Some(Policy::None), Some(v)) if !v.live => vec![format!(">{PACKAGE}-{v}")],
+        _ => Vec::new(),
+    }
+}
+
+fn policy_file(s: &UpdateSettings, installed: Option<&Version>) -> Option<String> {
+    let a = policy_atoms(s, installed);
+    (!a.is_empty()).then(|| {
+        let mut t = format!(
+            "{HEADER}# update policy: {}\n",
+            s.policy.map(|p| p.as_str()).unwrap_or("")
+        );
+        for l in a {
+            t.push_str(&l);
+            t.push('\n');
+        }
+        t
+    })
+}
+
 /// `/etc/portage/<dir>` may be a plain file (Portage accepts both): turn it
 /// into a directory keeping its content as `<dir>/local`.
 fn ensure_dir(p: &Path) -> Result<()> {
@@ -145,10 +232,15 @@ fn ensure_dir(p: &Path) -> Result<()> {
 /// Write the files for `s` under `paths`; returns what was written/removed.
 pub fn apply(s: &UpdateSettings, paths: &PortagePaths) -> Result<Value> {
     s.validate()?;
-    let pre = prerelease_atoms(Path::new(&s.repo_location));
+    let pre = masked_atoms(Path::new(&s.repo_location), s.channel);
     let mut written = Vec::new();
     let mut removed = Vec::new();
-    for (rel, content) in render(s, arch_keyword(), &pre) {
+    let mut files = render(s, arch_keyword(), &pre);
+    files.push((
+        "package.mask/patronus-policy".into(),
+        policy_file(s, installed_version().as_ref()),
+    ));
+    for (rel, content) in files {
         let f = paths.etc_portage.join(&rel);
         match content {
             Some(c) => {
@@ -177,6 +269,8 @@ pub fn apply(s: &UpdateSettings, paths: &PortagePaths) -> Result<Value> {
         "written": written,
         "removed": removed,
         "masked_prereleases": pre.len(),
+        "policy": s.policy.map(|p| p.as_str()),
+        "manual": s.manual,
     }))
 }
 
@@ -186,14 +280,19 @@ pub fn prerelease_mask_script(s: &UpdateSettings, paths: &PortagePaths) -> Strin
     let f = paths
         .etc_portage
         .join("package.mask/patronus-channel-prerelease");
-    if s.channel != Channel::Stable {
+    if !matches!(s.channel, Channel::Stable | Channel::Testing) {
         return format!("rm -f '{}'; ", f.display());
     }
     let d = Path::new(&s.repo_location).join(PACKAGE);
-    let globs: Vec<String> = PRERELEASE_TAGS
-        .iter()
-        .map(|t| format!("'{}'/patronus-*{t}*.ebuild", d.display()))
-        .collect();
+    let mut globs: Vec<String> = Vec::new();
+    if s.channel == Channel::Stable {
+        globs.extend(
+            PRERELEASE_TAGS
+                .iter()
+                .map(|t| format!("'{}'/patronus-*{t}*.ebuild", d.display())),
+        );
+    }
+    globs.push(format!("'{}'/patronus-*_p[0-9]*.ebuild", d.display()));
     format!(
         "mkdir -p '{dir}'; {{ printf '%s\\n' '{hdr}'; for e in {globs}; do [ -e \"$e\" ] || continue; b=${{e##*/}}; echo \"={PACKAGE}-${{b#patronus-}}\" | sed 's/\\.ebuild$//'; done; }} > '{f}.tmp' && mv '{f}.tmp' '{f}'; ",
         dir = f.parent().unwrap_or(Path::new("/")).display(),
@@ -248,17 +347,19 @@ mod tests {
             .contains("=net-firewall/patronus-1.0.0_rc1\n"));
         assert_eq!(get(&st, "binrepos.conf/patronus.conf"), None);
         let te = f(Channel::Testing);
-        assert_eq!(get(&te, "package.mask/patronus-channel-prerelease"), None);
+        // testing refuses only what the caller lists (masked_atoms: the daily builds)
+        assert!(get(&te, "package.mask/patronus-channel-prerelease").is_some());
+        let da = f(Channel::Daily);
+        assert_eq!(get(&da, "package.mask/patronus-channel-prerelease"), None);
+        assert!(get(&da, "package.accept_keywords/patronus-channel")
+            .unwrap()
+            .contains("net-firewall/patronus ~arm64\n"));
+        assert!(get(&da, "package.mask/patronus-channel")
+            .unwrap()
+            .contains("9999"));
         assert!(get(&te, "package.mask/patronus-channel")
             .unwrap()
             .contains("9999"));
-        let dv = f(Channel::Development);
-        assert!(!get(&dv, "package.mask/patronus-channel")
-            .unwrap()
-            .contains("9999"));
-        assert!(get(&dv, "package.accept_keywords/patronus-channel")
-            .unwrap()
-            .contains("=net-firewall/patronus-9999 **\n"));
     }
 
     #[test]
@@ -294,8 +395,8 @@ mod tests {
         assert!(pre.contains("=net-firewall/patronus-0.3.0_rc2\n"), "{pre}");
         assert!(!pre.contains("0.2.0"));
         assert!(etc.join("binrepos.conf/patronus.conf").exists());
-        // switching to development drops the pre-release mask and the binhost
-        s.channel = Channel::Development;
+        // switching to daily drops the pre-release mask and the binhost
+        s.channel = Channel::Daily;
         s.binhost_uri.clear();
         let out = apply(&s, &paths).unwrap();
         assert!(!etc
@@ -338,7 +439,7 @@ mod tests {
         lines.sort();
         assert_eq!(lines, prerelease_atoms(&repo), "{got}");
         assert!(got.starts_with("# managed by Patronus"), "{got}");
-        let dev = settings(Channel::Testing, &repo);
+        let dev = settings(Channel::Daily, &repo);
         let st = std::process::Command::new("sh")
             .arg("-c")
             .arg(prerelease_mask_script(&dev, &paths))
@@ -348,5 +449,110 @@ mod tests {
         assert!(!etc
             .join("package.mask/patronus-channel-prerelease")
             .exists());
+    }
+
+    #[test]
+    fn policy_masks_hold_in_portage_itself() {
+        let v = |s: &str| Version::parse(s).unwrap();
+        let mk = |p: Option<Policy>, manual: bool| UpdateSettings {
+            policy: p,
+            manual,
+            ..Default::default()
+        };
+        // before 1.0 the series is 0.MINOR: 0.3.x may not become 0.4
+        assert_eq!(
+            policy_atoms(&mk(Some(Policy::InSeries), false), Some(&v("0.3.4"))),
+            vec![">=net-firewall/patronus-0.4_alpha"]
+        );
+        assert_eq!(
+            policy_atoms(&mk(Some(Policy::InSeries), false), Some(&v("1.9.2"))),
+            vec![">=net-firewall/patronus-2_alpha"]
+        );
+        assert_eq!(
+            policy_atoms(
+                &mk(Some(Policy::None), false),
+                Some(&v("0.3.4_p202612231200"))
+            ),
+            vec![">net-firewall/patronus-0.3.4_p202612231200"]
+        );
+        // all, never chosen, a manual click, an unknown install and the live ebuild: no mask
+        assert!(policy_atoms(&mk(Some(Policy::All), false), Some(&v("0.3.4"))).is_empty());
+        assert!(policy_atoms(&mk(None, false), Some(&v("0.3.4"))).is_empty());
+        assert!(policy_atoms(&mk(Some(Policy::None), true), Some(&v("0.3.4"))).is_empty());
+        assert!(policy_atoms(&mk(Some(Policy::None), false), None).is_empty());
+        // the mask atoms really sit where Portage orders them: 0.4.0_rc1 and 0.4.0 are inside
+        assert!(v("0.4.0_rc1") >= v("0.4_alpha") && v("0.4.0") >= v("0.4_alpha"));
+        assert!(v("0.3.9") < v("0.4_alpha") && v("0.3.9_p202701010000") < v("0.4_alpha"));
+        assert!(v("2.0.0_rc1") >= v("2_alpha") && v("1.99.9") < v("2_alpha"));
+    }
+
+    #[test]
+    fn policy_file_is_written_and_removed_with_the_setting() {
+        let d = tempfile::tempdir().unwrap();
+        let vdb = d.path().join("vdb");
+        std::fs::create_dir_all(vdb.join("net-firewall/patronus-0.3.4")).unwrap();
+        std::env::set_var("PATRONUS_VDB", &vdb);
+        let etc = d.path().join("etc");
+        let paths = PortagePaths {
+            etc_portage: etc.clone(),
+        };
+        let repo = d.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let mut s = settings(Channel::Stable, &repo);
+        s.policy = Some(Policy::InSeries);
+        apply(&s, &paths).unwrap();
+        let t = std::fs::read_to_string(etc.join("package.mask/patronus-policy")).unwrap();
+        assert!(t.contains(">=net-firewall/patronus-0.4_alpha\n"), "{t}");
+        // a manual click lifts it for the run; switching to all removes it
+        s.manual = true;
+        apply(&s, &paths).unwrap();
+        assert!(!etc.join("package.mask/patronus-policy").exists());
+        s.manual = false;
+        apply(&s, &paths).unwrap();
+        assert!(etc.join("package.mask/patronus-policy").exists());
+        s.policy = Some(Policy::All);
+        apply(&s, &paths).unwrap();
+        assert!(!etc.join("package.mask/patronus-policy").exists());
+    }
+
+    #[test]
+    fn installed_systems_follow_releases_unless_a_daily_channel_is_chosen() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = d.path().join("repo");
+        std::fs::create_dir_all(repo.join(PACKAGE)).unwrap();
+        for e in [
+            "patronus-0.3.0.ebuild",
+            "patronus-0.3.0_p202612231200.ebuild",
+            "patronus-0.3.1_rc1.ebuild",
+            "patronus-9999.ebuild",
+        ] {
+            std::fs::write(repo.join(PACKAGE).join(e), "").unwrap();
+        }
+        let daily = "=net-firewall/patronus-0.3.0_p202612231200".to_string();
+        let rc = "=net-firewall/patronus-0.3.1_rc1".to_string();
+        assert_eq!(
+            masked_atoms(&repo, Channel::Stable),
+            vec![daily.clone(), rc]
+        );
+        assert_eq!(masked_atoms(&repo, Channel::Testing), vec![daily]);
+        assert!(masked_atoms(&repo, Channel::Daily).is_empty());
+        // the post-sync script gives testing the same daily-only mask
+        let etc = d.path().join("etc");
+        let paths = PortagePaths {
+            etc_portage: etc.clone(),
+        };
+        let sh = prerelease_mask_script(&settings(Channel::Testing, &repo), &paths);
+        assert!(std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&sh)
+            .status()
+            .unwrap()
+            .success());
+        let got =
+            std::fs::read_to_string(etc.join("package.mask/patronus-channel-prerelease")).unwrap();
+        assert!(
+            got.contains("0.3.0_p202612231200") && !got.contains("rc1"),
+            "{got}"
+        );
     }
 }
