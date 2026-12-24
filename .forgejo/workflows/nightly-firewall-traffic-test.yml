@@ -76,7 +76,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
-        uses: https://github.com/dtolnay/rust-toolchain@stable
+        run: bash ci/install-rust.sh
       - name: Install build + test dependencies
         run: |
           bash ci/apt-install.sh build-essential libmnl-dev libnftnl-dev libssl-dev pkg-config libelf-dev zlib1g-dev docker.io
@@ -234,7 +234,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
-        uses: https://github.com/dtolnay/rust-toolchain@stable
+        run: bash ci/install-rust.sh
       - name: Install build + test dependencies
         run: |
           bash ci/apt-install.sh build-essential pkg-config libssl-dev docker.io

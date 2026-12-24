@@ -5,6 +5,8 @@ FROM rust:1-bookworm AS app
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential clang libmnl-dev libnftnl-dev libssl-dev pkg-config libelf-dev zlib1g-dev protobuf-compiler libdbus-1-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
+# the version comes from rust-toolchain.toml (the ONE pin); the image's own rust:1 is only the bootstrap
+RUN rustup toolchain install --profile minimal --no-self-update
 ENV CARGO_TARGET_DIR=/cache/target CARGO_PROFILE_RELEASE_DEBUG=0
 ARG JOBS=4
 ARG IMAGE_BUILD=
@@ -34,6 +36,7 @@ ARG HORCRUX_AGENT_REF=ec7e098ae507e8d946e9de96721f429c96b59926
 RUN --mount=type=cache,target=/cache/hxagent --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
     set -e; [ "$(uname -m)" = x86_64 ] || { echo "guest agent: x86_64 images only"; exit 0; }; \
     apt-get update && apt-get install -y --no-install-recommends musl-tools git && rm -rf /var/lib/apt/lists/*; \
+    RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' /src/rust-toolchain.toml); export RUSTUP_TOOLCHAIN; \
     rustup target add x86_64-unknown-linux-musl; \
     rm -rf /tmp/hx && git init -q /tmp/hx && cd /tmp/hx && git remote add origin https://github.com/CanuteTheGreat/horcrux.git \
       && git fetch -q --depth 1 origin "${HORCRUX_AGENT_REF}" && git checkout -q FETCH_HEAD; \

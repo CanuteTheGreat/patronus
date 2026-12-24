@@ -1,0 +1,9 @@
+# THE one place the Rust version lives. CI (ci/install-rust.sh), Dockerfiles and local cargo all read this file.
+# Never use `stable` in a workflow: a new release (1.101.0, 2026-12-24) turned every branch red at once.
+# Bump: the daily rust-bump job (.forgejo/workflows/rust-bump.yml) tries the newest stable, fixes lints, lands it.
+# The MIPS/Slate build uses its own pinned nightly (ci/embedded-mips: nightly-2026-10-18) on purpose.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-unknown-linux-musl"]

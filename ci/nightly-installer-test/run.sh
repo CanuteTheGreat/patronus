@@ -38,7 +38,7 @@ if ! command -v cargo >/dev/null; then
   curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
   . "$HOME/.cargo/env"
 fi
-rustup target add x86_64-unknown-linux-musl
+bash ci/install-rust.sh x86_64-unknown-linux-musl   # pinned toolchain (rust-toolchain.toml)
 echo "::endgroup::"
 
 echo "::group::unit-test + build patronus-install (x86_64 musl)"

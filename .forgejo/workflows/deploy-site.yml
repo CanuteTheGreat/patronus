@@ -51,7 +51,7 @@ jobs:
           apt-get install -y -qq rsync openssh-client jq curl python3 python3-markdown gnupg
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install Rust (cargo metadata only; nothing is compiled here)
-        uses: https://github.com/dtolnay/rust-toolchain@stable
+        run: bash ci/install-rust.sh
       - name: Third-party license list for the licenses page
         # Same generator the release uses (ci/third-party-licenses.py); the lockfile is not committed, so this lists the
         # crates of the current dependency resolution of main. Releases attach their own list.
@@ -195,7 +195,7 @@ jobs:
           if python3 ci/standby-image.py exists "patronus/patronus-site" "${{ github.sha }}"; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "already stored"; else echo "skip=0" >> "$GITHUB_OUTPUT"; fi
       - name: Install Rust (cargo metadata only; nothing is compiled here)
         if: steps.have.outputs.skip != '1'
-        uses: https://github.com/dtolnay/rust-toolchain@stable
+        run: bash ci/install-rust.sh
       - name: Build the site (same as the deploy job)
         if: steps.have.outputs.skip != '1'
         run: |
