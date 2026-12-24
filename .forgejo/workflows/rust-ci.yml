@@ -309,6 +309,9 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run clippy
         run: cargo clippy --workspace --exclude patronus-ebpf --all-targets -- -D warnings
+      - name: patronus-web compiles for the reduced feature sets (Gentoo without wifi-ap, embedded tiers)
+        # cheap `cargo check` on every branch: the Gentoo build / embedded jobs that would catch a feature-gate mismatch only run when gentoo/ or the Dockerfile changes
+        run: ci/check-web-feature-sets.sh
       - name: Cache cargo-audit binary
         id: ca
         uses: actions/cache@v4
