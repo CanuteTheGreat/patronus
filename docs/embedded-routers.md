@@ -2243,6 +2243,10 @@ multicall binary would give (b) but not (a); it is not built.
   appended for a daily build; the publisher derives the entry's version, track, board, init and date from the image itself
   (a release candidate `0.4.0-rc.1` is `0.4.0_rc1`), so an index cannot disagree with what the device says about itself.
 
+- Found in the Slate QEMU gate: the Slate's reduced `gpgv` (6i: no CRC24 digest) **crashes on an ASCII-armoured signature** ("md_enable: algorithm 304 not available",
+  signal 11). The updater therefore converts every detached signature to binary (busybox `sed` + `base64 -d`) before it calls `gpgv`;
+  the published `.asc` files stay armoured, as is customary. `patronus-flash`'s own check was never affected (its signature is binary inside the image).
+
 ### 13.3 Privacy
 
 A plain `GET` of `update-index.json` (+ `.asc`) from the index host, and of the image (+ `.asc`) only when installing. No
