@@ -322,6 +322,7 @@ chmod +x /tmp/fk/guard'
   if wait_ssh && wait_guard '"installed":true' >/dev/null; then
     R "$GFAKES"
     R 'ls /usr/libexec/patronus/patronus-update /usr/libexec/patronus/update-pick.awk >/dev/null && patronus update-settings | sed -n "1,3p"' > "$W/us.txt" 2>&1 && grep -q '^UPDATE_POLICY=none' "$W/us.txt" && pass "updater: shipped in the image; patronus update-settings answers, default policy none" || { fail "updater files/settings: $(cat "$W/us.txt")"; }
+    t1=$(date +%s); until case "$(R 'rc-service patronus-update status 2>&1 || systemctl is-active patronus-update 2>&1')" in *started*|*active*) true;; *) false;; esac; do [ $(( $(date +%s) - t1 )) -gt 180 ] && break; sleep 5; done
     case "$(R 'rc-service patronus-update status 2>&1 || systemctl is-active patronus-update 2>&1')" in *started*|*active*) pass "updater: the service is running";; *) fail "updater: service not running";; esac
     : > "$W/uhttp.log"
     o=$(R "$UENV patronus-update install --all-series" 2>&1); rc=$?

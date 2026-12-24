@@ -8,5 +8,5 @@ respawn_max=0
 
 depend() {
     need patronus-syslogd
-    after patronus-boot-logs patronus-health patronus-web
+    after patronus-boot-logs
 }

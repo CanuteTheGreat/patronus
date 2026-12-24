@@ -529,8 +529,8 @@ def updater():
     try:
         scp = subprocess.run(["scp", "-O", "-q"] + SSHO + ["-P", str(SSHP), kr, "root@127.0.0.1:/data/u.gpg"], capture_output=True, text=True, timeout=120)
         need(scp.returncode == 0, "scp key: " + scp.stderr[-200:])
-        Rok(f"printf 'UPDATE_INDEX_URL=http://10.0.2.2:{UPDP}/update-index.json\\n' > /data/u.env; grep -v '^ROOT_PROFILE=' /etc/patronus-release > /tmp/rel-nand; rm -rf /var/lib/patronus/update")
-        E = f"PU_ENV=/data/u.env PU_KEYRING=/data/u.gpg PU_FPR={fpr} FW_KEYRING=/data/u.gpg"; EN = E + " PU_RELEASE=/tmp/rel-nand"   # EN: the NAND profile of this root (the bundle root is the NOR profile with gpgv put back)
+        Rok(f"printf 'UPDATE_INDEX_URL=http://10.0.2.2:{UPDP}/update-index.json\\n' > /data/u.env; printf 'UPDATE_POLICY=in-series\\n' > /data/u.set; grep -v '^ROOT_PROFILE=' /etc/patronus-release > /tmp/rel-nand; rm -rf /var/lib/patronus/update")
+        E = f"PU_ENV=/data/u.env PU_KEYRING=/data/u.gpg PU_FPR={fpr} FW_KEYRING=/data/u.gpg"; EN = E + " PU_SETTINGS_CMD='cat /data/u.set' PU_RELEASE=/tmp/rel-nand"   # EN: the NAND profile of this root (the bundle root is the NOR profile with gpgv put back)
 
         def serve(d): UPDIR[0] = os.path.join(root, d); open(UPDLOG, "w").close()
         def reqs(): return open(UPDLOG).read().split("\n")[:-1]
@@ -564,7 +564,7 @@ def updater():
         serve("good"); Rok(f"rm -rf /var/lib/patronus/update; {E} PU_HM=03:30 patronus-update auto; true"); need(reqs() == [], "policy None made requests: " + str(reqs()))
     finally:
         srv.shutdown()
-        R("rm -rf /data/u.gpg /data/u.env /tmp/rel-nand /var/lib/patronus/update /data/.patronus-update /tmp/.patronus-update", 60)
+        R("rm -rf /data/u.gpg /data/u.env /data/u.set /tmp/rel-nand /var/lib/patronus/update /data/.patronus-update /tmp/.patronus-update", 60)
 
 
 BANNER = "Authorized use only. Activity on this system is logged and monitored."
