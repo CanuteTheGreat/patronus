@@ -49,7 +49,11 @@ pub async fn handle_status(detailed: bool, db: Option<PathBuf>) -> anyhow::Resul
         .map(|h| h.trim().to_string())
         .unwrap_or_else(|_| "unknown".into());
     println!("  {:<20} {}", "Host:".bold(), host);
-    println!("  {:<20} {}", "Version:".bold(), env!("CARGO_PKG_VERSION"));
+    let build = patronus_core::buildinfo::current();
+    println!("  {:<20} {}", "Version:".bold(), build.version);
+    println!("  {:<20} {}", "Channel:".bold(), build.channel);
+    println!("  {:<20} {}", "Built:".bold(), build.built_pacific());
+    println!("  {:<20} {}", "Commit:".bold(), build.commit_short());
 
     let sm = ServiceManager::new();
     let mut core_down = Vec::new();

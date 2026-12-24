@@ -40,8 +40,8 @@ pub fn audit_filter(rust_log: Option<&str>) -> tracing_subscriber::EnvFilter {
 /// then serve HTTPS (and the optional HTTP redirect) until shutdown.
 pub async fn run() -> Result<()> {
     info!(
-        "Starting Patronus Web Interface v{}",
-        env!("CARGO_PKG_VERSION")
+        "Starting Patronus Web Interface: {}",
+        patronus_core::buildinfo::current().line("patronus-web")
     );
 
     // Open the persistent config store ($PATRONUS_DB or
@@ -158,7 +158,7 @@ pub fn cli_flags(args: &[String]) -> Option<(String, i32)> {
     let first = args.first()?;
     match first.as_str() {
         "-h" | "--help" => Some((help_text(), 0)),
-        "-V" | "--version" => Some((format!("patronus-web {}\n", env!("CARGO_PKG_VERSION")), 0)),
+        "-V" | "--version" => Some((format!("{}\n", patronus_core::buildinfo::current().line("patronus-web")), 0)),
         other => Some((
             format!(
                 "patronus-web: unexpected argument '{other}'\n\n{}",
@@ -170,7 +170,7 @@ pub fn cli_flags(args: &[String]) -> Option<(String, i32)> {
 }
 
 fn help_text() -> String {
-    r#"patronus-web @VER@
+    r#"@VER@
 Patronus web UI server. Takes no arguments: it serves the management UI and API
 until stopped.
 
@@ -193,7 +193,7 @@ PATRONUS_TLS_HOSTNAME (names in a generated certificate), RUST_LOG.
 Ports below 1024 need CAP_NET_BIND_SERVICE (the shipped OpenRC script and
 systemd unit grant it); a listener that cannot be bound is logged and skipped.
 "#
-    .replace("@VER@", env!("CARGO_PKG_VERSION"))
+    .replace("@VER@", &patronus_core::buildinfo::current().line("patronus-web"))
 }
 
 #[cfg(test)]

@@ -290,7 +290,10 @@ pub fn make_bundle(r: &Report, dest: &Path) -> anyhow::Result<PathBuf> {
             "dmesg-net.txt",
             "dmesg | grep -iE eth\\|enp\\|eno\\|link\\|dhcp\\|firmware | tail -150",
         ),
-        ("version.txt", "uname -a; date; patronus status 2>&1 | head -40"),
+        (
+            "version.txt",
+            "patronus --version; cat /etc/patronus-release 2>&1; uname -a; date; patronus status 2>&1 | head -40",
+        ),
         ("nft-ruleset.txt", "nft list ruleset 2>&1 | head -400"),
         ("dhcp-leases.txt", "cat /var/lib/misc/dnsmasq.leases 2>&1 | head -100"),
         (
