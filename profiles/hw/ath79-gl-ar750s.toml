@@ -72,10 +72,12 @@ data_min_kib   = 1024    # settings partition: jffs2 needs ~5 spare erase blocks
 margin_kib     = 192     # must stay free for growth between releases. 256 -> 192 (2026-12-01): the OpenRC root measured 11712 KiB (free
                          # 256, zero headroom) on 1c78f136 and 11776 KiB (free 192) on 1c7b9182 after the active-steering / l2-nudge /
                          # Wi-Fi page additions (+466 lines in 5 files): one 64 KiB erase block. 192 KiB free is still three blocks;
-                         # the next block of growth needs real shrinking, not another margin cut
-# the ETPhoneHome rule makes the systemd NOR root not fit: the recorded overage (free KiB) the CI gate tolerates, no worse
-# measured -896 on 2026-11-17 in a builder that really has wpa_supplicant, dropbear and mtd-utils (earlier numbers came from a CI image missing them)
-systemd_known_free_kib = -896
+                         # the next block of growth needs real shrinking, not another margin cut. 2026-12-24: the certificate manager alone cost
+                         # 320 KiB in one day (nightly 58997 red); it is now a Cargo feature the NOR build leaves out, and the goal is 600 KiB free (docs 6k)
+# systemd does not fit the 16 MiB NOR and is not built for it (assemble.sh refuses NOR_PROFILE + systemd; nor-ci.sh measures it only for the trend):
+# measured 2026-12-24, kernel 3008 + root 13440 + settings 1024 KiB = 17472 of 16000 KiB, 1472 KiB over (1664 KiB with the 192 KiB margin).
+# The OpenRC NOR root is the NOR product; systemd is offered on the NAND image of the same board. Informational, not a gate:
+systemd_nor_free_kib = -1472
 
 [status]
 level          = "tested"

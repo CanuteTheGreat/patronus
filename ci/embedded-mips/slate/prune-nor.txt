@@ -5,3 +5,6 @@ sbin/blkid
 sbin/findfs
 usr/lib/libmount.so*
 usr/lib/libblkid.so*
+sbin/hwclock
+usr/bin/hexdump
+usr/bin/ionice
