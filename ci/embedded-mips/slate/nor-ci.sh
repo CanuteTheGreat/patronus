@@ -58,7 +58,7 @@ for v in ${NOR_CI_VARIANTS:-openrc systemd}; do
     # OpenRC variant, which is the strict gate here. The systemd/NOR numbers are still printed (and the root must still
     # assemble), but a tolerated-overage tripwire only broke every feature branch, so it no longer fails the job.
     if [ $v = systemd ] && [ -n "$free" ]; then
-      echo "NOR systemd: NO IMAGE for the 16 MiB NOR (free $free KiB, need 192, ~1.9 MiB short): refused by design, assemble.sh does not build it without NOR_SYSTEMD_MEASURE; measured here only to keep the trend visible. The NOR tier ships OpenRC, systemd is on the NAND image (docs/embedded-routers.md 6k)"
+      echo "NOR systemd: NO IMAGE for the 16 MiB NOR (free $free KiB, need 192, ~1.2 MiB short before the margin): refused by design, assemble.sh does not build it without NOR_SYSTEMD_MEASURE; measured here only to keep the trend visible. The NOR tier ships OpenRC, systemd is on the NAND image (docs/embedded-routers.md 6k)"
     else rc=1; fi
   fi
 done
