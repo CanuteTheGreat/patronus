@@ -1,0 +1,12 @@
+[Unit]
+Description=Patronus updater (owner's update window, signed images only)
+After=network-online.target patronus-health.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/libexec/patronus/patronus-update loop
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

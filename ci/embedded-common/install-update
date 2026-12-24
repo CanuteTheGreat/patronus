@@ -1,0 +1,18 @@
+#!/bin/sh
+# install-update ROOT INIT: the on-device updater (patronus-update + update-pick.awk) and its service.
+# OpenRC: /etc/init.d/patronus-update (supervise-daemon, `patronus-update loop`); systemd: patronus-update.service.
+set -eu
+common=$(dirname "$0")
+root=${1:?image root}
+install -d "$root/usr/libexec/patronus" "$root/usr/sbin" "$root/var/lib/patronus"
+install -m755 "$common/patronus-update" "$root/usr/libexec/patronus/patronus-update"
+install -m644 "$common/update-pick.awk" "$root/usr/libexec/patronus/update-pick.awk"
+ln -sf ../libexec/patronus/patronus-update "$root/usr/sbin/patronus-update"
+if [ "${2:?init}" = systemd ]; then
+    units=$root/etc/systemd/system
+    install -m644 "$common/update.service" "$units/patronus-update.service"
+    ln -s ../patronus-update.service "$units/multi-user.target.wants/patronus-update.service"
+else
+    install -m755 "$common/update.initd" "$root/etc/init.d/patronus-update"
+    ln -s /etc/init.d/patronus-update "$root/etc/runlevels/default/patronus-update"
+fi

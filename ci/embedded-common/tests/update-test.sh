@@ -175,6 +175,58 @@ eq "publish: files of pruned builds are removed" "$(ls "$SP"/*.tar | wc -l)" 3
 chk "publish verify: files, sizes, hashes and signatures consistent" PUB verify --dir "$SP" --pubkey "$F/rel.pub.asc"
 printf 'x' >> "$SP/$(ls "$SP" | grep '\.tar$' | head -1)"; PUBFAIL "publish verify: notices a changed image file" "does not match its entry" PUB verify --dir "$SP" --pubkey "$F/rel.pub.asc"
 
+
+# -- 3b. ci/update-publish.sh against a fake Forgejo generic-package server (PUT/DELETE/GET, token required)
+cat > "$W/pkg.py" <<'PY'
+import http.server, sys, os
+d, logf, portf, tok = sys.argv[1:5]
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(s, fmt, *a): pass
+    def _log(s): open(logf, "a").write(f"{s.command} {s.path}\n")
+    def _auth(s, need):
+        s._log()
+        if need and s.headers.get("Authorization") != "token " + tok: s.send_response(401); s.end_headers(); return False
+        return True
+    def _f(s): return os.path.join(d, os.path.basename(s.path))
+    def do_GET(s):
+        if not s._auth(False): return
+        p = s._f()
+        if not os.path.exists(p): s.send_response(404); s.end_headers(); return
+        b = open(p, "rb").read(); s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
+    def do_PUT(s):
+        if not s._auth(True): return
+        n = int(s.headers.get("Content-Length", 0)); b = s.rfile.read(n)
+        if os.path.exists(s._f()): s.send_response(409); s.end_headers(); return   # generic packages cannot overwrite
+        open(s._f(), "wb").write(b); s.send_response(201); s.end_headers()
+    def do_DELETE(s):
+        if not s._auth(True): return
+        if os.path.exists(s._f()): os.unlink(s._f()); s.send_response(204)
+        else: s.send_response(404)
+        s.end_headers()
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); open(portf, "w").write(str(srv.server_address[1])); srv.serve_forever()
+PY
+PK=$F/pkg; rm -rf "$PK"; mkdir -p "$PK"; PKLOG=$W/pkg.log; : > "$PKLOG"; rm -f "$W/pkgport"
+python3 "$W/pkg.py" "$PK" "$PKLOG" "$W/pkgport" tok-123 2>/dev/null & PKPID=$!
+i=0; while [ ! -s "$W/pkgport" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+PKURL=http://127.0.0.1:$(cat "$W/pkgport")/api/packages/x/generic/patronus-update/current
+UP() { env UPDATE_PUBLISH_URL="$PKURL" UPDATE_PUBKEY="$F/rel.pub.asc" UPDATE_PUBLISH_EXTRA=--no-budget "$@" bash "$ROOT/ci/update-publish.sh" "$F/img/ax-0.3.4.tar"; }
+out=$(env -u UPDATE_PUBLISH_TOKEN bash "$ROOT/ci/update-publish.sh" "$F/img/ax-0.3.4.tar" 2>&1); [ $? = 0 ] && has "$out" "not configured" && [ ! -s "$PKLOG" ] && ok "publish script: no token = not configured, exit 0, no request" || no "unconfigured publish: $out"
+out=$(UP UPDATE_PUBLISH_TOKEN=wrong 2>&1); [ $? != 0 ] && [ -z "$(ls "$PK")" ] && ok "publish script: a wrong token publishes nothing" || no "wrong token: $out"
+out=$(UP UPDATE_PUBLISH_TOKEN=tok-123 2>&1); rc=$?
+[ $rc = 0 ] && [ -s "$PK/update-index.json" ] && [ -s "$PK/update-index.json.asc" ] && [ -s "$PK/patronus-0.3.4-glinet_gl-ax1800-openrc-sysupgrade.tar" ] && ok "publish script: first publish uploads image, image .asc, index and index .asc" || { no "first publish (rc=$rc): $out"; }
+chk "publish script: what is on the server verifies (index signature, sizes, hashes)" PUB verify --dir "$PK" --pubkey "$F/rel.pub.asc"
+case "$out" in *tok-123*) no "the token appeared in the output";; *) ok "publish script: the token is never printed";; esac
+: > "$PKLOG"
+out=$(env UPDATE_PUBLISH_URL="$PKURL" UPDATE_PUBKEY="$F/rel.pub.asc" UPDATE_PUBLISH_EXTRA=--no-budget UPDATE_PUBLISH_TOKEN=tok-123 bash "$ROOT/ci/update-publish.sh" "$F/img/ax-0.4.0.tar" 2>&1); rc=$?
+[ $rc = 0 ] && python3 -c "import json; assert len(json.load(open('$PK/update-index.json'))['entries'])==2" && ok "publish script: a second image is added to the published index" || no "second publish (rc=$rc): $out"
+n=$(grep -c 'GET /api/packages/x/generic/patronus-update/current/patronus-.*\.tar$' "$PKLOG" || true); [ "$n" = 0 ] && ok "publish script: older images are not downloaded again (only the index)" || no "downloaded $n images"
+chk "publish script: the two-image state verifies" PUB verify --dir "$PK" --pubkey "$F/rel.pub.asc"
+# an index on the host that is NOT signed by the release key is never built on
+cp "$PK/update-index.json" "$W/idx.keep"; sigasc foreign "$PK/update-index.json" "$PK/update-index.json.asc"
+out=$(env UPDATE_PUBLISH_URL="$PKURL" UPDATE_PUBKEY="$F/rel.pub.asc" UPDATE_PUBLISH_EXTRA=--no-budget UPDATE_PUBLISH_TOKEN=tok-123 bash "$ROOT/ci/update-publish.sh" "$F/img/ax-0.3.4d.tar" 2>&1); rc=$?
+[ $rc != 0 ] && has "$out" "does not verify against the release key" && ok "publish script: a published index with a foreign signature is refused, not re-signed" || no "foreign published index: rc=$rc $out"
+kill $PKPID 2>/dev/null
+
 # ============================================================ 4. the updater against a local HTTP server
 cat > "$W/srv.py" <<'PY'
 import http.server, sys, os

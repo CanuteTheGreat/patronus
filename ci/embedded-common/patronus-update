@@ -8,6 +8,7 @@
 #   patronus-update auto               what the timer runs every 5 minutes: does nothing unless the policy is In-series or All
 #                                      AND the local time is inside the owner's window at or after this device's offset AND
 #                                      tonight's attempt has not been made; policy None never touches the network
+#   patronus-update loop               the service: `auto` every 5 minutes (OpenRC supervise-daemon / systemd service)
 #   patronus-update status             the last result (status.json) in words
 #   patronus-update settings           the settings this run uses
 #   patronus-update boot-report        after a restart: did the new image stay, or did the guard put the old one back?
@@ -429,6 +430,8 @@ install) lock || { echo "another update run is active"; exit 1; }; now_opt=; any
   for a in "$@"; do case "$a" in --now) now_opt=--now;; --all-series) any=1;; esac; done; do_run install "$now_opt" "$any" ;;
 auto)
   load_settings
+  # an update that was installed: say how its first boot went (no network, whatever the policy)
+  [ -f "$PU_DIR/pending" ] && lock && { boot_report >/dev/null 2>&1; rm -rf "$PU_DIR/lock"; }
   # policy None: no network contact at all, not even a look at the clock. (The Check button still works: `check`.)
   [ "$UPDATE_POLICY" = none ] && exit 0
   detect_machine; window_load; local_clock; st_load
@@ -437,6 +440,8 @@ auto)
   [ "$LAST_ATTEMPT_DAY" = "$TODAY" ] && exit 0
   lock || exit 0
   do_run auto "" ;;
+loop) # what the service runs: every 5 minutes `auto` (which does nothing outside the owner's window / under policy None)
+  while :; do sh "$0" auto >/dev/null 2>&1; sleep "${PU_LOOP_SECS:-300}"; done ;;
 status) cmd_status ;;
 settings) load_settings; detect_machine; window_load; echo "UPDATE_TRACK=$UPDATE_TRACK"; echo "UPDATE_POLICY=$UPDATE_POLICY"; echo "UPDATE_WINDOW=$UPDATE_WINDOW_START-$UPDATE_WINDOW_END"
   echo "UPDATE_OFFSET_MIN=$W_OFF"; echo "UPDATE_RESTART_IN_WINDOW=$UPDATE_RESTART_IN_WINDOW"; echo "UPDATE_INDEX_URL=$UPDATE_INDEX_URL"; echo "MACHINE=$M_ARCH/$M_INIT/$M_TIER/$M_BOARD kind=$M_KIND installed=$INSTALLED" ;;

@@ -323,7 +323,11 @@ def cmd_publish(a):
         if os.path.exists(p):
             os.unlink(p)
         print("removed:", r)
-    cmd_verify(argparse.Namespace(dir=out, pubkey=pub, unsigned_ok=a.no_sign and not key))
+    cmd_verify(argparse.Namespace(dir=out, pubkey=pub, unsigned_ok=a.no_sign and not key, partial=a.partial))
+    for e, src, asc in staged:
+        if not any(k is e for k in dropped):
+            print("upload:", e["image"]); print("upload:", e["sig"])
+    print("upload:", INDEX); print("upload:", INDEX + ".asc")
     print(f"published {len(kept)} entries ({len(staged)} added, {len(dropped)} pruned), supported series {supported}")
 
 
@@ -338,9 +342,11 @@ def cmd_verify(a):
         if e["track"] not in TRACKS or not VERSION_RE.match(e["version"]) or e["track"] != kind_of(e["version"]):
             raise Refuse(f"bad entry {e['track']} {e['version']}")
         p = os.path.join(d, e["image"])
+        if getattr(a, "partial", False) and not os.path.exists(p):
+            continue   # --partial: files of older entries stay on the host and are not downloaded again
         if not os.path.exists(p) or os.path.getsize(p) != e["size"] or hashlib.sha256(open(p, "rb").read()).hexdigest() != e["sha256"]:
             raise Refuse(f"{e['image']} is missing or does not match its entry (size/sha256)")
-        if not os.path.exists(os.path.join(d, e["sig"])):
+        if not os.path.exists(os.path.join(d, e["sig"])) and not (getattr(a, "partial", False) and not os.path.exists(p)):
             raise Refuse(f"{e['sig']} is missing")
     print(f"verify: {len(idx['entries'])} entries, files and signatures consistent")
 
@@ -366,8 +372,11 @@ def main():
     q.add_argument("--pubkey", default="")
     q.add_argument("--no-budget", action="store_true")
     q.add_argument("--no-sign", action="store_true")
+    q.add_argument("--partial", action="store_true", help="OUT holds only the index (and .asc) of the published state, not every old image: "
+                   "entries whose file is not there are not re-checked (ci/update-publish.sh downloads only the index)")
     q = sp.add_parser("verify")
     q.add_argument("--dir", required=True)
+    q.add_argument("--partial", action="store_true")
     q.add_argument("--pubkey", default="")
     q = sp.add_parser("show")
     q.add_argument("--dir", required=True)

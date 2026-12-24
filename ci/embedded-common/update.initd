@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+description="Patronus updater: inside the owner's update window, looks for a newer signed image (nothing at all under policy None)"
+command=/usr/libexec/patronus/patronus-update
+command_args=loop
+supervisor=supervise-daemon
+respawn_delay=30
+respawn_max=0
+
+depend() {
+    need patronus-syslogd
+    after patronus-boot-logs patronus-health patronus-web
+}
