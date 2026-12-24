@@ -14,7 +14,7 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/out/target-s} CARGO_BUILD_JOBS=4
 export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_SYSROOT_DIR_mips_unknown_linux_musl=$SYS PKG_CONFIG_LIBDIR_mips_unknown_linux_musl=$SYS/usr/lib/pkgconfig:$SYS/usr/share/pkgconfig
 export CC_mips_unknown_linux_musl=$T-gcc AR_mips_unknown_linux_musl=$T-ar CFLAGS_mips_unknown_linux_musl="-Os -march=mips32r2 -msoft-float"
 export CARGO_TARGET_MIPS_UNKNOWN_LINUX_MUSL_LINKER=$T-gcc
-export CARGO_TARGET_MIPS_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-L native=/tmp/static-unwind -C force-unwind-tables=no -C link-arg=-lgcc -C target-feature=-crt-static ${SIZE_RUSTFLAGS--Zlocation-detail=none -Zmerge-functions=aggressive}"
+export CARGO_TARGET_MIPS_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-L native=/tmp/static-unwind -C force-unwind-tables=no -C link-arg=-lgcc -C target-feature=-crt-static ${SIZE_RUSTFLAGS--Zlocation-detail=none}"
 # panic = immediate-abort (2026-12-24: the UI v2/certs growth put the NOR OpenRC root over its 16 MiB budget; panic message formatting out of the binary, a panic aborts at once, panic=abort already had no unwinding): -Zpanic-immediate-abort
 # std built for size (nightly build-std feature) unless SIZE_STD= is set empty; panics lose file:line (location-detail)
 STD_FEATURES=${SIZE_STD-optimize_for_size}
