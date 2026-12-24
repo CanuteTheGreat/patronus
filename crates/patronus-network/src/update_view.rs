@@ -11,12 +11,12 @@
 
 use crate::update_channel::PACKAGE;
 use patronus_config::update_policy as up;
-use patronus_config::updates::{self, Channel, UpdateSettings};
-use patronus_config::ConfigStore;
 use patronus_config::update_policy::{
     fmt_hm, track_change_note, Entry, Index, Machine, Pick, Policy, RunStatus, Track, UpdateConfig,
     Version, NONE_WARNING,
 };
+use patronus_config::updates::{self, Channel, UpdateSettings};
+use patronus_config::ConfigStore;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -78,7 +78,8 @@ pub fn embedded_index_path() -> PathBuf {
 }
 
 fn release_value(key: &str) -> Option<String> {
-    let p = std::env::var("PATRONUS_RELEASE_FILE").unwrap_or_else(|_| "/etc/patronus-release".into());
+    let p =
+        std::env::var("PATRONUS_RELEASE_FILE").unwrap_or_else(|_| "/etc/patronus-release".into());
     let t = std::fs::read_to_string(p).ok()?;
     let pre = format!("{key}=");
     t.lines()
@@ -138,7 +139,9 @@ pub fn overlay_index(repo_location: &Path) -> Option<Index> {
         else {
             continue;
         };
-        let Some(v) = Version::parse(ver) else { continue };
+        let Some(v) = Version::parse(ver) else {
+            continue;
+        };
         if v.live {
             continue;
         }
@@ -246,7 +249,11 @@ pub fn next_run(
     let text = if mins == 0 {
         "Now: inside the window.".to_string()
     } else {
-        format!("In {} h {:02} min, at {at} (device time).", mins / 60, mins % 60)
+        format!(
+            "In {} h {:02} min, at {at} (device time).",
+            mins / 60,
+            mins % 60
+        )
     };
     (Some(mins), text)
 }
@@ -288,14 +295,11 @@ pub fn view(
         (Some(i), Some(inst)) => Some(i.pick_for(inst, cfg.track, cfg.policy, m).0),
         _ => None,
     };
-    let behind_note = pick
-        .as_ref()
-        .filter(|p| p.track_behind)
-        .and_then(|p| {
-            installed.zip(p.newest.as_deref().and_then(Version::parse)).and_then(|(i, n)| {
-                track_change_note(i, Some(&n))
-            })
-        });
+    let behind_note = pick.as_ref().filter(|p| p.track_behind).and_then(|p| {
+        installed
+            .zip(p.newest.as_deref().and_then(Version::parse))
+            .and_then(|(i, n)| track_change_note(i, Some(&n)))
+    });
     let (next_min, next_text) = next_run(cfg, embedded, now_min, today, status);
     let w = cfg.window();
     let device_start = cfg
@@ -390,7 +394,11 @@ mod tests {
 
     #[test]
     fn overlay_gives_only_tracks_that_carry_something() {
-        let d = repo(&["patronus-0.3.0.ebuild", "patronus-9999.ebuild", "metadata.xml"]);
+        let d = repo(&[
+            "patronus-0.3.0.ebuild",
+            "patronus-9999.ebuild",
+            "metadata.xml",
+        ]);
         let i = overlay_index(d.path()).unwrap();
         let t = available(Some(&i), &std_machine());
         assert_eq!(t, vec![Track::Stable], "no rc and no daily: only stable");
@@ -411,7 +419,11 @@ mod tests {
         let only_daily = repo(&["patronus-0.3.0_p202612231200.ebuild"]);
         let i = overlay_index(only_daily.path()).unwrap();
         let t = available(Some(&i), &std_machine());
-        assert_eq!(t, vec![Track::Daily], "no release yet: stable is not offered");
+        assert_eq!(
+            t,
+            vec![Track::Daily],
+            "no release yet: stable is not offered"
+        );
         assert_eq!(
             i.entries[0].date, "2026-12-23",
             "a daily build is dated by its stamp"
@@ -423,9 +435,22 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         assert!(overlay_index(d.path()).is_none());
         let cfg = UpdateConfig::new_install();
-        let x = view(&cfg, &RunStatus::default(), Some(&v("0.3.0")), None, None, &std_machine(), 600, "2026-12-23");
+        let x = view(
+            &cfg,
+            &RunStatus::default(),
+            Some(&v("0.3.0")),
+            None,
+            None,
+            &std_machine(),
+            600,
+            "2026-12-23",
+        );
         assert_eq!(x["checked"], false);
-        assert!(x["tracks"].as_array().unwrap().iter().all(|t| t["available"] == false));
+        assert!(x["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["available"] == false));
         assert_eq!(x["tracks"][0]["unavailable_note"], "Not checked yet.");
     }
 
@@ -460,20 +485,50 @@ mod tests {
         let i = overlay_index(d.path()).unwrap();
         let mut cfg = UpdateConfig::new_install();
         let st = RunStatus::default();
-        let x = view(&cfg, &st, Some(&v("0.3.0")), Some(&i), None, &std_machine(), 600, "2026-12-23");
+        let x = view(
+            &cfg,
+            &st,
+            Some(&v("0.3.0")),
+            Some(&i),
+            None,
+            &std_machine(),
+            600,
+            "2026-12-23",
+        );
         assert_eq!(x["pick"]["install"], "0.3.1");
         assert_eq!(x["pick"]["newer_series"], "0.4.0");
         assert_eq!(x["none_warning"], Value::Null);
         cfg.policy = Policy::None;
-        let x = view(&cfg, &st, Some(&v("0.3.0")), Some(&i), None, &std_machine(), 600, "2026-12-23");
+        let x = view(
+            &cfg,
+            &st,
+            Some(&v("0.3.0")),
+            Some(&i),
+            None,
+            &std_machine(),
+            600,
+            "2026-12-23",
+        );
         assert_eq!(
             x["none_warning"],
             patronus_config::update_policy::NONE_WARNING
         );
         // a track behind the installed version: nothing is downgraded, and it says so
-        let x = view(&cfg, &st, Some(&v("0.5.0")), Some(&i), None, &std_machine(), 600, "2026-12-23");
+        let x = view(
+            &cfg,
+            &st,
+            Some(&v("0.5.0")),
+            Some(&i),
+            None,
+            &std_machine(),
+            600,
+            "2026-12-23",
+        );
         assert_eq!(x["pick"]["track_behind"], true);
-        assert!(x["behind_note"].as_str().unwrap().starts_with("Staying on 0.5.0 until this track passes it (no downgrade)"));
+        assert!(x["behind_note"]
+            .as_str()
+            .unwrap()
+            .starts_with("Staying on 0.5.0 until this track passes it (no downgrade)"));
         assert!(x["tracks"][0]["behind_note"].is_string());
     }
 
@@ -495,7 +550,10 @@ mod tests {
             last_attempt_day: "d".into(),
             ..Default::default()
         };
-        assert_eq!(next_run(&cfg, false, 4 * 60, "d", &done).0, Some(23 * 60 + 40));
+        assert_eq!(
+            next_run(&cfg, false, 4 * 60, "d", &done).0,
+            Some(23 * 60 + 40)
+        );
         // none and an embedded router that may not restart: nothing is scheduled
         cfg.policy = Policy::None;
         assert_eq!(next_run(&cfg, false, 120, "d", &st).0, None);
@@ -509,7 +567,10 @@ mod tests {
     async fn the_jobs_get_the_track_as_channel_the_policy_once_chosen_and_the_manual_flag() {
         let store = ConfigStore::open_in_memory().await.unwrap();
         // an old system: channel development, never asked
-        store.save_system_config("update.channel", "development").await.unwrap();
+        store
+            .save_system_config("update.channel", "development")
+            .await
+            .unwrap();
         let s = portage_settings(&store, false).await;
         assert_eq!(s.channel, Channel::Daily, "development is daily");
         assert_eq!(s.policy, None, "never chosen: no policy masks");
@@ -520,9 +581,15 @@ mod tests {
             .await
             .unwrap();
         store.save_system_config(up::K_CHOSEN, "yes").await.unwrap();
-        store.save_system_config(up::K_TRACK, "testing").await.unwrap();
+        store
+            .save_system_config(up::K_TRACK, "testing")
+            .await
+            .unwrap();
         let s = portage_settings(&store, false).await;
-        assert_eq!((s.channel, s.policy, s.manual), (Channel::Testing, Some(Policy::InSeries), false));
+        assert_eq!(
+            (s.channel, s.policy, s.manual),
+            (Channel::Testing, Some(Policy::InSeries), false)
+        );
         let m = portage_settings(&store, true).await;
         assert!(m.manual);
         assert!(
@@ -543,13 +610,24 @@ mod tests {
         .unwrap();
         assert_eq!(up::load(&store).await.track, Track::Testing);
         // a track that is not offered (nothing synced) is refused and nothing else changes
-        let e = change_settings(&store, up::ConfigInput { track: Some("stable".into()), policy: Some("none".into()), ..Default::default() })
-            .await
-            .unwrap_err()
-            .to_string();
+        let e = change_settings(
+            &store,
+            up::ConfigInput {
+                track: Some("stable".into()),
+                policy: Some("none".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err()
+        .to_string();
         assert!(e.contains("Invalid update settings"), "{e}");
         assert_eq!(up::load(&store).await.policy, Policy::All);
         up::restore(&store, &before).await.unwrap();
-        assert_eq!(up::load(&store).await.policy, Policy::InSeries, "the undo puts the old values back");
+        assert_eq!(
+            up::load(&store).await.policy,
+            Policy::InSeries,
+            "the undo puts the old values back"
+        );
     }
 }

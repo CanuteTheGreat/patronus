@@ -138,7 +138,12 @@ impl Policy {
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().replace(['_', ' '], "-").as_str() {
+        match s
+            .trim()
+            .to_ascii_lowercase()
+            .replace(['_', ' '], "-")
+            .as_str()
+        {
             "none" | "off" | "no" | "manual" => Some(Policy::None),
             "in-series" | "inseries" | "series" | "minor" => Some(Policy::InSeries),
             "all" | "everything" => Some(Policy::All),
@@ -424,7 +429,9 @@ pub fn pick(
     }
     p.install = best_ok.map(|v| v.to_string());
     p.newer_series = best_series.map(|v| v.to_string());
-    let any_newer_series = candidates.iter().any(|c| c.series() != installed.series() && c > installed);
+    let any_newer_series = candidates
+        .iter()
+        .any(|c| c.series() != installed.series() && c > installed);
     if any_newer_series
         && !supported_series.is_empty()
         && !supported_series.iter().any(|s| *s == installed.series())
@@ -678,7 +685,8 @@ impl Window {
 
     /// A fresh random offset for this window (`rand01` in [0,1)); kept in the store afterwards.
     pub fn draw_offset(&self, rand01: f64) -> u32 {
-        ((rand01.clamp(0.0, 0.999_999) * (self.max_offset() + 1) as f64) as u32).min(self.max_offset())
+        ((rand01.clamp(0.0, 0.999_999) * (self.max_offset() + 1) as f64) as u32)
+            .min(self.max_offset())
     }
 
     /// Minutes since window start for local minute-of-day `now`, `None` when outside.
@@ -744,10 +752,30 @@ pub fn regressions(before: &Health, after: &Health) -> Vec<Regression> {
             });
         }
     };
-    flag("WAN", before.wan, after.wan, "the internet connection worked before the update and does not now");
-    flag("DNS", before.dns, after.dns, "name lookups worked before the update and do not now");
-    flag("DHCP", before.dhcp, after.dhcp, "the DHCP server worked before the update and does not now");
-    flag("Web page", before.web, after.web, "the web page answered before the update and does not now");
+    flag(
+        "WAN",
+        before.wan,
+        after.wan,
+        "the internet connection worked before the update and does not now",
+    );
+    flag(
+        "DNS",
+        before.dns,
+        after.dns,
+        "name lookups worked before the update and do not now",
+    );
+    flag(
+        "DHCP",
+        before.dhcp,
+        after.dhcp,
+        "the DHCP server worked before the update and does not now",
+    );
+    flag(
+        "Web page",
+        before.web,
+        after.web,
+        "the web page answered before the update and does not now",
+    );
     flag(
         "Firewall",
         before.firewall_loaded,
@@ -844,7 +872,8 @@ impl Default for UpdateConfig {
 
 impl UpdateConfig {
     pub fn window(&self) -> Window {
-        Window::parse(&self.window_start, &self.window_end).unwrap_or_else(|_| Window::default_window())
+        Window::parse(&self.window_start, &self.window_end)
+            .unwrap_or_else(|_| Window::default_window())
     }
 
     /// What a new install starts with.
@@ -871,10 +900,19 @@ async fn get(store: &ConfigStore, k: &str) -> Option<String> {
 pub async fn load(store: &ConfigStore) -> UpdateConfig {
     let mut c = UpdateConfig::default();
     let legacy = get(store, crate::updates::K_CHANNEL).await;
-    if let Some(t) = get(store, K_TRACK).await.or(legacy).as_deref().and_then(Track::parse) {
+    if let Some(t) = get(store, K_TRACK)
+        .await
+        .or(legacy)
+        .as_deref()
+        .and_then(Track::parse)
+    {
         c.track = t;
     }
-    if let Some(p) = get(store, K_POLICY).await.as_deref().and_then(Policy::parse) {
+    if let Some(p) = get(store, K_POLICY)
+        .await
+        .as_deref()
+        .and_then(Policy::parse)
+    {
         c.policy = p;
     }
     if let Some(s) = get(store, K_WINDOW_START).await {
@@ -916,7 +954,15 @@ pub async fn save(
 ) -> Result<Vec<(&'static str, String)>> {
     let mut raw: Vec<(&'static str, String)> = Vec::new();
     for k in KEYS.iter().chain([crate::updates::K_CHANNEL].iter()) {
-        raw.push((k, store.load_system_config(k).await.ok().flatten().unwrap_or_default()));
+        raw.push((
+            k,
+            store
+                .load_system_config(k)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+        ));
     }
     let before = raw.clone();
     let cur = load(store).await;
@@ -947,7 +993,10 @@ pub async fn save(
         set.push((K_POLICY, p.as_str().into()));
     }
     let (ws, we) = (
-        input.window_start.clone().unwrap_or(cur.window_start.clone()),
+        input
+            .window_start
+            .clone()
+            .unwrap_or(cur.window_start.clone()),
         input.window_end.clone().unwrap_or(cur.window_end.clone()),
     );
     let w = Window::parse(&ws, &we)?;
@@ -1034,24 +1083,73 @@ mod tests {
     fn policy_matrix_and_series_edges() {
         let cases = [
             // installed, candidate, none, in-series, all
-            ("0.3.1", "0.3.4", Verdict::Held, Verdict::Install, Verdict::Install),
-            ("0.3.4", "0.4.0", Verdict::Held, Verdict::NewerSeries, Verdict::Install),
-            ("1.9.2", "1.9.3", Verdict::Held, Verdict::Install, Verdict::Install),
-            ("1.9.2", "2.0.0", Verdict::Held, Verdict::NewerSeries, Verdict::Install),
-            ("1.2.0", "1.5.0", Verdict::Held, Verdict::Install, Verdict::Install),
-            ("0.3.4", "0.3.4", Verdict::NotNewer, Verdict::NotNewer, Verdict::NotNewer),
-            ("0.4.0", "0.3.9", Verdict::NotNewer, Verdict::NotNewer, Verdict::NotNewer),
+            (
+                "0.3.1",
+                "0.3.4",
+                Verdict::Held,
+                Verdict::Install,
+                Verdict::Install,
+            ),
+            (
+                "0.3.4",
+                "0.4.0",
+                Verdict::Held,
+                Verdict::NewerSeries,
+                Verdict::Install,
+            ),
+            (
+                "1.9.2",
+                "1.9.3",
+                Verdict::Held,
+                Verdict::Install,
+                Verdict::Install,
+            ),
+            (
+                "1.9.2",
+                "2.0.0",
+                Verdict::Held,
+                Verdict::NewerSeries,
+                Verdict::Install,
+            ),
+            (
+                "1.2.0",
+                "1.5.0",
+                Verdict::Held,
+                Verdict::Install,
+                Verdict::Install,
+            ),
+            (
+                "0.3.4",
+                "0.3.4",
+                Verdict::NotNewer,
+                Verdict::NotNewer,
+                Verdict::NotNewer,
+            ),
+            (
+                "0.4.0",
+                "0.3.9",
+                Verdict::NotNewer,
+                Verdict::NotNewer,
+                Verdict::NotNewer,
+            ),
         ];
         for (i, c, n, s, a) in cases {
             assert_eq!(judge(&v(i), &v(c), Policy::None), n, "{i}->{c} none");
-            assert_eq!(judge(&v(i), &v(c), Policy::InSeries), s, "{i}->{c} in-series");
+            assert_eq!(
+                judge(&v(i), &v(c), Policy::InSeries),
+                s,
+                "{i}->{c} in-series"
+            );
             assert_eq!(judge(&v(i), &v(c), Policy::All), a, "{i}->{c} all");
         }
     }
 
     #[test]
     fn pick_installs_the_newest_inside_the_series_and_shows_the_next_one() {
-        let c: Vec<Version> = ["0.3.2", "0.3.4", "0.4.0", "0.4.1"].iter().map(|s| v(s)).collect();
+        let c: Vec<Version> = ["0.3.2", "0.3.4", "0.4.0", "0.4.1"]
+            .iter()
+            .map(|s| v(s))
+            .collect();
         let p = pick(&v("0.3.1"), Policy::InSeries, &c, &[]);
         assert_eq!(p.install.as_deref(), Some("0.3.4"));
         assert_eq!(p.newer_series.as_deref(), Some("0.4.1"));
@@ -1059,7 +1157,11 @@ mod tests {
         let p = pick(&v("0.3.4"), Policy::InSeries, &c, &["0.4".into()]);
         assert_eq!(p.install, None);
         assert!(p.series_closed, "0.3 no longer listed as supported");
-        assert!(p.note.contains("0.3 gets no more fixes; 0.4 is available"), "{}", p.note);
+        assert!(
+            p.note.contains("0.3 gets no more fixes; 0.4 is available"),
+            "{}",
+            p.note
+        );
         let p = pick(&v("0.3.4"), Policy::All, &c, &[]);
         assert_eq!(p.install.as_deref(), Some("0.4.1"));
         let p = pick(&v("0.3.4"), Policy::None, &c, &[]);
@@ -1072,12 +1174,25 @@ mod tests {
         let c = vec![v("0.3.0"), v("0.3.1")];
         let p = pick(&v("0.3.4_p202612230000"), Policy::All, &c, &[]);
         assert!(p.track_behind && p.install.is_none());
-        assert!(p.note.contains("Staying on 0.3.4_p202612230000 until this track passes it (no downgrade)"), "{}", p.note);
-        assert!(track_change_note(&v("0.3.4"), Some(&v("0.3.1"))).unwrap().contains("(no downgrade)"));
+        assert!(
+            p.note.contains(
+                "Staying on 0.3.4_p202612230000 until this track passes it (no downgrade)"
+            ),
+            "{}",
+            p.note
+        );
+        assert!(track_change_note(&v("0.3.4"), Some(&v("0.3.1")))
+            .unwrap()
+            .contains("(no downgrade)"));
         assert!(track_change_note(&v("0.3.1"), Some(&v("0.3.4"))).is_none());
         // once the track passes the installed version it updates
         let c = vec![v("0.3.5")];
-        assert_eq!(pick(&v("0.3.4_p1"), Policy::InSeries, &c, &[]).install.as_deref(), Some("0.3.5"));
+        assert_eq!(
+            pick(&v("0.3.4_p1"), Policy::InSeries, &c, &[])
+                .install
+                .as_deref(),
+            Some("0.3.5")
+        );
     }
 
     fn entry(track: Track, version: &str, tier: &str, board: &str) -> Entry {
@@ -1116,7 +1231,11 @@ mod tests {
         };
         let t = idx.available_tracks(&m);
         let names: Vec<_> = t.iter().map(|t| t.track).collect();
-        assert_eq!(names, vec![Track::Stable, Track::Daily], "no empty Testing track");
+        assert_eq!(
+            names,
+            vec![Track::Stable, Track::Daily],
+            "no empty Testing track"
+        );
         assert_eq!(t[1].newest, "0.3.0_p202612230300");
         // another board sees only its own images
         let ar750 = Machine {
@@ -1138,7 +1257,10 @@ mod tests {
 
     #[test]
     fn index_parse_refuses_unknown_schema() {
-        assert!(Index::parse("{\"schema\":2,\"product\":\"p\",\"generated\":\"\",\"entries\":[]}").is_err());
+        assert!(
+            Index::parse("{\"schema\":2,\"product\":\"p\",\"generated\":\"\",\"entries\":[]}")
+                .is_err()
+        );
         assert!(Index::parse("nope").is_err());
         let i = Index::parse("{\"schema\":1,\"product\":\"patronus\",\"generated\":\"x\",\"entries\":[{\"track\":\"stable\",\"version\":\"0.3.0\",\"date\":\"2026-12-23\"}]}").unwrap();
         assert_eq!(i.entries.len(), 1);
@@ -1209,10 +1331,18 @@ mod tests {
             vpn: good.vpn.clone(),
             web: Some(false),
         };
-        let r: Vec<_> = regressions(&good, &bad).into_iter().map(|r| r.what).collect();
+        let r: Vec<_> = regressions(&good, &bad)
+            .into_iter()
+            .map(|r| r.what)
+            .collect();
         assert!(r.contains(&"WAN".to_string()) && r.contains(&"DNS".to_string()));
-        assert!(r.contains(&"Web page".to_string()) && r.contains(&"VPN ipsec1".to_string()) == false);
-        assert!(r.iter().filter(|w| *w == "Firewall").count() == 1, "rule count fell 40 -> 10");
+        assert!(
+            r.contains(&"Web page".to_string()) && r.contains(&"VPN ipsec1".to_string()) == false
+        );
+        assert!(
+            r.iter().filter(|w| *w == "Firewall").count() == 1,
+            "rule count fell 40 -> 10"
+        );
         // a thing that could not be measured is never a failure
         let none = Health::default();
         assert!(regressions(&good, &none).is_empty());
@@ -1223,9 +1353,15 @@ mod tests {
         let store = ConfigStore::open_in_memory().await.unwrap();
         // an existing system that was never asked: manual, stable
         let c = load(&store).await;
-        assert_eq!((c.track, c.policy, c.chosen), (Track::Stable, Policy::None, false));
+        assert_eq!(
+            (c.track, c.policy, c.chosen),
+            (Track::Stable, Policy::None, false)
+        );
         // the old channel migrates: development is daily
-        store.save_system_config(crate::updates::K_CHANNEL, "development").await.unwrap();
+        store
+            .save_system_config(crate::updates::K_CHANNEL, "development")
+            .await
+            .unwrap();
         assert_eq!(load(&store).await.track, Track::Daily);
         let before = save(
             &store,
@@ -1240,7 +1376,11 @@ mod tests {
         .unwrap();
         let c = load(&store).await;
         assert_eq!(c.policy, Policy::InSeries);
-        assert_eq!(c.track, Track::Daily, "setting the policy does not change the track");
+        assert_eq!(
+            c.track,
+            Track::Daily,
+            "setting the policy does not change the track"
+        );
         assert!(c.chosen && c.offset_min.is_some());
         let off = c.offset_min;
         // picking a track that does not exist is refused
@@ -1273,10 +1413,32 @@ mod tests {
         restore(&store, &before).await.unwrap();
         assert_eq!(load(&store).await.policy, Policy::None);
         // a window change re-draws an offset that no longer fits
-        save(&store, &ConfigInput { window_start: Some("03:00".into()), window_end: Some("04:00".into()), ..Default::default() }, &[], 0.99).await.unwrap();
+        save(
+            &store,
+            &ConfigInput {
+                window_start: Some("03:00".into()),
+                window_end: Some("04:00".into()),
+                ..Default::default()
+            },
+            &[],
+            0.99,
+        )
+        .await
+        .unwrap();
         let c = load(&store).await;
         assert!(c.offset_min.unwrap() <= c.window().max_offset());
-        assert!(save(&store, &ConfigInput { window_start: Some("03:00".into()), window_end: Some("03:10".into()), ..Default::default() }, &[], 0.1).await.is_err());
+        assert!(save(
+            &store,
+            &ConfigInput {
+                window_start: Some("03:00".into()),
+                window_end: Some("03:10".into()),
+                ..Default::default()
+            },
+            &[],
+            0.1
+        )
+        .await
+        .is_err());
     }
 
     #[tokio::test]
@@ -1285,7 +1447,10 @@ mod tests {
         assert_eq!(load_status(&store).await, RunStatus::default());
         let s = RunStatus {
             last_result: "rolled-back".into(),
-            regressions: vec![Regression { what: "DNS".into(), detail: "x".into() }],
+            regressions: vec![Regression {
+                what: "DNS".into(),
+                detail: "x".into(),
+            }],
             reboot_needed: true,
             ..Default::default()
         };
@@ -1300,7 +1465,10 @@ mod tests {
         let text = include_str!("../../../ci/embedded-common/tests/update-vectors.tsv");
         let mut n = 0;
         let mut bad: Vec<String> = Vec::new();
-        for line in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+        for line in text
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        {
             let f: Vec<&str> = line.split('|').collect();
             n += 1;
             match f[0] {
@@ -1329,7 +1497,8 @@ mod tests {
                         .map(|e| {
                             let mut p = e.split(':');
                             let track = Track::parse(p.next().unwrap()).unwrap();
-                            let mut en = entry(track, p.next().unwrap(), "embedded", p.next().unwrap_or(""));
+                            let mut en =
+                                entry(track, p.next().unwrap(), "embedded", p.next().unwrap_or(""));
                             en.arch = String::new();
                             en
                         })
@@ -1338,7 +1507,11 @@ mod tests {
                         schema: 1,
                         product: "patronus".into(),
                         generated: "2026-12-23T00:00:00Z".into(),
-                        supported_series: f[4].split(',').filter(|s| !s.is_empty()).map(String::from).collect(),
+                        supported_series: f[4]
+                            .split(',')
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                            .collect(),
                         entries,
                     };
                     let m = Machine {
@@ -1368,7 +1541,11 @@ mod tests {
                 other => panic!("unknown vector kind {other}"),
             }
         }
-        assert!(bad.is_empty(), "vector lines that disagree with the Rust code:\n{}", bad.join("\n"));
+        assert!(
+            bad.is_empty(),
+            "vector lines that disagree with the Rust code:\n{}",
+            bad.join("\n")
+        );
         assert!(n > 60, "vectors were read ({n})");
     }
 

@@ -2596,10 +2596,7 @@ mod tests {
             &vs(&avail),
         );
         assert!(t.is_none());
-        assert!(
-            note.contains("older") || note.contains("Nothing") || note.contains("nothing"),
-            "{note}"
-        );
+        assert!(note.contains("no downgrade"), "{note}");
         // and once the stable track passes it, updates resume
         // a daily build sits above its own release: stable has to pass it first
         let same = ["0.3.2", "0.3.3", "0.3.3_p20261222"];

@@ -583,7 +583,9 @@ pub async fn apply(
             policy: b.update_policy.clone(),
             ..Default::default()
         };
-        if let Err(e) = patronus_network::update_view::change_settings(&state.config_store, input).await {
+        if let Err(e) =
+            patronus_network::update_view::change_settings(&state.config_store, input).await
+        {
             let m = e.to_string();
             let code = if m.contains("Invalid") {
                 StatusCode::BAD_REQUEST

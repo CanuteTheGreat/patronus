@@ -673,7 +673,15 @@ pub async fn put_update_channel(
     let track_before: Vec<(&'static str, String)> = {
         let mut v = Vec::new();
         for k in [up::K_TRACK, updates::K_CHANNEL] {
-            v.push((k, store.load_system_config(k).await.ok().flatten().unwrap_or_default()));
+            v.push((
+                k,
+                store
+                    .load_system_config(k)
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default(),
+            ));
         }
         v
     };

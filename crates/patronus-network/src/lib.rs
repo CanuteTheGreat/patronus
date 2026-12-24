@@ -7,10 +7,6 @@ use patronus_core::{types::Interface, Result};
 pub use ipnetwork;
 
 pub mod acme;
-pub mod autoupdate;
-#[cfg(feature = "ha")]
-pub mod autoupdate_ha;
-pub mod health;
 pub mod acme_dns;
 pub mod acme_http;
 pub mod activity;
@@ -19,6 +15,9 @@ pub mod apnames;
 pub mod applyd;
 pub mod apsurvey;
 pub mod apwifi;
+pub mod autoupdate;
+#[cfg(feature = "ha")]
+pub mod autoupdate_ha;
 pub mod bond;
 pub mod bootguard;
 pub mod bridge;
@@ -26,6 +25,7 @@ pub mod certmgr;
 pub mod dhcp_client;
 pub mod diag;
 pub mod general;
+pub mod health;
 pub mod interfaces;
 pub mod lan;
 pub mod linkstate;

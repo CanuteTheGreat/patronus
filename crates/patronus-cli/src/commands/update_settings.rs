@@ -17,6 +17,9 @@ pub async fn run(db: Option<PathBuf>) -> anyhow::Result<()> {
     if let Some(o) = c.offset_min {
         println!("UPDATE_OFFSET_MIN={o}");
     }
-    println!("UPDATE_RESTART_IN_WINDOW={}", if c.restart_in_window { "yes" } else { "no" });
+    println!(
+        "UPDATE_RESTART_IN_WINDOW={}",
+        if c.restart_in_window { "yes" } else { "no" }
+    );
     Ok(())
 }

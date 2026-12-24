@@ -291,7 +291,10 @@ fn firewall(r: &dyn Runner) -> (Option<bool>, Option<u64>) {
     if !o.text.lines().any(|l| l.trim() == want) {
         return (Some(false), Some(0));
     }
-    let t = r.run(&["nft", "list", "table", NFT_TABLE.0, NFT_TABLE.1], &Default::default());
+    let t = r.run(
+        &["nft", "list", "table", NFT_TABLE.0, NFT_TABLE.1],
+        &Default::default(),
+    );
     let rules = (t.rc == 0).then(|| count_nft_rules(&t.text));
     (Some(true), rules)
 }

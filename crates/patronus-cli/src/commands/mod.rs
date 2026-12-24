@@ -1,10 +1,10 @@
 //! Command handlers for the Patronus CLI
 
 pub mod apply;
-pub mod autoupdate;
 pub mod applyd;
 #[cfg(feature = "wifi-ap")]
 pub mod apwifi;
+pub mod autoupdate;
 pub mod bgp;
 pub mod captiveportal;
 pub mod cert;

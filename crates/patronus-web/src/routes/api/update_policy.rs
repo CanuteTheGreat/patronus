@@ -199,7 +199,10 @@ pub async fn get_policy(State(state): State<AppState>) -> Response {
 pub fn router() -> Router<AppState> {
     Router::new()
         // the page reads and writes the full picture here
-        .route("/system/updates/settings", get(get_settings).put(put_settings))
+        .route(
+            "/system/updates/settings",
+            get(get_settings).put(put_settings),
+        )
         .route("/system/updates/policy", get(get_policy).put(put_settings))
         // the shared status shape (NAMES.md) plus what the page needs
         .route("/system/updates/status", get(get_settings))

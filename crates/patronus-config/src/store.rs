@@ -1064,11 +1064,12 @@ impl ConfigStore {
         let mut device_rows: Vec<(String, String, i64)> = Vec::new();
         if known.iter().any(|t| t == "system_config") {
             for k in DEVICE_KEYS {
-                if let Some(r) = sqlx::query("SELECT value, updated_at FROM system_config WHERE key = ?")
-                    .bind(*k)
-                    .fetch_optional(&mut *tx)
-                    .await
-                    .map_err(db_err("read device keys"))?
+                if let Some(r) =
+                    sqlx::query("SELECT value, updated_at FROM system_config WHERE key = ?")
+                        .bind(*k)
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(db_err("read device keys"))?
                 {
                     device_rows.push((
                         k.to_string(),
@@ -1410,7 +1411,9 @@ mod tests {
         assert!(!rows.contains("update.offset_min") && !rows.contains("update.status"));
         // another device: its own offset and status stay, the settings arrive
         let b = ConfigStore::open_in_memory().await.unwrap();
-        b.save_system_config("update.offset_min", "5").await.unwrap();
+        b.save_system_config("update.offset_min", "5")
+            .await
+            .unwrap();
         b.save_system_config("update.status", "{\"last_result\":\"failed\"}")
             .await
             .unwrap();

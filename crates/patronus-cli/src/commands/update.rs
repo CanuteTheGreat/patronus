@@ -42,12 +42,20 @@ pub async fn channel(
     if change {
         // the channel is the track now (development = daily)
         let track_before = (
-            store.load_system_config(up::K_TRACK).await?.unwrap_or_default(),
-            store.load_system_config(updates::K_CHANNEL).await?.unwrap_or_default(),
+            store
+                .load_system_config(up::K_TRACK)
+                .await?
+                .unwrap_or_default(),
+            store
+                .load_system_config(updates::K_CHANNEL)
+                .await?
+                .unwrap_or_default(),
         );
         if let Some(c) = &set {
             let t = Track::parse(c).ok_or_else(|| {
-                anyhow::anyhow!("Invalid update settings: unknown channel '{c}' (stable, testing or daily)")
+                anyhow::anyhow!(
+                    "Invalid update settings: unknown channel '{c}' (stable, testing or daily)"
+                )
             })?;
             store.save_system_config(up::K_TRACK, t.as_str()).await?;
             store.save_system_config(updates::K_CHANNEL, "").await?;
@@ -69,8 +77,12 @@ pub async fn channel(
                 &patronus_network::update_channel::PortagePaths::default(),
             ) {
                 updates::restore(&store, &before).await?;
-                store.save_system_config(up::K_TRACK, &track_before.0).await?;
-                store.save_system_config(updates::K_CHANNEL, &track_before.1).await?;
+                store
+                    .save_system_config(up::K_TRACK, &track_before.0)
+                    .await?;
+                store
+                    .save_system_config(updates::K_CHANNEL, &track_before.1)
+                    .await?;
                 anyhow::bail!("writing Portage's configuration failed, nothing changed: {e}");
             }
         }
@@ -252,7 +264,11 @@ fn print_settings_view(v: &Value) {
     if v["embedded"] == true {
         println!(
             "Restart in the window: {}",
-            if s["restart_in_window"] == true { "allowed" } else { "not allowed (updates are shown, not installed)" }
+            if s["restart_in_window"] == true {
+                "allowed"
+            } else {
+                "not allowed (updates are shown, not installed)"
+            }
         );
     }
     println!(
@@ -315,9 +331,9 @@ pub async fn set(
     let (ws, we) = match window.as_deref() {
         None => (None, None),
         Some(w) => {
-            let (a, b) = w
-                .split_once('-')
-                .ok_or_else(|| anyhow::anyhow!("Invalid window '{w}': use HH:MM-HH:MM, for example 03:00-05:00"))?;
+            let (a, b) = w.split_once('-').ok_or_else(|| {
+                anyhow::anyhow!("Invalid window '{w}': use HH:MM-HH:MM, for example 03:00-05:00")
+            })?;
             (Some(a.trim().to_string()), Some(b.trim().to_string()))
         }
     };
@@ -370,7 +386,10 @@ pub async fn full_status(db: Option<&Path>) -> anyhow::Result<()> {
     let v = view(&store).await;
     print_settings_view(&v);
     match v["installed"]["version"].as_str() {
-        Some(i) => println!("Installed: {i} (series {})", v["installed"]["series"].as_str().unwrap_or("")),
+        Some(i) => println!(
+            "Installed: {i} (series {})",
+            v["installed"]["series"].as_str().unwrap_or("")
+        ),
         None => println!("Installed: unknown"),
     }
     if let Some(n) = v["pick"]["note"].as_str() {
@@ -382,7 +401,10 @@ pub async fn full_status(db: Option<&Path>) -> anyhow::Result<()> {
         }
     }
     let st = &v["status"];
-    println!("Last check:   {}", when(st["last_check"].as_i64().unwrap_or(0)));
+    println!(
+        "Last check:   {}",
+        when(st["last_check"].as_i64().unwrap_or(0))
+    );
     println!(
         "Last result:  {}{}",
         st["last_result"].as_str().unwrap_or("none"),
@@ -402,8 +424,16 @@ pub async fn full_status(db: Option<&Path>) -> anyhow::Result<()> {
     println!("Next run:     {}", st["next_run"].as_str().unwrap_or(""));
     println!(
         "{} needed: {}",
-        if st["reboot_word"] == "restart" { "Restart" } else { "Reboot" },
-        if st["reboot_needed"] == true { "yes" } else { "no" }
+        if st["reboot_word"] == "restart" {
+            "Restart"
+        } else {
+            "Reboot"
+        },
+        if st["reboot_needed"] == true {
+            "yes"
+        } else {
+            "no"
+        }
     );
     println!();
     status()
