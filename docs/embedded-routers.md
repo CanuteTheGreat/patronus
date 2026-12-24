@@ -475,16 +475,17 @@ Measured by building both commits with unstripped binaries (`nm -S`, per crate a
 6. squashfs: the NOR root already uses 1 MiB xz blocks. xz BCJ filters do not exist for MIPS in the kernel's squashfs decoder, so there is no
    code filter to add; zstd is worse than xz on this data.
 
-**Numbers (OpenRC NOR root, kernel 3008, settings 1024, erase blocks of 64 KiB).** With the autoupdate branch merged in (its updater costs
-+64 KiB, 46 KB of scripts and the policy code; NOR is not offered updates anyway, see below):
+**Numbers (OpenRC NOR root, kernel 3008, settings 1024, erase blocks of 64 KiB).** The autoupdate branch's updater costs
+about +128 KiB (46 KB of scripts and the policy code; NOR is not offered updates anyway, see below):
 
 | build | root KiB | free KiB |
 |---|---|---|
 | green 2026-12-23 `e7df7a22` | 11712 | 256 |
 | red 2026-12-24 `7a2e39d4` (main) | 12032 | -64 |
 | main + autoupdate-20261223 | 12096 | -128 |
-| this branch + autoupdate-20261223 (measured 2026-12-24) | 11328 | 640 |
-| this branch alone (measured 2026-12-24, QEMU bundle build) | 11200 | 768 |
+| main at the time of landing, unchanged | 12224 | -256 |
+| this branch alone (measured 2026-12-24) | 11328 | 640 |
+| this branch + autoupdate-20261223 (measured 2026-12-24) | 11456 | 512 |
 
 **Updater / second slot (branch autoupdate-20261223).** A second root slot cannot exist on the 16 MiB NOR (one 11.4 MiB root already uses most of the
 firmware partition) and the NOR root has no `gpgv` (it would cost 576 KiB), so the updater is "unverified, informational" there and never installs: NOR
