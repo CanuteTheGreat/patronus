@@ -110,7 +110,15 @@ pub fn router() -> Router<AppState> {
 }
 
 /// The page (`/activity`): a static shell, the data comes from the API.
-pub async fn page(_user: AuthUser) -> Response {
+pub async fn page(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+    user: AuthUser,
+) -> Response {
+    if crate::ui2::wants(&state, &headers, &uri, Some(&user.session)).await {
+        return axum::response::Redirect::to("/system/diagnostics#router").into_response();
+    }
     super::super::pages::render(
         &crate::templates::ActivityTemplate { page: "activity" },
         "activity",
