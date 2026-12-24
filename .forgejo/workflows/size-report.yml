@@ -1,0 +1,49 @@
+name: Size report (web UI and embedded tier)
+
+# Every push that touches the web UI or the embedded tier gets a size report on ITS branch (owner 2026-12-24: growth must show where it is
+# caused, not at 02:45 in the nightly "NOR tier size budget"). Cheap: no build, only the files of the commit and its base (ci/size-report.py,
+# budget in ci/size-budget.json and profiles/hw/ath79-gl-ar750s.toml). It fails only for what is certain without a build (a forbidden feature in the
+# NOR feature list, an asset group over its cap); an estimated overrun is a warning. The real gate stays the nightly NOR job.
+on:
+  push:
+    paths:
+      - 'crates/patronus-web/**'
+      - 'crates/patronus-network/src/lib.rs'
+      - 'crates/patronus-firewall/src/lib.rs'
+      - 'crates/patronus-config/src/lib.rs'
+      - 'crates/patronus-cli/**'
+      - 'ci/embedded-mips/**'
+      - 'ci/embedded-common/**'
+      - 'ci/embedded-aarch64/**'
+      - 'ci/size-report.py'
+      - 'ci/size-budget.json'
+      - 'profiles/hw/**'
+      - '.forgejo/workflows/size-report.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: "latest:${{ github.workflow }}@${{ github.ref }}"
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  size-report:
+    name: Size report (assets, router feature lists, new always-built modules, NOR budget)
+    runs-on: linux-any
+    timeout-minutes: 10
+    container:
+      image: catthehacker/ubuntu:act-latest
+      options: --memory 512m --memory-swap 512m --cpus 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Report
+        run: |
+          git fetch -q origin main:refs/remotes/origin/main || true
+          BASE=""
+          # on main itself compare with the commit before the push
+          if [ "${{ github.ref }}" = "refs/heads/main" ] && [ -n "${{ github.event.before }}" ]; then BASE="--base ${{ github.event.before }}"; fi
+          python3 ci/size-report.py $BASE

@@ -64,17 +64,6 @@ rm -f "$R"/usr/lib/libgmpxx.so* "$R"/usr/lib/*.o
 while read -r f; do [ -n "$f" ] && rm -rf "$R"/$f; done < "$HERE/prune.txt"
 # NOR-only tier: no NAND and no UBI (early/patronus-flash take the UBI paths only when /dev/ubi0 exists), so the mtd-utils UBI/NAND tools are dead weight in the 16 MiB budget
 [ -z "${NOR_PROFILE:-}" ] || while read -r f; do [ -n "$f" ] && rm -rf "$R"/$f; done < "$HERE/prune-nor.txt"
-# non-loadable junk in the prebuilt ELF files: MIPS `.pdr` procedure tables (320 KiB in etphonehome alone), `.mdebug`, `.comment`.
-# Only files that carry one are rewritten, and only non-loadable sections are removed.
-OBJCOPY=$(command -v mips-unknown-linux-musl-objcopy || command -v objcopy || true)
-READELF=$(command -v mips-unknown-linux-musl-readelf || command -v readelf || true)
-if [ -n "$OBJCOPY" ] && [ -n "$READELF" ]; then
-  while IFS= read -r f; do
-    [ "$(head -c4 "$f" | od -An -c | tr -d ' ')" = '177ELF' ] || continue
-    secs=$("$READELF" -SW "$f" 2>/dev/null) || continue
-    case "$secs" in *' .pdr '*|*' .mdebug.abi32 '*) "$OBJCOPY" -R .pdr -R .mdebug.abi32 -R .comment "$f" ;; esac
-  done < <(find "$R" -type f -size +8k \( -perm -u+x -o -name '*.so*' \))
-fi
 # time zones (System > General on the router role takes a zoneinfo name): the build host's zoneinfo database, only the regions in ZONEINFO_DIRS
 # (about 100 KiB in the squashfs; hard links are kept). ZONEINFO_SRC = where it is, ZONEINFO=0 = a root without time zones (the page then says so)
 if [ "${ZONEINFO:-1}" != 0 ]; then ZI=${ZONEINFO_SRC:-/usr/share/zoneinfo}
@@ -270,6 +259,17 @@ KERNEL=$HW_KERNEL_LABEL $KV (stock)
 KERNELS=$KERNELS
 EOF
 chmod 755 "$R"; chmod 1777 "$R/tmp"
+# non-loadable junk in the prebuilt ELF files: MIPS `.pdr` procedure tables (320 KiB in etphonehome alone), `.mdebug`, `.comment`.
+# Only files that carry one are rewritten, and only non-loadable sections are removed.
+OBJCOPY=$(command -v mips-unknown-linux-musl-objcopy || command -v objcopy || true)
+READELF=$(command -v mips-unknown-linux-musl-readelf || command -v readelf || true)
+if [ -n "$OBJCOPY" ] && [ -n "$READELF" ]; then
+  while IFS= read -r f; do
+    [ "$(head -c4 "$f" | od -An -c | tr -d ' ')" = '177ELF' ] || continue
+    secs=$("$READELF" -SW "$f" 2>/dev/null) || continue
+    case "$secs" in *' .pdr '*|*' .mdebug.abi32 '*) "$OBJCOPY" -R .pdr -R .mdebug.abi32 -R .comment "$f" ;; esac
+  done < <(find "$R" -type f -size +8k \( -perm -u+x -o -name '*.so*' \))
+fi
 REQUIRED_KERNELS="$KV ${REQUIRED_KERNELS:-}" "$HERE/check-rootfs.sh" "$R"
 P=(-p "/dev/console c 600 0 0 5 1" -p "/dev/null c 666 0 0 1 3" -p "/dev/ttyS0 c 600 0 0 4 64")
 # NOR tier: 1 MiB xz blocks (5.5 % smaller than 256 KiB, measured: what makes the systemd variant fit 16 MiB NOR; a few MB

@@ -1,0 +1,26 @@
+{
+ "nor": {
+  "goal_free_kib": 600,
+  "last_measured": {
+   "kernel_kib": 3008,
+   "root_kib": 11712,
+   "date": "2026-12-23",
+   "sha": "e7df7a22 (nightly, green, before the certificate manager)"
+  }
+ },
+ "nor_forbidden_features": [
+  "ui-v2",
+  "certs",
+  "vpn-ipsec",
+  "vpn-openvpn",
+  "ha",
+  "intrusion-detection"
+ ],
+ "asset_caps_kib": {
+  "crates/patronus-web/templates": 1100,
+  "crates/patronus-web/static": 300
+ },
+ "gated_inside": [
+  "ui2"
+ ]
+}

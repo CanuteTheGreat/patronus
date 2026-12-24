@@ -143,3 +143,4 @@ usr/bin/rename
 usr/bin/look
 usr/share/zsh
 usr/share/nftables
+usr/lib/libpsx.so*
