@@ -470,7 +470,7 @@ Measured by building both commits with unstripped binaries (`nm -S`, per crate a
 4. Util-linux/iproute2 programs the product never runs and that busybox covers or that nothing calls (`genl nstat uuidgen getcap setcap getpcaps
    swapon swapoff mkswap fstrim losetup blkdiscard eject`), plus the orphaned `libnl-route-3`, `libuuid`, `libpsx` (`prune.txt`, every variant;
    `readelf -d` NEEDED checked on the OpenRC and the systemd root).
-5. NOR root only (`prune-nor.txt`): busybox `mount umount mountpoint blkid findfs hwclock hexdump ionice` replace util-linux (the applet-link loop in
+5. NOR root only (`prune-nor.txt`): busybox `mount umount mountpoint blkid findfs hwclock hexdump ionice renice` replace util-linux, and 19 util-linux extras nothing calls (`choom colcrt colrm copyfilerange enosys exch fadvise getino isosize namei setpgid waitpid whereis addpart delpart ldattach readprofile rtcwake fsfreeze`) go (the applet-link loop in
    `assemble.sh` takes over), so `libmount`/`libblkid` (215 KiB) go too. The NAND images keep util-linux. Proven by booting the NOR root in QEMU (below).
 6. squashfs: the NOR root already uses 1 MiB xz blocks. xz BCJ filters do not exist for MIPS in the kernel's squashfs decoder, so there is no
    code filter to add; zstd is worse than xz on this data.
