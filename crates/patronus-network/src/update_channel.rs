@@ -233,6 +233,11 @@ fn ensure_dir(p: &Path) -> Result<()> {
 pub fn apply(s: &UpdateSettings, paths: &PortagePaths) -> Result<Value> {
     s.validate()?;
     let pre = masked_atoms(Path::new(&s.repo_location), s.channel);
+    // The repos.conf entry names this directory. A router whose overlay was never synced has none,
+    // and Portage (and the Packages page's readiness check) then refuse EVERY install, ::gentoo ones
+    // included. An empty directory is a valid, not-yet-synced repository; the first sync fills it.
+    std::fs::create_dir_all(&s.repo_location)
+        .map_err(|e| Error::Config(format!("{}: {e}", s.repo_location)))?;
     let mut written = Vec::new();
     let mut removed = Vec::new();
     let mut files = render(s, arch_keyword(), &pre);
@@ -554,5 +559,22 @@ mod tests {
             got.contains("0.3.0_p202612231200") && !got.contains("rc1"),
             "{got}"
         );
+    }
+
+    #[test]
+    fn apply_creates_the_unsynced_overlay_directory() {
+        // a router whose overlay was never synced: the repos.conf entry must not name a path that
+        // does not exist, or every package install is refused ("not synced yet")
+        let t = tempfile::tempdir().unwrap();
+        let repo = t.path().join("var/db/repos/patronus");
+        let etc = t.path().join("etc/portage");
+        let paths = PortagePaths {
+            etc_portage: etc.clone(),
+        };
+        assert!(!repo.exists());
+        apply(&settings(Channel::Stable, &repo), &paths).unwrap();
+        assert!(repo.is_dir());
+        let conf = std::fs::read_to_string(etc.join("repos.conf/patronus.conf")).unwrap();
+        assert!(conf.contains(&format!("location = {}", repo.display())));
     }
 }
