@@ -35,10 +35,19 @@ def check(name, ok, detail=""):
         failures.append(name)
 
 
-def shot(page, name):
+def shot(page, name, height=2300):
+    """The page scrolls inside the shell, so show it all by making the window tall for the picture."""
     if SHOTS:
         os.makedirs(SHOTS, exist_ok=True)
-        page.screenshot(path=os.path.join(SHOTS, name + ".png"), full_page=True)
+        w = page.viewport_size["width"]
+        h0 = page.viewport_size["height"]
+        page.set_viewport_size({"width": w, "height": height})
+        # the tall window is only for the picture: leave out the phone tab bar and the build line under the shell
+        page.evaluate("""() => { const t = document.getElementById('tabbar'); if (t) t.style.display = 'none';
+            for (const e of document.body.children) { if ((e.innerText || '').trim().startsWith('Patronus ') && !e.querySelector('#main')) e.style.display = 'none'; } }""")
+        page.wait_for_timeout(400)
+        page.screenshot(path=os.path.join(SHOTS, name + ".png"))
+        page.set_viewport_size({"width": w, "height": h0})
 
 
 def ready(page):
@@ -84,6 +93,10 @@ def save_and_settle(page):
     open_page(page)
 
 
+def text_now(page):
+    return page.inner_text("#main")
+
+
 def run(pw, name):
     b = getattr(pw, name).launch()
     ctx = b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900})
@@ -93,6 +106,7 @@ def run(pw, name):
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" and "favicon" not in m.text and "Failed to load resource" not in m.text else None)
     page.on("dialog", lambda d: d.dismiss())
     login(page, USER, PASSWORD)
+    api(page, "PUT", "/api/system/updates/policy", {"track": "stable", "updates": "none", "window_start": "03:00", "window_end": "05:00"})  # a known start, whichever browser ran before
     open_page(page)
     text = page.inner_text("#main")
     check("page loads without a script error", not errors, errors)
@@ -155,16 +169,19 @@ def run(pw, name):
     rb = page.locator("[data-testid=rolled-back]")
     check("The rolled-back report is there and names what got worse",
           rb.count() == 1 and "rolled back" in rb.inner_text() and "DNS" in rb.inner_text(), rb.all_inner_texts())
-    check("The buttons Check now and Update now exist", page.locator("[data-testid=check-now]").count() == 1 and page.locator("text=Update now").count() >= 1)
+    if api(page, "GET", "/api/system/updates/settings")["data"]["portage"]:
+        check("The buttons Check now and Update now exist", page.locator("[data-testid=check-now]").count() == 1 and page.locator("[data-testid=install-patronus]").count() == 1)
+    else:  # a box without Portage: the page says so instead of offering buttons that cannot work
+        check("Without Portage the page says it cannot update from here, and offers no dead buttons", "no package manager" in text_now(page) and page.locator("[data-testid=check-now]").count() == 0)
     shot(page, "updates-desktop")
 
     # 5. an operator may look, not save
     pwd = "Oper-Passw0rd-" + str(os.getpid())
-    made = api(page, "POST", "/api/system/users", {"username": "e2e-operator", "password": pwd, "role": "operator"})
+    made = api(page, "POST", "/api/system/users", {"username": "e2e-op-" + name, "password": pwd, "role": "operator"})
     if made["status"] in (200, 201):
         ctx2 = b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900})
         p2 = ctx2.new_page()
-        login(p2, "e2e-operator", pwd)
+        login(p2, "e2e-op-" + name, pwd)
         open_page(p2)
         check("A read-only account sees the page but Save is disabled", p2.is_disabled("[data-testid=save-settings]"))
         r = api(p2, "PUT", "/api/system/updates/policy", {"updates": "none"})
@@ -182,7 +199,15 @@ def run(pw, name):
     over = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
     check("Phone (390 px): no sideways scroll", over <= 0, over)
     check("Phone: the controls are all there", page.locator("[data-testid=track-stable]").count() == 1 and page.locator("[data-testid=window-start]").count() == 1)
-    shot(page, "updates-phone")
+    ctx.close()
+    # the pictures: the top of the page, then the window settings (the shell scrolls inside the page)
+    ctx = b.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844}, device_scale_factor=2)
+    page = ctx.new_page()
+    login(page, USER, PASSWORD)
+    open_page(page)
+    if SHOTS:
+        os.makedirs(SHOTS, exist_ok=True)
+        page.screenshot(path=os.path.join(SHOTS, "updates-phone.png"))
     ctx.close()
     b.close()
 
