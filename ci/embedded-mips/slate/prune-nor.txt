@@ -28,3 +28,12 @@ usr/sbin/ldattach
 usr/sbin/readprofile
 usr/sbin/rtcwake
 sbin/fsfreeze
+usr/bin/ipcs
+usr/bin/ipcrm
+usr/bin/chrt
+usr/bin/nsenter
+usr/bin/unshare
+usr/bin/setarch
+usr/bin/taskset
+sbin/blockdev
+sbin/ctrlaltdel
