@@ -59,7 +59,8 @@ case "$*" in
   *--usepkgonly*)
     die rollback_emerge
     to="${last#*patronus-}"
-    rm -rf "$V"/-MERGING-*; for d in "$V"/patronus-[0-9]*; do rm -rf "$d"; done
+    # like the real Portage: a -MERGING- directory of ANOTHER version is not its business
+    for d in "$V"/patronus-[0-9]*; do rm -rf "$d"; done
     mkdir -p "$V/patronus-$to"; echo "$to" > "$R/usr/bin/patronus-version"
     echo "1: ::: completed emerge (1 of 1) net-firewall/patronus-$to to /" >> "$R/var/log/emerge.log"
     echo "restored $to from the binary package"
@@ -103,7 +104,10 @@ esac
 esac
 "#,
     ),
-    ("ping", r#"[ -n "$FAKE_WAN_DOWN" ] && exit 1; echo "1 received"; exit 0"#),
+    (
+        "ping",
+        r#"[ -n "$FAKE_WAN_DOWN" ] && exit 1; echo "1 received"; exit 0"#,
+    ),
     (
         "rc-service",
         r#"case "$2" in
@@ -128,7 +132,11 @@ struct H {
 impl H {
     async fn new(policy: &str) -> H {
         let dir = tempfile::tempdir().unwrap();
-        let (bin, fake, root) = (dir.path().join("bin"), dir.path().join("fake"), dir.path().join("root"));
+        let (bin, fake, root) = (
+            dir.path().join("bin"),
+            dir.path().join("fake"),
+            dir.path().join("root"),
+        );
         for d in [&bin, &fake] {
             std::fs::create_dir_all(d).unwrap();
         }
@@ -159,17 +167,31 @@ impl H {
             std::fs::write(ov.join(format!("patronus-{v}.ebuild")), "").unwrap();
         }
         let db = root.join("var/lib/patronus/config.db");
-        let h = H { dir, bin, fake, root, db };
-        h.set(&[("update.policy", policy), ("update.track", "stable"), ("update.offset_min", "0"), ("update.chosen", "yes")])
-            .await;
+        let h = H {
+            dir,
+            bin,
+            fake,
+            root,
+            db,
+        };
+        h.set(&[
+            ("update.policy", policy),
+            ("update.track", "stable"),
+            ("update.offset_min", "0"),
+            ("update.chosen", "yes"),
+        ])
+        .await;
         h
     }
 
     async fn set(&self, kv: &[(&str, &str)]) {
         let st = ConfigStore::open(&self.db).await.unwrap();
-        st.save_system_config("update.repo_location", &self.dir.path().join("overlay").to_string_lossy())
-            .await
-            .unwrap();
+        st.save_system_config(
+            "update.repo_location",
+            &self.dir.path().join("overlay").to_string_lossy(),
+        )
+        .await
+        .unwrap();
         for (k, v) in kv {
             st.save_system_config(k, v).await.unwrap();
         }
@@ -234,19 +256,29 @@ impl H {
     }
 
     fn journal(&self) -> bool {
-        self.root.join("var/lib/patronus/autoupdate/run.json").exists()
+        self.root
+            .join("var/lib/patronus/autoupdate/run.json")
+            .exists()
     }
 
     /// The machine is whole: exactly one installed version, no merge directory, the program file matches.
     fn assert_consistent(&self, want: &str) {
-        assert_eq!(self.installed(), vec![format!("patronus-{want}")], "package database");
+        assert_eq!(
+            self.installed(),
+            vec![format!("patronus-{want}")],
+            "package database"
+        );
         assert_eq!(self.program(), want, "program file");
         assert!(!self.journal(), "journal left behind");
     }
 }
 
 fn text(o: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
 }
 
 fn killed(o: &Output) -> bool {
@@ -266,11 +298,22 @@ async fn a_good_update_in_the_window() {
     assert!(o.status.success(), "{}", text(&o));
     h.assert_consistent("0.4.0");
     let st = h.status().await;
-    assert_eq!((st.last_result.as_str(), st.to_version.as_str()), ("updated", "0.4.0"), "{st:?}");
+    assert_eq!(
+        (st.last_result.as_str(), st.to_version.as_str()),
+        ("updated", "0.4.0"),
+        "{st:?}"
+    );
     let c = h.calls();
-    assert!(c.contains("patronus-be snapshot pre-upgrade-autoupdate-"), "{c}");
+    assert!(
+        c.contains("patronus-be snapshot pre-upgrade-autoupdate-"),
+        "{c}"
+    );
     assert!(c.find("snapshot").unwrap() < c.find("quickpkg").unwrap());
-    assert!(c.find("quickpkg").unwrap() < c.find("emerge --ask=n --color=n --nospinner --quiet-build=y --oneshot").unwrap());
+    assert!(
+        c.find("quickpkg").unwrap()
+            < c.find("emerge --ask=n --color=n --nospinner --quiet-build=y --oneshot")
+                .unwrap()
+    );
     // same night again: nothing at all
     std::fs::remove_file(h.fake.join("calls.log")).unwrap();
     h.run(NIGHT2, &[]);
@@ -315,11 +358,20 @@ async fn outside_the_window_and_before_the_offset_nothing_happens() {
 async fn a_broken_new_version_goes_back_by_itself() {
     let h = H::new("all").await;
     let o = h.run(NIGHT, &[("FAKE_BROKEN", "0.4.0")]);
-    assert_eq!(o.status.code(), Some(1), "rolled back is reported to the unit: {}", text(&o));
+    assert_eq!(
+        o.status.code(),
+        Some(1),
+        "rolled back is reported to the unit: {}",
+        text(&o)
+    );
     h.assert_consistent("0.3.1");
     let st = h.status().await;
     assert_eq!(st.last_result, "rolled-back", "{st:?}");
-    assert!(st.regressions.iter().any(|r| r.what == "Firewall"), "{:?}", st.regressions);
+    assert!(
+        st.regressions.iter().any(|r| r.what == "Firewall"),
+        "{:?}",
+        st.regressions
+    );
     assert!(h.calls().contains("--usepkgonly"));
     assert!(!h.calls().contains("reboot"));
 }
@@ -350,7 +402,11 @@ async fn no_snapshot_no_update() {
     h.run(NIGHT, &[]);
     h.assert_consistent("0.3.1");
     assert_eq!(h.status().await.last_result, "skipped");
-    assert!(!h.calls().contains("emaint") && !h.calls().contains("emerge"), "{}", h.calls());
+    assert!(
+        !h.calls().contains("emaint") && !h.calls().contains("emerge"),
+        "{}",
+        h.calls()
+    );
 }
 
 #[tokio::test]
@@ -367,7 +423,10 @@ async fn a_full_disk_is_refused() {
 #[tokio::test]
 async fn a_failed_sync_is_retried_and_recorded() {
     let h = H::new("all").await;
-    h.run(NIGHT, &[("FAKE_SYNC_RC", "1"), ("PATRONUS_AU_SYNC_RETRIES", "2")]);
+    h.run(
+        NIGHT,
+        &[("FAKE_SYNC_RC", "1"), ("PATRONUS_AU_SYNC_RETRIES", "2")],
+    );
     assert_eq!(h.calls().matches("emaint").count(), 3);
     assert_eq!(h.status().await.last_result, "failed");
     h.assert_consistent("0.3.1");
@@ -377,13 +436,26 @@ async fn a_failed_sync_is_retried_and_recorded() {
 async fn a_stalled_emerge_is_killed_and_the_half_install_is_undone() {
     let h = H::new("all").await;
     let t = std::time::Instant::now();
-    let o = h.run(NIGHT, &[("FAKE_EMERGE_HANG", "1"), ("PATRONUS_AU_STALL_SECS", "2")]);
-    assert!(t.elapsed().as_secs() < 120, "the stall detector must end a hung emerge");
+    let o = h.run(
+        NIGHT,
+        &[("FAKE_EMERGE_HANG", "1"), ("PATRONUS_AU_STALL_SECS", "2")],
+    );
+    assert!(
+        t.elapsed().as_secs() < 120,
+        "the stall detector must end a hung emerge"
+    );
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     h.assert_consistent("0.3.1");
     assert_eq!(h.status().await.last_result, "rolled-back");
-    let log = std::fs::read_dir(h.root.join("var/log/patronus-autoupdate")).unwrap().flatten().next().unwrap().path();
-    assert!(std::fs::read_to_string(log).unwrap().contains("stall detector"));
+    let log = std::fs::read_dir(h.root.join("var/log/patronus-autoupdate"))
+        .unwrap()
+        .flatten()
+        .next()
+        .unwrap()
+        .path();
+    assert!(std::fs::read_to_string(log)
+        .unwrap()
+        .contains("stall detector"));
 }
 
 #[tokio::test]
@@ -408,7 +480,8 @@ async fn a_leftover_lock_file_is_not_a_stale_lock_but_a_held_one_is_respected() 
     let h = H::new("all").await;
     std::fs::create_dir_all(h.root.join("run/lock")).unwrap();
     let f = std::fs::File::create(h.root.join("run/lock/patronus-autoupdate.lock")).unwrap();
-    let _held = nix::fcntl::Flock::lock(f, nix::fcntl::FlockArg::LockExclusiveNonblock).unwrap();
+    f.try_lock().unwrap(); // flock(2), held until `f` is dropped at the end of the test
+    let _held = f;
     h.run(NIGHT, &[]);
     assert_eq!(h.calls(), "");
 }
@@ -419,7 +492,12 @@ async fn power_cut(at: &str, extra: &[(&str, &str)]) -> H {
     let mut env: Vec<(&str, &str)> = vec![("FAKE_DIE_AT", at)];
     env.extend_from_slice(extra);
     let o = h.run(NIGHT, &env);
-    assert!(killed(&o), "the engine should have been killed at {at}: {} / {:?}", text(&o), o.status);
+    assert!(
+        killed(&o),
+        "the engine should have been killed at {at}: {} / {:?}",
+        text(&o),
+        o.status
+    );
     assert!(h.fake.join("died").exists());
     h
 }
@@ -445,7 +523,11 @@ async fn power_cut_before_the_install_leaves_the_machine_alone_and_retries_in_th
 impl H {
     /// Before the recovery run: installed set is the old version only.
     fn assert_consistent_but_journal(&self, want: &str, at: &str) {
-        assert_eq!(self.installed(), vec![format!("patronus-{want}")], "{at}: package database");
+        assert_eq!(
+            self.installed(),
+            vec![format!("patronus-{want}")],
+            "{at}: package database"
+        );
         assert_eq!(self.program(), want, "{at}: program file");
     }
 }
@@ -454,7 +536,11 @@ impl H {
 async fn power_cut_in_the_middle_of_the_merge_is_rolled_back() {
     let h = power_cut("emerge_mid", &[]).await;
     // what the kill left: a merge directory and both a new partial file and the old vdb entry
-    assert!(h.installed().iter().any(|n| n.starts_with("-MERGING-")), "{:?}", h.installed());
+    assert!(
+        h.installed().iter().any(|n| n.starts_with("-MERGING-")),
+        "{:?}",
+        h.installed()
+    );
     assert!(h.journal());
     let o = h.run("2026-12-24 09:00", &[]);
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
@@ -490,7 +576,10 @@ async fn power_cut_after_the_merge_with_a_broken_version_is_rolled_back_on_recov
 #[tokio::test]
 async fn power_cut_during_the_rollback_itself_is_finished_by_the_next_run() {
     let h = H::new("all").await;
-    let o = h.run(NIGHT, &[("FAKE_BROKEN", "0.4.0"), ("FAKE_DIE_AT", "rollback_emerge")]);
+    let o = h.run(
+        NIGHT,
+        &[("FAKE_BROKEN", "0.4.0"), ("FAKE_DIE_AT", "rollback_emerge")],
+    );
     assert!(killed(&o), "{}", text(&o));
     assert!(h.journal());
     let o = h.run("2026-12-24 09:00", &[("FAKE_BROKEN", "0.4.0")]);

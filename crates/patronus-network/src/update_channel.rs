@@ -130,9 +130,9 @@ pub fn render(
     }
     let kw = match s.channel {
         // releases are ~arch before 1.0; the accounts carry no keywords
-        Channel::Stable | Channel::Testing | Channel::Daily => format!(
-            "{HEADER}{PACKAGE} ~{arch}\nacct-user/patronus **\nacct-group/patronus **\n"
-        ),
+        Channel::Stable | Channel::Testing | Channel::Daily => {
+            format!("{HEADER}{PACKAGE} ~{arch}\nacct-user/patronus **\nacct-group/patronus **\n")
+        }
     };
     let mask = format!("{HEADER}={PACKAGE}-9999\n");
     let pre = match s.channel {
@@ -166,7 +166,9 @@ pub fn installed_version() -> Option<Version> {
     let vdb = std::env::var_os("PATRONUS_VDB")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/var/db/pkg"));
-    std::fs::read_dir(vdb.join(PACKAGE))
+    // /var/db/pkg/net-firewall/patronus-0.3.1 (a directory per installed version; other packages of
+    // the category, patronus-installer-..., do not parse as a version)
+    std::fs::read_dir(vdb.join("net-firewall"))
         .ok()?
         .flatten()
         .filter_map(|e| {
@@ -467,7 +469,10 @@ mod tests {
             vec![">=net-firewall/patronus-2_alpha"]
         );
         assert_eq!(
-            policy_atoms(&mk(Some(Policy::None), false), Some(&v("0.3.4_p202612231200"))),
+            policy_atoms(
+                &mk(Some(Policy::None), false),
+                Some(&v("0.3.4_p202612231200"))
+            ),
             vec![">net-firewall/patronus-0.3.4_p202612231200"]
         );
         // all, never chosen, a manual click, an unknown install and the live ebuild: no mask
@@ -488,7 +493,9 @@ mod tests {
         std::fs::create_dir_all(vdb.join("net-firewall/patronus-0.3.4")).unwrap();
         std::env::set_var("PATRONUS_VDB", &vdb);
         let etc = d.path().join("etc");
-        let paths = PortagePaths { etc_portage: etc.clone() };
+        let paths = PortagePaths {
+            etc_portage: etc.clone(),
+        };
         let repo = d.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let mut s = settings(Channel::Stable, &repo);

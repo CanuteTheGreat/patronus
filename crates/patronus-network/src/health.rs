@@ -68,10 +68,22 @@ async fn names(store: &ConfigStore, sql: &str) -> Vec<String> {
 /// Read what is configured from the store (every query is best effort: a missing table = nothing).
 pub async fn cfg_from_store(store: &ConfigStore) -> HealthCfg {
     let mut c = HealthCfg::plain();
-    c.wan_expected =
-        count(store, "SELECT count(*) FROM interfaces WHERE role='wan' AND enabled=1").await > 0;
-    c.wireguard = names(store, "SELECT name FROM wg_interfaces WHERE enabled=1 ORDER BY name").await;
-    c.ipsec = names(store, "SELECT name FROM ipsec_tunnels WHERE enabled=1 ORDER BY name").await;
+    c.wan_expected = count(
+        store,
+        "SELECT count(*) FROM interfaces WHERE role='wan' AND enabled=1",
+    )
+    .await
+        > 0;
+    c.wireguard = names(
+        store,
+        "SELECT name FROM wg_interfaces WHERE enabled=1 ORDER BY name",
+    )
+    .await;
+    c.ipsec = names(
+        store,
+        "SELECT name FROM ipsec_tunnels WHERE enabled=1 ORDER BY name",
+    )
+    .await;
     let w = patronus_config::webui::resolve(Some(store)).await;
     c.https_port = w.https_port;
     c.http_port = w.http_redirect_port;
@@ -170,7 +182,11 @@ pub fn lookup_answered(tool: &str, out: &str) -> bool {
             .lines()
             .any(|l| !l.trim().is_empty() && !l.starts_with(';')),
         "drill" => out.contains("rcode: NOERROR") && out.contains("ANSWER SECTION"),
-        "nslookup" => out.matches("Address:").count() >= 2 && !out.contains("NXDOMAIN") && !out.contains("SERVFAIL"),
+        "nslookup" => {
+            out.matches("Address:").count() >= 2
+                && !out.contains("NXDOMAIN")
+                && !out.contains("SERVFAIL")
+        }
         _ => false,
     }
 }
@@ -255,7 +271,11 @@ fn firewall(r: &dyn Runner) -> (Option<bool>, Option<u64>) {
         &["nft", "-j", "list", "table", NFT_TABLE.0, NFT_TABLE.1],
         &Default::default(),
     );
-    let rules = if j.rc == 0 { parse_nft_rules(&j.text) } else { None };
+    let rules = if j.rc == 0 {
+        parse_nft_rules(&j.text)
+    } else {
+        None
+    };
     (Some(true), rules)
 }
 
@@ -324,14 +344,20 @@ fn web(cfg: &HealthCfg, before: Option<&Health>) -> Option<bool> {
 /// failure and one that never existed is just not there.
 pub fn measure(r: &dyn Runner, paths: &Paths, cfg: &HealthCfg, before: Option<&Health>) -> Health {
     // WAN: route + gateway ping
-    let route = r.run(&["ip", "-4", "route", "show", "default"], &Default::default());
+    let route = r.run(
+        &["ip", "-4", "route", "show", "default"],
+        &Default::default(),
+    );
     let wan = if route.rc == 127 {
         None
     } else {
         match parse_default_route(&route.text) {
             None => cfg.wan_expected.then_some(false),
             Some(None) => Some(true),
-            Some(Some(gw)) => by_rc(r.run(&["ping", "-c", "1", "-W", "2", &gw], &Default::default()).rc),
+            Some(Some(gw)) => by_rc(
+                r.run(&["ping", "-c", "1", "-W", "2", &gw], &Default::default())
+                    .rc,
+            ),
         }
     };
     let (fw_loaded, fw_rules) = firewall(r);
@@ -353,10 +379,15 @@ mod tests {
     #[test]
     fn default_route_parsing() {
         assert_eq!(
-            parse_default_route("default via 192.0.2.1 dev eth0 proto dhcp metric 100\n10.0.0.0/24 dev eth1"),
+            parse_default_route(
+                "default via 192.0.2.1 dev eth0 proto dhcp metric 100\n10.0.0.0/24 dev eth1"
+            ),
             Some(Some("192.0.2.1".into()))
         );
-        assert_eq!(parse_default_route("default dev ppp0 scope link"), Some(None));
+        assert_eq!(
+            parse_default_route("default dev ppp0 scope link"),
+            Some(None)
+        );
         assert_eq!(parse_default_route("10.0.0.0/24 dev eth1"), None);
     }
 
@@ -383,12 +414,18 @@ mod tests {
             "drill",
             ";; ->>HEADER<<- opcode: QUERY, rcode: NOERROR, id: 1\n;; ANSWER SECTION:\nwww.gentoo.org. 300 IN A 1.2.3.4\n"
         ));
-        assert!(!lookup_answered("drill", ";; ->>HEADER<<- opcode: QUERY, rcode: SERVFAIL\n"));
+        assert!(!lookup_answered(
+            "drill",
+            ";; ->>HEADER<<- opcode: QUERY, rcode: SERVFAIL\n"
+        ));
         assert!(lookup_answered(
             "nslookup",
             "Server: 127.0.0.1\nAddress: 127.0.0.1#53\n\nName: x\nAddress: 1.2.3.4\n"
         ));
-        assert!(!lookup_answered("nslookup", "** server can't find x: NXDOMAIN\nAddress: 127.0.0.1#53\nAddress: 1.1.1.1\n"));
+        assert!(!lookup_answered(
+            "nslookup",
+            "** server can't find x: NXDOMAIN\nAddress: 127.0.0.1#53\nAddress: 1.1.1.1\n"
+        ));
     }
 
     #[test]
@@ -414,7 +451,8 @@ mod tests {
             if let Ok((mut s, _)) = l.accept() {
                 let mut b = [0u8; 128];
                 let _ = s.read(&mut b);
-                let _ = s.write_all(b"HTTP/1.1 308 Permanent Redirect\r\nLocation: https://x/\r\n\r\n");
+                let _ =
+                    s.write_all(b"HTTP/1.1 308 Permanent Redirect\r\nLocation: https://x/\r\n\r\n");
             }
         });
         let cfg = HealthCfg {

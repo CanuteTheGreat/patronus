@@ -5,13 +5,17 @@
 
 use super::apply::open_store;
 use patronus_config::update_policy;
-use patronus_network::autoupdate::{Engine, HaPort, NoHa, Outcome, Paths, SysRunner};
+#[cfg(not(feature = "ha"))]
+use patronus_network::autoupdate::NoHa;
+use patronus_network::autoupdate::{Engine, HaPort, Outcome, Paths, SysRunner};
 use std::path::Path;
 
 fn ha_port() -> Box<dyn HaPort> {
     #[cfg(feature = "ha")]
     {
-        Box::new(patronus_network::autoupdate_ha::SystemHa { db: Paths::system().db })
+        Box::new(patronus_network::autoupdate_ha::SystemHa {
+            db: Paths::system().db,
+        })
     }
     #[cfg(not(feature = "ha"))]
     {
@@ -37,7 +41,11 @@ pub async fn run(db: Option<&Path>, now: bool) -> anyhow::Result<i32> {
         }
         Outcome::Recorded(r) => {
             println!("{r}: {}", rep.message);
-            Ok(if r == "failed" || r == "rolled-back" { 1 } else { 0 })
+            Ok(if r == "failed" || r == "rolled-back" {
+                1
+            } else {
+                0
+            })
         }
     }
 }
@@ -58,7 +66,11 @@ pub async fn status(db: Option<&Path>) -> anyhow::Result<()> {
     let (reboot, why) = patronus_network::autoupdate::reboot_state(&paths);
     println!(
         "last result: {}",
-        if st.last_result.is_empty() { "none (never run)" } else { &st.last_result }
+        if st.last_result.is_empty() {
+            "none (never run)"
+        } else {
+            &st.last_result
+        }
     );
     if !st.message.is_empty() {
         println!("message:     {}", st.message);
@@ -69,12 +81,32 @@ pub async fn status(db: Option<&Path>) -> anyhow::Result<()> {
     for r in &st.regressions {
         println!("worse:       {}: {}", r.what, r.detail);
     }
-    println!("last night:  {}", if st.last_attempt_day.is_empty() { "-" } else { &st.last_attempt_day });
-    println!("reboot:      {}", if reboot { format!("needed ({})", why.join("; ")) } else { "not needed".into() });
+    println!(
+        "last night:  {}",
+        if st.last_attempt_day.is_empty() {
+            "-"
+        } else {
+            &st.last_attempt_day
+        }
+    );
+    println!(
+        "reboot:      {}",
+        if reboot {
+            format!("needed ({})", why.join("; "))
+        } else {
+            "not needed".into()
+        }
+    );
     if let Some(j) = patronus_network::autoupdate::Journal::load(&paths) {
-        println!("journal:     an update run is in progress or was interrupted ({:?}, {} -> {})", j.phase, j.from, j.to);
+        println!(
+            "journal:     an update run is in progress or was interrupted ({:?}, {} -> {})",
+            j.phase, j.from, j.to
+        );
     }
-    if let Ok(Some(m)) = store.load_system_config(patronus_network::autoupdate::K_HA_MARK).await {
+    if let Ok(Some(m)) = store
+        .load_system_config(patronus_network::autoupdate::K_HA_MARK)
+        .await
+    {
         println!("ha mark:     {m}");
     }
     Ok(())

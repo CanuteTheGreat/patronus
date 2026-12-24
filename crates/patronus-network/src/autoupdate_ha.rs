@@ -100,7 +100,12 @@ impl HaPort for SystemHa {
         if !s.enabled {
             return HaView::single();
         }
-        let role = match ha_status(store).await.ok().and_then(|v| v["state"].as_str().map(str::to_string)).as_deref() {
+        let role = match ha_status(store)
+            .await
+            .ok()
+            .and_then(|v| v["state"].as_str().map(str::to_string))
+            .as_deref()
+        {
             Some("MASTER") => HaRole::Master,
             Some("BACKUP") => HaRole::Backup,
             _ => HaRole::Unknown,
@@ -156,7 +161,9 @@ impl SystemHa {
             move || {
                 let o = o.clone();
                 Box::pin(async move { ha_status(&o).await })
-                    as std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Value>> + Send>>
+                    as std::pin::Pin<
+                        Box<dyn std::future::Future<Output = anyhow::Result<Value>> + Send>,
+                    >
             }
         };
         let node = SystemNode {
@@ -184,7 +191,11 @@ mod tests {
 
     #[test]
     fn the_key_goes_on_stdin_config_never_on_argv() {
-        let c = curl_config("https://10.0.0.3/api/ha/update-mark", "sha256//abc=", "pat_secret");
+        let c = curl_config(
+            "https://10.0.0.3/api/ha/update-mark",
+            "sha256//abc=",
+            "pat_secret",
+        );
         assert!(c.contains("pinnedpubkey = \"sha256//abc=\""));
         assert!(c.contains("Authorization: Bearer pat_secret"));
         assert!(c.contains("url = \"https://10.0.0.3/api/ha/update-mark\""));

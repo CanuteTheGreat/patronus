@@ -257,7 +257,9 @@ mod built {
             Some(m) => Json(json!({ "mark": m })).into_response(),
             None => (
                 StatusCode::NOT_FOUND,
-                Json(json!({"ok": false, "error": "this node has not published an update mark yet"})),
+                Json(
+                    json!({"ok": false, "error": "this node has not published an update mark yet"}),
+                ),
             )
                 .into_response(),
         }
