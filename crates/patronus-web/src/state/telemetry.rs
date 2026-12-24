@@ -1140,6 +1140,7 @@ pub async fn summary(state: &AppState) -> Value {
     json!({
         "product": "patronus",
         "version": env!("CARGO_PKG_VERSION"),
+        "build": patronus_core::buildinfo::current().json(),
         "hostname": host::hostname(),
         "time": chrono::Utc::now().timestamp(),
         "uptime_secs": host::uptime_secs(),

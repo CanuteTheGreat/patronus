@@ -50,7 +50,7 @@ mod built {
         .render()
         {
             Ok(h) => {
-                Html(h.replace("@PATRONUS_VERSION@", env!("CARGO_PKG_VERSION"))).into_response()
+                Html(patronus_core::buildinfo::fill_markers(&h)).into_response()
             }
             Err(e) => {
                 tracing::error!("render ha: {e}");

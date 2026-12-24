@@ -15,7 +15,7 @@ use commands::{
 #[derive(Parser)]
 #[command(name = "patronus")]
 #[command(about = "Patronus - firewall and router (full, embedded and container tiers)", long_about = None)]
-#[command(version = env!("CARGO_PKG_VERSION"))]
+#[command(disable_version_flag = true)]
 struct Cli {
     /// Configuration file path
     #[arg(short, long, default_value = "/etc/patronus/config.yaml")]
@@ -1033,6 +1033,11 @@ async fn main() -> anyhow::Result<()> {
             eprintln!("patronus-web: {e:#}");
             std::process::exit(1);
         }
+        return Ok(());
+    }
+    // `patronus --version` / `-V`: version, channel, build time (Pacific) and commit of this build
+    if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
+        println!("{}", patronus_core::buildinfo::current().line("patronus"));
         return Ok(());
     }
     let cli = Cli::parse();

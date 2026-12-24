@@ -512,6 +512,13 @@ pub async fn upload_restore(
     }
 }
 
+/// GET /api/system/build -- what this device runs: version, channel (release or daily), commit and build
+/// time (`built_epoch` for the browser's zone, `built_pacific` for reports). Values the build did not
+/// provide read `unknown`.
+pub async fn get_build() -> Response {
+    Json(patronus_core::buildinfo::current().json()).into_response()
+}
+
 /// GET /api/system/updates -- Portage update state: whether this system
 /// has Portage, the last finished check (what is pending, in particular a
 /// newer Patronus) and the running/last job with its log tail.
@@ -521,6 +528,7 @@ pub async fn list_updates(State(_state): State<AppState>) -> Response {
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
     v["version"] = json!(env!("CARGO_PKG_VERSION"));
+    v["build"] = patronus_core::buildinfo::current().json();
     if v["portage"] == false {
         v["note"] = json!(
             "This system has no Portage (emerge): Patronus updates through Portage on Gentoo \
@@ -1544,6 +1552,7 @@ pub fn router() -> axum::Router<AppState> {
         .route("/system/history/:id/restore", post(restore_history))
         .route("/system/history/:id/diff", get(history_diff))
         .route("/system/updates", get(list_updates))
+        .route("/system/build", get(get_build))
         .route("/system/updates/check", post(check_updates))
         .route("/system/updates/apply", post(apply_updates))
         .route(

@@ -256,9 +256,7 @@ pub(crate) async fn fill_version(res: axum::response::Response) -> axum::respons
         ));
     };
     let out = match std::str::from_utf8(&bytes) {
-        Ok(t) if t.contains("@PATRONUS_VERSION@") => t
-            .replace("@PATRONUS_VERSION@", env!("CARGO_PKG_VERSION"))
-            .into_bytes(),
+        Ok(t) if t.contains("@PATRONUS_") => patronus_core::buildinfo::fill_markers(t).into_bytes(),
         _ => bytes.to_vec(),
     };
     parts.headers.remove(header::CONTENT_LENGTH);
