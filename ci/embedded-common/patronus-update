@@ -455,7 +455,8 @@ auto)
   lock || exit 0
   do_run auto "" ;;
 loop) # what the service runs: every 5 minutes `auto` (which does nothing outside the owner's window / under policy None)
-  while :; do sh "$0" auto >/dev/null 2>&1; sleep "${PU_LOOP_SECS:-300}"; done ;;
+  # the first look comes a couple of minutes after the start: the boot is busy (the web UI, the radios) and nothing here is urgent
+  sleep "${PU_LOOP_FIRST:-120}"; while :; do sh "$0" auto >/dev/null 2>&1; sleep "${PU_LOOP_SECS:-300}"; done ;;
 status) cmd_status ;;
 settings) load_settings; detect_machine; window_load; echo "UPDATE_TRACK=$UPDATE_TRACK"; echo "UPDATE_POLICY=$UPDATE_POLICY"; echo "UPDATE_WINDOW=$UPDATE_WINDOW_START-$UPDATE_WINDOW_END"
   echo "UPDATE_OFFSET_MIN=$W_OFF"; echo "UPDATE_RESTART_IN_WINDOW=$UPDATE_RESTART_IN_WINDOW"; echo "UPDATE_INDEX_URL=$UPDATE_INDEX_URL"; echo "MACHINE=$M_ARCH/$M_INIT/$M_TIER/$M_BOARD kind=$M_KIND installed=$INSTALLED" ;;
