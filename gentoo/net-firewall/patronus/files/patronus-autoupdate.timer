@@ -1,0 +1,13 @@
+[Unit]
+Description=Hourly trigger of the Patronus automatic update (the program decides; most hours it does nothing)
+
+[Timer]
+# the window, the per-device offset and the once-per-night rule are decided inside the program
+# (settings update.window_*, update.offset_min): the timer only has to look often enough
+OnBootSec=10min
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

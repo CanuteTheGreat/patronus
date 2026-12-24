@@ -1,6 +1,7 @@
 //! Command handlers for the Patronus CLI
 
 pub mod apply;
+pub mod autoupdate;
 pub mod applyd;
 #[cfg(feature = "wifi-ap")]
 pub mod apwifi;

@@ -201,6 +201,12 @@ enum Commands {
         action: UpdateCommands,
     },
 
+    /// Automatic updates of a full router (the hourly timer calls `run`; the engine decides)
+    Autoupdate {
+        #[command(subcommand)]
+        action: AutoupdateCommands,
+    },
+
     /// Configuration history
     Config {
         #[command(subcommand)]
@@ -889,6 +895,22 @@ enum UpdateCommands {
 }
 
 #[derive(Subcommand)]
+enum AutoupdateCommands {
+    /// One trigger: in the window, on the policy's terms, with snapshot, health check and rollback (root)
+    Run {
+        /// Ignore the window and the once-a-night rule (policy None, holds, locks and HA still apply)
+        #[arg(long)]
+        now: bool,
+    },
+    /// The last result, reboot-needed, any interrupted run
+    Status,
+    /// What a run would do now (nothing is changed or contacted)
+    Plan,
+    /// Measure WAN, DNS, DHCP, firewall, VPN and the web page as the updater does
+    Health,
+}
+
+#[derive(Subcommand)]
 enum ConfigCommands {
     /// List stored configuration revisions (newest first)
     Revisions,
@@ -1367,6 +1389,18 @@ async fn main() -> anyhow::Result<()> {
                 commands::update::job(cli.db.as_deref(), "update_apply", false, &scope).await?
             }
             UpdateCommands::Status => commands::update::status()?,
+        },
+
+        Commands::Autoupdate { action } => match action {
+            AutoupdateCommands::Run { now } => {
+                let rc = commands::autoupdate::run(cli.db.as_deref(), now).await?;
+                if rc != 0 {
+                    std::process::exit(rc);
+                }
+            }
+            AutoupdateCommands::Status => commands::autoupdate::status(cli.db.as_deref()).await?,
+            AutoupdateCommands::Plan => commands::autoupdate::plan(cli.db.as_deref()).await?,
+            AutoupdateCommands::Health => commands::autoupdate::health(cli.db.as_deref()).await?,
         },
 
         Commands::CaptivePortal { action } => match action {

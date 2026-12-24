@@ -557,6 +557,20 @@ src_install() {
 		fi
 	fi
 
+	# Automatic updates of a full router (patronus autoupdate run): an hourly trigger; the program
+	# decides policy / window / night itself (docs/UPDATE-POLICY.md). Policy None (the default
+	# of an existing system) = every trigger does nothing and contacts nothing.
+	if use systemd; then
+		systemd_dounit "${FILESDIR}/patronus-autoupdate.service"
+		systemd_dounit "${FILESDIR}/patronus-autoupdate.timer"
+	fi
+	if use openrc; then
+		newinitd "${FILESDIR}/patronus-autoupdate.initd" patronus-autoupdate
+		exeinto /etc/cron.hourly
+		newexe "${FILESDIR}/patronus-autoupdate.cron" patronus-autoupdate
+	fi
+	keepdir /var/lib/patronus/autoupdate
+
 	# Install configuration files
 	insinto /etc/patronus
 	doins "${FILESDIR}/patronus.toml"
