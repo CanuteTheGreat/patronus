@@ -480,6 +480,88 @@ def boot_guard():
     Rok("patronus-guard ok"); o = R("patronus-guard status")[1]; need(re.search(r"\bok\b", o), "guard not confirmed: " + o)
 
 
+# ------------------------------------------------------------------ the updater on the real MIPS busybox (docs/embedded-routers.md 13)
+# What this proves: patronus-update (busybox sh/awk/wget/sha256sum) + the image's own gpgv verify a signed index and image fetched from a local
+# server over the WAN port, refuse a foreign signature / a tampered image, and ask nothing but plain GETs; the NOR rules (no gpgv = shown as
+# unverified, never installed) are run with this root's tools by pointing PU_RELEASE/PU_GPGV at a NOR-like setup. What it cannot prove: the install itself
+# (this gate has no UBI: patronus-flash cannot write a volume here; the host tests drive it with a stub and a fake UBI).
+UPDP = int(os.environ.get("GATE_UPDP", 28099)); UPDIR = [None]; UPDLOG = os.path.join(W, "updhttp.log")
+
+
+def updater():
+    import hashlib, http.server
+    if not shutil.which("gpg"): out("SKIP: no gpg on this host: the updater checks are not covered"); return
+    if not os.path.exists(os.path.join(IMG, "signed.tar")): out("SKIP: no release-signed image in the bundle: the updater install chain is not covered"); return
+    root = os.path.join(W, "upd"); os.makedirs(root, exist_ok=True)
+
+    def mk(name):
+        h = os.path.join(root, "gpg-" + name); os.makedirs(h, mode=0o700, exist_ok=True)
+        g = lambda *a: subprocess.run(["gpg", "--homedir", h, "--batch", "--pinentry-mode", "loopback", "--passphrase", ""] + list(a), check=True, capture_output=True, text=True)
+        g("--quick-generate-key", f"patronus gate {name} <gate@invalid.example>", "ed25519", "sign", "never")
+        fpr = [l.split(":")[9] for l in g("--with-colons", "--fingerprint").stdout.splitlines() if l.startswith("fpr:")][0]
+        return g, fpr
+    gu, fpr = mk("release"); gf, _ = mk("foreign")
+    kr = os.path.join(root, "key.gpg"); open(kr, "wb").write(subprocess.run(["gpg", "--homedir", os.path.join(root, "gpg-release"), "--export"], check=True, capture_output=True).stdout)
+    rel = Rok("cat /etc/patronus-release"); board = re.search(r"^BOARD=(.*)$", rel, re.M).group(1); iname = re.search(r"^INIT=(.*)$", rel, re.M)
+    init = iname.group(1) if iname else INIT
+    tar = open(os.path.join(IMG, "signed.tar"), "rb").read(); name = f"patronus-98.0.0-{board.replace(',', '_')}-{init}-sysupgrade.tar"
+
+    def build(d, sign, tamper=False, bd=None):
+        os.makedirs(d, exist_ok=True); data = tar
+        e = {"track": "stable", "version": "98.0.0", "date": time.strftime("%Y-%m-%d", time.gmtime()), "arch": "mips", "init": init, "tier": "embedded", "board": bd or board,
+             "image": name, "size": len(tar), "sha256": hashlib.sha256(tar).hexdigest(), "sig": name + ".asc"}
+        if tamper: data = tar[:-1] + bytes([tar[-1] ^ 1])
+        open(os.path.join(d, name), "wb").write(data)
+        idx = {"schema": 1, "product": "patronus", "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "supported_series": ["98.0"], "entries": [e]}
+        open(os.path.join(d, "update-index.json"), "w").write(json.dumps(idx, indent=1))
+        for f in (name, "update-index.json"):
+            sign("--yes", "--armor", "--detach-sign", "--output", os.path.join(d, f + ".asc"), os.path.join(d, f))
+    build(os.path.join(root, "good"), gu); build(os.path.join(root, "foreign"), gf); build(os.path.join(root, "tampered"), gu, tamper=True); build(os.path.join(root, "nor"), gu, bd="glinet,gl-ar750s-nor")
+
+    class H(http.server.SimpleHTTPRequestHandler):
+        def __init__(s, *a, **k): super().__init__(*a, directory=UPDIR[0], **k)
+        def log_message(s, fmt, *a): open(UPDLOG, "a").write(f"{s.command} {s.path}\n")
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", UPDP), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        scp = subprocess.run(["scp", "-O", "-q"] + SSHO + ["-P", str(SSHP), kr, "root@127.0.0.1:/data/u.gpg"], capture_output=True, text=True, timeout=120)
+        need(scp.returncode == 0, "scp key: " + scp.stderr[-200:])
+        Rok(f"printf 'UPDATE_INDEX_URL=http://10.0.2.2:{UPDP}/update-index.json\\n' > /data/u.env; cp /etc/patronus-release /tmp/rel-nor; echo ROOT_PROFILE=nor >> /tmp/rel-nor; rm -rf /var/lib/patronus/update")
+        E = f"PU_ENV=/data/u.env PU_KEYRING=/data/u.gpg PU_FPR={fpr}"
+
+        def serve(d): UPDIR[0] = os.path.join(root, d); open(UPDLOG, "w").close()
+        def reqs(): return open(UPDLOG).read().split("\n")[:-1]
+        def status(): return json.loads(Rok("cat /var/lib/patronus/update/status.json"))
+        need(Rok("command -v patronus-update") and Rok("test -s /usr/libexec/patronus/update-pick.awk; echo ok").endswith("ok"), "updater not in the image")
+        serve("good")
+        rc, o = R("wget -q -T 20 -O - http://10.0.2.2:%d/update-index.json | head -c 40" % UPDP, 60); need("schema" in o, f"the guest cannot reach the host's index server over the WAN port: {rc} {o}")
+        serve("good")
+        rc, o = R(f"{E} patronus-update check", 300); st = status()
+        need("Update available: version 98.0.0" in o and "needs a restart" in o, f"check: {rc} {o}")
+        need(st["last_result"] == "skipped" and st["unverified"] is False and st["newest_seen"] == "98.0.0", json.dumps(st))
+        need(reqs() == ["GET /update-index.json", "GET /update-index.json.asc"], "check requested: " + str(reqs()))
+        GM("upd_check", "verified_by_real_gpgv")
+        serve("foreign"); rc, o = R(f"{E} patronus-update check", 300)
+        need(rc != 0 and "not the release key" in o and not [r for r in reqs() if r.endswith(".tar")], f"foreign-signed index: rc={rc} {o} {reqs()}")
+        serve("tampered"); rc, o = R(f"{E} patronus-update install", 900)
+        need(rc != 0 and "does not match the signed index" in o, f"tampered image: rc={rc} {o}")
+        need(not R("ls /data/.patronus-update /tmp/.patronus-update 2>/dev/null")[1], "the refused download was not removed")
+        serve("good"); rc, o = R(f"{E} patronus-update install", 1800); st = status()
+        # the chain up to patronus-flash must pass on this MIPS root: index + image signatures (gpgv), size, sha256, patronus-flash check; the flash step itself has no UBI here
+        need("signature" not in o and "does not match" not in o and "refused by the board" not in o, f"the verify chain refused the good image: rc={rc} {o}")
+        need(any(r.endswith("-sysupgrade.tar") for r in reqs()) and any(r.endswith("-sysupgrade.tar.asc") for r in reqs()), "image not fetched: " + str(reqs()))
+        GM("upd_install_chain", "ok:" + ("installed" if rc == 0 else "stopped_at_flash_no_ubi")); out("  .. install ended: " + o.strip().splitlines()[-1][:200])
+        bad = [r for r in reqs() if not re.match(r"^GET /[A-Za-z0-9._+-]+$", r)]; need(not bad, "odd requests: " + str(bad))
+        # NOR rules with this root's real tools: no gpgv -> informational, never installs
+        serve("nor"); rc, o = R(f"{E} PU_RELEASE=/tmp/rel-nor PU_GPGV=/nonexistent patronus-update install", 300); st = status()
+        need(st["unverified"] is True and "not offered" in o and "Install a new image by hand" in o, f"NOR: rc={rc} {o} {json.dumps(st)}")
+        need(reqs() == ["GET /update-index.json"], "NOR asked for more than the index: " + str(reqs()))
+        # policy None asks nothing
+        serve("good"); Rok(f"rm -rf /var/lib/patronus/update; {E} PU_HM=03:30 patronus-update auto; true"); need(reqs() == [], "policy None made requests: " + str(reqs()))
+    finally:
+        srv.shutdown()
+        R("rm -rf /data/u.gpg /data/u.env /tmp/rel-nor /var/lib/patronus/update /data/.patronus-update /tmp/.patronus-update", 60)
+
+
 BANNER = "Authorized use only. Activity on this system is logged and monitored."
 
 
@@ -562,6 +644,7 @@ def main():
     check("boot 1: router role: first-run claim (setup code; weak, mismatch, second claim refused) and login", first_run)
     check("boot 1: web UI on 443 and the plain-http redirect on 80, both listening", web_ports)
     check("boot 1: boot guard armed, `patronus-guard ok` confirms the boot", boot_guard)
+    check("boot 1: updater on the real busybox + gpgv: signed index verified, foreign/tampered refused, image chain up to patronus-flash, NOR rules, policy None silent", updater)
     check("boot 1: management from the upstream LAN is a system rule in the store (API) and the kernel, seeded from the unit's MGMT_NET, no boot-time rule", mgmt_seeded)
     check("boot 1: the web service restarted by the init system and a firewall apply both keep the management rule", web_restart)
     check("boot 1: firewall rule added through the web API is in the kernel's nft chain after apply", fw_rule)
