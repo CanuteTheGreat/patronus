@@ -11,6 +11,7 @@ on:
       - 'ci/iso-*'
       - 'ci/gen-*'
       - 'ci/check-iso-triggers.py'
+      - 'ci/check-iso-independence.py'
       - '.forgejo/workflows/live-iso-*.yml'
       - '.forgejo/workflows/embedded-*.yml'
       - 'ci/check-image-triggers.py'
