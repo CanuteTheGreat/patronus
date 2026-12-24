@@ -525,8 +525,8 @@ def updater():
     try:
         scp = subprocess.run(["scp", "-O", "-q"] + SSHO + ["-P", str(SSHP), kr, "root@127.0.0.1:/data/u.gpg"], capture_output=True, text=True, timeout=120)
         need(scp.returncode == 0, "scp key: " + scp.stderr[-200:])
-        Rok(f"printf 'UPDATE_INDEX_URL=http://10.0.2.2:{UPDP}/update-index.json\\n' > /data/u.env; cp /etc/patronus-release /tmp/rel-nor; echo ROOT_PROFILE=nor >> /tmp/rel-nor; rm -rf /var/lib/patronus/update")
-        E = f"PU_ENV=/data/u.env PU_KEYRING=/data/u.gpg PU_FPR={fpr}"
+        Rok(f"printf 'UPDATE_INDEX_URL=http://10.0.2.2:{UPDP}/update-index.json\\n' > /data/u.env; grep -v '^ROOT_PROFILE=' /etc/patronus-release > /tmp/rel-nand; rm -rf /var/lib/patronus/update")
+        E = f"PU_ENV=/data/u.env PU_KEYRING=/data/u.gpg PU_FPR={fpr}"; EN = E + " PU_RELEASE=/tmp/rel-nand"   # EN: the NAND profile of this root (the bundle root is the NOR profile with gpgv put back)
 
         def serve(d): UPDIR[0] = os.path.join(root, d); open(UPDLOG, "w").close()
         def reqs(): return open(UPDLOG).read().split("\n")[:-1]
@@ -535,31 +535,32 @@ def updater():
         serve("good")
         rc, o = R("wget -q -T 20 -O - http://10.0.2.2:%d/update-index.json | head -c 40" % UPDP, 60); need("schema" in o, f"the guest cannot reach the host's index server over the WAN port: {rc} {o}")
         serve("good")
-        rc, o = R(f"{E} patronus-update check", 300); st = status()
+        rc, o = R(f"{EN} patronus-update check", 300); st = status()
         need("Update available: version 98.0.0" in o and "needs a restart" in o, f"check: {rc} {o}")
         need(st["last_result"] == "skipped" and st["unverified"] is False and st["newest_seen"] == "98.0.0", json.dumps(st))
         need(reqs() == ["GET /update-index.json", "GET /update-index.json.asc"], "check requested: " + str(reqs()))
         GM("upd_check", "verified_by_real_gpgv")
-        serve("foreign"); rc, o = R(f"{E} patronus-update check", 300)
+        serve("foreign"); rc, o = R(f"{EN} patronus-update check", 300)
         need(rc != 0 and "not the release key" in o and not [r for r in reqs() if r.endswith(".tar")], f"foreign-signed index: rc={rc} {o} {reqs()}")
-        serve("tampered"); rc, o = R(f"{E} patronus-update install", 900)
+        serve("tampered"); rc, o = R(f"{EN} patronus-update install", 900)
         need(rc != 0 and "does not match the signed index" in o, f"tampered image: rc={rc} {o}")
         need(not R("ls /data/.patronus-update /tmp/.patronus-update 2>/dev/null")[1], "the refused download was not removed")
-        serve("good"); rc, o = R(f"{E} patronus-update install", 1800); st = status()
+        serve("good"); rc, o = R(f"{EN} patronus-update install", 1800); st = status()
         # the chain up to patronus-flash must pass on this MIPS root: index + image signatures (gpgv), size, sha256, patronus-flash check; the flash step itself has no UBI here
         need("signature" not in o and "does not match" not in o and "refused by the board" not in o, f"the verify chain refused the good image: rc={rc} {o}")
         need(any(r.endswith("-sysupgrade.tar") for r in reqs()) and any(r.endswith("-sysupgrade.tar.asc") for r in reqs()), "image not fetched: " + str(reqs()))
         GM("upd_install_chain", "ok:" + ("installed" if rc == 0 else "stopped_at_flash_no_ubi")); out("  .. install ended: " + o.strip().splitlines()[-1][:200])
         bad = [r for r in reqs() if not re.match(r"^GET /[A-Za-z0-9._+-]+$", r)]; need(not bad, "odd requests: " + str(bad))
         # NOR rules with this root's real tools: no gpgv -> informational, never installs
-        serve("nor"); rc, o = R(f"{E} PU_RELEASE=/tmp/rel-nor PU_GPGV=/nonexistent patronus-update install", 300); st = status()
+        need("ROOT_PROFILE=nor" in rel, "this root's release file lacks ROOT_PROFILE=nor (assemble.sh NOR profile marker)")
+        serve("nor"); rc, o = R(f"{E} PU_GPGV=/nonexistent patronus-update install", 300); st = status()
         need(st["unverified"] is True and "not offered" in o and "Install a new image by hand" in o, f"NOR: rc={rc} {o} {json.dumps(st)}")
         need(reqs() == ["GET /update-index.json"], "NOR asked for more than the index: " + str(reqs()))
         # policy None asks nothing
         serve("good"); Rok(f"rm -rf /var/lib/patronus/update; {E} PU_HM=03:30 patronus-update auto; true"); need(reqs() == [], "policy None made requests: " + str(reqs()))
     finally:
         srv.shutdown()
-        R("rm -rf /data/u.gpg /data/u.env /tmp/rel-nor /var/lib/patronus/update /data/.patronus-update /tmp/.patronus-update", 60)
+        R("rm -rf /data/u.gpg /data/u.env /tmp/rel-nand /var/lib/patronus/update /data/.patronus-update /tmp/.patronus-update", 60)
 
 
 BANNER = "Authorized use only. Activity on this system is logged and monitored."
