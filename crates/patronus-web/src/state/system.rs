@@ -250,6 +250,22 @@ impl SystemManager {
                         r.get("key").and_then(Value::as_str) != Some("setup.completed")
                     });
                 }
+                // the once-per-group import markers of the settings database carry a timestamp and are written at
+                // the first start after an upgrade: bookkeeping, not configuration
+                if let Some(rows) = d
+                    .pointer_mut("/tables/system_config")
+                    .and_then(Value::as_array_mut)
+                {
+                    rows.retain(|r| {
+                        !r.get("key")
+                            .and_then(Value::as_str)
+                            .is_some_and(|k| k.starts_with("settings.imported."))
+                    });
+                }
+                // who changed a setting and when is history about the values (which are compared above)
+                if let Some(t) = d.pointer_mut("/tables").and_then(Value::as_object_mut) {
+                    t.remove("setting_history");
+                }
                 patronus_config::generations::content_hash(&d)
             };
             if plain(&now) == plain(&doc) {

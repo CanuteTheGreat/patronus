@@ -1299,17 +1299,19 @@ async fn main() -> anyhow::Result<()> {
                     quiet,
                     version,
                     root,
-                } => commands::config_merge::run(commands::config_merge::Opts {
-                    dry_run,
-                    revert,
-                    status,
-                    snapshot_base,
-                    json,
-                    quiet,
-                    root: &root,
-                    version,
-                })
-                .await?,
+                } => {
+                    commands::config_merge::run(commands::config_merge::Opts {
+                        dry_run,
+                        revert,
+                        status,
+                        snapshot_base,
+                        json,
+                        quiet,
+                        root: &root,
+                        version,
+                    })
+                    .await?
+                }
                 ConfigCommands::Generations { json } => {
                     commands::generations::list(cli.db.as_deref(), json).await?
                 }
