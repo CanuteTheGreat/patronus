@@ -362,13 +362,13 @@ enum Commands {
         bind: String,
     },
 
-    /// Deploy configuration from file
+    /// Put a configuration export into force (like `config import`: replaces and applies, undone if it does not apply)
     Deploy {
         /// Configuration file
         file: PathBuf,
     },
 
-    /// Validate configuration
+    /// Check that a file is a Patronus configuration export that would import (writes nothing)
     Validate {
         /// Configuration file
         file: PathBuf,
@@ -1466,7 +1466,7 @@ async fn main() -> anyhow::Result<()> {
         }
 
         Commands::Deploy { file } => {
-            deploy::handle_deploy(file, cli.config).await?;
+            deploy::handle_deploy(file, cli.db.clone()).await?;
         }
 
         Commands::Validate { file } => {

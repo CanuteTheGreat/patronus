@@ -19,6 +19,9 @@ pub struct KAddr {
     pub net: IpNetwork,
     /// Has a finite lifetime (DHCP / SLAAC / DHCPv6), i.e. not ours.
     pub dynamic: bool,
+    /// Added with `noprefixroute`: no connected route came with it. dhcpcd adds even its `static ip_address=` entries this way and
+    /// owns the route itself, so the route goes away whenever dhcpcd lets go.
+    pub noprefixroute: bool,
     /// `global`, `link`, `host`.
     pub scope: String,
 }
@@ -56,6 +59,8 @@ pub struct KLink {
     pub addrs: Vec<KAddr>,
     pub rx_bytes: u64,
     pub tx_bytes: u64,
+    /// A Wi-Fi device (`/sys/class/net/<dev>/wireless`): hostapd puts its access-point interface into the bridge itself.
+    pub wireless: bool,
 }
 
 impl KLink {
@@ -251,6 +256,10 @@ impl KernelState {
                 link.addrs.push(KAddr {
                     net,
                     dynamic,
+                    noprefixroute: ai
+                        .get("noprefixroute")
+                        .and_then(|d| d.as_bool())
+                        .unwrap_or(false),
                     scope: s(ai, "scope").unwrap_or_else(|| "global".into()),
                 });
             }
@@ -265,6 +274,10 @@ impl KernelState {
             .await?;
         let addrs = cmd.run("ip", &argv(&["-j", "addr", "show"])).await?;
         let mut st = Self::parse(&links, &addrs)?;
+        for l in st.links.values_mut() {
+            let sys = std::path::Path::new("/sys/class/net").join(&l.name);
+            l.wireless = sys.join("wireless").exists() || sys.join("phy80211").exists();
+        }
         for (v6, fam) in [(false, "-4"), (true, "-6")] {
             let out = cmd
                 .run("ip", &argv(&["-j", fam, "route", "show", "default"]))

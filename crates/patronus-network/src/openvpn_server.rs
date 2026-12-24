@@ -400,7 +400,7 @@ pub fn render_server(s: &Settings, dir: &str, ccd: &str) -> Result<String> {
         "dev {DEV}\ndev-type tun\nproto {}\nport {}\nserver {net} {mask}\ntopology subnet\n\
          ca {dir}/ca.crt\ncert {dir}/server.crt\nkey {dir}/server.key\ndh none\ntls-crypt {dir}/tls-crypt.key\n\
          remote-cert-tls client\ndata-ciphers AES-256-GCM:CHACHA20-POLY1305\ndata-ciphers-fallback AES-256-GCM\n\
-         keepalive 10 60\npersist-key\npersist-tun\nclient-config-dir {ccd}\nstatus {dir}/status.log 5\nverb 3\n",
+         keepalive 10 60\npersist-key\npersist-tun\nclient-config-dir {ccd}\nstatus {dir}/status.log 5\nstatus-version 2\nverb 3\n",
         s.s("proto"),
         s.s("port")
     ));
@@ -536,15 +536,7 @@ impl Applier for OpenVpnApplier {
     async fn status(&self, store: &ConfigStore) -> Result<Value> {
         let s = Settings::load(store, &SPEC).await?;
         let status = self.sup.paths.state_dir.join("openvpn/status.log");
-        let connected: Vec<String> = std::fs::read_to_string(status)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| {
-                l.strip_prefix("CLIENT_LIST,")
-                    .map(|r| r.split(',').next().unwrap_or("").to_string())
-            })
-            .filter(|n| !n.is_empty() && n != "Common Name")
-            .collect();
+        let connected = parse_status(&std::fs::read_to_string(status).unwrap_or_default());
         Ok(json!({
             "enabled": s.b("enabled"),
             "installed": which("openvpn").is_some() && which("openssl").is_some(),
@@ -554,9 +546,41 @@ impl Applier for OpenVpnApplier {
     }
 }
 
+/// Common names of the connected clients from OpenVPN's status file. Reads the CSV format (`status-version 2`, `CLIENT_LIST,` rows, the
+/// one this server now writes) and the plain format (version 1: rows between the `Common Name,Real Address,...` header and
+/// `ROUTING TABLE`) that an already-running server still writes until it restarts: the parser only knew version 2 while the
+/// config asked for version 1, so every connected client showed as "none" (audit VP-030).
+pub fn parse_status(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut plain = false;
+    for l in text.lines() {
+        let l = l.trim_end_matches('\r');
+        if let Some(r) = l.strip_prefix("CLIENT_LIST,") {
+            out.push(r.split(',').next().unwrap_or("").to_string());
+        } else if l.starts_with("Common Name,Real Address") {
+            plain = true;
+        } else if l.starts_with("ROUTING TABLE") || l.starts_with("GLOBAL STATS") {
+            plain = false;
+        } else if plain {
+            out.push(l.split(',').next().unwrap_or("").to_string());
+        }
+    }
+    out.retain(|n| !n.is_empty() && n != "Common Name");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_files_of_both_versions_list_the_clients() {
+        let v1 = "OpenVPN CLIENT LIST\nUpdated,2026-12-22 10:00:00\nCommon Name,Real Address,Bytes Received,Bytes Sent,Connected Since\nalice,203.0.113.7:51000,100,200,Tue\nbob,203.0.113.8:51001,1,2,Tue\nROUTING TABLE\nVirtual Address,Common Name,Real Address,Last Ref\n10.8.0.2,alice,203.0.113.7:51000,Tue\nGLOBAL STATS\nMax bcast/mcast queue length,0\nEND\n";
+        assert_eq!(parse_status(v1), vec!["alice", "bob"]);
+        let v2 = "TITLE,OpenVPN 2.6\nHEADER,CLIENT_LIST,Common Name,Real Address\nCLIENT_LIST,carol,203.0.113.9:1,10.8.0.3,,1,2,Tue,1,UNDEF,0,0\nEND\n";
+        assert_eq!(parse_status(v2), vec!["carol"]);
+        assert!(parse_status("").is_empty());
+    }
 
     fn settings(pairs: &[(&str, &str)]) -> Settings {
         let mut m = serde_json::Map::new();
