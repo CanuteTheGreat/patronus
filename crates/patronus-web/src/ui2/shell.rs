@@ -224,7 +224,7 @@ pub fn page(ctx: &Ctx, p: Page) -> Response {
             "items": v.items.iter().map(|i| serde_json::json!({"key": i.key, "label": i.label, "href": i.href, "words": i.words})).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "user": ctx.user, "canModify": ctx.can_modify, "host": ctx.hostname, "ap": ctx.ap, "tier": ctx.tier,
-        "version": env!("CARGO_PKG_VERSION"), "path": p.path,
+        "version": env!("CARGO_PKG_VERSION"), "build": patronus_core::buildinfo::current().json(), "path": p.path,
     });
 
     let user_items = serde_json::json!([

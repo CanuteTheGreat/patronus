@@ -950,7 +950,7 @@
                     <span class="status-dot"></span>
                     <span>System Online</span>
                 </div>
-                <a class="sidebar-version" href="/system" title="About this Patronus">Patronus @PATRONUS_VERSION@</a>
+                <a class="sidebar-version" href="/system" title="About this Patronus" data-epoch="@PATRONUS_BUILD_EPOCH@" data-build="@PATRONUS_CHANNEL@ build, commit @PATRONUS_COMMIT@">Patronus @PATRONUS_VERSION@ <span class="build-tag">(@PATRONUS_CHANNEL@)</span></a>
             </div>
         </aside>
 
@@ -1116,6 +1116,12 @@
         });
     }).catch(() => {});
     </script>
+    <script>(function () { /* build time in this browser's own zone */
+        var fmt = function (n) { return new Date(n * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZoneName: 'short' }); };
+        document.querySelectorAll('time[data-epoch]').forEach(function (el) { var n = Number(el.getAttribute('data-epoch')); if (n > 0) el.textContent = fmt(n); });
+        var v = document.querySelector('.sidebar-version[data-build]');
+        if (v) { var n = Number(v.getAttribute('data-epoch')); v.title = 'About this Patronus: ' + v.getAttribute('data-build') + (n > 0 ? ', built ' + fmt(n) : ', build time unknown'); }
+    })();</script>
     <script>if (location.pathname !== '/setup') fetch('/api/setup/status', {credentials: 'same-origin'}).then(r => r.ok ? r.json() : null).then(d => { if (d && !d.completed && d.wizard !== false) document.getElementById('setup-banner').style.display = ''; }).catch(() => {});</script>
     <script>
     // Install state of an optional component, shared by the VPN, IDS and HA pages: <div data-pkg="strongswan"></div>
