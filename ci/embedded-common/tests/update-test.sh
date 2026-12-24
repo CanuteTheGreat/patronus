@@ -397,16 +397,27 @@ printf '#!/bin/sh\necho "{\\"state\\":\\"reverted\\"}"\n' > "$F/bin/guard-rev"; 
 env PATH="$F/bin:$PATH" PU_DIR="$F/pu" PU_RELEASE="$F/release" PU_INIT_FILE="$F/init" PU_DATA="$F/data" PU_GUARD="$F/bin/guard-rev" PU_UPTIME=60 PU_NOW=1800000300 PU_SETTINGS_CMD="cat $F/settings" sh "$D/patronus-update" boot-report >/dev/null 2>&1
 eq "boot-report: the guard put the old image back: rolled-back, said plainly" "$(status_field last_result)" rolled-back
 has "$(status_field message)" "did not pass its start-up checks; the previous image (0.3.1) was put back by itself" && ok "  ...with the words for the page" || no "rollback message: $(status_field message)"
+# the real guard reports state "idle" after a revert and keeps the revert in its event log: that is what boot-report reads
+printf '#!/bin/sh\necho "{\\"state\\":\\"idle\\",\\"events\\":[{\\"seq\\":1,\\"time\\":1800000200,\\"event\\":\\"reverted\\",\\"detail\\":\\"trial of x failed\\"}]}"\n' > "$F/bin/guard-evt"
+printf '#!/bin/sh\necho "{\\"state\\":\\"idle\\",\\"events\\":[{\\"seq\\":1,\\"time\\":1700000000,\\"event\\":\\"reverted\\",\\"detail\\":\\"an older trial failed\\"}]}"\n' > "$F/bin/guard-oldevt"; chmod +x "$F/bin/guard-evt" "$F/bin/guard-oldevt"
+BR() { env PATH="$F/bin:$PATH" PU_DIR="$F/pu" PU_RELEASE="$F/release" PU_INIT_FILE="$F/init" PU_DATA="$F/data" PU_GUARD="$1" PU_UPTIME=60 PU_NOW=1800000300 PU_SETTINGS_CMD="cat $F/settings" sh "$D/patronus-update" boot-report >/dev/null 2>&1; }
+device 0.3.1 release $E2; reset; HM=03:30 PU auto >/dev/null 2>&1; rm -rf "$F/data/.upgrade"; BR "$F/bin/guard-evt"
+eq "boot-report: state idle + a revert in the guard's event log after the update: rolled-back" "$(status_field last_result)" rolled-back
+device 0.3.1 release $E2; reset; HM=03:30 PU auto >/dev/null 2>&1; rm -rf "$F/data/.upgrade"; BR "$F/bin/guard-oldevt"
+eq "boot-report: a revert from before this update is not this update's: failed (interrupted), not rolled-back" "$(status_field last_result)" failed
 reset; HM=03:30 PU auto >/dev/null 2>&1; rm -rf "$F/data/.upgrade"; device 0.3.1 release $E2
 NOW_E=1800000300 PU_GUARD_T=$F/bin/guard-ok PU_UPTIME=60 PU boot-report >/dev/null 2>&1
 has "$(status_field message)" "interrupted before it was installed" && eq "boot-report: a restart with the old image and no revert (power cut before the flash): failed, tried again, not 'rolled back'" "$(status_field last_result)" failed || no "interrupted: $(status_field message)"
-# -- 4m. stacking: no update on top of a trial; no rollback image = no update
+# -- 4m. stacking: no update on top of a trial; a unit with no previous image yet is updated (the install makes the way back)
 reset; mkdir -p "$F/data/.upgrade"; : > "$F/data/.upgrade/ready"; HM=03:30 PU auto >/dev/null 2>&1; has "$(status_field message)" "already staged" && ok "an upgrade already staged: nothing stacked on top" || no "stacked: $(status_field message)"
 printf '#!/bin/sh\necho "{\\"state\\":\\"trial\\",\\"rollback_image\\":true}"\n' > "$F/bin/guard-trial"; printf '#!/bin/sh\necho "{\\"state\\":\\"idle\\",\\"rollback_image\\":false}"\n' > "$F/bin/guard-norb"; chmod +x "$F/bin/guard-"*
 reset; PU_GUARD_T=$F/bin/guard-trial HM=03:30 PU auto >/dev/null 2>&1; has "$(status_field message)" "still on trial" && ok "the running image is still on trial: no update on top" || no "trial: $(status_field message)"
-reset; PU_GUARD_T=$F/bin/guard-norb HM=03:30 PU auto >/dev/null 2>&1; has "$(status_field message)" "no rollback image" && ! staged && ok "no previous image to go back to: nothing is installed" || no "norb: $(status_field message)"
+reset; PU_GUARD_T=$F/bin/guard-norb HM=03:30 PU auto >/dev/null 2>&1; staged && ok "no previous image yet (fresh unit): the update goes ahead, patronus-flash arms the way back" || no "norb: $(status_field message)"
 # -- 4n. the clock
 reset; NOW_E=1000 HM=03:30 PU auto >/dev/null 2>&1; [ ! -s "$LOG" ] && ok "clock not set (1970): no request, nothing decided on a wrong date" || no "ran with a 1970 clock"
+device 0.3.1 release $E1; reset; NOW_E=$((E1 - 86400)) HM=03:30 PU auto >/dev/null 2>&1; [ ! -s "$LOG" ] && ok "clock earlier than this image's build (no time source yet): no request" || no "ran with a clock before the build"
+reset; NOW_E=$((E1 + 3600)) HM=03:30 PU auto >/dev/null 2>&1; [ -s "$LOG" ] && ok "clock just after the build (2026): a sane clock, runs" || no "did not run with a 2026 clock"
+device 0.3.1 release $E2
 # -- 4o. the Slate NAND board: its own checks around patronus-flash (stub flash: the real one needs real UBI)
 cat > "$F/bin/stubflash" <<EOF
 #!/bin/sh

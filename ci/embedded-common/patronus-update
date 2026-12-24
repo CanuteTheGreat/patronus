@@ -158,7 +158,9 @@ local_clock() { local_tz
 in_window_now() { d=$(( (NOW_MIN + 1440 - W_S) % 1440 )); [ "$d" -lt "$W_LEN" ] && [ "$d" -ge "$W_OFF" ]; }
 next_run_epoch() { at=$(( (W_S + W_OFF) % 1440 * 60 )); delta=$(( (at - NOW_SOD + 86400) % 86400 )); [ "$delta" -eq 0 ] && delta=86400
   [ "$LAST_ATTEMPT_DAY" = "$TODAY" ] && [ "$at" -gt "$NOW_SOD" ] && delta=$((delta + 86400)); echo $(( $(now) + delta )); }
-clock_sane() { [ "$(now)" -gt 1798761600 ]; }   # 2027-01-01: the boards have no RTC; before NTP the date is 1970 and every window is wrong
+# The boards have no RTC: early boot restarts the clock at the last time the box knew, or 1970. A clock before this image was built (or
+# before 2026) is not a time source yet: no window decision is made on it.
+clock_sane() { t=$(now); [ "$t" -gt 1767225600 ] && { case "$BUILD_EPOCH" in ''|*[!0-9]*) true;; *) [ "$t" -ge "$BUILD_EPOCH" ];; esac; }; }
 
 # -------------------------------------------------------------------------------------- download helpers
 url_host() { u=${1#*://}; u=${u%%/*}; echo "${u%%:*}"; }
@@ -246,7 +248,9 @@ board_blocks() {
       if [ -f "$PU_DATA/.upgrade/ready" ]; then BLOCK_MSG="An upgrade is already staged and installs at the next restart."; return; fi
       if [ -x "$PU_GUARD" ]; then g=$("$PU_GUARD" status --json 2>/dev/null | tr -d ' \n'); case "$g" in
         *'"state":"trial"'*|*'"state":"revert"'*|*'"state":"revert-failed"'*) BLOCK_MSG="The running image is still on trial (or being put back): no update on top of it."; return;; esac
-        case "$g" in *'"rollback_image":true'*) ;; *) BLOCK_MSG="There is no previous image to go back to (no rollback image): nothing is installed."; return;; esac; fi ;;
+        # no previous image yet (a freshly flashed unit) is normal: the install saves the running image as the way back (patronus-flash
+        # sysupgrade -> patronus-guard can-arm/arm) and refuses by itself when that is not possible (no bootloader script, no room)
+      fi ;;
     slate-nand)
       [ -f "$PU_DATA/.guard-proven" ] || [ -f "$PU_DATA/.guard-auto" ] || { BLOCK_MSG="The running root has not been confirmed healthy yet: no update on top of it."; return; } ;;
   esac
@@ -387,7 +391,12 @@ boot_report() {
   # the restart that installs it has not happened yet
   if [ -f "$PU_DATA/.upgrade/ready" ]; then echo "update to $pt is staged and waits for a restart"; return 0; fi
   [ "$booted" -gt "${pa:-0}" ] || { echo "no restart since the update was installed"; return 0; }
-  guard_state=; [ -x "$PU_GUARD" ] && guard_state=$("$PU_GUARD" status --json 2>/dev/null | tr -d ' \n' | sed -n 's/.*"state":"\([a-z-]*\)".*/\1/p')
+  guard_state=; guard_rev=0
+  if [ -x "$PU_GUARD" ]; then gj=$("$PU_GUARD" status --json 2>/dev/null | tr -d ' \n')
+    guard_state=$(echo "$gj" | sed -n 's/.*"state":"\([a-z-]*\)".*/\1/p')
+    # the guard's event log: the newest "reverted" event (the bootloader put the previous image back); only one after this update counts
+    guard_rev=$(echo "$gj" | sed -n 's/.*"time":\([0-9]*\),"event":"reverted".*/\1/p' | tail -n 1); guard_rev=${guard_rev:-0}
+  fi
   t=$(now)
   if [ "$INSTALLED" = "$pt" ]; then
     # AX1800: the bootloader trial is over when the guard's state is no longer trial/revert. Slate: the root is "proven" once confirmed.
@@ -399,6 +408,7 @@ boot_report() {
   if [ "$INSTALLED" = "$pf" ]; then
     case "$guard_state" in trial) echo "still on trial"; return 0;; esac
     reverted=no; [ "$guard_state" = reverted ] && reverted=yes
+    [ "$guard_rev" -ge $(( ${pa:-0} - 120 )) ] && [ "$guard_rev" -gt 0 ] && reverted=yes
     [ "$M_KIND" = slate-nand ] && [ "$(cat "$PU_DATA/.root-prev-kind" 2>/dev/null)" = failed ] && reverted=yes
     if [ "$reverted" = yes ]; then
       LAST_RESULT=rolled-back; MESSAGE="Version $pt did not pass its start-up checks; the previous image ($pf) was put back by itself."
