@@ -181,6 +181,11 @@ pub struct LeaderElection {
     /// Last time this node observed a heartbeat from a real leader, or
     /// granted a vote. Used to drive the randomized election timeout.
     last_contact: Arc<RwLock<Instant>>,
+    /// Bumped on every timer reset; the election loop draws a new random
+    /// timeout only when it changes (Raft: once per reset, not per tick).
+    timer_epoch: AtomicU64,
+    /// Serialises every read-modify-write of (term, voted_for).
+    vote_lock: Mutex<()>,
     http_client: reqwest::Client,
     repl: Option<Arc<Replication>>,
     /// One replication round at a time (keeps per-peer progress coherent).
@@ -235,6 +240,8 @@ impl LeaderElection {
             leader_id: Arc::new(RwLock::new(None)),
             leader_addr: Arc::new(RwLock::new(None)),
             last_contact: Arc::new(RwLock::new(Instant::now())),
+            timer_epoch: AtomicU64::new(0),
+            vote_lock: Mutex::new(()),
             http_client,
             repl: None,
             round_lock: Mutex::new(()),
@@ -272,6 +279,12 @@ impl LeaderElection {
         let applied = log.applied_index();
         let saved_term = log.saved_term().max(log.last().1);
         self.current_term.store(saved_term, Ordering::SeqCst);
+        // A vote cast in the current term must survive a restart.
+        if let Some((t, c)) = log.saved_vote() {
+            if t == saved_term {
+                self.voted_for = Arc::new(RwLock::new(Some(c)));
+            }
+        }
         let (applied_tx, _) = watch::channel(applied);
         self.repl = Some(Arc::new(Replication {
             log,
@@ -308,6 +321,16 @@ impl LeaderElection {
         if let Some(r) = &self.repl {
             if let Err(e) = r.log.save_term(term) {
                 warn!("failed to persist HA term: {e}");
+            }
+        }
+    }
+
+    /// Remember (durably, when a log is attached) that we voted for
+    /// `candidate` in `term`. Must happen before the vote is answered.
+    fn persist_vote(&self, term: u64, candidate: &str) {
+        if let Some(r) = &self.repl {
+            if let Err(e) = r.log.save_vote(term, candidate) {
+                warn!("failed to persist HA vote: {e}");
             }
         }
     }
@@ -379,16 +402,26 @@ impl LeaderElection {
 
     async fn reset_timeout(&self) {
         *self.last_contact.write().await = Instant::now();
+        self.timer_epoch.fetch_add(1, Ordering::SeqCst);
     }
 
     /// Main election-timeout watchdog: if no leader heartbeat/vote grant is
     /// seen within the (randomized) election timeout, start a real election.
     async fn run_election_loop(self: Arc<Self>) {
+        let mut epoch = self.timer_epoch.load(Ordering::SeqCst);
+        let mut deadline = self.randomized_timeout();
         loop {
-            let deadline = self.randomized_timeout();
-            sleep(Duration::from_millis(50)).await;
+            sleep(Duration::from_millis(10)).await;
             if self.is_stopped() {
                 return;
+            }
+
+            // New timeout only when the timer was reset (heartbeat, vote
+            // granted, election started) - not on every tick.
+            let now_epoch = self.timer_epoch.load(Ordering::SeqCst);
+            if now_epoch != epoch {
+                epoch = now_epoch;
+                deadline = self.randomized_timeout();
             }
 
             let elapsed = self.last_contact.read().await.elapsed();
@@ -396,6 +429,8 @@ impl LeaderElection {
 
             if !is_leader && elapsed >= deadline {
                 self.run_election().await;
+                epoch = self.timer_epoch.load(Ordering::SeqCst);
+                deadline = self.randomized_timeout();
             }
         }
     }
@@ -411,9 +446,14 @@ impl LeaderElection {
     /// from every peer concurrently over HTTP, and become leader on a real
     /// majority.
     async fn run_election(self: &Arc<Self>) {
-        let new_term = self.current_term.load(Ordering::SeqCst) + 1;
-        self.set_term(new_term);
-        *self.voted_for.write().await = Some(self.node_id.clone());
+        let new_term = {
+            let _g = self.vote_lock.lock().await;
+            let t = self.current_term.load(Ordering::SeqCst) + 1;
+            self.set_term(t);
+            self.persist_vote(t, &self.node_id);
+            *self.voted_for.write().await = Some(self.node_id.clone());
+            t
+        };
         *self.leader_id.write().await = None;
         *self.leader_addr.write().await = None;
         self.reset_timeout().await;
@@ -426,8 +466,9 @@ impl LeaderElection {
         );
 
         let (last_log_index, last_log_term) = self.last_log();
+        let needed = self.majority();
         let mut votes: usize = 1; // vote for self
-        let mut futures = Vec::new();
+        let mut set = tokio::task::JoinSet::new();
         for peer in &self.peers {
             let body = VoteRequest {
                 term: new_term,
@@ -435,26 +476,34 @@ impl LeaderElection {
                 last_log_index,
                 last_log_term,
             };
-            let req = self.post(format!("http://{}/ha/vote", peer), &body);
-            futures.push(tokio::spawn(async move {
-                req.send().await.ok()?.json::<VoteResponse>().await.ok()
-            }));
+            let req = self
+                .post(format!("http://{}/ha/vote", peer), &body)
+                .timeout(self.election_timeout.max(Duration::from_millis(500)));
+            set.spawn(async move { req.send().await.ok()?.json::<VoteResponse>().await.ok() });
         }
 
-        for fut in futures {
-            if let Ok(Some(resp)) = fut.await {
+        // Count answers as they arrive and stop at a majority (or when a
+        // majority is out of reach): a hung peer must not delay the winner.
+        let mut outstanding = self.peers.len();
+        while votes < needed && votes + outstanding >= needed {
+            let Some(joined) = set.join_next().await else {
+                break;
+            };
+            outstanding -= 1;
+            if let Ok(Some(resp)) = joined {
                 if resp.term > new_term {
                     // Someone is ahead of us -- step down immediately.
                     self.step_down(resp.term).await;
                     return;
                 }
-                if resp.vote_granted {
+                // Only an answer for THIS term counts.
+                if resp.vote_granted && resp.term == new_term {
                     votes += 1;
                 }
             }
         }
+        drop(set); // abort the still pending requests
 
-        let needed = self.majority();
         info!(
             node_id = %self.node_id,
             term = new_term,
@@ -509,8 +558,13 @@ impl LeaderElection {
 
     /// Step down to follower because we observed a higher term elsewhere.
     async fn step_down(&self, term: u64) {
-        self.set_term(term);
-        *self.voted_for.write().await = None;
+        {
+            let _g = self.vote_lock.lock().await;
+            if term > self.current_term.load(Ordering::SeqCst) {
+                self.set_term(term);
+                *self.voted_for.write().await = None;
+            }
+        }
         self.update_role(NodeRole::Follower).await;
         self.reset_timeout().await;
     }
@@ -560,7 +614,11 @@ impl LeaderElection {
             }
             let sent = body.prev_log_index + body.entries.len() as u64;
             let prev = body.prev_log_index;
-            let req = self.post(format!("http://{}/ha/heartbeat", peer), &body);
+            // A dead peer must not stall the round for a whole election
+            // timeout: the healthy ones would stop hearing from us.
+            let req = self
+                .post(format!("http://{}/ha/heartbeat", peer), &body)
+                .timeout((self.heartbeat_interval * 2).max(Duration::from_millis(200)));
             let peer = peer.clone();
             futures.push(tokio::spawn(async move {
                 let resp = req
@@ -788,6 +846,7 @@ impl LeaderElection {
 
     /// Handle an incoming `/ha/vote` RPC from a candidate peer.
     pub async fn handle_vote_request(&self, req: VoteRequest) -> VoteResponse {
+        let _vote_guard = self.vote_lock.lock().await;
         let current = self.current_term.load(Ordering::SeqCst);
 
         if req.term < current {
@@ -816,6 +875,7 @@ impl LeaderElection {
             voted_for.is_none() || voted_for.as_deref() == Some(req.candidate_id.as_str());
 
         if can_vote && up_to_date {
+            self.persist_vote(req.term, &req.candidate_id);
             *voted_for = Some(req.candidate_id.clone());
             drop(voted_for);
             self.reset_timeout().await;
@@ -851,9 +911,12 @@ impl LeaderElection {
             };
         }
 
-        if req.term > current {
-            self.set_term(req.term);
-            *self.voted_for.write().await = None;
+        {
+            let _g = self.vote_lock.lock().await;
+            if req.term > self.current_term.load(Ordering::SeqCst) {
+                self.set_term(req.term);
+                *self.voted_for.write().await = None;
+            }
         }
         *self.leader_id.write().await = Some(req.leader_id.clone());
         if !req.leader_addr.is_empty() {
