@@ -121,6 +121,7 @@ pub struct ReplicationLog {
 
 const META_APPLIED: &[u8] = b"applied_index";
 const META_TERM: &[u8] = b"current_term";
+const META_VOTE: &[u8] = b"voted_for";
 
 impl ReplicationLog {
     /// Open (or create) the log under `dir`.
@@ -229,6 +230,28 @@ impl ReplicationLog {
 
     pub fn save_term(&self, term: u64) -> anyhow::Result<()> {
         self.write_u64(META_TERM, term)
+    }
+
+    /// The persisted vote `(term, candidate)`, if this node ever voted.
+    /// Only meaningful for the term it was cast in.
+    pub fn saved_vote(&self) -> Option<(u64, String)> {
+        let v = self.meta.get(META_VOTE).ok().flatten()?;
+        let b = v.as_ref();
+        if b.len() < 8 {
+            return None;
+        }
+        let term = u64::from_be_bytes(b[..8].try_into().ok()?);
+        Some((term, String::from_utf8(b[8..].to_vec()).ok()?))
+    }
+
+    /// Persist (and flush) a vote before it is revealed to anybody, so a
+    /// restart cannot vote again in the same term.
+    pub fn save_vote(&self, term: u64, candidate: &str) -> anyhow::Result<()> {
+        let mut v = term.to_be_bytes().to_vec();
+        v.extend_from_slice(candidate.as_bytes());
+        self.meta.insert(META_VOTE, v)?;
+        self.meta.flush()?;
+        Ok(())
     }
 }
 

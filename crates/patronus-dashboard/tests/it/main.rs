@@ -10,6 +10,7 @@
 mod cache_system;
 mod frontend_contract;
 mod ha_replication;
+mod ha_vote;
 mod rest_auth;
 mod rest_auth_tokens;
 mod sdwan_views;
