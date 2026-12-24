@@ -9,6 +9,7 @@ mkdir -p /tmp/static-unwind
 ln -sf "$($T-gcc -print-file-name=libgcc_eh.a)" /tmp/static-unwind/libgcc_s.a
 cp -a $SYS/usr/lib/libmnl.so* $SYS/usr/lib/libnftnl.so* /tmp/static-unwind/
 rm -rf /tmp/b; cp -r /w/src /tmp/b; cd /tmp/b
+PB_ROOT=/tmp/b . ci/buildinfo.sh   # commit, commit time, channel into the binary; unknown when the caller gave none
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/out/target-s} CARGO_BUILD_JOBS=4
 export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_SYSROOT_DIR_mips_unknown_linux_musl=$SYS PKG_CONFIG_LIBDIR_mips_unknown_linux_musl=$SYS/usr/lib/pkgconfig:$SYS/usr/share/pkgconfig
 export CC_mips_unknown_linux_musl=$T-gcc AR_mips_unknown_linux_musl=$T-ar CFLAGS_mips_unknown_linux_musl="-Os -march=mips32r2 -msoft-float"

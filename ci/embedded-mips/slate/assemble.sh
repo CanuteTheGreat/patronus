@@ -245,7 +245,9 @@ echo "${UNIT_HOSTNAME:-$HW_DEVICE_HOSTNAME}" > "$R/etc/hostname"; printf '127.0.
 ln -sf /tmp/resolv.conf.auto "$R/etc/resolv.conf"
 ln -sf /proc/self/mounts "$R/etc/mtab"   # df/mount -o remount need it
 rm -rf "$R/var/run"; ln -s ../run "$R/var/run"   # FHS; the systemd variant's dnsmasq.service writes /var/run/dnsmasq.pid
+. "$HERE/../../buildinfo.sh"
 cat > "$R/etc/patronus-release" <<EOF
+$(PB_ROOT=$HERE/../../.. pb_release_lines "$HERE/../../..")
 PATRONUS_TIER=embedded
 ETPH=$ETPH_VERSION
 BOARD=$HW_DEVICE_OPENWRT_BOARD

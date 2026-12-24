@@ -26,6 +26,8 @@ INIT=${1:?openrc|systemd}
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok - $*"; }
 N() { local ns=$1; shift; ip netns exec "$ns" "$@"; }
+# fingerprint of B's ruleset without the hit counters (they move with every packet)
+rs_sum() { ip netns exec hb nft list ruleset | sed -E 's/counter packets [0-9]+ bytes [0-9]+/counter/' | md5sum | cut -c1-12; }
 has() { grep -qF -- "$2" <<<"$1" || fail "$3: $1"; }
 wait_for() { # DESC SECONDS cmd...
   local d=$1 s=$2; shift 2
@@ -220,7 +222,7 @@ PIN_B=$(jget "d['own_pin']")
 case "$PIN_B" in sha256//*) ;; *) fail "B shows no TLS pin: $PIN_B" ;; esac
 want 201 3 POST /api/system/api-keys '{"name":"ha-sync","scope":"operator"}'
 KEY=$(jget "d['token']")
-NB_RULES_BEFORE=$(N hb nft list ruleset | md5sum | cut -c1-12)
+NB_RULES_BEFORE=$(rs_sum)
 want 200 3 PUT /api/ha/sync/settings '{"accept":true}'
 ok "B: accept on, operator key made, pin $PIN_B"
 
@@ -240,7 +242,7 @@ WRONG='sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
 want 200 2 PUT /api/ha/sync/settings "{\"push\":true,\"api_key\":\"$KEY\",\"peer_pin\":\"$WRONG\",\"peer_url\":\"https://192.168.50.3\",\"check_secs\":5,\"retry_secs\":10}"
 code=$(api 2 POST /api/ha/sync/push); [ "$code" = 502 ] || fail "push with a wrong pin -> $code: $(cat /tmp/api.out)"
 has "$(cat /tmp/api.out)" "cannot reach the peer" "wrong-pin failure not reported"
-[ "$(N hb nft list ruleset | md5sum | cut -c1-12)" = "$NB_RULES_BEFORE" ] || fail "B changed although the pin did not match"
+[ "$(rs_sum)" = "$NB_RULES_BEFORE" ] || fail "B changed although the pin did not match"
 want 200 3 GET /api/ha/sync/history
 [ "$(jget 'len([r for r in d if r["direction"]=="receive"])')" = 0 ] || fail "B received something through a wrong pin"
 ok "wrong pin: curl refused the connection before any data, B untouched, A recorded the failure"
@@ -253,7 +255,7 @@ has_good_push() { api 2 GET /api/ha/sync >/dev/null && grep -qF '"last_push_ok":
 wait_for "A shows a good push" 20 has_good_push
 want 200 3 GET /api/ha/sync/history
 [ "$(jget 'len([r for r in d if r["direction"]=="receive" and r["ok"]])')" -ge 1 ] || fail "B recorded no receive"
-REV=$(python3 -c "import sqlite3; print(sqlite3.connect('/t/b/var/config.db').execute(\"select count(*) from config_revisions where summary like '%HA sync%'\").fetchone()[0])")
+REV=$(python3 -c "import sqlite3; print(sqlite3.connect('/t/b/var/config.db').execute(\"select count(*) from config_generations where message like '%HA sync%'\").fetchone()[0])")
 [ "$REV" -ge 1 ] || fail "B kept no revision of what it received"
 ok "rule sync-a: A -> B nftables over pinned HTTPS, B kept a revision"
 # a second, unchanged look pushes nothing
@@ -280,11 +282,11 @@ echo "=== 9. a push B cannot apply is refused, undone on B and reported on A"
 want 200 2 PUT /api/ha/sync/settings '{"sections":{"aliases":false}}'
 want 201 2 POST /api/firewall/aliases '{"name":"websrv","type":"host","entries":["10.1.1.5"]}'
 want 201 2 POST /api/firewall/rules '{"name":"sync-alias","action":"drop","interface":"any","protocol":"tcp","source":"$websrv","destination":"any","port":"9878","description":"","enabled":true,"chain":"input"}'
-before=$(N hb nft list ruleset | md5sum | cut -c1-12)
+before=$(rs_sum)
 has_fail() { api 2 GET /api/ha/sync >/dev/null && grep -q '"last_push":{[^}]*"ok":false' /tmp/api.out; }
 wait_for "A reports the failed push" 40 has_fail
 has "$(cat /tmp/api.out)" "websrv" "A does not show B's reason"
-[ "$(N hb nft list ruleset | md5sum | cut -c1-12)" = "$before" ] || fail "B's nftables changed although its apply was refused"
+[ "$(rs_sum)" = "$before" ] || fail "B's nftables changed although its apply was refused"
 if N hb nft list ruleset | grep -F 'dport 9878' >/dev/null; then fail "the refused rule is live on B"; fi
 want 200 3 GET /api/ha
 want 200 3 GET /api/ha/sync

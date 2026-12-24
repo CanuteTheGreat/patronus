@@ -43,7 +43,7 @@ fn error(code: StatusCode, msg: impl Into<String>) -> Response {
     (code, Json(json!({ "error": msg.into() }))).into_response()
 }
 
-fn err(e: anyhow::Error) -> Response {
+pub(super) fn err(e: anyhow::Error) -> Response {
     let msg = e.to_string();
     let code = if msg.starts_with("Invalid") || msg.contains(": Invalid") {
         StatusCode::BAD_REQUEST
@@ -286,7 +286,11 @@ pub async fn delete_backup(
 /// restore an older backup) or one it has disabled, demoted or with
 /// another password kept working until the session expired. The caller
 /// keeps theirs only if their id is still the same enabled admin.
-async fn end_sessions_after_restore(state: &AppState, admin: &AdminUser, doc: &serde_json::Value) {
+pub(super) async fn end_sessions_after_restore(
+    state: &AppState,
+    admin: &AdminUser,
+    doc: &serde_json::Value,
+) {
     if !crate::state::system::restores_accounts(doc) {
         return;
     }
@@ -311,7 +315,17 @@ pub async fn restore_backup(
         Ok(None) => return error(StatusCode::NOT_FOUND, "no such backup"),
         Err(e) => return err(e),
     };
-    match state.system.restore(&state.config_store, &doc, &name).await {
+    match state
+        .system
+        .restore_as(
+            &state.config_store,
+            &doc,
+            &name,
+            &admin.session.username,
+            "import",
+        )
+        .await
+    {
         Ok(lines) => {
             end_sessions_after_restore(&state, &admin, &doc).await;
             Json(json!({ "ok": true, "restored": name, "applied": lines })).into_response()
@@ -458,7 +472,13 @@ pub async fn restore_history(
     };
     match state
         .system
-        .restore(&state.config_store, &doc, &format!("revision {id}"))
+        .restore_as(
+            &state.config_store,
+            &doc,
+            &format!("generation {id}"),
+            &admin.session.username,
+            "rollback",
+        )
         .await
     {
         Ok(lines) => {
@@ -501,7 +521,13 @@ pub async fn upload_restore(
     };
     match state
         .system
-        .restore(&state.config_store, &doc, &b.name)
+        .restore_as(
+            &state.config_store,
+            &doc,
+            &b.name,
+            &admin.session.username,
+            "import",
+        )
         .await
     {
         Ok(lines) => {
@@ -510,6 +536,13 @@ pub async fn upload_restore(
         }
         Err(e) => err(e),
     }
+}
+
+/// GET /api/system/build -- what this device runs: version, channel (release or daily), commit and build
+/// time (`built_epoch` for the browser's zone, `built_pacific` for reports). Values the build did not
+/// provide read `unknown`.
+pub async fn get_build() -> Response {
+    Json(patronus_core::buildinfo::current().json()).into_response()
 }
 
 /// GET /api/system/updates -- Portage update state: whether this system
@@ -521,6 +554,7 @@ pub async fn list_updates(State(_state): State<AppState>) -> Response {
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
     v["version"] = json!(env!("CARGO_PKG_VERSION"));
+    v["build"] = patronus_core::buildinfo::current().json();
     if v["portage"] == false {
         v["note"] = json!(
             "This system has no Portage (emerge): Patronus updates through Portage on Gentoo \
@@ -1544,6 +1578,7 @@ pub fn router() -> axum::Router<AppState> {
         .route("/system/history/:id/restore", post(restore_history))
         .route("/system/history/:id/diff", get(history_diff))
         .route("/system/updates", get(list_updates))
+        .route("/system/build", get(get_build))
         .route("/system/updates/check", post(check_updates))
         .route("/system/updates/apply", post(apply_updates))
         .route(

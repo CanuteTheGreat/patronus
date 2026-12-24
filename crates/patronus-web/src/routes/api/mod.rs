@@ -36,6 +36,7 @@ pub mod certs {
 pub mod dashboard;
 pub mod device;
 pub mod firewall;
+pub mod generations;
 pub mod groups;
 pub mod ha;
 #[cfg(feature = "intrusion-detection")]
@@ -57,6 +58,7 @@ pub mod seg_dns;
 pub mod seg_time;
 pub mod segmentation;
 pub mod setup;
+pub mod staged;
 pub mod states;
 pub mod status;
 pub mod svc;

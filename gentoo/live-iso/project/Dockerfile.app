@@ -8,8 +8,12 @@ COPY . .
 ENV CARGO_TARGET_DIR=/cache/target CARGO_PROFILE_RELEASE_DEBUG=0
 ARG JOBS=4
 ARG IMAGE_BUILD=
+# what this build is (ci/buildinfo.sh on the host fills them; empty = "unknown" in the binaries, never a guess)
+ARG PATRONUS_BUILD_COMMIT=
+ARG PATRONUS_BUILD_EPOCH=
+ARG PATRONUS_BUILD_CHANNEL=
 RUN --mount=type=cache,target=/cache/target --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
-    set -e; export CARGO_BUILD_JOBS=${JOBS}; \
+    set -e; export CARGO_BUILD_JOBS=${JOBS} PATRONUS_BUILD_COMMIT PATRONUS_BUILD_EPOCH PATRONUS_BUILD_CHANNEL; \
     case "$(uname -m)" in x86_64) cpu=x86-64-v2; trip=X86_64_UNKNOWN_LINUX_GNU;; aarch64) cpu=generic; trip=AARCH64_UNKNOWN_LINUX_GNU;; riscv64) cpu=generic-rv64; trip=RISCV64GC_UNKNOWN_LINUX_GNU;; *) echo "unsupported arch"; exit 1;; esac; \
     export CARGO_TARGET_${trip}_RUSTFLAGS="-C target-cpu=$cpu"; \
     cargo build --release -p patronus-cli -p patronus-web -p patronus-installer; \
@@ -17,6 +21,7 @@ RUN --mount=type=cache,target=/cache/target --mount=type=cache,target=/usr/local
     cp /cache/target/release/patronus-cli /cache/target/release/patronus-web /cache/target/release/patronus-install $P/payload/bin/; \
     python3 gentoo/live-iso/common/check-cpu-baseline.py $P/payload/bin/patronus-cli $P/payload/bin/patronus-web $P/payload/bin/patronus-install; \
     ver=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1); [ -n "$ver" ]; \
+    bash -c '. ci/buildinfo.sh; pb_release_lines /src' > $P/payload/buildinfo; \
     cp -a gentoo/net-firewall/patronus/files/. $P/payload/files/; \
     cp -a gentoo/acct-group gentoo/acct-user gentoo/sec-keys $P/repo/; \
     cp -a gentoo/net-misc $P/repo/; \

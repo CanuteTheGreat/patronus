@@ -18,6 +18,12 @@
     { group: 'Actions', title: 'Sign out', icon: 'x', words: 'logout', run: function () { P.api.json('/api/auth/logout', { method: 'POST' }).then(function () { location.href = '/login'; }); } }
   ]);
 
+  /* ---- which build this is: version, channel, commit, built time in this browser's zone ---- */
+  var bi = boot.build || {}, when = bi.built_epoch ? new Date(bi.built_epoch * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZoneName: 'short' }) : 'time not recorded';
+  var buildText = 'Patronus ' + (bi.version || boot.version) + ' · ' + (bi.channel || 'unknown') + ' build · commit ' + (bi.commit_short || 'unknown') + ' · built ' + when;
+  P.palette.register({ group: 'Actions', title: 'About this build', sub: buildText, icon: 'help', words: 'version release daily commit built about', run: function () { P.toast(buildText); } });
+  var treeEl = $('#tree'); if (treeEl && treeEl.parentNode) { var bl = document.createElement('div'); bl.className = 'pk-build hint'; bl.textContent = buildText; bl.style.cssText = 'padding:8px 12px;font-size:11px;opacity:.7;word-break:break-word'; treeEl.parentNode.appendChild(bl); }
+
   /* ---- the side list: ports by role, straight from the kernel list the router already keeps ---- */
   var tree = $('#tree'), ports = [], chip = 'all';
   function drawTree() {

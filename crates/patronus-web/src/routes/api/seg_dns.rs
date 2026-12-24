@@ -266,7 +266,7 @@ async fn page(
     })
     .render()
     {
-        Ok(h) => Html(h.replace("@PATRONUS_VERSION@", env!("CARGO_PKG_VERSION"))).into_response(),
+        Ok(h) => Html(patronus_core::buildinfo::fill_markers(&h)).into_response(),
         Err(e) => {
             tracing::error!("render DNS policy page: {e}");
             (StatusCode::INTERNAL_SERVER_ERROR, "Failed to render page").into_response()
