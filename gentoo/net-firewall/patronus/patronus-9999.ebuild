@@ -347,6 +347,11 @@ src_install() {
 		echo "PATRONUS_CHANNEL=${PATRONUS_BUILD_CHANNEL:-unknown}"
 		echo "PATRONUS_COMMIT=${PATRONUS_BUILD_COMMIT:-unknown}"
 		echo "PATRONUS_BUILD_EPOCH=${PATRONUS_BUILD_EPOCH:-unknown}"
+		if [[ ${PATRONUS_BUILD_EPOCH} =~ ^[0-9]+$ ]]; then
+			echo "PATRONUS_BUILD_TIME=\"$(TZ=America/Los_Angeles date -d "@${PATRONUS_BUILD_EPOCH}" '+%Y-%m-%d %H:%M %Z')\""
+		else
+			echo 'PATRONUS_BUILD_TIME="unknown"'
+		fi
 		echo "PATRONUS_PACKAGE=${PF}"
 	} > "${T}/patronus-release" || die
 	insinto /usr/lib
