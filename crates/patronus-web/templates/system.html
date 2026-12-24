@@ -37,6 +37,7 @@
 
 <div class="card" id="about-card">
     <div class="card-header"><h2 class="card-title">About Patronus {{ version }}</h2></div>
+    <p class="text-sm" id="build-line">This device runs the <strong>@PATRONUS_CHANNEL@</strong> build, commit <code>@PATRONUS_COMMIT@</code>, built <time id="build-time" data-epoch="@PATRONUS_BUILD_EPOCH@">(time not recorded)</time>. The same facts: <a href="/api/system/build">/api/system/build</a>.</p>
     <p class="text-sm">Free software under the GNU GPL, version 3 or later.</p>
     <p class="text-sm">
         <a href="/licenses">Open-source licenses</a> &middot;
@@ -620,6 +621,7 @@ async function fwFeedDownload() {
         <label>Update channel <select name="channel" id="update-channel">
             <option value="stable">stable: tagged releases only</option>
             <option value="testing">testing: releases and release candidates</option>
+            <option value="daily">daily: the daily builds of main (test builds)</option>
             <option value="development">development: the main branch, built from source</option>
         </select></label>
         <label>Overlay mirror <input name="overlay_uri" id="update-overlay" size="48" data-keep-empty="1" placeholder="https://, ssh://, git://, file:/// or rsync:// URL"></label>
