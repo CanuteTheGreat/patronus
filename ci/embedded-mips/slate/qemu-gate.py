@@ -491,7 +491,7 @@ UPDP = int(os.environ.get("GATE_UPDP", 28099)); UPDIR = [None]; UPDLOG = os.path
 def updater():
     import hashlib, http.server
     if not shutil.which("gpg"): out("SKIP: no gpg on this host: the updater checks are not covered"); return
-    if not os.path.exists(os.path.join(IMG, "signed.tar")): out("SKIP: no release-signed image in the bundle: the updater install chain is not covered"); return
+    if not os.path.exists(os.path.join(IMG, "unsigned.tar")): out("SKIP: no image in the bundle to derive the updater's test image from"); return
     root = os.path.join(W, "upd"); os.makedirs(root, exist_ok=True)
 
     def mk(name):
@@ -504,7 +504,11 @@ def updater():
     kr = os.path.join(root, "key.gpg"); open(kr, "wb").write(subprocess.run(["gpg", "--homedir", os.path.join(root, "gpg-release"), "--export"], check=True, capture_output=True).stdout)
     rel = Rok("cat /etc/patronus-release"); board = re.search(r"^BOARD=(.*)$", rel, re.M).group(1); iname = re.search(r"^INIT=(.*)$", rel, re.M)
     init = iname.group(1) if iname else INIT
-    tar = open(os.path.join(IMG, "signed.tar"), "rb").read(); name = f"patronus-98.0.0-{board.replace(',', '_')}-{init}-sysupgrade.tar"
+    # the bundle's image, signed by the gate's THROWAWAY key (sig-variants.py --foreign): the guest's patronus-flash accepts it only with FW_KEYRING
+    # pointing at that key, so the whole chain runs on the real image without the real release key
+    vd = os.path.join(root, "variants"); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools/sig-variants.py"), os.path.join(IMG, "unsigned.tar"), vd,
+                                                          "--foreign", os.path.join(root, "gpg-release")], check=True, capture_output=True)
+    tar = open(os.path.join(vd, "foreign.tar"), "rb").read(); name = f"patronus-98.0.0-{board.replace(',', '_')}-{init}-sysupgrade.tar"
 
     def build(d, sign, tamper=False, bd=None):
         os.makedirs(d, exist_ok=True); data = tar
@@ -526,7 +530,7 @@ def updater():
         scp = subprocess.run(["scp", "-O", "-q"] + SSHO + ["-P", str(SSHP), kr, "root@127.0.0.1:/data/u.gpg"], capture_output=True, text=True, timeout=120)
         need(scp.returncode == 0, "scp key: " + scp.stderr[-200:])
         Rok(f"printf 'UPDATE_INDEX_URL=http://10.0.2.2:{UPDP}/update-index.json\\n' > /data/u.env; grep -v '^ROOT_PROFILE=' /etc/patronus-release > /tmp/rel-nand; rm -rf /var/lib/patronus/update")
-        E = f"PU_ENV=/data/u.env PU_KEYRING=/data/u.gpg PU_FPR={fpr}"; EN = E + " PU_RELEASE=/tmp/rel-nand"   # EN: the NAND profile of this root (the bundle root is the NOR profile with gpgv put back)
+        E = f"PU_ENV=/data/u.env PU_KEYRING=/data/u.gpg PU_FPR={fpr} FW_KEYRING=/data/u.gpg"; EN = E + " PU_RELEASE=/tmp/rel-nand"   # EN: the NAND profile of this root (the bundle root is the NOR profile with gpgv put back)
 
         def serve(d): UPDIR[0] = os.path.join(root, d); open(UPDLOG, "w").close()
         def reqs(): return open(UPDLOG).read().split("\n")[:-1]

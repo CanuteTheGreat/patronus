@@ -331,6 +331,8 @@ serve "$M"; sigasc foreign "$F/webroot/update-index.json" "$F/webroot/update-ind
 ! staged && has "$(status_field message)" "not the release key" && ok "index signed by a foreign key: refused" || no "foreign index accepted: $(status_field message)"
 serve "$M"; sed -i 's/0.3.4/0.3.9/g' "$F/webroot/update-index.json"; reset; HM=03:30 PU auto >/dev/null 2>&1
 ! staged && has "$(status_field message)" "signature is bad" && ok "index changed after signing: refused" || no "tampered index accepted: $(status_field message)"
+serve "$M"; gpg --homedir "$F/gpg-rel" --batch --pinentry-mode loopback --passphrase '' --yes --detach-sign --output "$F/webroot/update-index.json.asc" "$F/webroot/update-index.json" 2>/dev/null
+reset; HM=03:30 PU auto >/dev/null 2>&1; staged && ok "a BINARY detached signature works as well as an armoured one (the Slate's gpgv cannot read armour; the updater converts)" || no "binary sig: $(status_field message)"
 serve "$M"; printf 'garbage' > "$F/webroot/update-index.json.asc"; reset; HM=03:30 PU auto >/dev/null 2>&1; ! staged && ok "garbage signature: refused" || no "garbage sig accepted"
 serve "$M"; sigasc foreign "$F/webroot/patronus-0.3.4-glinet_gl-ax1800-openrc-sysupgrade.tar" "$F/webroot/patronus-0.3.4-glinet_gl-ax1800-openrc-sysupgrade.tar.asc"; reset; HM=03:30 PU auto >/dev/null 2>&1
 ! staged && has "$(status_field message)" "not the release key" && ok "image .asc by a foreign key: refused, nothing staged" || no "foreign image sig: $(status_field message)"

@@ -175,11 +175,15 @@ size_of() { wc -c < "$1" | tr -d ' '; }
 
 # gpgv with the release keyring: 0 only for a good signature by the pinned release key
 # 1 bad/missing  2 signed by another key  3 no gpgv  4 no keyring  5 revoked key
+# The Slate's reduced gpgv (docs 6i) has no CRC24 and CRASHES on an armoured signature (measured in QEMU: "md_enable: algorithm 304 not
+# available", signal 11): every signature is converted to binary here first (busybox sed + base64), whatever gpgv build is on the box.
+dearmor() { sed -n '/^-----BEGIN PGP SIGNATURE-----/,/^-----END PGP SIGNATURE-----/{/^-----/d;/^[A-Za-z-]*: /d;/^=/d;/^[[:space:]]*$/d;p}' "$1" | tr -d '\r' | base64 -d 2>/dev/null; }
 verify_sig() { # sig data
   command -v "$PU_GPGV" >/dev/null 2>&1 || return 3
   [ -s "$PU_KEYRING" ] || return 4
   g=$WORK/gnupg; rm -rf "$g"; mkdir -p "$g"; chmod 700 "$g"
-  s=$(GNUPGHOME=$g "$PU_GPGV" --ignore-time-conflict --status-fd 1 --keyring "$PU_KEYRING" "$1" "$2" 2>/dev/null); rm -rf "$g"
+  sg=$1; case "$(head -c 10 "$1" 2>/dev/null)" in "-----BEGIN") dearmor "$1" > "$g/sig.bin"; [ -s "$g/sig.bin" ] || { rm -rf "$g"; return 1; }; sg=$g/sig.bin;; esac
+  s=$(GNUPGHOME=$g "$PU_GPGV" --ignore-time-conflict --status-fd 1 --keyring "$PU_KEYRING" "$sg" "$2" 2>/dev/null); rm -rf "$g"
   case "$s" in *"[GNUPG:] REVKEYSIG "*) return 5;; esac
   case "$s" in *"[GNUPG:] NO_PUBKEY "*|*"[GNUPG:] ERRSIG "*) return 2;; esac    # signed by a key that is not in the release keyring
   fp=$(echo "$s" | sed -n 's/^\[GNUPG:\] VALIDSIG \([0-9A-Fa-f]*\) .*/\1/p' | head -n 1 | tr 'a-f' 'A-F')
