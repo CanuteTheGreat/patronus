@@ -397,7 +397,7 @@ async fn web_cert(State(state): State<AppState>, _u: AuthUser) -> Response {
     };
     let pem = std::fs::read_to_string(&path).ok();
     let info = pem.as_deref().and_then(cert_info);
-    // the pin is what the HA peer pins; `ha_sync` only exists with the `ha` feature (the embedded router tier has none)
+    // the pin helper lives in the failover module: a build without failover has no pin to show
     #[cfg(feature = "ha")]
     let pin = pem.as_deref().and_then(crate::state::ha_sync::spki_pin);
     #[cfg(not(feature = "ha"))]

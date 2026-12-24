@@ -8,6 +8,10 @@ name: Embedded tier aarch64 (GL-AX1800 router images)
 # branch for a signed proof/trial image of one sha.
 on:
   push:
+    # ci-waste 2026-12-23 (owner: one full build at the end of a branch, not one per step): a plain work-branch push starts only the quick
+    # rust-ci check. This lane runs on the landing train (train/**) and on main after landing, so what a full landing covers is unchanged.
+    # A lane check on a work branch: dispatch this workflow on it explicitly.
+    branches: [main, 'train/**']
     paths:
       - 'ci/embedded-aarch64/**'
       - 'ci/embedded-common/**'

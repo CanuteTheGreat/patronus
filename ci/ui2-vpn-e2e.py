@@ -35,6 +35,20 @@ def check(name, ok, detail=""):
         failures.append(name)
 
 
+FIGS = []
+
+
+def rsh(cmd, timeout=30):
+    return sh("nsenter --net=/proc/1/ns/net " + cmd, timeout)[1].strip()
+
+
+def fig(name, shown, truth, ok=None):
+    """One figure on a page, compared with what the kernel / strongSwan says (not with our own API)."""
+    good = (str(shown).strip() == str(truth).strip()) if ok is None else ok
+    FIGS.append({"figure": name, "shown": str(shown), "truth": str(truth), "ok": bool(good)})
+    check("figure: " + name + " (page " + str(shown) + " / kernel " + str(truth) + ")", good)
+
+
 def sh(cmd, timeout=60):
     r = subprocess.run(["bash", "-c", ". /ci/ui2-vpn-lab-lib.sh; " + cmd], capture_output=True, text=True, timeout=timeout)
     return r.returncode, (r.stdout + r.stderr)
@@ -216,6 +230,31 @@ def run(pw, bname):
     check("list: last contact is a real time ago", re.match(r"^\d+ (s|min) ago$", lc) is not None, lc)
     check("list: connected now says 1 of 1", page.inner_text("[data-testid=connected-now]").strip() == "1 of 1", page.inner_text("[data-testid=connected-now]"))
     check("list: address is on the VPN subnet", "10.99.0." in row.inner_text())
+    # ---- figures on this page against the kernel ----
+    import time as _t
+    port = rsh("wg show wg0 listen-port")
+    fig("server UDP port", re.search(r"UDP (\d+)", page.inner_text("#vpn")).group(1), port)
+    fig("tunnel name", "wg0" if "wg0" in page.inner_text("#vpn") else "-", rsh("wg show interfaces"))
+    peers = rsh("wg show wg0 peers").split()
+    hs = rsh("wg show wg0 latest-handshakes").split()
+    age = int(_t.time()) - int(hs[1]) if len(hs) == 2 else -1
+    fresh = sum(1 for i in range(1, len(hs), 2) if int(_t.time()) - int(hs[i]) < 180 and int(hs[i]) > 0)
+    fig("connected now", page.inner_text("[data-testid=connected-now]").strip(), "%d of %d" % (fresh, len(peers)))
+    fig("devices listed", page.locator("[data-testid=device-row]").count(), len(peers))
+    ips = rsh("wg show wg0 allowed-ips").split()
+    fig("device VPN address", row.locator("td").nth(2).inner_text(), ips[1] if len(ips) > 1 else "")
+    shown_s = int(re.match(r"(\d+)", lc).group(1)) * (60 if "min" in lc else 1)
+    fig("last contact (seconds, within 25 s)", shown_s, age, ok=abs(shown_s - age) <= 25)
+    wan = rsh("ip -4 -o addr show dev wan0")
+    wan_ip = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", wan).group(1)
+    fig("address phones dial", page.inner_text("[data-testid=reach-at]").strip(), wan_ip)
+    tun_ip = re.search(r"inet (\S+)", rsh("ip -4 -o addr show dev wg0")).group(1)
+    mtu = re.search(r"mtu (\d+)", rsh("ip -o link show dev wg0")).group(1)
+    page.click("[data-testid=advanced] summary")
+    adv_t = page.inner_text("[data-testid=advanced] tbody")
+    fig("tunnel address (advanced)", tun_ip in adv_t, True)
+    fig("tunnel MTU (advanced: default = what the kernel set)", ("default" in adv_t and mtu == "1420") or mtu in adv_t, True)
+    page.click("[data-testid=advanced] summary")
     if bname == "chromium":
         three(page, "vpn-phones")
     # QR dialog
@@ -298,6 +337,22 @@ def run(pw, bname):
     check("a device at home reaches the other site (the route exists)", rc == 0, out[-300:])
     page.wait_for_function("document.querySelector('[data-testid=site-row]') && document.querySelector('[data-testid=site-row]').innerText.includes('Connected')", timeout=30000)
     check("site-to-site: the row says Connected", True)
+    srow = page.locator("[data-testid=site-row]").inner_text()
+    sips = rsh("wg show wg0 allowed-ips")
+    fig("site networks", "192.168.7.0/24" in srow, "192.168.7.0/24" in sips)
+    fig("our public key given to the site", ov["tunnels"][0]["public_key"], rsh("wg show wg0 public-key"))
+    hs2 = rsh("wg show wg0 latest-handshakes").split()
+    sage = int(_t.time()) - int(hs2[-1]) if hs2 else -1
+    lastc = page.locator("[data-testid=site-row]").locator("td").nth(4).inner_text()
+    ssecs = int(re.match(r"(\d+)", lastc).group(1)) * (60 if "min" in lastc else 1) if re.match(r"\d+", lastc) else -999
+    fig("site last contact (seconds, within 25 s)", ssecs, sage, ok=abs(ssecs - sage) <= 25)
+    fig("site address (their VPN address)", page.locator("[data-testid=site-row]").locator("td").nth(3).inner_text().strip(), sips.split()[-1] if sips.split() else "", ok=page.locator("[data-testid=site-row]").locator("td").nth(3).inner_text().strip() in sips)
+    page.locator("[data-testid=site-row]").locator("[data-testid=site-edit]").click()
+    page.wait_for_selector("[data-testid=site-edit-drawer]")
+    page.fill("#x-nets", "192.168.7.0/24, 192.168.8.0/24")
+    page.click("[data-testid=site-edit-save]")
+    page.wait_for_selector("[data-testid=site-edit-drawer]", state="detached", timeout=15000)
+    check("site-to-site: editing the networks reaches the real interface", "192.168.8.0/24" in rsh("wg show wg0 allowed-ips"), rsh("wg show wg0 allowed-ips"))
     if bname == "chromium":
         three(page, "vpn-sites")
     page.locator("[data-testid=site-row]").locator("[data-testid=site-del]").click()
@@ -313,12 +368,25 @@ def run(pw, bname):
     page.click("[data-testid=type-ipsec]")
     page.fill("#s-name", "Office" + tag.replace("-", "")); page.fill("#s-remote", "203.0.113.10"); page.fill("#s-rts", "192.168.60.0/24")
     check("IPsec: our networks are filled in from this router", "192.168.50.0/24" in page.input_value("#s-lts"), page.input_value("#s-lts"))
+    lan_net = re.search(r"inet (\d+\.\d+\.\d+)\.\d+/(\d+)", rsh("ip -4 -o addr show dev lan0"))
+    fig("IPsec: our network offered in the form", page.input_value("#s-lts").strip(), lan_net.group(1) + ".0/" + lan_net.group(2))
     page.click("[data-testid=site-save]")
     page.wait_for_selector("[data-testid=site-done], #s-err .banner", timeout=60000)
     check("IPsec: the tunnel is added and a shared secret is shown once", page.locator("[data-testid=psk]").count() == 1, page.inner_text("[data-testid=site-drawer]")[:300])
     page.click("[data-testid=site-done]")
     rc, out = sh("swanctl --list-conns 2>&1", 30)
     check("IPsec: the connection is loaded into strongSwan (swanctl --list-conns)", "Office" in out and "203.0.113.10" in out, out[-300:])
+    irow = page.locator("[data-testid=site-row]").inner_text()
+    fig("IPsec remote address", "203.0.113.10" in irow, "203.0.113.10" in out)
+    fig("IPsec remote network", "192.168.60.0/24" in irow, "192.168.60.0/24" in out)
+    fig("IPsec local network loaded into strongSwan", "192.168.50.0/24" in out, True)
+    page.locator("[data-testid=site-row]").locator("[data-testid=site-edit]").click()
+    page.wait_for_selector("[data-testid=site-edit-drawer]")
+    page.fill("#x-nets", "192.168.61.0/24")
+    page.click("[data-testid=site-edit-save]")
+    page.wait_for_selector("[data-testid=site-edit-drawer]", state="detached", timeout=30000)
+    rc, out2 = sh("swanctl --list-conns 2>&1", 30)
+    check("IPsec: editing their network reaches strongSwan", "192.168.61.0/24" in out2, out2[-300:])
     if bname == "chromium":
         three(page, "vpn-sites-ipsec")
     page.locator("[data-testid=site-row]").locator("[data-testid=site-del]").click()
@@ -398,6 +466,9 @@ def main():
         for n in BROWSERS:
             print("== " + n, flush=True)
             run(pw, n)
+    if SHOTS:
+        os.makedirs(SHOTS, exist_ok=True)
+        json.dump(FIGS, open(os.path.join(SHOTS, "figures.json"), "w"), indent=1)
     print("\n%d failure(s)" % len(failures) if failures else "\nall checks passed")
     sys.exit(1 if failures else 0)
 

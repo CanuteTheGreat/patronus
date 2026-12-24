@@ -6,6 +6,10 @@ name: Embedded router guards (router image tooling + router feature set)
 # builds the default feature set on main only; this one also runs on branch pushes that touch the tier.
 on:
   push:
+    # ci-waste 2026-12-23 (owner: one full build at the end of a branch, not one per step): a plain work-branch push starts only the quick
+    # rust-ci check. This lane runs on the landing train (train/**) and on main after landing, so what a full landing covers is unchanged.
+    # A lane check on a work branch: dispatch this workflow on it explicitly.
+    branches: [main, 'train/**']
     paths:
       - 'ci/embedded-mips/**'
       - 'ci/embedded-common/**'

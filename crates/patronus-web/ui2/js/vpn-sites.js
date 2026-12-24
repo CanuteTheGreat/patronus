@@ -4,12 +4,12 @@
   'use strict';
   var P = PK, V = VPN, esc = P.esc, ic = P.ic, root = V.root(), last = null;
   function wgRow(d, now) {
-    var acts = V.canModify() ? '<button class="btn sm icon ghost" data-act="wgoff" data-id="' + d.id + '" title="' + (d.enabled ? 'Switch off' : 'Switch on') + '" aria-label="' + (d.enabled ? 'Switch off ' : 'Switch on ') + esc(d.name) + '">' + ic(d.enabled ? 'x' : 'check', 'sm') + '</button><button class="btn sm icon ghost" data-act="wgdel" data-id="' + d.id + '" title="Remove" aria-label="Remove ' + esc(d.name) + '" data-testid="site-del">' + ic('trash', 'sm') + '</button>' : '';
+    var acts = V.canModify() ? '<button class="btn sm icon ghost" data-act="wgedit" data-id="' + d.id + '" title="Edit" aria-label="Edit ' + esc(d.name) + '" data-testid="site-edit">' + ic('edit', 'sm') + '</button><button class="btn sm icon ghost" data-act="wgoff" data-id="' + d.id + '" title="' + (d.enabled ? 'Switch off' : 'Switch on') + '" aria-label="' + (d.enabled ? 'Switch off ' : 'Switch on ') + esc(d.name) + '">' + ic(d.enabled ? 'x' : 'check', 'sm') + '</button><button class="btn sm icon ghost" data-act="wgdel" data-id="' + d.id + '" title="Remove" aria-label="Remove ' + esc(d.name) + '" data-testid="site-del">' + ic('trash', 'sm') + '</button>' : '';
     return '<tr data-testid="site-row" data-name="' + esc(d.name) + '"><td><b>' + ic('link', 'sm') + ' ' + esc(d.name) + '</b></td><td>WireGuard</td><td>' + V.pill(d) + '</td><td class="mono">' + esc(d.address) + '</td><td class="hp" title="' + esc(V.lastTitle(d, now)) + '">' + esc(V.last(d)) + '</td><td class="hp mono">' + esc(d.endpoint || 'waits for them') + '</td><td><div class="acts">' + acts + '</div></td></tr>';
   }
   function ipRow(c) {
     var pill = !c.enabled ? P.pill('', 'Switched off') : c.established ? P.pill('ok', 'Connected') : P.pill('warn', c.state === 'no SA' ? 'Not connected' : c.state.toLowerCase());
-    var acts = V.canModify() ? '<button class="btn sm icon ghost" data-act="ipoff" data-id="' + c.id + '" title="' + (c.enabled ? 'Switch off' : 'Switch on') + '" aria-label="' + (c.enabled ? 'Switch off ' : 'Switch on ') + esc(c.name) + '">' + ic(c.enabled ? 'x' : 'check', 'sm') + '</button><button class="btn sm icon ghost" data-act="ipdel" data-id="' + c.id + '" title="Remove" aria-label="Remove ' + esc(c.name) + '" data-testid="site-del">' + ic('trash', 'sm') + '</button>' : '';
+    var acts = V.canModify() ? '<button class="btn sm icon ghost" data-act="ipedit" data-id="' + c.id + '" title="Edit" aria-label="Edit ' + esc(c.name) + '" data-testid="site-edit">' + ic('edit', 'sm') + '</button><button class="btn sm icon ghost" data-act="ipoff" data-id="' + c.id + '" title="' + (c.enabled ? 'Switch off' : 'Switch on') + '" aria-label="' + (c.enabled ? 'Switch off ' : 'Switch on ') + esc(c.name) + '">' + ic(c.enabled ? 'x' : 'check', 'sm') + '</button><button class="btn sm icon ghost" data-act="ipdel" data-id="' + c.id + '" title="Remove" aria-label="Remove ' + esc(c.name) + '" data-testid="site-del">' + ic('trash', 'sm') + '</button>' : '';
     return '<tr data-testid="site-row" data-name="' + esc(c.name) + '"><td><b>' + ic('link', 'sm') + ' ' + esc(c.name) + '</b></td><td>IPsec (IKEv2)</td><td>' + pill + '</td><td class="mono">' + esc(c.remote_ts) + '</td><td class="hp">' + (c.established ? 'Connected now' : '—') + '</td><td class="hp mono">' + esc(c.remote) + '</td><td><div class="acts">' + acts + '</div></td></tr>';
   }
   function draw(d) {
@@ -56,10 +56,34 @@
     }
     P.$('#s-save', h.el).onclick = save;
   }
+  function edit(kind, item) {
+    var wg = kind === 'wg', nets = wg ? (item.address || '') : (item.remote_ts || '');
+    var h = P.modal('<div class="dh"><h2>' + esc(item.name) + '</h2><span class="sp"></span><button class="btn ghost icon" data-close aria-label="Close">' + ic('x') + '</button></div><div class="db"><div id="x-err"></div>' +
+      field('x-name', 'Name', '', item.name) + field('x-nets', 'Their networks', '192.168.7.0/24', nets, 'Separate several with commas.', true) +
+      (wg ? field('x-ep', 'Their address and port (empty = they dial us)', 'office.example.org:51820', item.endpoint, '', true) + field('x-ka', 'Keepalive, seconds', '25', item.keepalive == null ? '' : item.keepalive)
+          : field('x-remote', 'Their address', 'office.example.org', item.remote, '', true) + field('x-lts', 'Our networks', '192.168.50.0/24', item.local_ts, '', true) + field('x-psk', 'New shared secret (empty = keep the current one)', '', '', 'The other router needs the same secret.', true)) +
+      '</div><div class="df"><button class="btn" data-close>Cancel</button><button class="btn pri" id="x-save" data-testid="site-edit-save">Save</button></div>', { drawer: true, label: 'Edit ' + item.name, testid: 'site-edit-drawer' });
+    function v(id) { var e = P.$('#' + id, h.el); return e ? e.value.trim() : ''; }
+    P.$('#x-save', h.el).onclick = function () {
+      var btn = P.$('#x-save', h.el); btn.disabled = true;
+      var fail = function (r) { btn.disabled = false; P.$('#x-err', h.el).innerHTML = P.banner('bad', ic('alert', 'sm') + '<span>' + esc(V.err(r, 'The change was not saved')) + '</span>'); };
+      var done2 = function (r) { if (!r) return; if (!r.ok) return fail(r); h.close(); P.toast('Saved. The change is live now.'); poll(); };
+      if (wg) {
+        var body = { allowed_ips: v('x-nets'), endpoint: v('x-ep') }; if (v('x-ka') !== '') body.persistent_keepalive = +v('x-ka');
+        var ren = v('x-name') && v('x-name') !== item.name ? P.api.json('/api/v1/ui/vpn/phones/' + item.id, { method: 'PUT', body: { name: v('x-name') } }) : Promise.resolve({ ok: true });
+        ren.then(function (r) { return r.ok ? P.api.json('/api/vpn/wireguard/peers/' + item.id, { method: 'PUT', body: body }) : (fail(r), null); }).then(done2);
+      } else {
+        var b2 = { name: v('x-name'), remote_address: v('x-remote'), remote_ts: v('x-nets'), local_ts: v('x-lts') }; if (v('x-psk')) b2.psk = v('x-psk');
+        P.api.json('/api/vpn/ipsec/connections/' + item.id, { method: 'PUT', body: b2 }).then(done2);
+      }
+    };
+  }
   function act(a, id) {
     var wg = find(last.wg_sites, id), ip = find((last.ipsec && last.ipsec.connections) || [], id);
     if (a === 'add') return add();
     if (a === 'ipsec-install') { var r = { status: 424, data: { code: 'missing_program', component: 'strongswan', title: 'strongSwan is not installed', installable: true, error: last.ipsec.unavailable } }; return V.offerInstall(r, P.$('#ipsec-offer'), poll); }
+    if (a === 'wgedit') return edit('wg', wg);
+    if (a === 'ipedit') return edit('ip', ip);
     if (a === 'wgoff') return P.api.json('/api/v1/ui/vpn/phones/' + wg.id, { method: 'PUT', body: { enabled: !wg.enabled } }).then(done);
     if (a === 'ipoff') return P.api.json('/api/vpn/ipsec/connections/' + ip.id, { method: 'PUT', body: { enabled: !ip.enabled } }).then(done);
     var item = wg || ip;
@@ -71,5 +95,5 @@
   function done(x) { if (x.ok) { P.toast('Saved. The change is live now.'); poll(); } else P.toast(V.err(x, 'Not saved'), { kind: 'bad' }); }
   root.addEventListener('click', function (e) { var b = e.target.closest('[data-act]'); if (b) act(b.dataset.act, b.dataset.id); });
   function poll() { return P.api.json(V.url).then(function (r) { if (r.ok) draw(r.data); else if (!last) root.innerHTML = P.errorState('The VPN state could not be read', V.err(r, 'The router refused'), '<a class="btn" href="">Try again</a>'); }); }
-  PK.live.start({ url: V.url, every: 5, onData: function (d) { if (!P.$('[data-testid=site-drawer]')) draw(d); else last = d; } });
+  PK.live.start({ url: V.url, every: 5, onData: function (d) { if (!P.$('[data-testid=site-drawer]') && !P.$('[data-testid=site-edit-drawer]')) draw(d); else last = d; } });
 })();
