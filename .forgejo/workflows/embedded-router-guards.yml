@@ -39,18 +39,25 @@ jobs:
   slate-tooling:
     name: Slate image tooling (check-rootfs, patronus-flash on a fake UBI, patronus-guard, fwtool metadata)
     runs-on: linux-any
-    timeout-minutes: 20
+    timeout-minutes: 170  # was 20: under 3x the usual duration cut healthy runs; no fixed clock, the stall guard ends a stuck job
     container:
       image: catthehacker/ubuntu:act-latest
       options: --memory 1g --memory-swap 1g --cpus 1
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 45 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+        env:
+          JOB_STALL_MIN: "45"
       - name: Install dependencies (gpg, gpgv and xxd for the release-signature tests, which make throwaway keys and signed images)
         run: bash ci/apt-install.sh gnupg gpgv xxd python3
       - name: Tooling tests
         run: sh ci/embedded-mips/slate/tests/run.sh
       - name: Device-profile tooling (schema, tier minimums, Slate golden values, TOML fallback parser)
         run: sh ci/hw-profile/tests/run.sh
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
 
   slate-mgmt-failover:
     # Management address failover (docs/embedded-routers.md 6i): the real wifi-follow in network namespaces, the primary uplink

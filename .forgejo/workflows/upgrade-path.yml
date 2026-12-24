@@ -39,6 +39,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - name: Job stall guard (no output, CPU or file change for 45 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+        env:
+          JOB_STALL_MIN: "45"
       - name: Select the baseline
         id: pick
         env:
@@ -68,3 +72,6 @@ jobs:
           [ "$rc" = 0 ] || exit "$rc"
           set -a; . "$work/baseline.iso.env"; set +a
           bash ci/upgrade-path/run-upgrade-audit.sh "$work/baseline.iso" "$work/proof"
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report

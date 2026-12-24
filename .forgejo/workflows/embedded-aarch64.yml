@@ -38,12 +38,16 @@ jobs:
     runs-on: linux-any
     # the suite outgrew 15 min on one CPU: run 7833 passed every test up to health-test.sh (230 s alone on an idle host)
     # and was cut at the limit; 40 min leaves room for a loaded runner
-    timeout-minutes: 40
+    timeout-minutes: 170  # was 40: under 3x the usual duration cut healthy runs; no fixed clock, the stall guard ends a stuck job
     container:
       image: catthehacker/ubuntu:act-latest
       options: --memory 1g --memory-swap 1g --cpus 1
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 45 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+        env:
+          JOB_STALL_MIN: "45"
       - name: Install squashfs-tools and mtd-utils (ubinize)
         run: |
           sudo rm -f /etc/apt/sources.list.d/*ppa*.list /etc/apt/sources.list.d/*ppa*.sources
@@ -52,6 +56,9 @@ jobs:
         run: sh ci/embedded-aarch64/ax1800/tests/run.sh
       - name: Device profiles
         run: sh ci/hw-profile/tests/run.sh
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
 
   xbss-hwsim:
     name: hostapd cross-BSS station removal + automatic channel selection (mac80211_hwsim, stock vs Patronus hostapd)
@@ -60,14 +67,21 @@ jobs:
     # mac80211_hwsim is host-global: the script locks, loads 4 radios, always unloads. Runs on the hwsim-x86_64 lane
     # (hosts whose kernel package ships the module); FAILS, never skips, without it and ends with a "HWSIM SUMMARY" line.
     runs-on: hwsim-x86_64
-    timeout-minutes: 90
+    timeout-minutes: 170  # was 90: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     container:
       image: catthehacker/ubuntu:act-latest
       options: --memory 1g --memory-swap 1g --cpus 1
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 45 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+        env:
+          JOB_STALL_MIN: "45"
       - name: Stock hostapd overlaps, the Patronus build removes the old peer first; flap limit; ACS (1/6/11, 80 MHz centre, DFS)
         run: bash ci/embedded-aarch64/ax1800/tests/xbss-hwsim.sh
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
 
   bandsteer-hwsim:
     name: band steering 2.4 -> 5 GHz of one unit without a disconnect (mac80211_hwsim, hostapd + wpa_supplicant 2.10)
@@ -75,14 +89,21 @@ jobs:
     # asked over 802.11v and moves without a disconnect event, a return is held, a 2.4-only station stays connected.
     # Same lane and lock as xbss-hwsim; FAILS, never skips, without the module.
     runs-on: hwsim-x86_64
-    timeout-minutes: 90
+    timeout-minutes: 170  # was 90: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     container:
       image: catthehacker/ubuntu:act-latest
       options: --memory 1g --memory-swap 1g --cpus 1
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 45 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+        env:
+          JOB_STALL_MIN: "45"
       - name: Dual-band station moved to 5 GHz (no disconnect), held after a return; 2.4-only station stays
         run: CYCLES=2 HWSIM_REQUIRED=1 bash ci/embedded-aarch64/ax1800/tests/bandsteer-hwsim.sh
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
 
   active-steer-hwsim:
     name: active AP steering of a station in use, a Wi-Fi call, and the roam stall fix (mac80211_hwsim, hostapd + wpa_supplicant, l2-nudge)
@@ -91,13 +112,20 @@ jobs:
     # request and a flow gap under 300 ms (ap-event's l2-nudge, built here from this tree). ~15 min. Same lane and lock as xbss-hwsim and
     # bandsteer-hwsim; FAILS, never skips, without the module or without the patronus-cli binary.
     runs-on: hwsim-x86_64
-    timeout-minutes: 120
+    timeout-minutes: 170  # was 120: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     container:
       image: catthehacker/ubuntu:act-latest
       options: --memory 1g --memory-swap 1g --cpus 1
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 45 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+        env:
+          JOB_STALL_MIN: "45"
       - name: Build patronus-cli (the embedded image's router feature set) in the CI base image
         run: bash ci/embedded-aarch64/ax1800/tests/build-patronus-cli.sh "$PWD/patronus-cli.bin"
       - name: Active steering, hold, force, legacy kick, call + nudge
         run: PATRONUS_CLI="$PWD/patronus-cli.bin" HWSIM_REQUIRED=1 bash ci/embedded-aarch64/ax1800/tests/active-steer-hwsim.sh
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report

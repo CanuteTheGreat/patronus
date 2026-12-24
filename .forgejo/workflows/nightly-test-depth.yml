@@ -77,6 +77,10 @@ jobs:
         with:
           # the incremental diff starts at the last green run
           fetch-depth: 0
+      - name: Job stall guard (no output, CPU or file change for 45 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+        env:
+          JOB_STALL_MIN: "45"
       - name: Mutation baseline (last green run)
         uses: actions/cache@v4
         with:
@@ -113,6 +117,9 @@ jobs:
       - name: Mutation testing against the floors (full) / new survivors in changed lines (incremental)
         if: env.MUT_MODE != 'skip'
         run: ci/mutants.sh
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
 
   netlab-deep:
     name: Deep netlab (previous-release upgrade, 30 power cuts)
@@ -120,7 +127,7 @@ jobs:
     # shared mutation/chaos lane (x86 slots on rw-man-01..05 since 2026-10-18,
     # ctg-infrastructure ci-runners/README.md); jobs that must stay on colo set CI_COLO_ONLY=1.
     runs-on: mutation-x86_64
-    timeout-minutes: 120
+    timeout-minutes: 170  # was 120: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     env:
       CARGO_BUILD_JOBS: 4
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -131,6 +138,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Job stall guard (no output, CPU or file change for 45 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+        env:
+          JOB_STALL_MIN: "45"
       - name: Install Rust
         run: bash ci/install-rust.sh
       - name: Install dependencies
@@ -166,6 +177,9 @@ jobs:
           PATRONUS_OLD_DIR: /tmp/prev-bin
           NETLAB_POWER_CUTS: 30
         run: ci/netlab/run.sh ci/netlab/upgrade-store.sh ci/netlab/failure-power-cut.sh ci/netlab/journey-first-boot.sh
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
 
   wifi-hwsim:
     name: Wi-Fi per-device credentials (mac80211_hwsim, stock hostapd)
@@ -175,7 +189,7 @@ jobs:
     # package carries the module; the job FAILS (never skips) if the module or a scenario is missing, and its log ends
     # with a "HWSIM SUMMARY: ... executed=N" line.
     runs-on: hwsim-x86_64
-    timeout-minutes: 60
+    timeout-minutes: 170  # was 60: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     env:
       CARGO_BUILD_JOBS: 4
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -184,6 +198,10 @@ jobs:
       options: --memory 3g --memory-swap 3g --cpus 3
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 45 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+        env:
+          JOB_STALL_MIN: "45"
       - name: Install Rust
         run: bash ci/install-rust.sh
       - name: Install dependencies
@@ -208,3 +226,6 @@ jobs:
           NETLAB_BIN_DIR: target/debug
           NETLAB_IMAGE: ubuntu:24.04
         run: ci/netlab/wifi-hwsim.sh
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report

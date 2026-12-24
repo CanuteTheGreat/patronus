@@ -31,12 +31,14 @@ jobs:
     name: vmtest selftest + Patronus LAN-client lane (KVM)
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
-    timeout-minutes: 150
+    timeout-minutes: 170  # was 150: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     env:
       VMTEST_CACHE: /tmp/vmtest-cache
       OUT: /tmp/vmtest-out
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
 
       - name: Host deps
         run: |
@@ -67,12 +69,15 @@ jobs:
         run: |
           for d in $OUT/*/; do echo "== $d"; head -c 3000 $d/result.json 2>/dev/null; done
           for f in $OUT/*/*/*-serial.log; do [ -f "$f" ] && { echo "== tail $f"; tail -c 1500 "$f" | tr -d '\r'; }; done 2>/dev/null | head -150 || true
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
 
   commit-confirm:
     name: commit-confirm lane (${{ matrix.init }} ISO, KVM)
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
-    timeout-minutes: 120
+    timeout-minutes: 170  # was 120: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     strategy:
       fail-fast: false
       matrix:
@@ -82,6 +87,8 @@ jobs:
       OUT: /tmp/vmtest-out
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
 
       - name: Host deps
         run: |
@@ -100,3 +107,6 @@ jobs:
         run: |
           for d in $OUT/*/; do echo "== $d"; head -c 3000 $d/result.json 2>/dev/null; done
           for f in $OUT/*/*/*-serial.log; do [ -f "$f" ] && { echo "== tail $f"; tail -c 1500 "$f" | tr -d '\r'; }; done 2>/dev/null | head -150 || true
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report

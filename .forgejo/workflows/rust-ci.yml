@@ -53,6 +53,10 @@ jobs:
           # contents, and a full-history clone is ~90 MB from the git host on every push
           filter: blob:none
       - run: python3 ci/check-public-leaks.py
+      - name: No fixed CI time cap that can cut a healthy job (ci/check-job-caps.py) and the job stall guard self-test
+        run: |
+          python3 ci/check-job-caps.py
+          bash ci/test-job-stall-guard.sh
       - name: CHANGELOG.md matches the release tags (ci/changelog.py; releases are cut with ci/release.sh)
         run: python3 ci/changelog.py --check
       - if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/'))
@@ -239,7 +243,7 @@ jobs:
     # 2026-12-11: raised 50 -> 90. Run 7290 (ba46590b) was killed at exactly 50 min while healthy: clippy 9m,
     # `cargo install cargo-audit` (release build, cache miss) 20m34s on the shared host, then the test build ran
     # out of clock. cargo-audit is now cached (below), but a cold cache must still fit.
-    timeout-minutes: 90
+    timeout-minutes: 170  # was 90: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     # 2026-11-07: run 803 (3d6ead3, arm64 runner): clippy's rustc for
     # patronus-web was SIGKILLed (signal: 9) ~6 min after the last other crate
     # finished = cgroup OOM at the 6g cap, not a code error. Cap cargo to 2
@@ -261,6 +265,8 @@ jobs:
       options: --memory 6g --memory-swap 6g --cpus 4 --security-opt apparmor=unconfined
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
       - name: Install Rust
         run: bash ci/install-rust.sh
       - name: Install dependencies
@@ -334,10 +340,13 @@ jobs:
   # Unit tests (2026-12-22, ci-speed): `cargo test --workspace --exclude patronus-ebpf` was the last step of the 37 min lint job
   # and spent ~24 min compiling/linking test binaries (patronus-cli alone 12 min). Now three jobs, each `-p` a slice of the
   # same crates packed by measured build time (ci/test-shard.py; the lint job proves the slices are a partition).
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
   unit-test-shard:
     name: Unit tests shard ${{ matrix.shard }}/3 (non-eBPF crates)
     runs-on: linux-any
-    timeout-minutes: 60
+    timeout-minutes: 170  # was 60: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     strategy:
       fail-fast: false
       matrix:
@@ -349,6 +358,8 @@ jobs:
       options: --memory 6g --memory-swap 6g --cpus 4 --security-opt apparmor=unconfined
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
       - name: Install Rust
         run: bash ci/install-rust.sh
       - name: Install dependencies
@@ -392,6 +403,9 @@ jobs:
 
   # The old job name, now only the gate (green when lint and every unit-test shard are): the red tracker and the landing
   # tooling know this name.
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
   lint-test-audit:
     name: Format + Clippy + Security Audit + Test (non-eBPF crates)
     runs-on: linux-any
@@ -480,7 +494,7 @@ jobs:
     runs-on: linux-cross-x86_64
     needs: plan
     if: needs.plan.outputs.dup != 'true' && needs.plan.outputs.rust != 'false' && needs.plan.outputs.tier != 'light'
-    timeout-minutes: 45
+    timeout-minutes: 170  # was 45: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     env:
       CARGO_BUILD_JOBS: 4
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -489,6 +503,8 @@ jobs:
       options: --memory 6g --memory-swap 6g --cpus 4
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
       - name: Install Rust
         run: bash ci/install-rust.sh
       - name: Install dependencies
@@ -535,13 +551,16 @@ jobs:
       - name: CPU report
         if: always()
         run: bash ci/cpu-report.sh
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
 
   netlab-shard:
     name: Netlab shard ${{ matrix.shard }}/6
     runs-on: linux-cross-x86_64
     needs: [plan, netlab-build]
     if: needs.plan.outputs.dup != 'true' && needs.plan.outputs.rust != 'false' && needs.plan.outputs.tier != 'light'
-    timeout-minutes: 60
+    timeout-minutes: 170  # was 60: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     strategy:
       fail-fast: false
       matrix:
@@ -554,6 +573,8 @@ jobs:
       options: --memory 6g --memory-swap 6g --cpus 4
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
       - name: Download the binaries built once by netlab-build
         id: dl
         continue-on-error: true
@@ -616,6 +637,9 @@ jobs:
       - name: CPU report
         if: always()
         run: bash ci/cpu-report.sh
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
 
   netlab:
     name: Netlab (network namespaces) - journeys, failure/recovery, upgrade, LAN services
@@ -644,7 +668,7 @@ jobs:
     runs-on: linux-any
     needs: plan
     if: needs.plan.outputs.tier != 'light'
-    timeout-minutes: 75
+    timeout-minutes: 170  # was 75: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     strategy:
       fail-fast: false
       matrix:
@@ -662,6 +686,8 @@ jobs:
       options: --memory 6g --memory-swap 6g --cpus 4 --security-opt apparmor=unconfined
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
       - name: Install Rust
         run: bash ci/install-rust.sh
       - name: Install dependencies
@@ -715,6 +741,9 @@ jobs:
       - name: Build patronus-cli once per ebuild USE-flag feature
         if: matrix.part == 'use-flag-builds'
         run: ci/use-flag-feature-check.sh
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
 
   operator-k8s-tests:
     # patronus-operator's site/policy lifecycle and health-endpoint tests are
@@ -726,12 +755,14 @@ jobs:
     runs-on: linux-cross-x86_64
     needs: plan
     if: needs.plan.outputs.heavy == 'true' && needs.plan.outputs.dup != 'true' && needs.plan.outputs.tier != 'light'
-    timeout-minutes: 45
+    timeout-minutes: 170  # was 45: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     container:
       image: catthehacker/ubuntu:act-latest
       options: --memory 6g --memory-swap 6g --cpus 4
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
       - name: Install Rust
         run: bash ci/install-rust.sh
       - name: Install dependencies
@@ -759,6 +790,9 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-cargo-operator-
       - name: Real k3s + real operator + ignored integration tests
         run: ci/operator-k8s-tests.sh
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
 
   check-ebpf:
     name: Check eBPF crate (compile only, no run)
@@ -858,9 +892,11 @@ jobs:
     # 150 (was 90): run 781 was killed at exactly 90 min ('context deadline exceeded' copying SUMMARY.md) while
     # the emerge was still compiling at crate 625/866: rw-man-02 ran at load 15-28 on 8 cores, so the build that
     # takes 20-40 min on an idle host (runs 753-757) took >70 min. Not a hang or a regression.
-    timeout-minutes: 150
+    timeout-minutes: 170  # was 150: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     steps:
       - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
 
       - name: Shared build cache (rw-build-cache)
         continue-on-error: true
@@ -1139,6 +1175,9 @@ jobs:
           docker network ls -q --filter "name=pha-${{ github.run_id }}-" | xargs -r docker network rm >/dev/null 2>&1 || true
           docker rmi patronus/web:${{ github.sha }} git.canutethegreat.com/canutethegreat/patronus:${{ github.sha }} git.canutethegreat.com/canutethegreat/patronus:latest >/dev/null 2>&1 || true
           rm -rf /tmp/pubctx
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
 
   frontend:
     # The shipped dashboard UI (frontend/, built into ./static and served by

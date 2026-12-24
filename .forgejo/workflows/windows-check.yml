@@ -29,7 +29,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-x86_64
-    timeout-minutes: 90
+    timeout-minutes: 170  # was 90: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     env:
       CARGO_TARGET_DIR: C:\ci\target\patronus-windows
     steps:

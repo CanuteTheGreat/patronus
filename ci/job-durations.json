@@ -1,0 +1,365 @@
+{
+ "build-ci-base.yml": {
+  "build-ci-base": {
+   "best_min": 24.2,
+   "samples": 6,
+   "usual_min": 44.3
+  }
+ },
+ "coverage-check.yml": {
+  "coverage": {
+   "best_min": 0.1,
+   "samples": 6,
+   "usual_min": 0.2
+  }
+ },
+ "deploy-site.yml": {
+  "deploy-site": {
+   "best_min": 1.1,
+   "samples": 6,
+   "usual_min": 1.4
+  },
+  "indexnow": {
+   "best_min": 0.1,
+   "samples": 6,
+   "usual_min": 0.1
+  },
+  "purge-cloudflare": {
+   "best_min": 0.1,
+   "samples": 6,
+   "usual_min": 0.1
+  },
+  "standby-amd64": {
+   "best_min": 0.4,
+   "samples": 6,
+   "usual_min": 1.0
+  }
+ },
+ "embedded-aarch64.yml": {
+  "active-steer-hwsim": {
+   "best_min": 18.3,
+   "samples": 6,
+   "usual_min": 19.7
+  },
+  "bandsteer-hwsim": {
+   "best_min": 5.7,
+   "samples": 6,
+   "usual_min": 6.0
+  },
+  "tooling": {
+   "best_min": 9.9,
+   "samples": 6,
+   "usual_min": 14.1
+  },
+  "xbss-hwsim": {
+   "best_min": 10.2,
+   "samples": 6,
+   "usual_min": 11.4
+  }
+ },
+ "embedded-boot-logs-proof.yml": {
+  "proof": {
+   "best_min": 38.6,
+   "samples": 10,
+   "usual_min": 40.9
+  }
+ },
+ "embedded-images-nightly.yml": {
+  "ax1800-openrc": {
+   "best_min": 88.5,
+   "samples": 4,
+   "usual_min": 103.4,
+   "why_not_split": "build, NAND budget, QEMU, resilience and U-Boot rollback gates all run in ONE builder container (image cached on the host) on the arm64 runner; splitting would copy the image between two arm64 slots for no saving. Every step runs under ci/iso-stall-guard.sh (kill on no progress, not on a clock)"
+  },
+  "ax1800-systemd": {
+   "best_min": 40.7,
+   "samples": 4,
+   "usual_min": 51.4
+  },
+  "slate-nor": {
+   "best_min": 4.0,
+   "samples": 5,
+   "usual_min": 5.1
+  }
+ },
+ "embedded-router-guards.yml": {
+  "router-features": {
+   "best_min": 4.0,
+   "samples": 6,
+   "usual_min": 10.0
+  },
+  "slate-mgmt-failover": {
+   "best_min": 1.0,
+   "samples": 6,
+   "usual_min": 1.1
+  },
+  "slate-nor-kernel": {
+   "best_min": 3.5,
+   "samples": 6,
+   "usual_min": 3.9
+  },
+  "slate-tooling": {
+   "best_min": 9.8,
+   "samples": 6,
+   "usual_min": 10.6
+  }
+ },
+ "iso-guard.yml": {
+  "guard": {
+   "best_min": 1.3,
+   "samples": 6,
+   "usual_min": 1.4
+  }
+ },
+ "kernel-track.yml": {
+  "track": {
+   "best_min": 0.1,
+   "samples": 6,
+   "usual_min": 0.1
+  },
+  "zfs-lag": {
+   "best_min": 0.1,
+   "samples": 6,
+   "usual_min": 0.1
+  }
+ },
+ "live-iso-nightly.yml": {
+  "finish": {
+   "best_min": 0.1,
+   "samples": 2,
+   "usual_min": 0.2
+  },
+  "gate": {
+   "best_min": 0.1,
+   "samples": 6,
+   "usual_min": 0.1
+  },
+  "iso_server_openrc_aarch64": {
+   "best_min": 270.2,
+   "samples": 2,
+   "usual_min": 286.8,
+   "why_not_split": "the nightly already splits build and test jobs for the other variants; this arm64 build runs under TCG and takes ~4.5 h by itself, so a further split would only add a multi-GB artifact hop; ci/iso-stall-guard.sh ends it on no progress"
+  }
+ },
+ "live-iso-server-openrc-aarch64.yml": {
+  "live-iso": {
+   "best_min": 195.9,
+   "samples": 6,
+   "usual_min": 264.3,
+   "why_not_split": "build and the QEMU install/boot gates share one build rootfs and the ISO on one kvm/arm runner; the ISO is several GB and each half would queue separately on that lane (an x86 daily already starved a day behind pushes). The stages are separate steps with their own duration, and the job runs under ci/iso-stall-guard.sh (killed on no progress, never on a clock)"
+  }
+ },
+ "live-iso-server-openrc-x86_64.yml": {
+  "live-iso": {
+   "best_min": 0.1,
+   "samples": 6,
+   "usual_min": 191.2
+  }
+ },
+ "live-iso-server-systemd-aarch64.yml": {
+  "live-iso": {
+   "best_min": 195.9,
+   "samples": 6,
+   "usual_min": 205.3,
+   "why_not_split": "build and the QEMU install/boot gates share one build rootfs and the ISO on one kvm/arm runner; the ISO is several GB and each half would queue separately on that lane (an x86 daily already starved a day behind pushes). The stages are separate steps with their own duration, and the job runs under ci/iso-stall-guard.sh (killed on no progress, never on a clock)"
+  }
+ },
+ "live-iso-server-systemd-x86_64.yml": {
+  "live-iso": {
+   "best_min": 163.5,
+   "samples": 6,
+   "usual_min": 215.1,
+   "why_not_split": "build and the QEMU install/boot gates share one build rootfs and the ISO on one kvm/arm runner; the ISO is several GB and each half would queue separately on that lane (an x86 daily already starved a day behind pushes). The stages are separate steps with their own duration, and the job runs under ci/iso-stall-guard.sh (killed on no progress, never on a clock)"
+  }
+ },
+ "nightly-firewall-traffic-test.yml": {
+  "firewall-live-traffic": {
+   "best_min": 1.4,
+   "samples": 6,
+   "usual_min": 2.6
+  },
+  "sdwan-tunnel-live-traffic": {
+   "best_min": 2.0,
+   "samples": 6,
+   "usual_min": 3.1
+  }
+ },
+ "nightly-realistic-installer-test.yml": {
+  "vm-install-test": {
+   "best_min": 5.4,
+   "samples": 6,
+   "usual_min": 6.9
+  }
+ },
+ "nightly-test-depth.yml": {
+  "mutants": {
+   "best_min": 2.5,
+   "samples": 3,
+   "usual_min": 35.8
+  },
+  "netlab-deep": {
+   "best_min": 21.1,
+   "samples": 2,
+   "usual_min": 26.5
+  },
+  "wifi-hwsim": {
+   "best_min": 14.3,
+   "samples": 5,
+   "usual_min": 16.0
+  }
+ },
+ "overlay-sync.yml": {
+  "publish": {
+   "best_min": 0.1,
+   "samples": 6,
+   "usual_min": 0.1
+  }
+ },
+ "payload-nightly.yml": {
+  "build-aarch64": {
+   "best_min": 7.0,
+   "samples": 6,
+   "usual_min": 7.6
+  },
+  "build-x86_64": {
+   "best_min": 5.5,
+   "samples": 6,
+   "usual_min": 7.1
+  },
+  "gate": {
+   "best_min": 0.1,
+   "samples": 6,
+   "usual_min": 0.2
+  },
+  "publish": {
+   "best_min": 0.4,
+   "samples": 6,
+   "usual_min": 0.5
+  }
+ },
+ "privgate.yml": {
+  "gate": {
+   "best_min": 0.1,
+   "samples": 6,
+   "usual_min": 0.1
+  }
+ },
+ "release.yml": {
+  "build-release": {
+   "best_min": 6.6,
+   "samples": 2,
+   "usual_min": 7.5
+  }
+ },
+ "rust-ci.yml": {
+  "check-ebpf": {
+   "best_min": 0.9,
+   "samples": 5,
+   "usual_min": 1.3
+  },
+  "check-full-workspace": {
+   "best_min": 2.0,
+   "samples": 6,
+   "usual_min": 2.3
+  },
+  "dependency-licenses": {
+   "best_min": 0.5,
+   "samples": 6,
+   "usual_min": 1.8
+  },
+  "feature-matrix": {
+   "best_min": 4.9,
+   "samples": 4,
+   "usual_min": 7.9
+  },
+  "frontend": {
+   "best_min": 2.1,
+   "samples": 6,
+   "usual_min": 3.0
+  },
+  "light-tier": {
+   "best_min": 0.0,
+   "samples": 4,
+   "usual_min": 0.0
+  },
+  "lint": {
+   "best_min": 8.4,
+   "samples": 6,
+   "usual_min": 9.1
+  },
+  "lint-test-audit": {
+   "best_min": 0.0,
+   "samples": 6,
+   "usual_min": 0.0
+  },
+  "netlab": {
+   "best_min": 0.0,
+   "samples": 1,
+   "usual_min": 0.0
+  },
+  "netlab-build": {
+   "best_min": 5.2,
+   "samples": 1,
+   "usual_min": 5.2
+  },
+  "netlab-shard": {
+   "best_min": 17.0,
+   "samples": 6,
+   "usual_min": 21.1
+  },
+  "plan": {
+   "best_min": 0.2,
+   "samples": 6,
+   "usual_min": 0.2
+  },
+  "privileged-netfilter-tests": {
+   "best_min": 5.7,
+   "samples": 5,
+   "usual_min": 6.0
+  },
+  "public-leak-guard": {
+   "best_min": 0.2,
+   "samples": 6,
+   "usual_min": 0.3
+  },
+  "unit-test-shard": {
+   "best_min": 4.3,
+   "samples": 18,
+   "usual_min": 11.7
+  }
+ },
+ "update-check.yml": {
+  "check": {
+   "best_min": 0.2,
+   "samples": 6,
+   "usual_min": 0.2
+  }
+ },
+ "upgrade-path.yml": {
+  "world-update": {
+   "best_min": 0.1,
+   "samples": 4,
+   "usual_min": 0.7
+  }
+ },
+ "vmtest.yml": {
+  "commit-confirm": {
+   "best_min": 4.2,
+   "samples": 2,
+   "usual_min": 4.4
+  },
+  "vmtest": {
+   "best_min": 7.2,
+   "samples": 6,
+   "usual_min": 13.2
+  }
+ },
+ "windows-check.yml": {
+  "windows": {
+   "best_min": 3.3,
+   "no_guard": "Windows runner: no /proc and no bash, the stall guard cannot run there; the cap is the runner limit",
+   "samples": 1,
+   "usual_min": 3.3
+  }
+ }
+}

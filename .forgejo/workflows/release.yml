@@ -32,11 +32,15 @@ jobs:
     # for an existing older tag (cut before this check existed) is not verified.
     name: Verify release tag
     runs-on: linux-any
-    timeout-minutes: 10
+    timeout-minutes: 170  # was 10: under 3x the usual duration cut healthy runs; no fixed clock, the stall guard ends a stuck job
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Job stall guard (no output, CPU or file change for 45 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+        env:
+          JOB_STALL_MIN: "45"
       - name: Tag, Cargo version and changelog agree
         env:
           EVENT: ${{ github.event_name }}
@@ -71,6 +75,9 @@ jobs:
           # router/AP firmware images are built once a day in embedded-images-nightly.yml; same override as the ISO gate ([allow-red-iso] in the tagged commit)
           case "$(git log -1 --format=%B)" in *'[allow-red-iso]'*) export ISO_RELEASE_OVERRIDE=1 ;; esac
           bash ci/iso-nightly-gate.sh images
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
 
   build-release:
     needs: [verify-release]
@@ -88,7 +95,7 @@ jobs:
             runner: arm64
             lto: thin
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 170  # was 120: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
     env:
       CARGO_BUILD_JOBS: 3
       CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
@@ -100,6 +107,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: Job stall guard (no output, CPU or file change for 45 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+        env:
+          JOB_STALL_MIN: "45"
 
       - name: Install Rust toolchain
         run: bash ci/install-rust.sh
@@ -186,3 +197,6 @@ jobs:
             [ -n "$ok" ] || { echo "could not upload $f"; exit 1; }
             echo "attached $f"
           done
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
