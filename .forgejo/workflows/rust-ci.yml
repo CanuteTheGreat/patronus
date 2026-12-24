@@ -319,7 +319,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-audit-bin-v1
       - name: Install cargo-audit
         if: steps.ca.outputs.cache-hit != 'true'
-        run: cargo install cargo-audit --locked
+        run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Generate Cargo.lock
         # Cargo.lock is gitignored and never committed in this workspace, so
         # a fresh checkout has nothing for cargo-audit to scan (it errors
@@ -1178,7 +1178,7 @@ jobs:
         working-directory: frontend
         run: |
           python3 -m venv /tmp/pw-venv || { sudo apt-get update -qq && sudo apt-get install -y python3-venv && python3 -m venv /tmp/pw-venv; }
-          /tmp/pw-venv/bin/pip install --quiet playwright
+          /tmp/pw-venv/bin/pip install --quiet playwright==1.65.2
           /tmp/pw-venv/bin/python -m playwright install --with-deps chromium
           /tmp/pw-venv/bin/python scripts/phone-layout-gate.py /tmp/phone-layout
       - name: Sites delete gate (delete without confirmation removes nothing; row button not red)

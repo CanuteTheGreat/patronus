@@ -68,7 +68,7 @@ pub fn parse_proc_stat(text: &str) -> Option<(u64, u64)> {
 pub fn cpu_percent(before: (u64, u64), after: (u64, u64)) -> Option<f64> {
     let busy = after.0.checked_sub(before.0)?;
     let total = after.1.checked_sub(before.1)?;
-    (total > 0).then(|| busy as f64 * 100.0 / total as f64)
+    (total > 0).then_some(busy as f64 * 100.0 / total as f64)
 }
 
 fn read(path: &str) -> Option<String> {
