@@ -92,7 +92,7 @@ esac
   *"list tables"*)
     [ "$(ver)" != "$FAKE_OLD" ] && die health
     if [ "$(ver)" = "$FAKE_BROKEN" ]; then :; else echo "table inet patronus"; fi ;;
-  *) echo '{"nftables":[{"rule":{}},{"rule":{}},{"rule":{}}]}' ;;
+  *) printf 'table inet patronus {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\ttcp dport 22 accept\n\t\ttcp dport 443 accept\n\t\tudp dport 53 accept\n\t}\n}\n' ;;
 esac
 "#,
     ),

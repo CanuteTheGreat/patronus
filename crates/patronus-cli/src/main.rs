@@ -908,6 +908,15 @@ enum AutoupdateCommands {
     Plan,
     /// Measure WAN, DNS, DHCP, firewall, VPN and the web page as the updater does
     Health,
+    /// HA pair: the peer's operator API key (read its update mark) and the minutes the first node must be healthy
+    Ha {
+        /// Operator API key made on the OTHER node
+        #[arg(long)]
+        peer_key: Option<String>,
+        /// Minutes the first node must have been healthy before the second starts (default 30)
+        #[arg(long)]
+        soak_min: Option<u32>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1401,6 +1410,9 @@ async fn main() -> anyhow::Result<()> {
             AutoupdateCommands::Status => commands::autoupdate::status(cli.db.as_deref()).await?,
             AutoupdateCommands::Plan => commands::autoupdate::plan(cli.db.as_deref()).await?,
             AutoupdateCommands::Health => commands::autoupdate::health(cli.db.as_deref()).await?,
+            AutoupdateCommands::Ha { peer_key, soak_min } => {
+                commands::autoupdate::ha_settings(cli.db.as_deref(), peer_key, soak_min).await?
+            }
         },
 
         Commands::CaptivePortal { action } => match action {

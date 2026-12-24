@@ -120,3 +120,25 @@ pub async fn health(db: Option<&Path>) -> anyhow::Result<()> {
     println!("{}", serde_json::to_string_pretty(&h)?);
     Ok(())
 }
+
+/// The two HA settings of the automatic update: the peer's operator API key (made on the peer; this
+/// node reads the peer's update mark with it) and the minutes the first node must have been healthy.
+pub async fn ha_settings(db: Option<&Path>, peer_key: Option<String>, soak_min: Option<u32>) -> anyhow::Result<()> {
+    use patronus_network::autoupdate::{K_HA_PEER_KEY, K_HA_SOAK_MIN};
+    let store = open_store(db).await?;
+    if let Some(k) = peer_key {
+        store.save_system_config(K_HA_PEER_KEY, k.trim()).await?;
+        println!("the peer's API key is stored (it is never shown again)");
+    }
+    if let Some(m) = soak_min {
+        store.save_system_config(K_HA_SOAK_MIN, &m.to_string()).await?;
+    }
+    let soak = store.load_system_config(K_HA_SOAK_MIN).await?.unwrap_or_default();
+    let key = store.load_system_config(K_HA_PEER_KEY).await?.unwrap_or_default();
+    println!("peer key: {}", if key.trim().is_empty() { "not set (a node that cannot read its peer does nothing automatic)" } else { "set" });
+    println!(
+        "soak:     {} minutes",
+        if soak.trim().is_empty() { patronus_network::autoupdate::DEFAULT_HA_SOAK_MIN.to_string() } else { soak }
+    );
+    Ok(())
+}

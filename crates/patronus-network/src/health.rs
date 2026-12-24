@@ -248,11 +248,35 @@ fn dhcp(paths: &Paths, before: Option<&Health>) -> Option<bool> {
     }
 }
 
-/// (table present, rule count) from `nft -j list table inet patronus` JSON.
-pub fn parse_nft_rules(json: &str) -> Option<u64> {
-    let v: serde_json::Value = serde_json::from_str(json).ok()?;
-    let items = v.get("nftables")?.as_array()?;
-    Some(items.iter().filter(|i| i.get("rule").is_some()).count() as u64)
+/// The number of rules in `nft list table inet patronus` text (plain text: Gentoo's nft is often built
+/// without JSON): every line inside a `chain` block except the `type ... hook ...` header.
+pub fn count_nft_rules(text: &str) -> u64 {
+    let mut n = 0;
+    let mut depth = 0i32;
+    let mut in_chain = false;
+    for l in text.lines() {
+        let t = l.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let net = t.matches('{').count() as i32 - t.matches('}').count() as i32;
+        if depth == 1 && t.ends_with('{') {
+            in_chain = t.starts_with("chain ");
+        } else if depth == 2
+            && in_chain
+            && net == 0
+            && !t.starts_with("type ")
+            && !t.starts_with("policy ")
+            && !t.starts_with('#')
+        {
+            n += 1;
+        }
+        depth += net;
+        if depth < 2 {
+            in_chain = false;
+        }
+    }
+    n
 }
 
 fn firewall(r: &dyn Runner) -> (Option<bool>, Option<u64>) {
@@ -267,15 +291,8 @@ fn firewall(r: &dyn Runner) -> (Option<bool>, Option<u64>) {
     if !o.text.lines().any(|l| l.trim() == want) {
         return (Some(false), Some(0));
     }
-    let j = r.run(
-        &["nft", "-j", "list", "table", NFT_TABLE.0, NFT_TABLE.1],
-        &Default::default(),
-    );
-    let rules = if j.rc == 0 {
-        parse_nft_rules(&j.text)
-    } else {
-        None
-    };
+    let t = r.run(&["nft", "list", "table", NFT_TABLE.0, NFT_TABLE.1], &Default::default());
+    let rules = (t.rc == 0).then(|| count_nft_rules(&t.text));
     (Some(true), rules)
 }
 
@@ -430,9 +447,9 @@ mod tests {
 
     #[test]
     fn nft_rule_count() {
-        let j = r#"{"nftables":[{"metainfo":{}},{"table":{"name":"patronus"}},{"chain":{"name":"input"}},{"rule":{"chain":"input"}},{"rule":{"chain":"input"}}]}"#;
-        assert_eq!(parse_nft_rules(j), Some(2));
-        assert_eq!(parse_nft_rules("garbage"), None);
+        let t = "table inet patronus {\n\tset alias_x_v4 {\n\t\ttype ipv4_addr\n\t\telements = { 1.2.3.4 }\n\t}\n\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\tct state established,related accept\n\t\ttcp dport 22 accept\n\t}\n\n\tchain forward {\n\t\ttype filter hook forward priority filter; policy drop;\n\t\tiifname \"eth1\" accept\n\t}\n\n\tchain empty {\n\t}\n}\n";
+        assert_eq!(count_nft_rules(t), 3);
+        assert_eq!(count_nft_rules(""), 0);
     }
 
     #[test]

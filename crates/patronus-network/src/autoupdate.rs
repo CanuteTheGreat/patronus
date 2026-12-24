@@ -3142,7 +3142,7 @@ mod tests {
                             ok("table inet patronus\n")
                         }
                     }
-                    "nft" => ok(r#"{"nftables":[{"rule":{}},{"rule":{}},{"rule":{}}]}"#),
+                    "nft" => ok("table inet patronus {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\ttcp dport 22 accept\n\t\ttcp dport 443 accept\n\t\tudp dport 53 accept\n\t}\n}\n"),
                     "systemctl" | "rc-service" => ok(""),
                     _ => rc(127),
                 }
