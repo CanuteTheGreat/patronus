@@ -19,6 +19,8 @@ pub async fn handle_deploy(file: PathBuf, db: Option<PathBuf>) -> anyhow::Result
     apply::import(
         &file,
         true,
+        false,
+        None,
         ApplyOptions {
             db,
             bootstrap: None,

@@ -4,6 +4,7 @@
 
 pub mod boot_logs;
 pub mod buildinfo;
+pub mod dryrun;
 pub mod error;
 pub mod service;
 pub mod types;

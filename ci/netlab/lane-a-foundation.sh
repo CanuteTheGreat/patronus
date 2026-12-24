@@ -31,7 +31,14 @@ WEB=/t/patronus-web
 PASS='Netlab-Test-Passw0rd!'
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok - $*"; }
-R() { ip netns exec rtr "$@"; }
+R() {
+  if [ "${1:-}" = nft ] && [[ " $* " == *" list "* ]] && [[ " $* " != *" -j "* ]]; then
+    # rules carry a hit counter and a machine tag (lane B); these checks read the rule as written
+    ip netns exec rtr "$@" | sed -E '/#(r|n|d-)[A-Za-z0-9-]+"/{ s/ counter packets [0-9]+ bytes [0-9]+//; s/ counter / /; s/ #(r|n|d-)[A-Za-z0-9-]+"/"/ }'
+    return "${PIPESTATUS[0]}"
+  fi
+  ip netns exec rtr "$@"
+}
 L() { ip netns exec lan "$@"; }
 W() { ip netns exec wan "$@"; }
 
@@ -206,9 +213,10 @@ assert_default_traffic
 echo "--- nft list ruleset after boot apply:"; R nft list ruleset
 
 echo "=== 3. config history: roll back to before netlab-wan-2222 was added"
-REVS=$(R "$P" --db $DB config revisions); echo "$REVS"
-REV=$(awk '/before create firewall rule netlab-wan-2222/{print $1; exit}' <<<"$REVS")
-[ -n "$REV" ] || fail "no revision recorded for the API change"
+REVS=$(R "$P" --db $DB config generations); echo "$REVS"
+# a generation holds the state AFTER its change: go back to the one before "create firewall rule netlab-wan-2222"
+REV=$(R "$P" --db $DB config generations --json | python3 -c 'import json,sys; g=json.load(sys.stdin)["generations"]; i=[x["message"] for x in g].index("create firewall rule netlab-wan-2222"); print(g[i+1]["id"])')
+[ -n "$REV" ] || fail "no generation recorded for the API change"
 R "$P" --db $DB config rollback "$REV"
 RS=$(R nft list ruleset)
 grep -q netlab-block-8080 <<<"$RS" || fail "rollback lost the earlier rule"

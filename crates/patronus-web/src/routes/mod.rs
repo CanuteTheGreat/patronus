@@ -24,8 +24,9 @@ pub fn build_router(
     _ws_broadcaster: std::sync::Arc<crate::websocket::WsBroadcaster>,
 ) -> Router {
     let app_state = state.clone();
+    let cell = api::staged::ReplayCell::default();
 
-    Router::new()
+    let router = Router::new()
         // Public routes
         .route("/login", get(pages::login_page))
         .route("/first-run", get(first_run::page))
@@ -49,6 +50,7 @@ pub fn build_router(
         .route("/activity", get(api::activity::page))
         .merge(api::lan::pages())
         .merge(api::certs::pages())
+        .merge(api::generations::pages())
         .merge(api::ha::pages())
         .merge(api::qos::pages())
         .merge(api::insights::pages())
@@ -119,6 +121,18 @@ pub fn build_router(
         // pages with an explanation and refuses changes to their APIs (runs
         // after the session check below).
         .layer(axum::middleware::from_fn(api::wifi::ap_role_guard))
+        // Commit message / commit-confirmed for any changing API call
+        // (inside the session gate: only signed-in callers reach it).
+        .layer(axum::middleware::from_fn_with_state(
+            app_state.clone(),
+            api::generations::change_set_layer,
+        ))
+        // `X-Stage: 1`: keep the change for a reviewed, checked, auto-rolled-back apply
+        // (outside the change-set layer: a collected change changes nothing yet).
+        .layer(axum::middleware::from_fn_with_state(
+            app_state.clone(),
+            api::staged::stage_layer,
+        ))
         // Every page and API call except the login page/endpoint and static
         // assets requires a valid session (runs after session_middleware,
         // which is the outer layer and provides the SessionStore).
@@ -135,6 +149,10 @@ pub fn build_router(
         .layer(axum::middleware::map_response(fill_version))
         // Outermost, so 401s, login redirects and errors get them too.
         .layer(axum::middleware::map_response(security_headers))
+        // staged apply sends the collected calls through this same router
+        .layer(axum::Extension(cell.clone()));
+    let _ = cell.0.set(router.clone());
+    router
 }
 
 async fn not_found(
@@ -822,6 +840,7 @@ fn api_routes() -> Router<AppState> {
         .route("/auth/2fa/disable", post(crate::auth::totp_disable))
         .merge(api::status::router())
         .merge(api::firewall::router())
+        .merge(api::staged::router())
         .merge(api::states::router())
         .merge(api::lan::router())
         .merge(api::ha::router())
@@ -840,6 +859,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::routing::router())
         .merge(api::interfaces::router())
         .merge(api::system::router())
+        .merge(api::generations::router())
         .merge(api::apikeys::router())
         .merge(api::groups::router())
         .merge(api::backup_targets::router())
@@ -866,6 +886,9 @@ mod dashboard_tests;
 
 #[cfg(test)]
 mod lane_fh_tests;
+
+#[cfg(test)]
+mod staged_tests;
 
 #[cfg(all(test, feature = "segmentation"))]
 mod seg_tests;

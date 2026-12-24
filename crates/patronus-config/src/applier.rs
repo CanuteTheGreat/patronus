@@ -90,6 +90,50 @@ impl ApplyReport {
     }
 }
 
+/// Wraps an applier so that it does nothing inside a dry-run scope
+/// (`patronus_core::dryrun`): staged-change review replays edits against a
+/// scratch store and must never reach the kernel or a daemon.
+pub struct DryGuard(pub Arc<dyn Applier>);
+
+#[async_trait]
+impl Applier for DryGuard {
+    fn name(&self) -> &'static str {
+        self.0.name()
+    }
+    fn phase(&self) -> Phase {
+        self.0.phase()
+    }
+    async fn apply(&self, store: &ConfigStore) -> Result<ApplyReport> {
+        if patronus_core::dryrun::active() {
+            let mut r = ApplyReport::default();
+            r.applied(format!("{}: dry run, nothing applied", self.0.name()));
+            return Ok(r);
+        }
+        self.0.apply(store).await
+    }
+    async fn render(&self, store: &ConfigStore) -> Result<String> {
+        self.0.render(store).await
+    }
+    async fn status(&self, store: &ConfigStore) -> Result<serde_json::Value> {
+        self.0.status(store).await
+    }
+    async fn teardown(&self) -> Result<()> {
+        if patronus_core::dryrun::active() {
+            return Ok(());
+        }
+        self.0.teardown().await
+    }
+    fn resource_kinds(&self) -> &'static [ResourceKind] {
+        self.0.resource_kinds()
+    }
+    async fn upsert_resource(&self, store: &ConfigStore, c: &DeclarativeConfig) -> Result<()> {
+        self.0.upsert_resource(store, c).await
+    }
+    async fn delete_resource(&self, store: &ConfigStore, k: &ResourceKind, n: &str) -> Result<()> {
+        self.0.delete_resource(store, k, n).await
+    }
+}
+
 /// A subsystem that can bring the system in line with the store.
 #[async_trait]
 pub trait Applier: Send + Sync {
