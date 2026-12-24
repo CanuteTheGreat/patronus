@@ -2210,3 +2210,70 @@ its reset, no-previous-image); QEMU gate with a real U-Boot (`rollback-gate.sh`,
 armed), `wd-router` (default route and DHCP client gone: still fed), `wd-hostapd` (killed: restarted, fed; unrestartable: the box reboots itself and returns),
 `wd-hang` (userspace stopped: the bite resets, `PATRONUS-RESET unclean-boot` reported), `wd-revert` (a confirmed image that hangs after every start:
 three bites, then the previous image, byte for byte), `wd-cut` (power cut half-way through the image write: the old image returns after the trial boots).
+
+## 13. Automatic updates on the small routers (2026-12-23, `ci/embedded-common/patronus-update`)
+
+The policy, the tracks and the window are in [UPDATE-POLICY.md](UPDATE-POLICY.md) ("Small routers"). This section is what each
+board gives the updater to work with, how it is built and what is proven.
+
+### 13.1 Per-board facts
+
+| Fact | GL-AX1800 (aarch64, 128 MiB NAND) | GL-AR750S NAND (MIPS) | GL-AR750S 16 MiB NOR (MIPS) |
+|---|---|---|---|
+| Board key in the index | `glinet,gl-ax1800` (openrc and systemd entries) | `glinet,gl-ar750s-nor-nand` | `glinet,gl-ar750s-nor` (marker `ROOT_PROFILE=nor` in `/etc/patronus-release`) |
+| Safety net | U-Boot trial boot: an upgrade copies the running kernel and root to `kernel_prev` / `rootfs_prev` and arms a trial; the **boot loader** copies them back after N failed boots (12.16); the hardware watchdog turns a hang into a reset and repeated resets end in the previous image (12.24) | a staged root volume `rootfs_new` is swapped in with an atomic UBI rename, the running root is kept as `rootfs_prev`; `patronus-guard` gives the new root a 600 s grace to prove itself (markers `.guard-proven` / `.guard-auto`), `.root-prev-kind` records patronus / failed / absent, `patronus-guard rollback-prev` puts it back by hand | **none**: the 16 MiB NOR has no room for a second root, so a bad image has no automatic way back |
+| `gpgv` in the image | yes | yes | **no** (docs 6i: it does not fit the budget) |
+| What the updater does | check, download, verify, `patronus-flash check`, `sysupgrade`, report | the same, plus a check of the free UBI space beside both roots | shows the newer version flagged "unverified, informational"; installs nothing; reports "NOR: automatic updates not offered" and why |
+| Refuses to stack | while a trial is active, an upgrade is already staged, or there is no rollback image | while the running root is not yet proven | |
+
+Why NOR is not offered: an update needs (a) a second place to write the new root, so the running one is never touched, and
+(b) a way to check the index and image signatures on the device. The NOR tier has neither. A Rust OpenPGP verifier in the
+multicall binary would give (b) but not (a); it is not built.
+
+### 13.2 Parts
+
+- `ci/embedded-common/patronus-update` (POSIX sh, busybox) and `update-pick.awk` (busybox awk): in both images through
+  `install-update` (OpenRC service `patronus-update` under `supervise-daemon`, or `patronus-update.service`). Enforced by both
+  `check-rootfs.sh`.
+- `patronus update-settings` (hidden, read only): the store's `update.*` keys as `UPDATE_*=value` lines. Default policy none.
+- `ci/update-index.py` (publisher / verifier) and `ci/update-publish.sh` (uploads to the Forgejo generic package).
+  `embedded-images-nightly.yml` gets a `channel` input (`daily`, or `release` for a tagged release) and a publish step that is
+  `continue-on-error` and does nothing without `UPDATE_PUBLISH_TOKEN` and `RELEASE_SIGNING_KEY`.
+- The version a device reports is `PATRONUS_VERSION` from `/etc/patronus-release`, with `_p<UTC build time to the minute>`
+  appended for a daily build; the publisher derives the entry's version, track, board, init and date from the image itself
+  (a release candidate `0.4.0-rc.1` is `0.4.0_rc1`), so an index cannot disagree with what the device says about itself.
+
+### 13.3 Privacy
+
+A plain `GET` of `update-index.json` (+ `.asc`) from the index host, and of the image (+ `.asc`) only when installing. No
+identifier or query string is sent; `ci/embedded-common/tests/update-test.sh` asserts that every request the updater makes is
+a bare `GET /<published file>`. Policy None sends nothing (asserted: zero requests from `auto`).
+
+### 13.4 What is proven (host tests, no hardware)
+
+`sh ci/embedded-common/tests/update-test.sh` (Alpine busybox sh/awk, and the Ubuntu dash/mawk of the CI container) runs the real
+`patronus-update`, the real GL-AX1800 `patronus-flash` on a fake UBI and a local HTTP server that logs every request:
+
+- the shared version/policy vectors (72, also run by the Rust test `update_policy::tests::shell_vectors_match`);
+- newer version installed on the right board; wrong board and wrong init refused; index or image with a missing, foreign or
+  garbage signature refused; a tampered image (extra byte, flipped bit, oversize body) refused and removed; an index that
+  is signed but names another host, a `..` path or an image for another board refused; a stale/replayed index refused;
+- full disk refused before the download; the AX1800 falls back to `/data` when RAM is short;
+- series edges 0.3.4 -> 0.4.0 and 1.9 -> 2.0 under In-series and All; a closed series says so; a track change never
+  downgrades; the rc and daily tracks;
+- policy None: no request at all, the manual check still works; restart not allowed: nothing staged, "needs a restart";
+  one attempt per night; window and offset edges; clock 1970;
+- a power cut at every step (after the index, before and in the middle of the download, after verify, after check, before
+  and after the flash) and the next run; `boot-report` after a kept boot, after a boot the guard reverted, and after a power cut
+  that never installed anything;
+- the publisher (flat layout, prune, NOR budget, foreign key, unsigned image) and `update-publish.sh` against a fake generic-package server;
+- NAND Slate through a stub flash, NOR as informational only, an AX1800 image without `gpgv` failing closed.
+
+### 13.5 What is not proven
+
+- No real router was updated by this tool. The Slate install is proven only with a stub flash (the Slate QEMU gate has no
+  UBI, so `patronus-flash root` cannot run there); the AX1800 install is proven with the real `patronus-flash` on a fake UBI and
+  in QEMU, not on the unit. Busybox `wget` HTTPS to the real host is not exercised by the host tests (they use plain HTTP to 127.0.0.1).
+- QEMU cannot prove the hardware watchdog bite or ath11k; see 12.16 and 12.24 for what the hardware runs measured.
+- Generic CI images carry a throwaway unit identity. A house device with a baked per-unit identity is updated by hand and stays on policy None.
+- The NAND Slate image is not built by the nightly workflow, so nothing publishes it yet.

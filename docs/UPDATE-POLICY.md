@@ -130,6 +130,65 @@ signature and a device refuses an unsigned or wrongly signed image. Which board 
 which does not (some boards have no automatic rollback), is listed per board in that document; the System
 page shows what the device in front of you offers.
 
+<!-- BEGIN small routers (lane SMALL): GL-AX1800 and GL-AR750S. Facts: docs/embedded-routers.md section 13 -->
+## Small routers (GL-AX1800 "Flint", GL-AR750S "Slate")
+
+The small routers update from a **signed index** with `patronus-update` (a shell script plus `update-pick.awk`, in both
+images, OpenRC and systemd). It applies the same rules as the rest of this page: tracks, policy, series, the owner's window
+and the per-device offset. The decision code is a line-for-line port of `patronus_config::update_policy`, and both are
+tested against the **same vector file** (`ci/embedded-common/tests/update-vectors.tsv`), so they cannot drift.
+
+**What it contacts.** One host, the index host, with plain `GET` requests: `update-index.json`, `update-index.json.asc`
+and, only when an update is going to be installed, the image and its `.asc`. No identifier, no query string, no cookie,
+no body. The host sees an address, the user agent and which files were asked for. The default index is the Forgejo generic
+package `patronus-update` (`https://git.canutethegreat.com/api/packages/CanuteTheGreat/generic/patronus-update/current/`);
+an image URL on any other host is refused. **Policy None makes no request at all**; the Check button still works.
+
+**When.** A small service runs `patronus-update auto` every 5 minutes. It does nothing unless the policy is In-series or
+All, the local time is inside the owner's window at or after this device's offset, and tonight's attempt has not been made
+(one attempt per local day). A device without a time source (no RTC, date still 1970) skips the run.
+
+**What protects an update** (each step fails closed, a refusal changes nothing):
+
+1. the index is verified with `gpgv` against the release key shipped in the image (fingerprint pinned; a revoked key is refused);
+2. the entry must name this board, architecture, init system and tier; the version must be newer than the running one on the
+   chosen track and allowed by the policy; a track that is behind the installed version never downgrades;
+3. free space (memory disk and `/data`, and on the Slate the flash beside the running and the previous root) is checked
+   **before** the download ("full disk refused"); the download is cut at the signed size;
+4. size and sha256 from the signed index, the image's own `.asc`, `patronus-flash check` (the signature inside the image, board,
+   hashes, layout), then `patronus-flash sysupgrade`, which writes only the slot that is not running;
+5. the restart happens only when the owner allowed it (`update.restart_in_window`) and the time is inside the window; otherwise
+   nothing is staged and the page says **"Update available, needs a restart"**;
+6. the board's own guard decides whether the new image stays. The updater does not duplicate that: `boot-report` only tells
+   the page what happened (kept, or "put the old image back by itself").
+
+| | GL-AX1800 | GL-AR750S, NAND variant | GL-AR750S, 16 MiB NOR variant |
+|---|---|---|---|
+| Automatic updates | yes | yes | **not offered** |
+| Second copy of the system | `kernel_prev` / `rootfs_prev` | `rootfs_prev` (UBI volume kept) | none: no room for a second root |
+| Install | staged in `/data/.upgrade`, installed at the next boot | `rootfs_new` volume, then an atomic UBI rename | |
+| Judged by | U-Boot trial boot + hardware watchdog | `patronus-guard`, 600 s grace | |
+| Put back by | the boot loader after N failed boots | the guard (`rollback-prev` by hand) | |
+| Index signature checked on the device | `gpgv` | `gpgv` | **no `gpgv` in the image** |
+
+On the NOR variant the updater only **shows** the newer version, flagged "unverified, informational", and never installs
+anything. It reports: "Automatic updates are not offered on the 16 MiB NOR router: there is no room for a second root image
+to write beside the running one, and no signature checker. Install a new image by hand."
+
+**Output for the web page.** `/var/lib/patronus/update/status.json` (RunStatus, plus `next_run` and `unverified`) and
+`/var/lib/patronus/update/index.json` (the index that was checked; parse it with `Index::parse`). The updater never writes
+the settings store. Settings arrive through `patronus update-settings` (read only) over `/etc/patronus/update.env`.
+
+**Publishing.** `ci/update-index.py` builds and signs the index from release-signed images and refuses what does not belong
+(a foreign or missing signature, an image whose build says neither release nor daily, a NOR image that does not fit
+`nor-budget.sh`, an AX1800 image over `nand-budget.sh`); `ci/update-publish.sh` uploads it. The nightly image workflow
+publishes a gated image after its QEMU and rollback gates (when the `UPDATE_PUBLISH_TOKEN` secret exists); dispatching it
+with `channel=release` on a release tag lists the image on the **stable** track. Generic CI images carry a throwaway unit
+identity, so a house device with a baked per-unit identity stays on policy None and is updated by hand.
+
+Details, the privacy statement and what is and is not proven: [embedded-routers.md section 13](embedded-routers.md).
+<!-- END small routers -->
+
 ## Rolling back
 
 ### Configuration
