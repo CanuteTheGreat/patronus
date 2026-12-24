@@ -262,14 +262,14 @@ fn redirect_app(https_port: u16) -> axum::Router {
         axum::routing::get(acme_challenge),
     );
     app.fallback(move |headers: HeaderMap, uri: Uri| async move {
-            let host = headers
-                .get(header::HOST)
-                .and_then(|h| h.to_str().ok())
-                .unwrap_or("");
-            let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
-            let loc = redirect_location(host, pq, https_port);
-            (StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, loc)])
-        })
+        let host = headers
+            .get(header::HOST)
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("");
+        let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
+        let loc = redirect_location(host, pq, https_port);
+        (StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, loc)])
+    })
 }
 
 /// Plain-HTTP listener that only answers `308` to the HTTPS URL (OpenWrt-style

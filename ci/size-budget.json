@@ -3,9 +3,9 @@
   "goal_free_kib": 600,
   "last_measured": {
    "kernel_kib": 3008,
-   "root_kib": 11200,
+   "root_kib": 11328,
    "date": "2026-12-24",
-   "sha": "fix/slate-size-20261224, OpenRC NOR root (11328 KiB / free 640 with autoupdate-20261223 merged)"
+   "sha": "fix/slate-size-20261224, OpenRC NOR root (11328 KiB / free 640; 11456 / free 512 with autoupdate-20261223 merged)"
   }
  },
  "nor_forbidden_features": [
