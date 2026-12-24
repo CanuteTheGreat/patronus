@@ -237,8 +237,27 @@ ISP nft add table ip nlloss
 ISP nft "add chain ip nlloss in { type filter hook input priority 0; }"
 ISP nft "add rule ip nlloss in icmp type echo-request numgen inc mod 4 0 drop" || fail "nft numgen is not available in this kernel"
 wait_for "WAN1 in the loss state at 25 % periodic loss" 60 gw_is WAN1 loss
+# ONE status read per second, judged and reported as a whole: the old check read the state, and on a miss read it
+# AGAIN for its message, so a single odd answer (an API error, a read in the middle of a change) printed
+# "loss at 30 % loss" and the cause was gone. The monitor's own transition log is the other witness.
+loss_snapshot() { # prints "state loss_pct since detail", or why the read gave no gateway
+  nl_api GET /uplinks/status >/dev/null
+  python3 -c '
+import json, sys
+code = sys.argv[2]
+try:
+    g = [x for x in json.load(open(sys.argv[1]))["gateways"] if x["name"] == "WAN1"][0]
+    print(g["state"], g["loss_pct"], g["since"], g["detail"])
+except Exception as e:
+    print("UNREADABLE http=%s (%s): %s" % (code, e, open(sys.argv[1]).read()[:300].replace("\n", " ")))
+' "$NL_OUT" "$NL_CODE"
+}
 for _ in $(seq 1 30); do
-  gw_is WAN1 loss || fail "loss state flapped at the threshold: WAN1 is $(gw WAN1 'g["state"]') at $(gw WAN1 'g["loss_pct"]') % loss"
+  snap=$(loss_snapshot)
+  case "$snap" in
+    "loss "*) ;;
+    *) fail "loss state left at the threshold: one status read said '$snap' (loss window 20-30 % around the 25 % threshold); monitor transitions: $(grep 'gateway WAN1' "$T/applyd.log" | tail -6 | cut -c1-160 | tr '\n' '|')" ;;
+  esac
   sleep 1
 done
 wait_for "default on WAN2 while WAN1 is lossy" 20 via_is 'via 100.64.0.1 dev rtr-wan2'

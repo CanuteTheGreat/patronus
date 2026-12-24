@@ -122,6 +122,7 @@ fetch('/api/features', {credentials: 'same-origin'}).then(r => r.ok ? r.json() :
     else {
         txt = (st.running ? 'Running' : 'NOT running') + ' in ' + (s.mode === 'ips' ? 'inline protection (IPS)' : 'detection (IDS)') + ' mode with ' + (st.rules_loaded || 0) + ' downloaded and ' + (st.custom_rules || 0) + ' own rules';
         if (st.rules_dropping) txt += ' (' + st.rules_dropping + ' set to block)';
+        if (!st.running && s.mode === 'ips') txt += '. Traffic is still forwarded, but nothing is inspected or blocked until it runs again';
         txt += '. Rule sets updated ' + (st.last_rule_update ? new Date(st.last_rule_update * 1000).toLocaleString() : 'never') + '.';
     }
     line.textContent = txt;
