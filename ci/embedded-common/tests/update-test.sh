@@ -77,6 +77,13 @@ esac
 EOF
 printf '#!/bin/sh\necho reboot >> "%s/reboot.log"\n' "$W" > "$F/bin/reboot"
 printf '#!/bin/sh\nexit 0\n' > "$F/bin/logger"
+# a CI container (ubuntu) has no busybox wget: the same flags (-q -T SECS -O FILE|-) over curl, so the updater's real command line is what runs
+command -v wget >/dev/null 2>&1 || { cat > "$F/bin/wget" <<'EOF'
+#!/bin/sh
+t=30; o=-; while [ $# -gt 1 ]; do case "$1" in -T) t=$2; shift;; -O) o=$2; shift;; esac; shift; done
+exec curl -fsS --max-time "$t" -o "$o" "$1" 2>/dev/null
+EOF
+chmod +x "$F/bin/wget"; }
 # df shim: free space in KiB from FREE_TMP / FREE_DATA (unset = a lot)
 cat > "$F/bin/df" <<'EOF'
 #!/bin/sh
