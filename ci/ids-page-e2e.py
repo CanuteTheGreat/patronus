@@ -71,6 +71,25 @@ def login(page):
     page.wait_for_url(lambda u: not u.endswith("/login"), timeout=30000)
 
 
+SAVES = []  # (seconds since start, method, status, url) of every request that changes something
+
+
+def wait_saved(page, selector, timeout):
+    """Wait for a row the page saved; when it never shows up say what the page told the admin (a refused or
+    failed apply is shown there), what the requests answered and what the API holds, not just that a
+    selector timed out."""
+    try:
+        page.wait_for_selector(selector, timeout=timeout)
+    except Exception:
+        err = page.locator("#svc-error")
+        said = err.inner_text() if err.count() else ""
+        try:
+            held = api(page, "/api/svc/ids")["json"]["collections"]
+        except Exception as e:  # the page or the API did not answer either
+            held = f"unreadable: {e}"
+        raise AssertionError(f"{selector} never appeared; the page said: {said!r}; saves: {SAVES[-6:]}; the API holds: {held}") from None
+
+
 def fill_form(page, form_sel, values):
     for k, v in values.items():
         el = page.locator(f"{form_sel} [name={k}]")
@@ -123,6 +142,11 @@ def run(p, kind):
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("dialog", on_dialog)
+    t0 = time.time()
+    page.on("request", lambda r: SAVES.append((round(time.time() - t0, 1), r.method, "sent", r.url.split("/api/")[-1]))
+            if r.method != "GET" else None)
+    page.on("response", lambda r: SAVES.append((round(time.time() - t0, 1), r.request.method, r.status, r.url.split("/api/")[-1]))
+            if r.request.method != "GET" else None)
     tag = f"[{kind}] "
     login(page)
 
@@ -187,25 +211,32 @@ def run(p, kind):
         fill_form(page, "#svc-form-sources", {"key": "netlab-ui", "name": "Netlab UI rules", "url": SOURCE_URL, "format": "tar.gz",
                                               "licence": "test", "enabled": True, "max_mb": 8})
         page.locator("#svc-form-sources button[type=submit]").click()
-        page.wait_for_selector("[data-coll=sources] tr[data-id]:has-text('Netlab UI rules')", timeout=20000)
+        wait_saved(page, "[data-coll=sources] tr[data-id]:has-text('Netlab UI rules')", 20000)
         check(tag + "the rule set was added through the page", True)
-        page.locator("#svc-action-buttons button", has_text="Update rule sets now").click()
-        page.wait_for_function(
-            "() => /Netlab UI rules \\(netlab-ui\\)[\\s\\S]*?(ok|unchanged)/.test(document.getElementById('svc-status').innerText)", timeout=120000)
+        # The action downloads, checks and applies the rule set, and when it is answered the page re-renders every
+        # form (load()). Wait for that answer and for the re-render to settle: a loose text match on the status
+        # panel let the test start filling the policy form while the action was still running, and the page then
+        # replaced the half-filled form (no request was ever sent). Same 120 s as before.
+        with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/action/update"), timeout=120000):
+            page.locator("#svc-action-buttons button", has_text="Update rule sets now").click()
+        page.wait_for_load_state("networkidle")
         rs = [r for r in api(page, "/api/svc/ids")["json"]["status"]["rule_sets"] if r["key"] == "netlab-ui"][0]
         check(tag + "Update rule sets now: the rule set was downloaded, checked and loaded", rs["status"] in ("ok", "unchanged") and rs["rules"] >= 1, rs)
 
         # 6. a policy and a setting through the page
         fill_form(page, "#svc-form-policies", {"scope": "ruleset", "target": "netlab-ui", "action": "alert", "note": "e2e"})
         page.locator("#svc-form-policies button[type=submit]").click()
-        page.wait_for_selector("[data-coll=policies] tr[data-id]:has-text('netlab-ui')", timeout=30000)
+        wait_saved(page, "[data-coll=policies] tr[data-id]:has-text('netlab-ui')", 30000)
         pol = api(page, "/api/svc/ids")["json"]["collections"]["policies"]
         check(tag + "the policy was saved", any(r["target"] == "netlab-ui" and r["action"] == "alert" for r in pol), pol)
         page.locator("#svc-settings-form [name=alert_retention_days]").fill("14")
-        page.click("#svc-settings-form button[type=submit]")
-        page.wait_for_function("() => document.querySelector('#svc-status') && !/Loading/.test(document.querySelector('#svc-status').innerText)")
-        time.sleep(1)
-        check(tag + "the retention setting was saved", api(page, "/api/svc/ids")["json"]["settings"]["alert_retention_days"] == 14)
+        # Saving applies the change (Suricata restarts) before the page answers, and how long that takes
+        # depends on the host: wait for the page's own PUT to be answered instead of sampling after a
+        # fixed pause, then read the stored value
+        with page.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith("/api/svc/ids")) as saved:
+            page.click("#svc-settings-form button[type=submit]")
+        check(tag + "the retention setting was saved", saved.value.status == 200
+              and api(page, "/api/svc/ids")["json"]["settings"]["alert_retention_days"] == 14, saved.value.status)
 
         # 7. an alert, found and suppressed in the browser
         # Suricata restarts after every change above and needs a few seconds before it sees traffic:

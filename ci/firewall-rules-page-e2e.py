@@ -126,8 +126,14 @@ def main():
         shot(page, "after-gap1-rules-filter-1440.png")
         # 4. clone
         before = len(rules(page))
-        page.locator("#rules-table tbody tr:visible [data-act=clone]").first.click()
-        page.wait_for_load_state("load"); page.wait_for_selector("#rules-table tbody tr")
+        # the page POSTs the copy (which applies the ruleset) and then reloads itself: wait for that answer AND
+        # for the reload to finish (a "load" state the page has already reached proves nothing, and a fetch
+        # started while the page navigates fails with a NetworkError)
+        with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/firewall/rules")) as cloned, \
+                page.expect_navigation():
+            page.locator("#rules-table tbody tr:visible [data-act=clone]").first.click()
+        check("clone request accepted", cloned.value.status in (200, 201), cloned.value.status)
+        page.wait_for_selector("#rules-table tbody tr")
         after = rules(page)
         check("clone adds one rule", len(after) == before + 1, f"{before}->{len(after)}")
         names = [r["name"] for r in after]
@@ -136,9 +142,14 @@ def main():
         # 5. toggle
         page.goto(BASE + "/firewall"); page.wait_for_selector("#rules-table tbody tr")
         t = page.locator("#rules-table tr[data-search*='e2e-30'] .rule-toggle").first
-        t.uncheck()
-        page.wait_for_load_state("load"); page.wait_for_selector("#rules-table tbody tr")
-        page.wait_for_timeout(1500)
+        # the switch PUTs the rule (which applies the ruleset), then the page reloads itself: how long the
+        # apply takes depends on the host, so wait for the PUT's answer instead of a fixed pause
+        # (it reloads 600 ms after the PUT: wait for that reload too, a fetch during it fails)
+        with page.expect_response(lambda r: r.request.method == "PUT" and "/firewall/rules/" in r.url) as toggled, \
+                page.expect_navigation():
+            t.uncheck()
+        check("toggle request accepted", toggled.value.status == 200, toggled.value.status)
+        page.wait_for_selector("#rules-table tbody tr")
         r30 = [r for r in rules(page) if r["name"] == "e2e-30"][0]
         check("switch disables the rule (API)", r30["enabled"] is False, str(r30))
         page.goto(BASE + "/firewall"); page.wait_for_selector("#rules-table tbody tr")

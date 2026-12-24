@@ -221,6 +221,66 @@ fn pid_alive(pid: i32, argv0: Option<&str>) -> bool {
     }
 }
 
+/// The pid file a daemon writes for itself (`--pidfile PATH` / `--pidfile=PATH`), as opposed to the one
+/// this supervisor keeps. Suricata refuses to start while its own file exists ("pid file ... exists but
+/// appears stale ... Aborting!"), even when the process that wrote it is long gone.
+fn own_pidfile(argv: &[String]) -> Option<PathBuf> {
+    let mut it = argv.iter();
+    while let Some(a) = it.next() {
+        if a == "--pidfile" {
+            return it.next().map(PathBuf::from);
+        }
+        if let Some(v) = a.strip_prefix("--pidfile=") {
+            return Some(PathBuf::from(v));
+        }
+    }
+    None
+}
+
+/// Poll until `pid` is gone (exited and reaped, or a zombie) or `limit` has passed.
+async fn wait_gone(pid: i32, argv0: Option<&str>, limit: std::time::Duration) -> bool {
+    let start = std::time::Instant::now();
+    loop {
+        if !pid_alive(pid, argv0) {
+            return true;
+        }
+        if start.elapsed() >= limit {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// How long a daemon gets to leave after SIGTERM (Suricata frees tens of thousands of rules), and how
+/// long the kernel gets to tear a SIGKILLed one down.
+const TERM_GRACE: std::time::Duration = std::time::Duration::from_secs(20);
+const KILL_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+/// Start attempts when a daemon dies at once complaining about its pid file.
+const START_ATTEMPTS: usize = 3;
+
+/// Make the daemon's own pid file safe for a new start: when it names a process that is still alive
+/// (the old instance is shutting down), wait for that process to really exit; when its process is gone
+/// the file is stale and is removed. Never removes the file of a live process.
+async fn clear_own_pidfile(file: &Path, argv0: Option<&str>) -> Result<()> {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return Ok(());
+    };
+    if let Ok(pid) = text.trim().parse::<i32>() {
+        if pid_alive(pid, argv0) && !wait_gone(pid, argv0, TERM_GRACE + KILL_GRACE).await {
+            return Err(Error::Network(format!(
+                "{} still names process {pid}, which is still running: not starting a second copy",
+                file.display()
+            )));
+        }
+    }
+    // unreadable content or a gone process: nothing can own the file any more
+    match std::fs::remove_file(file) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io(file.display())(e)),
+    }
+}
+
 impl Supervisor {
     pub fn new(mode: InitMode, paths: NetPaths) -> Self {
         Self { mode, paths }
@@ -269,6 +329,22 @@ impl Supervisor {
                     .unwrap_or(false)
             }
         }
+    }
+
+    /// The command line recorded for the running instance (`PATRONUS_CMD` of its env file).
+    fn recorded_argv(&self, service: &str, inst: &str) -> Vec<String> {
+        let Ok(env) = std::fs::read_to_string(self.paths.env_file(service, inst)) else {
+            return Vec::new();
+        };
+        env.lines()
+            .find_map(|l| l.strip_prefix("PATRONUS_CMD=\""))
+            .map(|c| {
+                c.trim_end_matches('"')
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn recorded_argv0(&self, service: &str, inst: &str) -> Option<String> {
@@ -419,63 +495,97 @@ impl Supervisor {
         }
         std::fs::create_dir_all(&self.paths.run_dir).map_err(io(self.paths.run_dir.display()))?;
         let log = self.paths.logfile(spec.service, &spec.instance);
-        // Detach through a shell that exits at once: the daemon is
-        // reparented to init, so a long-running caller (patronus-web) never
-        // accumulates zombies, and `patronus apply` can exit.
-        let out = tokio::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg("log=\"$1\"; shift; \"$@\" </dev/null >>\"$log\" 2>&1 & echo $!")
-            .arg("sh")
-            .arg(&log)
-            .args(&spec.argv)
-            .output()
-            .await
-            .map_err(io("spawn"))?;
-        let pid: i32 = String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .parse()
-            .map_err(|_| Error::Network(format!("could not start {}", spec.describe())))?;
-        write_atomic(
-            &self.paths.pidfile(spec.service, &spec.instance),
-            &format!("{pid}\n"),
-            0o644,
-        )?;
-        // fail fast if it dies immediately (bad option, missing plugin)
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        if !pid_alive(pid, spec.argv.first().map(String::as_str)) {
-            let tail = std::fs::read_to_string(&log).unwrap_or_default();
-            let tail: Vec<&str> = tail.lines().rev().take(5).collect();
+        let own_pid = own_pidfile(&spec.argv);
+        let argv0 = spec.argv.first().map(String::as_str);
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            // the previous instance may still be on its way out, or died without removing its pid file
+            if let Some(f) = &own_pid {
+                clear_own_pidfile(f, argv0).await?;
+            }
+            // what this attempt prints starts here (the log is appended to)
+            let from = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+            // Detach through a shell that exits at once: the daemon is
+            // reparented to init, so a long-running caller (patronus-web) never
+            // accumulates zombies, and `patronus apply` can exit.
+            let out = tokio::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg("log=\"$1\"; shift; \"$@\" </dev/null >>\"$log\" 2>&1 & echo $!")
+                .arg("sh")
+                .arg(&log)
+                .args(&spec.argv)
+                .output()
+                .await
+                .map_err(io("spawn"))?;
+            let pid: i32 = String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse()
+                .map_err(|_| Error::Network(format!("could not start {}", spec.describe())))?;
+            write_atomic(
+                &self.paths.pidfile(spec.service, &spec.instance),
+                &format!("{pid}\n"),
+                0o644,
+            )?;
+            // fail fast if it dies immediately (bad option, missing plugin)
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            if pid_alive(pid, argv0) {
+                return Ok(());
+            }
+            let text = std::fs::read(&log)
+                .map(|b| {
+                    String::from_utf8_lossy(b.get(from as usize..).unwrap_or(&[])).into_owned()
+                })
+                .unwrap_or_default();
+            let tail: Vec<&str> = text.lines().rev().take(5).collect();
+            let tail = tail.into_iter().rev().collect::<Vec<_>>().join(" | ");
+            // Only a complaint about the pid file is a race worth another go (its file is cleared
+            // above); a bad option or config fails the same way every time.
+            let pid_complaint = {
+                let t = tail.to_ascii_lowercase();
+                t.contains("pid file") || t.contains("pidfile")
+            };
+            if own_pid.is_some() && pid_complaint && attempt < START_ATTEMPTS {
+                tracing::warn!(
+                    "{} exited at once over its pid file (attempt {attempt}): {tail}; trying again",
+                    spec.describe()
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(500 * attempt as u64)).await;
+                continue;
+            }
             return Err(Error::Network(format!(
-                "{} exited at once: {}",
-                spec.describe(),
-                tail.into_iter().rev().collect::<Vec<_>>().join(" | ")
+                "{} exited at once: {tail}",
+                spec.describe()
             )));
         }
-        Ok(())
     }
 
     async fn stop_direct(&self, service: &str, inst: &str) -> bool {
+        let argv = self.recorded_argv(service, inst);
+        let own_pid = own_pidfile(&argv);
+        let argv0 = argv.first().cloned();
         let Some(pid) = self.read_pid(service, inst) else {
             return false;
         };
-        let argv0 = self.recorded_argv0(service, inst);
-        if !pid_alive(pid, argv0.as_deref()) {
-            let _ = std::fs::remove_file(self.paths.pidfile(service, inst));
-            return false;
-        }
-        let p = nix::unistd::Pid::from_raw(pid);
-        let _ = nix::sys::signal::kill(p, nix::sys::signal::Signal::SIGTERM);
-        for _ in 0..30 {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            if !pid_alive(pid, argv0.as_deref()) {
-                break;
+        let was_running = pid_alive(pid, argv0.as_deref());
+        if was_running {
+            let p = nix::unistd::Pid::from_raw(pid);
+            let _ = nix::sys::signal::kill(p, nix::sys::signal::Signal::SIGTERM);
+            if !wait_gone(pid, argv0.as_deref(), TERM_GRACE).await {
+                let _ = nix::sys::signal::kill(p, nix::sys::signal::Signal::SIGKILL);
+                // SIGKILL is not instant: a new instance must not start (and a pid file must not be
+                // judged) before the old process is really gone
+                wait_gone(pid, argv0.as_deref(), KILL_GRACE).await;
             }
         }
-        if pid_alive(pid, argv0.as_deref()) {
-            let _ = nix::sys::signal::kill(p, nix::sys::signal::Signal::SIGKILL);
+        // only a process that is gone leaves its pid files behind as stale
+        if !pid_alive(pid, argv0.as_deref()) {
+            let _ = std::fs::remove_file(self.paths.pidfile(service, inst));
+            if let Some(f) = own_pid {
+                let _ = clear_own_pidfile(&f, argv0.as_deref()).await;
+            }
         }
-        let _ = std::fs::remove_file(self.paths.pidfile(service, inst));
-        true
+        was_running
     }
 
     /// Stop an instance and forget it. Returns true if it was running.
@@ -609,5 +719,112 @@ mod tests {
         };
         let e = sup.ensure(&spec).await.unwrap_err().to_string();
         assert!(e.contains("nope-bad-option"), "{e}");
+    }
+
+    /// A stand-in for Suricata: refuses to start while its pid file exists, and takes a while to leave
+    /// after SIGTERM (it frees its rules first), removing the pid file only when it is done.
+    fn fake_suricata(dir: &Path, term_secs: u32) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let f = dir.join("fake-suricata");
+        std::fs::write(
+            &f,
+            format!(
+                "#!/bin/sh\n\
+                 pf=\"$2\"\n\
+                 if [ -e \"$pf\" ]; then echo \"Error: pid file '$pf' exists but appears stale. Aborting!\"; exit 1; fi\n\
+                 echo $$ > \"$pf\"\n\
+                 trap 'sleep {term_secs}; rm -f \"$pf\"; exit 0' TERM\n\
+                 while true; do sleep 0.1; done\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        f.to_string_lossy().into_owned()
+    }
+
+    #[tokio::test]
+    async fn a_restart_waits_for_a_slow_daemon_to_exit_before_starting_the_next() {
+        let d = tempfile::tempdir().unwrap();
+        let sup = Supervisor::new(InitMode::Direct, NetPaths::under(d.path()));
+        // longer than the old 3 s grace: the old code killed it (leaving the pid file) and started at once
+        let bin = fake_suricata(d.path(), 4);
+        let pidfile = d.path().join("suricata.pid");
+        let mut spec = DaemonSpec {
+            service: "patronus-test",
+            instance: "ids".into(),
+            argv: vec![
+                bin.clone(),
+                "--pidfile".into(),
+                pidfile.to_string_lossy().into(),
+            ],
+            files: vec![(d.path().join("net/rules"), "a\n".into(), 0o600)],
+        };
+        assert!(sup.ensure(&spec).await.unwrap());
+        let pid1 = sup.read_pid("patronus-test", "ids").unwrap();
+        for round in 0..3 {
+            spec.files[0].1 = format!("rules {round}\n");
+            assert!(sup
+                .ensure(&spec)
+                .await
+                .expect("a valid change must restart"));
+            assert!(sup.is_running("patronus-test", "ids"), "round {round}");
+        }
+        let pid2 = sup.read_pid("patronus-test", "ids").unwrap();
+        assert_ne!(pid1, pid2);
+        assert!(!pid_alive(pid1, Some(&bin)), "old instance still running");
+        assert!(sup.stop("patronus-test", "ids").await.unwrap());
+        assert!(!pid_alive(pid2, Some(&bin)));
+        assert!(
+            !pidfile.exists(),
+            "the daemon's own pid file is left behind"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stale_pid_file_of_a_dead_process_is_cleared_and_the_daemon_starts() {
+        let d = tempfile::tempdir().unwrap();
+        let sup = Supervisor::new(InitMode::Direct, NetPaths::under(d.path()));
+        let bin = fake_suricata(d.path(), 0);
+        let pidfile = d.path().join("suricata.pid");
+        // what a SIGKILLed or crashed instance leaves
+        std::fs::write(&pidfile, "999999\n").unwrap();
+        let spec = DaemonSpec {
+            service: "patronus-test",
+            instance: "ids".into(),
+            argv: vec![
+                bin.clone(),
+                "--pidfile".into(),
+                pidfile.to_string_lossy().into(),
+            ],
+            files: vec![],
+        };
+        assert!(sup
+            .ensure(&spec)
+            .await
+            .expect("stale pid file must not block the start"));
+        assert!(sup.is_running("patronus-test", "ids"));
+        assert!(sup.stop("patronus-test", "ids").await.unwrap());
+    }
+
+    #[test]
+    fn own_pidfile_is_read_from_both_spellings() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            own_pidfile(&v(&[
+                "suricata",
+                "-c",
+                "x",
+                "--pidfile",
+                "/run/s.pid",
+                "-q",
+                "3"
+            ])),
+            Some(PathBuf::from("/run/s.pid"))
+        );
+        assert_eq!(
+            own_pidfile(&v(&["d", "--pidfile=/run/d.pid"])),
+            Some(PathBuf::from("/run/d.pid"))
+        );
+        assert_eq!(own_pidfile(&v(&["sleep", "30"])), None);
     }
 }
