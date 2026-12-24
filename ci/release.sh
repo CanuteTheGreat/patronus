@@ -51,6 +51,13 @@ if not m:
 open(p, "w").write(s[:m.start(2)] + sys.argv[1] + s[m.end(2):])
 print(f"Cargo.toml: {m.group(2)} -> {sys.argv[1]}")
 PY
+# RELEASE_NOTES_FILE=<file>: plain-words notes of this release, kept in the tree as docs/release-notes/X.Y.Z.md; the changelog
+# uses them instead of the list built from commit subjects (the weekly release job and the 0.3.0 release do this)
+if [ -n "${RELEASE_NOTES_FILE:-}" ]; then
+    mkdir -p docs/release-notes
+    cp "$RELEASE_NOTES_FILE" "docs/release-notes/$ver.md"
+    git add "docs/release-notes/$ver.md"
+fi
 python3 ci/changelog.py --release "$ver"
 git add Cargo.toml CHANGELOG.md
 git commit -q -m "release: $tag"
