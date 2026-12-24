@@ -721,6 +721,8 @@
         #pending-banner #pb-left { font-variant-numeric: tabular-nums; }
         .safe-mode { display: inline-flex; align-items: center; gap: .35em; font-size: .8em; white-space: nowrap; }
         .safe-mode select { font-size: 1em; }
+        /* axe target-size: with the label text hidden on a phone the bare 14px checkbox is the whole target (the Gentoo a11y gate failed on it) */
+        .safe-mode input[type=checkbox] { width: 24px; height: 24px; margin: 0; }
         @media (max-width: 900px) { .safe-mode .safe-label { display: none; } }
     </style>
     {% block extra_head %}{% endblock %}
