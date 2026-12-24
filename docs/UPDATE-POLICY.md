@@ -60,6 +60,43 @@ Version numbers: a release is `X.Y.Z`. A daily build of main is named after the 
 build updates to the next release without a downgrade, and a system on a release is never offered a daily build
 unless it chose the daily channel.
 
+## Track and update policy (the two settings)
+
+Two independent settings, the same names and order in Patronus and Horcrux (web page System > Updates, `patronus update`,
+the API, the first-run wizard and the configuration export). They live in the configuration store
+(`update.track`, `update.policy`, `update.window_start`, `update.window_end`); changing them needs an administrator and is logged.
+
+**Track**: picked from the tracks that are really available for this machine, read from the published index by
+product, architecture, init system and tier (never a fixed list, never an empty track). Today: **Stable** (releases),
+**Testing** (release candidates), **Daily** (the newest build of main). Each shows its newest version and date. A track is
+offered only when it carries something of its own: Testing while a release candidate is ahead of the newest release,
+Daily while a daily build is. The old channel `development` is **Daily** now; stored values migrate and nobody changes
+track by updating.
+
+**Updates**:
+
+| Policy | What happens |
+|---|---|
+| **None** | Nothing is installed and nothing is checked automatically. The manual Check and Update buttons keep working. The page says plainly: "Security fixes will not arrive." |
+| **In-series** | Only updates inside the installed series. The series is the major number from 1.0 on (1.2 -> 1.5, not 2.0); before 1.0 it is `0.MINOR` (0.3.1 -> 0.3.4, not 0.4.0), because before 1.0 a minor release may break compatibility. A newer series is shown, never installed. When the installed series gets no more fixes the page says so. |
+| **All** | Also moves to a new series. |
+
+Defaults: a new install gets **Stable** and **In-series** (asked once in the first-run wizard). An existing system keeps
+what it does today: it stays manual (**None**) until its owner chooses; an update brings the setting, not a new behaviour.
+
+**No downgrade.** Changing to a track whose newest version is older than the installed one never downgrades: the machine
+stays where it is until that track passes the installed version, and the page says so.
+
+**The policy holds in Portage itself.** On the standard tier the setting is written as masks
+(`/etc/portage/package.mask/patronus-policy`, marked "managed by Patronus"): In-series masks every version from the next
+series up, None masks everything newer than the installed version, so a hand-run `emerge -uDN @world` respects the setting
+too. The manual Check and Update buttons lift the mask for that one run. A system whose owner never chose gets no mask.
+Other Gentoo packages on the machine are updated by the automatic update with In-series and All, and left alone with None.
+
+**Also shown on the page**: last check, last result, next run, and whether a reboot (or, on a small router, a restart)
+is needed. The version order is Portage's: `0.4.0_rc1` < `0.4.0`, a daily build `0.3.1_p<stamp>` sits above `0.3.1` and below
+`0.3.2`.
+
 ## Release cadence
 
 A weekly job (Tuesday morning, Pacific; `ci/release-job.py`) cuts a patch release when something a user would notice
