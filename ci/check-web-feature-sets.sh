@@ -20,5 +20,6 @@ chk() {
 chk "default without wifi-ap (Gentoo USE=-wifi-ap)" "$NOWIFI"
 chk "segmentation without wifi-ap" "segmentation,tls-rustls"
 chk "embedded router tier" "dhcp,dns,tls-openssl"
+chk "embedded router tier + certs" "dhcp,dns,tls-openssl,certs"
 chk "embedded router tier + ui-v2" "dhcp,dns,tls-openssl,ui-v2"
 exit $rc

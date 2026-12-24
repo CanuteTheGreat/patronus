@@ -6,7 +6,33 @@ pub mod activity;
 pub mod apikeys;
 pub mod authservers;
 pub mod backup_targets;
+#[cfg(feature = "certs")]
 pub mod certs;
+/// Builds without the certificate manager (the 16 MiB NOR router image): the page says so, nothing else is served.
+#[cfg(not(feature = "certs"))]
+pub mod certs {
+    use crate::state::AppState;
+    use axum::{routing::get, Router};
+
+    pub fn pages() -> Router<AppState> {
+        Router::new().route(
+            "/certificates",
+            get(|| async {
+                crate::routes::pages::not_in_build(
+                    axum::http::StatusCode::NOT_IMPLEMENTED,
+                    "Certificates",
+                    "Certificates (own CAs and ACME / Let's Encrypt)",
+                    "",
+                    "certs",
+                )
+            }),
+        )
+    }
+
+    pub fn router() -> Router<AppState> {
+        Router::new()
+    }
+}
 pub mod dashboard;
 pub mod device;
 pub mod firewall;

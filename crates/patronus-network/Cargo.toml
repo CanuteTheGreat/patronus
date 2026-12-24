@@ -14,8 +14,11 @@ ntp = []
 # Lane F: WireGuard tunnels (keys generated in-process, kernel module +
 # wireguard-tools at runtime) and IPsec IKEv2 via strongSwan swanctl.
 wireguard = ["dep:x25519-dalek", "dep:rand"]
-openvpn = []
-ipsec = ["dep:rand"]
+# Certificate manager: own CAs, certificates, ACME / Let's Encrypt (certmgr, acme*). Off in the 16 MiB NOR router image
+# (measured: ~0.7 MB of the multi-call binary); the VPN features that use managed certificates turn it on.
+certs = []
+openvpn = ["certs"]
+ipsec = ["dep:rand", "certs"]
 # Lane C: VLAN/QinQ subinterfaces (USE=vlan), PPPoE client (USE=pppoe),
 # dhcpcd as the preferred DHCP client (USE=dhcpcd; else busybox udhcpc).
 vlan = []

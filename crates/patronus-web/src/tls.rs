@@ -205,14 +205,17 @@ pub fn spawn_reload_watcher(
             match reload_config(&cfg, &c, &k).await {
                 Ok(()) => {
                     tracing::info!("web TLS certificate reloaded from {}", c.display());
-                    let _ = patronus_network::certmgr::audit_event(
-                        &store,
-                        "web_cert_reloaded",
-                        "web",
-                        "info",
-                        format!("the web UI now serves the certificate in {}", c.display()),
-                    )
-                    .await;
+                    #[cfg(feature = "certs")]
+                    {
+                        let _ = patronus_network::certmgr::audit_event(
+                            &store,
+                            "web_cert_reloaded",
+                            "web",
+                            "info",
+                            format!("the web UI now serves the certificate in {}", c.display()),
+                        )
+                        .await;
+                    }
                     served = now;
                     failed = None;
                 }

@@ -597,7 +597,8 @@ pub(crate) fn built_features() -> Vec<&'static str> {
         "plugins",
         "segmentation",
         "wifi-ap",
-        "guest"
+        "guest",
+        "certs"
     ]
 }
 
@@ -762,6 +763,7 @@ pub fn absent_features(
         ("dns", "DNS resolver"),
         ("segmentation", "Device segmentation"),
         ("guest", "Guest network"),
+        ("certs", "Certificate manager (own CAs, ACME / Let's Encrypt)"),
     ];
     let ap = role == api::setup::DeviceRole::Ap;
     let router_job = AP_ROUTER_JOBS;

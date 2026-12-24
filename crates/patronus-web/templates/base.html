@@ -1087,11 +1087,11 @@
         const need = {'/vpn': ['wireguard', 'ipsec', 'openvpn', 'l2tp'], '/dhcp': ['dhcp'], '/dns': ['dns'], '/ntp': ['ntp'], '/ha': ['ha'], '/qos': ['qos'],
             '/segmentation': ['segmentation'], '/segmentation/time': ['segmentation'], '/segmentation/dns': ['dns'], '/packages': ['plugins'],
             '/svc/syslog': ['syslog'], '/svc/netflow': ['netflow'], '/svc/igmp': ['igmp'], '/svc/mdns': ['mdns'], '/svc/udp-relay': ['udp-relay'], '/svc/kea-ddns': ['kea-ddns'], '/svc/nat64': ['nat64'], '/svc/l2tp': ['l2tp'],
-            '/svc/ids': ['intrusion-detection'], '/svc/frr': ['dynamic-routing'], '/svc/guest': ['guest']};
+            '/svc/ids': ['intrusion-detection'], '/svc/frr': ['dynamic-routing'], '/svc/guest': ['guest'], '/certificates': ['certs']};
         document.querySelectorAll('.sidebar-nav a.nav-item').forEach(a => {
             const f = need[a.getAttribute('href')];
             if (f && !f.some(x => have.has(x))) {
-                if (a.getAttribute('href') === '/svc/guest') {
+                if (['/svc/guest', '/certificates'].includes(a.getAttribute('href'))) {
                     // never silently hidden: stays in the menu, marked, and the page says why
                     a.classList.add('nav-unavailable'); a.title = 'Not available on this unit: open it to see why';
                     const sp = a.querySelector('span'); if (sp && !sp.textContent.includes('unavailable')) sp.textContent += ' (unavailable)';

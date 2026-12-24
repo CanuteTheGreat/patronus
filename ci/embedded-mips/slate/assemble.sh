@@ -39,6 +39,16 @@ eval "$(python3 "$HERE/../../hw-profile/hwprofile.py" env "$PROFILE")" || { echo
 B=$(readlink -f "$1"); TAG=$2
 if [ -n "${OPENRC_TREE:-}" ] && [ -n "${SYSTEMD_TREE:-}" ]; then echo "assemble.sh: set OPENRC_TREE or SYSTEMD_TREE, not both"; exit 2; fi
 if [ -z "${OPENRC_TREE:-}${SYSTEMD_TREE:-}" ]; then echo "assemble.sh: set OPENRC_TREE (OpenRC variant) or SYSTEMD_TREE (systemd variant)"; exit 2; fi
+# The systemd variant does not fit the 16 MiB NOR flash and is not built for it (numbers: docs/embedded-routers.md 6k): kernel 3008 + systemd root
+# ~13.9 MiB + settings 1024 KiB is ~1.9 MiB over the 16000 KiB firmware partition, with the ETPhoneHome rule and the Wi-Fi/web tier in. Refuse
+# loudly instead of producing an image that cannot be written. NOR_SYSTEMD_MEASURE=1 (nor-ci.sh, qemu-bundle.sh) builds it anyway to MEASURE or
+# to test in QEMU; such a root is never flashed (nor-budget.sh says OVER).
+if [ -n "${NOR_PROFILE:-}" ] && [ -n "${SYSTEMD_TREE:-}" ] && [ "${NOR_SYSTEMD_MEASURE:-}" != 1 ]; then
+  echo "assemble.sh: REFUSED: there is no systemd image for the 16 MiB NOR (GL-AR750S NOR-only). Measured on 2026-12-24 the systemd root is 13888 KiB against 11968 KiB"
+  echo "             available (16000 firmware - 3008 kernel - 1024 settings), 1920 KiB too big before the 192 KiB margin. Use the OpenRC variant on NOR; systemd is"
+  echo "             offered on the NAND image of the same board (nor-nand). See docs/embedded-routers.md 6k."
+  exit 3
+fi
 for v in STOCK_ROOT STOCK_SYSUPGRADE UNIT_DIR OUT_DIR ${NOR_PROFILE:+} $([ -n "${NOR_PROFILE:-}" ] || echo RECOVERY_ROOT); do [ -n "${!v:-}" ] || { echo "assemble.sh: $v is not set"; exit 2; }; done
 OUTD=$OUT_DIR/$TAG; mkdir -p "$OUTD"; chmod 700 "$OUTD"
 R=$(mktemp -d "${TMPDIR:-/tmp}/slate-rootfs.XXXX"); trap 'chmod -R u+w "$R"; rm -rf "$R"' EXIT
@@ -52,6 +62,17 @@ rm -f "$R"/etc/init.d/busybox-* "$R"/etc/conf.d/busybox-*   # USE=syslog's scrip
 rm -f "$R"/usr/lib/libgmpxx.so* "$R"/usr/lib/*.o
 # util-linux/iproute2 tools the router never runs (busybox covers mount/umount/unshare/nsenter)
 while read -r f; do [ -n "$f" ] && rm -rf "$R"/$f; done < "$HERE/prune.txt"
+# non-loadable junk in the prebuilt ELF files: MIPS `.pdr` procedure tables (320 KiB in etphonehome alone), `.mdebug`, `.comment`.
+# Only files that carry one are rewritten, and only non-loadable sections are removed.
+OBJCOPY=$(command -v mips-unknown-linux-musl-objcopy || command -v objcopy || true)
+READELF=$(command -v mips-unknown-linux-musl-readelf || command -v readelf || true)
+if [ -n "$OBJCOPY" ] && [ -n "$READELF" ]; then
+  while IFS= read -r f; do
+    [ "$(head -c4 "$f" | od -An -c | tr -d ' ')" = '177ELF' ] || continue
+    secs=$("$READELF" -SW "$f" 2>/dev/null) || continue
+    case "$secs" in *' .pdr '*|*' .mdebug.abi32 '*) "$OBJCOPY" -R .pdr -R .mdebug.abi32 -R .comment "$f" ;; esac
+  done < <(find "$R" -type f -size +8k \( -perm -u+x -o -name '*.so*' \))
+fi
 # time zones (System > General on the router role takes a zoneinfo name): the build host's zoneinfo database, only the regions in ZONEINFO_DIRS
 # (about 100 KiB in the squashfs; hard links are kept). ZONEINFO_SRC = where it is, ZONEINFO=0 = a root without time zones (the page then says so)
 if [ "${ZONEINFO:-1}" != 0 ]; then ZI=${ZONEINFO_SRC:-/usr/share/zoneinfo}

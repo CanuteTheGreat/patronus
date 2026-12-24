@@ -17,7 +17,13 @@
 pub mod activity;
 #[cfg(test)]
 mod alert_delivery_tests;
+#[cfg(feature = "certs")]
 pub mod certs;
+#[cfg(not(feature = "certs"))]
+pub mod certs {
+    /// No certificate manager in this build: nothing to renew or warn about.
+    pub fn spawn_task(_state: crate::state::AppState) {}
+}
 #[cfg(feature = "dns")]
 pub mod dnsfilter;
 pub mod firewall;
