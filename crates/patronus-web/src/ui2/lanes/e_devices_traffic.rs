@@ -397,17 +397,20 @@ pub async fn build_devices(s: &AppState) -> Value {
     }
     #[cfg(feature = "segmentation")]
     {
-        if let Ok(st) = s.lan.wifi_stations().await {
-            sources["stations"] = json!(true);
-            for x in st.as_array().into_iter().flatten() {
-                let mac = norm_mac(x["mac"].as_str().unwrap_or(""));
-                if valid_mac(&mac) {
-                    let d = by.entry(mac.clone()).or_default();
-                    d.mac = mac;
-                    d.station = x["network"]
-                        .as_str()
-                        .map(String::from)
-                        .or(Some("Wi-Fi".into()));
+        #[cfg(feature = "wifi-ap")]
+        {
+            if let Ok(st) = s.lan.wifi_stations().await {
+                sources["stations"] = json!(true);
+                for x in st.as_array().into_iter().flatten() {
+                    let mac = norm_mac(x["mac"].as_str().unwrap_or(""));
+                    if valid_mac(&mac) {
+                        let d = by.entry(mac.clone()).or_default();
+                        d.mac = mac;
+                        d.station = x["network"]
+                            .as_str()
+                            .map(String::from)
+                            .or(Some("Wi-Fi".into()));
+                    }
                 }
             }
         }
