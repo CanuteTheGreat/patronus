@@ -622,11 +622,12 @@ jobs:
             ci/netlab/run.sh $scn || rc=1
           fi
           # Lanes D, F/H, G, G sync, segmentation DNS in the Gentoo stage3 images (ci/netlab/lan-services.sh), once per init system
-          # The five tests (ci/netlab/shard.py LAN_TESTS), each once per init system:
+          # The six tests (ci/netlab/shard.py LAN_TESTS), each once per init system:
           #   ci/netlab/lan-services-test.sh                  lane D, LAN services
           #   ci/netlab/vpn-services-test.sh                  lanes F + H, IPsec + service control
           #   ci/netlab/ha-services-test.sh                   lane G, high availability
           #   ci/netlab/ha-sync-test.sh                       lane G phase 2, HA configuration sync
+          #   ci/netlab/ha-update-test.sh                     lane G + update policy, automatic update of an HA pair
           #   ci/netlab/segmentation-dns-services-test.sh     device segmentation, DNS policy + logs
           while read -r _ init test; do
             [ -n "$init" ] || continue

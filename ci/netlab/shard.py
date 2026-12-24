@@ -13,7 +13,7 @@ import glob, json, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FEATURE_LANES = ("lane-j-", "lane-k-", "lane-n-", "lane-s-", "lane-t-", "lane-y-")
-LAN_TESTS = ("lan-services-test.sh", "vpn-services-test.sh", "ha-services-test.sh", "ha-sync-test.sh",
+LAN_TESTS = ("lan-services-test.sh", "vpn-services-test.sh", "ha-services-test.sh", "ha-sync-test.sh", "ha-update-test.sh",
              "segmentation-dns-services-test.sh")
 DEFAULT_WEIGHT = 60
 
