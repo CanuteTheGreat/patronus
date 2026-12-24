@@ -46,16 +46,24 @@ pub enum Channel {
     #[default]
     Stable,
     Testing,
+    /// The published daily builds (`<release>_p<stamp>`), a test build of main: only when chosen.
+    Daily,
     Development,
 }
 
 impl Channel {
-    pub const ALL: [Channel; 3] = [Channel::Stable, Channel::Testing, Channel::Development];
+    pub const ALL: [Channel; 4] = [
+        Channel::Stable,
+        Channel::Testing,
+        Channel::Daily,
+        Channel::Development,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Channel::Stable => "stable",
             Channel::Testing => "testing",
+            Channel::Daily => "daily",
             Channel::Development => "development",
         }
     }
@@ -64,6 +72,7 @@ impl Channel {
         match s.trim().to_ascii_lowercase().as_str() {
             "stable" | "release" => Some(Channel::Stable),
             "testing" | "rc" => Some(Channel::Testing),
+            "daily" => Some(Channel::Daily),
             "development" | "devel" | "dev" | "live" => Some(Channel::Development),
             _ => None,
         }
@@ -74,6 +83,9 @@ impl Channel {
         match self {
             Channel::Stable => "tagged releases only",
             Channel::Testing => "releases and release candidates",
+            Channel::Daily => {
+                "the daily builds of the main branch (test builds, every release too)"
+            }
             Channel::Development => "the main branch, built from source at every update",
         }
     }
@@ -306,7 +318,7 @@ pub async fn save(store: &ConfigStore, input: &UpdateInput) -> Result<Vec<(&'sta
                 Some(ch) => set(K_CHANNEL, ch.as_str().into()),
                 None => {
                     return Err(Error::Config(format!(
-                        "Invalid update settings: unknown channel '{t}' (stable, testing or development)"
+                        "Invalid update settings: unknown channel '{t}' (stable, testing, daily or development)"
                     )))
                 }
             }
