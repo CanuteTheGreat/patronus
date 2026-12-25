@@ -41,6 +41,16 @@ use std::time::Duration;
 /// under load needs seconds per commit and several writers queue; the old 10 s ran out.
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// The busy timeout in effect: [`BUSY_TIMEOUT`], or `PATRONUS_DB_BUSY_TIMEOUT_MS` (100 ms .. 120 s) for a
+/// test or lane that needs a short patience (netlab failure-apply-while-web-runs.sh).
+pub fn busy_timeout() -> Duration {
+    std::env::var("PATRONUS_DB_BUSY_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|ms| Duration::from_millis(ms.clamp(100, 120_000)))
+        .unwrap_or(BUSY_TIMEOUT)
+}
+
 /// Attempts of a whole operation on a busy store (the first one included).
 pub const RETRY_ATTEMPTS: u32 = 3;
 
@@ -58,7 +68,7 @@ pub fn connect_options(path: &Path) -> SqliteConnectOptions {
         .foreign_keys(true)
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Full)
-        .busy_timeout(BUSY_TIMEOUT)
+        .busy_timeout(busy_timeout())
         .pragma("journal_size_limit", JOURNAL_SIZE_LIMIT.to_string())
 }
 
@@ -217,6 +227,39 @@ where
     }
 }
 
+/// How long `patronus apply` / applyd keep retrying an applier that met a busy store:
+/// `PATRONUS_STORE_LOCK_WAIT_SECS` (the same patience the CLI has when it opens the store), default 60 s.
+pub fn apply_patience() -> Duration {
+    Duration::from_secs(
+        std::env::var("PATRONUS_STORE_LOCK_WAIT_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(60),
+    )
+}
+
+/// [`retry_busy`] for as long as `patience` lasts instead of a fixed number of attempts (pauses grow
+/// to 2 s): a boot-time apply must not give up on a store another process holds for a minute.
+pub async fn retry_busy_for<T, F, Fut>(patience: Duration, mut op: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T>>,
+{
+    let start = std::time::Instant::now();
+    let mut attempt = 0;
+    loop {
+        match op().await {
+            Err(Error::Config(m))
+                if patronus_core::error::is_store_busy(&m) && start.elapsed() < patience =>
+            {
+                tokio::time::sleep(backoff(attempt).min(Duration::from_secs(2))).await;
+                attempt += 1;
+            }
+            r => return r,
+        }
+    }
+}
+
 /// The error text for a failed store operation: what failed, and when the store was only busy or
 /// the disk is the problem, what a person can do. Every `db_err` helper in the workspace goes
 /// through this, so the wording is the same in the web UI, the CLI and the logs.
@@ -298,7 +341,7 @@ mod tests {
             sync, 2,
             "synchronous=FULL: a saved change survives a power cut"
         );
-        assert_eq!(busy, BUSY_TIMEOUT.as_millis() as i64);
+        assert_eq!(busy, busy_timeout().as_millis() as i64);
     }
 
     /// The deadlock-avoidance failure: a deferred transaction that read and then writes fails at
@@ -352,6 +395,32 @@ mod tests {
             "{t}"
         );
         assert!(!t.contains("code: 5"), "no raw SQLite jargon: {t}");
+    }
+
+    #[tokio::test]
+    async fn retry_busy_for_keeps_trying_for_the_patience_then_gives_up() {
+        use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+        let n = AtomicU32::new(0);
+        let r: Result<u32> = retry_busy_for(Duration::from_millis(1500), || async {
+            if n.fetch_add(1, SeqCst) < 4 {
+                Err(Error::Config(describe("x", &sqlx::Error::PoolTimedOut)))
+            } else {
+                Ok(9)
+            }
+        })
+        .await;
+        assert_eq!(
+            r.unwrap(),
+            9,
+            "more attempts than retry_busy's 3, inside the patience"
+        );
+        let t = std::time::Instant::now();
+        let r: Result<u32> = retry_busy_for(Duration::from_millis(300), || async {
+            Err(Error::Config(describe("x", &sqlx::Error::PoolTimedOut)))
+        })
+        .await;
+        assert!(r.is_err());
+        assert!(t.elapsed() < Duration::from_secs(3));
     }
 
     #[tokio::test]

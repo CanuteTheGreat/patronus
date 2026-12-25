@@ -33,8 +33,11 @@ slower flash than the busy runner.
    go back to the pool, then act. `export_json` reads all tables in one short read transaction (one
    consistent snapshot, never held while anything is applied).
 4. **Bounded retry** (`db::retry_busy`, 3 attempts) for `SQLITE_BUSY`, `SQLITE_LOCKED` and
-   `SQLITE_BUSY_SNAPSHOT`: around `begin_write`, the generation operations, `import_json`, and every
-   applier run (`ApplierRegistry::apply_all`, the web restore).
+   `SQLITE_BUSY_SNAPSHOT`: around `begin_write`, the generation operations, `import_json`, and the web
+   restore's applier runs. `patronus apply` / applyd (`ApplierRegistry::apply_all`) retry an applier for
+   the apply patience (`PATRONUS_STORE_LOCK_WAIT_SECS`, default 60 s, `db::retry_busy_for`): a boot-time
+   apply must not give up on a store another process holds for a while. `PATRONUS_DB_BUSY_TIMEOUT_MS`
+   shortens the busy timeout (tests and netlab lanes only).
 5. **A text a person understands** (`db::describe`): "the configuration store is busy: ... Nothing
    was changed. Wait a few seconds and try again". The web layer answers it `503` + `Retry-After: 5`
    (code `store_busy`); the same words appear in the CLI and logs.

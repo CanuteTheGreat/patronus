@@ -319,25 +319,30 @@ impl ApplierRegistry {
             }
             tracing::info!("applying {} ({})", a.name(), a.phase().as_str());
             // An applier reads the store, then touches the kernel: it holds no transaction across
-            // that. A busy store (reads that waited out db::BUSY_TIMEOUT) is retried, bounded,
-            // before the applier is reported as failed; appliers are declarative and repeatable.
-            let outcome = match crate::db::retry_busy(|| a.apply(store)).await {
-                Ok(report) => ApplierOutcome {
-                    applier: a.name(),
-                    phase: a.phase(),
-                    report: Some(report),
-                    error: None,
-                },
-                Err(e) => {
-                    tracing::error!("{} failed: {e}", a.name());
-                    ApplierOutcome {
+            // that. A busy store (a statement that waited out the busy timeout) is retried for the
+            // apply patience (PATRONUS_STORE_LOCK_WAIT_SECS, 60 s) before the applier is reported as
+            // failed: a boot-time apply must not give up on a store another process holds for a
+            // while. Appliers are declarative and repeatable.
+            let outcome =
+                match crate::db::retry_busy_for(crate::db::apply_patience(), || a.apply(store))
+                    .await
+                {
+                    Ok(report) => ApplierOutcome {
                         applier: a.name(),
                         phase: a.phase(),
-                        report: None,
-                        error: Some(e.to_string()),
+                        report: Some(report),
+                        error: None,
+                    },
+                    Err(e) => {
+                        tracing::error!("{} failed: {e}", a.name());
+                        ApplierOutcome {
+                            applier: a.name(),
+                            phase: a.phase(),
+                            report: None,
+                            error: Some(e.to_string()),
+                        }
                     }
-                }
-            };
+                };
             run.outcomes.push(outcome);
         }
         run
