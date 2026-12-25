@@ -315,8 +315,16 @@ def define(args):
 BANNER = "Authorized use only. Activity on this system is logged and monitored."
 
 
+def _tier_text():
+    """"Patronus <tier> tier": read from the product (the image ebuild's PATRONUS_TIER through the shipped login-message generator,
+    ci/motd_expected.py), never typed here: run 60585 refused an image for a stale word."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "ci"))
+    import motd_expected
+    return motd_expected.expected()
+
+
 def motd_banner(m, fw):
-    """Login message + pre-login banner of the installed full tier (net-firewall/patronus-motd): the notice file, sshd's effective
+    """Login message + pre-login banner of the installed system (net-firewall/patronus-motd): the notice file, sshd's effective
     configuration, the banner a client sees BEFORE it authenticates, the live login message (nothing baked at install time) and
     /etc/issue / /etc/motd after the boot-time writer ran."""
     m.check("issue-net-is-the-notice", fw.succeed("cat /etc/issue.net").strip() == BANNER, "")
@@ -326,11 +334,12 @@ def motd_banner(m, fw):
                      "-o UserKnownHostsFile=/dev/null root@127.0.0.1 true 2>&1 </dev/null")[1]
     m.check("ssh-handshake-prints-banner-before-auth", BANNER in pre, pre.strip()[-300:])
     li = fw.execute("bash -lic true 2>&1")[1]
-    for want in ("Patronus full tier", "Version : package patronus", "Role    : router", "Web UI  : https://", BANNER):
+    tier = _tier_text()
+    for want in (tier, "Version : package patronus", "Role    : router", "Web UI  : https://", BANNER):
         m.check(f"login-message-has-{want.split(':')[0].strip().replace(' ', '-').lower()}", want in li, li.strip()[-300:])
     m.check("login-message-nothing-baked", not any(b in li for b in ("<this-ip>", "installed 20", ":8443")), li.strip()[-300:])
     ev = fw.execute("grep -c . /etc/motd; head -n 3 /etc/issue")[1]
-    m.check("issue-live-and-motd-empty", "Patronus full tier" in ev and ev.startswith("0"), ev.strip()[-200:])
+    m.check("issue-live-and-motd-empty", tier in ev and ev.startswith("0"), ev.strip()[-200:])
 
 
 # a version no real kernel reaches: GRUB's version sort puts it first, so "the newest installed kernel" is this one
