@@ -1456,4 +1456,45 @@ mod render_contract_tests {
             "{l:?}"
         );
     }
+
+    #[test]
+    fn an_interface_list_with_no_device_in_it_is_refused() {
+        for bad in [",", " , ", ",,"] {
+            let v = bad.to_string();
+            assert!(
+                iface_expr("iifname", Some(&v), "test").is_err(),
+                "{bad:?} names no interface"
+            );
+        }
+        let ok = "eth0, eth1".to_string();
+        assert_eq!(
+            iface_expr("iifname", Some(&ok), "test").unwrap().unwrap(),
+            "iifname { \"eth0\", \"eth1\" }"
+        );
+    }
+
+    #[test]
+    fn the_tag_takes_its_own_room_out_of_the_comment() {
+        // 128 byte nft limit: text + space + tag stays within 120 bytes of content
+        let long = Some("a".repeat(200));
+        let out = comment_with_tag(&long, Some("#r12")).unwrap();
+        assert_eq!(out, format!("comment \"{} #r12\"", "a".repeat(115)));
+        let out = comment_with_tag(&long, None).unwrap();
+        assert_eq!(out, format!("comment \"{}\"", "a".repeat(120)));
+    }
+
+    #[test]
+    fn a_counted_nat_rule_counts_before_the_verdict_not_after_the_comment() {
+        let mut r = NatRule::new("n".into(), NatType::Masquerade);
+        r.id = Some(1);
+        r.comment = Some("hello".into());
+        r.interface_out = Some("eth0".into());
+        let l = render_nat_rule(&r, &none(), &NatContext::default()).unwrap();
+        assert_eq!(l.postrouting.len(), 1, "{:?}", l.postrouting);
+        assert!(
+            l.postrouting[0].ends_with("oifname \"eth0\" counter masquerade comment \"hello #n1\""),
+            "{}",
+            l.postrouting[0]
+        );
+    }
 }

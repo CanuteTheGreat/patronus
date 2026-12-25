@@ -3550,4 +3550,55 @@ mod tests {
         assert!(!flat(&l.script).contains("51820"), "{}", l.script);
         assert!(!flat(&l.script).contains("IPsec"), "{}", l.script);
     }
+
+    #[test]
+    fn match_either_pairs_follow_the_chain_direction() {
+        let a = Some("eth0".to_string());
+        let mut r = FirewallRule::new("e".into(), ChainType::Input, FirewallAction::Accept);
+        r.either = true;
+        // Input: inbound side only
+        assert_eq!(
+            iface_pairs(&r, &[a.clone(), None], &[None]),
+            vec![(a.clone(), None), (None, None)]
+        );
+        // Output: outbound side only
+        r.chain = ChainType::Output;
+        assert_eq!(
+            iface_pairs(&r, &[a.clone(), None], &[None]),
+            vec![(None, a.clone())]
+        );
+        // Forward: both sides for a device, one unrestricted entry for "no interface"
+        r.chain = ChainType::Forward;
+        assert_eq!(
+            iface_pairs(&r, &[a.clone(), None], &[None]),
+            vec![(a.clone(), None), (None, a.clone()), (None, None)]
+        );
+    }
+
+    /// A NAT rule warns about an unassigned role only when one is really missing.
+    #[tokio::test]
+    async fn nat_rule_warns_only_for_a_role_that_is_missing() {
+        let s = seeded(&["eth0"], &["eth1"]).await;
+        let mut nat = NatRule::new("nat-wan".into(), NatType::Masquerade);
+        nat.interface_out = Some("@wan".into());
+        s.insert_nat_rule(&nat, RuleOrigin::User).await.unwrap();
+        let r = FirewallApplier.render_script(&s, false).await.unwrap();
+        assert!(r.script.contains("oifname \"eth0\""), "{}", r.script);
+        assert!(
+            !r.report.warnings.iter().any(|w| w.contains("nat-wan")),
+            "{:?}",
+            r.report.warnings
+        );
+        nat.name = "nat-half".into();
+        nat.interface_out = Some("@wan,@opt7".into());
+        s.insert_nat_rule(&nat, RuleOrigin::User).await.unwrap();
+        let r = FirewallApplier.render_script(&s, false).await.unwrap();
+        assert!(
+            r.report.warnings.iter().any(|w| w.contains("nat-half")
+                && w.contains("@opt7")
+                && w.contains("applies to the others only")),
+            "{:?}",
+            r.report.warnings
+        );
+    }
 }

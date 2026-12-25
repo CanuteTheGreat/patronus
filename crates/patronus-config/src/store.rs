@@ -1076,7 +1076,7 @@ impl ConfigStore {
             .map_err(db_err("begin import"))?;
         // this device's own rows of system_config (update status, window offset) survive
         let mut device_rows: Vec<(String, String, i64)> = Vec::new();
-        if known.iter().any(|t| t == "system_config") {
+        if known.contains(&"system_config".to_string()) {
             for k in DEVICE_KEYS {
                 if let Some(r) =
                     sqlx::query("SELECT value, updated_at FROM system_config WHERE key = ?")
@@ -1524,6 +1524,22 @@ mod tests {
         std::env::set_var("PATRONUS_DB", "/tmp/x/config.db");
         assert_eq!(default_db_path(), PathBuf::from("/tmp/x/config.db"));
         std::env::remove_var("PATRONUS_DB");
+    }
+
+    #[tokio::test]
+    async fn the_match_either_flag_round_trips_both_ways() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        let mut on = rule("either-on");
+        on.either = true;
+        s.save_firewall_rule(&on).await.unwrap();
+        s.save_firewall_rule(&rule("either-off")).await.unwrap();
+        let rows = s.load_firewall_rules_with_origin().await.unwrap();
+        let get = |n: &str| rows.iter().find(|(r, _)| r.name == n).unwrap().0.clone();
+        assert!(get("either-on").either);
+        assert!(
+            !get("either-off").either,
+            "a plain rule must not load as match-either"
+        );
     }
 
     #[tokio::test]

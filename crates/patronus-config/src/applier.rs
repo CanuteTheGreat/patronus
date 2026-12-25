@@ -460,6 +460,116 @@ mod tests {
             .is_err());
     }
 
+    /// An applier whose every method returns something recognisable, so a test can tell
+    /// that `DryGuard` forwards each call (and which) instead of answering itself.
+    struct Probe {
+        calls: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait]
+    impl Applier for Probe {
+        fn name(&self) -> &'static str {
+            "probe"
+        }
+        fn phase(&self) -> Phase {
+            Phase::Services
+        }
+        async fn apply(&self, _s: &ConfigStore) -> Result<ApplyReport> {
+            self.calls.lock().unwrap().push("apply".into());
+            let mut r = ApplyReport::default();
+            r.applied("probe-applied");
+            Ok(r)
+        }
+        async fn render(&self, _s: &ConfigStore) -> Result<String> {
+            Ok("probe-script".into())
+        }
+        async fn status(&self, _s: &ConfigStore) -> Result<serde_json::Value> {
+            Ok(serde_json::json!({"probe": true}))
+        }
+        async fn teardown(&self) -> Result<()> {
+            self.calls.lock().unwrap().push("teardown".into());
+            Err(Error::Config("probe-teardown".into()))
+        }
+        fn resource_kinds(&self) -> &'static [ResourceKind] {
+            &[ResourceKind::NatRule]
+        }
+        async fn upsert_resource(&self, _s: &ConfigStore, c: &DeclarativeConfig) -> Result<()> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("upsert {}", c.metadata.name));
+            Err(Error::Config("probe-upsert".into()))
+        }
+        async fn delete_resource(&self, _s: &ConfigStore, k: &ResourceKind, n: &str) -> Result<()> {
+            self.calls.lock().unwrap().push(format!("delete {k:?} {n}"));
+            Err(Error::Config("probe-delete".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn dry_guard_forwards_everything_and_stops_writes_inside_a_dry_run() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let g = DryGuard(Arc::new(Probe {
+            calls: calls.clone(),
+        }));
+        let store = ConfigStore::open_in_memory().await.unwrap();
+        let cfg = crate::ConfigParser::parse_yaml(
+            "- apiVersion: patronus.firewall/v1\n  kind: FirewallRule\n  metadata:\n    name: x\n  spec:\n    action: allow\n    interface: eth0\n    source: {}\n    destination: {}\n",
+        )
+        .expect("yaml")
+        .remove(0);
+
+        // identity and read-only calls pass straight through, dry run or not
+        assert_eq!(g.name(), "probe");
+        assert_eq!(g.phase(), Phase::Services);
+        assert_eq!(g.render(&store).await.unwrap(), "probe-script");
+        assert_eq!(
+            g.status(&store).await.unwrap(),
+            serde_json::json!({"probe": true})
+        );
+        assert_eq!(g.resource_kinds(), &[ResourceKind::NatRule]);
+
+        // live: apply / teardown / upsert / delete reach the wrapped applier
+        let r = g.apply(&store).await.unwrap();
+        assert_eq!(r.applied, vec!["probe-applied"]);
+        assert!(g
+            .teardown()
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("probe-teardown"));
+        assert!(g
+            .upsert_resource(&store, &cfg)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("probe-upsert"));
+        assert!(g
+            .delete_resource(&store, &ResourceKind::NatRule, "n1")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("probe-delete"));
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec!["apply", "teardown", "upsert x", "delete NatRule n1"]
+        );
+        calls.lock().unwrap().clear();
+
+        // dry run: apply and teardown do nothing (and say so); nothing reaches the wrapped one
+        patronus_core::dryrun::scope(async {
+            let r = g.apply(&store).await.unwrap();
+            assert_eq!(r.applied, vec!["probe: dry run, nothing applied"]);
+            g.teardown().await.unwrap();
+        })
+        .await;
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "{:?}",
+            calls.lock().unwrap()
+        );
+    }
+
     #[tokio::test]
     async fn with_all_registers_every_applier_and_status_defaults_to_null() {
         let log = Arc::new(Mutex::new(Vec::new()));

@@ -9,6 +9,7 @@
 exclude_re = [
     "FirewallApplier::load_lockdown",
     "patronus-firewall/src/applier.rs.*table_exists",
+    "patronus-firewall/src/applier.rs.*FirewallApplier::ruleset_loaded",
     "<impl Applier for FirewallApplier>::apply",
     "<impl Applier for FirewallApplier>::teardown",
     "nftables.rs.*execute_nft_command",
