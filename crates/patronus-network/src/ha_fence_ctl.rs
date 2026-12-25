@@ -795,6 +795,40 @@ fn write_peer_status(m: Option<&PeerMsg>) {
     }
 }
 
+/// What a member does the moment it gives the WAN up, in this order. Forwarding goes OFF first: the router that is losing the
+/// uplink must not keep routing the clients' packets while its WAN default route is gone and its standby default route (a
+/// management gateway behind the LAN, `default via <VIP> dev <lan> metric 300`) takes over. In that half second a client packet
+/// was forwarded out of the LAN port and masqueraded to the member's own LAN address by the LAN zone rule; the conntrack entry
+/// of that flow ([UNREPLIED], reply to the old member's LAN address) was synced to the new master and kept every long-lived
+/// NAT'd flow of that client dead for as long as the client kept sending (r16: a ping flow, 280 s and counting).
+#[derive(Debug, PartialEq, Eq)]
+pub enum WanDownOp {
+    Sysctl(&'static str, &'static str),
+    LinkDown,
+}
+
+pub fn wan_down_ops() -> Vec<WanDownOp> {
+    vec![
+        WanDownOp::Sysctl("/proc/sys/net/ipv4/ip_forward", "0"),
+        WanDownOp::Sysctl("/proc/sys/net/ipv6/conf/all/forwarding", "0"),
+        WanDownOp::LinkDown,
+    ]
+}
+
+/// Run [`wan_down_ops`]; false when the link could not be taken down.
+fn wan_down(dev: &str) -> bool {
+    let mut ok = true;
+    for op in wan_down_ops() {
+        match op {
+            WanDownOp::Sysctl(path, v) => {
+                let _ = std::fs::write(path, v);
+            }
+            WanDownOp::LinkDown => ok = wan_link(dev, false),
+        }
+    }
+    ok
+}
+
 fn wan_link(dev: &str, up: bool) -> bool {
     Command::new("ip")
         .args(["link", "set", "dev", dev, if up { "up" } else { "down" }])
@@ -1418,6 +1452,7 @@ pub fn run(conf: Conf) -> Result<(), String> {
     let (mut seq, mut last_send) = (0u64, 0u64);
     let mut sniffer: Option<Sniffer> = None;
     let mut quiet = f::PeerQuiet::default();
+    let mut l2_logged: Option<bool> = None;
     use std::sync::atomic::Ordering::SeqCst;
     let probe_running: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
     let probe_ok_at: std::sync::Arc<std::sync::atomic::AtomicU64> = Default::default();
@@ -1529,7 +1564,7 @@ pub fn run(conf: Conf) -> Result<(), String> {
         for act in c.step(&inp) {
             match act {
                 Action::WanDown => {
-                    if !wan_link(&conf.wan_dev, false) {
+                    if !wan_down(&conf.wan_dev) {
                         return Err("WAN demotion failed".into());
                     }
                     let _ = std::fs::remove_file(READY);
@@ -1563,6 +1598,18 @@ pub fn run(conf: Conf) -> Result<(), String> {
                     sh(&conf.wan_up_cmd);
                 }
                 Action::Renew { owner, l2, vrrp } => {
+                    // r16: ARP and neighbour advertisements leave only while `l2` is renewed (the old owner confirmed quiet). Say when it
+                    // opens and when it closes again: a member that holds the WAN with a lease but no gateway (ARP/NA gated) was invisible.
+                    if owner && l2_logged != Some(l2) {
+                        log(if l2 {
+                            "L2_OPEN"
+                        } else {
+                            "L2_CLOSED (a frame of the shared MAC was heard less than QUIET_MS ago)"
+                        });
+                        l2_logged = Some(l2);
+                    } else if !owner {
+                        l2_logged = None;
+                    }
                     let mut s = String::new();
                     if owner {
                         s.push_str(&f::render_renew(&conf.wan_mac, conf.window_ms, l2));
@@ -1869,6 +1916,22 @@ mod tests {
             !c.step(&i).contains(&Action::WanUp),
             "stays down until keepalived is restarted"
         );
+    }
+
+    /// r16 (failback leaves long-lived NAT'd flows dead): forwarding stops BEFORE the WAN link goes down.
+    #[test]
+    fn giving_up_the_wan_stops_forwarding_first() {
+        let ops = wan_down_ops();
+        let link = ops.iter().position(|o| *o == WanDownOp::LinkDown).unwrap();
+        let v4 = ops
+            .iter()
+            .position(|o| *o == WanDownOp::Sysctl("/proc/sys/net/ipv4/ip_forward", "0"))
+            .unwrap();
+        let v6 = ops
+            .iter()
+            .position(|o| *o == WanDownOp::Sysctl("/proc/sys/net/ipv6/conf/all/forwarding", "0"))
+            .unwrap();
+        assert!(v4 < link && v6 < link, "{ops:?}");
     }
 
     #[test]
