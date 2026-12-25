@@ -268,7 +268,7 @@ class ZRun(qt.Runner):
         return msg
 
     def sh_resilient(self, cmd, timeout=60, label="cmd", boot_id=None, attempts=3, vm=None):
-        """`sh` for a LONG idempotent command right after a hibernate resume: when sshd drops the transport mid-command (rc 255, 'closed by remote
+        """`sh` for a LONG idempotent command right after a hibernate resume (or any idempotent command that rebuilds initramfs images, ssh-enable/-disable): when sshd drops the transport mid-command (rc 255, 'closed by remote
         host') the guest is still the same resumed system and the command's effect (a scrub) is intact, so re-attach over a fresh session and run it
         again. The caller's assertion on the output is unchanged. Every drop is explained (boot id, uptime, sshd state, log tail, dmesg) in
         res['ssh_transport_loss'] and printed, so a product cause (sshd restarted by a resume hook, guest reset) is visible, never silently retried."""
@@ -310,11 +310,11 @@ class ZRun(qt.Runner):
         m = zfs_scrub_progress(o)
         return False, m
 
-    def scrub_wait(self, vm, boot_id, label="scrub-after-resume", idle=600, hard=3600, poll=15):
+    def scrub_wait(self, vm, boot_id, label="scrub-after-resume", idle=600, hard=None, poll=15):
         """Scrub the resumed pool and wait until it is finished. Replaces one blocking `zpool scrub -w` capped at 600 s (run 4083: the resumed guest was
         alive, pool ONLINE, and the single ssh command simply outlived its cap on the nested-KVM runner, so the harness saw only 'timeout'). The scrub is
         started (a scrub already running or paused is resumed), then `zpool status` is polled; the wait ends when the scrub finished, fails when it
-        made NO progress (scanned/issued bytes unchanged) for `idle` seconds, or when `hard` seconds passed. The assertion on the final
+        made NO progress (scanned/issued bytes unchanged) for `idle` seconds (`hard` = optional total cap, default none: no fixed time limit). The assertion on the final
         `zpool status` ('with 0 errors', 'No known data errors') is unchanged; a failure prints why the scrub is stuck (D-state tasks, load, zpool
         events, dmesg) instead of 'timeout'. Returns (rc, output) like sh()."""
         grep = "zpool status rpool | grep -E 'scan:|errors:|state:'"
@@ -334,7 +334,7 @@ class ZRun(qt.Runner):
             now = time.time()
             if rc != 0 and "timeout" not in o and not self.TRANSPORT_LOST.search(o) and polls > 2:
                 return rc, o
-            if now - last_change > qt.T(idle) or now - t0 > qt.T(hard):
+            if now - last_change > qt.T(idle) or (hard and now - t0 > qt.T(hard)):
                 _r, d = self.sh("cat /proc/loadavg; ps -eo pid,stat,wchan:24,comm | awk '$2 ~ /D/' | head -15; zpool events 2>&1 | tail -8; "
                                 "zpool status rpool | head -15; dmesg | tail -20", timeout=int(qt.T(60)))
                 msg = (f"{label}: scrub made no progress for {int(now - last_change)} s (total {int(now - t0)} s, progress token {tok!r}); guest: "
@@ -1007,7 +1007,9 @@ zpool export -f hxforeign 2>/dev/null; rm -rf $d; echo CLEANED
         self.ssh_unlock_state_checks()
         self.checks()
         # ---- ssh-disable: the next boot has no sshd in the initramfs and still takes the passphrase at the console
-        rc, o = self.sh("horcrux-unlock ssh-disable 2>&1 | tail -3; echo RC=${PIPESTATUS[0]}", timeout=1200)
+        # idempotent and long (it rebuilds every initramfs with dracut): a transport drop mid-command (nightly 16545 gnome-light-openrc: 'closed by remote host',
+        # the initramfs still held dropbear) is re-attached and the command run again, with the guest's state explained, exactly like the scrub after a resume
+        rc, o = self.sh_resilient("horcrux-unlock ssh-disable 2>&1 | tail -3; echo RC=${PIPESTATUS[0]}", timeout=1200, label="sshunlock-cli-disable", vm=vm)
         self.step("sshunlock-cli-disable", "RC=0" in o and "ssh unlock is off" in o, re.sub(r"\s+", " ", o)[-200:])
         self.reboot_and_wait_exit(vm)
         qt.pflash_vars(nvars)
@@ -1020,7 +1022,7 @@ zpool export -f hxforeign 2>/dev/null; rm -rf $d; echo CLEANED
             self.step("sshunlock-off-nothing-listens-in-the-initramfs", not banner.startswith("SSH-"), f"banner after 60 s: {banner!r}")
             self.step("sshunlock-off-console-unlock-works", self.console_unlock(vm, usb, "sshunlock-off-typed"), "the passphrase typed at the console boots the system")
             pub = open(self.key + ".pub").read().strip()
-            rc, o = self.sh(f"horcrux-unlock ssh-enable --key '{pub}' --net-wait 25 2>&1 | tail -3; echo RC=${{PIPESTATUS[0]}}", timeout=1200)
+            rc, o = self.sh_resilient(f"horcrux-unlock ssh-enable --key '{pub}' --net-wait 25 2>&1 | tail -3; echo RC=${{PIPESTATUS[0]}}", timeout=1200, label="sshunlock-cli-enable", vm=vm)
             self.step("sshunlock-cli-enable", "RC=0" in o and "ssh unlock is ON" in o, re.sub(r"\s+", " ", o)[-200:])
             self.reboot_and_wait_exit(vm)
         finally:
@@ -1552,7 +1554,7 @@ zpool export -f hxforeign 2>/dev/null; rm -rf $d; echo CLEANED
 
 
 def main():
-    qt.arm_deadline()
+    qt.arm_stall_guard()
     ap = argparse.ArgumentParser()
     ap.add_argument("--iso", required=True)
     ap.add_argument("--out", required=True)

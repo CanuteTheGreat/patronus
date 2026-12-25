@@ -1,4 +1,4 @@
-# Patronus gates beyond the shared QEMU matrix (SOURCED by common/ci-run.sh after the matrix; $ISO, $EVI, $HERE, $ARCH, with_deadline,
+# Patronus gates beyond the shared QEMU matrix (SOURCED by common/ci-run.sh after the matrix; $ISO, $EVI, $HERE, $ARCH, with_stall_guard,
 # failed_list, failed_step and fail() are in scope).
 #
 # installed-firstrun (vmtest, x86_64): the installed image, driven through its own web API -- package-owned product files, the setup
@@ -17,7 +17,7 @@ if [ "$ARCH" = x86_64 ]; then
   REPO_ROOT=$(cd "$HERE/../../.." && pwd)
   for name in installed-firstrun installed-lagg-vlan; do
     echo "::group::vmtest $name"
-    ( cd "$REPO_ROOT/tools/vmtest" && VMTEST_CACHE=${VMTEST_CACHE:-/tmp/vmtest-cache} with_deadline 5400 \
+    ( cd "$REPO_ROOT/tools/vmtest" && VMTEST_CACHE=${VMTEST_CACHE:-/tmp/vmtest-cache} with_stall_guard \
         python3 -u -m vmtest run "scenarios/${name//-/_}.py" --arg iso="$ISO" --out "$EVI/$name" ) 2>&1 | tee "$EVI/test-$name.log" | tail -40
     rc=${PIPESTATUS[0]}
     echo "::endgroup::"

@@ -48,7 +48,7 @@ jobs:
     name: Build + test + publish live ISO (server-openrc-x86_64)
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
-    timeout-minutes: 330   # kvm-x86_64 runner cap is 6 h (rw-man-01 forgejo-runner-kvm config timeout: 6h, not the old 3 h). Build ~50 min + 13 QEMU installs/boots ~2.2 h + boot-modes uefi/bios (3000 s deadline each) did not fit 178: runs 851 and 855 were cancelled at exactly 178 min inside boot-modes-uefi ('context deadline exceeded')
+    timeout-minutes: 1440   # no wall-clock cap of our own (the runner's platform limit still applies): a job with no progress is killed by ci/iso-stall-guard.sh, a QEMU test by common/stallguard.py
     steps:
       - name: Checkout
         uses: actions/checkout@v4
