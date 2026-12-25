@@ -55,7 +55,15 @@ version_line() {
   rel=$R/etc/patronus-release
   if [ -r "$rel" ]; then
     b=$(keyvalue "$rel" BUILD); d=$(keyvalue "$rel" BUILD_DATE); s=$(keyvalue "$rel" SOURCE); bd=$(keyvalue "$rel" BOARD)
-    echo "build ${b:-unknown}${d:+ ($d)}${s:+, $s}${bd:+, board $bd}"
+    if [ -z "$b" ] && [ -n "$(keyvalue "$rel" PATRONUS_VERSION)" ]; then
+      # standard tier: the release file names the package version, channel, commit and build time (ci/buildinfo.sh)
+      pv=$(keyvalue "$rel" PATRONUS_VERSION); ch=$(keyvalue "$rel" PATRONUS_CHANNEL); cm=$(keyvalue "$rel" PATRONUS_COMMIT | cut -c1-8)
+      bt=$(keyvalue "$rel" PATRONUS_BUILD_TIME)
+      for k in ch cm bt; do eval "[ \"\$$k\" = unknown ] && $k="; done
+      echo "package patronus $pv${ch:+ $ch}${cm:+ ($cm)}${bt:+, built $bt}"
+    else
+      echo "build ${b:-unknown}${d:+ ($d)}${s:+, $s}${bd:+, board $bd}"
+    fi
   else
     v=
     for c in patronus patronus-cli; do

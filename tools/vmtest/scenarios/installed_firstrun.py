@@ -335,7 +335,10 @@ def motd_banner(m, fw):
     m.check("ssh-handshake-prints-banner-before-auth", BANNER in pre, pre.strip()[-300:])
     li = fw.execute("bash -lic true 2>&1")[1]
     tier = _tier_text()
-    for want in (tier, "Version : package patronus", "Role    : router", "Web UI  : https://", BANNER):
+    # the version the login message names is the one in the image's own release file (never a placeholder)
+    pv = fw.execute("sed -n 's/^PATRONUS_VERSION=//p' /etc/patronus-release | head -n 1")[1].strip()
+    m.check("release-file-names-a-version", bool(pv) and pv != "unknown", pv)
+    for want in (tier, f"Version : package patronus {pv}", "Role    : router", "Web UI  : https://", BANNER):
         m.check(f"login-message-has-{want.split(':')[0].strip().replace(' ', '-').lower()}", want in li, li.strip()[-300:])
     m.check("login-message-nothing-baked", not any(b in li for b in ("<this-ip>", "installed 20", ":8443")), li.strip()[-300:])
     ev = fw.execute("grep -c . /etc/motd; head -n 3 /etc/issue")[1]

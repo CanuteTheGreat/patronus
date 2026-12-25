@@ -73,6 +73,13 @@ has "full: router role"        "$out" "Role    : router"
 has "full: HA passive standby" "$out" "HA      : passive standby"
 lacks "full: no pin/key material printed" "$out" "SECRETISH"
 has "full: URL on the address it listens on, with the real port" "$out" "https://192.0.2.9:8443"
+# standard tier (release file from ci/buildinfo.sh, no BUILD key): the Version line names the package version, channel, commit, build time
+mkdir -p "$W/std/etc"
+printf 'PATRONUS_TIER=standard\nPATRONUS_VERSION=0.2.1\nPATRONUS_CHANNEL=daily\nPATRONUS_COMMIT=abcdef0123456789\nPATRONUS_BUILD_TIME="2026-12-25 06:00 PST"\n' > "$W/std/etc/patronus-release"
+sout=$(PATRONUS_MOTD_ROOT=$W/std PATRONUS_MOTD_IP=/dev/null sh "$M" motd)
+has "standard: tier from the release file" "$sout" "Patronus standard tier"
+has "standard: version line from the release file" "$sout" "Version : package patronus 0.2.1 daily (abcdef01), built 2026-12-25 06:00 PST"
+lacks "standard: never 'build unknown'" "$sout" "build unknown"
 has "full: non-default ssh port" "$out" "port 2222"
 printf 'standby:      off\npush (source): on\naccept (target): off\npeer url:     https://192.0.2.9\n' > "$W/ha.txt"
 cat > "$W/bin/patronus" <<'S'
