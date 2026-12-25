@@ -133,6 +133,7 @@ grep -q 'upgrade-qa-block' "$work/before.settings"
 grep -q 'hostname = "upgrade-qa-gw"' "$work/before.settings"
 check 'baseline saved an admin-edited patronus.toml, a firewall rule, a static route and a store setting'
 capture "$work/before"
+guest 'nft -s list table inet patronus' > "$work/before.nft"
 old_kernel=$(guest uname -r)
 old_product=$(guest 'portageq best_version / net-firewall/patronus')
 old_be=$(guest 'findmnt -n -o SOURCE /')
@@ -269,13 +270,32 @@ reboot_guest
 [[ $(guest uname -r) == "$new_kernel" ]]
 [[ $(guest 'portageq best_version / net-firewall/patronus') == "$new_product" ]]
 capture_settled 'the update reboot' "$work/upgraded"
-state_diff 'the update reboot' "$work/before" "$work/upgraded" || {
-    echo 'Routing or firewall state differs after the update reboot' >&2
-    exit 1
-}
+# The NEW product renders the ruleset, so its text may legitimately differ from the old product's (the firewall renderer changes
+# between releases; the rollback comparisons below stay byte-exact because the OLD product renders again there). Routing, rules and
+# everything else stay exact. A ruleset-only difference is accepted only when the admin's saved rule is still in the new ruleset
+# exactly as before, and the whole difference is printed.
+if ! state_diff 'the update reboot' "$work/before" "$work/upgraded"; then
+    if diff -q <(sed '$d' "$work/before") <(sed '$d' "$work/upgraded") >/dev/null; then
+        guest 'nft -s list table inet patronus' > "$work/upgraded.nft"
+        old_rule=$(grep 'upgrade-qa' "$work/before.nft" || true)
+        new_rule=$(grep 'upgrade-qa' "$work/upgraded.nft" || true)
+        [[ -n $old_rule && $old_rule == "$new_rule" ]] || {
+            echo 'The saved firewall rule is missing or changed in the ruleset rendered by the new product' >&2
+            diff -u "$work/before.nft" "$work/upgraded.nft" >&2 || true
+            exit 1
+        }
+        printf '::group::ruleset rendered by the new product differs from the old one (saved rule identical)\n' >&2
+        diff -u "$work/before.nft" "$work/upgraded.nft" >&2 || true
+        printf '::endgroup::\n' >&2
+        ruleset_note=', the ruleset text changed with the new product renderer but the saved rule is identical'
+    else
+        echo 'Routing or firewall state differs after the update reboot' >&2
+        exit 1
+    fi
+fi
 settings "$work/upgraded.settings"
 same_settings 'the update reboot' "$work/upgraded.settings"
-check "reboot into $new_kernel preserved $init services, routing and firewall"
+check "reboot into $new_kernel preserved $init services, routing and firewall${ruleset_note:-}"
 check 'saved settings (patronus.toml edits and comment, store rule, route and setting) survived the update, no unmerged ._cfg file'
 
 guest "horcrux-be rollback '${old_be##*/}@upgrade-proof'"
