@@ -29,6 +29,12 @@ if (( exit_code != 0 )); then
         cat "$work/$f" >&2
         printf '::endgroup::\n' >&2
     done
+    # update-guest.sh prints its state diffs (routing, firewall, settings) to checks.log next to the CHECK lines
+    if [[ -f $work/checks.log ]]; then
+        printf '::group::state differences and notes from checks.log\n' >&2
+        sed -n '/^CHECK /!p' "$work/checks.log" | tail -n 120 >&2
+        printf '::endgroup::\n' >&2
+    fi
     for f in install.log sync.log plan.log emerge.log fault-emerge.log; do
         [[ -s $work/$f ]] || continue
         printf '::group::%s (last 60 lines)\n' "$f" >&2
