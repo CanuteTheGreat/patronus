@@ -109,6 +109,19 @@ pub enum Family {
     Inet6,
 }
 
+/// The `via` address of an `ip route` argument list.
+fn via_gateway(op: &[String]) -> Option<IpAddr> {
+    let i = op.iter().position(|a| a == "via")?;
+    op.get(i + 1)?.parse().ok()
+}
+
+/// Is `gw` inside a network configured on an interface that exists right now?
+fn gateway_on_link(k: &KernelState, gw: IpAddr) -> bool {
+    k.links
+        .values()
+        .any(|l| l.addrs.iter().any(|a| a.net.contains(gw)))
+}
+
 impl Family {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -2799,6 +2812,25 @@ impl Applier for RoutesApplier {
                     {
                         rep.applied(format!("ip {} (already present)", op.join(" ")));
                         continue;
+                    }
+                    // "Nexthop has invalid gateway": the gateway's network is not on any
+                    // interface yet (a tunnel still held or coming up, e.g. WireGuard right
+                    // after a promotion). Not a fault: the route is re-applied once the
+                    // interface exists. A gateway that IS on-link still fails.
+                    if msg.contains("Nexthop has invalid gateway") {
+                        if let Some(gw) = via_gateway(&op) {
+                            let on_link = match self.kernel().await {
+                                Ok(k) => gateway_on_link(&k, gw),
+                                Err(_) => true,
+                            };
+                            if !on_link {
+                                rep.warn(format!(
+                                    "ip {} deferred: gateway {gw} is not on any interface yet",
+                                    op.join(" ")
+                                ));
+                                continue;
+                            }
+                        }
                     }
                     failed.push(msg);
                 }

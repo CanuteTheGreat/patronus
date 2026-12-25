@@ -1256,12 +1256,46 @@ async fn a_failing_route_is_reported_and_the_others_still_apply() {
         save_route(&s, None, &r).await.unwrap();
     }
     let mut f = fake();
+    f.addrs = r#"[{"ifindex":2,"ifname":"wan1","addr_info":[{"family":"inet","local":"10.99.99.1","prefixlen":24,"scope":"global"}]}]"#.into();
     f.fail_on = Some("via 10.99.99.99".into());
     let f = Arc::new(f);
     let a =
         RoutesApplier::new(f.clone(), PathBuf::from("/nonexistent")).with_status(BTreeMap::new());
     let e = a.apply(&s).await.unwrap_err().to_string();
     assert!(e.contains("Nexthop has invalid gateway"), "{e}");
+    assert!(f.writes().iter().any(|w| w.contains("10.2.0.0/16")));
+}
+
+#[tokio::test]
+async fn a_route_whose_gateway_is_on_no_interface_yet_is_deferred_not_failed() {
+    let s = store().await;
+    let cfg = load(&s).await.unwrap();
+    for (d, g) in [
+        ("10.1.0.0/16", "10.99.99.99"),
+        ("10.2.0.0/16", "192.168.1.2"),
+    ] {
+        let r = RouteInput {
+            destination: d.into(),
+            gateway: Some(g.into()),
+            ..Default::default()
+        }
+        .validated(&cfg, 0)
+        .unwrap();
+        save_route(&s, None, &r).await.unwrap();
+    }
+    let mut f = fake();
+    f.fail_on = Some("via 10.99.99.99".into());
+    let f = Arc::new(f);
+    let a =
+        RoutesApplier::new(f.clone(), PathBuf::from("/nonexistent")).with_status(BTreeMap::new());
+    let rep = a.apply(&s).await.expect("deferred, not an error");
+    assert!(
+        rep.warnings
+            .iter()
+            .any(|w| w.contains("deferred") && w.contains("10.99.99.99")),
+        "{:?}",
+        rep.warnings
+    );
     assert!(f.writes().iter().any(|w| w.contains("10.2.0.0/16")));
 }
 
@@ -2357,4 +2391,21 @@ async fn a_failed_over_wan_loses_its_tracked_connections_and_only_those() {
         m.tick(&s).await.unwrap();
     }
     assert_eq!(flushes(&cmd).len(), n);
+}
+
+#[test]
+fn via_gateway_reads_the_next_hop() {
+    let op: Vec<String> = [
+        "-4",
+        "route",
+        "replace",
+        "10.104.130.0/24",
+        "via",
+        "10.69.69.9",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert_eq!(via_gateway(&op), Some("10.69.69.9".parse().unwrap()));
+    assert_eq!(via_gateway(&op[..4]), None);
 }

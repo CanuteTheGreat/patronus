@@ -199,8 +199,32 @@ impl SysctlApplier {
         if !v.iter().any(|(k, _)| k == CONNTRACK_ACCT) {
             v.push((CONNTRACK_ACCT.into(), "1".into()));
         }
+        // Order matters: switching forwarding on while a WAN's accept_ra is not yet 2 makes the kernel purge
+        // that WAN's router-advertisement default route (rt6_purge_dflt_routers), and the ISP's router may not
+        // advertise again for minutes (house run, Dec 24 2026: 90 s without IPv6 after the failover). So the
+        // accept_ra keys are written first and the forwarding keys last (stable: the rest keeps its order).
+        v.sort_by_key(|(k, _)| write_rank(k));
         Ok(v)
     }
+}
+
+/// 0 = `accept_ra` keys (before forwarding), 1 = everything else, 2 = the forwarding switches.
+fn write_rank(key: &str) -> u8 {
+    if key.ends_with(".accept_ra") {
+        0
+    } else if key == "net.ipv4.ip_forward" || key.ends_with(".forwarding") {
+        2
+    } else {
+        1
+    }
+}
+
+/// Does `dev` have a router-advertisement (or any) IPv6 default route right now?
+fn v6_default_route(dev: &str) -> bool {
+    std::process::Command::new("ip")
+        .args(["-6", "route", "show", "default", "dev", dev])
+        .output()
+        .is_ok_and(|o| !o.stdout.iter().all(u8::is_ascii_whitespace))
 }
 
 pub const CONNTRACK_ACCT: &str = "net.netfilter.nf_conntrack_acct";
@@ -235,6 +259,17 @@ impl Applier for SysctlApplier {
     async fn apply(&self, store: &ConfigStore) -> Result<ApplyReport> {
         let mut report = ApplyReport::default();
         let mut errors = Vec::new();
+        // WANs that have an IPv6 default route now: if forwarding purges it anyway (an explicit accept_ra=1 in the
+        // store, a WAN that is not marked as one), ask the DHCP client to solicit again instead of waiting for the
+        // ISP's next unsolicited advertisement.
+        let mut had_v6_default = Vec::new();
+        if self.proc_root == std::path::Path::new("/proc/sys") {
+            for wan in store.interfaces_with_role("wan").await.unwrap_or_default() {
+                if v6_default_route(&wan) {
+                    had_v6_default.push(wan);
+                }
+            }
+        }
         for (key, value) in self.desired(store).await? {
             let path = match self.key_path(&key) {
                 Ok(p) => p,
@@ -271,6 +306,18 @@ impl Applier for SysctlApplier {
                     now.trim()
                 )),
                 Err(e) => errors.push(format!("sysctl {key}: read back failed: {e}")),
+            }
+        }
+        for wan in had_v6_default {
+            if !v6_default_route(&wan) {
+                match crate::dhcp_client::renew(&wan).await {
+                    Ok(m) => report.warn(format!(
+                        "{wan}: the IPv6 default route was purged by the sysctl change; {m} to learn it again"
+                    )),
+                    Err(e) => report.warn(format!(
+                        "{wan}: the IPv6 default route was purged by the sysctl change and the DHCP client could not be asked to solicit again: {e}"
+                    )),
+                }
             }
         }
         self.packet_steering(store, &mut report).await;
@@ -313,6 +360,64 @@ mod tests {
             std::fs::write(&f, "0\n").unwrap();
         }
         d
+    }
+
+    #[tokio::test]
+    async fn accept_ra_is_written_before_forwarding() {
+        // house run Dec 24 2026: forwarding=1 first, accept_ra=2 second -> the kernel purged the RA default route
+        let proc = fake_proc();
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        for (k, v) in [
+            ("net.ipv4.ip_forward", "1"),
+            ("net.ipv6.conf.all.forwarding", "1"),
+        ] {
+            s.set_sysctl(k, v, RuleOrigin::Default).await.unwrap();
+        }
+        s.set_interface_role("eth0", Some("wan")).await.unwrap();
+        let a = SysctlApplier::with_root(proc.path());
+        let keys: Vec<String> = a
+            .desired(&s)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        let pos = |k: &str| {
+            keys.iter()
+                .position(|x| x == k)
+                .unwrap_or_else(|| panic!("{k} missing in {keys:?}"))
+        };
+        assert!(
+            pos("net.ipv6.conf.eth0.accept_ra") < pos("net.ipv6.conf.all.forwarding"),
+            "{keys:?}"
+        );
+        assert!(
+            pos("net.ipv6.conf.eth0.accept_ra") < pos("net.ipv4.ip_forward"),
+            "{keys:?}"
+        );
+        let r = a.apply(&s).await.unwrap();
+        let at = |l: &str| {
+            r.applied
+                .iter()
+                .position(|x| x == l)
+                .unwrap_or_else(|| panic!("{l} not applied: {:?}", r.applied))
+        };
+        assert!(at("net.ipv6.conf.eth0.accept_ra = 2") < at("net.ipv6.conf.all.forwarding = 1"));
+    }
+
+    #[test]
+    fn write_rank_puts_accept_ra_first_and_forwarding_last() {
+        let mut v = [
+            "net.ipv6.conf.all.forwarding",
+            "net.ipv4.ip_forward",
+            "net.ipv4.conf.all.rp_filter",
+            "net.ipv6.conf.eth0/100.accept_ra",
+            "net.ipv6.conf.eth0.forwarding",
+        ];
+        v.sort_by_key(|k| write_rank(k));
+        assert_eq!(v[0], "net.ipv6.conf.eth0/100.accept_ra");
+        assert_eq!(v[1], "net.ipv4.conf.all.rp_filter");
+        assert!(v[2..].iter().all(|k| k.contains("forward")));
     }
 
     #[tokio::test]

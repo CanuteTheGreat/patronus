@@ -942,6 +942,13 @@ pub fn add_nat_rule(rule: &NatRule) -> Result<()> {
 
 /// Enable IP forwarding
 pub fn enable_ip_forwarding() -> Result<()> {
+    // IPv6 forwarding on while a link's accept_ra is not 2 makes the kernel purge that link's router-advertisement
+    // default route: keep it learnable first (the sysctl applier does the same for the WANs)
+    if let Ok(t) = std::fs::read_to_string("/proc/net/ipv6_route") {
+        for dev in v6_default_route_devices(&t) {
+            let _ = std::fs::write(format!("/proc/sys/net/ipv6/conf/{dev}/accept_ra"), "2");
+        }
+    }
     std::fs::write("/proc/sys/net/ipv4/ip_forward", "1")
         .map_err(|e| Error::Firewall(format!("Failed to enable IPv4 forwarding: {}", e)))?;
 
@@ -950,6 +957,22 @@ pub fn enable_ip_forwarding() -> Result<()> {
 
     tracing::info!("Enabled IP forwarding");
     Ok(())
+}
+
+/// Devices that carry an IPv6 default route, from the text of `/proc/net/ipv6_route`
+/// (fields: dest, dest plen, src, src plen, next hop, metric, refcnt, use, flags, device).
+pub fn v6_default_route_devices(table: &str) -> Vec<String> {
+    let mut v: Vec<String> = table
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (f.len() >= 10 && f[0].bytes().all(|b| b == b'0') && f[1] == "00" && f[9] != "lo")
+                .then(|| f[9].to_string())
+        })
+        .collect();
+    v.sort();
+    v.dedup();
+    v
 }
 
 /// Disable IP forwarding
@@ -966,6 +989,15 @@ pub fn disable_ip_forwarding() -> Result<()> {
 
 #[cfg(test)]
 mod qa_regression_tests {
+
+    #[test]
+    fn default_route_devices_from_ipv6_route() {
+        let t = "00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe80000000000000021c73fffe000099 00000400 00000001 00000000 00000003 ens19\n\
+                 00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe80000000000000021c73fffe000099 0000000a 00000001 00000000 00000003 ens19\n\
+                 20010db8000000000000000000000000 40 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000001 00000000 00000001 ens18\n\
+                 00000000000000000000000000000000 00 00000000000000000000000000000000 00 00000000000000000000000000000000 ffffffff 00000001 00000000 00200200 lo\n";
+        assert_eq!(v6_default_route_devices(t), vec!["ens19".to_string()]);
+    }
     use super::*;
     use patronus_core::types::{ChainType, FirewallAction, NatRule, NatType};
     use std::net::IpAddr;
