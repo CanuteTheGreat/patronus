@@ -21,7 +21,7 @@ RDEPEND="net-firewall/patronus"
 src_install() { dodir /usr/share/upgrade-qa; echo fault > "${ED}/usr/share/upgrade-qa/fault"; }
 pkg_postinst() {
 	printf '[system]\nhostname = "BROKEN-BY-UPDATE"\n' > "${EROOT}/etc/patronus/patronus.toml"
-	sqlite3 "${EROOT}/var/lib/patronus/config.db" "DELETE FROM firewall_rules WHERE name LIKE 'upgrade-qa%'; DELETE FROM routes WHERE description LIKE 'upgrade-qa%';"
+	sqlite3 -cmd ".timeout 30000" "${EROOT}/var/lib/patronus/config.db" "DELETE FROM firewall_rules WHERE name LIKE 'upgrade-qa%'; DELETE FROM routes WHERE description LIKE 'upgrade-qa%';"
 	nft flush ruleset || true
 	ip route del 192.0.2.0/24 || true
 	die "upgrade-qa: injected failure after the system was damaged"

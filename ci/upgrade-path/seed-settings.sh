@@ -3,7 +3,7 @@
 # /etc/patronus/patronus.toml, rows in the config store) and applies them, so the update has real saved data to keep.
 set -euo pipefail
 now=$(date +%s)
-sqlite3 /var/lib/patronus/config.db "
+sqlite3 -cmd ".timeout 30000" /var/lib/patronus/config.db "
 INSERT INTO firewall_rules (name, enabled, chain, action, protocol, destination, dport, interface_in, comment, priority, created_at, updated_at)
  VALUES ('upgrade-qa-block', 1, 'forward', 'drop', 'tcp', '198.51.100.20', '{\"Single\":80}', '$(sed -n 's/^lan_interface *= *\"\(.*\)\"/\1/p' /etc/patronus/patronus.toml | head -1)', 'upgrade-qa saved rule', 0, $now, $now);
 INSERT INTO routes (destination, prefix_len, gateway, interface, metric, description, enabled, created_at, updated_at)
