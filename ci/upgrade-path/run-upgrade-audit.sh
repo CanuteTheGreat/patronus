@@ -22,6 +22,13 @@ if [[ -f $work/checks.log ]]; then
 fi
 if (( exit_code != 0 )); then
     echo "Upgrade proof failed. Installer and Portage logs are in $work; their tails follow." >&2
+    for f in "$work"/state-diff.*; do
+        [[ -s $f ]] || continue
+        f=${f##*/}
+        printf '::group::%s\n' "$f" >&2
+        cat "$work/$f" >&2
+        printf '::endgroup::\n' >&2
+    done
     for f in install.log sync.log plan.log emerge.log fault-emerge.log; do
         [[ -s $work/$f ]] || continue
         printf '::group::%s (last 60 lines)\n' "$f" >&2

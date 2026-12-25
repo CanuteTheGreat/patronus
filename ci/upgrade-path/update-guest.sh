@@ -57,9 +57,66 @@ capture() {
     echo "Guest services, routing or firewall did not reach a healthy state" >&2
     return 1
 }
+# Evidence about the addresses and the network manager of the guest, printed when a fingerprint really differs.
+guest_net_evidence() {
+    guest bash -s <<'GUEST' 2>&1 || true
+echo "uptime: $(cut -d' ' -f1 /proc/uptime) s"
+ip -6 addr show
+for k in all default; do echo "net.ipv6.conf.$k.addr_gen_mode=$(sysctl -n net.ipv6.conf.$k.addr_gen_mode 2>&1)"; done
+for d in /sys/class/net/*; do n=${d##*/}; echo "net.ipv6.conf.$n.addr_gen_mode=$(cat /proc/sys/net/ipv6/conf/$n/addr_gen_mode 2>&1)"; done
+grep -rH -i -E 'addr_gen|AddressGenerationMode|stable-privacy' /etc/sysctl.conf /etc/sysctl.d /usr/lib/sysctl.d /etc/systemd/network /usr/lib/systemd/network /etc/patronus 2>/dev/null
+journalctl -b --no-pager -o short-monotonic 2>/dev/null | grep -i -E 'networkd|addr_gen|link.?local|patronus-(firewall|services|applyd)|dhcpcd' | tail -60
+GUEST
+}
+# capture_settled LABEL TARGET: take the routing and firewall fingerprint again and again until it equals the saved one. A
+# fingerprint that is still moving is not judged (services, DHCP and router advertisements of a fresh boot settle by themselves,
+# seconds to minutes after SSH answers). There is NO fixed time limit: the wait ends when the state equals the baseline, or when it
+# has stopped changing (STALL identical fingerprints in a row, ~1 min), which is a real difference and is printed.
+STALL=${UPGRADE_SETTLE_STALL:-20}
+capture_settled() {
+    local label=$1 target=$2 same=0 polls=0 changes=0
+    local probe="$target.probe"
+    : > "$probe"
+    while :; do
+        capture "$target.next"
+        polls=$((polls + 1))
+        if cmp -s "$work/before" "$target.next"; then
+            mv "$target.next" "$target"
+            check "state after $label equals the saved one (settled after $polls capture(s), $changes change(s))"
+            return 0
+        fi
+        if cmp -s "$probe" "$target.next"; then
+            same=$((same + 1))
+        else
+            same=0; changes=$((changes + 1))
+            echo "state after $label still differs from the saved one and is moving (capture $polls)" >&2
+            cp "$target.next" "$probe"
+        fi
+        if (( same >= STALL )); then
+            mv "$target.next" "$target"
+            echo "state after $label stopped changing ($STALL identical captures) and still differs: not a timing effect" >&2
+            { printf '::group::guest network evidence after %s\n' "$label"; guest_net_evidence; printf '::endgroup::\n'; } >&2
+            return 0   # the caller prints the exact difference and fails
+        fi
+        sleep 3
+    done
+}
 settings() {
     local target=$1
     guest bash -s < "$repo/ci/upgrade-path/settings-state.sh" > "$target"
+}
+# state_diff LABEL BEFORE AFTER: the routing and firewall fingerprints must be equal. When they are not, the exact difference is
+# printed to the job log (stderr), not left in a captured file, and kept in $work/state-diff.<label>.
+state_diff() {
+    local label=$1 want=$2 got=$3 out
+    out="$work/state-diff.${label// /-}"
+    diff -u "$want" "$got" > "$out" && { rm -f "$out"; return 0; }
+    {
+        printf '::group::Routing or firewall state differs after %s (- saved before the update, + found now)\n' "$label"
+        cat "$out"
+        printf '::endgroup::\n'
+    } >&2
+    return 1
 }
 same_settings() { # LABEL FILE
     diff -u "$work/before.settings" "$2" || {
@@ -176,6 +233,28 @@ if ! merged_binpkg "$new_product" || { [[ -n $new_kernel_cpv ]] && ! merged_binp
 fi
 [[ $(guest 'portageq best_version / net-firewall/patronus') == "$new_product" ]]
 check '@world merged the planned binaries'
+# The update keeps a binary package of the version it replaces: that is the way back by `emerge --usepkgonly`. The phase that does it
+# belongs to the NEW package (pkg_setup of what is being merged), so it is required of every published binary that carries the
+# fix (marker comment in its ebuild); an older published binary is reported, not failed (the binhost serves it until the next build).
+old_pv=${old_product#net-firewall/patronus-}
+if guest "grep -q 'rollback-package-kept' /var/db/pkg/${new_product}/*.ebuild"; then
+    kept=$(guest "ls /var/cache/binpkgs/net-firewall/patronus/ 2>&1" || true)
+    case $kept in
+        *"patronus-${old_pv}"*) ;;
+        *) echo "The update did not keep a rollback binary package of ${old_product}; PKGDIR has: ${kept:-nothing}" >&2
+           grep -h 'could not keep' "$work/emerge.log" >&2 || true
+           exit 1 ;;
+    esac
+    ! grep -q 'could not keep a rollback' "$work/emerge.log" || { echo 'emerge warned: could not keep a rollback binary package' >&2; exit 1; }
+    check "rollback binary package of $old_product kept by the update ($(printf '%s' "$kept" | tr '\n' ' '))"
+else
+    echo "::notice::the published $new_product predates the rollback-package fix; the kept package is not required of it"
+    ! grep -q 'could not keep a rollback' "$work/emerge.log" || echo "::warning::$(grep -h -m1 'could not keep a rollback' "$work/emerge.log")"
+fi
+# Portage must not complain about its own repository configuration after the update (repos.conf naming a directory that does not exist)
+repo_warn=$(guest 'portageq get_repos / 2>&1 >/dev/null; emerge --info 2>&1 >/dev/null' || true)
+[[ $repo_warn != *"nonexistent directory"* ]] || { echo "Portage warns about repos.conf after the update: $repo_warn" >&2; exit 1; }
+check 'Portage repository configuration is clean after the update (no nonexistent repos.conf location)'
 guest bash -s -- "$new_kernel" "$old_kernel" <<'GUEST'
 set -eu
 for kernel in "$@"; do
@@ -189,8 +268,8 @@ check 'installkernel and GRUB retained a bootable pair for both kernels'
 reboot_guest
 [[ $(guest uname -r) == "$new_kernel" ]]
 [[ $(guest 'portageq best_version / net-firewall/patronus') == "$new_product" ]]
-capture "$work/upgraded"
-diff -u "$work/before" "$work/upgraded" || {
+capture_settled 'the update reboot' "$work/upgraded"
+state_diff 'the update reboot' "$work/before" "$work/upgraded" || {
     echo 'Routing or firewall state differs after the update reboot' >&2
     exit 1
 }
@@ -204,8 +283,8 @@ reboot_guest
 [[ $(guest uname -r) == "$old_kernel" ]]
 [[ $(guest 'portageq best_version / net-firewall/patronus') == "$old_product" ]]
 [[ $(guest 'findmnt -n -o SOURCE /') != "$old_be" ]]
-capture "$work/rolled-back"
-diff -u "$work/before" "$work/rolled-back" || {
+capture_settled 'the rollback reboot' "$work/rolled-back"
+state_diff 'the rollback reboot' "$work/before" "$work/rolled-back" || {
     echo 'Routing or firewall state differs after the rollback reboot' >&2
     exit 1
 }
@@ -240,8 +319,8 @@ reboot_guest
 [[ $(guest 'findmnt -n -o SOURCE /') != "$fault_be" ]]
 leftover=$(guest 'ls /usr/share/upgrade-qa 2>/dev/null; qlist -I app-misc/upgrade-qa-fault' || true)
 [[ -z $leftover ]] || { echo "The failed update package is still installed after the rollback: $leftover" >&2; exit 1; }
-capture "$work/fault-rolled-back"
-diff -u "$work/before" "$work/fault-rolled-back" || {
+capture_settled 'rolling back the failed update' "$work/fault-rolled-back"
+state_diff 'rolling back the failed update' "$work/before" "$work/fault-rolled-back" || {
     echo 'Routing or firewall state differs after rolling back the failed update' >&2
     exit 1
 }

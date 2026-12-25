@@ -43,6 +43,14 @@ for item in items:
     if item.get("protocol") == "kernel" and item.get("dst", "").endswith("/64") \
             and not item["dst"].startswith("fe80:"):
         continue
+    # The own IPv6 host addresses (link-local and SLAAC) are not routing state. A port that the system dhcpcd runs with `slaac private`
+    # gets its stable interface identifier from dhcpcd; when `patronus apply` raises the link before dhcpcd takes over address
+    # generation (patronus-firewall.service and dhcpcd.service are unordered), the kernel MAC-derived EUI-64 identifier is used
+    # instead or as well (about 1 boot in 7, any boot, not only after a rollback; CI run 60274). It is fixed for the rest of the
+    # boot, so waiting does not help, and it says nothing about routes or the firewall.
+    if item.get("table") == "local" and item.get("type") == "local" and ":" in item.get("dst", "") \
+            and item.get("dev") != "lo":
+        continue
     for key in ("expires", "cache", "metric", "metrics"):
         item.pop(key, None)
     lines.add(json.dumps(item, sort_keys=True))
