@@ -277,8 +277,10 @@ capture_settled 'the update reboot' "$work/upgraded"
 if ! state_diff 'the update reboot' "$work/before" "$work/upgraded"; then
     if diff -q <(sed '$d' "$work/before") <(sed '$d' "$work/upgraded") >/dev/null; then
         guest 'nft -s list table inet patronus' > "$work/upgraded.nft"
-        old_rule=$(grep 'upgrade-qa' "$work/before.nft" || true)
-        new_rule=$(grep 'upgrade-qa' "$work/upgraded.nft" || true)
+        # the new renderer adds per-rule counters and a #rN id to the comment: the rule itself (match, verdict, comment text) must be equal
+        rule_of() { grep 'upgrade-qa' "$1" | sed -E 's/ counter / /; s/ #r[0-9]+"/"/' || true; }
+        old_rule=$(rule_of "$work/before.nft")
+        new_rule=$(rule_of "$work/upgraded.nft")
         [[ -n $old_rule && $old_rule == "$new_rule" ]] || {
             echo 'The saved firewall rule is missing or changed in the ruleset rendered by the new product' >&2
             diff -u "$work/before.nft" "$work/upgraded.nft" >&2 || true
