@@ -171,7 +171,7 @@ rm -f "$W/state/running"; rm -rf "$W/run/"*; ( export HEALTH_WDT="$W/wdt" HEALTH
 [ ! -f "$W/state/unclean-boots" ] && grep -q 'unclean-boot streak cleared' "$W/state/events.log" && ok "unclean streak: cleared after the healthy hold" || { no "streak not cleared"; tail -5 "$W/state/events.log" >&2; }
 # a trial boot is not counted here; no previous image -> keep running, keep feeding
 rm -f "$W/state/events.log" "$W/state/unclean-boots" "$W/guard-calls" "$W/reboots-called"; rm -rf "$W/run/"*; : > "$W/no-trial-marker"
-: > "$W/no-prev"; start_unclean x; start_unclean x; start_unclean x
+: > "$W/no-prev"; start_unclean x; start_unclean x; start_unclean x 'no previous image to fall back on'   # wait for the fallback event: the guard call follows a slow sync, a loaded runner outran a fixed 2 s (run 10326)
 [ ! -f "$W/reboots-called" ] && [ -f "$W/state/no-revert" ] && ok "unclean streak: no previous image -> no restart, software recovery only" || no "restarted without a previous image"
 rm -f "$W/no-prev" "$W/state/no-revert"
 
