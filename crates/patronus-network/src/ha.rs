@@ -809,6 +809,19 @@ pub fn render_keepalived_with(
             o.push_str("    }\n");
         }
         o.push_str("    virtual_ipaddress {\n");
+        if *v6 {
+            // VRRPv3 for IPv6 (RFC 5798 5.2.9): the first virtual address is the virtual LINK-LOCAL one. The RA daemon announces it as the
+            // router address (the source of the RA), so a LAN client's default router does not change when the master does, and keepalived's
+            // unsolicited neighbour advertisement on the takeover moves the client's neighbour entry to the new master at once. Without
+            // it each member advertises its own link-local address and a client keeps using the old master until neighbour probing fails
+            // (21 s to 90 s of "no internet v6" at the house run of 2026-12-24 while IPv4 came back with the VIP in 10 s).
+            // with an explicit /64: keepalived adds a bare IPv6 address as /128 and marks it "deprecated", and a deprecated address is not
+            // chosen as the source of the RA (measured in the lab: the RA kept coming from the member's own link-local address)
+            o.push_str(&format!(
+                "        {}/64 dev {dev}\n",
+                virtual_link_local(*vrid)
+            ));
+        }
         for v in g {
             o.push_str(&format!("        {} dev {}\n", v.net, v.dev));
         }
@@ -827,6 +840,20 @@ pub fn render_keepalived_with(
     }
     o.push_str(&format!("    }}\n    notify {NOTIFY_SCRIPT}\n}}\n"));
     Ok(o)
+}
+
+/// The virtual link-local router address of a VRRP group (RFC 5798: virtual MAC 00-00-5E-00-02-VRID, as an EUI-64 link-local address).
+pub fn virtual_link_local(vrid: u8) -> std::net::Ipv6Addr {
+    std::net::Ipv6Addr::new(
+        0xfe80,
+        0,
+        0,
+        0,
+        0x0200,
+        0x5eff,
+        0xfe00,
+        0x0200 | u16::from(vrid),
+    )
 }
 
 /// An empty keepalived.conf (HA off): nothing to start.
@@ -1611,6 +1638,15 @@ mod tests {
             v6.contains("version 3") && v6.contains("native_ipv6") && !v6.contains("auth_pass"),
             "{v6}"
         );
+        // the v6 instance carries the virtual link-local router address FIRST; the v4 ones do not
+        let first = v6
+            .split("virtual_ipaddress {\n")
+            .nth(1)
+            .and_then(|r| r.lines().next())
+            .unwrap()
+            .trim();
+        assert_eq!(first, "fe80::200:5eff:fe00:233/64 dev eth1", "{v6}");
+        assert!(!b.contains("fe80::"), "{b}");
         assert!(c.contains("vrrp_sync_group PATRONUS"));
         assert!(c.contains(&format!("notify {NOTIFY_SCRIPT}")));
         assert!(!c.contains("nopreempt"));
