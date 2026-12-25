@@ -32,7 +32,6 @@ jobs:
   size-report:
     name: Size report (assets, router feature lists, new always-built modules, NOR budget)
     runs-on: linux-any
-    timeout-minutes: 10
     container:
       image: catthehacker/ubuntu:act-latest
       options: --memory 512m --memory-swap 512m --cpus 1

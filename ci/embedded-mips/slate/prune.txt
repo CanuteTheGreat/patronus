@@ -121,7 +121,6 @@ usr/sbin/delpart
 bin/mount
 bin/umount
 bin/mountpoint
-bin/findmnt
 sbin/swapon
 sbin/swapoff
 sbin/fstrim
