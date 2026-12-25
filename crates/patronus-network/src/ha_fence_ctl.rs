@@ -1369,6 +1369,9 @@ pub fn run(conf: Conf) -> Result<(), String> {
     std::fs::create_dir_all("/run/patronus").map_err(|e| e.to_string())?;
     std::fs::write(f::PRIO_FILE, "0\n").map_err(|e| e.to_string())?;
     log("BOOT_WAN_DOWN");
+    // the boot is a WAN demotion too: the hook (stop the DHCP client, keep a resolver) ran only for a later Action::WanDown, so a member that starts
+    // as the passive one lost its WAN name servers with the carrier and was left with an empty /etc/resolv.conf (house run 2026-12-24, 13 minutes)
+    sh_bg(&conf.wan_down_cmd);
     let persisted = read_trim(&conf.state_file)
         .map(|t| State::parse(&t))
         .unwrap_or_default();
