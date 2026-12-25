@@ -277,11 +277,11 @@ pub fn render_gate(wan_dev: &str) -> String {
          \x20set l2 {{ type ether_addr; flags timeout; }}\n\
          \x20chain tx {{\n\
          \x20\x20type filter hook egress device \"{wan_dev}\" priority 0; policy drop;\n\
-         \x20\x20ether type arp ether saddr @l2 accept\n\
-         \x20\x20icmpv6 type nd-neighbor-advert ether saddr @l2 accept\n\
-         \x20\x20ether type arp drop\n\
-         \x20\x20icmpv6 type nd-neighbor-advert drop\n\
-         \x20\x20ether saddr @owners accept\n\
+         \x20\x20ether type arp ether saddr @l2 counter accept\n\
+         \x20\x20icmpv6 type nd-neighbor-advert ether saddr @l2 counter accept\n\
+         \x20\x20ether type arp counter drop\n\
+         \x20\x20icmpv6 type nd-neighbor-advert counter drop\n\
+         \x20\x20ether saddr @owners counter accept\n\
          \x20}}\n}}\n"
     )
 }
@@ -507,9 +507,9 @@ mod tests {
     #[test]
     fn gate_blocks_arp_and_na_without_the_l2_allowance() {
         let g = render_gate("eth1");
-        let arp_drop = g.find("ether type arp drop").unwrap();
-        let na_drop = g.find("nd-neighbor-advert drop").unwrap();
-        let owners = g.find("ether saddr @owners accept").unwrap();
+        let arp_drop = g.find("ether type arp counter drop").unwrap();
+        let na_drop = g.find("nd-neighbor-advert counter drop").unwrap();
+        let owners = g.find("ether saddr @owners counter accept").unwrap();
         // the drops come before the blanket owner accept, so an owner without l2 stays silent
         assert!(arp_drop < owners && na_drop < owners);
         assert!(g.contains("policy drop"));
