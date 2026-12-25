@@ -131,14 +131,11 @@ pub async fn record_at(
     let hour = now - now.rem_euclid(3600);
     let p = pool(store)?;
     let mut n = 0;
-    // ONE write transaction per interval, taken up front (BEGIN IMMEDIATE): the store is a
-    // rollback-journal file with synchronous=FULL (root and the web user share it, so no WAL),
-    // where every commit costs several fsyncs and holds the exclusive lock for all of them.
-    // One autocommit statement per gateway and table (4 commits a tick for two uplinks) kept
-    // the lock busy back to back on a loaded disk and starved the gateway monitor's reads
-    // for the whole busy_timeout ("database is locked", netlab lane-s-uplink, 2026-11-23).
-    // An up-front lock also cannot fail half-way on a reader-to-writer upgrade.
-    let mut tx = p.begin_with("BEGIN IMMEDIATE").await?;
+    // ONE write transaction per interval, taken up front (BEGIN IMMEDIATE): with synchronous=FULL every
+    // commit costs several fsyncs, and one autocommit statement per gateway and table (4 commits a tick
+    // for two uplinks) kept the lock busy back to back on a loaded disk ("database is locked", netlab
+    // lane-s-uplink, 2026-11-23). An up-front lock also cannot fail half-way on a reader-to-writer upgrade.
+    let mut tx = patronus_config::db::begin_write(p).await?;
     for g in gws {
         let Some(class) = classify(g) else { continue };
         let degraded =
@@ -907,12 +904,9 @@ mod tests {
             gw("WAN2", "online", Some(7.0), Some(0.0), vec![]),
             gw("LTE", "down", None, None, vec![]),
         ];
-        use sqlx::Connection;
-        let mut watch = sqlx::SqliteConnection::connect_with(
-            &sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("c.db")),
-        )
-        .await
-        .unwrap();
+        let mut watch = patronus_config::db::connect_one(&dir.path().join("c.db"))
+            .await
+            .unwrap();
         let dv = |r: sqlx::sqlite::SqliteRow| r.get::<i64, _>(0);
         let before = dv(sqlx::query("PRAGMA data_version")
             .fetch_one(&mut watch)

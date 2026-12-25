@@ -31,6 +31,7 @@ use crate::schedule::{self, Schedule};
 use async_trait::async_trait;
 use chrono::{Duration, NaiveDateTime, Timelike};
 use patronus_config::applier::{Applier, ApplyReport, Phase};
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::ConfigStore;
 use patronus_core::{Error, Result};
 use serde::Serialize;
@@ -45,7 +46,7 @@ pub const PORTAL_PORT: u16 = 8081;
 pub const WARN_SECONDS: u32 = 120;
 
 fn db(what: &'static str) -> impl Fn(sqlx::Error) -> Error {
-    move |e| Error::Config(format!("{what}: {e}"))
+    move |e| Error::Config(patronus_config::db::describe(what, &e))
 }
 
 // ---------------------------------------------------------------------------
@@ -1012,7 +1013,7 @@ async fn write_state(
     // died with "UNIQUE constraint failed: seg_time_state.device_id" (CI flake
     // on lane-s-time "pause internet now"). The first statement is a write so
     // the transaction takes the write lock up front and writers serialise.
-    let mut tx = pool.begin().await.map_err(db("begin time state"))?;
+    let mut tx = pool.begin_write().await.map_err(db("begin time state"))?;
     for (t, u, d) in ds {
         let state = if d.blocked {
             "blocked"

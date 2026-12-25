@@ -117,6 +117,9 @@ pub fn build_router(
         // A request that failed only because a program of an optional component is not
         // installed answers 424 with an install hint, never a bare 500.
         .layer(axum::middleware::map_response(missing_program_reply))
+        // A save or restore that failed only because the configuration store was busy answers
+        // 503 + Retry-After with a plain sentence, never a bare 500 with SQLite's jargon.
+        .layer(axum::middleware::map_response(store_busy_reply))
         // An access point (PATRONUS_DEVICE_ROLE=ap) answers the router-only
         // pages with an explanation and refuses changes to their APIs (runs
         // after the session check below).
@@ -223,6 +226,55 @@ pub(crate) async fn missing_program_reply(
         Some(v) => {
             parts.status = StatusCode::FAILED_DEPENDENCY;
             parts.headers.remove(header::CONTENT_LENGTH);
+            axum::response::Response::from_parts(parts, axum::body::Body::from(v.to_string()))
+        }
+        None => axum::response::Response::from_parts(parts, axum::body::Body::from(bytes)),
+    }
+}
+
+/// A failed request whose error text is "the configuration store was busy" (ours or SQLite's
+/// `database is locked`) becomes `503 {error, code: "store_busy"}` with `Retry-After: 5`, and the
+/// text says what happened and what to do.
+pub(crate) async fn store_busy_reply(res: axum::response::Response) -> axum::response::Response {
+    use axum::http::{header, HeaderValue, StatusCode};
+    if !res.status().is_server_error() && res.status() != StatusCode::CONFLICT {
+        return res;
+    }
+    let json_body = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/json"));
+    if !json_body {
+        return res;
+    }
+    let (mut parts, body) = res.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 1024 * 1024).await else {
+        return axum::response::IntoResponse::into_response((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "response too large",
+        ));
+    };
+    let rewritten = serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .and_then(|v| {
+            let text = v.get("error")?.as_str()?;
+            patronus_core::error::is_store_busy(text).then(|| {
+                tracing::warn!("configuration store busy: {text}");
+                serde_json::json!({
+                    "error": patronus_core::error::plain_store_busy(text),
+                    "code": "store_busy",
+                    "retry_after_seconds": 5,
+                })
+            })
+        });
+    match rewritten {
+        Some(v) => {
+            parts.status = StatusCode::SERVICE_UNAVAILABLE;
+            parts.headers.remove(header::CONTENT_LENGTH);
+            parts
+                .headers
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
             axum::response::Response::from_parts(parts, axum::body::Body::from(v.to_string()))
         }
         None => axum::response::Response::from_parts(parts, axum::body::Body::from(bytes)),
@@ -886,6 +938,8 @@ mod honesty_tests;
 mod insight_api_tests;
 #[cfg(test)]
 mod missing_program_tests;
+#[cfg(test)]
+mod store_busy_tests;
 
 #[cfg(test)]
 mod dashboard_tests;

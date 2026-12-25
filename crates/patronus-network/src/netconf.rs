@@ -9,6 +9,7 @@
 //! ([`crate::interfaces::InterfacesApplier`]) turns it into kernel state.
 
 use ipnetwork::IpNetwork;
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::store::{is_valid_role, ConfigStore};
 use patronus_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -18,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
 fn db<E: std::fmt::Display>(what: &'static str) -> impl FnOnce(E) -> Error {
-    move |e| Error::Config(format!("{what}: {e}"))
+    move |e| Error::Config(patronus_config::db::describe_text(what, &e))
 }
 
 fn invalid(msg: impl std::fmt::Display) -> Error {
@@ -1038,7 +1039,7 @@ impl NetConfig {
     /// Interface rows keep columns other lanes may add later.
     pub async fn save(&self, store: &ConfigStore) -> Result<()> {
         let now = chrono::Utc::now().timestamp();
-        let mut tx = store.pool()?.begin().await.map_err(db("begin"))?;
+        let mut tx = store.pool()?.begin_write().await.map_err(db("begin"))?;
         for t in [
             "interface_addresses",
             "l2_bond_members",
@@ -1266,7 +1267,11 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
     let tables = snap
         .as_object()
         .ok_or_else(|| Error::Config("bad lane C snapshot".into()))?;
-    let mut tx = store.pool()?.begin().await.map_err(db("begin restore"))?;
+    let mut tx = store
+        .pool()?
+        .begin_write()
+        .await
+        .map_err(db("begin restore"))?;
     sqlx::query("PRAGMA defer_foreign_keys = ON")
         .execute(&mut *tx)
         .await

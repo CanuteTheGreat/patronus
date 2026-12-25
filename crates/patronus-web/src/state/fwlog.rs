@@ -14,6 +14,7 @@
 //! kept.
 
 use super::firewall::FirewallManager;
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::ConfigStore;
 use patronus_firewall::feeds::NFLOG_GROUP;
 use serde::Serialize;
@@ -593,7 +594,7 @@ pub async fn store_packets(
     names: &HashMap<i64, String>,
 ) -> anyhow::Result<usize> {
     let mut n = 0;
-    let mut tx = store.pool()?.begin().await?;
+    let mut tx = store.pool()?.begin_write().await?;
     for p in packets {
         let Some(at) = attribute(&p.prefix) else {
             continue;

@@ -33,6 +33,7 @@
 //! Everything here is pure (plain data in, plain data out) except the store accessors; the
 //! kernel side (sysfs, the ethtool ioctl, `ip link`) is `patronus_network::nic_names`.
 
+use crate::db::PoolWriteExt as _;
 use crate::ConfigStore;
 use patronus_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -901,7 +902,7 @@ pub fn parse_ethtool_perm(out: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 fn db(what: &'static str) -> impl Fn(sqlx::Error) -> Error {
-    move |e| Error::Config(format!("{what}: {e}"))
+    move |e| Error::Config(crate::db::describe(what, &e))
 }
 
 impl ConfigStore {
@@ -956,7 +957,11 @@ impl ConfigStore {
         if pins.is_empty() {
             return Ok(Vec::new());
         }
-        let mut tx = self.pool()?.begin().await.map_err(db("begin NIC pins"))?;
+        let mut tx = self
+            .pool()?
+            .begin_write()
+            .await
+            .map_err(db("begin NIC pins"))?;
         let mut stored = Vec::new();
         for p in pins {
             let r = sqlx::query(

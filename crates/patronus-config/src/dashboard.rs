@@ -141,7 +141,7 @@ pub async fn save(store: &ConfigStore, patch: &serde_json::Value) -> Result<Sett
 }
 
 fn db_err(what: &str) -> impl Fn(sqlx::Error) -> Error + '_ {
-    move |e| Error::Config(format!("{what}: {e}"))
+    move |e| Error::Config(crate::db::describe(what, &e))
 }
 
 /// The stored layout document of `user`.

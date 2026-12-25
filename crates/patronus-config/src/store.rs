@@ -13,18 +13,15 @@
 //!   (next to its applier) and use [`ConfigStore::pool`]; this file only
 //!   holds the shared/foundation ones.
 
+use crate::db::PoolWriteExt as _;
 use patronus_core::{
     types::{ChainType, FirewallAction, FirewallRule, IpVersion, NatRule, NatType, Protocol},
     Error, Result,
 };
 use serde_json::{Map, Value};
-use sqlx::sqlite::{
-    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
-};
+use sqlx::sqlite::SqlitePool;
 use sqlx::{Column, Row, TypeInfo, ValueRef};
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
-use std::time::Duration;
 
 /// Where the store lives on an installed system. `PATRONUS_DB` overrides it.
 pub const DEFAULT_DB_PATH: &str = "/var/lib/patronus/config.db";
@@ -163,7 +160,7 @@ pub struct ConfigStore {
 }
 
 fn db_err(what: &str) -> impl Fn(sqlx::Error) -> Error + '_ {
-    move |e| Error::Config(format!("{what}: {e}"))
+    move |e| Error::Config(crate::db::describe(what, &e))
 }
 
 impl ConfigStore {
@@ -190,15 +187,7 @@ impl ConfigStore {
 
     /// A private in-memory store (tests, dry runs).
     pub async fn open_in_memory() -> Result<Self> {
-        let opts = SqliteConnectOptions::from_str("sqlite::memory:")
-            .map_err(db_err("sqlite options"))?
-            .foreign_keys(true);
-        // One connection: every connection to :memory: is a separate DB.
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(opts)
-            .await
-            .map_err(db_err("open in-memory store"))?;
+        let pool = crate::db::open_memory_pool().await?;
         crate::migrate::run(&pool).await?;
         Ok(Self {
             db_path: PathBuf::from(":memory:"),
@@ -219,27 +208,8 @@ impl ConfigStore {
             }
         }
 
-        // create_if_missing: the old `sqlite://path` URL refused to create
-        // the file, so a fresh box could never open its store at all.
-        let opts = SqliteConnectOptions::new()
-            .filename(&self.db_path)
-            .create_if_missing(true)
-            .foreign_keys(true)
-            // Rollback journal + synchronous=FULL, pinned on purpose: a
-            // committed change (a block rule the UI reported as saved)
-            // survives a power cut, and a crash mid-write never leaves a
-            // torn database (proven by ci/netlab/failure-power-cut.sh).
-            // Not WAL: the boot unit (root) and patronus-web (the patronus
-            // user) share this file, and root-owned -wal/-shm files would
-            // lock the web UI out of the store.
-            .journal_mode(SqliteJournalMode::Delete)
-            .synchronous(SqliteSynchronous::Full)
-            .busy_timeout(Duration::from_secs(10));
-        let pool = SqlitePoolOptions::new()
-            .max_connections(4)
-            .connect_with(opts)
-            .await
-            .map_err(|e| Error::Config(format!("Failed to open {:?}: {}", self.db_path, e)))?;
+        // One shared recipe for every process (WAL, busy timeout, synchronous=FULL): db.rs.
+        let pool = crate::db::open_pool(&self.db_path, crate::db::MAX_CONNECTIONS).await?;
 
         crate::migrate::run(&pool).await?;
 
@@ -276,7 +246,7 @@ impl ConfigStore {
         // operator settings (crate::settings::DEFS) also leave a history row: who, when, old value
         let mut tx = self
             .pool()?
-            .begin()
+            .begin_write()
             .await
             .map_err(db_err("Failed to save system config"))?;
         let old: Option<String> = if crate::settings::def(key).is_some() {
@@ -448,7 +418,7 @@ impl ConfigStore {
         }
         let mut tx = self
             .pool()?
-            .begin()
+            .begin_write()
             .await
             .map_err(db_err("begin reorder"))?;
         for (i, id) in ids.iter().enumerate() {
@@ -871,7 +841,7 @@ impl ConfigStore {
         }
         let mut tx = self
             .pool()?
-            .begin()
+            .begin_write()
             .await
             .map_err(db_err("Failed to set interface roles"))?;
         let now = chrono::Utc::now().timestamp();
@@ -1022,9 +992,15 @@ impl ConfigStore {
     pub async fn export_tables_json(&self, only: &[&str]) -> Result<Value> {
         let known = self.config_tables().await?;
         let mut tables = Map::new();
+        // ONE read transaction: every table of the document comes from the same snapshot (a save
+        // landing between two tables used to give a document no state ever had), and in WAL it
+        // neither blocks nor waits for a writer. SQL only: it is dropped before anything is applied.
+        let mut snap = crate::db::begin_read(self.pool()?)
+            .await
+            .map_err(db_err("Failed to start reading the configuration"))?;
         for t in known.into_iter().filter(|t| only.contains(&t.as_str())) {
             let rows = sqlx::query(&format!("SELECT * FROM \"{t}\""))
-                .fetch_all(self.pool()?)
+                .fetch_all(&mut *snap)
                 .await
                 .map_err(db_err("Failed to export table"))?;
             let mut out = Vec::new();
@@ -1071,6 +1047,11 @@ impl ConfigStore {
     /// an error; bookkeeping tables (history, logs) an older document still
     /// carries are ignored and keep their live rows.
     pub async fn import_json(&self, doc: &Value) -> Result<()> {
+        // one write transaction that rolls back whole: repeating it on a busy store is safe
+        crate::db::retry_busy(|| self.import_json_once(doc)).await
+    }
+
+    async fn import_json_once(&self, doc: &Value) -> Result<()> {
         let tables = doc
             .get("tables")
             .and_then(|t| t.as_object())
@@ -1088,7 +1069,11 @@ impl ConfigStore {
                 )));
             }
         }
-        let mut tx = self.pool()?.begin().await.map_err(db_err("begin import"))?;
+        let mut tx = self
+            .pool()?
+            .begin_write()
+            .await
+            .map_err(db_err("begin import"))?;
         // this device's own rows of system_config (update status, window offset) survive
         let mut device_rows: Vec<(String, String, i64)> = Vec::new();
         if known.iter().any(|t| t == "system_config") {
@@ -1461,7 +1446,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn file_store_is_durable_rollback_journal_with_full_sync() {
+    async fn file_store_is_durable_wal_with_full_sync() {
         let dir = tempfile::tempdir().unwrap();
         let s = ConfigStore::open(dir.path().join("c.db")).await.unwrap();
         let mode: String = sqlx::query("PRAGMA journal_mode")
@@ -1470,8 +1455,8 @@ mod tests {
             .unwrap()
             .get(0);
         assert_eq!(
-            mode, "delete",
-            "boot unit (root) and web (patronus) share the file"
+            mode, "wal",
+            "WAL: readers never wait for a writer (db.rs); -wal/-shm take the database file's owner"
         );
         let sync: i64 = sqlx::query("PRAGMA synchronous")
             .fetch_one(s.pool().unwrap())

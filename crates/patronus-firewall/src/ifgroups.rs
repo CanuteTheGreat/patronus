@@ -13,6 +13,7 @@
 //! unassigned role, an unknown or empty group) is dropped with a warning; when nothing is left
 //! the rule is skipped -- never widened to "any interface".
 
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::store::ConfigStore;
 use patronus_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -138,7 +139,7 @@ pub async fn check_field_in(store: &ConfigStore, s: &str) -> Result<Option<Strin
 }
 
 fn db(what: &'static str) -> impl Fn(sqlx::Error) -> Error {
-    move |e| Error::Config(format!("{what}: {e}"))
+    move |e| Error::Config(patronus_config::db::describe(what, &e))
 }
 
 /// Every group, by name.
@@ -214,7 +215,7 @@ pub async fn save(store: &ConfigStore, g: &InterfaceGroup) -> Result<()> {
     let g = validate(g)?;
     let mut tx = store
         .pool()?
-        .begin()
+        .begin_write()
         .await
         .map_err(db("save interface group"))?;
     sqlx::query(

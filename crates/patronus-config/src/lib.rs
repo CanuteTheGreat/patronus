@@ -10,6 +10,7 @@ pub mod apply;
 pub mod config_merge;
 pub mod config_merge_files;
 pub mod dashboard;
+pub mod db;
 pub mod declarative;
 pub mod defaults;
 pub mod gendiff;

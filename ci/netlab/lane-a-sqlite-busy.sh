@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Lane A regression: the harness' sqlite3 waits for a busy store instead of failing.
 #
-# Daemons under test commit to the config store (journal_mode=DELETE) while a scenario
-# reads it with the sqlite3 CLI. The CLI's default busy timeout is 0, so a read that lands
+# Daemons under test commit to the config store while a scenario reads it with the sqlite3 CLI
+# (this lane uses its own rollback-journal file, where a held write lock refuses readers; in the
+# product's WAL a write from the CLI queues behind a daemon's commit the same way). The CLI's default busy timeout is 0, so a read that lands
 # in a commit window printed "database is locked" and the scenario saw an empty value
 # (lane-n-dhcp6pd run 2106). lib.sh now wraps sqlite3 with a busy timeout; this proves
 #  1. the symptom is real here: the bare CLI is refused while another connection holds

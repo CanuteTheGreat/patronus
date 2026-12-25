@@ -293,7 +293,7 @@ pub fn alias_map(aliases: &[Alias]) -> AliasMap {
 }
 
 fn db(what: &'static str) -> impl Fn(sqlx::Error) -> Error {
-    move |e| Error::Config(format!("{what}: {e}"))
+    move |e| Error::Config(patronus_config::db::describe(what, &e))
 }
 
 /// All aliases, by name.

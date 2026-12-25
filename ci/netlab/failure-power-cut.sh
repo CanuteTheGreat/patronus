@@ -11,15 +11,17 @@
 # NETLAB_POWER_CUTS sets the number of rounds (per-push: 4, nightly: 30).
 #
 # What this does not simulate: page-cache loss on real power failure. The
-# store runs with synchronous=FULL and a rollback journal (asserted by
-# patronus-config's file_store_is_durable_rollback_journal_with_full_sync),
-# which is SQLite's documented power-loss-safe configuration.
+# store runs with synchronous=FULL in WAL mode (asserted by patronus-config's
+# file_store_is_durable_wal_with_full_sync): a commit is on disk when it is
+# acknowledged, and the next open replays or discards the -wal, which is
+# SQLite's documented power-loss-safe configuration. kill -9 here leaves a
+# -wal/-shm behind; the next open (nl_boot) must recover it.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 ROUNDS=${NETLAB_POWER_CUTS:-4}
 DB=/t/pc.db
-rm -f "$DB"
+rm -f "$DB" "$DB-wal" "$DB-shm"
 nl_write_installer_toml
 nl_boot "$DB"
 

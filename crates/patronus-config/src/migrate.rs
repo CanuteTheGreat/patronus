@@ -85,8 +85,7 @@ pub async fn run(pool: &SqlitePool) -> Result<Vec<u32>> {
         // opening the same fresh store (web + applyd + CLI after a factory
         // reset) waits here instead of racing to INSERT the same version
         // ("UNIQUE constraint failed: schema_migrations.version").
-        let mut tx = pool
-            .begin_with("BEGIN IMMEDIATE")
+        let mut tx = crate::db::begin_write(pool)
             .await
             .map_err(|e| Error::Config(format!("begin migration {}: {e}", m.version)))?;
         if is_applied(&mut tx, m.version).await? {
@@ -121,8 +120,6 @@ mod tests {
     /// UNIQUE constraint failure on schema_migrations.version).
     #[test]
     fn concurrent_first_open_does_not_race() {
-        use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
-        use std::time::Duration;
         let dir = std::env::temp_dir().join(format!("pat-mig-race-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -138,16 +135,7 @@ mod tests {
                     .build()
                     .unwrap();
                 rt.block_on(async {
-                    let opts = SqliteConnectOptions::new()
-                        .filename(&db)
-                        .create_if_missing(true)
-                        .journal_mode(SqliteJournalMode::Delete)
-                        .busy_timeout(Duration::from_secs(30));
-                    let pool = SqlitePoolOptions::new()
-                        .max_connections(1)
-                        .connect_with(opts)
-                        .await
-                        .unwrap();
+                    let pool = crate::db::open_pool(&db, 1).await.unwrap();
                     barrier.wait();
                     run(&pool).await
                 })
@@ -174,12 +162,7 @@ mod tests {
     /// timing), so pin both answers deterministically.
     #[tokio::test]
     async fn is_applied_reflects_schema_migrations() {
-        use sqlx::sqlite::SqlitePoolOptions;
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
+        let pool = crate::db::open_memory_pool().await.unwrap();
         sqlx::raw_sql(
             "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)",
         )

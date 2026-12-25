@@ -28,6 +28,51 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// The words every "the configuration store was busy" failure starts with (see
+/// `patronus_config::db::describe`). The web layer answers such a failure with
+/// `503` + `Retry-After` instead of a bare 500, and `patronus_config::db::retry_busy`
+/// recognises it in an already-converted error.
+pub const STORE_BUSY_PHRASE: &str = "the configuration store is busy";
+
+/// SQLite's own words for "someone else holds the lock", as they appear in errors that were turned
+/// into text before they could reach `patronus_config::db::describe` (`read gateways: error
+/// returned from database: (code: 5) database is locked`).
+const RAW_BUSY_MARKERS: [&str; 4] = [
+    "database is locked",
+    "database table is locked",
+    "(code: 5)",
+    "(code: 517)",
+];
+
+/// Whether an error text is the "store busy" failure, in our words or SQLite's (it may be wrapped
+/// by prefixes such as "Configuration error: ").
+pub fn is_store_busy(text: &str) -> bool {
+    text.contains(STORE_BUSY_PHRASE) || RAW_BUSY_MARKERS.iter().any(|m| text.contains(m))
+}
+
+/// The sentence appended to a busy failure so a person knows what happened and what to do.
+pub const STORE_BUSY_ADVICE: &str = "The configuration store is busy: another change was still being saved and this device's storage is slow right now. Wait a few seconds and try again.";
+
+/// A busy failure's text for a person: SQLite's jargon (`error returned from database: (code: 5)
+/// database is locked`) becomes "the configuration store was busy", and the advice follows.
+pub fn plain_store_busy(text: &str) -> String {
+    let mut t = text.to_string();
+    for raw in [
+        "error returned from database: (code: 5) database is locked",
+        "error returned from database: (code: 517) database is locked",
+        "error returned from database: (code: 6) database table is locked",
+        "(code: 5) database is locked",
+        "database is locked",
+    ] {
+        t = t.replace(raw, "the configuration store was busy");
+    }
+    if t.contains(STORE_BUSY_ADVICE) {
+        t
+    } else {
+        format!("{} {STORE_BUSY_ADVICE}", t.trim_end())
+    }
+}
+
 /// Marker that tells the web layer a request failed only because a program
 /// of an optional component is not installed: `[missing-program:<component>]`
 /// at the start of the message. The component id is one of the Packages

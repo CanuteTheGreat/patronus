@@ -28,6 +28,7 @@
 //! by `patronus apply` at boot ([`resolve_pending_at_boot`]) and by the
 //! explicit commands, never by the web process that asked for it.
 
+use crate::db::PoolWriteExt as _;
 use crate::store::ConfigStore;
 use patronus_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -45,7 +46,7 @@ pub const MAX_CONFIRM_MINUTES: i64 = 120;
 const OPEN_TTL_SECS: i64 = 600;
 
 fn db_err(what: &str) -> impl Fn(sqlx::Error) -> Error + '_ {
-    move |e| Error::Config(format!("{what}: {e}"))
+    move |e| Error::Config(crate::db::describe(what, &e))
 }
 
 tokio::task_local! {
@@ -224,6 +225,18 @@ impl ConfigStore {
         force: bool,
     ) -> Result<Option<i64>> {
         let hash = content_hash(doc);
+        // What decides which generations survive is read BEFORE the write transaction, so the
+        // transaction holds only SQL and one commit (one set of fsyncs) records the generation, the
+        // boot default and the pruning. They were three commits, each holding the store's write lock
+        // for its fsyncs: the generations path made every settings save several times heavier on a
+        // slow disk than the save itself.
+        let pending = self.pending().await?;
+        let old_boot: Option<i64> = self.gstate_get("boot").await?.and_then(|v| v.parse().ok());
+        let mut tx = self
+            .pool()?
+            .begin_write()
+            .await
+            .map_err(db_err("record generation"))?;
         // one statement: two processes sealing at once record it once
         let r = sqlx::query(
             "INSERT INTO config_generations (created_at, actor, message, kind, content_hash, config_json)
@@ -239,26 +252,41 @@ impl ConfigStore {
         .bind(&hash)
         .bind(doc.to_string())
         .bind(force)
-        .execute(self.pool()?)
+        .execute(&mut *tx)
         .await
         .map_err(db_err("record generation"))?;
         if r.rows_affected() == 0 {
             return Ok(None);
         }
         let id = r.last_insert_rowid();
-        if self.pending().await?.is_none() {
-            self.gstate_set("boot", &id.to_string()).await?;
-        }
-        self.prune_generations().await?;
+        let boot = if pending.is_none() {
+            sqlx::query(
+                "INSERT INTO config_generation_state (key, value) VALUES ('boot', ?)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            )
+            .bind(id.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err("write generation state"))?;
+            Some(id)
+        } else {
+            old_boot
+        };
+        Self::prune_in(&mut tx, boot, pending.as_ref()).await?;
+        tx.commit().await.map_err(db_err("record generation"))?;
         Ok(Some(id))
     }
 
-    async fn prune_generations(&self) -> Result<()> {
+    async fn prune_in(
+        tx: &mut sqlx::SqliteConnection,
+        boot: Option<i64>,
+        pending: Option<&Pending>,
+    ) -> Result<()> {
         let mut keep: Vec<i64> = Vec::new();
-        if let Some(b) = self.gstate_get("boot").await?.and_then(|v| v.parse().ok()) {
+        if let Some(b) = boot {
             keep.push(b);
         }
-        if let Some(p) = self.pending().await? {
+        if let Some(p) = pending {
             keep.push(p.previous);
             keep.push(p.generation);
         }
@@ -274,7 +302,7 @@ impl ConfigStore {
                AND id NOT IN (SELECT id FROM config_generations ORDER BY id DESC LIMIT ?)"
         ))
         .bind(MAX_GENERATIONS)
-        .execute(self.pool()?)
+        .execute(tx)
         .await
         .map_err(db_err("prune generations"))?;
         Ok(())
@@ -284,6 +312,10 @@ impl ConfigStore {
     /// newest generation, record it as a generation carrying the change
     /// set's actor and message. Returns the new id.
     pub async fn seal(&self) -> Result<Option<i64>> {
+        crate::db::retry_busy(|| self.seal_once()).await
+    }
+
+    async fn seal_once(&self) -> Result<Option<i64>> {
         let Some(open) = self.gstate_get("open").await? else {
             return Ok(None);
         };
@@ -318,6 +350,12 @@ impl ConfigStore {
     }
 
     pub async fn snapshot_kind(&self, user: &str, summary: &str, kind: &str) -> Result<i64> {
+        // a busy store is waited for (db::BUSY_TIMEOUT) and then retried as a whole: every step
+        // below is repeatable (seal and the baseline are keyed by content hash)
+        crate::db::retry_busy(|| self.snapshot_kind_once(user, summary, kind)).await
+    }
+
+    async fn snapshot_kind_once(&self, user: &str, summary: &str, kind: &str) -> Result<i64> {
         let in_batch = BATCH.try_with(|_| ()).is_ok();
         if in_batch {
             if let Some(base) = self.gstate_get("batch_base").await? {

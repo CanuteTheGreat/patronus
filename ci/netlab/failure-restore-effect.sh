@@ -4,7 +4,7 @@
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 DB=/t/restore-effect.db
-rm -f "$DB" "$DB-journal" "$NL_T/nl-jar"
+rm -f "$DB" "$DB-journal" "$DB-wal" "$DB-shm" "$NL_T/nl-jar"
 nl_write_installer_toml
 nl_boot "$DB"
 nl_web_start "$DB"; nl_login

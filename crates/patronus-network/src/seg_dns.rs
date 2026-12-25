@@ -30,6 +30,7 @@ use crate::dns;
 use crate::dnsfilter;
 use crate::lan::{self, LanEnv};
 use patronus_config::applier::ApplyReport;
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::store::ConfigStore;
 use patronus_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -1190,7 +1191,10 @@ pub async fn ingest(store: &ConfigStore, path: &Path) -> Result<IngestStats> {
     let devices = logged_devices(store).await?;
     let text = String::from_utf8_lossy(&buf);
     let mut blocked: BTreeSet<(String, String, String)> = BTreeSet::new();
-    let mut tx = pool.begin().await.map_err(lan::db_err("begin log batch"))?;
+    let mut tx = pool
+        .begin_write()
+        .await
+        .map_err(lan::db_err("begin log batch"))?;
     for line in text.lines() {
         stats.lines += 1;
         match parse_line(line) {

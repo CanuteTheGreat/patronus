@@ -175,7 +175,8 @@ impl SystemManager {
     async fn apply_all(&self, store: &ConfigStore) -> Result<Vec<String>, String> {
         let mut out = Vec::new();
         for a in &self.appliers {
-            match a.apply(store).await {
+            // a busy store is retried (bounded) before the restore is undone for it
+            match patronus_config::db::retry_busy(|| a.apply(store)).await {
                 Ok(r) => {
                     out.extend(r.applied.into_iter().map(|l| format!("{}: {l}", a.name())));
                     out.extend(

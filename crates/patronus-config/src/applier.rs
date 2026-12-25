@@ -318,7 +318,10 @@ impl ApplierRegistry {
                 continue;
             }
             tracing::info!("applying {} ({})", a.name(), a.phase().as_str());
-            let outcome = match a.apply(store).await {
+            // An applier reads the store, then touches the kernel: it holds no transaction across
+            // that. A busy store (reads that waited out db::BUSY_TIMEOUT) is retried, bounded,
+            // before the applier is reported as failed; appliers are declarative and repeatable.
+            let outcome = match crate::db::retry_busy(|| a.apply(store)).await {
                 Ok(report) => ApplierOutcome {
                     applier: a.name(),
                     phase: a.phase(),

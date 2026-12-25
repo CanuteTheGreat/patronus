@@ -24,6 +24,7 @@
 
 use crate::lan::{self, db_err, invalid, now, LanEnv};
 use patronus_config::applier::ApplyReport;
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::store::ConfigStore;
 use patronus_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -1890,7 +1891,10 @@ pub async fn ingest(store: &ConfigStore, path: &Path, attr: &Attributor) -> Resu
     let mut recent: BTreeMap<(String, String), (i64, i64)> = BTreeMap::new();
     // which policy answers which client: the mapper's table, the default policy for everyone else
     let pmap = client_policies(store).await;
-    let mut tx = pool.begin().await.map_err(db_err("begin log batch"))?;
+    let mut tx = pool
+        .begin_write()
+        .await
+        .map_err(db_err("begin log batch"))?;
     let mut count_block = |list: &str, qname: &str, ts: i64, client: &str| {
         *hits.entry((list.to_string(), ts / 86400)).or_default() += 1;
         if let Some(pol) = pmap.of(client) {

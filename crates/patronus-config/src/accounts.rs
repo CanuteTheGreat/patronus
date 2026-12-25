@@ -54,7 +54,7 @@ fn invalid(m: impl std::fmt::Display) -> Error {
 }
 
 fn db(what: &'static str) -> impl Fn(sqlx::Error) -> Error {
-    move |e| Error::Config(format!("{what}: {e}"))
+    move |e| Error::Config(crate::db::describe(what, &e))
 }
 
 #[derive(Debug, Deserialize)]

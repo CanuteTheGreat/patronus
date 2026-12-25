@@ -19,6 +19,7 @@ use crate::dnsfilter::{self, Prepared, Tagging, Zone};
 use crate::lan::{self, LanEnv};
 use crate::seg_dns::{self, Client, Policy};
 use patronus_config::applier::ApplyReport;
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::store::ConfigStore;
 use patronus_core::{Error, Result};
 use serde_json::{json, Value};
@@ -258,7 +259,10 @@ pub async fn refresh_map(store: &ConfigStore, env: &LanEnv) -> Result<bool> {
         crate::dnsfilter::flush_counts(store, env).await;
     }
     let t = lan::now();
-    let mut tx = pool.begin().await.map_err(lan::db_err("begin DNS map"))?;
+    let mut tx = pool
+        .begin_write()
+        .await
+        .map_err(lan::db_err("begin DNS map"))?;
     sqlx::query("DELETE FROM dnsf_clientmap")
         .execute(&mut *tx)
         .await

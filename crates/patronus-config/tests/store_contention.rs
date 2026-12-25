@@ -55,10 +55,15 @@ fn record(o: &mut Outcome, what: &str, r: patronus_core::Result<impl Sized>) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "child process of store_survives_contention_on_slow_disk"]
 async fn contention_worker() {
-    let Ok(role) = std::env::var(ROLE) else { return };
+    let Ok(role) = std::env::var(ROLE) else {
+        return;
+    };
     let db = std::env::var(DB).unwrap();
     let stop = PathBuf::from(std::env::var(STOP).unwrap());
-    let saves: u64 = std::env::var(SAVES).ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let saves: u64 = std::env::var(SAVES)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(6);
     let mut o = Outcome::default();
     let store = match ConfigStore::open(&db).await {
         Ok(s) => std::sync::Arc::new(s),
@@ -78,9 +83,23 @@ async fn contention_worker() {
                     let mut o = Outcome::default();
                     for i in 0..saves {
                         let k = format!("contention.w{}.{}", std::process::id(), t);
-                        record(&mut o, "snapshot", store.snapshot("web", &format!("save {i}")).await);
-                        record(&mut o, "save_system_config", store.save_system_config(&k, &i.to_string()).await);
-                        record(&mut o, "audit", store.audit("web", "save", "config", Some(&k), &serde_json::Value::Null).await);
+                        record(
+                            &mut o,
+                            "snapshot",
+                            store.snapshot("web", &format!("save {i}")).await,
+                        );
+                        record(
+                            &mut o,
+                            "save_system_config",
+                            store.save_system_config(&k, &i.to_string()).await,
+                        );
+                        record(
+                            &mut o,
+                            "audit",
+                            store
+                                .audit("web", "save", "config", Some(&k), &serde_json::Value::Null)
+                                .await,
+                        );
                         record(&mut o, "finish_change_set", store.finish_change_set().await);
                     }
                     o
@@ -92,6 +111,43 @@ async fn contention_worker() {
                 o.errors.extend(r.errors);
             }
         }
+        // ONE save at a time, alone: what a save costs the disk (counted by the shim)
+        "single" => {
+            // PAT_CONTENTION_NOGEN=1: the save without the generations bookkeeping (to see its share)
+            let generations = std::env::var("PAT_CONTENTION_NOGEN").is_err();
+            for i in 0..saves {
+                if generations {
+                    record(
+                        &mut o,
+                        "snapshot",
+                        store.snapshot("web", &format!("save {i}")).await,
+                    );
+                }
+                record(
+                    &mut o,
+                    "save_system_config",
+                    store
+                        .save_system_config("contention.single", &i.to_string())
+                        .await,
+                );
+                record(
+                    &mut o,
+                    "audit",
+                    store
+                        .audit(
+                            "web",
+                            "save",
+                            "config",
+                            Some("contention.single"),
+                            &serde_json::Value::Null,
+                        )
+                        .await,
+                );
+                if generations {
+                    record(&mut o, "finish_change_set", store.finish_change_set().await);
+                }
+            }
+        }
         // the restore path: import a document, then read what the appliers read.
         "restore" => {
             for _ in 0..saves.div_ceil(2) {
@@ -99,7 +155,14 @@ async fn contention_worker() {
                     Ok(doc) => record(&mut o, "import_json", store.import_json(&doc).await),
                     Err(e) => o.errors.push(format!("export_json (restore): {e}")),
                 }
-                record(&mut o, "read gateways", sqlx::query("SELECT name FROM route_gateways").fetch_all(store.pool().unwrap()).await.map_err(|e| patronus_core::Error::Config(e.to_string())));
+                record(
+                    &mut o,
+                    "read gateways",
+                    sqlx::query("SELECT name FROM route_gateways")
+                        .fetch_all(store.pool().unwrap())
+                        .await
+                        .map_err(|e| patronus_core::Error::Config(e.to_string())),
+                );
             }
         }
         // applyd appliers + gateway monitor + CLI status: readers until told to stop.
@@ -108,9 +171,20 @@ async fn contention_worker() {
                 if role == "reader" {
                     record(&mut o, "export_json", store.export_json().await);
                     record(&mut o, "interface_roles", store.interface_roles().await);
-                    record(&mut o, "load_firewall_rules", store.load_firewall_rules().await);
+                    record(
+                        &mut o,
+                        "load_firewall_rules",
+                        store.load_firewall_rules().await,
+                    );
                 } else {
-                    record(&mut o, "read gateways", sqlx::query("SELECT name, interface FROM route_gateways ORDER BY name").fetch_all(store.pool().unwrap()).await.map_err(|e| patronus_core::Error::Config(e.to_string())));
+                    record(
+                        &mut o,
+                        "read gateways",
+                        sqlx::query("SELECT name, interface FROM route_gateways ORDER BY name")
+                            .fetch_all(store.pool().unwrap())
+                            .await
+                            .map_err(|e| patronus_core::Error::Config(e.to_string())),
+                    );
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
             }
@@ -120,17 +194,33 @@ async fn contention_worker() {
     println!("RESULT ok={} errors={:?}", o.ok, o.errors);
 }
 
-fn spawn_worker(role: &str, db: &Path, stop: &Path, shim: Option<&Path>, log: &Path, saves: u64) -> std::process::Child {
+fn spawn_worker(
+    role: &str,
+    db: &Path,
+    stop: &Path,
+    shim: Option<&Path>,
+    log: &Path,
+    saves: u64,
+) -> std::process::Child {
     let mut c = Command::new(std::env::current_exe().unwrap());
-    c.args(["--ignored", "--exact", "contention_worker", "--nocapture", "--test-threads=1"])
-        .env(ROLE, role)
-        .env(DB, db)
-        .env(STOP, stop)
-        .env(SAVES, saves.to_string())
-        .env("SLOWFSYNC_MS", std::env::var("SLOWFSYNC_MS").unwrap_or_else(|_| "40".into()))
-        .env("SLOWFSYNC_LOG", log)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    c.args([
+        "--ignored",
+        "--exact",
+        "contention_worker",
+        "--nocapture",
+        "--test-threads=1",
+    ])
+    .env(ROLE, role)
+    .env(DB, db)
+    .env(STOP, stop)
+    .env(SAVES, saves.to_string())
+    .env(
+        "SLOWFSYNC_MS",
+        std::env::var("SLOWFSYNC_MS").unwrap_or_else(|_| "40".into()),
+    )
+    .env("SLOWFSYNC_LOG", log)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
     if let Some(s) = shim {
         c.env("LD_PRELOAD", s);
     }
@@ -157,9 +247,13 @@ fn store_survives_contention_on_slow_disk() {
         });
     }
     let started = Instant::now();
-    let mut writers: Vec<_> = (0..4).map(|_| spawn_worker("writer", &db, &stop, Some(&shim), &log, 6)).collect();
+    let mut writers: Vec<_> = (0..4)
+        .map(|_| spawn_worker("writer", &db, &stop, Some(&shim), &log, 6))
+        .collect();
     writers.push(spawn_worker("restore", &db, &stop, Some(&shim), &log, 6));
-    let mut readers: Vec<_> = (0..2).map(|_| spawn_worker("reader", &db, &stop, Some(&shim), &log, 0)).collect();
+    let mut readers: Vec<_> = (0..2)
+        .map(|_| spawn_worker("reader", &db, &stop, Some(&shim), &log, 0))
+        .collect();
     readers.push(spawn_worker("monitor", &db, &stop, Some(&shim), &log, 0));
 
     let mut errors: Vec<String> = Vec::new();
@@ -173,8 +267,18 @@ fn store_survives_contention_on_slow_disk() {
         let line = out
             .lines()
             .find_map(|l| l.find("RESULT ").map(|i| l[i..].to_string()))
-            .unwrap_or_else(|| format!("RESULT ok=0 errors=[\"worker produced no result: {}\"]", out.replace('"', "'").replace('\n', " | ")));
-        let n: u64 = line["RESULT ok=".len()..].split(' ').next().unwrap().parse().unwrap_or(0);
+            .unwrap_or_else(|| {
+                format!(
+                    "RESULT ok=0 errors=[\"worker produced no result: {}\"]",
+                    out.replace('"', "'").replace('\n', " | ")
+                )
+            });
+        let n: u64 = line["RESULT ok=".len()..]
+            .split(' ')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap_or(0);
         if let Some(i) = line.find("errors=[") {
             let e = &line[i + "errors=".len()..];
             if e != "[]" {
@@ -199,5 +303,53 @@ fn store_survives_contention_on_slow_disk() {
     for e in &errors {
         eprintln!("  ERRORS {e}");
     }
-    assert!(errors.is_empty(), "store operations failed under contention: {errors:#?}");
+    assert!(
+        errors.is_empty(),
+        "store operations failed under contention: {errors:#?}"
+    );
+}
+
+/// What one settings save costs the disk. The generations path (snapshot = the whole configuration
+/// exported, the generation recorded, the boot default and the pruning written) used to commit
+/// three or four times per save, each commit holding the store's write lock for its own fsyncs; on a
+/// slow disk that is what made saves collide. One save is now a handful of fsyncs.
+#[test]
+fn a_settings_save_costs_few_fsyncs() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(shim) = build_shim(dir.path()) else {
+        eprintln!("SKIPPED: no C compiler (cc) to build the slow-disk shim");
+        return;
+    };
+    let db = dir.path().join("config.db");
+    let stop = dir.path().join("stop");
+    {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async { ConfigStore::open(&db).await.unwrap().close().await });
+    }
+    let count = |saves: u64| -> u64 {
+        let log = dir.path().join(format!("count-{saves}.log"));
+        let mut c = spawn_worker("single", &db, &stop, Some(&shim), &log, saves);
+        use std::io::Read;
+        let mut out = String::new();
+        c.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+        c.wait().unwrap();
+        assert!(out.contains("errors=[]"), "{out}");
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .trim()
+            .split(' ')
+            .next()
+            .unwrap()["fsyncs=".len()..]
+            .parse()
+            .unwrap()
+    };
+    let _warm = count(1);
+    let base = count(0);
+    let ten = count(10);
+    let per_save = (ten - base) as f64 / 10.0;
+    eprintln!("fsyncs per settings save: {per_save:.1} (open alone: {base}, ten saves: {ten})");
+    assert!(
+        per_save <= 12.0,
+        "a settings save costs {per_save:.1} fsyncs: every commit holds the write lock for its own"
+    );
 }

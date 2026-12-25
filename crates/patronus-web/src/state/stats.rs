@@ -11,6 +11,7 @@
 //! so a restart loses at most one tick of traffic. Counter resets (reboot,
 //! interface re-created) count the new value as the delta.
 
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::ConfigStore;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
@@ -372,7 +373,7 @@ async fn write_tick(
         .unwrap_or_default()
         .date_naive()
         .to_string();
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_write().await?;
     for (iface, (rx, txb)) in deltas {
         if *rx == 0 && *txb == 0 {
             continue;

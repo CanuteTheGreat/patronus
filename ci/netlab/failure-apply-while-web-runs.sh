@@ -10,7 +10,7 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 DB=/t/awr.db
-rm -f "$DB" "$DB-journal"
+rm -f "$DB" "$DB-journal" "$DB-wal" "$DB-shm"
 nl_write_installer_toml
 nl_boot "$DB"
 nl_web_start "$DB"; nl_login

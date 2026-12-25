@@ -20,6 +20,7 @@
 //! manifest from being used to exhaust the box), not operational values.
 
 use crate::lan;
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::store::ConfigStore;
 use patronus_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -348,7 +349,7 @@ pub fn validate_value(s: &Setting, v: &Value) -> Result<Value> {
 // ------------------------------------------------------------------ store
 
 fn db(what: &'static str) -> impl Fn(sqlx::Error) -> Error {
-    move |e| Error::Config(format!("{what}: {e}"))
+    move |e| Error::Config(patronus_config::db::describe(what, &e))
 }
 
 /// Raw stored values of one plugin.
@@ -457,7 +458,7 @@ pub async fn save(
             )));
         }
     }
-    let mut tx = store.pool()?.begin().await.map_err(db("begin"))?;
+    let mut tx = store.pool()?.begin_write().await.map_err(db("begin"))?;
     for k in clear {
         sqlx::query("DELETE FROM plugin_settings WHERE plugin = ? AND setting = ?")
             .bind(plugin)

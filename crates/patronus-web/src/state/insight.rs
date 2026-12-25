@@ -15,6 +15,7 @@
 //! device model. When the segmentation tables exist (`seg_devices`), the
 //! per-device views map a device to its address(es) at query time.
 
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::ConfigStore;
 use patronus_firewall::asn::Enricher;
 use serde::Serialize;
@@ -437,7 +438,7 @@ pub async fn flush(store: &ConfigStore, rows: &[UsageRow]) -> anyhow::Result<()>
     if rows.is_empty() {
         return Ok(());
     }
-    let mut tx = pool(store)?.begin().await?;
+    let mut tx = pool(store)?.begin_write().await?;
     for r in rows {
         sqlx::query(
             "INSERT INTO ins_usage (bucket, ip, dir, country, asn, asn_org, bytes, packets, flows) \
@@ -484,7 +485,7 @@ pub async fn fold_bucket(store: &ConfigStore, bucket: i64, top_n: i64) -> anyhow
     .bind(top_n)
     .fetch_all(p)
     .await?;
-    let mut tx = p.begin().await?;
+    let mut tx = p.begin_write().await?;
     let mut folded = 0;
     for r in rows {
         let (ip, dir, cc, asn): (String, String, String, i64) =

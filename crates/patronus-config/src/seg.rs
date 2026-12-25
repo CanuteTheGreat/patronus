@@ -26,7 +26,7 @@ pub(crate) fn invalid(m: impl std::fmt::Display) -> Error {
     Error::Config(format!("Invalid {m}"))
 }
 pub(crate) fn db(what: &'static str) -> impl Fn(sqlx::Error) -> Error {
-    move |e| Error::Config(format!("{what}: {e}"))
+    move |e| Error::Config(crate::db::describe(what, &e))
 }
 pub(crate) fn now() -> i64 {
     chrono::Utc::now().timestamp()

@@ -8,6 +8,7 @@
 //! [`prune`] on every collector pass, so the table cannot grow without bound.
 
 use crate::lan::{db_err, invalid, now};
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::store::ConfigStore;
 use patronus_core::Result;
 use serde_json::{json, Value};
@@ -64,7 +65,7 @@ pub async fn ingest(store: &ConfigStore, eve: &Path) -> Result<usize> {
         .map(|i| i + 1)
         .unwrap_or(0);
     let text = String::from_utf8_lossy(&buf[..end]);
-    let mut tx = pool.begin().await.map_err(db_err("begin"))?;
+    let mut tx = pool.begin_write().await.map_err(db_err("begin"))?;
     let mut n = 0;
     for l in text.lines() {
         if !l.contains("\"alert\"") {

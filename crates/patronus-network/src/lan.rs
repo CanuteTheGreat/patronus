@@ -18,6 +18,7 @@
 //! Patronus only stops a daemon whose config file carries its
 //! [`MARKER`], so a hand-maintained daemon on the same box is left alone.
 
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::store::ConfigStore;
 use patronus_config::ApplyReport;
 use patronus_core::service::ServiceManager;
@@ -100,7 +101,7 @@ pub const LAN_TABLES: &[&str] = &[
 ];
 
 pub(crate) fn db_err(what: &'static str) -> impl Fn(sqlx::Error) -> Error {
-    move |e| Error::Config(format!("{what}: {e}"))
+    move |e| Error::Config(patronus_config::db::describe(what, &e))
 }
 
 pub fn now() -> i64 {
@@ -921,7 +922,7 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
     };
     let mut tx = store
         .pool()?
-        .begin()
+        .begin_write()
         .await
         .map_err(db_err("begin restore"))?;
     sqlx::query("PRAGMA defer_foreign_keys = ON")

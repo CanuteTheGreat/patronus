@@ -3,6 +3,7 @@
 //! when a counter last moved. Read by `GET /api/firewall/rules/hits`.
 //! Table `fw_hits` (migration 0120, NON_CONFIG).
 
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::ConfigStore;
 use patronus_firewall::hits::{self, Count, Tag};
 use serde::Serialize;
@@ -81,7 +82,7 @@ pub async fn record(
             },
         );
     }
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_write().await?;
     for (tag, raw) in totals {
         let key = tag.key();
         let next = advance(have.get(&key), *raw, now);

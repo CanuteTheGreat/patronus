@@ -36,6 +36,7 @@ use crate::uplink_probe::{
 use async_trait::async_trait;
 use ipnetwork::IpNetwork;
 use patronus_config::applier::{Applier, ApplyReport, Phase};
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::declarative::{DeclarativeConfig, ResourceKind, ResourceSpec};
 use patronus_config::store::ConfigStore;
 use patronus_core::{Error, Result};
@@ -930,7 +931,7 @@ pub async fn save_group(
             )));
         }
     }
-    let mut tx = store.pool()?.begin().await.map_err(db_err("begin"))?;
+    let mut tx = store.pool()?.begin_write().await.map_err(db_err("begin"))?;
     sqlx::query(
         "INSERT INTO route_gateway_groups (name, trigger, description, updated_at)
          VALUES (?, ?, ?, ?)
@@ -1242,7 +1243,7 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
     };
     let mut tx = store
         .pool()?
-        .begin()
+        .begin_write()
         .await
         .map_err(db_err("begin restore"))?;
     sqlx::query("PRAGMA defer_foreign_keys = ON")

@@ -3,6 +3,7 @@
 
 use crate::lan::{db_err, invalid};
 use ipnetwork::IpNetwork;
+use patronus_config::db::PoolWriteExt as _;
 use patronus_config::store::ConfigStore;
 use patronus_core::Result;
 use serde_json::Value;
@@ -132,7 +133,7 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
     };
     let mut tx = store
         .pool()?
-        .begin()
+        .begin_write()
         .await
         .map_err(db_err("begin restore"))?;
     sqlx::query("PRAGMA defer_foreign_keys = ON")

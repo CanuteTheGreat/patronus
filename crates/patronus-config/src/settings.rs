@@ -12,6 +12,7 @@
 //!   every successful change and at start, read only when the database cannot be opened.
 //! * Secrets never go in here: the registry has no secret keys (checked by a test).
 
+use crate::db::PoolWriteExt as _;
 use crate::store::ConfigStore;
 use patronus_core::{Error, Result};
 use serde::Serialize;
@@ -291,7 +292,7 @@ pub struct ImportReport {
 }
 
 fn dberr(what: &'static str) -> impl Fn(sqlx::Error) -> Error {
-    move |e| Error::Config(format!("{what}: {e}"))
+    move |e| Error::Config(crate::db::describe(what, &e))
 }
 
 impl ConfigStore {
@@ -349,7 +350,11 @@ impl ConfigStore {
     }
 
     async fn write_setting(&self, key: &str, v: &str, source: &str) -> Result<()> {
-        let mut tx = self.pool()?.begin().await.map_err(dberr("setting write"))?;
+        let mut tx = self
+            .pool()?
+            .begin_write()
+            .await
+            .map_err(dberr("setting write"))?;
         let old: Option<String> =
             sqlx::query_scalar("SELECT value FROM system_config WHERE key = ?")
                 .bind(key)

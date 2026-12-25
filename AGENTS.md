@@ -53,6 +53,14 @@ config file that only one process knows about.
   (`patronus_config::ConfigStore`, file `/var/lib/patronus/config.db`,
   override with `--db` or `$PATRONUS_DB`). The web UI, the CLI and the
   GitOps engine write rows there; appliers read them back.
+- **Opening and writing the store (`patronus_config::db`, docs/CONFIG-STORE-CONCURRENCY.md):** every
+  process (web, applyd and its monitors, CLI, HA sync, boot units) opens it with `ConfigStore::open`,
+  which uses the ONE shared recipe: WAL, `synchronous=FULL`, a 20 s busy timeout (slow flash), 4
+  connections. A write transaction is `pool.begin_write()` (`BEGIN IMMEDIATE`, retried while busy),
+  never `.begin()`; keep it to SQL, and never hold a read transaction (or an open cursor) across an
+  apply or a network call. A failure that is only "busy" reads "the configuration store is busy ...
+  try again" (503 + Retry-After in the web UI). `ci/lint-store-open.sh` refuses a private
+  `SqlitePool`/`SqliteConnectOptions`, a bare `.begin()` and the `sqlite3` CLI in product scripts.
 - **Schema changes are migrations.** Add ONE file
   `crates/patronus-config/migrations/NNNN_<lane>_<description>.sql`;
   `build.rs` picks it up (no Rust list to edit). Never edit a migration
