@@ -315,12 +315,12 @@ def define(args):
 BANNER = "Authorized use only. Activity on this system is logged and monitored."
 
 
-def _tier_text():
-    """"Patronus <tier> tier": read from the product (the image ebuild's PATRONUS_TIER through the shipped login-message generator,
-    ci/motd_expected.py), never typed here: run 60585 refused an image for a stale word."""
+def _login_wants(version):
+    """The texts the login message must carry: read from the product (ci/motd_expected.py: the image ebuild's PATRONUS_TIER through the shipped
+    login-message generator), never typed here. ci/check-motd-tier-text.py (iso-guard) renders the same list against the real generator."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "ci"))
     import motd_expected
-    return motd_expected.expected()
+    return motd_expected.login_wants(version), motd_expected.expected(), motd_expected.BAKED
 
 
 def motd_banner(m, fw):
@@ -334,13 +334,13 @@ def motd_banner(m, fw):
                      "-o UserKnownHostsFile=/dev/null root@127.0.0.1 true 2>&1 </dev/null")[1]
     m.check("ssh-handshake-prints-banner-before-auth", BANNER in pre, pre.strip()[-300:])
     li = fw.execute("bash -lic true 2>&1")[1]
-    tier = _tier_text()
     # the version the login message names is the one in the image's own release file (never a placeholder)
     pv = fw.execute("sed -n 's/^PATRONUS_VERSION=//p' /etc/patronus-release | head -n 1")[1].strip()
     m.check("release-file-names-a-version", bool(pv) and pv != "unknown", pv)
-    for want in (tier, f"Version : package patronus {pv}", "Role    : router", "Web UI  : https://", BANNER):
+    wants, tier, baked = _login_wants(pv)
+    for want in wants:
         m.check(f"login-message-has-{want.split(':')[0].strip().replace(' ', '-').lower()}", want in li, li.strip()[-300:])
-    m.check("login-message-nothing-baked", not any(b in li for b in ("<this-ip>", "installed 20", ":8443")), li.strip()[-300:])
+    m.check("login-message-nothing-baked", not any(b in li for b in baked), li.strip()[-300:])
     ev = fw.execute("grep -c . /etc/motd; head -n 3 /etc/issue")[1]
     m.check("issue-live-and-motd-empty", tier in ev and ev.startswith("0"), ev.strip()[-200:])
 

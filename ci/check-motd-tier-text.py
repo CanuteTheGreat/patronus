@@ -4,7 +4,9 @@
 
   1. the image ebuild and the package ebuild write the same PATRONUS_TIER,
   2. the shipped login-message generator renders exactly "Patronus <that tier> tier" for it,
-  3. no test scenario types a tier sentence ("Patronus full tier") of its own again.
+  3. the full list of texts the installed-firstrun scenario wants (me.login_wants) is in what the generator prints for a release file
+     shaped like the image's (version, web UI URL, role, banner, no install-time leftovers),
+  4. no test scenario types a tier sentence ("Patronus full tier") of its own again.
 """
 import glob
 import os
@@ -24,6 +26,18 @@ if got != want:
     bad.append(f"generator renders {got!r} for PATRONUS_TIER={tier}, expected {want!r}")
 if me.header("embedded") != "Patronus embedded tier":
     bad.append("generator does not print the tier it is given (embedded)")
+# the scenario's own list of wanted texts, against the shipped generator on a release file shaped like the image's
+out = me.render("0.2.1")
+for w in me.login_wants("0.2.1"):
+    if w not in out:
+        bad.append(f"the login message of a standard-tier image lacks {w!r}; the generator printed:\n{out}")
+if "unknown" in out.split("Version")[1].splitlines()[0]:
+    bad.append("the Version line of a image with a full release file says unknown")
+for b in me.BAKED:
+    if b in out:
+        bad.append(f"the login message carries {b!r} from install time")
+if me.expected() not in me.render("0.2.1", "issue"):
+    bad.append("the console issue text lacks the tier sentence")
 lit = re.compile(r"""["'][^"'\n]*Patronus (?:lite|standard|full|embedded) tier""")
 for f in sorted(glob.glob(os.path.join(me.ROOT, "tools/vmtest/scenarios/*.py")) + glob.glob(os.path.join(me.ROOT, "gentoo/live-iso/**/*.py"), recursive=True)):
     if os.path.basename(f).startswith("test_"):
