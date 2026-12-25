@@ -984,6 +984,9 @@ jobs:
           # Retry the whole docker build a few times with backoff before
           # giving up; BuildKit's layer cache makes a retry after a network
           # blip cheap, not a full rebuild from scratch.
+          # Only a network/registry/image-store failure is repeated; a compile error is not (run 58691 lost 85 min
+          # repeating one): ci/image-ops/build_retry.py decides from the log and prints the first error. No total time cap.
+          python3 -m unittest discover -s ci/image-ops -p 'test_*.py'
           attempt=1
           max_attempts=3
           # Every USE flag that maps to a cargo feature (see the ebuild's
@@ -992,16 +995,21 @@ jobs:
           # Pages the a11y gate visits need their USE flag here: a page entry's "use" in ci/a11y/a11y-config.json
           # must appear in this list (ci/a11y/test_a11y_config.py checks it), or the page 404s in the image.
           USE_ALL="web cli api dashboard nftables dhcp dns unbound ntp vpn wireguard openvpn ipsec multiwan monitoring prometheus captive-portal vlan qos backup reverse-proxy kea-ddns systemd"
-          until rw_docker_build patronus-web --build-arg CI_BASE_IMAGE="${BASE_IMAGE}" --build-arg PATRONUS_USE="${USE_ALL}" --build-arg PATRONUS_COMMIT="${{ github.sha }}" --build-arg PATRONUS_BRANCH="${{ github.head_ref || github.ref_name }}" -t patronus/web:${{ github.sha }} . \
-                && docker image inspect patronus/web:${{ github.sha }} >/dev/null; do
+          while :; do
+            rm -f /tmp/docker-build.rc
+            { rw_docker_build patronus-web --build-arg CI_BASE_IMAGE="${BASE_IMAGE}" --build-arg PATRONUS_USE="${USE_ALL}" --build-arg PATRONUS_COMMIT="${{ github.sha }}" --build-arg PATRONUS_BRANCH="${{ github.head_ref || github.ref_name }}" -t patronus/web:${{ github.sha }} . ; echo $? > /tmp/docker-build.rc; } 2>&1 | tee /tmp/docker-build.log
             # The inspect also retries a build whose image vanished from the host's image store
             # right after export (run 772: "Unable to find image ... locally" on a host at 96 %
             # disk under the runner disk guard); BuildKit's cache makes the retry cheap.
+            if [ "$(cat /tmp/docker-build.rc)" = 0 ] && docker image inspect patronus/web:${{ github.sha }} >/dev/null 2>&1; then break; fi
+            if [ "$(cat /tmp/docker-build.rc)" = 0 ]; then echo "image missing from the store after a good build" >> /tmp/docker-build.log; echo "unable to find image locally" >> /tmp/docker-build.log; fi
+            # a real (compile) error is final: print its first lines and stop
+            python3 ci/image-ops/build_retry.py /tmp/docker-build.log || exit 1
             if [ "$attempt" -ge "$max_attempts" ]; then
-              echo "::error::docker build failed after ${max_attempts} attempts"
+              echo "::error::docker build failed after ${max_attempts} attempts (network/registry errors)"
               exit 1
             fi
-            echo "::warning::docker build attempt ${attempt} failed (likely transient network/registry error), retrying..."
+            echo "::warning::docker build attempt ${attempt} failed (network/registry error), retrying..."
             attempt=$((attempt + 1))
             sleep $((attempt * 10))
           done
@@ -1164,6 +1172,8 @@ jobs:
               n=$((n+1)); echo "push attempt $((n-1)) failed; waiting 200s for the registry to finish storing the layer"; sleep 200
             done
           done
+          # keep only the newest 3 patronus:<sha> images (owner 2026-12-23); latest/release tags and this run's image stay; never fails the job
+          REGISTRY_PUSH_TOKEN="${{ secrets.REGISTRY_PUSH_TOKEN }}" python3 ci/image-ops/prune_images.py "${{ github.sha }}" --keep 3 || true
           docker logout git.canutethegreat.com || true
 
       - name: Remove this run's images and sidecars
