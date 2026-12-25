@@ -130,7 +130,7 @@ guest bash -s < "$repo/ci/upgrade-path/seed-settings.sh"
 guest 'sync'
 settings "$work/before.settings"
 grep -q 'upgrade-qa-block' "$work/before.settings"
-grep -q 'hostname = "upgrade-qa-gw"' "$work/before.settings"
+grep -q '^update.channel=testing$' "$work/before.settings"
 check 'baseline saved an admin-edited patronus.toml, a firewall rule, a static route and a store setting'
 capture "$work/before"
 guest 'nft -s list table inet patronus' > "$work/before.nft"
