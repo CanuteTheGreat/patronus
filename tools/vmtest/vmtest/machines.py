@@ -105,6 +105,8 @@ class Machines:
     def check(self, name, ok, detail=""):
         """Record a step; a false one aborts the test (evidence is collected by the runner)."""
         if not self.step(name, ok, detail):
+            if os.environ.get("VMTEST_KEEP_GOING") == "1":   # diagnosis: record every failing check of one run (the run still ends FAILED)
+                return
             raise StepFailed(f"{name}: {detail}")
 
     def phase(self, title):

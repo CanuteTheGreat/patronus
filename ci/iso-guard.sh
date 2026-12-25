@@ -26,6 +26,7 @@ step "one variant never gates another (publish independence)" python3 ci/check-i
 step "ISO trigger policy (once a day)" python3 ci/check-iso-triggers.py
 step "login-message tier text is read from the product" python3 -I ci/check-motd-tier-text.py
 step "router/AP image trigger policy (once a day)" python3 ci/check-image-triggers.py
+step "reuse_run handoff checks (fake API)" python3 -I ci/test-iso-reuse.py
 step "stall guard self-test" bash ci/test-iso-stall-guard.sh
 step "installer unit tests" python3 -m unittest discover -s "$COMMON/tests"
 exit $rc

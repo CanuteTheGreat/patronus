@@ -37,6 +37,8 @@ for st in ("running", "waiting", "blocked"):
         wf = r.get("workflow_id", "")
         if not wf.startswith("live-iso"):
             continue
+        if (r.get("title") or "").startswith("Live ISO reuse of run"):
+            continue   # a reuse_run test/publish run builds nothing (live-iso-nightly.yml reuse_run input)
         if r.get("html_url", "").rstrip("/").endswith(f"/runs/{me}"):
             continue   # this run
         found.append(f'{wf} run {r["html_url"].rsplit("/", 1)[-1]} ({st}, {r.get("event")}, {r.get("prettyref")})')
