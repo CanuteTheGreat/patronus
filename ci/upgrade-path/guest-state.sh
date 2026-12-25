@@ -38,6 +38,10 @@ for item in items:
     v6 = ":" in item.get("dst", "") or ":" in item.get("gateway", "")
     if lan and item.get("dev") == lan and v6:
         continue
+    # The own IPv6 link-local addresses (local-table host routes) come and go with address-generation timing
+    # (stable-privacy and EUI-64 forms); they are not routing policy.
+    if item.get("table") == "local" and item.get("type") == "local" and item.get("dst", "").startswith("fe80:"):
+        continue
     if item.get("scope") == "link" and "gateway" not in item and item.get("protocol") in ("dhcp", "kernel", "static", "boot"):
         item["protocol"] = "connected"
     if item.get("protocol") == "kernel" and item.get("dst", "").endswith("/64") \
