@@ -49,15 +49,18 @@ def main(argv):
         print("::warning::image retention skipped (no sha or token)")
         return 0
     base = os.environ.get("FORGEJO_URL", "https://git.canutethegreat.com")
+    step = "list"
     try:
         victims = to_delete(list_versions(base, token), args[0], keep)
+        step = "delete"
         for v in victims:
             print("retention: removing patronus:%s" % v[:12])
             if not dry:
                 api("DELETE", f"{base}/api/v1/packages/{OWNER}/container/{PKG}/{v}", token)
         print("retention: kept newest %d sha tags + current, removed %d" % (keep, len(victims)))
     except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
-        print("::warning::image retention failed (%s); the Forgejo cleanup rule still applies" % type(e).__name__)
+        code = getattr(e, "code", "-")
+        print("::warning::image retention failed at step %s (%s, HTTP %s: 401/403 = the token may not list or delete packages); the Forgejo cleanup rule still applies" % (step, type(e).__name__, code))
     return 0
 
 
