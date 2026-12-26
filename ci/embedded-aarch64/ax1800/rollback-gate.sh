@@ -355,7 +355,7 @@ chmod +x /tmp/fk/guard'
       R 'cat /data/.upgrade/root' > "$W/updgood.staged" 2>/dev/null
       cmp -s "$W/updgood.staged" "$W/updgood.sq" && pass "updater: the staged root is byte for byte the image the index signed" || fail "staged root differs"
       R 'rm -rf /data/.upgrade; sync'
-    else fail "updater: install did not stage (rc=$rc): $o"; note "$(umsg)"; fi
+    else fail "updater: install did not stage (rc=$rc): $o"; note "$(umsg)"; echo "--- guest serial tail (updater install did not stage, rc=$rc):"; tail -60 "$SER" 2>/dev/null | cut -c1-220; echo "--- guest state:"; kill -0 "$QP" 2>/dev/null && echo "qemu alive" || echo "qemu gone"; R "free -m; df -m /tmp /data; uptime; ps w | tail -15" 2>&1 | tail -30; fi
   else fail "updater: first boot"; tail -15 "$SER"; fi
   stop
   # --- the good release: trial boot, health passes, kept
