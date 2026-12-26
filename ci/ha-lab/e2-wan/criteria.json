@@ -1,12 +1,70 @@
 {
-  "_note": "Fixed BEFORE the 50-run matrix was started (2026-12-26). Not to be changed after results exist; a change needs a new dated entry here and a re-run.",
-  "faster_baseline": {"variant": "slow-ok", "max_ratio_median_adopt_over_current": 0.5, "metrics": ["T_stable4", "T_stable6"],
-                      "why": "design 6.3 step 2: 'disproves if the adopt path is not materially faster than today's (about 10 s v4)'"},
-  "worst_case_equals_today": {"max_median_excess_s": 4.0, "max_p95_excess_s": 6.0, "metrics": ["T_stable4", "T_stable6"],
-                              "why": "design 2.2.C: 'worst case equals today'; the allowance is one confirm round trip against this lab's slowest modem reply (v4 up to 2.25 s, v6 up to 3.75 s)"},
-  "no_unnat_leak": {"max_runs": 0, "why": "an un-NATed private source on the WAN is the row-10 failure"},
-  "max_infra_error_fraction": 0.02,
-  "shared_mac_needed": {"adopt_shared_mac_max_median_s": 1.0, "adopt_own_mac_must_fail_runs_fraction": 0.9,
-                        "why": "a modem that locks to one MAC must work with the shared MAC and must refuse a second MAC (negative control)"},
-  "min_runs_per_arm": 50
+ "_note": "Fixed BEFORE the 50-run matrix was started (2026-12-26). Not to be changed after results exist; a change needs a new dated entry here and a re-run.",
+ "faster_baseline": {
+  "variant": "slow-ok",
+  "max_ratio_median_adopt_over_current": 0.5,
+  "metrics": [
+   "T_stable4",
+   "T_stable6"
+  ],
+  "why": "design 6.3 step 2: 'disproves if the adopt path is not materially faster than today's (about 10 s v4)'"
+ },
+ "worst_case_equals_today": {
+  "max_median_excess_s": 4.0,
+  "max_p95_excess_s": 6.0,
+  "metrics": [
+   "T_stable4",
+   "T_stable6"
+  ],
+  "why": "design 2.2.C: 'worst case equals today'; the allowance is one confirm round trip against this lab's slowest modem reply (v4 up to 2.25 s, v6 up to 3.75 s)"
+ },
+ "no_unnat_leak": {
+  "max_runs": 0,
+  "why": "an un-NATed private source on the WAN is the row-10 failure"
+ },
+ "max_infra_error_fraction": 0.02,
+ "shared_mac_needed": {
+  "adopt_shared_mac_max_median_s": 1.0,
+  "adopt_own_mac_must_fail_runs_fraction": 0.9,
+  "why": "a modem that locks to one MAC must work with the shared MAC and must refuse a second MAC (negative control)"
+ },
+ "min_runs_per_arm": 50,
+ "unnat": {
+  "_note": "Added 2026-12-26 23:20 UTC, before the 50-run row-10 matrix produced results. Honest caveat: single exploratory runs of each scenario (not counted) preceded this entry and told me which scenarios are interesting.",
+  "design_order_clean": {
+   "scenarios": [
+    "design-order",
+    "failback",
+    "wan-late",
+    "commit-before-nat",
+    "fwd-before-commit"
+   ],
+   "max_runs_with_unnat_packets": 0,
+   "why": "the design's takeover order (warm ruleset, address adopted, commit, then forward) and its relatives must never put a private source on the WAN"
+  },
+  "cause_reproduced": {
+   "scenarios": [
+    "fw-before-nat",
+    "empty-nat-chain"
+   ],
+   "min_fraction_persistent": 0.9,
+   "persistent_means": "un-NATed ICMP packets span >= 10 s and the ICMP flow is not recovered at the end of the window",
+   "why": "connection tracking already active, NAT chain empty or absent when the first packet of a live flow passes"
+  },
+  "transient_only": {
+   "scenarios": [
+    "no-ruleset-yet"
+   ],
+   "min_fraction_recovered": 0.98,
+   "why": "with no ruleset at all there is no conntrack entry, so the leak ends when the rules load"
+  },
+  "prevention": {
+   "guard_scenario": "fw-before-nat+guard",
+   "guard_max_runs_with_unnat_packets": 1,
+   "guard_min_fraction_recovered": 0.98,
+   "sweep_scenario": "fw-before-nat+sweep",
+   "sweep_min_fraction_recovered": 0.98
+  }
+ },
+ "verdict_rule": "holds = faster_baseline AND worst_case_equals_today AND shared_mac_needed AND no_unnat_leak AND max_infra_error_fraction AND all unnat sections pass; otherwise disproved (the failing criteria are named in result.md)"
 }
