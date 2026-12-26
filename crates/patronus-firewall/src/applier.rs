@@ -22,8 +22,8 @@
 
 use crate::aliases::{alias_map, load_aliases, sets_script};
 use crate::nftables::{
-    self, base_table_script, policy_chain_script, render_filter_rule, render_nat_rule,
-    render_policy_rule, rule_to_nft_command, NatContext, TABLE,
+    self, base_table_script, echo_default_script, policy_chain_script, render_filter_rule,
+    render_nat_rule, render_policy_rule, rule_to_nft_command, NatContext, TABLE,
 };
 use crate::schedule::{load_schedules, now as schedule_now};
 use async_trait::async_trait;
@@ -675,6 +675,8 @@ impl FirewallApplier {
             "{nfilter} filter rule(s), {nnat} NAT rule(s), {} alias(es)",
             aliases.len()
         ));
+        // ping answers by default, but only after every user rule had its say
+        script.push_str(&echo_default_script());
         // count what reaches the end of a chain (the default policy decides it),
         // and log (rate limited) what the default policy drops, last of all.
         // Blocks are logged unless the admin switched it off.
@@ -861,6 +863,7 @@ impl FirewallApplier {
                 }
             }
         }
+        script.push_str(&echo_default_script());
         script
     }
 }
@@ -1654,6 +1657,57 @@ mod tests {
             .next()
             .and_then(|t| t.trim().parse().ok())
             .unwrap_or_else(|| panic!("unparseable summary {line:?}"))
+    }
+
+    /// A user rule that blocks ping must see the echo request: the ICMP the network
+    /// needs (errors, neighbour/router discovery, MLD) is accepted before user rules,
+    /// echo-request is accepted by default only AFTER them (and before the
+    /// default-policy counter), in the normal and the lockdown ruleset.
+    #[tokio::test]
+    async fn a_user_rule_sees_echo_request_before_the_default_accept() {
+        let s = seeded(&["eth0"], &["eth1"]).await;
+        let mut user =
+            FirewallRule::new("blockping".into(), ChainType::Input, FirewallAction::Drop);
+        user.interface_in = Some("@lan".into());
+        user.protocol = Some(Protocol::Icmp);
+        user.comment = Some("user-block-ping-marker".into());
+        s.save_firewall_rule(&user).await.unwrap();
+        let sc = flat(
+            &FirewallApplier
+                .render_script(&s, false)
+                .await
+                .unwrap()
+                .script,
+        );
+        let pos = |needle: &str| {
+            sc.find(needle)
+                .unwrap_or_else(|| panic!("missing {needle:?} in:\n{sc}"))
+        };
+        let errors4 =
+            pos("icmp type { destination-unreachable, time-exceeded, parameter-problem }");
+        let errors6 = pos("icmpv6 type { destination-unreachable, packet-too-big");
+        let mine = pos("user-block-ping-marker");
+        let echo4 = pos("input ip protocol icmp icmp type echo-request accept");
+        let echo6 = pos("input ip6 nexthdr icmpv6 icmpv6 type echo-request accept");
+        let default_counter = pos("Default policy #d-input");
+        assert!(errors4 < mine && errors6 < mine, "network ICMP stays first");
+        assert!(
+            mine < echo4 && mine < echo6,
+            "user rule decides echo first:\n{sc}"
+        );
+        assert!(echo4 < default_counter && echo6 < default_counter);
+        // no blanket ICMP accept ahead of the user's rules any more
+        assert!(!sc.contains("input ip protocol icmp accept"), "{sc}");
+        assert!(!sc.contains("input ip6 nexthdr icmpv6 accept"), "{sc}");
+        // lockdown (no user rules): ping still answers
+        let l = FirewallApplier
+            .render_script(&s, true)
+            .await
+            .unwrap()
+            .script;
+        assert!(l.contains("icmp type echo-request accept"), "{l}");
+        assert!(l.contains("icmpv6 type echo-request accept"), "{l}");
+        assert!(!l.contains("user-block-ping-marker"));
     }
 
     /// Threat-feed drops go once, right after the system (anti-lockout) rules

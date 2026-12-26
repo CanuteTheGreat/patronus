@@ -67,8 +67,35 @@ pub fn execute_nft_script(script: &str) -> Result<String> {
 /// Table family/name every Patronus rule lives in.
 pub const TABLE: &str = "inet patronus";
 
+/// IPv4 ICMP the network needs to work (path MTU, TTL expiry, bad headers):
+/// accepted BEFORE any user rule, so a rule cannot cut it by accident.
+pub const ICMP4_ESSENTIAL: &str = "destination-unreachable, time-exceeded, parameter-problem";
+
+/// ICMPv6 the network needs to work: errors (incl. packet-too-big), neighbour
+/// and router discovery (plain and inverse/secure), MLD. Accepted BEFORE any
+/// user rule.
+pub const ICMP6_ESSENTIAL: &str = "destination-unreachable, packet-too-big, time-exceeded, \
+parameter-problem, nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, \
+ind-neighbor-solicit, ind-neighbor-advert, mld-listener-query, mld-listener-report, \
+mld-listener-done, mld2-listener-report";
+
+/// The default for ping: echo-request to the router is accepted, but only
+/// AFTER every user rule, so a user rule that blocks ping (any interface,
+/// address, VPN, guest) is decided first. Appended at the end of the input
+/// chain's rules, before the default-policy counter, in every ruleset
+/// (normal, lockdown) and in [`initialize_table`].
+pub fn echo_default_script() -> String {
+    let t = TABLE;
+    format!(
+        r#"add rule {t} input ip protocol icmp icmp type echo-request accept comment "Default: ping answers unless a rule says otherwise"
+add rule {t} input ip6 nexthdr icmpv6 icmpv6 type echo-request accept comment "Default: ping answers unless a rule says otherwise"
+"#
+    )
+}
+
 /// The base table: chains with their policies plus the rules every
-/// ruleset starts with (loopback, established/related, invalid, ICMP).
+/// ruleset starts with (loopback, established/related, invalid, the ICMP the
+/// network needs). Echo-request is NOT here: see [`echo_default_script`].
 /// Shared by [`initialize_table`] and the atomic full-ruleset render in
 /// [`crate::applier`].
 ///
@@ -90,8 +117,8 @@ add rule {t} input ct state established,related accept
 add rule {t} forward ct state established,related accept
 add rule {t} input ct state invalid drop
 add rule {t} forward ct state invalid drop
-add rule {t} input ip protocol icmp accept
-add rule {t} input ip6 nexthdr icmpv6 accept
+add rule {t} input ip protocol icmp icmp type {{ {ICMP4_ESSENTIAL} }} accept comment "ICMP errors"
+add rule {t} input ip6 nexthdr icmpv6 icmpv6 type {{ {ICMP6_ESSENTIAL} }} accept comment "ICMPv6 errors, neighbour/router discovery, MLD"
 add rule {t} input ip6 daddr fe80::/10 udp sport 547 udp dport 546 accept comment "DHCPv6 replies (WAN client, prefix delegation)"
 "#
     )
@@ -99,7 +126,7 @@ add rule {t} input ip6 daddr fe80::/10 udp sport 547 udp dport 546 accept commen
 
 /// Initialize the patronus nftables table and chains
 pub fn initialize_table() -> Result<()> {
-    execute_nft_script(&base_table_script())?;
+    execute_nft_script(&(base_table_script() + &echo_default_script()))?;
     tracing::info!("Initialized nftables table: {}", TABLE_NAME);
     Ok(())
 }

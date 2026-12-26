@@ -1315,6 +1315,44 @@ mod tests {
         ]})
     }
 
+    /// The order `nftables::base_table_script` + `echo_default_script` render: the network's
+    /// ICMP (errors, discovery) first, a user rule next, the default echo accept last.
+    fn ping_doc(with_block: bool) -> Value {
+        let l4 = |p: &str| m(json!({"meta": {"key": "l4proto"}}), json!(p));
+        let ty = m(
+            json!({"payload": {"protocol": "icmp", "field": "type"}}),
+            json!({"set": ["destination-unreachable", "time-exceeded", "parameter-problem"]}),
+        );
+        let echo = m(
+            json!({"payload": {"protocol": "icmp", "field": "type"}}),
+            json!("echo-request"),
+        );
+        let mut v = vec![
+            json!({"chain": {"family":"inet","table":"patronus","name":"input","type":"filter","hook":"input","prio":0,"policy":"drop"}}),
+            json!({"rule": {"family":"inet","table":"patronus","chain":"input","comment":"ICMP errors",
+                "expr":[l4("icmp"), ty, {"accept":null}]}}),
+        ];
+        if with_block {
+            v.push(json!({"rule": {"family":"inet","table":"patronus","chain":"input","comment":"vmt-lockout #r5",
+                "expr":[iif("eth1"), l4("icmp"), {"counter":{"packets":0,"bytes":0}}, {"drop":null}]}}));
+        }
+        v.push(json!({"rule": {"family":"inet","table":"patronus","chain":"input","comment":"Default: ping answers unless a rule says otherwise",
+            "expr":[l4("icmp"), echo, {"accept":null}]}}));
+        json!({"nftables": v})
+    }
+
+    #[test]
+    fn ping_is_decided_by_a_user_rule_first_and_accepted_by_default_after_it() {
+        let p = probe("192.168.1.50", "192.168.1.1", "icmp", 0, "eth1");
+        let t = trace(&Ruleset::parse(&ping_doc(true)), &FakeEnv, &p);
+        assert_eq!(t.verdict, Verdict::Drop, "{t:?}");
+        assert_eq!(t.decided_by.id, Some(5));
+        assert!(t.complete, "{:?}", t.unknown);
+        let t = trace(&Ruleset::parse(&ping_doc(false)), &FakeEnv, &p);
+        assert_eq!(t.verdict, Verdict::Accept, "{t:?}");
+        assert!(t.complete, "{:?}", t.unknown);
+    }
+
     #[test]
     fn accept_by_a_rule_and_default_drop() {
         let rs = Ruleset::parse(&doc());

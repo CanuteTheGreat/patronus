@@ -6,7 +6,9 @@ name: vmtest (multi-VM netlab lane)
 # Scheduled/dispatched runs add the OpenWrt migration lane (uci_import_lan.py) on the systemd image.
 # Second job (config_commit_confirm.py): a bad config change applied on trial locks the LAN client out, the root applyd's own timer
 # reverts it at the deadline and access returns; also with the web service restarted and a power cut while pending. One job per init
-# system (OpenRC and systemd ISOs, the same init-agnostic script).
+# system (OpenRC and systemd ISOs, the same init-agnostic script). `--arg require_generations=1`: an ISO without config generations FAILS the
+# lane (it used to print a note and return green without testing anything: the first real run was only on 2026-12-26). The other
+# scenarios have no such early return (they fail on a missing feature).
 on:
   push:
     branches: [main, 'feat/vmtest*']
@@ -100,7 +102,7 @@ jobs:
       - name: Commit-confirmed change on a real Patronus VM (${{ matrix.init }})
         run: |
           curl -fsSL --retry 3 -o /tmp/patronus.iso "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-${{ matrix.init }}-daily-x86_64.iso"
-          cd tools/vmtest && python3 -u -m vmtest run scenarios/config_commit_confirm.py --arg iso=/tmp/patronus.iso --out $OUT/commit-confirm-${{ matrix.init }}
+          cd tools/vmtest && python3 -u -m vmtest run scenarios/config_commit_confirm.py --arg iso=/tmp/patronus.iso --arg require_generations=1 --out $OUT/commit-confirm-${{ matrix.init }}
 
       - name: Evidence (always)
         if: always()
