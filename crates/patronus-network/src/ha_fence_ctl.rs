@@ -1384,7 +1384,11 @@ pub fn run(conf: Conf) -> Result<(), String> {
     let _ = std::fs::remove_file(READY);
     let t0 = Instant::now();
     let mono = || t0.elapsed().as_millis() as u64;
-    if !wan_link(&conf.wan_dev, false) {
+    // the start is a WAN demotion: `ha-sync maintenance on` restarts this controller, so this (not Action::WanDown) is the path a
+    // planned switch takes. Forwarding stops BEFORE the WAN goes away: with the WAN default route gone and forwarding still on, a client
+    // packet leaves by the standby uplink, is masqueraded to this member's own address and the conntrack entry is synced to the new master
+    // (a long-lived flow of the client then stays dead for as long as it keeps sending)
+    if !wan_down(&conf.wan_dev) {
         return Err("cannot set the WAN down".into());
     }
     // egress gates first: nothing leaves the WAN or advertises VRRP until allowed
@@ -1406,6 +1410,9 @@ pub fn run(conf: Conf) -> Result<(), String> {
     // the boot is a WAN demotion too: the hook (stop the DHCP client, keep a resolver) ran only for a later Action::WanDown, so a member that starts
     // as the passive one lost its WAN name servers with the carrier and was left with an empty /etc/resolv.conf (house run 2026-12-24, 13 minutes)
     sh_bg(&conf.wan_down_cmd);
+    // the LAN clients keep this member's own link-local address as a default router (RA lifetime 1800 s) and a NUD probe of it still
+    // succeeds (a standby answers as a host): tell them it is no router now instead of leaving them to find out after 15-35 s
+    crate::ha_ndisc::withdraw_repeated(conf.lan_dev.clone());
     let persisted = read_trim(&conf.state_file)
         .map(|t| State::parse(&t))
         .unwrap_or_default();
@@ -1934,6 +1941,31 @@ mod tests {
             .position(|o| *o == WanDownOp::Sysctl("/proc/sys/net/ipv6/conf/all/forwarding", "0"))
             .unwrap();
         assert!(v4 < link && v6 < link, "{ops:?}");
+    }
+
+    /// r16 (the real cause of the long NAT'd flow dying at a planned switch): `maintenance on` restarts this service, and the
+    /// service's stop hook took the WAN link down while forwarding was still on. Both the OpenRC script and the systemd unit
+    /// must stop forwarding before they touch the link.
+    #[test]
+    fn service_stop_hooks_stop_forwarding_before_the_wan_link_goes_down() {
+        let initd =
+            include_str!("../../../gentoo/net-firewall/patronus/files/patronus-ha-fence.initd");
+        let unit =
+            include_str!("../../../gentoo/net-firewall/patronus/files/patronus-ha-fence.service");
+        for (name, text) in [("initd", initd), ("service", unit)] {
+            let first_link = text
+                .find("link set dev")
+                .unwrap_or_else(|| panic!("{name}: no link set"));
+            for key in ["ip_forward", "conf/all/forwarding"] {
+                let at = text
+                    .find(key)
+                    .unwrap_or_else(|| panic!("{name}: {key} is never switched off"));
+                assert!(
+                    at < first_link,
+                    "{name}: {key} must be written before the link goes down"
+                );
+            }
+        }
     }
 
     #[test]
