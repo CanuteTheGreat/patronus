@@ -22,12 +22,13 @@ class Netfix(unittest.TestCase):
         self.assertEqual(read(os.path.join(PKG, "files", "net", "live-netfix.service")), read(os.path.join(COMMON, "usr/lib/systemd/system/live-netfix.service")))
 
     def test_the_ebuild_installs_and_enables_both_inits(self):
-        e = read(os.path.join(PKG, "patronus-motd-1-r9.ebuild"))
+        e = read(os.path.join(PKG, "patronus-motd-1-r10.ebuild"))
         for w in ("net/netdiag.py", "net/netfix.py", "net/netlayout.py", "net/consolemenu.py", "live-netfix.initd", "live-netfix.service", "rc-update -q add live-netfix boot",
                   "multi-user.target.wants/live-netfix.service", "liveinst.netfix"):
             self.assertIn(w, e)
         self.assertFalse(os.path.exists(os.path.join(PKG, "patronus-motd-1-r4.ebuild")))
         self.assertFalse(os.path.exists(os.path.join(PKG, "patronus-motd-1-r8.ebuild")))
+        self.assertFalse(os.path.exists(os.path.join(PKG, "patronus-motd-1-r9.ebuild")))
 
     def test_every_imported_liveinst_module_is_shipped(self):
         """-r8 shipped consolemenu.py without netlayout.py: ImportError on every updated box (found by ci/upgrade-path).

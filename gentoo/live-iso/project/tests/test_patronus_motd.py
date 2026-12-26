@@ -25,6 +25,19 @@ class Motd(unittest.TestCase):
             self.assertTrue(filecmp.cmp(os.path.join(PKG, "files", pkg), os.path.join(COMMON, common), shallow=False),
                             f"{pkg} differs from ci/embedded-common/{common}: copy it again")
 
+    def test_full_tier_release_file_names_the_package_not_build_unknown(self):
+        """The ebuilds write /etc/patronus-release with PATRONUS_* keys (no embedded BUILD key): the login message must name the
+        package, not print 'build unknown' (nightly 61153: installed-firstrun login-message-has-version)."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as r:
+            os.makedirs(os.path.join(r, "etc"))
+            with open(os.path.join(r, "etc/patronus-release"), "w") as f:
+                f.write("PATRONUS_TIER=standard\nPATRONUS_CHANNEL=daily\nPATRONUS_COMMIT=0123456789abcdef\nPATRONUS_PACKAGE=patronus-9999\n")
+            out = subprocess.run(["sh", os.path.join(PKG, "files/patronus-motd")], env={**os.environ, "PATRONUS_MOTD_ROOT": r},
+                                 capture_output=True, text=True).stdout
+        self.assertIn("Version : package patronus-9999 (daily, 012345678)", out)
+        self.assertNotIn("build unknown", out)
+
     def test_notice_text_and_no_names(self):
         self.assertEqual(read(os.path.join(PKG, "files/issue.net")).strip(), NOTICE)
 
@@ -34,7 +47,7 @@ class Motd(unittest.TestCase):
         self.assertRegex(d, r"(?m)^PrintMotd no$")
 
     def test_ebuild_installs_everything(self):
-        e = read(os.path.join(PKG, "patronus-motd-1-r9.ebuild"))
+        e = read(os.path.join(PKG, "patronus-motd-1-r10.ebuild"))
         for frag in ("/usr/libexec/patronus", "issue.net", "/etc/profile.d", "/etc/ssh/sshd_config.d", "newinitd", "patronus-motd.service"):
             self.assertIn(frag, e)
 

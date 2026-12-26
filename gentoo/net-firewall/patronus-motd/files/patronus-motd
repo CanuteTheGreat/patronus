@@ -55,6 +55,16 @@ version_line() {
   rel=$R/etc/patronus-release
   if [ -r "$rel" ]; then
     b=$(keyvalue "$rel" BUILD); d=$(keyvalue "$rel" BUILD_DATE); s=$(keyvalue "$rel" SOURCE); bd=$(keyvalue "$rel" BOARD)
+    pk=$(keyvalue "$rel" PATRONUS_PACKAGE)
+    if [ -z "$b" ] && [ -n "$pk" ]; then
+      # the release file of a full-tier install (ebuild-written, PATRONUS_* keys; no embedded BUILD key): name the package
+      ch=$(keyvalue "$rel" PATRONUS_CHANNEL); cm=$(keyvalue "$rel" PATRONUS_COMMIT); cm=$(echo "$cm" | cut -c1-9)
+      case "$ch" in unknown) ch= ;; esac
+      case "$cm" in unknown) cm= ;; esac
+      x=$ch; [ -n "$cm" ] && x="${x:+$x, }$cm"
+      echo "package $pk${x:+ ($x)}"
+      return 0
+    fi
     echo "build ${b:-unknown}${d:+ ($d)}${s:+, $s}${bd:+, board $bd}"
   else
     v=
