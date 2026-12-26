@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import time
 
-from . import answermatch, arch, hwprofile, incomplete, initsys, luksroot, netdiag, netlayout, netvirt, portageperms, portableswap, secretcheck, sshunlock, testmachine, tpmunlock, updchan, zfsswap
+from . import answermatch, arch, hwprofile, incomplete, initsys, luksroot, netdiag, netlayout, netvirt, portageperms, portableswap, secretcheck, sshunlock, testmachine, tpmunlock, updchan, updpolicy, zfsswap
 
 LOG = "/var/log/live-installer.log"
 
@@ -728,6 +728,7 @@ def default_config(profile):
     c = _default_config(profile, fs, fs_why)
     from . import updchan
     c["update_channel"] = updchan.default(profile)
+    updpolicy.defaults(c, profile)
     netvirt.defaults(c)
     netlayout.ensure(c["mgmt"], profile)    # bond / VLAN keys of the management link (one untagged NIC by default)
     apply_encryption_policy(profile, c)
@@ -767,6 +768,8 @@ def _default_config(profile, fs, fs_why):
         "lan": {"iface": "", "mode": "static", "address": "192.168.1.1/24"},
         "opt": [],                    # wan-lan products: OPT1, OPT2 ... interfaces (role only; addresses are set after install)
         "update_channel": "",         # products with update_channels (updchan.py)
+        "update_track": "",           # products with update_policy_file (updpolicy.py): stable | testing | daily
+        "updates_policy": "",         # none | in-series | all
         "wifi": None,
         "root_password": "", "root_hash": "", "web_password": "",
         "ssh_keys": [], "ssh_password_auth": False, "email": "",
@@ -780,6 +783,8 @@ def _default_config(profile, fs, fs_why):
         # install profile: server | desktop (desktop needs the desktop image variant)
         "install_type": "server",
         "user_name": "", "user_fullname": "", "user_hash": "", "user_password": "", "user_autologin": False,
+        # desktop editions: "Run virtual machines on this computer" (desktop.VM_SERVICES); OFF unless asked for. Servers always run the manager.
+        "run_vms": False,
         "services_off": [], "ssh_enabled": True,
         # host security role (stages.RoleStage, profile occlumency_role): server | occlumency; applied by `horcrux role apply` on the first boot
         "role": "server", "role_accept_network_loss": False, "role_host_owned": [],
@@ -847,6 +852,8 @@ def config_from_answers(profile, path):
     de = a.get("desktop", {})
     if de:
         c["desktop"].update({k: de[k] for k in ("enable", "user", "password", "password_hash", "autologin") if k in de})
+    # answer file: [desktop] run_vms = true|false (default false; an old file without the key keeps working: the manager stays off on a desktop edition)
+    c["run_vms"] = de.get("run_vms", False) is True
     c["hw"] = a.get("hardware", {}).get("profile", "auto")
     c["zfs_raid"] = d.get("zfs_raid", "single")
     c["zfs_force_import"] = str(d.get("zfs_force_import", "auto")).strip().lower()    # auto | yes | no (be.conf ZFS_FORCE_IMPORT)
@@ -905,6 +912,7 @@ def config_from_answers(profile, path):
     netvirt.from_answers(c, n)
     from . import updchan
     updchan.from_answers(c, a, profile)
+    updpolicy.from_answers(c, a, profile)
     sb = a.get("secure_boot", {})
     if sb:
         c["secure_boot"] = str(sb.get("mode", "auto")).lower()
@@ -1032,6 +1040,7 @@ def validate_config(profile, c, unattended=False, nic_names=None, require_secret
     from . import updchan
     if updchan.problem(profile, c.get("update_channel", "")):
         errs.append(updchan.problem(profile, c.get("update_channel", "")))
+    errs += updpolicy.problems(profile, c)
     errs += netvirt.problems(profile, c, nic_names)
     return errs
 
@@ -1454,17 +1463,23 @@ class Installer:
         uefi-usb). Settle udev, re-read the table and retry; the last retry re-makes the (empty, new) ESP. A device that stays
         unmountable still fails the install, with blkid + dmesg in the log."""
         mnt = self.target + "/boot/efi"
+        # Load vfat explicitly and name the type. Evidence (Horcrux kde-systemd 61205, Patronus server-systemd 61972, both uefi-usb boots):
+        # mount(8) found no type for the new partition (blkid a moment later says vfat), so it tried only the registered types (ext4, xfs,
+        # iso9660: vfat's module had never been loaded in the live system, nothing else there uses FAT) and "wrong fs type" repeated for 40 s.
+        # With -t vfat the kernel loads the module itself; the explicit modprobe also registers it and prints why if that ever fails.
+        self.run("grep -qw vfat /proc/filesystems || modprobe -v vfat", check=False)
         for n in range(1, attempts + 1):
-            if self.run(["mount", dev, mnt], check=False) == 0:
+            if self.run(["mount", "-t", "vfat", dev, mnt], check=False) == 0:
                 return
-            self.run("blkid " + dev + "; dmesg | tail -n 12", check=False)
+            self.run("blkid " + dev + "; grep -w vfat /proc/filesystems || echo 'vfat NOT registered'; lsmod | grep -i fat; "
+                     "uname -r; ls /lib/modules; modprobe -v vfat; dmesg | tail -n 12", check=False)
             if n == attempts:
                 break
             self.run("udevadm settle --timeout=20 || true", check=False)
             time.sleep(2 * n)
             if n == attempts - 1:
                 self.run(["mkfs.vfat", "-F32", "-n", "ESP", dev], check=False)
-        self.run(["mount", dev, mnt])
+        self.run(["mount", "-t", "vfat", dev, mnt])
 
     def mount(self):
         c = self.c
@@ -1619,8 +1634,10 @@ class Installer:
             # a fresh machine id for the installed system (generated at its first boot)
             with open(os.path.join(self.target, "etc/machine-id"), "w"):
                 pass
+        from . import desktop as _desktop
+        vm_off = _desktop.vm_services_held_back(c)
         for s_ in p["services"]:
-            if s_ == "sshd" or s_ in c["services_off"]:
+            if s_ == "sshd" or s_ in c["services_off"] or s_ in vm_off:
                 continue
             initsys.enable(self, s_, "default")
         # second line of defence for the network: before dhcpcd, every boot (dhcpcd.conf layout, ports found again by MAC)
@@ -1875,6 +1892,7 @@ class Installer:
         if p["network_mode"] == "wan-lan":
             self.write_roles()
         self.write_update_channel()
+        self.write_update_policy()
 
     def selftest_network(self):
         """Before the installer reports success: read back what it wrote for the network and prove it is what the installed system needs.
@@ -1914,6 +1932,17 @@ class Installer:
         if bad:
             raise InstallError("network self-test failed, the installed system would not come up on the network: " + "; ".join(bad))
         self.log("self-test: network configuration read back from the installed system and verified")
+
+    def write_update_policy(self):
+        """the update track and policy picked at install: a drop-in the installed system imports into its database on first use (updpolicy.py)"""
+        if not updpolicy.enabled(self.p):
+            return
+        rel = self.p["update_policy_file"]
+        path = self.target + rel
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").write(updpolicy.render(self.c))
+        os.chmod(path, 0o644)
+        self.log(f"update setting: {updpolicy.summary(self.c)} ({rel})")
 
     def write_update_channel(self):
         """the update channel picked at install, into the product's config file ([update] channel; updchan.py)"""

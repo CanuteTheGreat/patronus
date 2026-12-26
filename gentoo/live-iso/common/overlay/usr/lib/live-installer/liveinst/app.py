@@ -526,9 +526,15 @@ def summary_lines(st):
     for line in ST.BY_ID["netconfig"].plan(st.ctx):
         out.append(("Network", line))
     out.append(("E-mail", c["email"] or "-"))
-    out.append(("Services", ", ".join(x for x in p["services"] if x not in c["services_off"] and x != "sshd") or "-"))
+    from . import desktop as _desk
+    held = _desk.vm_services_held_back(c)
+    out.append(("Services", ", ".join(x for x in p["services"] if x not in c["services_off"] and x != "sshd" and x not in held) or "-"))
+    if c.get("install_type") == "desktop":
+        out.append(("Virtual machines", "ON - web page " + web_url(st) + " (login with your user)" if c.get("run_vms") else "off (sudo horcrux-vm-host on, later)"))
     if S.updchan.enabled(p):
         out.append(("Update channel", c.get("update_channel") or S.updchan.default(p)))
+    if S.updpolicy.enabled(p):
+        out.append(("Updates", S.updpolicy.summary(c)))
     out.append(("SSH", ("off" if not c["ssh_enabled"] else (("key" if c["ssh_keys"] else "no key") + (", PASSWORD login ON" if c["ssh_password_auth"] else ", password login off")))))
     out.append(("Hardening", "sysctl " + ("on" if c["sysctl_hardening"] else "off") + "; console menu " + ("OPEN (no login)" if c["console_open"] else "after root login")))
     if ST.BY_ID["role"].applies(st.ctx):
@@ -619,11 +625,21 @@ def web_url(st):
     return S.web_url(p, ip)
 
 
+def done_head_rows(c, url, lg):
+    """the first rows of the finish page: a server shows its web UI and login; a desktop edition shows the "virtual machines on this computer" choice
+    (and the web address + login only when it is on; off = nothing listens and says how to turn it on)"""
+    if c.get("install_type") == "desktop":
+        if c.get("run_vms"):
+            return [("Virtual machines", "ON"), ("Web UI", url), ("Login", f"your user ({c.get('user_name', '')}), the password you set")]
+        return [("Virtual machines", "off - turn on later: sudo horcrux-vm-host on")]
+    return [("Web UI", url), ("Login", lg["Login"])]
+
+
 def s_done(t, st, step):
     c, p = st.c, st.p
     url = web_url(st)
     lg = dict(S.login_rows(c, p))
-    lines = [("Web UI", url), ("Login", lg["Login"]),
+    lines = done_head_rows(c, url, lg) + [
              ("SSH", "root with " + ("your key" if c["ssh_keys"] else "NO key (console only)") + (" or password" if c["ssh_password_auth"] else "")),
              ("Console", lg["Console"])]
     if c.get("recovery_key"):
@@ -636,7 +652,7 @@ def s_done(t, st, step):
     if c.get("recovery_key"):
         f.append(Field("mrk", "Write the recovery key down. The TPM unlocks the disk by itself; the key is only needed if the TPM ever refuses (it is not stored anywhere).", "label", "", hint="warn"))
     f.append(Field("m", "Installation successful. Remove the installation medium, then reboot.", "label", "", hint="warn"))
-    if "<" in url:
+    if "<" in url and (c.get("install_type") != "desktop" or c.get("run_vms")):
         f.append(Field("m2", "The address comes from DHCP: it is shown on the console after boot and in your DHCP server's lease list.", "label"))
     b, _v = run_form(t, step, "Installation complete", f"{p['title']} has been installed.", f, buttons=("Shell", "Reboot"))
     return "reboot" if b == "Reboot" else "shell"

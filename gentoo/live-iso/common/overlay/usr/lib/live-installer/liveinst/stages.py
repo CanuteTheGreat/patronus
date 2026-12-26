@@ -700,50 +700,71 @@ class ServicesStage(Stage):
     id, title, short = "services", "Services", "Services"
     intro = "Choose which optional services start at boot. Required services are always enabled."
 
-    def optional(self, p):
-        return [s for s in p.get("services_optional", []) if s in p["services"]]
-
-    def required(self, p, desktop_type=False):
-        """always-on services; on a desktop NetworkManager owns the network, so the server's dhcpcd/iwd are not among them"""
+    def optional(self, p, desktop_type=False):
         from . import desktop
-        gone = desktop.REPLACED if desktop_type else []
-        return [s for s in p["services"] if s not in self.optional(p) and s != "sshd" and s not in gone]
+        # on a desktop edition libvirtd belongs to the "Run virtual machines on this computer" box, not to this page
+        return [s for s in p.get("services_optional", []) if s in p["services"] and not (desktop_type and s in desktop.VM_SERVICES)]
+
+    def required(self, p, desktop_type=False, c=None):
+        """always-on services; on a desktop NetworkManager owns the network, so the server's dhcpcd/iwd are not among them, and the VM services
+        (manager, libvirtd ...) are only there when "Run virtual machines on this computer" is ticked"""
+        from . import desktop
+        gone = list(desktop.REPLACED) if desktop_type else []
+        if desktop_type:
+            gone += desktop.vm_services_held_back({"install_type": "desktop", "run_vms": bool((c or {}).get("run_vms"))})
+        return [s for s in p["services"] if s not in self.optional(p, desktop_type) and s != "sshd" and s not in gone]
 
     def fields(self, ctx):
         p, c = ctx.p, ctx.c
         info = p.get("service_info", {})
-        opts = [(s, f"{s} - {info.get(s, '')}".rstrip(" -")) for s in self.optional(p)]
-        f = [Field("req", "Always on", "info", ", ".join(self.required(p, c.get("install_type") == "desktop")) or "-")]
+        dt = c.get("install_type") == "desktop"
+        opts = [(s, f"{s} - {info.get(s, '')}".rstrip(" -")) for s in self.optional(p, dt)]
+        f = [Field("req", "Always on", "info", ", ".join(self.required(p, c.get("install_type") == "desktop", c)) or "-")]
         if opts:
-            f.append(Field("opt", "Optional services", "multi", [s for s in self.optional(p) if s not in c["services_off"]], opts,
+            f.append(Field("opt", "Optional services", "multi", [s for s in self.optional(p, dt) if s not in c["services_off"]], opts,
                            hint=ctx.hint("Space toggles the highlighted service (Left/Right moves)", "Untick a service to leave it off at boot")))
         else:
             f.append(Field("none", "There are no optional services for this product.", "label"))
         if S.updchan.enabled(p):
             f.append(Field("update_channel", "Update channel", "choice", c.get("update_channel") or S.updchan.default(p), S.updchan.options(p),
                            hint="Where updates come from; changeable later on the web UI (System) and the console menu"))
+        if S.updpolicy.enabled(p):
+            f.append(Field("update_track", "Update track", "choice", c.get("update_track") or S.updpolicy.DEFAULT_TRACK, S.updpolicy.TRACKS,
+                           hint="Which builds this machine follows. Stable has no release yet: until it has, the machine follows Daily"))
+            f.append(Field("updates_policy", "Updates", "choice", c.get("updates_policy") or S.updpolicy.DEFAULT_UPDATES, S.updpolicy.UPDATES,
+                           hint="What may be installed. Changeable later on the Updates page and with `horcrux updates set`"))
         return f
 
     def commit(self, ctx, v):
         if "opt" in v:
-            ctx.c["services_off"] = [s for s in self.optional(ctx.p) if s not in v["opt"]]
+            ctx.c["services_off"] = [s for s in self.optional(ctx.p, ctx.c.get("install_type") == "desktop") if s not in v["opt"]]
         if v.get("update_channel"):
             ctx.c["update_channel"] = v["update_channel"]
+        if v.get("update_track"):
+            ctx.c["update_track"] = v["update_track"]
+        if v.get("updates_policy"):
+            ctx.c["updates_policy"] = v["updates_policy"]
 
     def validate(self, ctx, v):
         if "update_channel" in v:
             return S.updchan.problem(ctx.p, v["update_channel"])
+        if "update_track" in v or "updates_policy" in v:
+            ps = S.updpolicy.problems(ctx.p, {"update_track": v.get("update_track", ctx.c.get("update_track")),
+                                              "updates_policy": v.get("updates_policy", ctx.c.get("updates_policy"))})
+            return ps[0] if ps else None
         return None
 
     def plan(self, ctx):
         from . import desktop
-        gone = desktop.REPLACED if ctx.c.get("install_type") == "desktop" else []
+        gone = list(desktop.REPLACED if ctx.c.get("install_type") == "desktop" else []) + list(desktop.vm_services_held_back(ctx.c))
         on = [s for s in ctx.p["services"] if s not in ctx.c["services_off"] and s != "sshd" and s not in gone]
         out = ["Enable at boot: " + ", ".join(on)]
         if ctx.c["services_off"]:
             out.append("Left disabled: " + ", ".join(ctx.c["services_off"]))
         if S.updchan.enabled(ctx.p) and ctx.c.get("update_channel"):
             out.append(f"Update channel: {ctx.c['update_channel']}")
+        if S.updpolicy.enabled(ctx.p):
+            out.append(f"Update track: {S.updpolicy.summary(ctx.c)}")
         return out
 
 
@@ -995,6 +1016,9 @@ class GnomeStage(Stage):
                 Field("full", "Full name", "text", c["user_fullname"], width=30, optional=True),
                 Field("pw", "Password", "password", c["user_password"], width=40, hint="Min 12 chars, mixed. NOT the disk passphrase"),
                 Field("pw2", "Confirm password", "password", c["user_password"], width=40),
+                Field("vms", desktop.VM_LABEL, "check", bool(c.get("run_vms"))),
+                Field("vmsinfo", desktop.VM_HINT, "label"),
+                *([Field("vmswarn", virt_text, "label", "", hint="warn")] if (virt_text := desktop.cpu_virt()[1]) else []),
                 Field("auto", "Log in automatically", "check", c["user_autologin"], hint="OFF (default, recommended). ON = WARNING: whoever holds the laptop gets this session without a login password (the disk passphrase is the only lock)")]
 
     def validate(self, ctx, v):
@@ -1009,10 +1033,12 @@ class GnomeStage(Stage):
         c["install_type"] = "desktop"
         c["user_name"], c["user_fullname"], c["user_password"] = v["user"], v["full"] or v["user"], v["pw"]
         c["user_autologin"] = bool(v["auto"])
+        c["run_vms"] = bool(v.get("vms"))
 
     def plan(self, ctx):
         c = ctx.c
-        return [f"Desktop image: {iso_install_type()[1].split(' - ')[0]} session for the user {c.get('user_name') or '(not set)'}" + (" with automatic login" if c.get("user_autologin") else "")]
+        return [f"Desktop image: {iso_install_type()[1].split(' - ')[0]} session for the user {c.get('user_name') or '(not set)'}" + (" with automatic login" if c.get("user_autologin") else ""),
+                "Virtual machines on this computer: " + ("ON - the Horcrux web page and the VM service start at boot; the user is a web administrator" if c.get("run_vms") else "off - the manager is installed but not started (sudo horcrux-vm-host on)")]
 
     def apply(self, inst):
         pass            # desktop.apply runs from Installer.profile_extras
