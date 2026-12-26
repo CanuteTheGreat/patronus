@@ -203,6 +203,8 @@ pub fn effective_settings(s: &Settings, st: &State) -> Settings {
 #[derive(Debug, Default)]
 pub struct Watchdog {
     last: Option<(u64, u64)>,
+    /// (monotonic ms, wall ms) elapsed between the two ticks of the last jump: what the log says when a member demotes itself
+    pub jump: Option<(u64, u64)>,
 }
 
 impl Watchdog {
@@ -220,6 +222,11 @@ impl Watchdog {
             }
             None => false,
         };
+        if jumped {
+            if let Some((m, w)) = self.last {
+                self.jump = Some((mono_ms.saturating_sub(m), wall_ms.saturating_sub(w)));
+            }
+        }
         self.last = Some((mono_ms, wall_ms));
         jumped
     }

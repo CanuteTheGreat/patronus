@@ -287,6 +287,9 @@ pub enum Action {
     ServicesStart,
     ServicesStop,
     Persist(State),
+    /// a line for the controller log: why a member did something nobody asked it to (r16: a pair that demoted itself 3 s before a
+    /// planned switch and left no trace of the reason)
+    Log(String),
 }
 
 #[derive(Debug)]
@@ -474,6 +477,13 @@ impl Controller {
             a.push(Action::SetPriority(crate::ha::MAINTENANCE_PRIORITY));
             a.push(Action::StartKeepalived { superseded: true });
         }
+        a.push(Action::Log(format!(
+            "NO_OWNER_WATCHDOG fired after {} ms without an owner: phase={:?} maintenance={} win={win} peer={:?}",
+            i.now.saturating_sub(since),
+            self.st.phase,
+            self.maintenance,
+            i.peer
+        )));
     }
 
     fn renew(&self, i: &Inputs) -> Action {
@@ -493,6 +503,11 @@ impl Controller {
             self.announced = false;
             self.carrier_fault = false;
             a.push(Action::WanDown);
+            let (dm, dw) = self.wd.jump.unwrap_or((0, 0));
+            a.push(Action::Log(format!(
+                "RESUME_DETECTED tick gap mono={dm} ms wall={dw} ms (limit {} ms): this member was not running, or the clock jumped; it gives the WAN up and restarts keepalived superseded",
+                crate::ha_fence::RESUME_GAP_MS
+            )));
             self.vrrp_open = false;
             // the stale keepalived still runs: shut its adverts, drop its priority, then kill it
             a.push(Action::Renew {
@@ -884,7 +899,13 @@ fn wall_ms() -> u64 {
 
 fn log(msg: &str) {
     // stdout is the console/journal; the lab greps these markers
-    println!("HAFENCE {msg}");
+    // the time at the END of the line: markers are matched at its start. Unix seconds with milliseconds: the members' logs are
+    // read side by side after a switch that went wrong
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    println!("HAFENCE {msg} @{}.{:03}", now / 1000, now % 1000);
     let _ = std::io::stdout().flush();
 }
 
@@ -1691,6 +1712,7 @@ pub fn run(conf: Conf) -> Result<(), String> {
                     }
                     log("SERVICES_UP");
                 }
+                Action::Log(msg) => log(&msg),
                 Action::ServicesStop => {
                     let _ = std::fs::remove_file(READY);
                     sh(&conf.services_down);
@@ -1966,6 +1988,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// r16: a member that demotes itself says why, with the numbers (the failed switch of the first house run left no trace).
+    #[test]
+    fn a_resume_names_its_reason_and_the_measured_gap() {
+        let mut c = Controller::new(State::default());
+        c.step(&inp(0, Vrrp::Master, released()));
+        c.step(&inp(50, Vrrp::Master, PeerView::default()));
+        let a = c.step(&inp(3_050, Vrrp::Master, PeerView::default()));
+        let line = a
+            .iter()
+            .find_map(|x| match x {
+                Action::Log(m) => Some(m.clone()),
+                _ => None,
+            })
+            .expect("a resume writes a log line");
+        assert!(line.starts_with("RESUME_DETECTED"), "{line}");
+        assert!(line.contains("mono=3000 ms"), "{line}");
     }
 
     #[test]
