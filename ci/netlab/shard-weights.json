@@ -28,6 +28,7 @@
   "lane-c-shaping.sh": 25,
   "lane-d-openwrt-parity.sh": 51,
   "lane-d-uci-import.sh": 17,
+  "lane-e-ra-lifetime-zero.sh": 6,
   "lane-e-routing.sh": 40,
   "lane-e-v6-failover.sh": 97,
   "lane-f-ipsec-rw.sh": 38,

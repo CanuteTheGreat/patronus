@@ -7,13 +7,20 @@
 //! that is what the kernel does by itself when a router stops forwarding, but only when something asks it. So the demoted member
 //! sends one itself, from every link-local address it has on the LAN port (never the virtual router address: the new master owns
 //! it), a few times while its router advertisements are being stopped.
+//!
+//! Dec 26 (house run 2): the neighbour advertisement is not enough. The kernel's own RA client honours it, but NetworkManager (libndp) and
+//! systemd-networkd handle router advertisements in user space and drop a router only on an advertisement from it with Router Lifetime 0
+//! (RFC 4861 6.2.5). The LAN RAs carry 1800 s, so such a client kept the demoted member's own link-local address as one of two ECMP default
+//! routers and sent every flow hashed to it into a dead router. Every withdrawal therefore sends BOTH: the NA and a Router Lifetime 0 RA that
+//! carries only the source link-layer address option (no prefix or RDNSS option, so no lifetime of those is cut).
 
 use std::net::Ipv6Addr;
 use std::time::Duration;
 
-/// Seconds after the demotion at which the advertisement is repeated (the RA daemon stops within a few seconds and may still
-/// advertise this member once more before that).
-pub const REPEAT_AT_S: [u64; 6] = [0, 1, 2, 4, 7, 11];
+/// Seconds after the demotion (or promotion) at which the withdrawal is repeated. On a demotion the RA daemon stops within a few seconds
+/// and may still advertise this member once more before that; on a promotion the RA daemon starts (the services-up apply) and its first
+/// advertisement may come from the member's own link-local address instead of the shared one (house lab, 2 of 32 switches).
+pub const REPEAT_AT_S: [u64; 9] = [0, 1, 2, 4, 7, 11, 16, 22, 30];
 
 /// The RFC 5798 virtual router link-local address `fe80::200:5eff:fe00:2XX` (IPv6 VRRP, VRID XX) belongs to the master.
 pub fn is_virtual_router_ll(a: &Ipv6Addr) -> bool {
@@ -31,6 +38,23 @@ pub fn build_na_not_a_router(target: Ipv6Addr, mac: [u8; 6]) -> Vec<u8> {
     let mut v = vec![136, 0, 0, 0, 0x20, 0, 0, 0]; // type, code, checksum (the kernel fills it in), flags O only
     v.extend_from_slice(&target.octets());
     v.extend_from_slice(&[2, 1]); // option: target link-layer address, 1 x 8 octets
+    v.extend_from_slice(&mac);
+    v
+}
+
+/// Router advertisement with Router Lifetime 0 (RFC 4861 6.2.5: "not a default router"), unsolicited to all nodes. Only the source
+/// link-layer address option follows: no prefix information and no RDNSS option, so the prefix and DNS lifetimes clients hold are not touched
+/// (a client reads a prefix option of a lifetime-0 RA as new information). Checksum left to the kernel (raw ICMPv6 socket).
+pub fn build_ra_lifetime_zero(mac: [u8; 6]) -> Vec<u8> {
+    let mut v = vec![
+        134, 0, 0, 0, // type, code, checksum
+        0, // cur hop limit: unspecified
+        0, // flags: M and O clear, preference medium
+        0, 0, // router lifetime 0
+        0, 0, 0, 0, // reachable time unspecified
+        0, 0, 0, 0, // retrans timer unspecified
+        1, 1, // option: source link-layer address, 1 x 8 octets
+    ];
     v.extend_from_slice(&mac);
     v
 }
@@ -138,9 +162,28 @@ fn send_from(dev_index: u32, src: Ipv6Addr, payload: &[u8]) -> std::io::Result<(
     }
 }
 
-/// One round: an "I am not a router" neighbour advertisement for every link-local address of `dev` that is not the virtual router
-/// address. Returns how many were sent.
-pub fn withdraw_once(dev: &str) -> usize {
+/// `lan_dev=` of an ha-fence.conf.
+pub fn lan_dev_of_conf(conf: &str) -> Option<String> {
+    conf.lines()
+        .find_map(|l| l.strip_prefix("lan_dev="))
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// Which link-local addresses of the LAN port a withdrawal covers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Which {
+    /// the member's own addresses (never the virtual router address: the master owns it)
+    Own,
+    /// only the shared virtual router address (a pair that is being taken apart: nobody will advertise from it any more)
+    Shared,
+}
+
+fn selected(which: Which, a: &Ipv6Addr) -> bool {
+    is_virtual_router_ll(a) == (which == Which::Shared)
+}
+
+fn withdraw_round(dev: &str, which: Which) -> usize {
     let (Some(mac), Ok(name)) = (dev_mac(dev), std::ffi::CString::new(dev)) else {
         return 0;
     };
@@ -151,21 +194,50 @@ pub fn withdraw_once(dev: &str) -> usize {
     }
     link_locals_of(dev)
         .into_iter()
-        .filter(|a| !is_virtual_router_ll(a))
-        .filter(|a| send_from(idx, *a, &build_na_not_a_router(*a, mac)).is_ok())
+        .filter(|a| selected(which, a))
+        .filter(|a| {
+            let na = send_from(idx, *a, &build_na_not_a_router(*a, mac)).is_ok();
+            let ra = send_from(idx, *a, &build_ra_lifetime_zero(mac)).is_ok();
+            na || ra
+        })
         .count()
 }
 
-/// Repeat [`withdraw_once`] at [`REPEAT_AT_S`] on a thread of its own (the controller's tick must not stall).
-pub fn withdraw_repeated(dev: String) {
-    std::thread::spawn(move || {
-        let mut at = 0u64;
-        for t in REPEAT_AT_S {
-            std::thread::sleep(Duration::from_secs(t - at));
-            at = t;
-            withdraw_once(&dev);
+/// One round: an "I am not a router" neighbour advertisement AND a Router Lifetime 0 advertisement for every link-local address of `dev`
+/// that is not the virtual router address. Returns how many addresses were withdrawn.
+pub fn withdraw_once(dev: &str) -> usize {
+    withdraw_round(dev, Which::Own)
+}
+
+/// The same for the shared (virtual router) address only: for a pair that is being taken apart (HA disabled, rolled back), where the
+/// shared address stops being a router for good. The member's own address is left alone: it is the router again.
+pub fn withdraw_shared_once(dev: &str) -> usize {
+    withdraw_round(dev, Which::Shared)
+}
+
+/// [`withdraw_shared_once`] at 0, 1 and 2 s, on the calling thread.
+pub fn withdraw_shared_blocking(dev: &str) {
+    for i in 0..3 {
+        if i > 0 {
+            std::thread::sleep(Duration::from_secs(1));
         }
-    });
+        withdraw_shared_once(dev);
+    }
+}
+
+/// Repeat [`withdraw_once`] at [`REPEAT_AT_S`] on the calling thread (the `ha-fence withdraw-ra` command).
+pub fn withdraw_repeated_blocking(dev: &str) {
+    let mut at = 0u64;
+    for t in REPEAT_AT_S {
+        std::thread::sleep(Duration::from_secs(t - at));
+        at = t;
+        withdraw_once(dev);
+    }
+}
+
+/// The same on a thread of its own (the controller's tick must not stall).
+pub fn withdraw_repeated(dev: String) {
+    std::thread::spawn(move || withdraw_repeated_blocking(&dev));
 }
 
 #[cfg(test)]
@@ -184,6 +256,46 @@ mod tests {
         assert_eq!(&p[8..24], &t.octets());
         assert_eq!(&p[24..26], &[2, 1], "target link-layer address option");
         assert_eq!(&p[26..], &[0xca, 0x23, 0x83, 0x2f, 0xbb, 0x47]);
+    }
+
+    #[test]
+    fn the_lan_device_is_read_from_the_fence_conf_and_shared_means_only_the_virtual_address() {
+        assert_eq!(
+            lan_dev_of_conf("node=a\nwan_dev=ens19\nlan_dev=ens18\nwan_mac=x\n").as_deref(),
+            Some("ens18")
+        );
+        assert_eq!(lan_dev_of_conf("node=a\n"), None);
+        let own: Ipv6Addr = "fe80::c823:83ff:fe2f:bb47".parse().unwrap();
+        let shared: Ipv6Addr = "fe80::200:5eff:fe00:234".parse().unwrap();
+        assert!(selected(Which::Own, &own) && !selected(Which::Own, &shared));
+        assert!(selected(Which::Shared, &shared) && !selected(Which::Shared, &own));
+    }
+
+    #[test]
+    fn the_ra_is_lifetime_zero_with_only_the_source_link_layer_option() {
+        let mac = [0xca, 0x23, 0x83, 0x2f, 0xbb, 0x47];
+        let p = build_ra_lifetime_zero(mac);
+        assert_eq!(p.len(), 24, "16 octets of header + one 8 octet option");
+        assert_eq!(p[0], 134, "router advertisement");
+        assert_eq!(p[1], 0, "code");
+        assert_eq!(&p[2..4], &[0, 0], "checksum is the kernel's");
+        assert_eq!(p[5] & 0xc0, 0, "no managed/other flags");
+        assert_eq!(&p[6..8], &[0, 0], "Router Lifetime 0");
+        assert_eq!(&p[8..16], &[0u8; 8], "reachable and retrans unspecified");
+        assert_eq!(
+            &p[16..18],
+            &[1, 1],
+            "source link-layer address option, 1 unit"
+        );
+        assert_eq!(&p[18..], &mac);
+        // walk the options: nothing but option 1 (no prefix information 3, no RDNSS 25, no MTU 5)
+        let mut i = 16;
+        let mut kinds = vec![];
+        while i < p.len() {
+            kinds.push(p[i]);
+            i += usize::from(p[i + 1]) * 8;
+        }
+        assert_eq!(kinds, [1]);
     }
 
     #[test]

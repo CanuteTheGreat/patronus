@@ -1380,6 +1380,17 @@ impl Applier for HaApplier {
         self.sync_aliases(store, &mut rep).await?;
         let Some((ka, ct, binding)) = self.build(store, &mut rep).await? else {
             if lan::is_managed(&self.env, FENCE) {
+                // Dec 26: HA is going away, nobody will advertise from the shared router address any more. Clients that handle router
+                // advertisements in user space (NetworkManager, systemd-networkd) keep it as a default router for up to 30 minutes unless it
+                // sends a Router Lifetime 0 advertisement. Only when this member is the one that has the address; the member's own
+                // address is left alone (it is the router again).
+                if let Some(lan_dev) = std::fs::read_to_string(self.env.path(FENCE))
+                    .ok()
+                    .as_deref()
+                    .and_then(crate::ha_ndisc::lan_dev_of_conf)
+                {
+                    std::thread::spawn(move || crate::ha_ndisc::withdraw_shared_blocking(&lan_dev));
+                }
                 self.env.services.disable(SUPERVISOR)?;
                 if self.env.services.is_running(SUPERVISOR) {
                     self.env.services.stop(SUPERVISOR)?;
