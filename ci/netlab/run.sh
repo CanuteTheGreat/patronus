@@ -57,6 +57,7 @@ cp -r gentoo/net-firewall/patronus-wan-fence "$OUT/gentoo/net-firewall/"
 bash ci/netlab/ha-leases-test.sh
 python3 ci/netlab/ha-observer-test.py
 cp ci/netlab/lib.sh ci/netlab/netlab-deps.sh "$OUT/"
+cp ci/netlab/ra-client-userspace.py "$OUT/"
 # lane Y (lane-y-acme.sh): the Pebble ACME test server and its challenge test server. Their binaries come out of the
 # official images (static Go programs, /app), or from NETLAB_PEBBLE_DIR (pebble, pebble-challtestsrv, pebble-config.json).
 case " $* " in
