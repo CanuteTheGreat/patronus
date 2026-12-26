@@ -3,7 +3,7 @@
  fw  = Patronus installed from the ISO by the unattended installer, WAN = QEMU user net, LAN = hub `lan` (10.77.0.1/24)
  cli = Alpine live, LAN = hub `lan` (10.77.0.2/24)
 
-A bad change (an input rule that drops ICMP from the LAN to the firewall) is applied "on trial"
+A bad change (an input rule that drops a TCP probe port from the LAN to the firewall) is applied "on trial"
 (X-Confirm-In). The client really loses access, patronus applyd's own timer reverts the change at the deadline and the access
 comes back. The same with the web service restarted while pending, and with a power cut while pending; Confirm keeps a change.
 Service control goes through the init-agnostic API (`restart_unit`), so one script runs on the OpenRC and the systemd image.
@@ -27,9 +27,11 @@ from vmtest.recipes import PROJECTS, PW, make_answers, unattended_install  # noq
 ALPINE = ("https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-virt-3.24.4-x86_64.iso",
           "157d353f8e54252cad2d9812a0d56bb7fa2231fc154a110e1d180d7480ef8b4f")
 FW = "10.77.0.1"
-# the risky change: ICMP from the LAN to the firewall is dropped, so the client's ping fails (the anti-lockout ports 22/8443 always stay open)
-LOCKOUT = {"name": "vmt-lockout", "chain": "input", "action": "drop", "interface": "@lan", "protocol": "icmp",
-           "source": "any", "destination": "any", "port": "any", "description": "vmt-lockout", "enabled": True}
+# the risky change: TCP to the probe port from the LAN is dropped, so the client's probe fails (the anti-lockout ports 22/8443 always stay
+# open). ICMP cannot be the victim: the base ruleset accepts it ahead of every user rule, so a user "drop icmp" never matches.
+PROBE_PORT = 9090
+LOCKOUT = {"name": "vmt-lockout", "chain": "input", "action": "drop", "interface": "@lan", "protocol": "tcp",
+           "source": "any", "destination": "any", "port": str(PROBE_PORT), "description": "vmt-lockout", "enabled": True}
 
 
 def define(args):
@@ -43,7 +45,8 @@ def define(args):
 
     def run(m):
         fw_, cli_ = m.fw, m.cli
-        ping = f"ping -c1 -W2 {FW}"
+        ping = f"ping -c1 -W2 {FW}"          # plain reachability (ICMP is always accepted by the base ruleset)
+        probe = f"nc -z -w 3 {FW} {PROBE_PORT}"   # the service the risky change cuts
         web = f"nc -z -w 3 {FW} {P['port']}"
 
         def api(method, path, body=None, headers=()):
@@ -74,17 +77,22 @@ def define(args):
             code, out = api("POST", "/firewall/rules", LOCKOUT, headers=[f"X-Confirm-In: {minutes}", "X-Commit-Message: vmtest%20risky%20change"])
             m.check("risky-change-armed", code == 201 and "x-pending-deadline" in out.lower(), f"HTTP {code} {out[:120]!r}")
 
+        def start_probe_listener():
+            """A TCP listener on the firewall's LAN side for the client to probe (the rule under test drops this port)."""
+            fw_.succeed(f"(setsid python3 -m http.server {PROBE_PORT} --bind {FW} >/dev/null 2>&1 </dev/null &) ; sleep 1", timeout=30)
+            fw_.wait_until(lambda: fw_.execute(f"nc -z -w 2 {FW} {PROBE_PORT}")[0] == 0, 30, 2, "probe listener")
+
         def locked_out(what):
-            cli_.wait_until_fails(ping, 45, 2)
-            cli_.fail(ping)
+            cli_.wait_until_fails(probe, 45, 2)
+            cli_.fail(probe)
             fw_.succeed("nft list ruleset | grep -F vmt-lockout >/dev/null")
             cli_.succeed(web)            # the anti-lockout ports stay open: the client can still reach the UI to confirm
-            m.check(f"client-loses-access-{what}", True, "ping to the firewall fails, rule is in nft, UI port still open")
+            m.check(f"client-loses-access-{what}", True, "probe port on the firewall is cut, rule is in nft, UI port still open")
 
         def access_back(what, timeout=240):
-            cli_.wait_until_succeeds(ping, timeout, 3)
+            cli_.wait_until_succeeds(probe, timeout, 3)
             fw_.fail("nft list ruleset | grep -F vmt-lockout >/dev/null")
-            m.check(f"access-returns-{what}", True, "ping works again and the rule is gone from nft")
+            m.check(f"access-returns-{what}", True, "the probe port answers again and the rule is gone from nft")
 
         m.phase("install the firewall, boot the client")
         unattended_install(m, fw_)
@@ -110,6 +118,7 @@ def define(args):
         fw_.wait_until(lambda: api("POST", "/auth/login", {"username": P["web_user"], "password": PW})[0] == 200, 300, 5, "web login")
         login()
 
+        start_probe_listener()
         m.phase("1. a bad change is reverted at the deadline")
         arm(1)
         locked_out("on-trial")
@@ -127,7 +136,7 @@ def define(args):
         m.check("confirm-accepted", code == 200, out[:120])
         fw_.wait_until(lambda: not pending().get("pending"), 30, 2, "pending cleared")
         time.sleep(75)
-        cli_.fail(ping)
+        cli_.fail(probe)
         m.check("confirmed-change-survives-the-deadline", True, "still blocked 75 s later")
         code, out = api("GET", "/firewall/rules")
         rid = [r["id"] for r in json.loads(out.strip().splitlines()[0]) if r["name"] == "vmt-lockout"][0]
@@ -150,6 +159,7 @@ def define(args):
         fw_.wait_for_shell()
         fw_.wait_for_unit(P["svc"], 420)
         fw_.wait_for_unit("patronus-applyd", 120)
+        start_probe_listener()            # the listener did not survive the power cut
         access_back("after-the-power-cut", 420)
         out = fw_.succeed("patronus config generations")
         m.check("no-pending-after-boot", "applied on trial" not in out, out[-200:])
