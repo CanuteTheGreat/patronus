@@ -157,6 +157,7 @@ guest 'NOCOLOR=true emerge --color=n --pretend --verbose --update --deep --newus
 # versions above the newest PUBLISHED binary, record it as a note, and prove the update to what is really published.
 # Anything else (blockers, no newer binary at all, a service that fails after the update) stays a failure.
 lag_note=
+lag_masks=
 while read -r cp <&3; do
     [[ -n $cp ]] || continue
     published=$(guest "NOCOLOR=true emerge --color=n --pretend --nodeps --update --usepkgonly --getbinpkgonly $cp 2>/dev/null" |
@@ -165,6 +166,7 @@ while read -r cp <&3; do
     [[ -n $published ]] || continue
     guest "mkdir -p /etc/portage/package.mask && printf '>%s\n' '$published' >> /etc/portage/package.mask/upgrade-qa-binhost-lag"
     lag_note="$lag_note ${published} (binhost lags the overlay)"
+    lag_masks="$lag_masks>${published}"$'\n'
 done 3< <(sed -nE 's/^\[ebuild[^]]*\] +(net-firewall\/patronus[a-z-]*)-[0-9][^ ]*::patronus.*/\1/p' "$work/plan.log")
 if [[ -n $lag_note ]]; then
     echo "::notice::binhost lag, updating to the newest published binaries:$lag_note"
@@ -320,6 +322,12 @@ check "rollback boot recovered $old_product and $old_kernel with services, routi
 # returns to it, which is what a user does.
 fault_be=$(guest 'findmnt -n -o SOURCE /')
 guest bash -s < "$repo/ci/upgrade-path/fault-overlay.sh"
+# The rollback reboot above restored the pre-update boot environment, and the binhost-lag mask lived in it: put it back, or the
+# failing-update emerge selects the newest unpublished overlay ebuild (no binary yet, built from source with the default USE,
+# which fails REQUIRED_USE) instead of the published one and dies before the injected package.
+if [[ -n $lag_masks ]]; then
+    guest "mkdir -p /etc/portage/package.mask && cat > /etc/portage/package.mask/upgrade-qa-binhost-lag" <<< "${lag_masks%$'\n'}"
+fi
 # The product package and its dependencies come from the binhost like in the real update; the failing package is merged after
 # them. (The full @world update is the previous scenario's job: it compiles kernel modules and takes half an hour.)
 if guest 'NOCOLOR=true emerge --color=n --update --newuse --with-bdeps=y --getbinpkg net-firewall/patronus app-misc/upgrade-qa-fault' \
