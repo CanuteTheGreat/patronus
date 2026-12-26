@@ -1761,6 +1761,19 @@ mod tests {
         assert!(n.contains("/run/patronus"));
     }
 
+    /// Dec 26: a WAN that went down on its own could not be attributed. Every notify call and every
+    /// link-down it performs is now written, with its own timestamp, to /run/patronus/ha-notify.log, and the
+    /// record comes before the link goes down.
+    #[test]
+    fn notify_records_every_call_and_every_wan_link_down() {
+        let n = render_notify();
+        let call = n.find("ha-notify.log").expect("notify call log");
+        let rec = n.find("notify-link-down").expect("link-down record");
+        let down = n.find("ip link set dev \"$WAN\" down").expect("link down");
+        assert!(call < rec && rec < down, "{n}");
+        assert!(n.contains("date +%s.%N"));
+    }
+
     /// Dec 22 (kingscross lab, 1 in ~13 failbacks): keepalived runs one notify process per instance at the
     /// same moment. The old script aggregated from a snapshot and the slower process published last, so a member
     /// with every instance MASTER stayed BACKUP and nobody owned the WAN. Deterministic: the first process
