@@ -211,6 +211,15 @@ stop() { [ -n "$QP" ] && {
   R sync >/dev/null 2>&1; kill $QP 2>/dev/null; wait $QP 2>/dev/null; }; QP=; }
 wait_ssh() { t0=$(date +%s); until R true 2>/dev/null; do
   kill -0 $QP 2>/dev/null || return 1; [ $(( $(date +%s) - t0 )) -gt "$TMO" ] && return 1; sleep 5; done; }
+# --- ssh-retry (queue ax1800-systemd-updater-red): on the slow TCG guest the first logins after boot can be reset by sshd
+#     ("kex_exchange_identification", "closed by remote host", rc 255) even though a first `true` worked; the updater block then failed on
+#     transport, not on the updater.  ssh_settled = 3 clean logins in a row; RT = R that retries ONLY on ssh's own rc 255.
+ssh_settled() { ok=0; t0=$(date +%s); while [ "$ok" -lt 3 ]; do
+    if R true >/dev/null 2>&1; then ok=$((ok+1)); else ok=0; fi
+    kill -0 "$QP" 2>/dev/null || return 1; [ $(( $(date +%s) - t0 )) -gt "${SETTLE_TMO:-300}" ] && return 1; sleep "${SETTLE_GAP:-3}"; done; }
+RT() { n=0; while :; do out=$(R "$@" 2>&1); rc=$?; [ "$rc" != 255 ] && { printf '%s' "$out"; return "$rc"; }
+    n=$((n+1)); [ "$n" -ge "${RT_TRIES:-8}" ] && { printf '%s' "$out"; return 255; }; sleep "${RT_GAP:-10}"; done; }
+# --- end ssh-retry
 # guest state through ssh
 gstate() { R '/usr/sbin/patronus-guard status --json' 2>/dev/null; }
 wait_guard() { # pattern: until the guest's guard status JSON matches
@@ -319,17 +328,17 @@ chmod +x /tmp/fk/guard'
   umsg() { ustat message; }
   # --- first boot on good2: refusals that need no reboot, then the install
   boot
-  if wait_ssh && wait_guard '"installed":true' >/dev/null; then
-    R "$GFAKES"
-    R 'ls /usr/libexec/patronus/patronus-update /usr/libexec/patronus/update-pick.awk >/dev/null && patronus update-settings | sed -n "1,3p"' > "$W/us.txt" 2>&1 && grep -q '^UPDATE_POLICY=none' "$W/us.txt" && pass "updater: shipped in the image; patronus update-settings answers, default policy none" || { fail "updater files/settings: $(cat "$W/us.txt")"; }
+  if wait_ssh && wait_guard '"installed":true' >/dev/null && ssh_settled; then
+    RT "$GFAKES" >/dev/null
+    RT 'ls /usr/libexec/patronus/patronus-update /usr/libexec/patronus/update-pick.awk >/dev/null && patronus update-settings | sed -n "1,3p"' > "$W/us.txt" 2>&1 && grep -q '^UPDATE_POLICY=none' "$W/us.txt" && pass "updater: shipped in the image; patronus update-settings answers, default policy none" || { fail "updater files/settings: $(cat "$W/us.txt")"; }
     t1=$(date +%s); until case "$(R 'rc-service patronus-update status 2>&1 || systemctl is-active patronus-update 2>&1')" in *started*|*active*) true;; *) false;; esac; do [ $(( $(date +%s) - t1 )) -gt 180 ] && break; sleep 5; done
     case "$(R 'rc-service patronus-update status 2>&1 || systemctl is-active patronus-update 2>&1')" in *started*|*active*) pass "updater: the service is running";; *) fail "updater: service not running";; esac
     : > "$W/uhttp.log"
-    o=$(R "$UENV patronus-update install --all-series" 2>&1); rc=$?
+    o=$(RT "$UENV patronus-update install --all-series" 2>&1); rc=$?
     [ $rc != 0 ] && case "$o" in *"not the release key"*) true;; *) false;; esac && pass "updater in QEMU: an index signed by a foreign key is refused" || fail "foreign-signed index: rc=$rc $o"
     case "$(cat "$W/uhttp.log")" in *.tar*) fail "an image was requested after a bad index signature";; *) pass "updater in QEMU: no image requested after a bad index signature";; esac
     userve ud1
-    o=$(R "$UENV patronus-update install --all-series" 2>&1); rc=$?
+    o=$(RT "$UENV patronus-update install --all-series" 2>&1); rc=$?
     if [ $rc = 0 ] && R 'test -f /data/.upgrade/ready'; then
       pass "updater in QEMU: newer signed image fetched, verified (gpgv, sha256, patronus-flash check) and staged: $(echo "$o" | tail -1 | cut -c1-120)"
       [ "$(ustat last_result)" = updated ] && [ "$(ustat to_version)" = 98.0.0 ] && pass "updater: status.json says updated to 98.0.0" || fail "status.json: $(R cat /var/lib/patronus/update/status.json)"
