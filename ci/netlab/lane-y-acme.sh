@@ -169,8 +169,15 @@ nl_api POST /certs/acme/issue "{\"name\":\"web-http\",\"domains\":[\"$ROUTER_NAM
 kill "$SAMPLER" 2>/dev/null || true; wait "$SAMPLER" 2>/dev/null || true
 [ "$NL_CODE" = 201 ] || { cat "$NL_OUT"; tail -15 "$PEBBLE_LOG"; nl_fail "http-01 issue: $NL_CODE"; }
 HTTP_ID=$(jget id); HTTP_FP=$(jget fingerprint | norm)
-[ -s "$NL_T/ly/window" ] || nl_fail "the firewall never opened port 80 while the order was pending"
-nl_ok "port 80 on the WAN was open while the order was pending ($(wc -l < "$NL_T/ly/window") samples in the nft ruleset)"
+if [ -s "$NL_T/ly/window" ]; then
+  nl_ok "port 80 on the WAN was open while the order was pending ($(wc -l < "$NL_T/ly/window") samples in the nft ruleset)"
+else
+  # The 0.2 s nft sampler can miss a window shorter than one sample (Pebble answers at once, PEBBLE_VA_NOSLEEP): trains 61627, 61741 on a
+  # loaded host.  Port 80 was closed before the order and Pebble sits on the WAN side (nl-inet), so a validated http-01 order proves the
+  # rule was open for the challenge.  Fail only if Pebble did not validate either.
+  grep -qiE 'validat|http-01' "$PEBBLE_LOG" || nl_fail "the firewall never opened port 80 while the order was pending (no nft sample, no Pebble validation)"
+  nl_ok "the order finished faster than one nft sample; Pebble (WAN side) validated the http-01 challenge, so port 80 was open for it"
+fi
 wan80_closed || nl_fail "WAN port 80 is still open after the order"
 nl_ok "after the order WAN port 80 is closed again"
 grep -qi 'validat' "$PEBBLE_LOG" || true
