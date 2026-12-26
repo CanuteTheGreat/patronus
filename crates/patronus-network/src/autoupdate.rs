@@ -49,6 +49,12 @@ pub const K_HA_SOAK_MIN: &str = "update.ha_soak_min";
 pub const K_HA_PEER_KEY: &str = "update.ha_peer_key";
 /// The version whose update was rolled back: not tried again until a newer one appears.
 pub const K_FAILED_VERSION: &str = "update.failed_version";
+/// Safe-swap mode (HA redesign 2.2.G), OFF by default: the new version is proven installable from a binary
+/// package before the old one is touched, the files of the old version are kept outside Portage and put back
+/// from there when Portage cannot reinstall it, a failed self-test goes back, a router without ZFS is
+/// updated too (the kept files are its way back), and when even the way back fails the boot environment is
+/// selected and the machine restarts. `on`/`1`/`yes`/`true` switch it on.
+pub const K_SAFE_SWAP: &str = "update.safe_swap";
 pub const DEFAULT_HA_SOAK_MIN: i64 = 30;
 /// Services restarted after an install, in this order (only those that run).
 pub const RESTART_SERVICES: [&str; 2] = ["patronus-applyd", "patronus-web"];
@@ -695,6 +701,13 @@ pub trait HaPort: Send + Sync {
     /// hand the addresses to the peer before this node (the active one, second) is touched
     async fn enter_maintenance(&self, store: &ConfigStore) -> Result<(), String>;
     async fn leave_maintenance(&self, store: &ConfigStore) -> Result<(), String>;
+    /// The standby self-test after an update (safe-swap mode): the required checks that failed, one line
+    /// each; `None` = this node has none (not a sync target, or sync v2 off). The configuration-equals-owner
+    /// check is not part of it: an update itself changes what the store holds (migrations), and the next
+    /// push from the owner puts the two back in line.
+    async fn selftest(&self, _store: &ConfigStore) -> Option<Vec<String>> {
+        None
+    }
 }
 
 pub struct NoHa;
@@ -748,6 +761,9 @@ pub struct Journal {
     pub migrations_before: i64,
     #[serde(default)]
     pub second_ha: bool,
+    /// safe-swap: the directory holding the kept files of the previous version (`files.tar`, `vdb.tar`, `KEPT.json`)
+    #[serde(default)]
+    pub files: String,
 }
 
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
@@ -867,6 +883,27 @@ pub fn recovery_plan(j: &Journal, vdb: &VdbState) -> Recovery {
             }
         }
     }
+}
+
+/// Paths (relative to the root) of the files and links a package's `CONTENTS` lists
+/// (`obj /path md5 mtime`, `sym /path -> target mtime`; directories are left to the system).
+pub fn contents_files(text: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    for l in text.lines() {
+        let (kind, rest) = l.split_once(' ').unwrap_or(("", ""));
+        let path = match kind {
+            "obj" => rest.rsplitn(3, ' ').nth(2),
+            "sym" => rest.split(" -> ").next(),
+            _ => None,
+        };
+        if let Some(p) = path
+            .map(|p| p.trim_start_matches('/'))
+            .filter(|p| !p.is_empty())
+        {
+            v.push(p.to_string());
+        }
+    }
+    v
 }
 
 // --------------------------------------------------------------------------------- small helpers
@@ -1314,6 +1351,235 @@ impl<'a> Engine<'a> {
             * 60
     }
 
+    /// Safe-swap mode switched on (default off).
+    async fn safe_swap(&self) -> bool {
+        self.store
+            .load_system_config(K_SAFE_SWAP)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|v| matches!(v.trim(), "1" | "on" | "yes" | "true"))
+    }
+
+    /// A boot-environment snapshot is possible: ZFS root and `patronus-be`.
+    fn be_possible(&self) -> bool {
+        let mounts = std::fs::read_to_string(&self.paths.mounts).unwrap_or_default();
+        root_is_zfs(&mounts) && self.sh(&["patronus-be", "--help"]).rc != 127
+    }
+
+    /// Keep the files of the installed version outside Portage: every file and link its `CONTENTS` lists as
+    /// `files.tar`, its package database entry as `vdb.tar`, and a checksum file. This is the way back that does
+    /// not depend on Portage's masks, USE flags or binary package format (the Dec 24 rollback could not
+    /// reinstall the old package). Nothing is changed on the machine.
+    fn keep_files(&self, from: &Version) -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        let dir = self.paths.rollback_dir();
+        let nb = self.paths.vdb.join("net-firewall");
+        let entry = format!("patronus-{from}");
+        let contents = std::fs::read_to_string(nb.join(&entry).join("CONTENTS"))
+            .map_err(|e| format!("the package database has no CONTENTS for {from} ({e})"))?;
+        let present: Vec<String> = contents_files(&contents)
+            .into_iter()
+            .filter(|f| self.paths.root.join(f).symlink_metadata().is_ok())
+            .collect();
+        if present.is_empty() {
+            return Err(format!("no installed file of {from} could be found"));
+        }
+        let list = dir.join("files.list");
+        std::fs::write(&list, present.join("\0") + "\0").map_err(|e| e.to_string())?;
+        let (tar, vtar) = (dir.join("files.tar"), dir.join("vdb.tar"));
+        let root = self.paths.root.to_string_lossy().to_string();
+        let o = self.sh(&[
+            "tar",
+            "-C",
+            &root,
+            "--no-recursion",
+            "--null",
+            "-T",
+            &list.to_string_lossy(),
+            "-cpf",
+            &tar.to_string_lossy(),
+        ]);
+        if !o.ok() {
+            return Err(format!("tar of the installed files: {}", o.tail(2)));
+        }
+        let o = self.sh(&[
+            "tar",
+            "-C",
+            &nb.to_string_lossy(),
+            "-cpf",
+            &vtar.to_string_lossy(),
+            &entry,
+        ]);
+        if !o.ok() {
+            return Err(format!("tar of the package database entry: {}", o.tail(2)));
+        }
+        let listed = self.sh(&["tar", "-tf", &tar.to_string_lossy()]);
+        let n = listed.text.lines().filter(|l| !l.trim().is_empty()).count();
+        if !listed.ok() || n != present.len() {
+            return Err(format!(
+                "the kept archive lists {n} entries, expected {}",
+                present.len()
+            ));
+        }
+        let sum = |p: &Path| -> Result<String, String> {
+            let b = std::fs::read(p).map_err(|e| e.to_string())?;
+            Ok(Sha256::digest(&b)
+                .iter()
+                .map(|x| format!("{x:02x}"))
+                .collect())
+        };
+        let kept = serde_json::json!({
+            "from": from.to_string(), "count": n,
+            "files_sha256": sum(&tar)?, "vdb_sha256": sum(&vtar)?,
+        });
+        write_atomic(&dir.join("KEPT.json"), &kept.to_string()).map_err(|e| e.to_string())?;
+        Ok(dir.to_string_lossy().into())
+    }
+
+    /// The proof that comes before the first change: the binary package of `target` is fetched and Portage
+    /// resolves it as installable here (`--pretend`: masks, USE flags, dependencies), so a replacement that
+    /// cannot be installed is found while the old version is still whole.
+    fn prove_installable(&self, target: &Version) -> Result<(), String> {
+        let atom = format!("={PACKAGE}-{target}");
+        let common = ["emerge", "--ask=n", "--color=n", "--nospinner", "--oneshot"];
+        let mut fetch: Vec<&str> = common.to_vec();
+        fetch.extend(["--fetchonly", "--getbinpkg", "--usepkgonly", &atom]);
+        let o = self.runner.run(
+            &fetch,
+            &RunOpts {
+                stall: Some(self.tune.stall),
+                ..Default::default()
+            },
+        );
+        if !o.ok() {
+            return Err(format!("no binary package could be fetched: {}", o.tail(2)));
+        }
+        let mut pretend: Vec<&str> = common.to_vec();
+        pretend.extend(["--pretend", "--usepkgonly", "--autounmask=n", &atom]);
+        let o = self.sh(&pretend);
+        if !o.ok() {
+            return Err(format!("Portage cannot install it: {}", o.tail(2)));
+        }
+        Ok(())
+    }
+
+    /// Put the previous version back from the kept files: no Portage involved. The files only the new version
+    /// installed are removed (they are known from its `CONTENTS`), the new version's database entry (and any
+    /// `-MERGING-` leftover) goes, the kept files and the old entry are extracted over the system.
+    fn restore_files(&self, j: &Journal, new_only: &[String]) -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        let dir = if j.files.is_empty() {
+            self.paths.rollback_dir()
+        } else {
+            PathBuf::from(&j.files)
+        };
+        let kept: serde_json::Value = std::fs::read_to_string(dir.join("KEPT.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .ok_or("no kept files of the previous version")?;
+        if kept["from"].as_str() != Some(j.from.as_str()) {
+            return Err(format!(
+                "the kept files are of {}, not of {}",
+                kept["from"], j.from
+            ));
+        }
+        let (tar, vtar) = (dir.join("files.tar"), dir.join("vdb.tar"));
+        let sum = |p: &Path| -> Option<String> {
+            let b = std::fs::read(p).ok()?;
+            Some(
+                Sha256::digest(&b)
+                    .iter()
+                    .map(|x| format!("{x:02x}"))
+                    .collect(),
+            )
+        };
+        if sum(&tar).as_deref() != kept["files_sha256"].as_str()
+            || sum(&vtar).as_deref() != kept["vdb_sha256"].as_str()
+        {
+            return Err("the kept files do not match their checksum".into());
+        }
+        let listed = self.sh(&["tar", "-tf", &tar.to_string_lossy()]);
+        if !listed.ok() {
+            return Err(format!(
+                "the kept archive cannot be read: {}",
+                listed.tail(2)
+            ));
+        }
+        let old: std::collections::BTreeSet<String> = listed
+            .text
+            .lines()
+            .map(|l| {
+                l.trim_start_matches("./")
+                    .trim_start_matches('/')
+                    .to_string()
+            })
+            .collect();
+        let nb = self.paths.vdb.join("net-firewall");
+        let keep_entry = format!("patronus-{}", j.from);
+        let mut removed = 0;
+        if let Ok(rd) = std::fs::read_dir(&nb) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let other = name.starts_with("-MERGING-patronus-")
+                    || (name != keep_entry
+                        && name
+                            .strip_prefix("patronus-")
+                            .and_then(Version::parse)
+                            .is_some());
+                if !other {
+                    continue;
+                }
+                if let Ok(c) = std::fs::read_to_string(e.path().join("CONTENTS")) {
+                    for f in contents_files(&c) {
+                        if !old.contains(&f)
+                            && std::fs::remove_file(self.paths.root.join(&f)).is_ok()
+                        {
+                            removed += 1;
+                        }
+                    }
+                }
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+        // what `undo` read from the merge leftover before it cleared it
+        for f in new_only {
+            if !old.contains(f) && std::fs::remove_file(self.paths.root.join(f)).is_ok() {
+                removed += 1;
+            }
+        }
+        let _ = std::fs::remove_dir_all(nb.join(&keep_entry));
+        let root = self.paths.root.to_string_lossy().to_string();
+        let o = self.sh(&["tar", "-C", &root, "-xpf", &tar.to_string_lossy()]);
+        if !o.ok() {
+            return Err(format!("extracting the kept files: {}", o.tail(2)));
+        }
+        let o = self.sh(&[
+            "tar",
+            "-C",
+            &nb.to_string_lossy(),
+            "-xpf",
+            &vtar.to_string_lossy(),
+        ]);
+        if !o.ok() {
+            return Err(format!("extracting the kept database entry: {}", o.tail(2)));
+        }
+        let vdb = VdbState::read(&self.paths.vdb);
+        if vdb.half_installed()
+            || vdb.installed().map(|v| v.to_string()).as_deref() != Some(j.from.as_str())
+        {
+            return Err(format!(
+                "after restoring the kept files the package database does not show {} alone",
+                j.from
+            ));
+        }
+        Ok(format!(
+            "{} put back from the kept files ({} entries restored, {removed} files of the new version removed)",
+            j.from,
+            old.len()
+        ))
+    }
+
     fn installed(&self) -> Option<Version> {
         VdbState::read(&self.paths.vdb).installed().cloned()
     }
@@ -1466,7 +1732,8 @@ impl<'a> Engine<'a> {
         // snapshot capability first: it costs nothing and decides before any network contact
         let mounts = std::fs::read_to_string(&self.paths.mounts).unwrap_or_default();
         let be_missing = self.sh(&["patronus-be", "--help"]).rc == 127;
-        if !root_is_zfs(&mounts) || be_missing {
+        let safe = self.safe_swap().await;
+        if (!root_is_zfs(&mounts) || be_missing) && !safe {
             let why = if !root_is_zfs(&mounts) {
                 "the root file system is not ZFS, so no boot-environment snapshot can be taken"
             } else {
@@ -1495,6 +1762,7 @@ impl<'a> Engine<'a> {
             store_backup: String::new(),
             migrations_before: 0,
             second_ha: false,
+            files: String::new(),
         };
         let _ = early.save(&self.paths);
 
@@ -1681,6 +1949,7 @@ impl<'a> Engine<'a> {
             store_backup: String::new(),
             migrations_before: 0,
             second_ha: second,
+            files: String::new(),
         };
         if let Err(e) = j.save(&self.paths) {
             return self
@@ -1706,18 +1975,24 @@ impl<'a> Engine<'a> {
             "pre-upgrade-autoupdate-{}",
             chrono::Local::now().format("%Y%m%d-%H%M%S")
         );
-        let o = self.sh(&["patronus-be", "snapshot", &name]);
-        if !o.ok() {
-            Journal::clear(&self.paths);
-            self.mark_idle(in_pair, &installed).await;
-            let m = format!(
-                "Not updated: the boot-environment snapshot failed ({}). No snapshot, no automatic update.",
-                o.tail(2)
-            );
-            return self.skipped(m, night).await;
+        let safe = self.safe_swap().await;
+        let be = self.be_possible();
+        if be || !safe {
+            let o = self.sh(&["patronus-be", "snapshot", &name]);
+            if !o.ok() {
+                Journal::clear(&self.paths);
+                self.mark_idle(in_pair, &installed).await;
+                let m = format!(
+                    "Not updated: the boot-environment snapshot failed ({}). No snapshot, no automatic update.",
+                    o.tail(2)
+                );
+                return self.skipped(m, night).await;
+            }
+            j.snapshot = name.clone();
+            let _ = j.save(&self.paths);
+        } else {
+            self.say("no boot environment on this machine: the kept files of the old version are the way back");
         }
-        j.snapshot = name.clone();
-        let _ = j.save(&self.paths);
         // 2. the pair: the active node hands its addresses over first
         let mut in_maintenance = false;
         if second && in_pair {
@@ -1760,6 +2035,43 @@ impl<'a> Engine<'a> {
             return self.skipped(m, night).await;
         }
         j.package = pkg.unwrap().to_string_lossy().into();
+        if safe {
+            // the way back that needs no Portage: the old version's own files, and the proof that the
+            // new one can be installed here, both BEFORE anything on the machine is touched
+            match self.keep_files(&installed) {
+                Ok(d) => {
+                    j.files = d;
+                    let _ = j.save(&self.paths);
+                }
+                Err(e) => {
+                    Journal::clear(&self.paths);
+                    self.mark_idle(in_pair, &installed).await;
+                    self.leave(in_maintenance).await;
+                    return self
+                        .skipped(
+                            format!("Not updated: the files of {installed} could not be kept ({e}). Nothing was changed."),
+                            night,
+                        )
+                        .await;
+                }
+            }
+            if let Err(e) = self.prove_installable(&target) {
+                Journal::clear(&self.paths);
+                self.mark_idle(in_pair, &installed).await;
+                self.leave(in_maintenance).await;
+                let m = format!(
+                    "Not updated: {target} is not proven installable here ({e}). {installed} was not touched."
+                );
+                self.record("failed", &m, |s| {
+                    s.last_attempt_day = night.to_string();
+                    s.last_check = now;
+                    s.from_version = installed.to_string();
+                    s.to_version = target.to_string();
+                })
+                .await;
+                return Report::rec("failed", m);
+            }
+        }
         match self.backup_store(&dir).await {
             Ok((path, n)) => {
                 j.store_backup = path;
@@ -1800,8 +2112,8 @@ impl<'a> Engine<'a> {
                 "--nospinner",
                 "--quiet-build=y",
                 "--oneshot",
-                "--getbinpkg",
-                "--usepkg",
+                if safe { "--usepkgonly" } else { "--getbinpkg" },
+                if safe { "--autounmask=n" } else { "--usepkg" },
                 &target_atom,
             ],
             &RunOpts {
@@ -1957,7 +2269,18 @@ impl<'a> Engine<'a> {
         // the package's own configuration merge (as the manual path does), then the services
         let _ = self.sh(&["patronus-cli", "config", "merge"]);
         let restarted = self.restart_services();
-        let (after, regs) = self.health_after(hc, &j.health_before);
+        let (after, mut regs) = self.health_after(hc, &j.health_before);
+        if self.safe_swap().await {
+            // the second router's own self-test is part of "worked before / works now"
+            if let Some(bad) = self.ha.selftest(&self.store).await {
+                for b in bad {
+                    regs.push(Regression {
+                        what: "the standby self-test".into(),
+                        detail: b,
+                    });
+                }
+            }
+        }
         if !regs.is_empty() {
             let why = format!(
                 "after the update to {to}: {}",
@@ -2124,12 +2447,47 @@ impl<'a> Engine<'a> {
         let result = if r.is_ok() { "rolled-back" } else { "failed" };
         // do not try the same version again every night
         let _ = self.store.save_system_config(K_FAILED_VERSION, &to).await;
-        if !still.is_empty() {
+        let safe = self.safe_swap().await;
+        let mut reboot = false;
+        if !still.is_empty() && !safe {
             msg.push_str(&format!(
                 " Still worse than before the update: {}. The boot environment {} holds the system as it was (reboot into it from the boot menu if needed; nothing is rebooted by itself).",
                 still.iter().map(|x| x.what.as_str()).collect::<Vec<_>>().join(", "),
                 j.snapshot
             ));
+        }
+        if safe && (r.is_err() || !still.is_empty()) {
+            // the way back did not bring everything back: the boot environment is the last resort
+            if !still.is_empty() {
+                msg.push_str(&format!(
+                    " Still worse than before the update: {}.",
+                    still
+                        .iter()
+                        .map(|x| x.what.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            if j.snapshot.is_empty() {
+                msg.push_str(
+                    " This machine has no boot environment; the kept files are all there is.",
+                );
+            } else {
+                let o = self.sh(&["patronus-be", "rollback", &j.snapshot]);
+                if o.ok() {
+                    msg.push_str(&format!(
+                        " The boot environment {} is selected for the next start and the machine restarts now.",
+                        j.snapshot
+                    ));
+                    reboot = true;
+                } else {
+                    msg.push_str(&format!(
+                        " The boot environment {} could not be selected ({}).",
+                        j.snapshot,
+                        o.tail(2)
+                    ));
+                }
+            }
         }
         // the regressions to show are the ones the NEW version caused, measured before going back
         let regs_for_page = regs;
@@ -2157,6 +2515,10 @@ impl<'a> Engine<'a> {
             .await;
         }
         Journal::clear(&self.paths);
+        if reboot {
+            self.say("restarting into the previous boot environment");
+            let _ = self.sh(&["reboot"]);
+        }
         Report::rec(result, msg)
     }
 
@@ -2176,6 +2538,11 @@ impl<'a> Engine<'a> {
         // 2. the package. A killed merge leaves `-MERGING-patronus-<new>` in Portage's database; Portage
         // only cleans the directory of the very version it merges again (measured with the real emerge:
         // the reinstall of the OLD version leaves the new one's directory behind), so it goes first.
+        let new_only = if j.files.is_empty() {
+            Vec::new()
+        } else {
+            self.merging_files()
+        };
         self.clear_merging();
         let atom = format!("={PACKAGE}-{}", j.from);
         let pkgdir = Path::new(&j.package)
@@ -2208,29 +2575,64 @@ impl<'a> Engine<'a> {
         if unmasked {
             crate::update_channel::rollback_unmask_clear(&self.portage);
         }
-        if !o.ok() {
-            return Err(format!("emerge --usepkgonly {atom}: {}", o.tail(3)));
-        }
         let vdb = VdbState::read(&self.paths.vdb);
-        if vdb.half_installed()
-            || vdb.installed().map(|v| v.to_string()).as_deref() != Some(j.from.as_str())
-        {
-            return Err(format!(
-                "after the reinstall Portage does not show {} as the one installed version",
+        let portage_failed = !o.ok()
+            || vdb.half_installed()
+            || vdb.installed().map(|v| v.to_string()).as_deref() != Some(j.from.as_str());
+        if portage_failed {
+            let why = if o.ok() {
+                format!(
+                    "after the reinstall Portage does not show {} as the one installed version",
+                    j.from
+                )
+            } else {
+                format!("emerge --usepkgonly {atom}: {}", o.tail(3))
+            };
+            // safe-swap: Portage could not do it; the kept files can
+            if !j.files.is_empty() {
+                self.say(&format!("{why}; restoring from the kept files"));
+                match self.restore_files(j, &new_only) {
+                    Ok(m) => did.push(format!("Portage could not reinstall it ({why}); {m}")),
+                    Err(e) => {
+                        return Err(format!("{why}; the kept files did not work either: {e}"))
+                    }
+                }
+            } else {
+                return Err(why);
+            }
+        }
+        // 3. the policy masks follow what is installed again
+        if !portage_failed {
+            did.push(format!(
+                "{} reinstalled from the copy made before the update",
                 j.from
             ));
         }
-        // 3. the policy masks follow what is installed again
-        did.push(format!(
-            "{} reinstalled from the copy made before the update",
-            j.from
-        ));
         let _ = self.sh(&["patronus-cli", "config", "merge"]);
         let svc = self.restart_services();
         if !svc.is_empty() {
             did.push(format!("restarted {}", svc.join(", ")));
         }
         Ok(did.join("; "))
+    }
+
+    /// The files named by the CONTENTS of an interrupted merge's `-MERGING-patronus-*` directories
+    /// (read before `clear_merging` removes them: they are the only record of what the new version put down).
+    fn merging_files(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(self.paths.vdb.join("net-firewall")) {
+            for e in rd.flatten() {
+                if e.file_name()
+                    .to_string_lossy()
+                    .starts_with("-MERGING-patronus-")
+                {
+                    if let Ok(c) = std::fs::read_to_string(e.path().join("CONTENTS")) {
+                        v.extend(contents_files(&c));
+                    }
+                }
+            }
+        }
+        v
     }
 
     /// Remove the `-MERGING-patronus-*` directories an interrupted merge left in the package database.
@@ -2821,6 +3223,7 @@ mod tests {
             store_backup: String::new(),
             migrations_before: 0,
             second_ha: false,
+            files: String::new(),
         }
     }
     fn vdb(vers: &[&str], merging: bool) -> VdbState {

@@ -121,6 +121,8 @@ const NON_CONFIG_TABLES: &[&str] = &[
     "firewall_log",
     // HA configuration sync (lane g): one row per push / receive, pruned by the sync code
     "ha_sync_history",
+    // HA configuration sync v2 (lane g): generation, applied hash, last self-test: measured state
+    "ha_sync_state",
     // DNS filtering (lane d): per-list refresh status, blocked-answer counters, recent blocked
     // names, the DNS query log and the tailer position are measured data
     "dnsf_status",

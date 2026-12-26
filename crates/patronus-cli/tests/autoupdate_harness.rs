@@ -19,12 +19,15 @@ echo "$(basename "$0") $*" >> "$F/calls.log"
 die() { if [ "$FAKE_DIE_AT" = "$1" ] && [ ! -e "$F/died" ]; then touch "$F/died"; echo "$1" > "$F/died"; kill -9 $PPID; exit 137; fi; }
 ver() { cat "$R/usr/bin/patronus-version" 2>/dev/null; }
 cur() { ls "$V" 2>/dev/null | sed -n 's/^patronus-\([0-9][0-9.]*\)$/\1/p' | head -1; }
+# a package database entry with the CONTENTS Portage writes (the program file, and for an "extra" one a file only that version has)
+contents() { printf 'obj /usr/bin/patronus-version d41d8cd98f00b204e9800998ecf8427e 1\n' > "$1/CONTENTS"; [ -n "$2" ] && printf 'obj /usr/bin/patronus-extra-%s d41d8cd98f00b204e9800998ecf8427e 1\n' "$2" >> "$1/CONTENTS"; return 0; }
 "#;
 
 const FAKES: &[(&str, &str)] = &[
     (
         "patronus-be",
         r#"[ "$1" = "--help" ] && exit 0
+[ "$1" = rollback ] && { echo "rollback $2" >> "$F/be-rollbacks"; exit 0; }
 die snapshot
 [ -n "$FAKE_SNAPSHOT_FAIL" ] && { echo "cannot snapshot: pool is full"; exit 1; }
 echo "snapshot $2"; echo "$2" >> "$F/snapshots"
@@ -56,12 +59,23 @@ echo ">>> Building package for net-firewall/patronus-$(cur)"
         "emerge",
         r#"last=""; for a in "$@"; do last="$a"; done
 case "$*" in
-  *--usepkgonly*)
+  *--pretend*)
+    die prove_pretend
+    [ -n "$FAKE_PROVE_FAIL" ] && { echo "!!! masked by: use flag configuration mismatch"; exit 1; }
+    echo "[binary  N     ] net-firewall/patronus-${last#*patronus-}"
+    ;;
+  *--fetchonly*)
+    die prove_fetch
+    [ -n "$FAKE_FETCH_FAIL" ] && { echo "!!! no binary package of ${last#*patronus-} on the binhost"; exit 1; }
+    echo ">>> Fetching the binary package of ${last#*patronus-}"
+    ;;
+  *--nodeps*)
     die rollback_emerge
+    [ -n "$FAKE_REINSTALL_FAIL" ] && { echo "!!! masked by: use flag configuration mismatch"; exit 1; }
     to="${last#*patronus-}"
     # like the real Portage: a -MERGING- directory of ANOTHER version is not its business
     for d in "$V"/patronus-[0-9]*; do rm -rf "$d"; done
-    mkdir -p "$V/patronus-$to"; echo "$to" > "$R/usr/bin/patronus-version"
+    mkdir -p "$V/patronus-$to"; contents "$V/patronus-$to"; echo "$to" > "$R/usr/bin/patronus-version"
     echo "1: ::: completed emerge (1 of 1) net-firewall/patronus-$to to /" >> "$R/var/log/emerge.log"
     echo "restored $to from the binary package"
     ;;
@@ -69,10 +83,12 @@ case "$*" in
     die emerge_start
     to="${last#*patronus-}"; from=$(cur)
     [ -n "$FAKE_EMERGE_FAIL" ] && { echo "!!! the build failed"; exit 1; }
-    mkdir -p "$V/-MERGING-patronus-$to"; echo "$to" > "$R/usr/bin/patronus-version.new"
+    mkdir -p "$V/-MERGING-patronus-$to"; contents "$V/-MERGING-patronus-$to" "$to"; echo "$to" > "$R/usr/bin/patronus-version.new"
     [ -n "$FAKE_EMERGE_HANG" ] && sleep 600
+    # half way: the program file is overwritten, a file only the new version has is there
+    echo partial > "$R/usr/bin/patronus-version"; echo new > "$R/usr/bin/patronus-extra-$to"
     die emerge_mid
-    rm -rf "$V/patronus-$from"; mkdir -p "$V/patronus-$to"
+    rm -rf "$V/patronus-$from"; mkdir -p "$V/patronus-$to"; contents "$V/patronus-$to" "$to"
     mv "$R/usr/bin/patronus-version.new" "$R/usr/bin/patronus-version"; rm -rf "$V"/-MERGING-*
     die emerge_done
     echo "2: ::: completed emerge (1 of 1) net-firewall/patronus-$to to /" >> "$R/var/log/emerge.log"
@@ -119,6 +135,7 @@ exit 0
 "#,
     ),
     ("patronus-cli", r#"exit 0"#),
+    ("reboot", r#"echo reboot >> "$F/reboots""#),
 ];
 
 struct H {
@@ -161,6 +178,11 @@ impl H {
         std::fs::write(root.join("proc/mounts"), "rpool/ROOT/gentoo / zfs rw 0 0\n").unwrap();
         std::fs::write(root.join("proc/sys/kernel/osrelease"), "6.12.0\n").unwrap();
         std::fs::write(root.join("usr/bin/patronus-version"), "0.3.1\n").unwrap();
+        std::fs::write(
+            root.join("var/db/pkg/net-firewall/patronus-0.3.1/CONTENTS"),
+            "obj /usr/bin/patronus-version d41d8cd98f00b204e9800998ecf8427e 1\n",
+        )
+        .unwrap();
         let ov = dir.path().join("overlay/net-firewall/patronus");
         std::fs::create_dir_all(&ov).unwrap();
         for v in ["0.3.1", "0.3.2", "0.4.0"] {
@@ -611,4 +633,230 @@ async fn plan_and_status_change_nothing() {
     assert!(o.status.success());
     assert_eq!(h.calls(), "", "plan/status run no command");
     let _ = Path::new("");
+}
+
+// ------------------------------------------------------------------------------------------------
+// safe-swap mode (HA redesign 2.2.G; `update.safe_swap`, OFF by default): prove the replacement first,
+// keep the old version's files outside Portage, a router without ZFS is updated too, a failed
+// self-test goes back, and when nothing can put the old version back the boot environment is selected.
+// ------------------------------------------------------------------------------------------------
+
+impl H {
+    fn no_zfs(&self) {
+        std::fs::write(self.root.join("proc/mounts"), "/dev/sda1 / ext4 rw 0 0\n").unwrap();
+    }
+
+    fn call_lines(&self) -> Vec<String> {
+        self.calls().lines().map(str::to_string).collect()
+    }
+
+    fn pos(&self, needle: &str) -> Option<usize> {
+        self.call_lines().iter().position(|l| l.contains(needle))
+    }
+
+    fn file(&self, rel: &str) -> bool {
+        self.root.join(rel).exists()
+    }
+}
+
+#[tokio::test]
+async fn without_safe_swap_a_router_without_zfs_is_still_not_updated() {
+    let h = H::new("all").await;
+    h.no_zfs();
+    let o = h.run(NIGHT, &[]);
+    assert!(o.status.code().is_some(), "{}", text(&o));
+    h.assert_consistent("0.3.1");
+    let st = h.status().await;
+    assert_eq!(st.last_result, "skipped", "{st:?}");
+    assert!(st.message.contains("not ZFS"), "{}", st.message);
+    assert!(
+        !h.calls().contains("fetchonly") && !h.calls().contains("quickpkg"),
+        "default off: nothing runs: {}",
+        h.calls()
+    );
+}
+
+#[tokio::test]
+async fn safe_swap_updates_a_router_without_zfs_proves_first_and_keeps_the_files() {
+    let h = H::new("all").await;
+    h.no_zfs();
+    h.set(&[("update.safe_swap", "on")]).await;
+    let o = h.run(NIGHT, &[]);
+    assert!(o.status.success(), "{}", text(&o));
+    h.assert_consistent("0.4.0");
+    assert_eq!(h.status().await.last_result, "updated");
+    let (fetch, pretend) = (
+        h.pos("--fetchonly")
+            .expect("the binary package is fetched first"),
+        h.pos("--pretend").expect("installability is proven"),
+    );
+    assert!(fetch < pretend, "fetch, then pretend: {:?}", h.call_lines());
+    let merge = h
+        .call_lines()
+        .iter()
+        .rposition(|l| {
+            l.contains("=net-firewall/patronus-0.4.0")
+                && !l.contains("--pretend")
+                && !l.contains("--fetchonly")
+        })
+        .unwrap();
+    assert!(
+        pretend < merge,
+        "the proof comes before the merge: {:?} {merge:?}",
+        h.call_lines()
+    );
+    assert!(
+        h.call_lines()[merge].contains("--usepkgonly"),
+        "the proven binary is what is merged"
+    );
+    assert!(
+        !h.calls().contains("snapshot"),
+        "no boot environment on this machine"
+    );
+    let kept = h.root.join("var/lib/patronus/autoupdate/rollback");
+    for f in ["files.tar", "vdb.tar", "KEPT.json"] {
+        assert!(kept.join(f).exists(), "{f} kept");
+    }
+}
+
+#[tokio::test]
+async fn a_replacement_that_cannot_be_installed_is_found_before_the_old_version_is_touched() {
+    for (var, why) in [
+        ("FAKE_PROVE_FAIL", "not proven installable"),
+        ("FAKE_FETCH_FAIL", "no binary package"),
+    ] {
+        let h = H::new("all").await;
+        h.set(&[("update.safe_swap", "on")]).await;
+        let o = h.run(NIGHT, &[(var, "1")]);
+        assert!(
+            o.status.code().is_some() && !killed(&o),
+            "{var}: {}",
+            text(&o)
+        );
+        h.assert_consistent("0.3.1");
+        let st = h.status().await;
+        assert_eq!(st.last_result, "failed", "{var}: {st:?}");
+        assert!(
+            st.message.contains(why) || st.message.contains("could not be fetched"),
+            "{var}: {}",
+            st.message
+        );
+        let merged = h.call_lines().iter().any(|l| {
+            l.contains("=net-firewall/patronus-0.4.0")
+                && !l.contains("--pretend")
+                && !l.contains("--fetchonly")
+        });
+        assert!(
+            !merged,
+            "{var}: the old version must not be touched: {:?}",
+            h.call_lines()
+        );
+        assert!(!h.file("usr/bin/patronus-extra-0.4.0"));
+    }
+}
+
+#[tokio::test]
+async fn a_power_cut_in_the_merge_is_undone_from_the_kept_files_when_portage_cannot_reinstall() {
+    let h = H::new("all").await;
+    h.no_zfs();
+    h.set(&[("update.safe_swap", "on")]).await;
+    let o = h.run(NIGHT, &[("FAKE_DIE_AT", "emerge_mid")]);
+    assert!(killed(&o), "{}", text(&o));
+    // what the cut left: a half-replaced program, a file only 0.4.0 has, a merge directory
+    assert_eq!(h.program(), "partial");
+    assert!(h.file("usr/bin/patronus-extra-0.4.0"));
+    assert!(h.installed().iter().any(|n| n.starts_with("-MERGING-")));
+    // Portage refuses the old package (the Dec 24 failure); the kept files do not need Portage
+    let o = h.run("2026-12-24 09:00", &[("FAKE_REINSTALL_FAIL", "1")]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    h.assert_consistent("0.3.1");
+    assert!(
+        !h.file("usr/bin/patronus-extra-0.4.0"),
+        "a file of the new version is gone"
+    );
+    assert!(h
+        .root
+        .join("var/db/pkg/net-firewall/patronus-0.3.1/CONTENTS")
+        .exists());
+    let st = h.status().await;
+    assert_eq!(st.last_result, "rolled-back", "{st:?}");
+    assert!(st.message.contains("kept files"), "{}", st.message);
+}
+
+#[tokio::test]
+async fn when_nothing_can_put_the_old_version_back_the_boot_environment_is_selected_and_the_machine_restarts(
+) {
+    let h = H::new("all").await;
+    h.set(&[("update.safe_swap", "on")]).await;
+    let o = h.run(NIGHT, &[("FAKE_DIE_AT", "emerge_mid")]);
+    assert!(killed(&o), "{}", text(&o));
+    // the kept files are damaged too
+    let kept = h
+        .root
+        .join("var/lib/patronus/autoupdate/rollback/files.tar");
+    std::fs::write(&kept, "damaged").unwrap();
+    let o = h.run("2026-12-24 09:00", &[("FAKE_REINSTALL_FAIL", "1")]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let st = h.status().await;
+    assert_eq!(st.last_result, "failed", "{st:?}");
+    let be = std::fs::read_to_string(h.fake.join("be-rollbacks")).unwrap_or_default();
+    assert!(
+        be.contains("rollback pre-upgrade-autoupdate-"),
+        "the boot environment taken before the update is selected: {be:?}"
+    );
+    assert!(
+        h.fake.join("reboots").exists(),
+        "the machine restarts into it"
+    );
+    assert!(st.message.contains("restarts now"), "{}", st.message);
+}
+
+#[tokio::test]
+async fn without_safe_swap_a_failed_rollback_never_reboots() {
+    let h = H::new("all").await;
+    let o = h.run(NIGHT, &[("FAKE_DIE_AT", "emerge_mid")]);
+    assert!(killed(&o), "{}", text(&o));
+    let o = h.run("2026-12-24 09:00", &[("FAKE_REINSTALL_FAIL", "1")]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert_eq!(h.status().await.last_result, "failed");
+    assert!(
+        !h.fake.join("reboots").exists(),
+        "nothing is rebooted by itself unless safe-swap is on"
+    );
+    assert!(!h.fake.join("be-rollbacks").exists());
+}
+
+#[tokio::test]
+async fn a_failed_standby_self_test_after_the_update_goes_back() {
+    let h = H::new("all").await;
+    h.set(&[("update.safe_swap", "on")]).await;
+    let st = ConfigStore::open(&h.db).await.unwrap();
+    patronus_network::lan::set_setting(&st, "ha.cfgsync.accept", "1")
+        .await
+        .unwrap();
+    patronus_network::lan::set_setting(&st, "ha.cfgsync.v2", "1")
+        .await
+        .unwrap();
+    drop(st);
+    // the node thinks it has no room: its required disk check fails after the install
+    let o = h.run(NIGHT, &[("PATRONUS_SELFTEST_MIN_FREE_MB", "999999999")]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    h.assert_consistent("0.3.1");
+    let s = h.status().await;
+    assert_eq!(s.last_result, "rolled-back", "{s:?}");
+    assert!(s.message.contains("standby self-test"), "{}", s.message);
+    // and a node whose self-test is green keeps the update
+    let h = H::new("all").await;
+    h.set(&[("update.safe_swap", "on")]).await;
+    let st = ConfigStore::open(&h.db).await.unwrap();
+    patronus_network::lan::set_setting(&st, "ha.cfgsync.accept", "1")
+        .await
+        .unwrap();
+    patronus_network::lan::set_setting(&st, "ha.cfgsync.v2", "1")
+        .await
+        .unwrap();
+    drop(st);
+    let o = h.run(NIGHT, &[("PATRONUS_SELFTEST_MIN_FREE_MB", "1")]);
+    assert!(o.status.success(), "{}", text(&o));
+    h.assert_consistent("0.4.0");
 }

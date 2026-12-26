@@ -17,6 +17,7 @@ pub mod gendiff;
 pub mod generations;
 pub mod genfile;
 pub mod hasync;
+pub mod hasync_v2;
 pub mod logview;
 pub mod mgmt;
 pub mod migrate;

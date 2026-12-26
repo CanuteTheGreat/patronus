@@ -146,6 +146,16 @@ impl HaPort for SystemHa {
     async fn leave_maintenance(&self, store: &ConfigStore) -> Result<(), String> {
         self.maint(store, false).await
     }
+    async fn selftest(&self, store: &ConfigStore) -> Option<Vec<String>> {
+        let s = crate::ha_sync::sync_settings(store).await.ok()?;
+        if !(s.v2 && s.accept) {
+            return None;
+        }
+        let t = crate::ha_sync::run_selftest(store, &crate::ha_sync::SysEnv, "update")
+            .await
+            .ok()?;
+        Some(failing_checks(&t))
+    }
 }
 
 impl SystemHa {
@@ -183,6 +193,16 @@ impl SystemHa {
                 .map_err(|e| e.to_string())
         }
     }
+}
+
+/// The required checks of a self-test report that failed, as one line each, without the
+/// configuration-equals-owner check (see [`HaPort::selftest`]).
+pub fn failing_checks(t: &crate::ha_sync::SelfTest) -> Vec<String> {
+    t.checks
+        .iter()
+        .filter(|c| !c.ok && c.required && c.name != "configuration")
+        .map(|c| format!("{}: {}", c.name, c.detail))
+        .collect()
 }
 
 #[cfg(test)]

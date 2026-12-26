@@ -180,9 +180,35 @@ mod built {
                 "name": x.name, "label": x.label, "enabled": s.sections.iter().any(|n| n == x.name)
             })).collect::<Vec<_>>(),
             "status": st,
+            "v2": ha_sync::v2_status(store).await.ok(),
             "own_pin": crate::state::ha_sync::own_pin(&state).await,
         }))
         .into_response()
+    }
+
+    /// GET /api/ha/sync/selftest -- this node's last self-test report, what it holds (generation, hash) and the
+    /// schema window it reads. The source reads it with its operator key.
+    async fn sync_selftest(State(state): State<AppState>) -> Response {
+        use patronus_config::hasync_v2;
+        match patronus_network::ha_sync::v2_status(&state.config_store).await {
+            Ok(mut v) => {
+                v["schema"] = serde_json::json!({"oldest": hasync_v2::SCHEMA_OLDEST, "newest": hasync_v2::SCHEMA});
+                v["version"] = serde_json::json!(env!("CARGO_PKG_VERSION"));
+                Json(v).into_response()
+            }
+            Err(e) => err(anyhow::anyhow!("{e}")),
+        }
+    }
+
+    /// POST /api/ha/sync/selftest (admins) -- run the self-test now.
+    async fn sync_selftest_run(
+        State(state): State<AppState>,
+        _admin: crate::auth::AdminUser,
+    ) -> Response {
+        match crate::state::ha_sync::selftest_now(&state.config_store, "manual").await {
+            Ok(t) => Json(t).into_response(),
+            Err(e) => err(e),
+        }
     }
 
     /// PUT /api/ha/sync/settings (admins; the API key is write-only)
@@ -227,8 +253,24 @@ mod built {
                 .into_response();
         }
         match crate::state::ha_sync::receive(&state, &body).await {
-            Ok(m) => Json(json!({"ok": true, "message": m})).into_response(),
+            Ok(m) => {
+                // v2: the answer carries what this node now holds and its self-test, so the source
+                // shows "in sync at generation N" without a second request
+                let store = &state.config_store;
+                Json(json!({
+                    "ok": true,
+                    "message": m,
+                    "applied": patronus_network::ha_sync::applied(store).await.ok().flatten(),
+                    "selftest": patronus_network::ha_sync::last_selftest(store).await.ok().flatten(),
+                }))
+                .into_response()
+            }
             Err(e) => {
+                // a refusal that is part of the protocol (schema window, older generation, missing role)
+                if let Some(r) = e.downcast_ref::<crate::state::ha_sync::SyncRefusal>() {
+                    let st = StatusCode::from_u16(r.status).unwrap_or(StatusCode::CONFLICT);
+                    return (st, Json(r.body.clone())).into_response();
+                }
                 let m = e.to_string();
                 let code = if m.contains("does not accept") || m.contains("itself a sync source") {
                     StatusCode::FORBIDDEN
@@ -333,6 +375,10 @@ mod built {
                 post(sync_receive).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
             )
             .route("/ha/sync/history", get(sync_history))
+            .route(
+                "/ha/sync/selftest",
+                get(sync_selftest).post(sync_selftest_run),
+            )
             .route("/ha/update-mark", get(update_mark))
             .route("/ha/vips", post(add_vip))
             .route("/ha/vips/:id", put(put_vip).delete(del_vip))
