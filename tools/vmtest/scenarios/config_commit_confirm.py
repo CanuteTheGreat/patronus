@@ -79,8 +79,14 @@ def define(args):
 
         def start_probe_listener():
             """A TCP listener on the firewall's LAN side for the client to probe (the rule under test drops this port)."""
-            fw_.succeed(f"(setsid python3 -m http.server {PROBE_PORT} --bind {FW} >/dev/null 2>&1 </dev/null &) ; sleep 1", timeout=30)
-            fw_.wait_until(lambda: fw_.execute(f"nc -z -w 2 {FW} {PROBE_PORT}")[0] == 0, 30, 2, "probe listener")
+            # the firewall image has python (portage) but not necessarily nc: check the listener with python too
+            up = (f"python3 -c 'import socket; socket.create_connection((\"{FW}\", {PROBE_PORT}), 3)'")
+            fw_.execute(f"(cd /tmp && setsid python3 -m http.server {PROBE_PORT} --bind {FW} >/tmp/vmt-probe.log 2>&1 </dev/null &)", timeout=30)
+            try:
+                fw_.wait_until(lambda: fw_.execute(up)[0] == 0, 30, 2, "probe listener")
+            except Exception:
+                _, diag = fw_.execute("command -v python3 setsid nc; ss -ltn 2>&1 | head -20; cat /tmp/vmt-probe.log 2>&1 | tail -5")
+                raise RuntimeError(f"probe listener did not come up: {diag[-600:]}")
 
         def locked_out(what):
             cli_.wait_until_fails(probe, 45, 2)
