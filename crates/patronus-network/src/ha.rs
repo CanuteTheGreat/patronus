@@ -933,12 +933,20 @@ pub fn render_notify() -> String {
 # {marker} (HA). keepalived calls: ha-notify.sh GROUP|INSTANCE NAME STATE PRIORITY
 STATE=\"$3\"
 NAME=\"$2\"
+# every call is recorded with its own wall-clock time, so a WAN that goes down is always
+# attributable to the notify that did it
+NLOG=/run/patronus/ha-notify.log
+mkdir -p /run/patronus
+printf '%s notify inst=%s state=%s prio=%s pid=%s\\n' \"$(date +%s.%N)\" \"$NAME\" \"$STATE\" \"$4\" \"$$\" >> \"$NLOG\" 2>/dev/null
 # WAN exclusivity (ha-fence): any role but MASTER takes the shared-MAC WAN down FIRST, before
 # anything else runs; the controller then decides whether it may come back up
 FENCE={fence_conf}
 if [ \"$STATE\" != MASTER ] && [ -r \"$FENCE\" ]; then
     WAN=$(sed -n 's/^wan_dev=//p' \"$FENCE\")
-    [ -n \"$WAN\" ] && ip link set dev \"$WAN\" down
+    if [ -n \"$WAN\" ]; then
+        printf '%s notify-link-down inst=%s state=%s dev=%s pid=%s\\n' \"$(date +%s.%N)\" \"$NAME\" \"$STATE\" \"$WAN\" \"$$\" >> \"$NLOG\" 2>/dev/null
+        ip link set dev \"$WAN\" down
+    fi
 fi
 DIR=/run/patronus
 mkdir -p \"$DIR\"
