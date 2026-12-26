@@ -54,11 +54,17 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
 fi
 [ -n "$LOGGED_IN" ] && { docker logout git.canutethegreat.com >/dev/null 2>&1 || true; }
 
-C=${NETLAB_NAME:-netlab-lan-$INIT-${GITHUB_RUN_ID:-local}-$$}
+# The name must be unique across the whole docker daemon, not just this job: the shards of one
+# run share the daemon (sibling containers) and GITHUB_RUN_ID, and $$ is deterministic inside a
+# fresh job container, so shards 1 and 5 of run 10561 both chose netlab-lan-systemd-61512-1428;
+# shard 1's failed `docker run` then force-removed shard 5's live container in its EXIT trap
+# (shard 5 reported rc 137 as a "hang"). So: a random suffix, and only remove what we created.
+C=${NETLAB_NAME:-netlab-lan-$INIT-${GITHUB_RUN_ID:-local}-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')}
 OUT=$(mktemp -d)
+CREATED=
 cleanup() {
   # NETLAB_KEEP=1 leaves the container up for debugging (docker exec -it $C bash)
-  if [ -n "${NETLAB_KEEP:-}" ]; then echo "--- kept container $C"; else docker rm -f -v "$C" >/dev/null 2>&1 || true; fi
+  if [ -n "${NETLAB_KEEP:-}" ]; then echo "--- kept container $C"; elif [ -n "$CREATED" ]; then docker rm -f -v "$C" >/dev/null 2>&1 || true; fi
   rm -rf "$OUT"
 }
 trap cleanup EXIT
@@ -76,6 +82,7 @@ if [ "$INIT" = systemd ]; then
   # cgroup namespace (never hand it the host's tree) and remount that
   # namespace's view read-write (CAP_SYS_ADMIN + apparmor=unconfined, still
   # not --privileged) before exec'ing systemd as PID 1.
+  CREATED=1
   docker run -d --name "$C" "${COMMON[@]}" --cgroupns=private \
     --tmpfs /run --tmpfs /run/lock -e container=docker "$IMAGE" \
     /bin/sh -c 'mount -o remount,rw /sys/fs/cgroup 2>/dev/null \
@@ -89,6 +96,7 @@ if [ "$INIT" = systemd ]; then
 else
   # --init: a real PID 1 reaps the daemons OpenRC stops; under a bare
   # `sleep` they stay zombies and start-stop-daemon reports "refused to stop".
+  CREATED=1
   docker run -d --init --name "$C" "${COMMON[@]}" "$IMAGE" sleep infinity >/dev/null
 fi
 docker exec "$C" mkdir -p /t
