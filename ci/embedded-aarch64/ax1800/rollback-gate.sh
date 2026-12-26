@@ -220,6 +220,11 @@ ssh_settled() { ok=0; t0=$(date +%s); while [ "$ok" -lt 3 ]; do
 RT() { n=0; while :; do out=$(R "$@" 2>&1); rc=$?; [ "$rc" != 255 ] && { printf '%s' "$out"; return "$rc"; }
     n=$((n+1)); [ "$n" -ge "${RT_TRIES:-8}" ] && { printf '%s' "$out"; return 255; }; sleep "${RT_GAP:-10}"; done; }
 # --- end ssh-retry
+# patronus-update takes a lock; a run cut by an ssh reset (rc 255, retried by RT) or the service's own run can still hold it for a while under TCG
+# (run 10616: "another update run is active"). Wait for the lock and ask again; only that message is retried, every assertion on the result stays.
+RTL() { n=0; while :; do out=$(RT "$@" 2>&1); rc=$?
+    case "$out" in *"another update run is active"*) n=$((n+1)); [ "$n" -ge "${RTL_TRIES:-12}" ] && break; sleep "${RTL_GAP:-20}";; *) break;; esac; done
+  printf '%s' "$out"; return "$rc"; }
 # guest state through ssh
 gstate() { R '/usr/sbin/patronus-guard status --json' 2>/dev/null; }
 wait_guard() { # pattern: until the guest's guard status JSON matches
@@ -334,11 +339,11 @@ chmod +x /tmp/fk/guard'
     t1=$(date +%s); until case "$(R 'rc-service patronus-update status 2>&1 || systemctl is-active patronus-update 2>&1')" in *started*|*active*) true;; *) false;; esac; do [ $(( $(date +%s) - t1 )) -gt 180 ] && break; sleep 5; done
     case "$(R 'rc-service patronus-update status 2>&1 || systemctl is-active patronus-update 2>&1')" in *started*|*active*) pass "updater: the service is running";; *) fail "updater: service not running";; esac
     : > "$W/uhttp.log"
-    o=$(RT "$UENV patronus-update install --all-series" 2>&1); rc=$?
+    o=$(RTL "$UENV patronus-update install --all-series" 2>&1); rc=$?
     [ $rc != 0 ] && case "$o" in *"not the release key"*) true;; *) false;; esac && pass "updater in QEMU: an index signed by a foreign key is refused" || fail "foreign-signed index: rc=$rc $o"
     case "$(cat "$W/uhttp.log")" in *.tar*) fail "an image was requested after a bad index signature";; *) pass "updater in QEMU: no image requested after a bad index signature";; esac
     userve ud1
-    o=$(RT "$UENV patronus-update install --all-series" 2>&1); rc=$?
+    o=$(RTL "$UENV patronus-update install --all-series" 2>&1); rc=$?
     if [ $rc = 0 ] && R 'test -f /data/.upgrade/ready'; then
       pass "updater in QEMU: newer signed image fetched, verified (gpgv, sha256, patronus-flash check) and staged: $(echo "$o" | tail -1 | cut -c1-120)"
       [ "$(ustat last_result)" = updated ] && [ "$(ustat to_version)" = 98.0.0 ] && pass "updater: status.json says updated to 98.0.0" || fail "status.json: $(R cat /var/lib/patronus/update/status.json)"
