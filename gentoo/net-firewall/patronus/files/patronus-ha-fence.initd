@@ -39,7 +39,12 @@ start_pre() {
     test -r /etc/patronus/ha-fence.conf
 }
 
+# Forwarding is switched off BEFORE the WAN link goes down: with the WAN default route gone and forwarding still on, a client packet
+# leaves by the standby uplink, is masqueraded to this member's own address, and that [UNREPLIED] conntrack entry is synced to the new
+# master, where it keeps one long-lived flow of the client dead for as long as the client keeps sending (r16).
 stop_pre() {
+    echo 0 >/proc/sys/net/ipv4/ip_forward || true
+    echo 0 >/proc/sys/net/ipv6/conf/all/forwarding || true
     ip link set dev "$(sed -n 's/^wan_dev=//p' /etc/patronus/ha-fence.conf)" down
 }
 

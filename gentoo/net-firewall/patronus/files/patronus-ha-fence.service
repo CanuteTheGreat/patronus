@@ -6,6 +6,6 @@ ConditionPathExists=/etc/patronus/ha-fence.conf
 [Service]
 Type=simple
 ExecStart=/usr/bin/patronus ha-fence run
-ExecStopPost=/bin/sh -ec 'ip link set dev "$(sed -n "s/^wan_dev=//p" /etc/patronus/ha-fence.conf)" down'
+ExecStopPost=/bin/sh -ec 'echo 0 >/proc/sys/net/ipv4/ip_forward || true; echo 0 >/proc/sys/net/ipv6/conf/all/forwarding || true; ip link set dev "$(sed -n "s/^wan_dev=//p" /etc/patronus/ha-fence.conf)" down'
 Restart=on-failure
 RestartSec=1
