@@ -87,6 +87,16 @@ what it does today: it stays manual (**None**) until its owner chooses; an updat
 **No downgrade.** Changing to a track whose newest version is older than the installed one never downgrades: the machine
 stays where it is until that track passes the installed version, and the page says so.
 
+**No downgrade, also in Portage itself.** The track's masks never hide the installed version and a floor
+(`/etc/portage/package.mask/patronus-floor`) hides everything older than it, so a hand-run `emerge -avuUND @world` on a track that
+offers nothing newer leaves Patronus where it is. Without the floor Portage takes an older ebuild of the overlay (its USE flags differ from
+the image's own ebuild, so `--newuse` wants it) and plans a downgrade, or stops on that ebuild's REQUIRED_USE (run 61729, 2026-12-26). The track hides
+builds by release series with version wildcards (`=net-firewall/patronus-0.2.0_p*`), and a hook Portage runs after every sync of the overlay
+(`/etc/portage/repo.postsync.d/50-patronus-channel`) renews the files, so a build a hand-run `emerge --sync` brings in is
+covered at once. The automatic rollback unmasks the one saved version for the length of its merge (`package.unmask/patronus-rollback`).
+`ci/check-overlay-resolves.py` (every ebuild of the overlay holds its REQUIRED_USE with the image's USE on every track) and
+`ci/test-overlay-resolves.sh` (real Portage and the real `patronus-cli`: every track from every installed state resolves, never a downgrade) keep this true.
+
 **The policy holds in Portage itself.** On the standard tier the setting is written as masks
 (`/etc/portage/package.mask/patronus-policy`, marked "managed by Patronus"): In-series masks every version from the next
 series up, None masks everything newer than the installed version, so a hand-run `emerge -uDN @world` respects the setting
@@ -195,7 +205,8 @@ product site's download section; the signing key is `keys/release-signing.asc` i
   `git://`, `file:///`) or `rsync://` URL, for example a local copy on an offline network. The optional binary
   package host is added as a Portage binrepo; without one Patronus is built from source on the device. Saving the
   card (and every check/apply) writes `repos.conf/patronus.conf`, `package.accept_keywords/patronus-channel`,
-  `package.mask/patronus-channel(-prerelease)` and `binrepos.conf/patronus.conf` under `/etc/portage`, each
+  `package.mask/patronus-channel(-prerelease)`, `package.mask/patronus-floor`, `package.unmask/patronus-channel`,
+  `repo.postsync.d/50-patronus-channel` and `binrepos.conf/patronus.conf` under `/etc/portage`, each
   marked "managed by Patronus"; nothing else in `/etc/portage` is changed.
 * With the update policy **None** (the default of an existing system) Patronus never updates itself on a timer and never
   contacts a Patronus server on its own (see [PRIVACY.md](PRIVACY.md)): only **Check** syncs the overlay mirror. With another policy a full

@@ -127,6 +127,8 @@ PY
   # the ebuild: the image template with the published marker
   { echo "# payload-src: $src"; sed -e 's/^PATRONUS_PAYLOAD_PUBLISHED=""/PATRONUS_PAYLOAD_PUBLISHED="1"/' "$TEMPLATE"; } > "$eb"
   grep -q '^PATRONUS_PAYLOAD_PUBLISHED="1"' "$eb" || { echo "template lost its PATRONUS_PAYLOAD_PUBLISHED marker"; exit 1; }
+  # the cheap resolution check: the template and every ebuild of gentoo/ must hold their REQUIRED_USE with the image's own USE on every track
+  python3 -I ci/check-overlay-resolves.py || { echo "an ebuild of the overlay would not resolve with the image's USE (see above): not publishing"; exit 1; }
   # overlay commit: fetch the tip, add ebuild + Manifest lines, prune, push (fast-forward only; retry when someone pushed meanwhile)
   chmod 600 "$kf"; printf '%s\n' "$OVERLAY_DEPLOY_KEY" > "$kf"
   export GIT_SSH_COMMAND="ssh -i $kf -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"

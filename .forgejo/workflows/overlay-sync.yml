@@ -33,6 +33,9 @@ jobs:
           ref: main
           fetch-depth: 1
 
+      - name: Every ebuild resolves with the image's USE on every track (CI run 61729 hit a plain release ebuild whose default USE could not be satisfied)
+        run: python3 -I ci/check-overlay-resolves.py
+
       - name: Build the filtered tree and fast-forward the overlay repository
         env:
           OVERLAY_DEPLOY_KEY: ${{ secrets.OVERLAY_DEPLOY_KEY }}

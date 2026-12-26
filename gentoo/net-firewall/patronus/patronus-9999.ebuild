@@ -27,7 +27,7 @@ IUSE="
 	dashboard
 	+nftables iptables
 	+dhcp +dns +unbound bind dnsmasq kea +ntp gps
-	+vpn wireguard openvpn ipsec
+	+vpn +wireguard openvpn ipsec
 	+multiwan
 	ha
 	+monitoring prometheus netflow collectd

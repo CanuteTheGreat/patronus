@@ -1,0 +1,11 @@
+# Patronus overlay: versions below the first published build are never an update target.
+#
+# Every installed system carries a published build (0.2.0_p<stamp>: the images and the payload ebuilds the binhost serves). The plain release
+# ebuilds 0.1.0 and 0.2.0 sort BELOW every build, have different IUSE than the image's own ebuild, and are source builds. When an update track hides the
+# published builds (stable and testing hide them), Portage's `--newuse`/`--changed-use` (`emerge -avuUND @world`) used to take such an ebuild for the
+# installed one: a REQUIRED_USE failure, or - once that was fixed - a silent downgrade to a source build (CI run 61729, 2026-12-26). The track files
+# written by `patronus update configure` now keep installed systems from going back (package.mask/patronus-floor), but a system that still runs
+# an older patronus-cli keeps writing the old, stale masks until it has taken one update, and this overlay line protects it from its next sync on.
+#
+# Somebody who really wants a plain release builds it by unmasking it: package.unmask  =net-firewall/patronus-0.2.0
+<net-firewall/patronus-0.2.0_p0

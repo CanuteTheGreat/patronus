@@ -2184,6 +2184,9 @@ impl<'a> Engine<'a> {
         let pkgdir = pkgdir
             .map(Path::to_path_buf)
             .unwrap_or_else(|| self.paths.rollback_dir());
+        // The way back is OLDER than what is installed: the floor (and a channel that hides daily builds) would make
+        // Portage refuse it ("masked by: package.mask"). The one version is unmasked for the length of the merge.
+        let unmasked = crate::update_channel::rollback_unmask_write(&self.portage, &j.from).is_ok();
         let o = self.runner.run(
             &[
                 "emerge",
@@ -2202,6 +2205,9 @@ impl<'a> Engine<'a> {
                 ..Default::default()
             },
         );
+        if unmasked {
+            crate::update_channel::rollback_unmask_clear(&self.portage);
+        }
         if !o.ok() {
             return Err(format!("emerge --usepkgonly {atom}: {}", o.tail(3)));
         }
@@ -3061,6 +3067,7 @@ mod tests {
         let state = std::sync::Arc::new(Mutex::new(String::new())); // installed version as the machine sees it
         let _ = &state;
         let (vdb2, s2) = (vdb.clone(), s.clone());
+        let etc2 = w.dir.path().join("etc/portage");
         std::sync::Arc::new(Fake {
             calls: Mutex::new(vec![]),
             f: Box::new(move |a, o| {
@@ -3121,6 +3128,15 @@ mod tests {
                         let last = a.last().unwrap();
                         if a.contains(&"--usepkgonly") {
                             let to = last.rsplit_once("patronus-").unwrap().1;
+                            // Portage refuses an atom the floor/channel masks hide: the one version must be unmasked now
+                            let un = std::fs::read_to_string(etc2.join("package.unmask/patronus-rollback"))
+                                .unwrap_or_default();
+                            if !un.contains(&format!("={PACKAGE}-{to}\n")) {
+                                return Out {
+                                    rc: 1,
+                                    text: format!("!!! All ebuilds that could satisfy \"{last}\" have been masked."),
+                                };
+                            }
                             swap(to);
                             ok("restored")
                         } else if last.starts_with("=net-firewall/patronus-") {
@@ -3325,6 +3341,12 @@ mod tests {
             "0.3.1"
         );
         assert!(f.called("--usepkgonly"));
+        // the unmask that let the older version in is gone again
+        assert!(!w
+            .dir
+            .path()
+            .join("etc/portage/package.unmask/patronus-rollback")
+            .exists());
         assert!(!f.called("reboot") && !f.called("shutdown"));
         assert!(Journal::load(&w.paths).is_none());
     }
