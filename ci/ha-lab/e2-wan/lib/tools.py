@@ -61,6 +61,8 @@ def probe(out, d4, d6, pps=50):
         if now >= nxt:
             pkt = struct.pack("!Id", seq, now)
             for fam, s, dst in ((4, s4, (d4, PORT)), (6, s6, (d6, PORT, 0, 0))):
+                if fam == 6 and d6 == "-":
+                    continue
                 try:
                     s.sendto(pkt, dst)
                 except OSError:
@@ -92,6 +94,135 @@ def probe(out, d4, d6, pps=50):
             import os
             os.replace(tmp, out + ".status")
     json.dump({"sent": sent, "got": got}, open(out, "w"))
+
+
+TCPPORT = 7778
+
+
+def tcpecho(out, addr):
+    ls = socket.socket()
+    ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    ls.bind((addr, TCPPORT))
+    ls.listen(8)
+    ls.settimeout(0.2)
+    conns = []
+    while not STOP:
+        try:
+            c, _ = ls.accept()
+            c.setblocking(False)
+            conns.append(c)
+        except OSError:
+            pass
+        for c in list(conns):
+            try:
+                d = c.recv(4096)
+                if d:
+                    c.send(d)
+                else:
+                    conns.remove(c)
+            except BlockingIOError:
+                pass
+            except OSError:
+                conns.remove(c)
+        time.sleep(0.002)
+
+
+def tcpprobe(out, dst, pps=50):
+    """one long-lived TCP connection, a 16-byte record every 20 ms, echoed back"""
+    s = socket.socket()
+    s.settimeout(5)
+    s.connect((dst, TCPPORT))
+    s.setblocking(False)
+    sent, got, buf, seq = [], [], b"", 0
+    nxt = time.time()
+    st = {"last_reply": None}
+    while not STOP:
+        now = time.time()
+        if now >= nxt:
+            try:
+                s.send(struct.pack("!Id", seq, now))
+            except OSError:
+                pass
+            sent.append((seq, now))
+            seq += 1
+            nxt += 1.0 / pps
+        r, _, _ = select.select([s], [], [], max(0, min(0.005, nxt - time.time())))
+        if r:
+            try:
+                d = s.recv(4096)
+            except (BlockingIOError, OSError):
+                d = b""
+            buf += d
+            while len(buf) >= 12:
+                q, ts = struct.unpack("!Id", buf[:12])
+                buf = buf[12:]
+                got.append((q, time.time()))
+    json.dump({"sent": sent, "got": got}, open(out, "w"))
+
+
+def icmpprobe(out, dst, pps=50):
+    """ICMP echo flow like ping, but it keeps going through send errors (iputils ping gives up on some of them)"""
+    s = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)
+    s.setblocking(False)
+    ident = 0x4242
+
+    def csum(b):
+        if len(b) % 2:
+            b += b"\0"
+        t = sum(struct.unpack("!%dH" % (len(b) // 2), b))
+        t = (t >> 16) + (t & 0xFFFF)
+        t += t >> 16
+        return ~t & 0xFFFF
+    sent, got, seq = [], [], 0
+    nxt = time.time()
+    while not STOP:
+        now = time.time()
+        if now >= nxt:
+            body = struct.pack("!d", now) + b"x" * 16
+            hdr = struct.pack("!BBHHH", 8, 0, 0, ident, seq & 0xFFFF)
+            pkt = struct.pack("!BBHHH", 8, 0, csum(hdr + body), ident, seq & 0xFFFF) + body
+            try:
+                s.sendto(pkt, (dst, 0))
+            except OSError:
+                pass
+            sent.append((seq, now))
+            seq += 1
+            nxt += 1.0 / pps
+        r, _, _ = select.select([s], [], [], max(0, min(0.005, nxt - time.time())))
+        if r:
+            try:
+                d, a = s.recvfrom(2048)
+            except OSError:
+                continue
+            ihl = (d[0] & 0xF) * 4
+            if d[ihl] == 0 and struct.unpack("!H", d[ihl + 4:ihl + 6])[0] == ident:
+                got.append((struct.unpack("!H", d[ihl + 6:ihl + 8])[0], time.time()))
+    json.dump({"sent": sent, "got": got}, open(out, "w"))
+
+
+def sniff4(out, iface):
+    """every IPv4 packet the member sends out of its WAN: (proto, time, src, dst, dport)"""
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+    s.bind((iface, 0))
+    log = []
+    while not STOP:
+        r, _, _ = select.select([s], [], [], 0.2)
+        if not r:
+            continue
+        try:
+            d, addr = s.recvfrom(2048)
+        except OSError:
+            time.sleep(0.005)
+            continue
+        now = time.time()
+        if addr[2] != 4 or struct.unpack("!H", d[12:14])[0] != 0x0800:
+            continue
+        proto = d[23]
+        src, dst = socket.inet_ntoa(d[26:30]), socket.inet_ntoa(d[30:34])
+        dport = struct.unpack("!H", d[36:38])[0] if proto in (6, 17) else 0
+        if dst == "203.0.113.7":
+            log.append((proto, now, src, dst, dport))
+    json.dump(log, open(out, "w"))
 
 
 def sniff(out, iface):
@@ -129,3 +260,11 @@ if __name__ == "__main__":
         probe(sys.argv[2], sys.argv[3], sys.argv[4])
     elif cmd == "sniff":
         sniff(sys.argv[2], sys.argv[3])
+    elif cmd == "sniff4":
+        sniff4(sys.argv[2], sys.argv[3])
+    elif cmd == "icmpprobe":
+        icmpprobe(sys.argv[2], sys.argv[3])
+    elif cmd == "tcpecho":
+        tcpecho(sys.argv[2], sys.argv[3])
+    elif cmd == "tcpprobe":
+        tcpprobe(sys.argv[2], sys.argv[3])

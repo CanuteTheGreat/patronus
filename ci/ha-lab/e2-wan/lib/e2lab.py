@@ -308,7 +308,16 @@ def summarize(results):
     return out
 
 
-def matrix(work, outdir, runs, workers, only=None, quick=False):
+def load_all(outdir):
+    rs = []
+    for root, _, files in os.walk(outdir + "/evidence"):
+        for f in files:
+            if f.startswith("run-") and f.endswith(".json"):
+                rs.append(json.load(open(os.path.join(root, f))))
+    return rs
+
+
+def matrix(work, outdir, runs, workers, only=None, quick=False, shard=None):
     os.makedirs(outdir + "/evidence", exist_ok=True)
     golden(work)
     jobs = []
@@ -319,6 +328,11 @@ def matrix(work, outdir, runs, workers, only=None, quick=False):
             n = runs if a != "current-cold" else runs
             for i in range(n):
                 jobs.append((v, a, i))
+    jobs.sort()
+    if shard:
+        jobs = [j for k, j in enumerate(jobs) if k % shard[1] == shard[0]]
+    # resume: a finished run is never repeated
+    jobs = [j for j in jobs if not os.path.exists("%s/evidence/%s/%s/run-%03d.json" % (outdir, j[0], j[1], j[2]))]
     random.Random(7).shuffle(jobs)  # interleave so host-load drift hits all arms alike
     results = []
     free = list(range(1, workers + 1))
@@ -344,7 +358,7 @@ def matrix(work, outdir, runs, workers, only=None, quick=False):
 
     with ThreadPoolExecutor(workers) as ex:
         list(ex.map(work_item, jobs))
-    json.dump(summarize(results), open(outdir + "/summary.json", "w"), indent=1)
+    json.dump(summarize(load_all(outdir)), open(outdir + "/summary.json", "w"), indent=1)
     return results
 
 
@@ -363,4 +377,8 @@ if __name__ == "__main__":
             w = int(sys.argv[sys.argv.index("--workers") + 1])
         if "--variants" in sys.argv:
             only = sys.argv[sys.argv.index("--variants") + 1].split(",")
-        matrix(work, sys.argv[3], int(sys.argv[4]), w, only)
+        shard = None
+        if "--shard" in sys.argv:
+            i, n = sys.argv[sys.argv.index("--shard") + 1].split("/")
+            shard = (int(i), int(n))
+        matrix(work, sys.argv[3], int(sys.argv[4]), w, only, shard=shard)
