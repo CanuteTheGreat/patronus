@@ -977,8 +977,16 @@ mod tests {
         assert_eq!(v["state"], "open", "{v}");
         assert_eq!(v["resolved"], "127.0.0.1");
         drop(l);
-        let v = tcp_test(&json!({"host":"127.0.0.1","port":port,"rate_limit":600})).unwrap();
-        assert_eq!(v["state"], "closed", "{v}");
+        // The freed port can be handed to another test of this process at once (run 61606 found it open again): a port nobody
+        // listens on must be found, so try a few fresh ones; a tcp_test that never says "closed" still fails.
+        let closed = (0..20).any(|_| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            drop(l);
+            let v = tcp_test(&json!({"host":"127.0.0.1","port":port,"rate_limit":600})).unwrap();
+            v["state"] == "closed"
+        });
+        assert!(closed, "no freed port was ever reported closed");
         for bad in [
             json!({"host":"127.0.0.1"}),
             json!({"host":"127.0.0.1","port":0}),
