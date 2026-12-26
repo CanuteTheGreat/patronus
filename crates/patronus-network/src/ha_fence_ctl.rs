@@ -1626,6 +1626,9 @@ pub fn run(conf: Conf) -> Result<(), String> {
                     quiet.saw_frame(now);
                     sniffer = Sniffer::open(&conf.wan_dev, &conf.wan_mac);
                     sh(&conf.wan_up_cmd);
+                    // the owner's own link-local address is not a router while the pair is healthy (clients advertise-by-address only the shared one):
+                    // withdraw what an RA daemon starting now may announce from it
+                    crate::ha_ndisc::withdraw_repeated(conf.lan_dev.clone());
                 }
                 Action::Renew { owner, l2, vrrp } => {
                     // r16: ARP and neighbour advertisements leave only while `l2` is renewed (the old owner confirmed quiet). Say when it
@@ -1949,6 +1952,24 @@ mod tests {
         );
     }
 
+    /// Dec 26 (house run 2): every place a member stops being (or starts as) the router withdraws its own link-local address with a
+    /// Router Lifetime 0 RA as well as the NA: the demotion, the controller start (stop, maintenance, enable), and the promotion.
+    #[test]
+    fn demotion_start_and_promotion_all_withdraw_the_own_link_local_address() {
+        let all = include_str!("ha_fence_ctl.rs");
+        let src = &all[..all.find("#[cfg(test)]").expect("test module")];
+        let calls = src
+            .matches("crate::ha_ndisc::withdraw_repeated(conf.lan_dev.clone())")
+            .count();
+        assert_eq!(calls, 3, "start path, WanDown, WanUp");
+        let up = src.find("Action::WanUp => {").expect("WanUp arm");
+        let end = src[up..].find("Action::Renew").expect("next arm") + up;
+        assert!(
+            src[up..end].contains("withdraw_repeated"),
+            "promotion withdraws too"
+        );
+    }
+
     /// r16 (failback leaves long-lived NAT'd flows dead): forwarding stops BEFORE the WAN link goes down.
     #[test]
     fn giving_up_the_wan_stops_forwarding_first() {
@@ -1987,6 +2008,11 @@ mod tests {
                     "{name}: {key} must be written before the link goes down"
                 );
             }
+            // Dec 26: a plain stop has no controller left to tell the LAN, so the stop hook sends the Router Lifetime 0 advertisement itself
+            assert!(
+                text.contains("ha-fence withdraw-ra --once --dev"),
+                "{name}: the stop hook withdraws the router advertisement"
+            );
         }
     }
 

@@ -46,6 +46,9 @@ stop_pre() {
     echo 0 >/proc/sys/net/ipv4/ip_forward || true
     echo 0 >/proc/sys/net/ipv6/conf/all/forwarding || true
     ip link set dev "$(sed -n 's/^wan_dev=//p' /etc/patronus/ha-fence.conf)" down
+    # clients that handle router advertisements in user space (NetworkManager, systemd-networkd) drop this member as a router only on a
+    # Router Lifetime 0 advertisement: say it once now (the controller repeats it when it runs; a plain stop has no controller left)
+    patronus ha-fence withdraw-ra --once --dev "$(sed -n 's/^lan_dev=//p' /etc/patronus/ha-fence.conf)" >/dev/null 2>&1 || true
 }
 
 stop_post() {
