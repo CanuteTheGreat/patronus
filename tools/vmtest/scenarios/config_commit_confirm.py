@@ -78,7 +78,7 @@ def define(args):
         def locked_out(what):
             # evidence first: where the rule sits in the input chain (a failing ping then explains itself)
             _, chain = fw_.execute("nft -a list chain inet patronus input | grep -n -E 'icmp|vmt-lockout' | cut -c1-110")
-            m.note(f"input-chain-{what}", True, chain[-450:])
+            m.note(f"input-chain-{what}", True, " ; ".join(chain.strip().splitlines())[-450:])
             cli_.wait_until_fails(ping, 45, 2)
             cli_.fail(ping)
             fw_.succeed("nft list ruleset | grep -F vmt-lockout >/dev/null")
@@ -146,6 +146,7 @@ def define(args):
         access_back("web-restarted-while-pending", 240)
 
         m.phase("4. power cut while pending")
+        login()                           # the web restart of phase 3 dropped the session (they live in the process)
         arm(1)
         locked_out("on-trial-4")
         fw_.crash()
