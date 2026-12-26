@@ -77,6 +77,9 @@ jobs:
 
   commit-confirm:
     name: commit-confirm lane (${{ matrix.init }} ISO, KVM)
+    # not on push: like the OpenWrt lane above, a push must not test a fix against the daily ISO built BEFORE it landed (the 2026-12-26
+    # ping-block fix is in the ISO only after the next nightly); scheduled and dispatched runs test the published image
+    if: github.event_name != 'push'
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 170  # was 120: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
