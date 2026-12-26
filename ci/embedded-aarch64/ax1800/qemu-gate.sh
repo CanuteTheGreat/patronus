@@ -477,8 +477,10 @@ gap_keys() { c=$(wapi https://127.0.0.1:$WEBP/api/device/ssh-keys); g=$(cat "$W/
   [ "$c" = 400 ] && has_all "$r" 'lock' || { echo "last root key: $c $r"; return 1; }
   R true || { echo "ssh lost"; return 1; }
   sqlite3 -version >/dev/null 2>&1 || return 0
-  R 'cp /var/lib/patronus/config.db /tmp/a.db' && scp -O -q "${SSHO[@]}" -P $SSHP root@127.0.0.1:/tmp/a.db "$W/a.db" && R 'rm -f /tmp/a.db'
-  a=$(sqlite3 "$W/a.db" "select action||':'||entity_type from audit_log where entity_type='ssh_key'"); has_all "$a" 'add:ssh_key' 'delete:ssh_key' 'delete-refused:ssh_key' || { echo "audit: $a"; return 1; }; }
+  # the config store is WAL (9eef4a628): recent rows live in config.db-wal until a checkpoint, so copy the db with its -wal/-shm
+  rm -rf "$W/dbx"; mkdir -p "$W/dbx"
+  R 'cd /var/lib/patronus && tar cf /tmp/a.tar config.db config.db-wal config.db-shm 2>/dev/null; test -s /tmp/a.tar' && scp -O -q "${SSHO[@]}" -P $SSHP root@127.0.0.1:/tmp/a.tar "$W/a.tar" && R 'rm -f /tmp/a.tar' && tar xf "$W/a.tar" -C "$W/dbx"
+  a=$(sqlite3 "$W/dbx/config.db" "select action||':'||entity_type from audit_log where entity_type='ssh_key'"); has_all "$a" 'add:ssh_key' 'delete:ssh_key' 'delete-refused:ssh_key' || { echo "audit: $a"; return 1; }; }
 # LEDs: QEMU has no /sys/class/leds: shown unavailable with the reason, a change is refused
 gap_leds() { c=$(wapi https://127.0.0.1:$WEBP/api/device/leds); g=$(cat "$W/api.json")
   [ "$c" = 200 ] && has_all "$g" '"available":false' '/sys/class/leds is empty' || { echo "leds: $c $g"; return 1; }
