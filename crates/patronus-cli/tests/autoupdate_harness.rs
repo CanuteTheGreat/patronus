@@ -784,6 +784,24 @@ async fn a_power_cut_in_the_merge_is_undone_from_the_kept_files_when_portage_can
 }
 
 #[tokio::test]
+async fn a_power_cut_in_the_merge_leaves_no_file_of_the_new_version_when_portage_reinstalls() {
+    let h = H::new("all").await;
+    h.no_zfs();
+    h.set(&[("update.safe_swap", "on")]).await;
+    let o = h.run(NIGHT, &[("FAKE_DIE_AT", "emerge_mid")]);
+    assert!(killed(&o), "{}", text(&o));
+    assert!(h.file("usr/bin/patronus-extra-0.4.0"));
+    // Portage can reinstall the old package, but its record of the cut merge is gone with the leftover directory
+    let o = h.run("2026-12-24 09:00", &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    h.assert_consistent("0.3.1");
+    assert!(
+        !h.file("usr/bin/patronus-extra-0.4.0"),
+        "a file only the new version has is removed"
+    );
+}
+
+#[tokio::test]
 async fn when_nothing_can_put_the_old_version_back_the_boot_environment_is_selected_and_the_machine_restarts(
 ) {
     let h = H::new("all").await;

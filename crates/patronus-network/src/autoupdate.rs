@@ -1429,6 +1429,16 @@ impl<'a> Engine<'a> {
                 .map(|x| format!("{x:02x}"))
                 .collect())
         };
+        // on disk before the record that vouches for them: a power cut must not leave a KEPT.json whose
+        // archives are still in the page cache
+        for p in [&tar, &vtar] {
+            std::fs::File::open(p)
+                .and_then(|f| f.sync_all())
+                .map_err(|e| format!("syncing {}: {e}", p.display()))?;
+        }
+        if let Ok(d) = std::fs::File::open(&dir) {
+            let _ = d.sync_all();
+        }
         let kept = serde_json::json!({
             "from": from.to_string(), "count": n,
             "files_sha256": sum(&tar)?, "vdb_sha256": sum(&vtar)?,
@@ -2607,6 +2617,29 @@ impl<'a> Engine<'a> {
                 "{} reinstalled from the copy made before the update",
                 j.from
             ));
+            // safe-swap: Portage reinstalls the old files but knows nothing of what the cut merge put down
+            // (its record was the leftover directory): a file only the new version has would stay for good
+            if !new_only.is_empty() {
+                let old = std::fs::read_to_string(
+                    self.paths
+                        .vdb
+                        .join("net-firewall")
+                        .join(format!("patronus-{}", j.from))
+                        .join("CONTENTS"),
+                )
+                .map(|c| contents_files(&c))
+                .unwrap_or_default();
+                let gone = new_only
+                    .iter()
+                    .filter(|f| !old.contains(f))
+                    .filter(|f| std::fs::remove_file(self.paths.root.join(f)).is_ok())
+                    .count();
+                if gone > 0 {
+                    did.push(format!(
+                        "{gone} file(s) only the new version had were removed"
+                    ));
+                }
+            }
         }
         let _ = self.sh(&["patronus-cli", "config", "merge"]);
         let svc = self.restart_services();

@@ -357,6 +357,11 @@ pub fn missing_roles(local: &Value, incoming: &Value) -> Vec<String> {
         .flat_map(|t| t.values())
     {
         for r in rows.as_array().into_iter().flatten() {
+            // a rule the product itself writes (the anti-lockout rule names @mgmt) exists on every node,
+            // whatever its interfaces are: it is not the operator's choice and cannot be assigned away
+            if r.get("origin").and_then(Value::as_str) == Some("system") {
+                continue;
+            }
             for c in INTERFACE_COLUMNS {
                 let Some(v) = r.get(*c).and_then(Value::as_str) else {
                     continue;
@@ -598,5 +603,14 @@ mod tests {
         );
         let ok = json!({"tables":{"nat_rules":[{"interface_in":"@lan"}]}});
         assert!(missing_roles(&local, &ok).is_empty());
+    }
+
+    #[test]
+    fn a_rule_the_product_writes_never_makes_a_role_missing() {
+        let local = json!({"tables":{"interfaces":[{"name":"eth7","role":"lan"}]}});
+        let doc = json!({"tables":{"firewall_rules":[
+            {"origin":"system","interface":"@mgmt"},
+            {"origin":"user","interface":"@opt5"}]}});
+        assert_eq!(missing_roles(&local, &doc), vec!["@opt5".to_string()]);
     }
 }

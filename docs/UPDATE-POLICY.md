@@ -292,6 +292,33 @@ identity, so a house device with a baked per-unit identity stays on policy None 
 Details, the privacy statement and what is and is not proven: [embedded-routers.md section 13](embedded-routers.md).
 <!-- END small routers -->
 
+## Updates that can always be undone (`update.safe_swap`, off by default)
+
+Without it nothing changes: a router without a ZFS root is not updated automatically ("no snapshot, no automatic update"),
+and with ZFS a boot environment is made before the update and the run goes back to it when the update fails.
+
+With `update.safe_swap = on` (store key, system settings):
+
+- **With ZFS** as before, plus: when Portage cannot put the old version back and the kept files do not work either, the
+  engine selects the boot environment (`patronus-be rollback`) and restarts the machine. What happens when a boot itself
+  fails is the existing boot-menu fallback (`patronus-grub-unattended`, kernel entries); this change adds no boot-time
+  rollback of its own and it is not part of its proof.
+- **Without ZFS** the update is still done, and the old version is never removed before the replacement is proven: the
+  binary package is fetched, Portage resolves it as installable here (`emerge --pretend --usepkgonly`), the files of the old
+  version (every file in its `CONTENTS`) and its package database entry are kept in
+  `/var/lib/patronus/autoupdate/rollback/` (tar archives synced to disk, with a SHA-256 record), and only then is the merge
+  started (from the proven binary package). A cut in the middle of the merge, or a failed health check, goes back through
+  Portage; when Portage refuses, the kept files are extracted after the checksum is verified and the files only the new
+  version installed are removed. The kept files stay until the next update replaces them.
+- **Standby self-test.** On an HA standby with sync v2 on, a failed required self-test after the install (see HA-MAINTENANCE.md)
+  counts as a regression: the update is rolled back. The "configuration equals" check is left out of this gate, because an
+  update's migrations change the store.
+
+Proof: `crates/patronus-cli/tests/autoupdate_harness.rs` (the real engine, killed at every step, fake Portage) and
+`ci/netlab/update-undo-test.sh` (the engine under the real OpenRC / systemd, killed from outside in the middle of the merge).
+The kill is a process-level power cut: everything the engine started dies at once and none of its clean-up runs, but the
+disk and its caches are not cut.
+
 ## Rolling back
 
 ### Configuration

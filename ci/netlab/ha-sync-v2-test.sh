@@ -229,7 +229,7 @@ sqlite3 /t/b/var/config.db "INSERT OR REPLACE INTO lan_settings (key,value,updat
 sqlite3 /var/lib/patronus/config.db "INSERT OR REPLACE INTO system_config (key,value,updated_at) VALUES ('general.hostname','alpha-local',1);"
 B_IFACES=$(db_b_all "select name,role from interfaces")
 B_LOCAL=$(db_b_all "select key,value from lan_settings where key like 'ha.%' and key not like 'ha.cfgsync.%'")
-B_USERS=$(db_b_all "select name from web_users")
+B_USERS=$(db_b_all "select username from web_users")
 want 200 3 PUT /api/ha/sync/settings '{"accept":true,"v2":true}'
 want 200 2 PUT /api/ha/sync/settings "{\"push\":true,\"v2\":true,\"api_key\":\"$KEY\",\"peer_pin\":\"$PIN_B\",\"peer_url\":\"https://192.168.50.3\",\"check_secs\":5,\"retry_secs\":10}"
 ok "v2 was off by default; now on at both nodes, pin and key set"
@@ -243,7 +243,7 @@ want 200 2 PUT /api/dhcp/settings '{"backend":"dnsmasq","ra_backend":"dnsmasq"}'
 want 201 2 POST /api/dhcp/pools '{"interface":"@opt1","range_start":"192.168.60.100","range_end":"192.168.60.150","lease_time":600,"domain":"lan.test"}'
 want 201 2 POST /api/dns/hosts '{"hostname":"nas","domain":"home.test","address":"192.168.60.5"}'
 b_has_all() {
-  [ "$(db_b "select count(*) from nat_rules where description='a-nat'")" -ge 1 ] \
+  [ "$(db_b "select count(*) from nat_rules where name='a-nat' or comment='a-nat'")" -ge 1 ] \
   && [ "$(db_b "select count(*) from firewall_aliases where name='websrv'")" = 1 ] \
   && [ "$(db_b "select count(*) from dhcp_pools")" -ge 1 ] \
   && [ "$(db_b "select count(*) from dns_host_overrides")" -ge 1 ] \
@@ -256,7 +256,7 @@ echo "=== 6. local values stay local"
 [ "$(db_b_all "select name,role from interfaces")" = "$B_IFACES" ] || fail "B's interfaces changed: $(db_b_all 'select name,role from interfaces')"
 [ "$(db_b_all "select key,value from lan_settings where key like 'ha.%' and key not like 'ha.cfgsync.%'")" = "$B_LOCAL" ] || fail "B's ha.* keys changed"
 [ "$(db_b "select value from system_config where key='general.hostname'")" = bravo-local ] || fail "A's host name reached B"
-[ "$(db_b_all "select name from web_users")" = "$B_USERS" ] || fail "B's accounts changed"
+[ "$(db_b_all "select username from web_users")" = "$B_USERS" ] || fail "B's accounts changed"
 if grep -q alpha-local <<<"$(db_b_all 'select value from system_config')"; then fail "alpha-local is in B's store"; fi
 ok "B keeps its own interfaces, ha.* keys, host name and accounts"
 

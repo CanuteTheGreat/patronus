@@ -121,3 +121,26 @@ Root CLI over the same typed functions as the API (same validation and refusals,
 Example: on the target `KEY=$(patronus ha-sync make-key); patronus ha-sync accept on; patronus ha-sync standby passive;
 patronus ha-sync status --json` (read `own_pin`); on the source `echo "$KEY" | patronus ha-sync peer --url https://B
 --pin sha256//... --key-stdin; patronus ha-sync push on`.
+
+### Sync v2: the whole configuration, a generation, a self-test of the standby (off by default)
+
+Switch: `ha.cfgsync.v2` on BOTH nodes (HA page, "Whole configuration"; the API field `v2` of `PUT /api/ha/sync/settings`).
+Off (the default) nothing changes: the section sync above runs as before, and a node with v2 off refuses a v2 document
+(`409 v2_off`).
+
+- **Whole configuration.** Every table travels except the per-node ones (`patronus_config::hasync_v2::LOCAL_TABLES` and
+  `is_local_key`: interfaces, addresses, VLANs, bonds, bridges, PPPoE and Wi-Fi client links, web users, API keys, `ha_vips`,
+  every `ha.*` / `ssh.*` / `web.*` / `setup.*` / `nic.*` / `node.*` key, host name, time zone, update bookkeeping). A table
+  added later travels by itself; add a per-node table or key to that list instead. Interface columns travel as roles
+  (`@wan`, `@opt1`); a role the receiver has no interface for is refused with the list (`422 roles_missing`, nothing changed).
+  Rules the product writes itself (the anti-lockout rule) are not checked.
+- **Generation and hash.** The source numbers the configuration (it only moves when the hash moves); the receiver stores
+  the applied generation and hash and refuses an older generation (`409 generation_old`).
+- **Schema window.** This build speaks schema 2 and still accepts 1 (N works with N+1). A newer schema is refused with
+  `409 schema_too_new` and the sentence "update this node first"; the source then shows "paused", asks again every 120 s and
+  writes one history line. Nothing is applied half way.
+- **Self-test of the standby** after every apply and every 60 s (`GET /api/ha/sync/selftest`, `POST` to run it now): the
+  node's own configuration hash equals the applied one, schema, store writable, disk free on `/` and `/var/lib/patronus`
+  (200 MB, `PATRONUS_SELFTEST_MIN_FREE_MB`), firewall table (informational). The HA page shows generation, hash match, result and
+  time in the browser's time zone; the source shows the peer's report next to its own.
+- Netlab: `ci/netlab/ha-sync-v2-test.sh` (openrc and systemd).
