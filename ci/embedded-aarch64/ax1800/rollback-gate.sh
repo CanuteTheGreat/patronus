@@ -222,13 +222,10 @@ RT() { n=0; while :; do out=$(R "$@" 2>&1); rc=$?; [ "$rc" != 255 ] && { printf 
 # --- end ssh-retry
 # patronus-update takes a lock; a run cut by an ssh reset (rc 255, retried by RT) or the service's own run can still hold it for a while under TCG
 # (run 10616: "another update run is active"). Wait for the lock and ask again; only that message is retried, every assertion on the result stays.
-# RTI: run the command detached in the guest and poll for its exit code: while the guest verifies a whole image (gpgv, sha256) under TCG its sshd can
-# miss every banner window for minutes (run 10743: "timed out during banner exchange" through all RT tries), and a cut ssh must not cut the install.
-RTI() { RT "rm -f /tmp/rti.rc /tmp/rti.out; nohup sh -c '( $1 ) > /tmp/rti.out 2>&1; echo \$? > /tmp/rti.rc' >/dev/null 2>&1 </dev/null &" >/dev/null || return 255
-  t0=$(date +%s); while :; do rc=$(RT 'cat /tmp/rti.rc 2>/dev/null'); case "$rc" in ''|*[!0-9]*) ;; *) break;; esac
-    kill -0 "$QP" 2>/dev/null || { echo "guest died"; return 255; }
-    [ $(( $(date +%s) - t0 )) -gt "${RTI_TMO:-1500}" ] && { echo "install still running after ${RTI_TMO:-1500} s"; return 255; }; sleep 15; done
-  RT 'cat /tmp/rti.out'; return "$rc"; }
+# RTI: RT with a patient ssh: while the guest verifies a whole image (gpgv, sha256) under TCG its sshd can miss the 10 s banner window for minutes
+# (run 10743: "timed out during banner exchange" through all 8 RT tries; a detached-install variant, run 10772, never saw its exit code).
+# 60 s connect timeout and up to 40 tries; only ssh transport failures (rc 255) are retried, the install's own rc and output are returned as is.
+RTI() { local SSHO=("${SSHO[@]/ConnectTimeout=10/ConnectTimeout=60}"); RT_TRIES=${RTI_TRIES:-40} RT_GAP=${RTI_GAP:-15} RT "$@"; }
 RTL() { n=0; while :; do out=$(RTI "$@" 2>&1); rc=$?
     case "$out" in *"another update run is active"*) n=$((n+1)); [ "$n" -ge "${RTL_TRIES:-12}" ] && break; sleep "${RTL_GAP:-20}";; *) break;; esac; done
   printf '%s' "$out"; return "$rc"; }
