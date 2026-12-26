@@ -16,15 +16,18 @@ hwsim_lock_take() {
   _d=${HWSIM_DOCKER:-docker}; _n=${HWSIM_LOCK_NAME:-patronus-hwsim-lock}
   _stale=$(( ${HWSIM_STALE_MIN:-60} * 60 )); _wait=$(( ${HWSIM_WAIT_MIN:-65} * 60 )); _t0=$(date +%s)
   while ! $_d network create --label "patronus.hwsim-lock=$(date +%s)" --label "patronus.hwsim-holder=$(hostname)" "$_n" >/dev/null 2>&1; do
-    _h=$($_d network inspect -f '{{index .Labels "patronus.hwsim-holder"}}' "$_n" 2>/dev/null)
+    # one inspect gives the lock's id, holder and age together; removal is by ID, so a lock that a racing waiter re-created
+    # under the same name (a different network id) is never removed by a waiter that judged the OLD one dead (run 10550:
+    # two jobs both removed a dead lock and both "held" it, one loaded the module under the other, which then waited 65 min)
+    _i=$($_d network inspect -f '{{.Id}} {{index .Labels "patronus.hwsim-holder"}} {{index .Labels "patronus.hwsim-lock"}}' "$_n" 2>/dev/null) || { continue; }
+    _id=${_i%% *}; _r=${_i#* }; _h=${_r%% *}; _ts=${_r#* }
     case "$_h" in
       [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
         if [ "$_h" != "$(hostname)" ] && ! $_d container inspect "$_h" >/dev/null 2>&1; then
-          echo "removing the mac80211_hwsim lock of the dead job container $_h"; $_d network rm "$_n" >/dev/null 2>&1; continue; fi;;
+          echo "removing the mac80211_hwsim lock of the dead job container $_h"; $_d network rm "$_id" >/dev/null 2>&1; continue; fi;;
     esac
-    _ts=$($_d network inspect -f '{{index .Labels "patronus.hwsim-lock"}}' "$_n" 2>/dev/null)
     if [ -n "$_ts" ] && [ "$_ts" -gt 0 ] 2>/dev/null && [ $(( $(date +%s) - _ts )) -gt "$_stale" ]; then
-      echo "removing the stale mac80211_hwsim lock ($(( ($(date +%s) - _ts) / 60 )) min old)"; $_d network rm "$_n" >/dev/null 2>&1; continue; fi
+      echo "removing the stale mac80211_hwsim lock ($(( ($(date +%s) - _ts) / 60 )) min old)"; $_d network rm "$_id" >/dev/null 2>&1; continue; fi
     [ $(( $(date +%s) - _t0 )) -gt "$_wait" ] && { echo "another mac80211_hwsim run still holds the host lock $_n after $((_wait / 60)) min: refusing"; return 1; }
     echo "another mac80211_hwsim run holds the host lock: waiting"; sleep 15
   done

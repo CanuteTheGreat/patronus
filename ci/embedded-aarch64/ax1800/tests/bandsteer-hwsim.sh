@@ -53,7 +53,10 @@ hwsim_reclaim_leaked "$IMAGE" modctl unload
 WAIT_MIN=${HWSIM_WAIT_MIN:-65}; tw=$(date +%s)
 while grep '^mac80211_hwsim ' /proc/modules >/dev/null; do
   [ $(( $(date +%s) - tw )) -gt $((WAIT_MIN * 60)) ] && { echo "mac80211_hwsim still loaded after ${WAIT_MIN} min (another user?): refusing"; exit 1; }
-  echo "mac80211_hwsim is loaded by another run: waiting"; sleep 20; done
+  echo "mac80211_hwsim is loaded by another run: waiting"; sleep 20
+  # a module left loaded with every radio idle (a killed run; run 10550 waited 65 min on one) is reclaimed while waiting,
+  # not only once at the start; we hold the host lock here, so no live run owns it
+  hwsim_reclaim_leaked "$IMAGE" modctl unload; done
 echo "--- container $C ($IMAGE), packages"
 $DOCKER run -d --name "$C" --privileged --security-opt apparmor=unconfined "$IMAGE" sleep infinity >/dev/null
 $DOCKER exec "$C" sh -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hostapd wpasupplicant iw iproute2 python3-minimal iputils-ping procps >/dev/null 2>&1; hostapd -v 2>&1 | head -1; wpa_supplicant -v | head -1'

@@ -47,6 +47,7 @@ while grep -q '^mac80211_hwsim ' /proc/modules; do
     echo "unloading the mac80211_hwsim the stale run left"; modctl unload; continue; fi
   [ $(( $(date +%s) - t0 )) -gt $((WAIT_MIN * 60)) ] && { echo "mac80211_hwsim still loaded after ${WAIT_MIN} min (another user?): refusing"; exit 1; }
   echo "mac80211_hwsim is loaded by another run: waiting"; sleep 20
+  hwsim_reclaim_leaked "$IMAGE" modctl unload   # a module a killed run left idle is reclaimed while waiting too (run 10550)
 done
 $DOCKER run -d --name "$C" --cap-add NET_ADMIN --cap-add NET_RAW --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
   --memory 2g --cpus 2 "$IMAGE" sleep infinity >/dev/null
