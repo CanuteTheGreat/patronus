@@ -157,6 +157,8 @@ def define(args):
         access_back("web-restarted-while-pending", 240)
 
         m.phase("4. power cut while pending")
+        fw_.wait_until(lambda: api("POST", "/auth/login", {"username": P["web_user"], "password": PW})[0] == 200, 120, 3, "web login")
+        login()                           # the web restart of step 3 ended the session
         arm(1)
         locked_out("on-trial-4")
         fw_.crash()
