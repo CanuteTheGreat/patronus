@@ -14,7 +14,7 @@ ARG IMAGE_BUILD=
 ARG PATRONUS_BUILD_COMMIT=
 ARG PATRONUS_BUILD_EPOCH=
 ARG PATRONUS_BUILD_CHANNEL=
-RUN --mount=type=cache,target=/cache/target --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
+RUN --mount=type=cache,target=/cache/target,sharing=locked --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     set -e; export CARGO_BUILD_JOBS=${JOBS} PATRONUS_BUILD_COMMIT PATRONUS_BUILD_EPOCH PATRONUS_BUILD_CHANNEL; \
     case "$(uname -m)" in x86_64) cpu=x86-64-v2; trip=X86_64_UNKNOWN_LINUX_GNU;; aarch64) cpu=generic; trip=AARCH64_UNKNOWN_LINUX_GNU;; riscv64) cpu=generic-rv64; trip=RISCV64GC_UNKNOWN_LINUX_GNU;; *) echo "unsupported arch"; exit 1;; esac; \
     export CARGO_TARGET_${trip}_RUSTFLAGS="-C target-cpu=$cpu"; \
@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/cache/target --mount=type=cache,target=/usr/local
 # when it cannot, shut down cleanly through the same channel) at host shutdown. Pinned to a Horcrux commit; staged under
 # payload/guest-agent/ (binary + the OpenRC script, systemd unit and config that Horcrux ships) and installed by the image ebuild.
 ARG HORCRUX_AGENT_REF=ec7e098ae507e8d946e9de96721f429c96b59926
-RUN --mount=type=cache,target=/cache/hxagent --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git \
+RUN --mount=type=cache,target=/cache/hxagent,sharing=locked --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     set -e; [ "$(uname -m)" = x86_64 ] || { echo "guest agent: x86_64 images only"; exit 0; }; \
     apt-get update && apt-get install -y --no-install-recommends musl-tools git && rm -rf /var/lib/apt/lists/*; \
     RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' /src/rust-toolchain.toml); export RUSTUP_TOOLCHAIN; \
