@@ -23,10 +23,13 @@ impl Notification {
 }
 
 pub(super) fn order(master: bool, held: &[&'static str]) -> Vec<&'static str> {
-    let mut steps = vec!["interfaces"];
+    let mut steps = Vec::new();
     if !master {
+        // forwarding off first: `interfaces` removes the WAN default route, and for the next
+        // few hundred ms a forwarded packet would leave by the standby uplink and be masqueraded
         steps.push("sysctl");
     }
+    steps.push("interfaces");
     steps.extend(["routes", "firewall"]);
     steps.extend(held.iter().copied().filter(|name| *name != "ha"));
     if master {
@@ -63,12 +66,15 @@ mod tests {
     }
 
     #[test]
-    fn demotion_requests_wan_shutdown_first() {
+    fn demotion_stops_forwarding_before_the_wan_goes_away() {
+        // interfaces takes the WAN default route with it; a client packet forwarded in the gap
+        // between that and forwarding=0 leaves by the standby uplink, is masqueraded to this
+        // member's own address and the conntrack entry is synced to the new master
         assert_eq!(
             order(false, &["dhcp", "ha", "dns", "wireguard"]),
             [
-                "interfaces",
                 "sysctl",
+                "interfaces",
                 "routes",
                 "firewall",
                 "dhcp",

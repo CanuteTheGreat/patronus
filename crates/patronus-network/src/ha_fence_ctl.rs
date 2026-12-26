@@ -1584,6 +1584,8 @@ pub fn run(conf: Conf) -> Result<(), String> {
                         .stderr(Stdio::null())
                         .status();
                     sh_bg(&conf.wan_down_cmd);
+                    // clients must stop using this member as their router now, not when their neighbour probing fails
+                    crate::ha_ndisc::withdraw_repeated(conf.lan_dev.clone());
                     log(&format!("WAN_DOWN phase={:?}", c.st.phase));
                 }
                 Action::WanUp => {

@@ -119,6 +119,8 @@ pub mod ha_fence;
 pub mod ha_fence_ctl;
 #[cfg(feature = "ha")]
 pub mod ha_maint;
+#[cfg(feature = "ha")]
+pub mod ha_ndisc;
 pub mod ha_standby;
 #[cfg(feature = "ha")]
 pub mod ha_sync;
