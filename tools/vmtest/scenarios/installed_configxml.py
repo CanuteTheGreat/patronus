@@ -19,6 +19,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from vmtest import Disk, Network, Nic, NodeSpec, Test, cache  # noqa: E402
+from vmtest import payload  # noqa: E402
 from vmtest.recipes import PROJECTS, PW, make_answers, unattended_install  # noqa: E402
 
 ALPINE = ("https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-virt-3.24.4-x86_64.iso",
@@ -38,9 +39,9 @@ def define(args):
     assert flavor in SAMPLES, flavor
     P = PROJECTS["patronus"]
     answers, key = make_answers("patronus")
-    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args["iso"], iso_media="usb", firmware="uefi",
-                  disks=[Disk("24G")], extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8", boot_timeout=420,
-                  nics=[Nic("user", forwards={}), Nic("lan", mac=FW_LAN_MAC)])
+    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args.get("iso"), iso_media="usb", firmware="uefi",
+                  disks=payload.disks(args, [Disk("24G")]), extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8", boot_timeout=420,
+                  nics=[Nic("user", forwards={}, mac="52:54:00:01:00:00"), Nic("lan", mac=FW_LAN_MAC)])
     cli = NodeSpec(name="cli", mem=512, cpus=1, iso=args.get("client_iso") or cache.fetch(*ALPINE), disks=[Disk("1G")],
                    nics=[Nic("user", forwards={}), Nic("lan", mac=POOL_MAC)])
 
@@ -48,7 +49,7 @@ def define(args):
         RTR = "192.168.1.1"
 
         m.phase("install the firewall, boot the client")
-        unattended_install(m, m.fw)
+        payload.provision(m, m.fw, args, unattended_install)
         m.cli.start()
         m.cli.wait_for_shell()
         m.cli.succeed("ip link set eth1 up")
@@ -58,6 +59,8 @@ def define(args):
         m.check("fw-boots-to-login", m.fw.q.expect(r"login:", m.fw.T(420)), "")
         m.fw.wait_for_shell()
         m.fw.wait_for_unit(P["svc"], 300)
+        payload.deploy(m, m.fw, args)     # base_disk + payload_dir: the changed binaries on the installed daily image, as an update puts them
+        m.fw.wait_until_succeeds(f"timeout 3 bash -c ': </dev/tcp/127.0.0.1/{P['port']}'", 120, 3)
         m.check(f"{P['svc']}-active", True, m.fw.init.name)
 
         m.phase(f"upload the {flavor} config.xml and import it")
@@ -72,7 +75,7 @@ def define(args):
         print("--- dry run report (head):\n" + "\n".join(dry.splitlines()[:40]), flush=True)
         m.check("dry-run-coverage-table", "coverage:" in dry and "firewall rules" in dry and "dhcp pools" in dry and "aliases" in dry, "")
         m.check("dry-run-lists-skipped-with-reasons", "skipped (" in dry and "users and groups: user " in dry and "sections without a mapping" in dry, "")
-        m.check("dry-run-is-a-dry-run", "dry run, nothing was written" in dry and "store changes (diff" in dry, "")
+        m.check("dry-run-is-a-dry-run", "dry run: nothing was written" in dry and "store changes (diff" in dry, "")
         leak = [w for w in ("$2y$", "$2b$", "PRIVATE KEY", "REDACTED") if w in dry]
         m.check("report-has-no-secret", not leak, str(leak))
         after = m.fw.succeed("nft list ruleset | wc -l; ip -br link | wc -l").split()
@@ -109,7 +112,13 @@ def define(args):
             m.check(f"{tag}:rule-rendered-with-alias-set", "@alias_pfg_blocklist_v4" in rs and "@alias_pfg_web_ports_ports" in rs, "")
             blk = [l for l in rs.splitlines() if "@alias_pfg_blocklist_v4" in l]
             m.check(f"{tag}:block-rule-drops", any("drop" in l for l in blk), blk[0].strip() if blk else "")
-            m.check(f"{tag}:port-forward-dnat", "dnat" in rs and "10.20.0.10" in rs, "")
+            if flavor == "pfsense":
+                m.check(f"{tag}:port-forward-dnat", "dnat" in rs and "10.20.0.10" in rs, "")
+            else:
+                # the real OPNsense export of this forward has NO destination port (any port -> local 80): Patronus cannot render that, so the
+                # importer must say so (skipped, with the reason) instead of writing a wrong rule
+                m.check(f"{tag}:port-forward-without-external-port-is-not-rendered", "dnat to 10.20.0.10" not in rs, "")
+                m.check(f"{tag}:apply-report-names-the-skipped-port-forward", 'NAT rule 1 "pfg port forward web" skipped' in rep, "")
             # static route in the kernel
             rt = m.fw.wait_until_succeeds("ip route show 172.16.50.0/24 | grep 'via 10.0.2.2'", 120, 3)
             m.check(f"{tag}:static-route", "via 10.0.2.2" in rt, rt.strip())
