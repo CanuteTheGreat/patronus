@@ -27,6 +27,13 @@ pub struct Component {
 
 pub const CATALOG: &[Component] = &[
     Component {
+        id: "cronie",
+        feature: "cron",
+        title: "Cron daemon (cronie)",
+        atom: "sys-process/cronie",
+        binary: "crond",
+    },
+    Component {
         id: "igmpproxy",
         feature: "igmp",
         title: "IGMP proxy",
