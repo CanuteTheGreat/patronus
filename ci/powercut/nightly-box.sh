@@ -1,0 +1,50 @@
+#!/bin/bash
+# nightly-box.sh INIT FS: the small power-cut test of the nightly run, inside the box (Dockerfile). The box has /w (work), /w/src (this tree),
+# /w/iso/INIT.iso (the published baseline image), /w/payload-pub (the newest published payload) and /w/payload-built (this tree's programs).
+#   1. install the published image on a fresh disk (the harness of gentoo/live-iso), synced Portage tree, version X (this tree's build) installed with real Portage
+#   2. the saved settings, the update settings (safe_swap on), the mirrors of the test; @world updated once, so the cuts spend their time where the engine works
+#   3. THREE power cuts (kill -9 of QEMU on a disk that loses what was never flushed) in the merge, in the verification and in the first boot
+#   4. the three bad versions: never boots, boots without network, fails its own self-test: the machine has to be back on X without anyone touching it
+# Exits 1 when a cut was not survived or a bad version was not taken back. Evidence: /w/out/COMBO/{campaign,scenarios}/*.json
+set -euo pipefail
+init=$1; fs=$2; C=$init-$fs; O=/w/out/$C; P=/w/src/ci/powercut
+mkdir -p $O /w/out/$C/campaign
+echo "::group::install the published image ($init, $fs)"
+python3 /w/src/gentoo/live-iso/common/qemu-test.py --iso /w/iso/$init.iso --project patronus --mode uefi --media usb --flow auto --fs $fs --zfs-raid single \
+    --init $init --mem 5120 --disk-gb 20 --install-only --keep-disks --out $O > $O/install.log 2>&1 || { tail -n 40 $O/install.log; exit 1; }
+echo "::endgroup::"
+# the two packages the test updates between, from this tree's build
+bash $P/make_payloads.sh /w/payload-pub /w/payload-built /w/payloads
+mkdir -p /w/payload-X /w/payload-Y; cp -a /w/payloads/payload-X/. /w/payload-X/; cp -a /w/payloads/payload-Y/. /w/payload-Y/
+# the mirrors: an overlay (git://) with the ebuilds of X, Y and the bad versions, a signed binary-package host (http://), a key
+bash $P/nightly-mirrors.sh
+# install: Portage tree, version X, then base2 (settings, mirrors, key), base3 (@world done)
+bash $P/prep_combo.sh $C 2>&1 | tail -n 40
+test -f $O/base3.raw
+# the packages: Y and the three bad versions (signed with the test key), built by the guest's own Portage
+export PC_BASE=base3.raw
+python3 -u $P/build_binpkg.py $C 0.2.0_p202612270200 /w/payload-Y overlay /w/binhost/amd64
+bash $P/mk_overlays.sh >/dev/null
+for sc in never-boots no-network selftest-fails; do
+  bash $P/make_bad_payload.sh /w/payload-X /w/payloads/bad-$sc $sc >/dev/null
+  v=$(case $sc in never-boots) echo 0.2.0_p202612270301;; no-network) echo 0.2.0_p202612270302;; *) echo 0.2.0_p202612270303;; esac)
+  python3 -u $P/build_binpkg.py $C $v /w/payloads/bad-$sc overlay-$sc /w/binhost-$sc/amd64
+done
+echo "::group::three power cuts"
+python3 -u $P/campaign.py $C 3 --seed $(date +%j) --only merge-late-and-post-install,verify-and-restart,first-boot
+echo "::endgroup::"
+echo "::group::the bad versions"
+python3 -u $P/scenarios.py $C never-boots no-network selftest-fails
+echo "::endgroup::"
+python3 -I - "$O" <<'PY'
+import json, sys, glob
+o = sys.argv[1]
+s = json.load(open(f"{o}/campaign/summary.json"))
+bad = [f"cut: {s['did_not_recover']} of {s['cuts']} did not recover"] if s["did_not_recover"] else []
+for f in sorted(glob.glob(f"{o}/scenarios/scenario-*.json")):
+    r = json.load(open(f))
+    if not r.get("returned_to_old_version"):
+        bad.append(f"scenario {r['scenario']}: not back on the old version ({r.get('error', r.get('final'))})")
+print("RESULT", "FAIL: " + "; ".join(bad) if bad else "ok", flush=True)
+sys.exit(1 if bad else 0)
+PY

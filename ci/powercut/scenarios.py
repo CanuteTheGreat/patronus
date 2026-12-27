@@ -16,7 +16,7 @@ ZVER = {"never-boots": "0.2.0_p202612270301", "no-network": "0.2.0_p202612270302
 
 def one(combo, sc, out):
     r = Run(combo, out, seed=hash(sc) & 0xffff)
-    r.base = f"{r.O}/base3.raw"
+    r.base = campaign.disk_spec(r.O, "pre")
     res = dict(combo=combo, scenario=sc, began=time.strftime("%F %T"), version_offered=ZVER[sc])
     box = Box(r.base, f"{r.O}/OVMF_VARS.fd", f"{r.O}/test_key", f"{out}/box-{sc}", seed=5)
     try:

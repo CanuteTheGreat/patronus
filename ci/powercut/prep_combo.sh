@@ -22,7 +22,7 @@ tar -C /w/payload-Y -c . | ssh $K $G 'tar -x -C /root/payY'
 tar -C /w/guest-scripts -c . | ssh $K $G 'rm -rf /root/pc; mkdir /root/pc; tar -x -C /root/pc'
 ssh $K $G 'bash /root/pc/guest_x.sh'
 ssh $K $G 'sync; poweroff' || true
-for i in $(seq 1 60); do ps -eo stat,comm | grep -v '^Z' | grep -q qemu || break; sleep 3; done
+for i in $(seq 1 60); do ps -eo stat,comm | grep -v '^Z' | grep qemu >/dev/null || break; sleep 3; done
 sleep 3
 rm -f $O/base1.raw
 qemu-img convert -f raw -O raw -S 4096 "nbd+unix:///?socket=$O/run/nbd.sock" $O/base1.raw

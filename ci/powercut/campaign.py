@@ -40,6 +40,14 @@ WORLD_SEGMENTS = [
 PROBE_DONE = "pgrep -f '[p]atronus autoupdate run' >/dev/null && echo busy || echo done"
 
 
+def disk_spec(O, kind):
+    """the disk of a cut run: out/COMBO/spec-world (base2 + layers: the version X, the whole `@world` update still to do) or spec-pre (@world done)"""
+    f = f"{O}/spec-{kind}"
+    if os.path.exists(f):
+        return open(f).read().strip()
+    return f"{O}/{'base2' if kind == 'world' else 'base3'}.raw"
+
+
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
@@ -227,9 +235,10 @@ class Run:
             if ver == X:
                 box.ssh("sync; reboot", timeout=60); time.sleep(15); box.wait_ssh(); time.sleep(40); self.put_scripts(box)
             okn, fpn = self.settled(box)
-            res["next"] = dict(version=self.version_of(fpn), ok=okn, package_complete=bool(self.package_complete(fpn)), config_diff=bool(self.compare(fpn)))
+            dn = self.compare(fpn)
+            res["next"] = dict(version=self.version_of(fpn), ok=okn, package_complete=bool(self.package_complete(fpn)), config_diff=dn)
             good = (okf and ver in (X, Y) and res["after"]["package_complete"] and not diff
-                    and okn and res["next"]["version"] == Y and res["next"]["package_complete"] and not res["next"]["config_diff"])
+                    and okn and res["next"]["version"] == Y and res["next"]["package_complete"] and not dn)
             res["did_not_recover"] = not good
             res["final_version_after_recovery"] = ver
             return res
@@ -253,7 +262,7 @@ def main():
     out = a.out or f"/w/out/{a.combo}/campaign" + ("-world" if a.world else "")
     r = Run(a.combo, out, a.seed)
     SEG = WORLD_SEGMENTS if a.world else SEGMENTS
-    r.base = f"{r.O}/{'base2' if a.world else 'base3'}.raw"
+    r.base = disk_spec(r.O, "world" if a.world else "pre")
     # the server the guest's WAN reaches (the 'internet' of the traffic check)
     sh(f"pkill -f '[t]raffic-ok-server' || true")
     subprocess.Popen(["python3", "-c", "import http.server as h\nclass H(h.BaseHTTPRequestHandler):\n def do_GET(s):\n  s.send_response(200); s.end_headers(); s.wfile.write(b'traffic-ok')\n def log_message(*a): pass\nh.HTTPServer(('127.0.0.1', %d), H).serve_forever()  # traffic-ok-server" % TRAFFIC_PORT],

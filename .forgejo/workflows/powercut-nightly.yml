@@ -1,0 +1,46 @@
+name: Patronus Power cut in the middle of an update
+
+# Pulls the plug for real, in a real VM, in the middle of a real update (Portage, update.safe_swap on): the published baseline image is installed, this tree's
+# programs are the installed version X, a newer version Y is offered by test mirrors, and QEMU is killed (kill -9) at random moments of the update and of the
+# first boot on a disk that loses everything the guest never flushed. Each time nobody touches the machine: it has to boot by itself, route traffic, log in to
+# the web page, keep its configuration, be on X or Y complete, and take the next update. Then three bad versions (never boots, boots without network, fails its
+# own self-test) have to be taken back by themselves.
+# This is the small nightly version: one combo a night (systemd; ZFS on odd days, XFS on even days), three cuts, three bad versions. The full campaign
+# (30 cuts per combo, OpenRC and systemd, ZFS and XFS) is run by hand: ci/powercut/README.md.
+# Schedule only: 11:47 UTC, after the upgrade-path test (05:37) and before the image nightlies of the evening. Runs on the kvm-x86_64 lane (docker, /dev/kvm).
+on:
+  schedule:
+    - cron: '47 11 * * *'
+  workflow_dispatch:
+    inputs:
+      fs:
+        description: zfs or xfs (default: by the day of the year)
+        default: ''
+
+concurrency:
+  group: patronus-powercut
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  power-cut:
+    name: CHECK Patronus update power cut and bad versions
+    runs-on: kvm-x86_64
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Job stall guard (no output, CPU or file change for 45 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+        env:
+          JOB_STALL_MIN: "45"
+      - name: Power cuts in an update, and bad versions
+        env:
+          POWERCUT_FS: ${{ github.event.inputs.fs }}
+        run: bash ci/powercut/nightly.sh
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
