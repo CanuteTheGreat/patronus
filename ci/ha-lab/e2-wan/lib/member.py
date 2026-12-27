@@ -126,12 +126,15 @@ def confirm4(L):
             if p and p["xid"] == xid and 53 in p["opts"]:
                 if p["opts"][53][0] == 5:
                     mark("confirm4-ack")
+                    s.close()
                     return True
                 if p["opts"][53][0] == 6:
                     mark("confirm4-nak")
+                    s.close()  # release UDP 68/546 first: the full DHCP client must be able to bind them
                     fallback(4, L)
                     return False
     mark("confirm4-timeout")
+    s.close()  # release UDP 68/546 first: the full DHCP client must be able to bind them
     fallback(4, L)
     return False
 
@@ -187,22 +190,27 @@ def confirm6(L, combined=False):
         m = exch6(s, L, dc.REBIND, ia_na=True, ia_pd=True)
         if m is None or any(c != 0 for c in status_of(m)):
             mark("confirm6-fail", codes=status_of(m) if m else "timeout")
+            s.close()  # release UDP 68/546 first: the full DHCP client must be able to bind them
             fallback(6, L)
             return False
         mark("confirm6-ok")
+        s.close()
         return True
     m = exch6(s, L, dc.CONFIRM)
     if m is None or any(c != 0 for c in status_of(m)):
         mark("confirm6-fail", codes=status_of(m) if m else "timeout")
+        s.close()  # release UDP 68/546 first: the full DHCP client must be able to bind them
         fallback(6, L)
         return False
     mark("confirm6-na-ok")
     m = exch6(s, L, dc.RENEW, ia_na=False, ia_pd=True, serverid=True)
     if m is None or any(c != 0 for c in status_of(m)):
         mark("confirm6-pd-fail", codes=status_of(m) if m else "timeout")
+        s.close()  # release UDP 68/546 first: the full DHCP client must be able to bind them
         fallback(6, L)
         return False
     mark("confirm6-ok")
+    s.close()
     return True
 
 
