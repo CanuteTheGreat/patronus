@@ -1,0 +1,11 @@
+qga/
+bin/
+far/
+wg/peers/
+clients/*.env
+labkey*
+*.pid
+ns.pid
+modem.log
+modem.ctl
+evidence/

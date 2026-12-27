@@ -1,0 +1,177 @@
+"""judge.py: turn raw client events + the modem-side owner log of ONE fault window into numbers and violations. Pure functions, no I/O
+except load_*; every number comes from the CLIENT (probe events) or from the modem side (owner.log), never from the routers' own logs.
+
+Limits are design 5.2/5.3: planned hand-off 2 s (v4, v6, call); unplanned 8 s; a fault that only hits the STANDBY must not be
+visible at all (3 s: the LAN-only budget of 5.3). Zero double-WAN-owner episodes. Identity (gateway MAC, router addresses) unchanged.
+"""
+import json
+
+LIMITS = {'planned': 2.0, 'unplanned': 8.0, 'standby_side': 3.0}
+STANDBY_SIDE = {'kill9', 'pause', 'crash', 'link_down', 'netem', 'disk_full', 'rofs'}
+CLASSES = ('v4', 'v6', 'call', 'vpn', 'dns', 'tcp', 'ssh', 'dhcp')
+
+
+def cls(stream):
+    b = stream.split(':')[0]
+    if b.startswith('icmp'):
+        return 'v4' if b == 'icmp4' else 'v6'
+    if b.startswith('call'):
+        return 'call'
+    if b.startswith('vpn'):
+        return 'vpn'
+    return b if b in CLASSES else 'other'
+
+
+def load_events(path):
+    out = []
+    try:
+        for l in open(path):
+            try:
+                out.append(json.loads(l))
+            except ValueError:
+                pass
+    except OSError:
+        pass
+    return out
+
+
+def load_owner(path):
+    """-> sorted [(t, member, kind)]"""
+    out = []
+    try:
+        for l in open(path):
+            p = l.split()
+            if len(p) >= 4:
+                try:
+                    out.append((float(p[0]), p[1], p[3]))
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    out.sort()
+    return out
+
+
+def gaps(events, t0, t1):
+    """[(stream, gap_start, gap_end, gap_s)] overlapping [t0, t1]. A stream that went 'down' and has no later gap event is open: it ends at t1."""
+    res, last_down = [], {}
+    for e in events:
+        if e.get('ev') == 'gap':
+            if e['t1'] >= t0 and e['t0'] <= t1:
+                res.append((e['s'], e['t0'], e['t1'], e['gap']))
+            last_down.pop(e['s'], None)
+        elif e.get('ev') == 'down':
+            last_down[e['s']] = e['since']
+    for s, since in last_down.items():
+        if since <= t1:
+            res.append((s, since, t1, round(t1 - since, 3)))
+    return res
+
+
+def client_summary(events, t0, t1, n_v6=6):
+    """max gap per class, per-destination v6 gaps (to see a client with two default routes), drops of long flows"""
+    g = gaps(events, t0, t1)
+    m = {c: 0.0 for c in CLASSES}
+    v6d, v4d = {}, {}
+    for s, a, b, gap in g:
+        c = cls(s)
+        if c in m:
+            m[c] = max(m[c], gap)
+        if s.startswith('icmp6:'):
+            v6d[s[6:]] = max(v6d.get(s[6:], 0), gap)
+        if s.startswith('icmp4:'):
+            v4d[s[6:]] = max(v4d.get(s[6:], 0), gap)
+    drops = {k: sum(1 for e in events if e.get('ev') == k and t0 <= e.get('t', 0) <= t1) for k in ('tcp_drop', 'ssh_drop')}
+    # the two-default-routes signature: some v6 destinations dead for >= 5 s while at least one other answered without a long gap
+    silent = [d for d, x in v6d.items() if x >= 5]
+    partial = 0 < len(silent) < n_v6
+    return {'max_gap': {k: round(v, 3) for k, v in m.items()}, 'v6_by_dest': v6d, 'v4_by_dest': v4d, 'v6_partial': partial, **drops}
+
+
+def owner_analysis(owner, t0, t1, window=0.5):
+    """from the modem-side frames: episodes where both members sent with the shared WAN MAC within `window` s, and the longest silence of both."""
+    fr = [(t, m) for t, m, _ in owner if t0 <= t <= t1]
+    episodes, cur = [], None
+    for (ta, ma), (tb, mb) in zip(fr, fr[1:]):
+        if ma != mb and tb - ta <= window:
+            if cur and ta - cur[1] <= window:
+                cur[1] = tb
+            else:
+                cur = [ta, tb]
+                episodes.append(cur)
+    no_owner = 0.0
+    if fr:
+        no_owner = max([b[0] - a[0] for a, b in zip(fr, fr[1:])] + [fr[0][0] - t0, t1 - fr[-1][0]])
+    else:
+        no_owner = t1 - t0
+    return {'double_owner_episodes': len(episodes), 'double_owner_max_s': round(max([e[1] - e[0] for e in episodes] + [0]), 3),
+            'double_owner_at': [round(e[0], 3) for e in episodes[:5]], 'no_owner_max_s': round(no_owner, 3), 'frames': len(fr),
+            'members_seen': sorted({m for _, m in fr})}
+
+
+import re
+_LL = re.compile(r'fe80::[0-9a-fA-F:]+')
+
+
+def routers(view):
+    """every router link-local a client holds: the list the lab reports plus every next hop found in the default route text (ECMP lines too)"""
+    v = view or {}
+    out = {x.lower() for x in v.get('router_ll_list') or []}
+    for r in v.get('default_routes_v6') or []:
+        out |= {x.lower() for x in _LL.findall(r.get('via', '') if isinstance(r, dict) else str(r))}
+    return out
+
+
+def identity_change(pre, post, own_lls=(), shared_ll=None):
+    """pre/post: {client: view}. Changes a client could see: default routes, gateway MAC, router addresses."""
+    out = []
+    for name in sorted(set(pre) & set(post)):
+        a, b = pre[name] or {}, post[name] or {}
+        if not a or not b:
+            continue
+        if a.get('gw_mac_v4') and b.get('gw_mac_v4') and a['gw_mac_v4'].lower() != b['gw_mac_v4'].lower():
+            out.append({'client': name, 'what': 'gateway_mac_v4', 'before': a['gw_mac_v4'], 'after': b['gw_mac_v4']})
+        ra, rb = sorted(routers(a)), sorted(routers(b))
+        if ra != rb:
+            out.append({'client': name, 'what': 'router_addresses_v6', 'before': ra, 'after': rb})
+    return out
+
+
+def own_address_routers(views, own_lls, shared_ll=None):
+    """a client that holds a MEMBER'S OWN link-local as router (the Dec 26 house failure): the old router is kept, flows hashed to it die"""
+    own = {x.lower() for x in own_lls if x} - ({shared_ll.lower()} if shared_ll else set())
+    return [{'client': n, 'router': r} for n, v in views.items() for r in sorted(routers(v) & own)]
+
+
+def judge(fault, planned, target_role, per_client, owner, identity, own_routers, recovered, recovery_s, confhash_equal=True, limit_override=None):
+    """-> (violations [{'kind', ...}], limit_s)"""
+    if limit_override is not None:
+        limit = limit_override
+    elif planned:
+        limit = LIMITS['planned']
+    elif target_role == 'standby' and fault in STANDBY_SIDE:
+        limit = LIMITS['standby_side']
+    else:
+        limit = LIMITS['unplanned']
+    v = []
+    for name, s in per_client.items():
+        for c in ('v4', 'v6', 'call'):
+            if s['max_gap'][c] > limit:
+                v.append({'kind': 'gap_over_limit', 'client': name, 'class': c, 'gap_s': s['max_gap'][c], 'limit_s': limit})
+        if s.get('tcp_drop'):
+            v.append({'kind': 'tcp_lost', 'client': name, 'n': s['tcp_drop']})
+        if s.get('ssh_drop'):
+            v.append({'kind': 'ssh_lost', 'client': name, 'n': s['ssh_drop']})
+        if s.get('v6_partial'):
+            v.append({'kind': 'v6_partial_outage', 'client': name, 'by_dest': s['v6_by_dest']})
+    if owner['double_owner_episodes']:
+        v.append({'kind': 'double_wan_owner', 'episodes': owner['double_owner_episodes'], 'max_s': owner['double_owner_max_s'], 'at': owner['double_owner_at']})
+    for i in identity:
+        v.append({'kind': 'client_visible_gateway_change', **i})
+    for o in own_routers:
+        v.append({'kind': 'own_address_router', **o})
+    if not recovered:
+        v.append({'kind': 'no_recovery_within_5min', 'after_s': recovery_s})
+    if not confhash_equal:
+        v.append({'kind': 'config_divergence'})
+    return v, limit

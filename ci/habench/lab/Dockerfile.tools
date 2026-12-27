@@ -1,0 +1,5 @@
+# habench lab tools image: real NetworkManager client + wireguard tools (wg) + probe prerequisites. Built on the lab host only.
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends network-manager wireguard-tools iproute2 iputils-ping curl openssh-client \
+    python3 dnsutils tcpdump dbus libndp-tools isc-dhcp-client udhcpc ca-certificates procps kmod && rm -rf /var/lib/apt/lists/*
