@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+description="Patronus HA WAN ownership gate: only one router sends on the shared WAN identity"
+command=/usr/bin/patronus
+command_args="ha-gate @/etc/patronus/ha-gate.args"
+supervisor=supervise-daemon
+respawn_delay=1
+output_log=/var/log/patronus/ha-gate.log
+error_log=/var/log/patronus/ha-gate.log
+
+depend() {
+    need localmount
+    after patronus-firewall patronus-ha-identity
+    before keepalived
+}
+
+start_pre() {
+    checkpath --directory --mode 0755 /run/patronus || return 1
+    test -r /etc/patronus/ha-gate.args
+}

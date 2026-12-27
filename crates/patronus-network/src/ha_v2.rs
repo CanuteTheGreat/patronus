@@ -19,6 +19,13 @@ use serde_json::{json, Value};
 use std::net::{IpAddr, Ipv4Addr};
 
 const IDENTITY_UNIT: &str = "patronus-ha-identity";
+const GATE_UNIT: &str = "patronus-ha-gate";
+/// One `key=value` per line, read by `patronus ha-gate @FILE` (see `haidentity::run_gate`).
+pub const GATE_ARGS_FILE: &str = "/etc/patronus/ha-gate.args";
+/// The pair's shared secret for beacon authentication (`ha.gate.secret`, the same on both members), mode 0600.
+pub const GATE_SECRET_FILE: &str = "/etc/patronus/ha-gate.secret";
+const GATE_CTL: &str = "/run/patronus/ha-gate";
+const GATE_STATE: &str = "/var/lib/patronus/ha-gate.state";
 /// Default advert interval in ms; `design-v2.md` section 3 explains the choice, `ha.advert_ms` overrides it (10..=40950).
 pub const DEFAULT_ADVERT_MS: u32 = 150;
 
@@ -97,6 +104,111 @@ pub fn derive_params(
         router_id: router_id.to_string(),
         notify_script: id::NOTIFY_PATH.to_string(),
     })
+}
+
+/// What the WAN ownership gate (`ha_gate_run`) needs from the store and the machine.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GateSettings {
+    pub node: String,
+    pub peer_node: String,
+    pub wan: String,
+    pub shared_mac: String,
+    pub member_mac: String,
+    pub own_lan: Option<Ipv4Addr>,
+    pub peer_lan: Option<Ipv4Addr>,
+    pub sync_local: Option<String>,
+    pub sync_peer: Option<String>,
+    pub collision_stagger: bool,
+    pub secret: String,
+}
+
+/// Pure: the gate's settings from the `ha.*` store keys; `None` when `ha.gate` is off. The machine facts (hostname,
+/// WAN device and its MAC, own and peer LAN address) are passed in. Errors name the missing key.
+pub fn gate_settings(
+    kv: &std::collections::BTreeMap<String, String>,
+    hostname: &str,
+    wan: Option<&str>,
+    member_mac: Option<&str>,
+    own_lan: Option<Ipv4Addr>,
+    peer_lan: Option<Ipv4Addr>,
+) -> Result<Option<GateSettings>> {
+    if !kv.get("ha.gate").is_some_and(|v| lan::flag(v)) {
+        return Ok(None);
+    }
+    let need = |k: &str| {
+        kv.get(k)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| Error::Config(format!("HA gate: {k} is not set")))
+    };
+    let shared_mac = need("ha.gate.shared_mac")?;
+    if crate::ha_gate_run::parse_mac(&shared_mac).is_none() {
+        return Err(Error::Config(format!(
+            "HA gate: ha.gate.shared_mac {shared_mac} is not a MAC address"
+        )));
+    }
+    let peer_node = need("ha.gate.peer_node")?;
+    if peer_node == hostname {
+        return Err(Error::Config(
+            "HA gate: ha.gate.peer_node is this machine's own host name".into(),
+        ));
+    }
+    let wan = wan
+        .ok_or_else(|| Error::Config("HA gate: no interface has the wan role".into()))?
+        .to_string();
+    let member_mac = member_mac
+        .ok_or_else(|| Error::Config(format!("HA gate: cannot read the MAC of {wan}")))?
+        .to_string();
+    Ok(Some(GateSettings {
+        node: hostname.to_string(),
+        peer_node,
+        wan,
+        shared_mac,
+        member_mac,
+        own_lan,
+        peer_lan,
+        sync_local: kv
+            .get("ha.gate.sync_local")
+            .cloned()
+            .filter(|v| !v.is_empty()),
+        sync_peer: kv
+            .get("ha.gate.sync_peer")
+            .cloned()
+            .filter(|v| !v.is_empty()),
+        // the collision-only stagger passed the gate's safety suite (simulator 3000 schedules x 2 modes, netns SIGSTOP/partition/random);
+        // `ha.gate.collision_stagger=0` restores the rank stagger on every start
+        collision_stagger: kv
+            .get("ha.gate.collision_stagger")
+            .map(|v| lan::flag(v))
+            .unwrap_or(true),
+        secret: need("ha.gate.secret")?,
+    }))
+}
+
+/// Pure: the `key=value` lines of [`GATE_ARGS_FILE`] (the `wan=` line is the first; `install` runs for it before the gate starts).
+pub fn gate_args(g: &GateSettings) -> String {
+    let mut o = vec![
+        format!("wan={}", g.wan),
+        format!("node={}", g.node),
+        format!("peer={}", g.peer_node),
+        format!("secret_file={GATE_SECRET_FILE}"),
+        format!("shared_mac={}", g.shared_mac),
+        format!("member_mac={}", g.member_mac),
+        format!("ctl={GATE_CTL}"),
+        format!("state={GATE_STATE}"),
+    ];
+    if let (Some(l), Some(p)) = (&g.sync_local, &g.sync_peer) {
+        o.push(format!("sync_local={l}"));
+        o.push(format!("sync_peer={p}"));
+    }
+    if let (Some(l), Some(p)) = (g.own_lan, g.peer_lan) {
+        o.push(format!("lan_local={l}:7001"));
+        o.push(format!("lan_peer={p}:7001"));
+    }
+    if g.collision_stagger {
+        o.push("collision_stagger=1".into());
+    }
+    o.join("\n") + "\n"
 }
 
 pub struct HaV2Applier {
@@ -220,6 +332,60 @@ impl Applier for HaV2Applier {
         if conf || !self.env.services.is_running(IDENTITY_UNIT) {
             self.env.services.restart(IDENTITY_UNIT)?;
             rep.applied("started the HA v2 identity unit");
+        }
+        // 1b. the WAN ownership gate (opt-in: ha.gate), after the identity unit and before keepalived tells it what VRRP says
+        let kv = lan::settings_with_prefix(store, "ha.")
+            .await
+            .unwrap_or_default();
+        let wan = store
+            .interfaces_with_role("wan")
+            .await
+            .ok()
+            .and_then(|v| v.into_iter().next());
+        let member_mac = wan.as_ref().and_then(|w| {
+            std::fs::read_to_string(self.env.path(&format!("/sys/class/net/{w}/address")))
+                .ok()
+                .map(|m| m.trim().to_string())
+        });
+        let peer_lan = s.peer.as_deref().and_then(|x| x.parse::<Ipv4Addr>().ok());
+        match gate_settings(
+            &kv,
+            if hostname.is_empty() {
+                "patronus"
+            } else {
+                &hostname
+            },
+            wan.as_deref(),
+            member_mac.as_deref(),
+            own,
+            peer_lan,
+        ) {
+            Ok(Some(g)) => {
+                lan::ensure_dir(&self.env, "/var/lib/patronus", 0o755, None);
+                let sec = lan::install(
+                    &self.env,
+                    &Self::file(GATE_SECRET_FILE, format!("{}\n", g.secret), 0o600),
+                )?;
+                let args =
+                    lan::install(&self.env, &Self::file(GATE_ARGS_FILE, gate_args(&g), 0o640))?;
+                self.env.services.enable(GATE_UNIT)?;
+                if sec || args || !self.env.services.is_running(GATE_UNIT) {
+                    self.env.services.restart(GATE_UNIT)?;
+                    rep.applied("started the HA WAN gate unit");
+                }
+            }
+            Ok(None) => {
+                if lan::is_managed(&self.env, GATE_ARGS_FILE) {
+                    self.env.services.disable(GATE_UNIT)?;
+                    if self.env.services.is_running(GATE_UNIT) {
+                        self.env.services.stop(GATE_UNIT)?;
+                    }
+                    let _ = std::fs::remove_file(self.env.path(GATE_ARGS_FILE));
+                    let _ = std::fs::remove_file(self.env.path(GATE_SECRET_FILE));
+                    rep.applied("HA gate off: gate unit stopped");
+                }
+            }
+            Err(e) => rep.warn(format!("{e}")),
         }
         // keepalived 2.3.4 stays in FAULT for good when it starts while the link-local is tentative: wait for DAD
         if !id::wait_link_local(&p.base_dev, 10_000).await {
@@ -380,5 +546,105 @@ mod tests {
         };
         let p = derive_params(&s, &[vip("10.0.0.1/24", "lan0", 51)], "r", None, 150, &[]).unwrap();
         assert_eq!(p.priority, ha::MAINTENANCE_PRIORITY);
+    }
+
+    fn kv(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn the_gate_is_off_unless_asked_and_says_what_is_missing() {
+        let own = Some("10.0.0.2".parse().unwrap());
+        let peer = Some("10.0.0.3".parse().unwrap());
+        assert_eq!(
+            gate_settings(
+                &kv(&[]),
+                "a",
+                Some("wan0"),
+                Some("02:00:00:00:00:01"),
+                own,
+                peer
+            )
+            .unwrap(),
+            None
+        );
+        let on = kv(&[("ha.gate", "true")]);
+        let e = gate_settings(&on, "a", Some("wan0"), Some("02:00:00:00:00:01"), own, peer)
+            .unwrap_err();
+        assert!(format!("{e}").contains("ha.gate.shared_mac"), "{e}");
+        let full = kv(&[
+            ("ha.gate", "true"),
+            ("ha.gate.shared_mac", "02:00:00:ca:fe:01"),
+            ("ha.gate.peer_node", "b"),
+            ("ha.gate.secret", "s3cret"),
+        ]);
+        let g = gate_settings(
+            &full,
+            "a",
+            Some("wan0"),
+            Some("02:00:00:00:00:01"),
+            own,
+            peer,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            g.collision_stagger,
+            "on by default once the safety suite passed"
+        );
+        assert!(gate_settings(
+            &full,
+            "b",
+            Some("wan0"),
+            Some("02:00:00:00:00:01"),
+            own,
+            peer
+        )
+        .is_err());
+        assert!(gate_settings(&full, "a", None, None, own, peer).is_err());
+        let mut bad = full.clone();
+        bad.insert("ha.gate.shared_mac".into(), "nope".into());
+        assert!(gate_settings(
+            &bad,
+            "a",
+            Some("wan0"),
+            Some("02:00:00:00:00:01"),
+            own,
+            peer
+        )
+        .is_err());
+        let args = gate_args(&g);
+        assert!(args.starts_with("wan=wan0\n"), "wan= first: {args}");
+        for want in [
+            "node=a",
+            "peer=b",
+            "shared_mac=02:00:00:ca:fe:01",
+            "member_mac=02:00:00:00:00:01",
+            "lan_local=10.0.0.2:7001",
+            "lan_peer=10.0.0.3:7001",
+            "collision_stagger=1",
+        ] {
+            assert!(args.lines().any(|l| l == want), "{want} in {args}");
+        }
+        assert!(
+            !args.contains("s3cret"),
+            "the secret lives in its own 0600 file"
+        );
+        let mut off = full;
+        off.insert("ha.gate.collision_stagger".into(), "0".into());
+        let g = gate_settings(
+            &off,
+            "a",
+            Some("wan0"),
+            Some("02:00:00:00:00:01"),
+            own,
+            peer,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!gate_args(&g).contains("collision_stagger"));
     }
 }

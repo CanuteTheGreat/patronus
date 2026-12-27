@@ -259,9 +259,34 @@ pub fn notify_actions(p: &Params, state: &str) -> Vec<Vec<String>> {
                 &b,
                 &ROUTER_LL.to_string(),
             ]),
+            // radvd (warm, bound to the virtual interface) sends a router advertisement now instead of at its next
+            // interval: SIGUSR1 reinitialises its interfaces and advertises at once. Matters for the one-time move of a
+            // router that used to advertise from the NIC's own link-local address (clients otherwise wait up to MaxRtrAdvInterval).
+            s(&["patronus", "ha-identity", "ra-now"]),
         ],
         _ => vec![s(&["nft", "flush", "set", "inet", GUARD_TABLE, "master"])],
     }
+}
+
+/// SIGUSR1 to every running radvd (see the master notify action). Returns how many were signalled.
+pub fn ra_now() -> usize {
+    let mut n = 0;
+    if let Ok(rd) = std::fs::read_dir("/proc") {
+        for e in rd.flatten() {
+            let name = e.file_name();
+            let Some(pid) = name.to_str().and_then(|x| x.parse::<i32>().ok()) else {
+                continue;
+            };
+            let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default();
+            if comm.trim() == "radvd" {
+                // SAFETY: plain kill(2) of a pid we just read from /proc whose comm is radvd; a stale pid at worst gets ESRCH
+                if unsafe { libc::kill(pid, libc::SIGUSR1) } == 0 {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
 }
 
 pub fn render_conf(base: &str, vrid: u8) -> String {
@@ -680,8 +705,13 @@ mod tests {
             }
         }
         let master = notify_actions(&p, "master");
-        assert_eq!(master.len(), 2, "open the guard, announce: nothing else");
+        assert_eq!(
+            master.len(),
+            3,
+            "open the guard, announce, advertise now: nothing else"
+        );
         assert!(render_notify(&p).contains("ha-identity announce hav6_51 fe80::1"));
+        assert!(render_notify(&p).contains("ha-identity ra-now"));
     }
 
     #[test]

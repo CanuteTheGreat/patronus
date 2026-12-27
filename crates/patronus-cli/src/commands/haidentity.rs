@@ -51,6 +51,8 @@ pub enum HaIdentityCommands {
         #[arg(long, default_value_t = 2)]
         repeat: u32,
     },
+    /// ask every running radvd to advertise now (SIGUSR1)
+    RaNow,
     /// the unit: prepare, then supervise (reads base= and vrid= from the file); never returns
     Run {
         #[arg(long, default_value = id::CONF_FILE)]
@@ -148,6 +150,11 @@ pub fn run(a: HaIdentityCommands) -> anyhow::Result<()> {
             repeat,
         } => patronus_network::ha_ndisc::announce_router(&dev, target, repeat)
             .map_err(|e| anyhow!("{dev}: {e}")),
+        HaIdentityCommands::RaNow => {
+            let n = id::ra_now();
+            eprintln!("ha-identity: signalled {n} radvd");
+            Ok(())
+        }
         HaIdentityCommands::Run { conf } => id::run_unit(&conf)
             .map(|n| match n {})
             .map_err(|e| anyhow!(e)),
@@ -161,6 +168,30 @@ pub fn run(a: HaIdentityCommands) -> anyhow::Result<()> {
 
 /// `patronus ha-gate ARGS...`: the WAN gate runtime (`ha_gate_run::main_args`): `ruleset|install|nl-renew|nl-flush` or `key=value...`.
 pub fn run_gate(args: Vec<String>) -> anyhow::Result<()> {
+    // `@FILE`: one key=value per line (the unit's arguments, written by the HA v2 applier); the ruleset is installed for its wan= first
+    let args = match args.first().and_then(|a| a.strip_prefix('@')) {
+        Some(file) => {
+            let text = std::fs::read_to_string(file).map_err(|e| anyhow!("{file}: {e}"))?;
+            let lines: Vec<String> = text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(String::from)
+                .collect();
+            let wan = lines
+                .iter()
+                .find_map(|l| l.strip_prefix("wan="))
+                .ok_or_else(|| anyhow!("{file}: no wan= line"))?;
+            match patronus_network::ha_gate_run::main_args(
+                ["install".to_string(), wan.to_string()].into_iter(),
+            ) {
+                0 => {}
+                c => return Err(anyhow!("ha-gate install {wan} exited {c}")),
+            }
+            lines
+        }
+        None => args,
+    };
     match patronus_network::ha_gate_run::main_args(args.into_iter()) {
         0 => Ok(()),
         c => Err(anyhow!("ha-gate exited {c}")),

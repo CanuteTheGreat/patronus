@@ -881,8 +881,8 @@ pub fn via_ha_identity_devices(script: &str, ids: &[(String, Vec<String>)]) -> S
                     Some(e) => (&tail[..e + 2], &tail[e + 2..]),
                     None => (tail, ""),
                 }
-            } else if tail.starts_with('"') {
-                match tail[1..].find('"') {
+            } else if let Some(q) = tail.strip_prefix('"') {
+                match q.find('"') {
                     Some(e) => (&tail[..e + 2], &tail[e + 2..]),
                     None => (tail, ""),
                 }
