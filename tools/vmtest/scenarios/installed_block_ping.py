@@ -6,7 +6,7 @@
 Before 1744a464/c81204dd a blanket "accept ICMP" stood AHEAD of the user's rules, so a drop rule for ping did nothing (the old commit-confirm scenario
 proved it with ping; it was changed to a TCP probe, so nothing in CI proved the ping rule any more). Proven here, IPv4 and IPv6:
  1. no rule: ping answers; the web port answers
- 2. a drop rule for ICMP from the LAN: ping stops (v4 and v6), everything else keeps working (web port, ssh port, the firewall's own API)
+ 2. a drop rule per family for ICMP from the LAN: ping stops (v4 and v6), everything else keeps working (web port, ssh port, the firewall's own API)
  3. the rule removed: ping answers again
 
     python3 -m vmtest run scenarios/installed_block_ping.py --arg iso=patronus-server-openrc-...iso [--arg payload_dir=DIR]
@@ -25,8 +25,10 @@ ALPINE = ("https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-vi
           "157d353f8e54252cad2d9812a0d56bb7fa2231fc154a110e1d180d7480ef8b4f")
 FW4, FW6, CLI4, CLI6 = "10.77.0.1", "fd77::1", "10.77.0.2", "fd77::2"
 FIX = "c81204dd"      # firewall: user rules decide ping; only network-essential ICMP stays ahead of them
-RULE = {"name": "vmt-block-ping", "chain": "input", "action": "drop", "interface": "@lan", "protocol": "icmp",
+# a rule without an address family matches IPv4 ICMP only (nft `icmp` vs `ipv6-icmp`), so the user writes one rule per family
+RULE = {"name": "vmt-block-ping", "chain": "input", "action": "drop", "interface": "@lan", "protocol": "icmp", "ip_version": "ipv4",
         "source": "any", "destination": "any", "port": "any", "description": "vmt-block-ping", "enabled": True}
+RULE6 = dict(RULE, name="vmt-block-ping6", ip_version="ipv6", description="vmt-block-ping6")
 
 
 def define(args):
@@ -84,12 +86,14 @@ def define(args):
         m.check("ping-v6-answers-before", True, FW6)
 
         m.phase("2. a user rule drops ICMP from the LAN: ping stops, everything else goes on")
-        code, out = api("POST", "/firewall/rules", RULE)
-        m.check("drop-rule-created", code == 201, f"HTTP {code} {out[:160]!r}")
-        try:
-            rid = json.loads(out.strip().splitlines()[0]).get("id")
-        except (ValueError, IndexError, AttributeError):
-            rid = None
+        rids = []
+        for rule in (RULE, RULE6):
+            code, out = api("POST", "/firewall/rules", rule)
+            m.check("drop-rule-created-" + rule["ip_version"], code == 201, f"HTTP {code} {out[:160]!r}")
+            try:
+                rids.append(json.loads(out.strip().splitlines()[0]).get("id"))
+            except (ValueError, IndexError, AttributeError):
+                rids.append(None)
         _, chain = fw_.execute("nft -a list chain inet patronus input | grep -n -E 'icmp|vmt-block-ping' | cut -c1-120")
         m.note("input-chain-with-rule", True, " ; ".join(chain.strip().splitlines())[-600:])
         cli_.wait_until_fails(ping4, 60, 2)
@@ -106,15 +110,17 @@ def define(args):
         m.check("api-still-answers", code == 200, f"HTTP {code}")
 
         m.phase("3. the rule removed: ping answers again")
-        if not rid:
+        if not all(rids):
             code, out = api("GET", "/firewall/rules")
             try:
-                rid = next(r["id"] for r in json.loads(out.strip().splitlines()[0]) if r.get("name") == RULE["name"])
+                allr = json.loads(out.strip().splitlines()[0])
+                rids = [next(r["id"] for r in allr if r.get("name") == n) for n in (RULE["name"], RULE6["name"])]
             except (ValueError, StopIteration, TypeError, KeyError):
-                rid = None
-        m.check("rule-id-known", rid is not None, str(rid))
-        code, out = api("DELETE", f"/firewall/rules/{rid}")
-        m.check("rule-deleted", code in (200, 204), f"HTTP {code} {out[:100]!r}")
+                rids = [None]
+        m.check("rule-ids-known", all(rids), str(rids))
+        for rid in rids:
+            code, out = api("DELETE", f"/firewall/rules/{rid}")
+            m.check("rule-deleted", code in (200, 204), f"HTTP {code} {out[:100]!r}")
         cli_.wait_until_succeeds(ping4, 120, 3)
         m.check("ping-v4-answers-after", True, FW4)
         cli_.wait_until_succeeds(ping6, 120, 3)
