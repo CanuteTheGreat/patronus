@@ -605,6 +605,7 @@ fn label(table: &str) -> String {
         "plugins" | "plugin_keys" | "plugin_settings" => "Plugins",
         "wol_hosts" => "Wake-on-LAN hosts",
         "cron_jobs" => "Cron jobs",
+        "nic_offload" => "NIC offload settings",
         "dashboard_layouts" => "Overview layout",
         "vrf_instances" | "vrf_members" => "VRFs",
         "revproxy_backends" | "revproxy_frontends" | "revproxy_rules" | "revproxy_servers" => {

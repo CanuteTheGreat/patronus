@@ -123,6 +123,13 @@ enum Commands {
         action: NicIdentityCommands,
     },
 
+    /// NIC offload tunables (checksum, TSO, GSO, GRO, LRO, VLAN offload; ethtool -K): what a card
+    /// offers, set / unset a feature per interface, apply the stored settings
+    Offload {
+        #[command(subcommand)]
+        action: OffloadCommands,
+    },
+
     /// Import an OpenWrt UCI config (a `sysupgrade -b` tarball or a directory
     /// with etc/config/*) into the config store. Review with `patronus apply
     /// --dry-run`.
@@ -796,6 +803,27 @@ enum BgpCommands {
 }
 
 #[derive(Subcommand)]
+enum OffloadCommands {
+    /// Features of every NIC (or DEVICE): state now, changeable or fixed, what is set
+    Show {
+        device: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Save and apply: INTERFACE is a device (enp0s3) or a role (@wan, @lan); FEATURE one of
+    /// rx tx sg tso gso gro lro rxvlan txvlan rxhash; STATE on or off
+    Set {
+        interface: String,
+        feature: String,
+        state: String,
+    },
+    /// Stop managing a feature (the card keeps its present state until the next boot)
+    Unset { interface: String, feature: String },
+    /// Make the kernel match the stored settings (the boot does this too)
+    Apply,
+}
+
+#[derive(Subcommand)]
 enum NicIdentityCommands {
     /// Give every pinned NIC its pinned name back and record new NICs. `--boot` (the boot
     /// unit, before the network is configured) may take links down to rename them
@@ -1392,6 +1420,21 @@ async fn main() -> anyhow::Result<()> {
             bundle,
             json,
         } => commands::doctor::run(cli.db, repair, bundle, json).await?,
+
+        Commands::Offload { action } => match action {
+            OffloadCommands::Show { device, json } => {
+                commands::offload::show(cli.db, device, json).await?
+            }
+            OffloadCommands::Set {
+                interface,
+                feature,
+                state,
+            } => commands::offload::set(cli.db, interface, feature, state).await?,
+            OffloadCommands::Unset { interface, feature } => {
+                commands::offload::unset(cli.db, interface, feature).await?
+            }
+            OffloadCommands::Apply => commands::offload::apply(cli.db).await?,
+        },
 
         Commands::NicIdentity { action } => match action {
             NicIdentityCommands::Restore { boot } => {
