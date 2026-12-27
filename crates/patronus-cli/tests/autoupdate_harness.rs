@@ -844,6 +844,27 @@ async fn without_safe_swap_a_failed_rollback_never_reboots() {
     assert!(!h.fake.join("be-rollbacks").exists());
 }
 
+/// A build without the `ha` feature (the small router) has no standby self-test: the updater neither waits for nor
+/// fails on one, even when the store carries the sync settings of a bigger build.
+#[cfg(not(feature = "ha"))]
+#[tokio::test]
+async fn without_the_ha_feature_there_is_no_self_test_to_fail_the_update() {
+    let h = H::new("all").await;
+    h.set(&[("update.safe_swap", "on")]).await;
+    let st = ConfigStore::open(&h.db).await.unwrap();
+    patronus_network::lan::set_setting(&st, "ha.cfgsync.accept", "1")
+        .await
+        .unwrap();
+    patronus_network::lan::set_setting(&st, "ha.cfgsync.v2", "1")
+        .await
+        .unwrap();
+    drop(st);
+    let o = h.run(NIGHT, &[("PATRONUS_SELFTEST_MIN_FREE_MB", "999999999")]);
+    assert!(o.status.success(), "{}", text(&o));
+    h.assert_consistent("0.4.0");
+}
+
+#[cfg(feature = "ha")]
 #[tokio::test]
 async fn a_failed_standby_self_test_after_the_update_goes_back() {
     let h = H::new("all").await;
