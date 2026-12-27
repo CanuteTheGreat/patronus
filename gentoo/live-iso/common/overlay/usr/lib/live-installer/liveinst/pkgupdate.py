@@ -231,26 +231,20 @@ def run(inst, probe=None, root="/"):
         inst.log(f"package update: binhost not reachable ({detail})")
         return finish("offline", detail)
     T = inst.target
-    if probe is None:
-        # the live clock can be days/months off (no RTC battery, never synced): the tree snapshot is named by DATE and TLS checks need a true clock.
-        # rtc.sync steps the live clock from a verified source and writes the hardware clock (it runs again at the end of the install; harmless twice)
-        try:
-            from . import rtc
-            rtc.sync(inst.log)
-        except Exception as e:   # noqa: never fail the install over the clock
-            inst.log(f"package update: clock check skipped ({e})")
     if os.path.exists("/etc/resolv.conf"):
         try:
             shutil.copy("/etc/resolv.conf", f"{T}/etc/resolv.conf")
         except OSError:
             pass
-    # 1. tree snapshot (needed to resolve), signature checked by emerge-webrsync (gemato + the Gentoo release key shipped in the image)
+    # 1. tree snapshot (needed to resolve), signature checked by emerge-webrsync (FEATURES=webrsync-gpg, keys from getuto in the image)
     ts = f"{T}/var/db/repos/gentoo/metadata/timestamp.chk"
     if not (os.path.exists(ts) and time.time() - os.path.getmtime(ts) < FRESH_TREE_S):
         inst.prog(88, "Package update: fetching the package tree")
-        # plain emerge-webrsync: Portage's own default is sync-webrsync-verify-signature = yes, verified by gemato against /usr/share/openpgp-keys/gentoo-release.asc
-        # (the deprecated FEATURES=webrsync-gpg needs a hand-made PORTAGE_GPG_DIR keyring and failed on Patronus)
-        rc = _chroot(inst, ["emerge-webrsync", "-q"])
+        gdir = "/etc/portage/gnupg"          # the keyring getuto made at image build time: emerge-webrsync verifies the snapshot with it (Patronus: PORTAGE_GPG_DIR is not set by default)
+        genv = {"FEATURES": "webrsync-gpg"}
+        if os.path.isdir(f"{T}{gdir}"):
+            genv["PORTAGE_GPG_DIR"] = gdir
+        rc = _chroot(inst, ["emerge-webrsync", "-q"], env=genv)
         if rc != 0 and not os.path.exists(f"{T}/var/db/repos/gentoo/profiles/categories"):
             return finish("failed", "the signed package tree could not be fetched")
     # 2. the chosen track (Horcrux: a Portage mask written from the track; Patronus has none)
@@ -267,10 +261,7 @@ def run(inst, probe=None, root="/"):
         if installed:
             steps.append(("configuration packages", ["--oneshot", *installed]))
     steps.append(("all packages", ["@world"]))
-    # a new SLOT (python 3.13 -> 3.14 on Patronus) only becomes installable once the first pass changed PYTHON_TARGETS & co: look again, binary only, at most 3 passes
-    steps.append(("all packages (second pass)", ["@world"]))
-    steps.append(("all packages (third pass)", ["@world"]))
-    total_pk, seen = 0, set()
+    total_pk = 0
     for name, args in steps:
         buf = []
         rc = _chroot(inst, ["emerge", "-p", *emerge_args(), *args], line_cb=buf.append)
@@ -294,8 +285,7 @@ def run(inst, probe=None, root="/"):
         rc = _chroot(inst, ["emerge", *emerge_args(), *args], line_cb=line)
         if rc != 0:
             return finish("failed", f"{name}: the install of the binary packages stopped; the packages before it are installed")
-        seen.update(binary)
-        total_pk = len(seen)
+        total_pk += n
     r["packages"] = total_pk
     inst.prog(89, "Package update: done")
     return finish("updated" if total_pk else "current")
