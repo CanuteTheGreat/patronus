@@ -62,17 +62,15 @@ cleanup() {
 }
 trap cleanup EXIT
 if [[ -n ${CG_PCT_A:-} ]]; then
-    CGDIR=/sys/fs/cgroup/series-$$
+    CGDIR=/sys/fs/cgroup/series-$MODE-$ADVERT-$RANDOM$RANDOM   # not $$: it is 1 in the pid namespace, two instances shared (and rmdir-ed) one cgroup
     mkdir "$CGDIR" || fail "cannot create $CGDIR (cgroup2 not writable?)"
     echo "$((CG_PCT_A * ${CG_PERIOD_US:-100000} / 100)) ${CG_PERIOD_US:-100000}" >"$CGDIR/cpu.max" || fail "cpu.max not writable (cpu controller not enabled?)"
 fi
-# prefix command of a member's processes: into the quota cgroup (a only) and onto its CPU
+# prefix command of a member's processes: onto its CPU. (The quota cgroup cannot be entered from inside `ip netns exec`: it remounts /sys and
+# /sys/fs/cgroup is gone there, so a's processes are moved by cg_attach from the outside after they started.)
 mprefix() { # m  -> words
     local m=$1 cpu=""
     [[ $m == a ]] && cpu=${CPU_A:-} || cpu=${CPU_B:-}
-    if [[ $m == a && -n $CGDIR ]]; then
-        printf '%s\n' bash -c 'echo $$ >"$1"; shift; exec "$@"' x "$CGDIR/cgroup.procs"
-    fi
     if [[ -n $cpu ]]; then printf '%s\n' taskset -c "$cpu"; fi
 }
 
@@ -243,6 +241,15 @@ diag() {
     echo "--- a status"; cat "$work/ctl-a/status"
     echo "--- f"; N f ip route; N f ip -6 route; N f ip neigh
 }
+cg_attach() { # move member a's keepalived (parent + vrrp child), gate and radvd into the quota cgroup
+    local f p
+    [[ -n $CGDIR ]] || return 0
+    for f in ka-a.pid ka-a.vrrp gate-a.pid radvd-a.pid; do
+        p=$(cat "$work/$f" 2>/dev/null) || continue
+        [[ -n $p ]] && echo "$p" >"$CGDIR/cgroup.procs" 2>/dev/null || echo "cg_attach: $f ($p) not moved" >&2
+    done
+    echo "cg_attach: $(wc -l <"$CGDIR/cgroup.procs") processes in $CGDIR" >&2
+}
 start_all_once() {
     local m
     write_member a 200 10.77.0.3 10.77.0.2
@@ -270,6 +277,7 @@ start_all_once() {
         N $m "${PFX[@]}" radvd -n -u root -C "$work/radvd-$m.conf" -p "$work/radvd-$m.pid" >"$work/radvd-$m.log" 2>&1 &
     done
     wait_for 30 gate_open a || { startdiag; return 1; }
+    cg_attach
     wait_for 15 client_default || { startdiag; return 1; }
     wait_for 15 bash -c "ip netns exec c ping -c1 -W1 192.0.2.1 >/dev/null 2>&1 && ip netns exec c ping -6 -c1 -W1 fd99::1 >/dev/null 2>&1" || { diag >>"$OUT/$MODE-$ADVERT.diag" 2>&1; startdiag; return 1; }
 }
