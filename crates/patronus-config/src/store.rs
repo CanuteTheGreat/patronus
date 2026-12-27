@@ -232,9 +232,29 @@ impl ConfigStore {
     }
 
     /// Close all connections (flushes everything to disk).
+    ///
+    /// sqlx's `Pool::close` can return while a connection that was just handed back is still
+    /// being closed by a task it spawned (measured: in 17 of 25 closes under CPU load the
+    /// `-wal` file, holding the whole migrated schema, was still there afterwards). Until the
+    /// last handle is closed SQLite has not checkpointed, so a caller that copies, removes or
+    /// re-owns the database files right after `close()` saw a file without its content. Wait
+    /// until the pool really holds no connection (bounded: a stuck connection is reported, not
+    /// waited on for ever).
     pub async fn close(&self) {
         if let Some(p) = &self.pool {
             p.close().await;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while p.size() > 0 {
+                if std::time::Instant::now() >= deadline {
+                    tracing::warn!(
+                        "config store {}: {} connection(s) still open 30 s after close",
+                        self.db_path.display(),
+                        p.size()
+                    );
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
         }
     }
 

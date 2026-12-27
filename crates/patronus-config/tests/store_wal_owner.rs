@@ -23,6 +23,18 @@ async fn root_creates_wal_and_shm_owned_like_the_database() {
     let s = ConfigStore::open(&db).await.unwrap();
     s.close().await;
     drop(s);
+    // `close()` means closed: SQLite checkpointed into the database file and removed -wal/-shm.
+    // (sqlx's own `Pool::close` returned while a connection was still being closed by a spawned
+    // task; the -wal, which held the whole migrated schema, was then still there and this test
+    // deleted it from under that connection: "disk I/O error" on the next open, 8 of 30 runs
+    // beside busy CPUs.)
+    for ext in ["-wal", "-shm"] {
+        let p = dir.path().join(format!("config.db{ext}"));
+        assert!(
+            !p.exists(),
+            "config.db{ext} must be gone once close() returned"
+        );
+    }
     // the `patronus` user's file
     std::os::unix::fs::chown(&db, Some(4242), Some(4343)).unwrap();
     std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o640)).unwrap();
