@@ -145,6 +145,7 @@ jobs:
       - name: Cron jobs on a real Patronus VM (${{ matrix.init }})
         run: |
           curl -fsSL --retry 3 -o /tmp/patronus.iso "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-${{ matrix.init }}-daily-x86_64.iso"
+          # tools/vmtest/scenarios/installed_cron.py
           cd tools/vmtest && python3 -u -m vmtest run scenarios/installed_cron.py --arg iso=/tmp/patronus.iso --out $OUT/cron-${{ matrix.init }}
 
       - name: Evidence (always)
