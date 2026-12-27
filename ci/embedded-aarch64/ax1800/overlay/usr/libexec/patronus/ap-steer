@@ -634,7 +634,12 @@ act_station() {
         if [ "$DRY" = 0 ]; then setacl ADD_MAC "$m"; echo "$m $((t + ABLOCK))" >> "$SD/blocked"; fi
         kt=$t; act=kick; why="no 802.11v, $sig dBm for $a_pf s, $rb hears it at $a_rd dBm ($a_bet dB better): refused here for $ABLOCK s so it joins there"
       elif [ "$kt" -gt 0 ] && [ $((t - kt)) -lt "$AKICK" ]; then why="disconnected once $((t - kt)) s ago: not again within $AKICK s"
-      else why="no 802.11v and no proof of a clearly better unit (needs below $APOOR dBm and a report $ALEGMARGIN dB better): left alone"; fi
+      else
+        # Without a report there is no proof, and this branch is the only place that can still ask for one: the early request (from 3 s of the
+        # poor spell until AFTER) is missed when a pass comes late and is lost with the station's answer (hwsim run 63427: no request, "left alone" for
+        # the whole spell). Asked again at most once per AREPFRESH; two unanswered requests make it a station without 802.11k (norep).
+        [ "$a_ev" = none ] && [ "$a_bcn" = 1 ] && [ "$REPORT" != off ] && [ $((t - $(cat "$SD/areq-$m" 2>/dev/null || echo 0))) -ge "$AREPFRESH" ] && a_measure
+        why="no 802.11v and no proof of a clearly better unit (needs below $APOOR dBm and a report $ALEGMARGIN dB better): left alone"; fi
     elif [ "$sig" -gt $((thr - 5)) ]; then why="poor, but nothing known about the other units and not yet 5 dB below the threshold: no blind request"
     elif [ -f "$SD/pseen-$m" ] && read -r pt pb psg < "$SD/pseen-$m" && [ $((t - pt)) -lt 86400 ] && [ "$psg" -lt $((sig + 6)) ]; then
       why="last heard on the other unit $((t - pt)) s ago at $psg dBm, not 6 dB better than $sig dBm here: no blind request"
