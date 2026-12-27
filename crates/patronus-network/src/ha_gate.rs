@@ -66,6 +66,10 @@ pub struct Config {
     pub tau_ms: u64,
     /// extra listen time of rank 1 over rank 0 (must exceed a probe window)
     pub stagger_ms: u64,
+    /// apply the rank stagger only after a collision (a foreign Probe heard while we were
+    /// probing ourselves). Ranks only decide liveness, never safety (see the proof sketch), so a
+    /// lone claimant (the peer died) need not wait for a stagger that exists for a tie it is not in.
+    pub collision_stagger: bool,
     /// the modem must have been heard within this long before a member opens
     pub modem_silence_ms: u64,
     pub peer_fresh_ms: u64,
@@ -88,6 +92,7 @@ impl Config {
             probe_period_ms: 100,
             tau_ms: 50,
             stagger_ms: 1000,
+            collision_stagger: false,
             modem_silence_ms: 5000,
             peer_fresh_ms: 1500,
             damp_base_ms: 60_000,
@@ -110,8 +115,15 @@ impl Config {
     }
 
     pub fn listen_need(&self, after_bye: bool) -> u64 {
+        self.listen_need_for(after_bye, true)
+    }
+
+    /// `collided`: a foreign Probe was heard during our own probe since we last opened.
+    pub fn listen_need_for(&self, after_bye: bool, collided: bool) -> u64 {
         if after_bye {
             0
+        } else if self.collision_stagger && !collided {
+            self.listen_base_ms()
         } else {
             self.listen_base_ms() + self.rank as u64 * self.stagger_ms
         }
@@ -430,6 +442,8 @@ pub struct Gate {
     last_tick: Option<u64>,
     anchor: u64,
     anchor_bye: bool,
+    /// a foreign Probe overlapped our own probe (tie): rank stagger applies (collision_stagger)
+    collided: bool,
     last_modem: Option<u64>,
     wd: Watchdog,
     last_renew: u64,
@@ -457,6 +471,7 @@ impl Gate {
             last_tick: None,
             anchor: now,
             anchor_bye: false,
+            collided: false,
             last_modem: None,
             wd: Watchdog::default(),
             last_renew: 0,
@@ -589,6 +604,9 @@ impl Gate {
                 if !matches!(self.mode, Mode::Closed) {
                     acts.push(Act::Log("probe aborted: foreign activity".into()));
                 }
+                if matches!(self.mode, Mode::Probe { .. }) && !bye && !owner_activity {
+                    self.collided = true;
+                }
                 self.anchor = now;
                 self.anchor_bye = bye;
                 if self.mode != Mode::Closed {
@@ -702,7 +720,8 @@ impl Gate {
                 }
                 if self.mode == Mode::Listen
                     && modem_ok
-                    && now.saturating_sub(self.anchor) >= self.cfg.listen_need(self.anchor_bye)
+                    && now.saturating_sub(self.anchor)
+                        >= self.cfg.listen_need_for(self.anchor_bye, self.collided)
                 {
                     self.mode = Mode::Probe {
                         start: now,
@@ -745,6 +764,7 @@ impl Gate {
             self.takeovers += 1;
         }
         let _ = inp;
+        self.collided = false;
         self.peer_owned_last = false;
         self.opens += 1;
         self.st = State {
@@ -1132,6 +1152,81 @@ mod tests {
         assert!(
             probe_at.unwrap() < 3000 + c1.stagger_ms,
             "no stagger after a bye"
+        );
+    }
+
+    /// first tick at which a rank 1 gate (fed the modem all the time) sends a Probe, silence from `from`
+    fn first_probe(c: Config, from: u64, pre: impl Fn(&mut Gate, u64)) -> Option<u64> {
+        let mut h = Gate::new(c, State::default(), 0);
+        let mut t = from;
+        while t < from + 6000 {
+            h.frame(t, Seen::Modem);
+            pre(&mut h, t);
+            if h.tick(t, t, &inputs(true))
+                .contains(&Act::Beacon(Kind::Probe))
+            {
+                return Some(t);
+            }
+            t += 10;
+        }
+        None
+    }
+
+    #[test]
+    fn lone_claimant_skips_the_stagger_only_when_asked() {
+        let old = first_probe(cfg(1), 0, |_, _| {}).unwrap();
+        assert!(old >= cfg(1).stagger_ms, "default keeps the stagger: {old}");
+        let mut c = cfg(1);
+        c.collision_stagger = true;
+        c.validate().unwrap();
+        let new = first_probe(c, 0, |_, _| {}).unwrap();
+        assert!(
+            new <= 300,
+            "a lone claimant probes after the base listen: {new}"
+        );
+    }
+
+    #[test]
+    fn collision_brings_the_stagger_back() {
+        let mut c = cfg(1);
+        c.collision_stagger = true;
+        let mut h = Gate::new(c.clone(), State::default(), 0);
+        let mut t = 0;
+        // run into our own probe window, then hear the peer's Probe
+        let mut collided_at = None;
+        while t < 3000 && collided_at.is_none() {
+            h.frame(t, Seen::Modem);
+            h.tick(t, t, &inputs(true));
+            if matches!(h.mode, Mode::Probe { .. }) && t > 400 {
+                h.frame(
+                    t,
+                    Seen::Beacon(Beacon {
+                        kind: Kind::Probe,
+                        node: "alpha".into(),
+                        epoch: 0,
+                        seq: t,
+                    }),
+                );
+                collided_at = Some(t);
+            }
+            t += 10;
+        }
+        let at = collided_at.expect("reached the probe phase");
+        let mut t = at + 10;
+        let mut next = None;
+        while t < at + 4000 && next.is_none() {
+            h.frame(t, Seen::Modem);
+            if h.tick(t, t, &inputs(true))
+                .contains(&Act::Beacon(Kind::Probe))
+            {
+                next = Some(t);
+            }
+            t += 10;
+        }
+        assert!(
+            next.unwrap() - at >= c.stagger_ms,
+            "after a collision rank 1 waits the stagger: {:?}",
+            next.map(|n| n - at)
         );
     }
 

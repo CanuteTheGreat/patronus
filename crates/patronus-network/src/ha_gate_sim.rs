@@ -233,6 +233,7 @@ pub fn run(seed: u64, w: &World) -> Report {
         c.damp_cap_ms = 6000;
         c.damp_decay_ms = 20_000;
         c.fault_clear_ms = 1000;
+        c.collision_stagger = std::env::var("HA_GATE_SIM_COLLISION").is_ok();
         match w.weaken {
             Some(f) => f(&mut c),
             None => c.validate().unwrap(),

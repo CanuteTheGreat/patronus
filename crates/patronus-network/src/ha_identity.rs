@@ -474,10 +474,27 @@ pub fn run_unit(conf: &str) -> Result<std::convert::Infallible, String> {
     supervise(vrid, KEEPALIVED_PID, KEEPALIVED_VRRP_PID)
 }
 
+/// Where stock keepalived 2.2.x writes the VRRP child's pid when nobody passed `-r` (found on a real VM:
+/// the supervisor read `keepalived_vrrp.pid`, never saw the child and never armed).
+pub const VRRP_PID_FALLBACKS: [&str; 2] = ["/run/vrrp.pid", "/var/run/vrrp.pid"];
+
+/// The configured pid file when it exists, else the first fallback that does, else the configured one.
+pub fn resolve_pid<'a>(configured: &'a str, fallbacks: &[&'a str]) -> &'a str {
+    if std::path::Path::new(configured).exists() {
+        return configured;
+    }
+    fallbacks
+        .iter()
+        .copied()
+        .find(|f| std::path::Path::new(f).exists())
+        .unwrap_or(configured)
+}
+
 /// The supervisor loop: 50 ms ticks, never returns.
-pub fn supervise(vrid: u8, main_pid: &str, vrrp_pid: &str) -> ! {
+pub fn supervise(vrid: u8, main_pid: &str, vrrp_pid_cfg: &str) -> ! {
     let mut s = Supervisor::default();
     loop {
+        let vrrp_pid = resolve_pid(vrrp_pid_cfg, &VRRP_PID_FALLBACKS);
         let seen = Seen {
             main_alive: pid_alive(main_pid),
             vrrp_alive: pid_alive(vrrp_pid),
@@ -754,9 +771,29 @@ mod tests {
     }
 
     #[test]
+    fn resolve_pid_prefers_the_configured_file_then_the_fallbacks() {
+        let d = std::env::temp_dir().join(format!("hid-pid-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (a, b) = (d.join("a.pid"), d.join("b.pid"));
+        let (a, b) = (a.to_str().unwrap(), b.to_str().unwrap());
+        assert_eq!(
+            resolve_pid(a, &[b]),
+            a,
+            "nothing exists: the configured one"
+        );
+        std::fs::write(b, "1").unwrap();
+        assert_eq!(resolve_pid(a, &[b]), b, "only the fallback exists");
+        std::fs::write(a, "1").unwrap();
+        assert_eq!(resolve_pid(a, &[b]), a, "the configured file wins");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn notify_tells_the_gate_what_vrrp_says_before_anything_else() {
         let n = render_notify(&params());
-        let g = n.find("GATE=${PATRONUS_HA_GATE_CTL:-/run/patronus/ha-gate}").unwrap();
+        let g = n
+            .find("GATE=${PATRONUS_HA_GATE_CTL:-/run/patronus/ha-gate}")
+            .unwrap();
         let c = n.find("case \"$STATE\" in\n  master)").unwrap();
         assert!(g < c, "the gate hears first");
         assert!(n.contains("master) W=1 ;; *) W=0 ;; esac"));
