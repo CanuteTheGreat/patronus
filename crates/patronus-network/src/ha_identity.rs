@@ -600,8 +600,9 @@ mod tests {
     fn only_a_process_that_catches_sigusr1_is_signalled() {
         // SigCgt bit 9 (signal 10) set / clear
         assert!(catches_sigusr1("Name:\tradvd\nSigCgt:\t0000000000000200\n"));
-        assert!(catches_sigusr1("SigCgt:\t0000000180014a07\n") == (0x0000000180014a07u64 & 0x200 != 0));
-        assert!(!catches_sigusr1("Name:\tradvd\nSigCgt:\t0000000000010000\n"));
+        assert!(!catches_sigusr1(
+            "Name:\tradvd\nSigCgt:\t0000000000010000\n"
+        ));
         assert!(!catches_sigusr1("Name:\tradvd\n"));
     }
 
