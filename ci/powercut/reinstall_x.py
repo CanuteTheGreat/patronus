@@ -23,7 +23,8 @@ mkdir -p /usr/share/patronus-image
 ln -sfn /var/tmp/pcpayX /usr/share/patronus-image/payload
 FEATURES="-binpkg-request-signature" emerge --ask=n --color=n -1 --buildpkg=n --usepkg=n --getbinpkg=n --nodeps --autounmask=n =net-firewall/patronus-{X} 2>&1 | tail -4
 rm -f /usr/share/patronus-image/payload
-rm -rf /var/db/repos/patronus /var/cache/binpkgs/net-firewall /var/cache/binpkgs/Packages /var/cache/binhost/patronus /var/tmp/pcpayX /var/lib/patronus/autoupdate
+rm -rf /var/db/repos/patronus /var/cache/binpkgs/net-firewall /var/cache/binpkgs/Packages /var/cache/binhost/patronus /var/tmp/pcpayX
+find /var/lib/patronus/autoupdate -mindepth 1 ! -name '.keep*' -delete   # (the package owns the .keep file: qcheck must stay clean)
 portageq best_version / net-firewall/patronus
 patronus-cli autoupdate --help | grep -c -i recover
 sync""", timeout=900)
