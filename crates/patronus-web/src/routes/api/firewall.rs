@@ -793,27 +793,64 @@ pub async fn refresh_aliases(
     body: Option<Json<RefreshBody>>,
 ) -> Response {
     let names = body.map(|Json(b)| b.names).unwrap_or_default();
-    let only = if names.is_empty() {
-        match state.firewall.list_alias_objects().await {
-            Ok(a) => Some(
-                a.into_iter()
-                    .filter(|a| a.source.is_some())
-                    .map(|a| a.name)
-                    .collect::<Vec<_>>(),
-            ),
-            Err(e) => return err("Failed to refresh aliases", e),
-        }
-    } else {
-        Some(names)
+    let all = match state.firewall.list_alias_objects().await {
+        Ok(a) => a,
+        Err(e) => return err("Failed to refresh aliases", e),
     };
-    match state.firewall.refresh_feeds(only).await {
-        Ok(o) => Json(serde_json::json!({
-            "results": o.iter().map(|x| serde_json::json!({
-                "alias": x.alias, "ok": x.ok, "status": x.status, "count": x.count,
-            })).collect::<Vec<_>>(),
+    let pick = |f: &dyn Fn(&patronus_firewall::aliases::Alias) -> bool| -> Vec<String> {
+        if names.is_empty() {
+            all.iter()
+                .filter(|a| f(a))
+                .map(|a| a.name.clone())
+                .collect()
+        } else {
+            names.clone()
+        }
+    };
+    let feeds_only = pick(&|a| a.source.is_some());
+    let fqdn_only = pick(&|a| !patronus_firewall::fqdn::names_of(&a.entries).is_empty());
+    let mut results: Vec<serde_json::Value> = Vec::new();
+    match state.firewall.refresh_feeds(Some(feeds_only)).await {
+        Ok(o) => results.extend(o.iter().map(|x| {
+            serde_json::json!({ "alias": x.alias, "ok": x.ok, "status": x.status, "count": x.count })
+        })),
+        Err(e) => return err("Failed to refresh aliases", e),
+    }
+    match state.firewall.refresh_fqdn(Some(fqdn_only), true).await {
+        Ok(o) => results.extend(o.iter().map(|x| {
+            serde_json::json!({ "alias": x.alias, "ok": x.ok, "status": x.lines.join("; "), "count": x.lines.len() })
+        })),
+        Err(e) => return err("Failed to refresh aliases", e),
+    }
+    Json(serde_json::json!({ "results": results })).into_response()
+}
+
+/// GET /api/firewall/fqdn -- resolver settings of host-name alias entries
+pub async fn get_fqdn(State(state): State<AppState>) -> Response {
+    match patronus_firewall::fqdn::load_settings(&state.firewall.store).await {
+        Ok(s) => Json(serde_json::json!({
+            "min_secs": s.min_secs, "max_secs": s.max_secs, "resolvers": s.resolvers,
+            "max_names_per_alias": patronus_firewall::fqdn::MAX_NAMES_PER_ALIAS,
+            "max_names_total": patronus_firewall::fqdn::MAX_NAMES_TOTAL,
+            "max_addresses_per_name": patronus_firewall::fqdn::MAX_ADDRS_PER_NAME,
         }))
         .into_response(),
-        Err(e) => err("Failed to refresh aliases", e),
+        Err(e) => err(
+            "Failed to read the name lookup settings",
+            anyhow::anyhow!("{e}"),
+        ),
+    }
+}
+
+/// PUT /api/firewall/fqdn {"min_secs":..,"max_secs":..,"resolvers":[..]}
+pub async fn put_fqdn(
+    State(state): State<AppState>,
+    Json(b): Json<patronus_firewall::fqdn::FqdnSettings>,
+) -> Response {
+    match patronus_firewall::fqdn::save_settings(&state.firewall.store, b).await {
+        Ok(s) => Json(serde_json::json!({ "message": "Saved", "min_secs": s.min_secs, "max_secs": s.max_secs, "resolvers": s.resolvers }))
+            .into_response(),
+        Err(e) => err("Failed to save the name lookup settings", anyhow::anyhow!("{e}")),
     }
 }
 
@@ -1218,6 +1255,7 @@ pub fn router() -> axum::Router<AppState> {
         )
         .route("/firewall/aliases", get(list_aliases).post(create_alias))
         .route("/firewall/aliases/refresh", post(refresh_aliases))
+        .route("/firewall/fqdn", get(get_fqdn).put(put_fqdn))
         .route("/firewall/logs", get(get_logs).delete(clear_logs))
         .route(
             "/firewall/logs/default-deny",

@@ -115,15 +115,16 @@ impl FirewallManager {
     /// background; the periodic task would also pick it up within a minute).
     pub fn spawn_refresh(fw: Arc<FirewallManager>, name: String) {
         tokio::spawn(async move {
-            let has = aliases::get_alias(&fw.store, &name)
-                .await
-                .ok()
-                .flatten()
-                .map(|a| a.source.is_some())
-                .unwrap_or(false);
+            let a = aliases::get_alias(&fw.store, &name).await.ok().flatten();
+            let has = a.as_ref().map(|a| a.source.is_some()).unwrap_or(false);
             if has {
                 if let Err(e) = fw.refresh_feeds(Some(vec![name.clone()])).await {
                     tracing::warn!("refresh of alias {name}: {e}");
+                }
+            }
+            if a.is_some_and(|a| !patronus_firewall::fqdn::names_of(&a.entries).is_empty()) {
+                if let Err(e) = fw.refresh_fqdn(Some(vec![name.clone()]), false).await {
+                    tracing::warn!("name lookup of alias {name}: {e}");
                 }
             }
         });
@@ -131,6 +132,71 @@ impl FirewallManager {
 
     fn fetcher(&self) -> Arc<dyn Fetcher> {
         self.fetcher.read().expect("fetcher lock").clone()
+    }
+
+    /// Resolve the host names of aliases now (`None` = every alias, only
+    /// the names that are due unless `force`). Changed sets are swapped
+    /// into nft in one transaction each, like [`Self::refresh_feeds`]; a
+    /// failed lookup leaves the old set alone.
+    pub async fn refresh_fqdn(
+        &self,
+        only: Option<Vec<String>>,
+        force: bool,
+    ) -> anyhow::Result<Vec<patronus_firewall::fqdn::FqdnOutcome>> {
+        use patronus_firewall::fqdn;
+        let settings = fqdn::load_settings(&self.store).await.map_err(Self::e)?;
+        let r = self.name_resolver(&settings);
+        let outcomes = fqdn::refresh_fqdn(&self.store, r.as_ref(), only.as_deref(), now(), force)
+            .await
+            .map_err(Self::e)?;
+        let changed: Vec<&Alias> = outcomes.iter().filter_map(|o| o.changed.as_ref()).collect();
+        if changed.is_empty() {
+            return Ok(outcomes);
+        }
+        let _g = self.edit.lock().await;
+        let mut need_push = false;
+        for a in &changed {
+            let script = aliases::update_sets_script(a).map_err(Self::e)?;
+            if let Err(e) = patronus_firewall::nftables::execute_nft_script(&script) {
+                tracing::warn!("live update of alias {} failed ({e}); re-applying", a.name);
+                need_push = true;
+            }
+        }
+        if need_push {
+            self.push().await?;
+        }
+        for o in &outcomes {
+            if let Some(a) = &o.changed {
+                self.audit(
+                    "refresh",
+                    "alias",
+                    &a.name,
+                    serde_json::json!({ "names": o.lines }),
+                )
+                .await;
+            }
+        }
+        Ok(outcomes)
+    }
+
+    fn name_resolver(
+        &self,
+        s: &patronus_firewall::fqdn::FqdnSettings,
+    ) -> Arc<dyn patronus_firewall::fqdn::Resolver> {
+        match self
+            .name_resolver_override
+            .read()
+            .expect("resolver lock")
+            .clone()
+        {
+            Some(r) => r,
+            None => Arc::new(patronus_firewall::fqdn::StubResolver::from_settings(s)),
+        }
+    }
+
+    /// Use another source of answers (tests).
+    pub fn set_name_resolver(&self, r: Arc<dyn patronus_firewall::fqdn::Resolver>) {
+        *self.name_resolver_override.write().expect("resolver lock") = Some(r);
     }
 
     /// Refresh aliases now (`None` = whatever is due). Entries that
@@ -572,6 +638,7 @@ impl FirewallManager {
                 .or_else(|| cat.map(|c| c.name.to_string()))
                 .or_else(|| old.as_ref().and_then(|a| a.description.clone())),
             source: Some(src),
+            resolved: Vec::new(),
         }
         .validated()
         .map_err(Self::e)?;
@@ -640,6 +707,28 @@ pub fn spawn_feed_task(fw: Arc<FirewallManager>) {
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|s| *s > 0)
         .unwrap_or(60);
+    // host names: the TTL logic decides what is due; the pass itself is cheap
+    let fw2 = fw.clone();
+    tokio::spawn(async move {
+        let mut t = tokio::time::interval(std::time::Duration::from_secs(10));
+        loop {
+            t.tick().await;
+            match fw2.refresh_fqdn(None, false).await {
+                Ok(o) => {
+                    for x in o {
+                        for l in x.lines {
+                            if x.ok {
+                                tracing::info!("alias {}: {l}", x.alias);
+                            } else {
+                                tracing::warn!("alias {}: {l}", x.alias);
+                            }
+                        }
+                    }
+                }
+                Err(e) => tracing::error!("alias name lookup failed: {e}"),
+            }
+        }
+    });
     tokio::spawn(async move {
         let mut t = tokio::time::interval(std::time::Duration::from_secs(secs));
         loop {

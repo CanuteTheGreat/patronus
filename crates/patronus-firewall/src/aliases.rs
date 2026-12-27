@@ -6,7 +6,7 @@
 //!
 //! | kind | entries | nft sets |
 //! |---|---|---|
-//! | host | IPv4/IPv6 addresses, CIDR networks, `a-b` ranges | `alias_<name>_v4`, `alias_<name>_v6` (`flags interval`) |
+//! | host | IPv4/IPv6 addresses, CIDR networks, `a-b` ranges, host names (FQDN, see [`crate::fqdn`]) | `alias_<name>_v4`, `alias_<name>_v6` (`flags interval`) |
 //! | port | ports and `a-b` port ranges | `alias_<name>_ports` (`inet_service`, `flags interval`) |
 //!
 //! A rule that references a host alias without an address-family
@@ -39,6 +39,11 @@ pub struct Alias {
     /// feed): `entries` is then rewritten by [`crate::feeds`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<AliasSource>,
+    /// What the hostname entries of `entries` resolved to last (FQDN
+    /// aliases, see [`crate::fqdn`]); filled by the resolver task, never
+    /// part of the configured entries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resolved: Vec<crate::fqdn::ResolvedName>,
 }
 
 /// Where a self-filling alias gets its entries (table
@@ -209,6 +214,9 @@ impl Alias {
             .map(|e| e.trim().to_string())
             .filter(|e| !e.is_empty())
             .collect();
+        if self.kind == AliasKind::Host && self.source.is_none() {
+            self.entries = crate::fqdn::normalize_entries(&self.entries)?;
+        }
         self.elements()?;
         Ok(self)
     }
@@ -219,11 +227,34 @@ impl Alias {
             AliasKind::Host => {
                 let (mut v4, mut v6) = (Vec::new(), Vec::new());
                 for e in &self.entries {
+                    if crate::fqdn::is_hostname(e) {
+                        let h = crate::fqdn::check_hostname(e)?;
+                        for a in self
+                            .resolved
+                            .iter()
+                            .filter(|r| r.host == h)
+                            .flat_map(|r| &r.addrs)
+                        {
+                            match a.parse::<IpAddr>() {
+                                Ok(ip) if ip.is_ipv4() => v4.push(ip.to_string()),
+                                Ok(ip) => v6.push(ip.to_string()),
+                                Err(_) => {}
+                            }
+                        }
+                        continue;
+                    }
                     match host_entry(e)? {
                         (IpVersion::V4, t) => v4.push(t),
                         (IpVersion::V6, t) => v6.push(t),
                     }
                 }
+                let dedup = |v: Vec<String>| {
+                    let mut seen = std::collections::HashSet::new();
+                    v.into_iter()
+                        .filter(|e| seen.insert(e.clone()))
+                        .collect::<Vec<_>>()
+                };
+                let (v4, v6) = (dedup(v4), dedup(v6));
                 Ok(vec![
                     (alias_set_name(&self.name, IpVersion::V4), v4),
                     (alias_set_name(&self.name, IpVersion::V6), v6),
@@ -305,6 +336,7 @@ pub async fn load_aliases(store: &ConfigStore) -> Result<Vec<Alias>> {
     .await
     .map_err(db("load aliases"))?;
     let mut sources = load_sources(store).await?;
+    let mut resolved = crate::fqdn::load_resolved(store).await?;
     rows.iter()
         .map(|r| {
             let name: String = r.get(0);
@@ -314,6 +346,7 @@ pub async fn load_aliases(store: &ConfigStore) -> Result<Vec<Alias>> {
                     .map_err(|e| Error::Config(format!("alias {name}: bad entries: {e}")))?,
                 description: r.get(3),
                 source: sources.remove(&name),
+                resolved: resolved.remove(&name).unwrap_or_default(),
                 name,
             })
         })
@@ -366,6 +399,7 @@ pub async fn get_alias(store: &ConfigStore, name: &str) -> Result<Option<Alias>>
 /// Insert or replace an alias (validated).
 pub async fn save_alias(store: &ConfigStore, alias: &Alias) -> Result<()> {
     let a = alias.clone().validated()?;
+    crate::fqdn::check_total(store, &a).await?;
     sqlx::query(
         "INSERT INTO firewall_aliases (name, alias_type, entries, description, updated_at)
          VALUES (?, ?, ?, ?, ?)
@@ -381,6 +415,7 @@ pub async fn save_alias(store: &ConfigStore, alias: &Alias) -> Result<()> {
     .execute(store.pool()?)
     .await
     .map_err(db("save alias"))?;
+    crate::fqdn::prune_resolved(store, &a.name, &a.entries).await?;
     match &a.source {
         Some(src) => {
             let src = crate::feeds::check_source(&a, src)?;
@@ -435,6 +470,7 @@ pub async fn delete_alias(store: &ConfigStore, name: &str) -> Result<()> {
         .execute(store.pool()?)
         .await
         .map_err(db("delete alias"))?;
+    crate::fqdn::prune_resolved(store, name, &[]).await?;
     Ok(())
 }
 
@@ -473,6 +509,7 @@ mod tests {
             kind: AliasKind::Host,
             entries: e.iter().map(|s| s.to_string()).collect(),
             description: None,
+            resolved: Vec::new(),
             source: None,
         }
     }
@@ -513,7 +550,7 @@ mod tests {
         );
         for bad in [
             "10.0.0.0/33",
-            "host.example",
+            "*.host.example",
             "1.2.3.4; flush ruleset",
             "10.0.0.9-10.0.0.1",
             "10.0.0.1-::1",
@@ -539,6 +576,7 @@ mod tests {
             kind: AliasKind::Port,
             entries: vec!["80".into(), "8000-8010".into()],
             description: None,
+            resolved: Vec::new(),
             source: None,
         };
         assert_eq!(a.elements().unwrap()[0].1, vec!["80", "8000-8010"]);

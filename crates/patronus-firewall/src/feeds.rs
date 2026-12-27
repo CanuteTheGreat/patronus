@@ -257,6 +257,7 @@ pub fn build_alias(
             entries
         },
         description: description.filter(|d| !d.trim().is_empty()),
+        resolved: Vec::new(),
         source,
     }
     .validated()?;
@@ -1696,6 +1697,7 @@ mod tests {
             kind: AliasKind::Host,
             entries: vec![],
             description: None,
+            resolved: Vec::new(),
             source: None,
         };
         let src = |k: &str| AliasSource {
@@ -1780,6 +1782,7 @@ mod tests {
             kind: AliasKind::Host,
             entries: vec![],
             description: None,
+            resolved: Vec::new(),
             source: Some(AliasSource {
                 kind: kind.into(),
                 url: Some(url.into()),

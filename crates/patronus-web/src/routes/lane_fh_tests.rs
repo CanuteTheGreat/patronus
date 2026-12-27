@@ -3793,3 +3793,109 @@ async fn settings_api_lists_edits_records_who_and_reverts() {
         .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 }
+
+struct FakeDns(std::sync::Mutex<Vec<std::net::IpAddr>>);
+#[async_trait::async_trait]
+impl patronus_firewall::fqdn::Resolver for FakeDns {
+    async fn lookup(&self, _host: &str) -> patronus_firewall::fqdn::Lookup {
+        let v = self.0.lock().unwrap().clone();
+        patronus_firewall::fqdn::Lookup {
+            v4: if v.is_empty() {
+                Err("timeout".into())
+            } else {
+                Ok(v)
+            },
+            v6: Ok(vec![]),
+            ttl: Some(60),
+        }
+    }
+}
+
+#[tokio::test]
+async fn host_alias_takes_host_names_and_shows_their_addresses() {
+    let t = setup().await;
+    let c = t.admin().await;
+    for bad in ["*.example.com", "localhost", "bad_name.example.com"] {
+        let (s, b) = t
+            .call(
+                &c,
+                Method::POST,
+                "/api/firewall/aliases",
+                Some(json!({"name": "x", "type": "host", "entries": [bad]})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {b}");
+    }
+    let dns = Arc::new(FakeDns(std::sync::Mutex::new(vec!["192.0.2.10"
+        .parse()
+        .unwrap()])));
+    t.state.firewall.set_name_resolver(dns.clone());
+    let (s, b) = t
+        .call(
+            &c,
+            Method::POST,
+            "/api/firewall/aliases",
+            Some(json!({"name": "cam", "type": "host", "entries": ["Cam.Example.com", "10.1.0.0/24"]})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    t.state
+        .firewall
+        .refresh_fqdn(Some(vec!["cam".into()]), true)
+        .await
+        .unwrap();
+    let (s, b) = t
+        .call(&c, Method::GET, "/api/firewall/aliases/cam", None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(
+        b["entries"],
+        json!(["cam.example.com", "10.1.0.0/24"]),
+        "{b}"
+    );
+    assert_eq!(b["resolved"][0]["addrs"], json!(["192.0.2.10"]), "{b}");
+    assert!(b["resolved"][0]["last_ok"].as_i64().is_some(), "{b}");
+    // a failing lookup keeps the answer and says so
+    dns.0.lock().unwrap().clear();
+    t.state
+        .firewall
+        .refresh_fqdn(Some(vec!["cam".into()]), true)
+        .await
+        .unwrap();
+    let (_, b) = t
+        .call(&c, Method::GET, "/api/firewall/aliases/cam", None)
+        .await;
+    assert_eq!(b["resolved"][0]["addrs"], json!(["192.0.2.10"]), "{b}");
+    assert!(
+        b["resolved"][0]["status"]
+            .as_str()
+            .unwrap()
+            .starts_with("error"),
+        "{b}"
+    );
+    // settings
+    let (s, b) = t.call(&c, Method::GET, "/api/firewall/fqdn", None).await;
+    assert_eq!(
+        (s, b["min_secs"].as_u64()),
+        (StatusCode::OK, Some(60)),
+        "{b}"
+    );
+    let (s, _) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/firewall/fqdn",
+            Some(json!({"min_secs": 5, "max_secs": 100})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = t
+        .call(
+            &c,
+            Method::PUT,
+            "/api/firewall/fqdn",
+            Some(json!({"min_secs": 10, "max_secs": 120, "resolvers": ["127.0.0.1"]})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+}

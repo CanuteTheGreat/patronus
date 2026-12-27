@@ -3171,6 +3171,7 @@ mod tests {
                 kind: crate::nftables::AliasKind::Host,
                 entries: vec!["198.51.100.0/24".into(), "2001:db8:bad::/48".into()],
                 description: None,
+                resolved: Vec::new(),
                 source: None,
             },
         )
@@ -3183,6 +3184,7 @@ mod tests {
                 kind: crate::nftables::AliasKind::Port,
                 entries: vec!["80".into(), "443".into()],
                 description: None,
+                resolved: Vec::new(),
                 source: None,
             },
         )

@@ -89,6 +89,8 @@ const NON_CONFIG_TABLES: &[&str] = &[
     "config_backups",
     // firewall hit counters (lane b, migration 0120): measured, cumulative
     "fw_hits",
+    // resolved addresses of FQDN alias entries (lane b, migration 0177): measured, re-resolved
+    "firewall_alias_resolved",
     // staged changes of an admin (lane b, migration 0125): a work list, not configuration
     "staged_changes",
     // NIC identity (lane c, migration 0290): which permanent MAC carries which device name on THIS

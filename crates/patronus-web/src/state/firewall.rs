@@ -252,6 +252,8 @@ pub struct FirewallManager {
     sched_state: Mutex<Option<Vec<(u64, bool)>>>,
     /// Where URL tables / GeoIP / threat feeds download from (curl).
     pub(crate) fetcher: std::sync::RwLock<Arc<dyn patronus_firewall::feeds::Fetcher>>,
+    pub(crate) name_resolver_override:
+        std::sync::RwLock<Option<Arc<dyn patronus_firewall::fqdn::Resolver>>>,
 }
 
 impl FirewallManager {
@@ -262,6 +264,7 @@ impl FirewallManager {
             edit: Mutex::new(()),
             sched_state: Mutex::new(None),
             fetcher: std::sync::RwLock::new(Arc::new(patronus_firewall::feeds::CurlFetcher)),
+            name_resolver_override: std::sync::RwLock::new(None),
         }
     }
 
@@ -1108,7 +1111,17 @@ impl FirewallManager {
                                 .unwrap_or_else(|| "not fetched yet".into())
                         ),
                     },
-                    None => a.entries.join(", "),
+                    None => a
+                        .entries
+                        .iter()
+                        .map(|e| match a.resolved.iter().find(|r| &r.host == e) {
+                            Some(r) if !r.addrs.is_empty() => {
+                                format!("{e} ({})", r.addrs.join(" "))
+                            }
+                            _ => e.clone(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", "),
                 },
                 description: a.description.unwrap_or_default(),
                 name: a.name,
@@ -1193,6 +1206,11 @@ impl FirewallManager {
         aliases::save_alias(&self.store, &a)
             .await
             .map_err(Self::e)?;
+        // the stored alias also carries what its names resolved to
+        let a = aliases::get_alias(&self.store, name)
+            .await
+            .map_err(Self::e)?
+            .unwrap_or(a);
         let live = if old.kind == a.kind {
             let script = aliases::update_sets_script(&a).map_err(Self::e)?;
             match patronus_firewall::nftables::execute_nft_script(&script) {
