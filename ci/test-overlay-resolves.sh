@@ -14,7 +14,7 @@ cid=$(docker create --memory 3g "$IMG" sleep infinity)
 trap 'docker rm -fv "$cid" >/dev/null 2>&1 || true' EXIT
 docker start "$cid" >/dev/null
 docker exec "$cid" mkdir -p /src/bin
-tar cf - gentoo ci/test-overlay-resolves-inner.sh ci/overlay-aliases.py | docker cp - "$cid":/src
+tar cf - gentoo ci/test-overlay-resolves-inner.sh ci/overlay-aliases.py ci/published-builds.txt docs/UPDATE-POLICY.md RELEASE-NOTES.md | docker cp - "$cid":/src
 docker cp "$CLI" "$cid":/src/bin/patronus-cli
 if [ -n "${OVERLAY:-}" ]; then tar cf - -C "$OVERLAY" net-firewall metadata profiles 2>/dev/null | docker exec -i "$cid" sh -c 'mkdir -p /src/overlay && tar xf - -C /src/overlay'; fi
 docker exec "$cid" bash /src/ci/test-overlay-resolves-inner.sh

@@ -7,3 +7,6 @@ release a minor one, 0.x -> 0.x+1). Commits can say the same with a `Release: mi
 and are not repeated in the release after it.
 
 ## Next
+
+- A router whose installed build was pruned from the overlay (updated on the daily track, later moved to stable or testing) now keeps a visible ebuild of it: a plain `emerge -avuUND @world` no longer stops with "masked or don't exist: net-firewall/patronus".
+- Images built from 2026-12-24 to the morning of 2026-12-26: if `emerge -avuUND @world` stops with "masked or don't exist: net-firewall/patronus", run `rm -f /etc/portage/package.mask/patronus-channel-prerelease` and then `emerge --sync && emerge -avuUND --with-bdeps=y @world` once (an old Patronus command-line tool wrote that list; the update brings the fixed one).

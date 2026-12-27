@@ -53,6 +53,7 @@ install_state() { # which installed state
   case $1 in
     image) stub $I 0.2.0_p20261226; v=0.2.0_p20261226 ;;                         # an installed image: its own repository is gone, 8-digit stamp
     daily) stub $I 0.2.0_p202612251605; v=0.2.0_p202612251605 ;;                 # a published build merged by an update (also: the state after a rollback)
+    build) stub $I 0.2.0_p202612241649; v=0.2.0_p202612241649 ;;                 # a published build that was PRUNED later (only the newest 3 stay): installed on the daily track, then the track moved
     release) stub $I 0.2.0 $SRC/gentoo/net-firewall/patronus/patronus-0.2.0.ebuild; v=0.2.0 ;;   # a release installed from the release image
   esac
   printf '[patronus-image]\nlocation = %s\n' $I > /etc/portage/repos.conf/patronus-image.conf
@@ -60,7 +61,7 @@ install_state() { # which installed state
   rm -f /etc/portage/repos.conf/patronus-image.conf
   echo net-firewall/patronus > /var/lib/portage/world
 }
-for state in image daily release; do
+for state in image daily build release; do
   for track in stable testing daily; do
     install_state $state || continue
     inst=$(qlist -Iv net-firewall/patronus | grep -E 'patronus-[0-9]' | sed 's/^net-firewall\///' | head -1)
@@ -108,6 +109,28 @@ for state in image daily release; do
     done
   done
 done
+# a change of track on one installed system (hole B, 2026-12-27): a build that updated on the daily track and was pruned later, then the owner moves to
+# stable or testing and back, with the real CLI configuring Portage each time. Never a downgrade, never a report about the world file.
+for seq in "daily stable" "daily testing" "stable daily" "testing stable" "daily stable daily stable"; do
+  for state in build image; do
+    install_state $state || continue
+    rm -f /etc/portage/package.mask/patronus* /etc/portage/package.unmask/patronus* /etc/portage/package.accept_keywords/patronus*
+    rm -f /tmp/c.db; step=0
+    for track in $seq; do
+      step=$((step + 1))
+      "$CLI" --db /tmp/c.db update channel --set $track >/tmp/chan.log 2>&1 && "$CLI" --db /tmp/c.db update configure >/tmp/conf.log 2>&1 || { fail "[$state: $seq] step $step ($track): the CLI could not configure the track"; continue; }
+      OUT=$(emerge -pv --usepkg=n --getbinpkg=n --update --newuse --changed-use --deep --with-bdeps=y --nodeps @world 2>&1); rc=$?
+      tag="[change of track $state: $seq, step $step -> $track]"
+      [ $rc -eq 0 ] || fail "$tag emerge exited $rc"
+      if grep -q -i -E "$PROBLEM_RE" <<<"$OUT"; then fail "$tag Portage reports a problem: $(grep -m3 -i -E 'Problem|masked|REQUIRED_USE' <<<"$OUT" | tr '\n' ' ')"; fi
+      line=$(grep -E '^\[(ebuild|binary)[^]]*\] +net-firewall/patronus-[0-9]' <<<"$OUT" | head -1)
+      if grep -q -E '^\[(ebuild|binary)[^]]*D' <<<"$line"; then fail "$tag Portage plans a DOWNGRADE: $line"; fi
+      if [ $track = daily ]; then grep -q -E "net-firewall/patronus-$newest" <<<"$line" || fail "$tag expected an update to $newest, plan: ${line:-nothing}"
+      else [ -z "$line" ] || fail "$tag nothing is offered on this track but Portage plans: $line"; fi
+    done
+    echo "ok   [change of track $state: $seq]"
+  done
+done
 # a system that still runs an OLDER patronus-cli (the published image of 2026-12-26): its track files are the enumerated mask of every daily build
 # of the synced overlay, no floor, no unmask. Rolled back or not, the overlay itself must keep `emerge -uUND` from taking a release ebuild.
 for track in stable testing; do
@@ -133,6 +156,29 @@ for track in stable testing; do
     [ -z "$line" ] || fail "$tag Portage plans: $line"
     echo "ok   $tag -> ${line:-no change}"
   done
+done
+# THE ONE STEP for that known gap (docs/UPDATE-POLICY.md, RELEASE-NOTES.md): delete the stale mask list the old CLI wrote, then the plain update. It must
+# resolve and take the newest published build (whose CLI knows better), and it must be written out in the docs the user reads.
+for track in stable testing; do
+  install_state image || continue
+  rm -f /etc/portage/package.mask/patronus* /etc/portage/package.unmask/patronus* /etc/portage/package.accept_keywords/patronus*
+  printf '[patronus]\nlocation = %s\npriority = 50\n' "$P" > /etc/portage/repos.conf/patronus.conf
+  echo 'net-firewall/patronus ~amd64' > /etc/portage/package.accept_keywords/patronus-channel
+  echo '=net-firewall/patronus-9999' > /etc/portage/package.mask/patronus-channel
+  ls "$P/net-firewall/patronus" | sed -nE 's/^patronus-(.*_p[0-9]+)\.ebuild$/=net-firewall\/patronus-\1/p' > /etc/portage/package.mask/patronus-channel-prerelease
+  rm -f /etc/portage/package.mask/patronus-channel-prerelease      # <- the documented step
+  OUT=$(emerge -pv --usepkg=n --getbinpkg=n --update --newuse --changed-use --deep --with-bdeps=y --nodeps @world 2>&1); rc=$?
+  tag="[legacy patronus-cli, after the documented step / $track]"
+  [ $rc -eq 0 ] || fail "$tag emerge exited $rc"
+  if grep -q -i -E "$PROBLEM_RE" <<<"$OUT"; then fail "$tag Portage reports a problem: $(grep -m3 -i -E 'Problem|masked|REQUIRED_USE' <<<"$OUT" | tr '\n' ' ')"; fi
+  line=$(grep -E '^\[(ebuild|binary)[^]]*\] +net-firewall/patronus-[0-9]' <<<"$OUT" | head -1)
+  grep -q -E "net-firewall/patronus-$newest" <<<"$line" || fail "$tag expected an update to $newest, plan: ${line:-nothing}"
+  grep -q -E '^\[(ebuild|binary)[^]]*D' <<<"$line" && fail "$tag the documented step plans a downgrade: $line"
+  echo "ok   $tag -> $(cut -c1-80 <<<"$line")"
+done
+for f in docs/UPDATE-POLICY.md RELEASE-NOTES.md; do
+  [ -f $SRC/$f ] || continue
+  grep -q 'rm -f /etc/portage/package.mask/patronus-channel-prerelease' $SRC/$f || fail "$f does not say the one step for the legacy-CLI gap (rm -f /etc/portage/package.mask/patronus-channel-prerelease)"
 done
 # the same legacy system the way `emerge --sync` + `emerge -uUND @world` meets it by hand: its list was written before the overlay was ever synced
 # (empty), so every published build is visible and the update to the newest one is planned, no problem

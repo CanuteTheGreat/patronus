@@ -38,4 +38,29 @@ grep -q 20261231 <<<"$out" || fail "the gate did not name the missing day: $out"
 # tomorrow rolls: one day later the same tree still passes after the generator ran, and a stale overlay (no alias for tomorrow) does not
 git read-tree "$tree"
 OVERLAY_ALIAS_TODAY=20270106 python3 -I ci/overlay-aliases.py check < <(git ls-files -- net-firewall/patronus/ | sed 's|.*/||') >/dev/null 2>&1 && fail "the gate accepted an overlay that has no alias for tomorrow"
+# hole B: a published build that is PRUNED becomes an alias, never disappears (2026-12-27). Seeded builds of ci/published-builds.txt are in the tree as aliases.
+git read-tree "$tree"
+names=$(git ls-tree --name-only "$tree:net-firewall/patronus/")
+while read -r b; do
+  case "$b" in ''|'#'*) continue ;; esac
+  grep -qx "patronus-$b.ebuild" <<<"$names" || fail "the pruned build $b has no alias"
+  git show "$tree:net-firewall/patronus/patronus-$b.ebuild" | grep '^# IMAGE-BUILD ALIAS' >/dev/null || fail "$b is not an alias"
+done < ci/published-builds.txt
+# the real prune: five real builds, KEEP=3 -> the two oldest turn into aliases, the Manifest keepset is the newest 3, a second prune changes nothing
+real=$(sed 's/^PATRONUS_PAYLOAD_PUBLISHED=""/PATRONUS_PAYLOAD_PUBLISHED="1"/' gentoo/live-iso/project/image/patronus-image.ebuild | git hash-object -w --stdin)
+for st in 202701010001 202701020001 202701030001 202701040001 202701050001; do git update-index --add --cacheinfo "100644,$real,net-firewall/patronus/patronus-0.2.0_p$st.ebuild"; done
+overlay_prune_builds net-firewall/patronus 3
+[ "$(sed 's|.*_p||;s|\.ebuild||' <<<"$keepset" | tr '\n' ' ')" = "202701050001 202701040001 202701030001 " ] || fail "the kept builds are not the newest 3: $keepset"
+for st in 202701010001 202701020001; do
+  git cat-file -p ":net-firewall/patronus/patronus-0.2.0_p$st.ebuild" | grep '^# IMAGE-BUILD ALIAS' >/dev/null || fail "the pruned build $st did not become an alias"
+  git cat-file -p ":net-firewall/patronus/patronus-0.2.0_p$st.ebuild" | grep '^pkg_pretend() {' >/dev/null || fail "the alias of $st does not refuse an install"
+done
+git cat-file -p ":net-firewall/patronus/patronus-0.2.0_p202701050001.ebuild" | grep '^# IMAGE-BUILD ALIAS' >/dev/null && fail "the newest build became an alias"
+before=$(git write-tree)
+overlay_prune_builds net-firewall/patronus 3
+[ "$before" = "$(git write-tree)" ] || fail "a second prune changed the tree (aliases must not be counted or pruned again)"
+# the gate names a build that vanished from the published list
+git update-index --force-remove net-firewall/patronus/patronus-0.2.0_p$(grep -v '^#' ci/published-builds.txt | head -1 | sed 's/.*_p//').ebuild
+out=$(git ls-files -- net-firewall/patronus/ | sed 's|.*/||' | python3 -I ci/overlay-aliases.py check 2>&1) && fail "the gate accepted an overlay that lost a published build"
+grep -q "$(grep -v '^#' ci/published-builds.txt | head -1)" <<<"$out" || fail "the gate did not name the lost build: $out"
 echo "PASS overlay-aliases"

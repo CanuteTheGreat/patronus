@@ -107,8 +107,29 @@ creates the missing days and tomorrow, `ci/overlay-tree.sh` (overlay-sync.yml, h
 publish** an overlay with a day missing; an existing alias is carried over unchanged and never pruned (published 12-digit builds are pruned to
 the newest 3). The CLI writes the unmask of the installed version whether or not the track hides it. `ci/test-overlay-aliases.sh` tests the
 generator and the gate; `ci/test-overlay-resolves.sh` reads Portage's world-file report as a failure.
-Known gap: a patronus-cli older than 2026-12-26 13:31 UTC that has rewritten its enumerated mask after a sync (the web UI update page does it)
-masks the alias of its own version too; the overlay cannot unmask it, one update by hand (or `emerge --sync` before the first UI visit) resolves it.
+**A pruned build is kept too (hole B, 2026-12-27).** Only the newest 3 published builds (`_p<12-digit stamp>`) stay in the overlay. A router
+that updated on the daily track to a build that was pruned later, and then moved to stable or testing, has a version installed with no
+ebuild left: the same state as an image without an alias. So `ci/payload-publish.sh` turns a build it prunes into an alias ebuild (the same file
+as the image-build alias, never deleted, not counted among the newest 3), and `ci/published-builds.txt` lists the builds pruned before that
+existed, taken from the overlay's history. `ci/overlay-aliases.py check` (both publication paths) refuses an overlay that lost one.
+
+**Known gap, with ONE manual step (images built 2026-12-24 to the morning of 2026-12-26).** The `patronus-cli` of those images writes its mask
+list right after a sync, only when the web page's Updates > Check does the sync (a plain `emerge --sync` on the command line never writes it). The list names every `_p*` ebuild of the
+overlay, so it masks the alias of the image's own version too, and nothing the overlay publishes can unmask it: Portage's
+`emerge -avuUND @world` then stops with "masked or don't exist: net-firewall/patronus". It was tried and cannot be healed from the overlay: an
+alias cannot avoid the name pattern (the version is in the file name), a repository-wide `profiles/package.unmask` also unmasks the aliases of
+other days on every track (stable systems would be offered a package that refuses to install), a post-sync hook of another package runs
+before the CLI writes its list, and the old web page and CLI are the ones installed on the machine. **The step:**
+
+```
+rm -f /etc/portage/package.mask/patronus-channel-prerelease
+emerge --sync && emerge -avuUND --with-bdeps=y @world
+```
+
+That update installs the newest published build, whose CLI keeps the alias visible (it unmasks the installed version itself) and the
+problem does not come back. Until then `emerge --update --exclude net-firewall/patronus @world` updates everything else. Affected: only
+images from that window on which somebody used Updates > Check before the first update. `ci/test-overlay-resolves.sh` runs this exact step and fails if the step stops working or
+if this page stops naming it.
 
 **The policy holds in Portage itself.** On the standard tier the setting is written as masks
 (`/etc/portage/package.mask/patronus-policy`, marked "managed by Patronus"): In-series masks every version from the next

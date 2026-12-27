@@ -1,0 +1,23 @@
+# Published Patronus builds (net-firewall/patronus-<ver>_p<12-digit stamp>) that were pruned from the overlay before a pruned build became an alias
+# (ci/overlay-aliases.py). From the git history of patronus-overlay on 2026-12-27. The overlay keeps an alias ebuild of each.
+0.2.0_p202612082122
+0.2.0_p202612091217
+0.2.0_p202612112106
+0.2.0_p202612121330
+0.2.0_p202612141306
+0.2.0_p202612171321
+0.2.0_p202612181702
+0.2.0_p202612191408
+0.2.0_p202612201327
+0.2.0_p202612201820
+0.2.0_p202612211159
+0.2.0_p202612212128
+0.2.0_p202612221158
+0.2.0_p202612221246
+0.2.0_p202612221642
+0.2.0_p202612222134
+0.2.0_p202612230501
+0.2.0_p202612231702
+0.2.0_p202612232257
+0.2.0_p202612241649
+0.2.0_p202612251543

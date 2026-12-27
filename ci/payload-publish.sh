@@ -9,7 +9,7 @@
 #   payload-publish.sh publish <workdir>      fetch the two staged tarballs, attach them to the release `daily` under their final, immutable
 #                                             names patronus-payload-<ver>_p<YYYYMMDDHHMM>-<arch>.tar.zst, commit
 #                                             net-firewall/patronus/patronus-<ver>_p<stamp>.ebuild + Manifest DIST lines to the patronus-overlay
-#                                             repository (fast-forward only), keep the newest 3 versions, delete older assets
+#                                             repository (fast-forward only), keep the newest 3 versions (older ones stay as alias ebuilds), delete older assets
 #
 # The ebuild is gentoo/live-iso/project/image/patronus-image.ebuild with PATRONUS_PAYLOAD_PUBLISHED=1: the very file the image installs from,
 # so images and updates cannot drift (ci/check-image-ebuild-parity.sh). A 12-digit stamp is newer than the images' 8-digit stamps.
@@ -143,11 +143,8 @@ PY
     # the version an installed image carries must stay visible on every track: the same aliases overlay-sync.yml creates, and the same
     # refusal when a day has none (never push an overlay in which an image's package has no visible ebuild: CI run 63170)
     overlay_add_aliases "$v" || { echo "the overlay would have no image-build alias ebuild for a day (see above): not publishing"; exit 1; }
-    # keep the newest KEEP published versions (the new one included)
-    keepset=$(git ls-files -- "$PKG/" | grep -E '_p[0-9]{12}(-r[0-9]+)?\.ebuild$' | sort -V -r | head -n "$KEEP")
-    git ls-files -- "$PKG/" | grep -E '_p[0-9]{12}(-r[0-9]+)?\.ebuild$' | while read -r p; do
-      case $'\n'"$keepset"$'\n' in *$'\n'"$p"$'\n'*) ;; *) git update-index --force-remove "$p" ;; esac
-    done
+    # keep the newest KEEP published versions (the new one included); an older one becomes an alias, never deleted (ci/overlay-aliases-index.sh)
+    overlay_prune_builds "$PKG" "$KEEP" || exit 1
     stamps=$(echo "$keepset" | sed -E 's/.*_p([0-9]{12}).*/\1/')
     mf=$(mktemp)
     { git show "$tip:$PKG/Manifest" 2>/dev/null || true; } | python3 -I ci/payload-manifest.py "$man" $stamps > "$mf"

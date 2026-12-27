@@ -1,0 +1,54 @@
+name: Overlay resolves (plan only, daily)
+
+# A plain `emerge -avuUND @world` must resolve on a system installed from ANY published image or build, on every update track and after a change
+# of track (run 63170, 2026-12-26: "masked or don't exist: net-firewall/patronus"; hole B 2026-12-27: a build pruned from the overlay). Real
+# Portage in the CI base image, the REAL patronus-cli of the newest published payload writes each track's files, only `emerge -p` runs: nothing is
+# built, no VM. Two overlays: the one that is PUBLISHED (a fresh clone of github.com/CanuteTheGreat/patronus-overlay, what routers sync) and gentoo/
+# of main (the fixture the per-push rust-ci step uses). Schedule + manual only. Prints KNOWN-GAP for the legacy command-line tool of the images of
+# 2026-12-24..26 and proves that the one documented step (docs/UPDATE-POLICY.md) resolves it.
+on:
+  schedule:
+    - cron: '53 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: patronus-overlay-resolves-daily
+  cancel-in-progress: false
+
+jobs:
+  resolves:
+    name: Plain world update resolves on every track (${{ matrix.which }})
+    runs-on: linux-cross-x86_64
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        which: [published-overlay, main-tree]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+      - name: The command-line tool of the newest published payload (downloaded into its own directory, run only inside the container)
+        run: |
+          set -eu
+          rm -rf /tmp/pl && mkdir -p /tmp/pl/x
+          url=$(curl -fsS https://api.github.com/repos/CanuteTheGreat/patronus/releases/tags/daily | python3 -I -c '
+          import json,sys
+          a=[x for x in json.load(sys.stdin)["assets"] if x["name"].startswith("patronus-payload-0.") and x["name"].endswith("-x86_64.tar.zst")]
+          print(sorted(a,key=lambda x:x["name"])[-1]["browser_download_url"])')
+          curl -fsSL -o /tmp/pl/p.tar.zst "$url"
+          sudo apt-get install -y -qq zstd >/dev/null 2>&1 || true
+          zstd -dc /tmp/pl/p.tar.zst | tar -xf - -C /tmp/pl/x --no-same-owner bin/patronus-cli
+          chmod 755 /tmp/pl/x/bin/patronus-cli; ls -l /tmp/pl/x/bin/patronus-cli
+      - name: The overlay under test
+        run: |
+          set -eu
+          rm -rf /tmp/ovl
+          if [ '${{ matrix.which }}' = published-overlay ]; then
+            git clone -q --depth 1 https://github.com/CanuteTheGreat/patronus-overlay.git /tmp/ovl
+            echo "published overlay tip: $(git -C /tmp/ovl rev-parse --short HEAD)"
+            echo "OVERLAY=/tmp/ovl" >> "$GITHUB_ENV"
+          fi
+      - name: Plan every track from every installed state, and across changes of track
+        run: ci/test-overlay-resolves.sh /tmp/pl/x/bin/patronus-cli git.canutethegreat.com/canutethegreat/patronus-ci-base:latest
