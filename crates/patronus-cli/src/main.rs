@@ -314,6 +314,13 @@ enum Commands {
         action: commands::hafence::HaFenceCommands,
     },
 
+    /// HA v2 shared LAN identity pieces (USE=ha, off unless ha.v2)
+    #[cfg(feature = "ha")]
+    HaIdentity {
+        #[command(subcommand)]
+        action: commands::haidentity::HaIdentityCommands,
+    },
+
     /// HA configuration sync and passive standby, headless (USE=ha)
     #[cfg(all(feature = "ha", feature = "web"))]
     HaSync {
@@ -1258,6 +1265,11 @@ async fn main() -> anyhow::Result<()> {
         #[cfg(feature = "ha")]
         Commands::HaFence { action } => {
             commands::hafence::run(action)?;
+        }
+
+        #[cfg(feature = "ha")]
+        Commands::HaIdentity { action } => {
+            commands::haidentity::run(action)?;
         }
 
         #[cfg(all(feature = "ha", feature = "web"))]
