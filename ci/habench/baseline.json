@@ -1,0 +1,851 @@
+{
+ "seed": 20261227,
+ "hours": 7.11,
+ "partial": true,
+ "note": "partial, 7.1 h, seed 20261227",
+ "plan_args": {
+  "gap": "120:420",
+  "max_dwell": 300
+ },
+ "faults": 69,
+ "rates": {
+  "faults": 69,
+  "pass_rate": 0.782608695652174,
+  "recovered_rate": 0.9710144927536232,
+  "double_owner_rate": 0.08695652173913043,
+  "identity_change_rate": 0.17391304347826086,
+  "own_address_router_rate": 0.028985507246376812
+ },
+ "violation_kinds": {
+  "gap_over_limit": 162,
+  "tcp_lost": 24,
+  "ssh_lost": 11,
+  "client_visible_gateway_change": 102,
+  "double_wan_owner": 6,
+  "own_address_router": 6,
+  "no_recovery_within_5min": 2
+ },
+ "per_fault": [
+  {
+   "idx": 0,
+   "fault": "handoff",
+   "pass": false,
+   "recovered": true,
+   "recovery_s": 0.8,
+   "kinds": [
+    "client_visible_gateway_change",
+    "gap_over_limit",
+    "ssh_lost",
+    "tcp_lost"
+   ],
+   "double_owner": false,
+   "identity_change": true,
+   "own_address_router": false
+  },
+  {
+   "idx": 1,
+   "fault": "link_down",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.8,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 2,
+   "fault": "clock_jump",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 3,
+   "fault": "disk_full",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 1.0,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 4,
+   "fault": "rofs",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 1.2,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 5,
+   "fault": "netem",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 1.2,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 6,
+   "fault": "partition",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 1.2,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 7,
+   "fault": "clock_jump",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.8,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 8,
+   "fault": "link_down",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 1.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 9,
+   "fault": "partition",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 1.0,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 10,
+   "fault": "pause",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.8,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 11,
+   "fault": "link_down",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 12,
+   "fault": "rofs",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.8,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 13,
+   "fault": "link_down",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.8,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 14,
+   "fault": "disk_full",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 1.0,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 15,
+   "fault": "modem_silent",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.8,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 16,
+   "fault": "pause",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.7,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 17,
+   "fault": "pause",
+   "pass": false,
+   "recovered": true,
+   "recovery_s": 0.7,
+   "kinds": [
+    "client_visible_gateway_change",
+    "double_wan_owner",
+    "gap_over_limit",
+    "tcp_lost"
+   ],
+   "double_owner": true,
+   "identity_change": true,
+   "own_address_router": false
+  },
+  {
+   "idx": 18,
+   "fault": "modem_nak",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 19,
+   "fault": "modem_nak",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 20,
+   "fault": "modem_nak",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.9,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 21,
+   "fault": "pause",
+   "pass": false,
+   "recovered": true,
+   "recovery_s": 1.0,
+   "kinds": [
+    "gap_over_limit"
+   ],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 22,
+   "fault": "clock_jump",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.8,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 23,
+   "fault": "pause",
+   "pass": false,
+   "recovered": false,
+   "recovery_s": null,
+   "kinds": [
+    "client_visible_gateway_change",
+    "double_wan_owner",
+    "gap_over_limit",
+    "no_recovery_within_5min",
+    "own_address_router"
+   ],
+   "double_owner": true,
+   "identity_change": true,
+   "own_address_router": true
+  },
+  {
+   "idx": 24,
+   "fault": "link_down",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.5,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 25,
+   "fault": "rofs",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 26,
+   "fault": "netem",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.8,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 27,
+   "fault": "link_down",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 28,
+   "fault": "kill9",
+   "pass": false,
+   "recovered": true,
+   "recovery_s": 20.7,
+   "kinds": [
+    "client_visible_gateway_change",
+    "gap_over_limit",
+    "tcp_lost"
+   ],
+   "double_owner": false,
+   "identity_change": true,
+   "own_address_router": false
+  },
+  {
+   "idx": 29,
+   "fault": "rolling_update",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.7,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 30,
+   "fault": "clock_jump",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 1.2,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 31,
+   "fault": "link_down",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 13.7,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 32,
+   "fault": "crash",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.7,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 33,
+   "fault": "partition",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 34,
+   "fault": "clock_jump",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.5,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 35,
+   "fault": "crash",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 36,
+   "fault": "handoff",
+   "pass": false,
+   "recovered": true,
+   "recovery_s": 0.7,
+   "kinds": [
+    "client_visible_gateway_change",
+    "gap_over_limit",
+    "ssh_lost",
+    "tcp_lost"
+   ],
+   "double_owner": false,
+   "identity_change": true,
+   "own_address_router": false
+  },
+  {
+   "idx": 37,
+   "fault": "kill9",
+   "pass": false,
+   "recovered": true,
+   "recovery_s": 20.9,
+   "kinds": [
+    "double_wan_owner"
+   ],
+   "double_owner": true,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 38,
+   "fault": "kill9",
+   "pass": false,
+   "recovered": true,
+   "recovery_s": 29.5,
+   "kinds": [
+    "client_visible_gateway_change",
+    "gap_over_limit",
+    "tcp_lost"
+   ],
+   "double_owner": false,
+   "identity_change": true,
+   "own_address_router": false
+  },
+  {
+   "idx": 39,
+   "fault": "rolling_update",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 40,
+   "fault": "netem",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 41,
+   "fault": "crash",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 42,
+   "fault": "kill9",
+   "pass": false,
+   "recovered": true,
+   "recovery_s": 22.2,
+   "kinds": [
+    "client_visible_gateway_change",
+    "double_wan_owner",
+    "gap_over_limit"
+   ],
+   "double_owner": true,
+   "identity_change": true,
+   "own_address_router": false
+  },
+  {
+   "idx": 43,
+   "fault": "partition",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.7,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 44,
+   "fault": "modem_nak",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.8,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 45,
+   "fault": "rolling_update",
+   "pass": false,
+   "recovered": true,
+   "recovery_s": 32.2,
+   "kinds": [
+    "client_visible_gateway_change",
+    "gap_over_limit",
+    "tcp_lost"
+   ],
+   "double_owner": false,
+   "identity_change": true,
+   "own_address_router": false
+  },
+  {
+   "idx": 46,
+   "fault": "clock_jump",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 47,
+   "fault": "link_down",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 48,
+   "fault": "modem_nak",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 1.0,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 49,
+   "fault": "kill9",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 21.8,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 50,
+   "fault": "partition",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 51,
+   "fault": "modem_silent",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 52,
+   "fault": "disk_full",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 1.0,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 53,
+   "fault": "clock_jump",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 1.2,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 54,
+   "fault": "disk_full",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 55,
+   "fault": "kill9",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 27.4,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 56,
+   "fault": "modem_silent",
+   "pass": false,
+   "recovered": true,
+   "recovery_s": 40.8,
+   "kinds": [
+    "gap_over_limit",
+    "ssh_lost",
+    "tcp_lost"
+   ],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 57,
+   "fault": "partition",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 58,
+   "fault": "crash",
+   "pass": false,
+   "recovered": true,
+   "recovery_s": 0.6,
+   "kinds": [
+    "client_visible_gateway_change",
+    "gap_over_limit"
+   ],
+   "double_owner": false,
+   "identity_change": true,
+   "own_address_router": false
+  },
+  {
+   "idx": 59,
+   "fault": "handoff",
+   "pass": false,
+   "recovered": false,
+   "recovery_s": null,
+   "kinds": [
+    "client_visible_gateway_change",
+    "gap_over_limit",
+    "no_recovery_within_5min",
+    "own_address_router",
+    "tcp_lost"
+   ],
+   "double_owner": false,
+   "identity_change": true,
+   "own_address_router": true
+  },
+  {
+   "idx": 60,
+   "fault": "modem_nak",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.7,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 61,
+   "fault": "kill9",
+   "pass": false,
+   "recovered": true,
+   "recovery_s": 22.2,
+   "kinds": [
+    "client_visible_gateway_change",
+    "double_wan_owner",
+    "gap_over_limit"
+   ],
+   "double_owner": true,
+   "identity_change": true,
+   "own_address_router": false
+  },
+  {
+   "idx": 62,
+   "fault": "disk_full",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.9,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 63,
+   "fault": "partition",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.9,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 64,
+   "fault": "link_down",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.7,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 65,
+   "fault": "rolling_update",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.9,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 66,
+   "fault": "link_down",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.8,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  },
+  {
+   "idx": 67,
+   "fault": "pause",
+   "pass": false,
+   "recovered": true,
+   "recovery_s": 33.7,
+   "kinds": [
+    "client_visible_gateway_change",
+    "double_wan_owner",
+    "gap_over_limit"
+   ],
+   "double_owner": true,
+   "identity_change": true,
+   "own_address_router": false
+  },
+  {
+   "idx": 68,
+   "fault": "modem_silent",
+   "pass": true,
+   "recovered": true,
+   "recovery_s": 0.8,
+   "kinds": [],
+   "double_owner": false,
+   "identity_change": false,
+   "own_address_router": false
+  }
+ ]
+}

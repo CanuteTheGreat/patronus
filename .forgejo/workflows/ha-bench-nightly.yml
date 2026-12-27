@@ -1,0 +1,28 @@
+name: ha-bench-nightly
+
+# Short nightly run of the HA bench (ci/habench): seeded random faults against two router VMs, judged from the clients and the modem side.
+# OFF by default (owner rule: new code stays off until the whole HA redesign is proven): it runs only when the repository variable
+# HABENCH_NIGHTLY is 1, or by hand (workflow_dispatch). It needs the lab images on the runner ($HABENCH_HOME, see ci/habench/lab/README.md);
+# without them the job FAILS (3), it never goes green by skipping.
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: '17 9 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  habench:
+    name: HA bench short run (KVM)
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.HABENCH_NIGHTLY == '1' }}
+    runs-on: kvm-x86_64
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+      - name: Bench unit tests (offline: plan determinism, the judge fails on every known bug)
+        run: python3 -I -m unittest discover -s ci/habench/tests -v
+      - name: Short run against the lab
+        run: bash ci/habench/run-ci.sh
