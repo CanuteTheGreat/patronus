@@ -313,6 +313,10 @@ impl Paths {
     pub fn rollback_dir(&self) -> PathBuf {
         self.state.join("rollback")
     }
+    /// The trial of a new version: kept from the end of an update until a start of the machine has measured it healthy.
+    pub fn trial(&self) -> PathBuf {
+        self.state.join("trial.json")
+    }
 
     /// Time since the newest sign of life of a running emerge besides its output: emerge.log, a
     /// package's build.log, a growing distfile download (ported from the Horcrux updater).
@@ -436,6 +440,8 @@ pub enum IdleWhy {
     Hold(String),
     EmergeRunning,
     Locked,
+    /// at start-up: nothing to undo; the hourly run (or the confirmation) finishes the rest
+    BootNothingToUndo,
 }
 
 impl IdleWhy {
@@ -452,6 +458,9 @@ impl IdleWhy {
             IdleWhy::Hold(h) => format!("held: {h}"),
             IdleWhy::EmergeRunning => "an emerge is running".into(),
             IdleWhy::Locked => "another update run holds the lock".into(),
+            IdleWhy::BootNothingToUndo => {
+                "at start-up: nothing of an interrupted update needs undoing".into()
+            }
         }
     }
 }
@@ -764,6 +773,19 @@ pub struct Journal {
     /// safe-swap: the directory holding the kept files of the previous version (`files.tar`, `vdb.tar`, `KEPT.json`)
     #[serde(default)]
     pub files: String,
+}
+
+/// A new version stays "on trial" until a start of the machine measures it healthy: at most this many starts (the first may be
+/// a one-off: a slow disk check, a late DHCP answer), at most this many days (a configuration changed since may not be undone).
+pub const TRIAL_STARTS: u32 = 2;
+pub const TRIAL_DAYS: i64 = 14;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Trial {
+    pub journal: Journal,
+    /// starts of the machine since the update
+    pub boots: u32,
+    pub since: i64,
 }
 
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
@@ -1226,6 +1248,9 @@ pub struct Engine<'a> {
     /// ignore the window and the once-per-night rule (`patronus autoupdate run --now`); the policy,
     /// holds, locks and HA rules still apply
     pub force: bool,
+    /// early start-up (`patronus autoupdate recover --boot`): the Patronus services are not running yet, so nothing
+    /// is restarted or measured; only what a power cut broke is undone
+    pub boot: bool,
     /// how the init system is driven (patronus_core::service; unit tests swap in a no-op)
     svc_run: std::sync::Arc<dyn patronus_core::service::Runner>,
     log: Option<std::sync::Mutex<std::fs::File>>,
@@ -1268,6 +1293,7 @@ impl<'a> Engine<'a> {
             portage: Default::default(),
             sleep: &real_sleep,
             force: false,
+            boot: false,
             #[cfg(not(test))]
             svc_run: std::sync::Arc::new(patronus_core::service::SystemRunner),
             #[cfg(test)]
@@ -2065,6 +2091,9 @@ impl<'a> Engine<'a> {
                         .await;
                 }
             }
+            // the start-up part of the way back, written outside Portage's package so that no cut merge can damage it
+            let _ = std::fs::remove_file(self.paths.trial());
+            self.ensure_boot_hook();
             if let Err(e) = self.prove_installable(&target) {
                 Journal::clear(&self.paths);
                 self.mark_idle(in_pair, &installed).await;
@@ -2140,7 +2169,7 @@ impl<'a> Engine<'a> {
                     o.tail(2)
                 );
                 let r = self
-                    .roll_back(&mut j, &before, &why, vec![], in_pair, &hc)
+                    .roll_back(&mut j, &before, &why, vec![], in_pair, &hc, true)
                     .await;
                 self.leave(in_maintenance).await;
                 return r;
@@ -2162,7 +2191,21 @@ impl<'a> Engine<'a> {
             .await;
             return Report::rec("failed", m);
         }
-        // 6. the package's own steps, restart, measure
+        // 6. the package's own steps, restart, measure. Portage does not flush what it merged: on a file system that delays
+        // allocation (XFS, ext4) a power cut in the next half minute leaves a complete package database entry and empty
+        // programs. Everything is on the disk before anything vouches for it.
+        let _ = self.sh(&["sync"]);
+        if safe {
+            if let Some(bad) = self.package_damage(&target.to_string()) {
+                let before = j.health_before.clone();
+                let why = format!("after the install of {target} its files are not whole ({bad})");
+                let r = self
+                    .roll_back(&mut j, &before, &why, vec![], in_pair, &hc, true)
+                    .await;
+                self.leave(in_maintenance).await;
+                return r;
+            }
+        }
         j.phase = Phase::Verifying;
         let _ = j.save(&self.paths);
         let report = self
@@ -2226,6 +2269,9 @@ impl<'a> Engine<'a> {
 
     /// Restart the Patronus services that run (after an install or a rollback).
     fn restart_services(&self) -> Vec<String> {
+        if self.boot {
+            return Vec::new();
+        }
         let mgr = self.services();
         let mut did = Vec::new();
         for svc in RESTART_SERVICES {
@@ -2243,6 +2289,9 @@ impl<'a> Engine<'a> {
     }
 
     fn stop_services(&self) {
+        if self.boot {
+            return;
+        }
         let mgr = self.services();
         for svc in RESTART_SERVICES.iter().rev() {
             let _ = mgr.stop(svc);
@@ -2251,6 +2300,10 @@ impl<'a> Engine<'a> {
 
     /// Measure until nothing that worked before is worse, or the tries are used up.
     fn health_after(&self, hc: &HealthCfg, before: &Health) -> (Health, Vec<Regression>) {
+        if self.boot {
+            // nothing runs yet: there is nothing to measure, and a measurement would only read "everything is down"
+            return (before.clone(), vec![]);
+        }
         let mut after = Health::default();
         let mut regs = vec![];
         for i in 0..self.tune.health_tries.max(1) {
@@ -2300,39 +2353,17 @@ impl<'a> Engine<'a> {
                     .join(", ")
             );
             let before = j.health_before.clone();
-            return self.roll_back(j, &before, &why, regs, in_pair, hc).await;
+            return self.roll_back(j, &before, &why, regs, in_pair, hc, true).await;
         }
         // Patronus itself is fine. Other packages next (In-series and All; None never gets here).
+        self.start_trial(j);
         j.phase = Phase::World;
         let _ = j.save(&self.paths);
         let mut note = String::new();
         let off = std::fs::metadata(&self.paths.emerge_log)
             .map(|m| m.len())
             .unwrap_or(0);
-        let o = self.runner.run(
-            &[
-                "emerge",
-                "--ask=n",
-                "--color=n",
-                "--nospinner",
-                "--quiet-build=y",
-                "--getbinpkg",
-                "--usepkg",
-                "--update",
-                "--changed-use",
-                "--newuse",
-                "--deep",
-                "--with-bdeps=y",
-                "--keep-going",
-                "--exclude",
-                PACKAGE,
-                "@world",
-            ],
-            &RunOpts {
-                stall: Some(self.tune.stall),
-                ..Default::default()
-            },
-        );
+        let o = self.world_emerge();
         merged.extend(merged_since(&self.paths.emerge_log, off));
         let mut world_failed = false;
         if !o.ok() {
@@ -2432,6 +2463,7 @@ impl<'a> Engine<'a> {
         regs: Vec<Regression>,
         in_pair: bool,
         hc: &HealthCfg,
+        blame: bool,
     ) -> Report {
         j.phase = Phase::RollingBack;
         let _ = j.save(&self.paths);
@@ -2455,8 +2487,11 @@ impl<'a> Engine<'a> {
             ),
         };
         let result = if r.is_ok() { "rolled-back" } else { "failed" };
-        // do not try the same version again every night
-        let _ = self.store.save_system_config(K_FAILED_VERSION, &to).await;
+        // do not try the same version again every night; but a power cut says nothing about the version: only a version that
+        // was measured bad, or that did not start, is held back
+        if blame {
+            let _ = self.store.save_system_config(K_FAILED_VERSION, &to).await;
+        }
         let safe = self.safe_swap().await;
         let mut reboot = false;
         if !still.is_empty() && !safe {
@@ -2646,6 +2681,8 @@ impl<'a> Engine<'a> {
         if !svc.is_empty() {
             did.push(format!("restarted {}", svc.join(", ")));
         }
+        // what was put back is on the disk before the journal that vouches for the rollback goes
+        let _ = self.sh(&["sync"]);
         Ok(did.join("; "))
     }
 
@@ -2710,15 +2747,341 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    // ------------------------------------------------------------------------------ the start-up hook
+
+    /// Write (idempotently) the start-up half of the way back: a script under the state directory, a unit or init script that
+    /// runs it before the Patronus services, one that confirms a new version after them, and the watchdog that restarts a
+    /// machine whose start hangs while a new version is on trial. They live OUTSIDE the Patronus package: a merge that is cut
+    /// in the middle cannot damage the thing that has to repair it.
+    fn ensure_boot_hook(&self) {
+        let root = &self.paths.root;
+        let state = self.paths.state.to_string_lossy().to_string();
+        let put = |rel: &str, text: &str, mode: u32| {
+            let p = root.join(rel.trim_start_matches('/'));
+            if std::fs::read_to_string(&p).ok().as_deref() == Some(text) {
+                return;
+            }
+            if let Some(d) = p.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            if write_atomic(&p, text).is_ok() {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode));
+            }
+        };
+        let script = format!(
+            r#"#!/bin/sh
+# Written by `patronus autoupdate` (rewritten at every update; do not edit). Runs at start-up, before the Patronus services:
+# finishes or undoes an update a power cut interrupted, and counts the starts of a machine whose new version is still on trial.
+S={state}
+[ -f "$S/run.json" ] || [ -f "$S/trial.json" ] || exit 0
+BIN=/usr/bin/patronus-cli
+if ! "$BIN" --version >/dev/null 2>&1; then
+    # the program itself was cut in the middle of the merge: the copy kept before the update is the one that runs
+    D=$(sed -n 's/.*"files": *"\([^"]*\)".*/\1/p' "$S/run.json" "$S/trial.json" 2>/dev/null | head -n 1)
+    if [ -n "$D" ] && [ -f "$D/files.tar" ]; then
+        mkdir -p /run/patronus-recover &&
+        tar -C /run/patronus-recover -xpf "$D/files.tar" usr/bin/patronus-cli &&
+        BIN=/run/patronus-recover/usr/bin/patronus-cli
+    fi
+fi
+"$BIN" autoupdate recover --boot
+"#
+        );
+        put("/var/lib/patronus/autoupdate/boot-recover.sh", &script, 0o755);
+        let secs = env_num("PATRONUS_AU_TRIAL_SECS", 900u64);
+        let watch = format!(
+            r#"#!/bin/sh
+# Written by `patronus autoupdate`. A new version that is still on trial and has not been confirmed healthy after this long
+# gets the machine restarted: the next start counts, and after the second the previous version comes back by itself.
+sleep {secs}
+[ -f {state}/trial.json ] && {{ sync; echo s > /proc/sysrq-trigger; echo b > /proc/sysrq-trigger; }}
+exit 0
+"#
+        );
+        put("/var/lib/patronus/autoupdate/trial-watchdog.sh", &watch, 0o755);
+        if root.join("run/systemd/system").exists() {
+            put(
+                "/etc/systemd/system/patronus-update-recover.service",
+                &format!(
+                    "[Unit]\nDescription=Finish or undo an interrupted Patronus update\nDefaultDependencies=no\nAfter=local-fs.target zfs-mount.service\nBefore=patronus-nic-names.service patronus-firewall.service patronus-applyd.service patronus-web.service network-pre.target\nConditionPathExists=|{state}/run.json\nConditionPathExists=|{state}/trial.json\nRequiresMountsFor={state}\n\n[Service]\nType=oneshot\nExecStart={state}/boot-recover.sh\nTimeoutStartSec=900\n\n[Install]\nWantedBy=sysinit.target\n"
+                ),
+                0o644,
+            );
+            put(
+                "/etc/systemd/system/patronus-update-watchdog.service",
+                &format!(
+                    "[Unit]\nDescription=Restart a machine whose new Patronus version does not come up\nDefaultDependencies=no\nAfter=local-fs.target zfs-mount.service\nConditionPathExists={state}/trial.json\nRequiresMountsFor={state}\n\n[Service]\nType=simple\nExecStart={state}/trial-watchdog.sh\n\n[Install]\nWantedBy=sysinit.target\n"
+                ),
+                0o644,
+            );
+            put(
+                "/etc/systemd/system/patronus-update-confirm.service",
+                &format!(
+                    "[Unit]\nDescription=Confirm (or take back) a new Patronus version after the start\nAfter=patronus-firewall.service patronus-applyd.service patronus-web.service network-online.target\nConditionPathExists={state}/trial.json\n\n[Service]\nType=simple\nExecStart=/usr/bin/patronus-cli autoupdate confirm\n\n[Install]\nWantedBy=multi-user.target\n"
+                ),
+                0o644,
+            );
+            for (unit, target) in [
+                ("patronus-update-recover", "sysinit"),
+                ("patronus-update-watchdog", "sysinit"),
+                ("patronus-update-confirm", "multi-user"),
+            ] {
+                let d = root.join(format!("etc/systemd/system/{target}.target.wants"));
+                let _ = std::fs::create_dir_all(&d);
+                let link = d.join(format!("{unit}.service"));
+                if link.symlink_metadata().is_err() {
+                    let _ = std::os::unix::fs::symlink(
+                        format!("/etc/systemd/system/{unit}.service"),
+                        &link,
+                    );
+                }
+            }
+        } else {
+            put(
+                "/etc/init.d/patronus-update-recover",
+                &format!(
+                    "#!/sbin/openrc-run\n# Written by `patronus autoupdate`.\ndescription=\"Finish or undo an interrupted Patronus update\"\ndepend() {{\n\tneed localmount\n\tbefore patronus-nic-names patronus-firewall patronus-applyd patronus-web net\n}}\nstart() {{\n\tebegin \"Patronus update recovery\"\n\t{state}/boot-recover.sh\n\tif [ -f {state}/trial.json ]; then\n\t\tstart-stop-daemon --start --background --quiet --make-pidfile --pidfile /run/patronus-trial-watchdog.pid --exec {state}/trial-watchdog.sh\n\tfi\n\teend 0\n}}\n"
+                ),
+                0o755,
+            );
+            put(
+                "/etc/init.d/patronus-update-confirm",
+                &format!(
+                    "#!/sbin/openrc-run\n# Written by `patronus autoupdate`.\ndescription=\"Confirm (or take back) a new Patronus version after the start\"\ndepend() {{\n\tafter patronus-firewall patronus-applyd patronus-web net\n}}\nstart() {{\n\t[ -f {state}/trial.json ] || return 0\n\tebegin \"Patronus update confirmation\"\n\tstart-stop-daemon --start --background --quiet --exec /usr/bin/patronus-cli -- autoupdate confirm\n\teend 0\n}}\n"
+                ),
+                0o755,
+            );
+            for (svc, lvl) in [("patronus-update-recover", "boot"), ("patronus-update-confirm", "default")] {
+                let d = root.join(format!("etc/runlevels/{lvl}"));
+                let _ = std::fs::create_dir_all(&d);
+                let link = d.join(svc);
+                if link.symlink_metadata().is_err() {
+                    let _ = std::os::unix::fs::symlink(format!("/etc/init.d/{svc}"), &link);
+                }
+            }
+        }
+    }
+
+    /// The update of every other package (after Patronus itself): idempotent, so it can also be run again to finish what a power cut interrupted.
+    fn world_emerge(&self) -> Out {
+        self.runner.run(
+            &[
+                "emerge",
+                "--ask=n",
+                "--color=n",
+                "--nospinner",
+                "--quiet-build=y",
+                "--getbinpkg",
+                "--usepkg",
+                "--update",
+                "--changed-use",
+                "--newuse",
+                "--deep",
+                "--with-bdeps=y",
+                "--keep-going",
+                "--exclude",
+                PACKAGE,
+                "@world",
+            ],
+            &RunOpts {
+                stall: Some(self.tune.stall),
+                ..Default::default()
+            },
+        )
+    }
+
+    // ------------------------------------------------------------------------------ whole files
+
+    /// `None` when every program file of the installed `version` has the checksum Portage recorded for it (files under /etc are
+    /// left out: the owner's copies and `._cfg` files differ by design); otherwise what is wrong. A merge that was cut leaves
+    /// empty or short files behind a complete package database entry (measured on XFS).
+    fn package_damage(&self, version: &str) -> Option<String> {
+        let entry = self
+            .paths
+            .vdb
+            .join("net-firewall")
+            .join(format!("patronus-{version}"))
+            .join("CONTENTS");
+        let text = match std::fs::read_to_string(&entry) {
+            Ok(t) => t,
+            Err(e) => return Some(format!("no CONTENTS: {e}")),
+        };
+        let mut list = String::new();
+        let mut n = 0;
+        for l in text.lines() {
+            let Some(rest) = l.strip_prefix("obj ") else { continue };
+            // obj <path> <md5> <mtime>; the path may hold spaces
+            let mut it = rest.rsplitn(3, ' ');
+            let (_mtime, md5, path) = (it.next(), it.next(), it.next());
+            let (Some(md5), Some(path)) = (md5, path) else { continue };
+            if path.starts_with("/etc/") {
+                continue;
+            }
+            list.push_str(&format!("{md5}  {}\n", self.paths.root.join(path.trim_start_matches('/')).display()));
+            n += 1;
+        }
+        if n == 0 {
+            return Some("CONTENTS lists no program file".into());
+        }
+        let f = self.paths.state.join("md5.check");
+        if std::fs::write(&f, list).is_err() {
+            return None;
+        }
+        let o = self.sh(&["md5sum", "--quiet", "-c", &f.to_string_lossy()]);
+        let _ = std::fs::remove_file(&f);
+        if o.ok() {
+            None
+        } else {
+            Some(
+                o.text
+                    .lines()
+                    .filter(|l| !l.contains("WARNING"))
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------------------ the trial of a new version
+
+    /// Called when the new version is installed and measured good: from now until a start of the machine has measured it
+    /// healthy again, the way back stays ready (the kept files, the store copy, the journal) as `trial.json`.
+    fn start_trial(&self, j: &Journal) {
+        if j.files.is_empty() {
+            return;
+        }
+        let t = Trial {
+            journal: j.clone(),
+            boots: 0,
+            since: self.clock.epoch,
+        };
+        if let Ok(txt) = serde_json::to_string(&t) {
+            let _ = std::fs::create_dir_all(&self.paths.state);
+            let _ = write_atomic(&self.paths.trial(), &txt);
+        }
+    }
+
+    fn load_trial(&self) -> Option<Trial> {
+        serde_json::from_str(&std::fs::read_to_string(self.paths.trial()).ok()?).ok()
+    }
+
+    /// `patronus autoupdate recover --boot`, first thing at start-up (before the Patronus services): finish an interrupted
+    /// update, and count the start of a machine that is still on trial. A new version whose starts keep failing is taken back
+    /// here, with nobody at the console.
+    pub async fn recover_at_boot(&mut self) -> Report {
+        self.boot = true;
+        let lock = match self.take_lock() {
+            Ok(l) => l,
+            Err(w) => return Report::idle(w),
+        };
+        let mut rep = Report::idle(IdleWhy::BootNothingToUndo);
+        if let Some(j) = Journal::load(&self.paths) {
+            self.open_log();
+            rep = self.recover(j).await;
+        }
+        if let Some(mut t) = self.load_trial() {
+            self.open_log();
+            t.boots += 1;
+            let age = self.clock.epoch - t.since;
+            if age > TRIAL_DAYS * 86400 {
+                self.say("the trial of the new version is older than its limit: dropped");
+                let _ = std::fs::remove_file(self.paths.trial());
+            } else if t.boots > TRIAL_STARTS {
+                let why = format!(
+                    "the machine did not get healthy in {TRIAL_STARTS} starts on {}",
+                    t.journal.to
+                );
+                let _ = std::fs::remove_file(self.paths.trial());
+                rep = self.take_back(t.journal, &why, vec![]).await;
+            } else {
+                self.say(&format!(
+                    "start {} of {TRIAL_STARTS} on {} (on trial since {}s ago)",
+                    t.boots, t.journal.to, age
+                ));
+                if let Ok(txt) = serde_json::to_string(&t) {
+                    let _ = write_atomic(&self.paths.trial(), &txt);
+                }
+            }
+        }
+        drop(lock);
+        rep
+    }
+
+    /// Put the previous version back for a version that failed its trial.
+    async fn take_back(&mut self, mut j: Journal, why: &str, regs: Vec<Regression>) -> Report {
+        let hc = health::cfg_from_store(&self.store).await;
+        let in_pair = self.ha.view(&self.store).await.configured;
+        let before = j.health_before.clone();
+        let why = format!("{why}");
+        self.roll_back(&mut j, &before, &why, regs, in_pair, &hc, true).await
+    }
+
+    /// `patronus autoupdate confirm`, after the Patronus services have started: measure as the update did; healthy = the trial
+    /// is over; worse than before the update for the whole window = the previous version comes back.
+    pub async fn confirm_after_boot(&mut self) -> Report {
+        let Some(t) = self.load_trial() else {
+            return Report::idle(IdleWhy::BootNothingToUndo);
+        };
+        let lock = match self.take_lock() {
+            Ok(l) => l,
+            Err(w) => return Report::idle(w),
+        };
+        self.open_log();
+        let hc = health::cfg_from_store(&self.store).await;
+        let window = Duration::from_secs(env_num("PATRONUS_AU_CONFIRM_SECS", 300u64));
+        let t0 = std::time::Instant::now();
+        let mut regs;
+        loop {
+            let (_after, r) = self.health_after(&hc, &t.journal.health_before);
+            regs = r;
+            if regs.is_empty() || t0.elapsed() >= window {
+                break;
+            }
+            (self.sleep)(self.tune.health_gap);
+        }
+        let rep = if regs.is_empty() {
+            let _ = std::fs::remove_file(self.paths.trial());
+            let msg = format!(
+                "Patronus {} started and measured healthy after the restart: the update is confirmed.",
+                t.journal.to
+            );
+            self.say(&msg);
+            Report::rec("updated", msg)
+        } else {
+            let why = format!(
+                "after the restart {} is worse than before the update: {}",
+                t.journal.to,
+                regs.iter().map(|r| r.what.as_str()).collect::<Vec<_>>().join(", ")
+            );
+            let _ = std::fs::remove_file(self.paths.trial());
+            self.take_back(t.journal.clone(), &why, regs).await
+        };
+        drop(lock);
+        rep
+    }
+
     // ------------------------------------------------------------------------------ recovery
 
     async fn recover(&mut self, mut j: Journal) -> Report {
         let vdb = VdbState::read(&self.paths.vdb);
-        let plan = recovery_plan(&j, &vdb);
+        let mut plan = recovery_plan(&j, &vdb);
+        // "installed and whole" must be true of the files too, not only of Portage's record: a power cut after the merge can
+        // leave the record and empty or short programs (the files were never flushed)
+        if plan == Recovery::Verify && !j.files.is_empty() {
+            if let Some(bad) = self.package_damage(&j.to) {
+                plan = Recovery::RollBack(format!("the files of the new version are not whole ({bad})"));
+            }
+        }
         self.say(&format!(
             "found an interrupted run ({:?}, {} -> {}): {plan:?}",
             j.phase, j.from, j.to
         ));
+        if self.boot && plan == Recovery::Verify {
+            // the new version is whole; measuring it needs the services, which are not up yet: the hourly run does it
+            return Report::idle(IdleWhy::BootNothingToUndo);
+        }
         let hc = health::cfg_from_store(&self.store).await;
         let in_pair = self.ha.view(&self.store).await.configured;
         let now = self.clock.epoch;
@@ -2754,13 +3117,33 @@ impl<'a> Engine<'a> {
             Recovery::RollBack(why) => {
                 let before = j.health_before.clone();
                 let why = format!("an interrupted update: {why}");
-                self.roll_back(&mut j, &before, &why, vec![], in_pair, &hc)
+                self.roll_back(&mut j, &before, &why, vec![], in_pair, &hc, false)
                     .await
             }
+            Recovery::WorldInterrupted if self.boot => Report::idle(IdleWhy::BootNothingToUndo),
             Recovery::WorldInterrupted => {
+                // the other packages were being updated when the power went: the same update is done again now (what was
+                // merged stays, a package that was cut in its merge is merged again); the next run would say "up to date"
+                // and leave them half done
+                self.say("finishing the update of the other packages that a power cut interrupted");
+                let off = std::fs::metadata(&self.paths.emerge_log).map(|m| m.len()).unwrap_or(0);
+                let o = self.world_emerge();
+                let merged = merged_since(&self.paths.emerge_log, off);
+                let mut note = String::new();
+                if !o.ok() {
+                    note = format!(" The other packages are still not all updated ({}).", o.tail(2));
+                } else if !merged.is_empty() {
+                    let _ = self.restart_services();
+                }
+                let running = std::fs::read_to_string(self.paths.proc.join("sys/kernel/osrelease"))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                let reasons = reboot_reasons(&merged, &running, newest_kernel(&self.paths.modules).as_deref());
+                add_reboot_reasons(&self.paths, &reasons);
                 Journal::clear(&self.paths);
                 let msg = format!(
-                    "Patronus was updated from {} to {}; the update of the other packages was interrupted. They are picked up by the next run (or run emerge --resume).",
+                    "Patronus was updated from {} to {}; the update of the other packages was interrupted and has been finished now.{note}",
                     j.from, j.to
                 );
                 self.record("updated", &msg, |s| {
@@ -4232,5 +4615,135 @@ mod tests {
         assert!(!f.called("reboot"));
         let (needed, why) = reboot_state(&w.paths);
         assert!(needed && why[0].contains("6.12.1"));
+    }
+
+    // ---- the power-cut work: no blame for a cut, the start-up recovery, the trial of a new version
+
+    fn trial_for(w: &World, boots: u32) -> Trial {
+        let mut j = jr(Phase::Verifying);
+        j.files = w.paths.rollback_dir().to_string_lossy().into();
+        Trial {
+            journal: j,
+            boots,
+            since: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_power_cut_does_not_hold_the_version_back() {
+        let w = world("0.3.1", &["0.3.1", "0.3.2"]);
+        let store = store_for(&w, "all", "stable").await;
+        std::fs::create_dir_all(w.paths.vdb.join("net-firewall/-MERGING-patronus-0.3.2")).unwrap();
+        let rb = w.paths.rollback_dir().join("net-firewall/patronus");
+        std::fs::create_dir_all(&rb).unwrap();
+        std::fs::write(rb.join("patronus-0.3.1-1.gpkg.tar"), "x").unwrap();
+        let mut j = jr(Phase::Installing);
+        j.package = rb.join("patronus-0.3.1-1.gpkg.tar").to_string_lossy().into();
+        j.save(&w.paths).unwrap();
+        let f = machine(&w, good());
+        let mut e = engine(&w, store, &f, &NoHa, "09:00");
+        let _ = e.run_once().await;
+        let held = e.store.load_system_config(K_FAILED_VERSION).await.unwrap();
+        assert!(
+            held.as_deref().unwrap_or("").is_empty(),
+            "a power cut says nothing about the version; it is tried again: {held:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_version_that_failed_its_trial_is_held_back_but_a_good_one_is_confirmed() {
+        // the machine keeps failing to come up: the second start takes the new version back, with nobody at the console
+        let w = world("0.3.2", &["0.3.1", "0.3.2"]);
+        let store = store_for(&w, "all", "stable").await;
+        let rb = w.paths.rollback_dir().join("net-firewall/patronus");
+        std::fs::create_dir_all(&rb).unwrap();
+        std::fs::write(rb.join("patronus-0.3.1-1.gpkg.tar"), "x").unwrap();
+        let mut t = trial_for(&w, TRIAL_STARTS);
+        t.journal.package = rb.join("patronus-0.3.1-1.gpkg.tar").to_string_lossy().into();
+        write_atomic(&w.paths.trial(), &serde_json::to_string(&t).unwrap()).unwrap();
+        let f = machine(&w, good());
+        let mut e = engine(&w, store, &f, &NoHa, "09:00");
+        e.clock.epoch = 100;
+        let r = e.recover_at_boot().await;
+        assert_eq!(r.result(), Some("rolled-back"), "{}", r.message);
+        assert!(!w.paths.trial().exists(), "the trial is over");
+        let held = e.store.load_system_config(K_FAILED_VERSION).await.unwrap();
+        assert_eq!(held.as_deref(), Some("0.3.2"), "a version that did not start is not tried again");
+        assert!(!f.called("snapshot"), "nothing is measured or restarted this early");
+    }
+
+    #[tokio::test]
+    async fn the_first_starts_of_a_new_version_are_only_counted() {
+        let w = world("0.3.2", &["0.3.1", "0.3.2"]);
+        let store = store_for(&w, "all", "stable").await;
+        write_atomic(&w.paths.trial(), &serde_json::to_string(&trial_for(&w, 0)).unwrap()).unwrap();
+        let f = machine(&w, good());
+        let mut e = engine(&w, store, &f, &NoHa, "09:00");
+        e.clock.epoch = 100;
+        let r = e.recover_at_boot().await;
+        assert!(r.result().is_none(), "nothing to undo yet");
+        let t: Trial = serde_json::from_str(&std::fs::read_to_string(w.paths.trial()).unwrap()).unwrap();
+        assert_eq!(t.boots, 1);
+        assert_eq!(VdbState::read(&w.paths.vdb).installed().unwrap().to_string(), "0.3.2");
+    }
+
+    #[tokio::test]
+    async fn a_healthy_start_confirms_the_new_version() {
+        let w = world("0.3.2", &["0.3.1", "0.3.2"]);
+        let store = store_for(&w, "all", "stable").await;
+        write_atomic(&w.paths.trial(), &serde_json::to_string(&trial_for(&w, 1)).unwrap()).unwrap();
+        let f = machine(&w, good());
+        let mut e = engine(&w, store, &f, &NoHa, "09:00");
+        let r = e.confirm_after_boot().await;
+        assert_eq!(r.result(), Some("updated"), "{}", r.message);
+        assert!(!w.paths.trial().exists());
+        assert!(!f.called("--usepkgonly"), "nothing was taken back");
+    }
+
+    #[test]
+    fn damaged_files_are_found_by_their_checksums() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paths::under(dir.path());
+        let entry = p.vdb.join("net-firewall/patronus-0.3.2");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::create_dir_all(dir.path().join("usr/bin")).unwrap();
+        std::fs::write(dir.path().join("usr/bin/prog"), b"hello").unwrap();
+        // md5 of "hello"
+        std::fs::write(
+            entry.join("CONTENTS"),
+            "obj /usr/bin/prog 5d41402abc4b2a76b9719d911017c592 1700000000\nobj /etc/x aaaa 1\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(&p.state).unwrap();
+        let runner = SysRunner::new(p.clone());
+        let store_rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let store = store_rt.block_on(ConfigStore::open(&dir.path().join("c.db"))).unwrap();
+        let mut e = Engine::new(store, &runner, &NoHa);
+        e.paths = p;
+        assert_eq!(e.package_damage("0.3.2"), None);
+        std::fs::write(dir.path().join("usr/bin/prog"), b"").unwrap(); // a merge that was cut: an empty program
+        assert!(e.package_damage("0.3.2").is_some());
+    }
+
+    #[tokio::test]
+    async fn the_other_packages_a_power_cut_interrupted_are_finished_by_the_next_run() {
+        let w = world("0.3.2", &["0.3.1", "0.3.2"]);
+        let store = store_for(&w, "all", "stable").await;
+        jr(Phase::World).save(&w.paths).unwrap();
+        let f = machine(&w, good());
+        let mut e = engine(&w, store, &f, &NoHa, "09:00");
+        let r = e.run_once().await;
+        assert_eq!(r.result(), Some("updated"), "{}", r.message);
+        assert!(f.called("@world"), "the same update of the other packages runs again");
+        assert!(Journal::load(&w.paths).is_none());
+        // and at start-up nothing of it is done (the services are not up): the hourly run does it
+        jr(Phase::World).save(&w.paths).unwrap();
+        let store2 = store_for(&w, "all", "stable").await;
+        let f2 = machine(&w, good());
+        let mut e2 = engine(&w, store2, &f2, &NoHa, "09:00");
+        let r2 = e2.recover_at_boot().await;
+        assert!(r2.result().is_none());
+        assert!(!f2.called("@world"));
+        assert!(Journal::load(&w.paths).is_some(), "left for the hourly run");
     }
 }

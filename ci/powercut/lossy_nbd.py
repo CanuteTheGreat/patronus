@@ -39,10 +39,31 @@ FLAG_FUA = 1 << 0
 TFLAGS = (1 << 0) | (1 << 2) | (1 << 3)
 
 
+def sparse_blocks(fd, size):
+    """bitmap of the 4 KiB blocks a sparse file holds data for (a layer is a sparse file: only the blocks it changes are there)"""
+    have = bytearray((size + BS - 1) // BS)
+    pos = 0
+    while pos < size:
+        try:
+            d = os.lseek(fd, pos, os.SEEK_DATA)
+        except OSError:
+            break
+        h = os.lseek(fd, d, os.SEEK_HOLE)
+        for b in range(d // BS, min((h + BS - 1) // BS, len(have))):
+            have[b] = 1
+        pos = h
+    return have
+
+
 class Disk:
-    def __init__(self, base, delta, rng):
+    def __init__(self, base, delta, rng, layers=()):
         self.base = os.open(base, os.O_RDONLY)
         self.size = os.fstat(self.base).st_size
+        # read-only layers over the base (oldest first), each a sparse file holding only the blocks it changes
+        self.layers = []
+        for l in layers:
+            fd = os.open(l, os.O_RDONLY)
+            self.layers.insert(0, (fd, sparse_blocks(fd, self.size)))
         self.delta = os.open(delta, os.O_RDWR | os.O_CREAT, 0o600)
         os.ftruncate(self.delta, self.size)
         self.nblk = (self.size + BS - 1) // BS
@@ -59,11 +80,17 @@ class Disk:
             return v
         off = b * BS
         n = min(BS, self.size - off)
-        if self.have[b]:
-            d = os.pread(self.delta, n, off)
-        else:
-            d = os.pread(self.base, n, off)
+        d = os.pread(self.fd_of(b), n, off)
         return d.ljust(BS, b"\0")
+
+    def fd_of(self, b):
+        """the file a block is read from: the delta, else the newest layer that has it, else the base"""
+        if self.have[b]:
+            return self.delta
+        for fd, h in self.layers:
+            if h[b]:
+                return fd
+        return self.base
 
     def read(self, off, ln):
         with self.lock:
@@ -80,10 +107,9 @@ class Disk:
                     continue
                 # run of whole blocks not volatile: one pread from the right file
                 run = 1
-                src = self.have[b]
-                while pos + (run + 1) * BS <= end and (b + run) not in self.vol and self.have[b + run] == src and run < 256:
+                fd = self.fd_of(b)
+                while pos + (run + 1) * BS <= end and (b + run) not in self.vol and self.fd_of(b + run) == fd and run < 256:
                     run += 1
-                fd = self.delta if src else self.base
                 out += os.pread(fd, run * BS, pos).ljust(run * BS, b"\0")
                 pos += run * BS
             return bytes(out[:ln])
@@ -136,12 +162,12 @@ class Disk:
                 n = min(chunk, self.size - off)
                 b0, b1 = off // BS, (off + n + BS - 1) // BS
                 data = bytearray(os.pread(self.base, n, off).ljust(n, b"\0"))
-                if any(self.have[b0:b1]):
-                    for b in range(b0, b1):
-                        if self.have[b]:
-                            o = b * BS - off
-                            d = os.pread(self.delta, min(BS, self.size - b * BS), b * BS)
-                            data[o:o + len(d)] = d
+                for b in range(b0, b1):
+                    fd = self.fd_of(b)
+                    if fd != self.base:
+                        o = b * BS - off
+                        d = os.pread(fd, min(BS, self.size - b * BS), b * BS)
+                        data[o:o + len(d)] = d
                 if data.count(0) != len(data):
                     out.seek(off)
                     out.write(data)
@@ -237,13 +263,14 @@ def serve_client(c, disk):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", required=True)
+    ap.add_argument("--layer", action="append", default=[], help="read-only sparse layer over the base (repeat, oldest first)")
     ap.add_argument("--delta", required=True)
     ap.add_argument("--sock", required=True)
     ap.add_argument("--ctl", required=True)
     ap.add_argument("--seed", type=int, default=None)
     a = ap.parse_args()
     seed = a.seed if a.seed is not None else random.SystemRandom().randrange(1 << 32)
-    disk = Disk(a.base, a.delta, random.Random(seed))
+    disk = Disk(a.base, a.delta, random.Random(seed), a.layer)
     for p in (a.sock, a.ctl):
         try:
             os.unlink(p)

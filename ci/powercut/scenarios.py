@@ -25,6 +25,12 @@ def one(combo, sc, out):
         time.sleep(45); r.put_scripts(box)
         ok0, fp = r.settled(box)
         res["baseline_ok"] = ok0 and r.version_of(fp) == X
+        # the bad versions only misbehave in the first 5 minutes after a start (a boot-only fault): the update itself runs later
+        while True:
+            rc, o = box.ssh("cut -d. -f1 /proc/uptime", timeout=20)
+            if rc == 0 and o.strip().isdigit() and int(o.strip()) >= 330:
+                break
+            time.sleep(10)
         box.ssh(f"patronus update channel --mirror git://10.0.2.2:9418/overlay-{sc}.git --binhost http://10.0.2.2:8000/binhost-{sc}/amd64", timeout=60)
         o = r.run_long(box, "PATRONUS_AU_TRIAL_SECS=120 PATRONUS_AU_CONFIRM_SECS=240 patronus autoupdate run --now", "scen")
         res["update_run"] = o.strip()[-600:]

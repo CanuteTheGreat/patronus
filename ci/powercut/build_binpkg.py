@@ -10,7 +10,7 @@ ovl = sys.argv[4] if len(sys.argv) > 4 else "overlay"
 binhost = sys.argv[5] if len(sys.argv) > 5 else "/w/binhost/amd64"
 pay = "/var/tmp/pcpaybuild"
 O = f"/w/out/{combo}"
-box = Box(f"{O}/base3.raw", f"{O}/OVMF_VARS.fd", f"{O}/test_key", f"{O}/builder", seed=3)
+box = Box(f"{O}/{os.environ.get('PC_BASE', 'base3.raw')}", f"{O}/OVMF_VARS.fd", f"{O}/test_key", f"{O}/builder", seed=3)
 box.start_disk(); box.start_vm(); assert box.wait_ssh(); time.sleep(20)
 os.system(f"tar -C /w/pckey -c . | ssh -q -i {box.key} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@10.77.0.1 'rm -rf /root/pcgpg; mkdir -m700 /root/pcgpg; tar -x -C /root/pcgpg'")
 os.system(f"tar -C {payhost} -c . | ssh -q -i {box.key} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@10.77.0.1 'rm -rf {pay}; mkdir {pay}; tar -x -C {pay}; chmod -R a+rX {pay}'")

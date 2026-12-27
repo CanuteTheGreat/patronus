@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""reinstall_x.py COMBO SRC DST PAYLOAD_X_DIR: boots SRC (base2.raw or base3.raw, version X), installs the NEW build of version X over it with real Portage
-(the image's own ebuild, the same version number: a re-merge), removes the overlay and the binary package again, powers off cleanly and exports DST.
+"""reinstall_x.py COMBO SRC_SPEC DST_LAYER PAYLOAD_X_DIR: boots SRC_SPEC (base.raw+layers, version X), installs the NEW build of version X over it with real Portage
+(the image's own ebuild, the same version number: a re-merge), removes the overlay and the binary package again, powers off cleanly and keeps what it changed as the sparse layer DST (a few hundred MB, not another 7 GB image).
 This is how a changed engine gets into the baselines without the hours of an install and of the @world update."""
 import os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pcvm import Box, sh
 
 combo, src, dst, payx = sys.argv[1:5]
+box = None
 O = f"/w/out/{combo}"
 X = "0.2.0_p202612270100"
-box = Box(f"{O}/{src}", f"{O}/OVMF_VARS.fd", f"{O}/test_key", f"{O}/reinstall", seed=13)
+box = Box(src, f"{O}/OVMF_VARS.fd", f"{O}/test_key", f"{O}/reinstall", seed=13)
 box.start_disk(); box.start_vm()
 assert box.wait_ssh(), "no ssh"
 time.sleep(40)
@@ -32,6 +33,7 @@ for _ in range(100):
     if box.qemu.poll() is not None: break
     time.sleep(3)
 time.sleep(2)
-subprocess.run(["qemu-img", "convert", "-f", "raw", "-O", "raw", "-S", "4096", f"nbd+unix:///?socket={box.sock}", f"{O}/{dst}"], check=True)
+box.ctl_cmd("FLUSH")
 box.stop_disk()
-print("exported", dst)
+os.replace(box.delta, dst)        # the delta file IS the layer: only the blocks the guest wrote are allocated (a copy would turn written zero blocks into holes)
+print("layer", dst, sh(f"du -sh {dst}").stdout)

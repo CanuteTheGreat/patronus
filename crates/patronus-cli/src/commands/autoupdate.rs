@@ -50,6 +50,41 @@ pub async fn run(db: Option<&Path>, now: bool) -> anyhow::Result<i32> {
     }
 }
 
+/// `recover --boot`: exit 0 whatever was done (a start-up unit must never fail the boot); what happened is on the console and in the log.
+pub async fn recover(db: Option<&Path>, boot: bool) -> anyhow::Result<i32> {
+    let store = open_store(db).await?;
+    let runner = SysRunner::new(Paths::system());
+    let ha = ha_port();
+    let mut e = Engine::new(store, &runner, ha.as_ref());
+    e.boot = boot;
+    let rep = e.recover_at_boot().await;
+    match &rep.outcome {
+        Outcome::Idle(_) => {}
+        Outcome::Recorded(r) => println!("{r}: {}", rep.message),
+    }
+    Ok(0)
+}
+
+/// `confirm`: exit 1 when the new version was taken back.
+pub async fn confirm(db: Option<&Path>) -> anyhow::Result<i32> {
+    let store = open_store(db).await?;
+    let runner = SysRunner::new(Paths::system());
+    let ha = ha_port();
+    let mut e = Engine::new(store, &runner, ha.as_ref());
+    let rep = e.confirm_after_boot().await;
+    Ok(match &rep.outcome {
+        Outcome::Idle(_) => 0,
+        Outcome::Recorded(r) => {
+            println!("{r}: {}", rep.message);
+            if r == "rolled-back" || r == "failed" {
+                1
+            } else {
+                0
+            }
+        }
+    })
+}
+
 pub async fn plan(db: Option<&Path>) -> anyhow::Result<()> {
     let store = open_store(db).await?;
     let runner = SysRunner::new(Paths::system());

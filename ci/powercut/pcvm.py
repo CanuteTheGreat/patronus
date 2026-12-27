@@ -34,7 +34,9 @@ class Box:
     """One disk state: base.raw (read only) + a delta, served lossily; one QEMU at a time."""
 
     def __init__(self, base, nvars_base, key, work, name="box", mem=4096, smp=2, seed=None):
-        self.base, self.nvars_base, self.key, self.work, self.name = base, nvars_base, key, work, name
+        # base = "base.raw" or "base.raw+layer1+layer2" (layers: sparse files holding the blocks a step changed, oldest first)
+        self.base, *self.layers = base.split("+")
+        self.nvars_base, self.key, self.work, self.name = nvars_base, key, work, name
         self.mem, self.smp = mem, smp
         self.seed = seed if seed is not None else random.SystemRandom().randrange(1 << 32)
         os.makedirs(work, exist_ok=True)
@@ -54,7 +56,7 @@ class Box:
         shutil.copyfile(self.nvars_base, self.nvars)
         self.srv = subprocess.Popen(
             ["python3", f"{HERE}/lossy_nbd.py", "--base", self.base, "--delta", self.delta, "--sock", self.sock,
-             "--ctl", self.ctl, "--seed", str(self.seed)], stdout=open(f"{self.work}/nbd.log", "w"), stderr=subprocess.STDOUT)
+             "--ctl", self.ctl, "--seed", str(self.seed)] + [x for l in self.layers for x in ("--layer", l)], stdout=open(f"{self.work}/nbd.log", "w"), stderr=subprocess.STDOUT)
         for _ in range(100):
             if os.path.exists(self.sock) and os.path.exists(self.ctl):
                 try:       # the sockets of a dead earlier server are files too: only a connect proves this server is the one listening
