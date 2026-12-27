@@ -690,12 +690,24 @@ fn aliases(cx: &mut Cx) {
             let ok = if port {
                 parse_ports(e, &BTreeSet::new()).is_ok()
             } else {
-                e.parse::<IpAddr>().is_ok() || e.parse::<IpNetwork>().is_ok() || is_ip_range(e)
+                e.parse::<IpAddr>().is_ok()
+                    || e.parse::<IpNetwork>().is_ok()
+                    || is_ip_range(e)
+                    // host names are resolved periodically into the set (FQDN aliases)
+                    || (t == "host" && patronus_firewall::fqdn::check_hostname(e).is_ok())
             };
             if ok {
-                entries.push(e.to_string());
+                // a host name is stored lower case without a trailing dot, as the alias validator would
+                let norm = patronus_firewall::fqdn::check_hostname(e)
+                    .ok()
+                    .filter(|_| t == "host" && e.parse::<IpAddr>().is_err());
+                entries.push(norm.unwrap_or_else(|| e.to_string()));
             } else {
-                cx.skip("aliases", format!("{name}: {e}"), "entry is not an address, network, range or port (host names are not imported into aliases)");
+                cx.skip(
+                    "aliases",
+                    format!("{name}: {e}"),
+                    "entry is not an address, network, range, host name or port",
+                );
             }
         }
         cx.x.aliases.push(AliasPlan {
@@ -1724,6 +1736,7 @@ pub async fn apply(store: &patronus_config::store::ConfigStore, x: &XPlan) -> Re
             entries: a.entries.clone(),
             description: a.description.clone(),
             source: None,
+            resolved: Vec::new(),
         }
         .validated();
         match v {
@@ -2095,7 +2108,7 @@ mod tests {
         let xml = "<pfsense><interfaces><wan><enable/><if>em0</if><ipaddr>pppoe</ipaddr></wan>\
                    <bridge0><enable/><if>bridge0</if></bridge0></interfaces>\
                    <aliases><alias><name>u</name><type>urltable</type><address>https://x/y</address></alias>\
-                   <alias><name>h</name><type>host</type><address>10.0.0.1 example.com</address></alias></aliases>\
+                   <alias><name>h</name><type>host</type><address>10.0.0.1 example.com bad!name</address></alias></aliases>\
                    <filter><rule><type>pass</type><interface>wan</interface><source><any/></source><destination><any/></destination><floating>yes</floating></rule>\
                    <rule><type>pass</type><interface>wan</interface><source><not/><any/></source><destination><any/></destination></rule>\
                    <rule><type>pass</type><interface>wan</interface><protocol>esp</protocol><source><any/></source><destination><any/></destination></rule></filter>\
@@ -2103,10 +2116,10 @@ mod tests {
         let p = build_plan(&parse_xml(xml).unwrap(), Flavor::Pfsense, &BTreeMap::new()).unwrap();
         let sk = |a: &str| p.skipped.iter().filter(|s| s.0 == a).count();
         assert_eq!(sk("firewall rules"), 3);
-        assert_eq!(sk("aliases"), 2, "{:?}", p.skipped); // the url alias and the host name entry
+        assert_eq!(sk("aliases"), 2, "{:?}", p.skipped); // the url alias and the entry that is no address and no host name
         assert!(sk("interfaces") >= 2);
         assert_eq!(p.aliases.len(), 1);
-        assert_eq!(p.aliases[0].entries, ["10.0.0.1"]);
+        assert_eq!(p.aliases[0].entries, ["10.0.0.1", "example.com"]); // a host name is kept (FQDN alias)
         assert!(p.sections.iter().any(|(n, _)| n == "openvpn"));
         // every skip carries a reason
         assert!(p.skipped.iter().all(|(_, _, w)| !w.is_empty()));
@@ -2202,5 +2215,38 @@ mod tests {
         let out = apply(&store, &opn_plan()).await.unwrap().join("\n");
         assert!(out.contains("alias pfg_mgmt_nets: created"), "{out}");
         assert!(store.load_firewall_rules().await.unwrap().len() >= 10);
+    }
+
+    #[test]
+    fn a_host_alias_with_host_names_is_imported_as_fqdn_entries() {
+        let xml = PF.replace(
+            "<address>10.20.0.10 10.20.0.11</address>",
+            "<address>10.20.0.10 intranet.lan.example not_a_host!</address>",
+        );
+        assert_ne!(xml, PF, "the fixture changed");
+        let root = parse_xml(&xml).unwrap();
+        let p = build_plan(
+            &root,
+            Flavor::Pfsense,
+            &maps(&[("wan", "eth0"), ("lan", "eth1")]),
+        )
+        .unwrap();
+        let a = p
+            .aliases
+            .iter()
+            .find(|a| a.name == "pfg_web_servers")
+            .unwrap();
+        assert_eq!(a.entries, vec!["10.20.0.10", "intranet.lan.example"]);
+        // and the store accepts it (the alias validator takes host names now)
+        let v = patronus_firewall::aliases::Alias {
+            name: a.name.clone(),
+            kind: patronus_firewall::aliases::parse_kind("host").unwrap(),
+            entries: a.entries.clone(),
+            description: None,
+            source: None,
+            resolved: Vec::new(),
+        }
+        .validated();
+        assert!(v.is_ok(), "{v:?}");
     }
 }
