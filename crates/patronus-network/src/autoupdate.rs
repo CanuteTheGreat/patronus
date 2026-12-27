@@ -2589,90 +2589,106 @@ impl<'a> Engine<'a> {
             self.merging_files()
         };
         self.clear_merging();
-        let atom = format!("={PACKAGE}-{}", j.from);
-        let pkgdir = Path::new(&j.package)
-            .ancestors()
-            .find(|p| p.file_name().is_some_and(|n| n == "rollback"));
-        let pkgdir = pkgdir
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| self.paths.rollback_dir());
-        // The way back is OLDER than what is installed: the floor (and a channel that hides daily builds) would make
-        // Portage refuse it ("masked by: package.mask"). The one version is unmasked for the length of the merge.
-        let unmasked = crate::update_channel::rollback_unmask_write(&self.portage, &j.from).is_ok();
-        let o = self.runner.run(
-            &[
-                "emerge",
-                "--ask=n",
-                "--color=n",
-                "--nospinner",
-                "--oneshot",
-                "--usepkgonly",
-                "--nodeps",
-                "--autounmask=n",
-                &atom,
-            ],
-            &RunOpts {
-                env: vec![("PKGDIR".into(), pkgdir.to_string_lossy().into())],
-                stall: Some(self.tune.stall),
-                ..Default::default()
-            },
-        );
-        if unmasked {
-            crate::update_channel::rollback_unmask_clear(&self.portage);
-        }
-        let vdb = VdbState::read(&self.paths.vdb);
-        let portage_failed = !o.ok()
-            || vdb.half_installed()
-            || vdb.installed().map(|v| v.to_string()).as_deref() != Some(j.from.as_str());
-        if portage_failed {
-            let why = if o.ok() {
-                format!(
-                    "after the reinstall Portage does not show {} as the one installed version",
-                    j.from
-                )
-            } else {
-                format!("emerge --usepkgonly {atom}: {}", o.tail(3))
-            };
-            // safe-swap: Portage could not do it; the kept files can
-            if !j.files.is_empty() {
-                self.say(&format!("{why}; restoring from the kept files"));
-                match self.restore_files(j, &new_only) {
-                    Ok(m) => did.push(format!("Portage could not reinstall it ({why}); {m}")),
-                    Err(e) => {
-                        return Err(format!("{why}; the kept files did not work either: {e}"))
-                    }
+        // The kept files come first: they are exactly what was on the machine (the package database entry with the checksums of the
+        // PRISTINE files, so the owner's edited files under /etc stay "modified" and the next update does not overwrite them: a
+        // reinstall from the quickpkg records the owner's edits as the package's own), they need no network, no Portage tree and no
+        // masks, and they work in the first seconds of a start. Portage is the way when there are none (no safe_swap) or they do not match.
+        let mut restored = false;
+        if !j.files.is_empty() {
+            match self.restore_files(j, &new_only) {
+                Ok(m) => {
+                    did.push(m);
+                    restored = true;
                 }
-            } else {
-                return Err(why);
+                Err(e) => self.say(&format!("the kept files could not be used ({e}); asking Portage")),
             }
         }
-        // 3. the policy masks follow what is installed again
-        if !portage_failed {
-            did.push(format!(
-                "{} reinstalled from the copy made before the update",
-                j.from
-            ));
-            // safe-swap: Portage reinstalls the old files but knows nothing of what the cut merge put down
-            // (its record was the leftover directory): a file only the new version has would stay for good
-            if !new_only.is_empty() {
-                let old = std::fs::read_to_string(
-                    self.paths
-                        .vdb
-                        .join("net-firewall")
-                        .join(format!("patronus-{}", j.from))
-                        .join("CONTENTS"),
-                )
-                .map(|c| contents_files(&c))
-                .unwrap_or_default();
-                let gone = new_only
-                    .iter()
-                    .filter(|f| !old.contains(f))
-                    .filter(|f| std::fs::remove_file(self.paths.root.join(f)).is_ok())
-                    .count();
-                if gone > 0 {
-                    did.push(format!(
-                        "{gone} file(s) only the new version had were removed"
-                    ));
+        if !restored {
+            let atom = format!("={PACKAGE}-{}", j.from);
+            let pkgdir = Path::new(&j.package)
+                .ancestors()
+                .find(|p| p.file_name().is_some_and(|n| n == "rollback"));
+            let pkgdir = pkgdir
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| self.paths.rollback_dir());
+            // The way back is OLDER than what is installed: the floor (and a channel that hides daily builds) would make
+            // Portage refuse it ("masked by: package.mask"). The one version is unmasked for the length of the merge.
+            let unmasked = crate::update_channel::rollback_unmask_write(&self.portage, &j.from).is_ok();
+            let o = self.runner.run(
+                &[
+                    "emerge",
+                    "--ask=n",
+                    "--color=n",
+                    "--nospinner",
+                    "--oneshot",
+                    "--usepkgonly",
+                    "--nodeps",
+                    "--autounmask=n",
+                    &atom,
+                ],
+                &RunOpts {
+                    env: vec![("PKGDIR".into(), pkgdir.to_string_lossy().into())],
+                    stall: Some(self.tune.stall),
+                    ..Default::default()
+                },
+            );
+            if unmasked {
+                crate::update_channel::rollback_unmask_clear(&self.portage);
+            }
+            let vdb = VdbState::read(&self.paths.vdb);
+            let portage_failed = !o.ok()
+                || vdb.half_installed()
+                || vdb.installed().map(|v| v.to_string()).as_deref() != Some(j.from.as_str());
+            if portage_failed {
+                let why = if o.ok() {
+                    format!(
+                        "after the reinstall Portage does not show {} as the one installed version",
+                        j.from
+                    )
+                } else {
+                    format!("emerge --usepkgonly {atom}: {}", o.tail(3))
+                };
+                // safe-swap: Portage could not do it; the kept files can
+                if !j.files.is_empty() {
+                    self.say(&format!("{why}; restoring from the kept files"));
+                    match self.restore_files(j, &new_only) {
+                        Ok(m) => did.push(format!("Portage could not reinstall it ({why}); {m}")),
+                        Err(e) => {
+                            return Err(format!("{why}; the kept files did not work either: {e}"))
+                        }
+                    }
+                } else {
+                    return Err(why);
+                }
+            }
+            // 3. the policy masks follow what is installed again
+            if !portage_failed {
+                did.push(format!(
+                    "{} reinstalled from the copy made before the update",
+                    j.from
+                ));
+                // safe-swap: Portage reinstalls the old files but knows nothing of what the cut merge put down
+                // (its record was the leftover directory): a file only the new version has would stay for good
+                if !new_only.is_empty() {
+                    let old = std::fs::read_to_string(
+                        self.paths
+                            .vdb
+                            .join("net-firewall")
+                            .join(format!("patronus-{}", j.from))
+                            .join("CONTENTS"),
+                    )
+                    .map(|c| contents_files(&c))
+                    .unwrap_or_default();
+                    let gone = new_only
+                        .iter()
+                        .filter(|f| !old.contains(f))
+                        .filter(|f| std::fs::remove_file(self.paths.root.join(f)).is_ok())
+                        .count();
+                    if gone > 0 {
+                        did.push(format!(
+                            "{gone} file(s) only the new version had were removed"
+                        ));
+                    }
                 }
             }
         }
