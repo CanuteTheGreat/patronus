@@ -1644,5 +1644,10 @@ if out=$(sh "$D/../../embedded-common/tests/motd-test.sh" 2>&1); then ok "login 
 
 if out=$(bash "$D/../../embedded-common/tests/rustinion-agent-test.sh" 2>&1); then ok "rustinion agent bootstrap: $(echo "$out" | tail -1)"; else no "rustinion agent bootstrap tests"; echo "$out" | grep FAIL | sed 's/^/    /'; fi
 
+# address back to DHCP with a real bridge: no self-made address announced while DHCP is asked (needs root + netns; a runner without them skips)
+if [ "$(id -u)" = 0 ] && ip netns add rtg-run-probe 2>/dev/null; then ip netns del rtg-run-probe
+  if QUICK=1 DELAYS="3 never" sh "$D/tests/addr-dhcp-netns.sh" >"$W/out" 2>&1; then ok "ap-addr back to DHCP (netns): $(tail -1 "$W/out")"; else no "ap-addr back to DHCP (netns)"; sed 's/^/    /' "$W/out"; fi
+else sk "ap-addr back to DHCP (netns): needs root and network namespaces (run tests/addr-dhcp-netns.sh as root)"; fi
+
 echo "ax1800 tooling tests: $pass passed, $failn failed, $skip skipped"
 [ "$failn" = 0 ]

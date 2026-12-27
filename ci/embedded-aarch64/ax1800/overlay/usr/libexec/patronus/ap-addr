@@ -15,7 +15,12 @@
 # 169.254.x.y/16 from the bridge MAC) and the DHCP client runs in the background FOR EVER (a router that is dead, mid-upgrade
 # or gone for days is fine: the lease is taken the moment one answers, the fallback goes with it and comes back when the lease
 # is lost). Nothing in `boot` waits for an answer.
-# Test hooks: AP_ENV, AP_ADDR_RUN (instead of /run/patronus), AP_ADDR_IP (ip command), AP_ADDR_DHCP (udhcpc command),
+# A trial that ends on DHCP announces ONLY an address the DHCP server really gave (the udhcpc script writes it to
+# $RUN/ap-addr.lease): never the link-local/last-lease fallback, which is only there so the unit stays reachable. While no
+# lease is in, status says `new=` (empty) and `waiting=dhcp`, and `confirm` refuses; the old address stays up and the timer
+# still reverts, so a slow or silent DHCP server can neither strand the owner nor confirm a self-made address. The lease
+# is read at the moment of asking, so a lease that changes meanwhile is the address that counts.
+# Test hooks: AP_ENV, AP_ADDR_UDHCPC_SCRIPT (the udhcpc event script), AP_ADDR_PIDDIR (instead of /run for the udhcpc pid file), AP_ADDR_RUN (instead of /run/patronus), AP_ADDR_IP (ip command), AP_ADDR_DHCP (udhcpc command),
 #             AP_ADDR_TMP (instead of /tmp: resolv.conf.auto, boot-times).
 ENV=${AP_ENV:-/etc/patronus/ap.env}
 PREV=$ENV.addr-prev
@@ -24,6 +29,7 @@ RUN=${AP_ADDR_RUN:-/run/patronus}
 IP=${AP_ADDR_IP:-ip}
 DHCPC=${AP_ADDR_DHCP:-udhcpc}
 BR=br-lan
+PIDF=${AP_ADDR_PIDDIR:-/run}/udhcpc-$BR.pid
 KEEP=$RUN/ap-addr.keep
 T=${AP_ADDR_TMP:-/tmp}
 NET=${AP_ADDR_NET:-/data/patronus-net}     # persistent: last-lease
@@ -32,7 +38,7 @@ log() { logger -t patronus-ap-addr "$1" 2>/dev/null; echo "$1"; }
 up() { cut -d. -f1 /proc/uptime; }
 settings() { ( AP_ADDR=; AP_GW=; AP_DNS=; . "$1" > /dev/null 2>&1; echo "$AP_ADDR|$AP_GW|$AP_DNS" ); }
 addrs() { $IP -4 -o addr show dev $BR scope global 2>/dev/null | awk '{ print $4 }'; }
-dhcp_pid() { p=$(cat /run/udhcpc-$BR.pid 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "$p"; }
+dhcp_pid() { p=$(cat $PIDF 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "$p"; }
 fallback_list() { # the addresses the unit answers on without a lease: last lease, then link-local from the bridge MAC
   [ -s "$NET/last-lease" ] && { read -r a _ < "$NET/last-lease"; case "$a" in *.*.*.*/[0-9]*) echo "$a";; esac; }
   m=$(cat /sys/class/net/$BR/address 2>/dev/null); m=${m:-00:00:00:00:00:00}
@@ -41,6 +47,10 @@ fallback_list() { # the addresses the unit answers on without a lease: last leas
   echo "169.254.$b5.$b6/16"; }
 fallback_up() { mkdir -p "$RUN"; fallback_list > "$FB"; for x in $(cat "$FB"); do $IP addr add "$x" dev $BR 2>/dev/null; done
   echo "$(up) addr-fallback $(tr '\n' ' ' < "$FB")" >> $T/boot-times; }
+LEASE=$RUN/ap-addr.lease                   # the address DHCP really gave (written by the udhcpc script)
+MODE=$RUN/ap-addr.newmode                  # static|dhcp: what the running trial moves to
+newaddrs() { # the NEW address(es) of the running trial, as they are right now
+  if [ "$(cat "$MODE" 2>/dev/null)" = dhcp ]; then cat "$LEASE" 2>/dev/null; else cat "$RUN/ap-addr.new" 2>/dev/null; fi; }
 resolv() { : > $T/resolv.conf.auto; for d in $1; do echo "nameserver $d" >> $T/resolv.conf.auto; done; }
 configure() { # "ADDR|GW|DNS": static, or DHCP when ADDR is empty
   a=${1%%|*}; r=${1#*|}; g=${r%%|*}; d=${r#*|}
@@ -50,13 +60,13 @@ configure() { # "ADDR|GW|DNS": static, or DHCP when ADDR is empty
   else
     # in the background (-f under setsid, no -b: -b waits for the first rounds to fail before it forks), retrying for ever:
     # 4 discovers 3 s apart, then 10 s pause, again
-    [ -n "$(dhcp_pid)" ] || setsid $DHCPC -f -i $BR -s /usr/share/udhcpc/default.script -p /run/udhcpc-$BR.pid -S -t 4 -T 3 -A 10 > $T/udhcpc.log 2>&1 < /dev/null &
+    [ -n "$(dhcp_pid)" ] || setsid $DHCPC -f -i $BR -s ${AP_ADDR_UDHCPC_SCRIPT:-/usr/share/udhcpc/default.script} -p $PIDF -S -t 4 -T 3 -A 10 > $T/udhcpc.log 2>&1 < /dev/null &
     echo dhcp
   fi; }
 unconfigure() { # "ADDR|GW|DNS" that is going away (never an address in KEEP)
   a=${1%%|*}
   if [ -n "$a" ]; then grep -qx "$a" "$KEEP" 2>/dev/null || $IP addr del "$a" dev $BR 2>/dev/null
-  else p=$(dhcp_pid); [ -n "$p" ] && kill "$p"; rm -f /run/udhcpc-$BR.pid
+  else p=$(dhcp_pid); [ -n "$p" ] && kill "$p"; rm -f $PIDF
     for x in $(cat "$RUN/ap-addr.dhcp" 2>/dev/null); do grep -qx "$x" "$KEEP" 2>/dev/null || $IP addr del "$x" dev $BR 2>/dev/null; done
   fi; }
 
@@ -86,20 +96,22 @@ _trial)
   $IP -4 route show default dev $BR 2>/dev/null | head -1 > "$RUN/ap-addr.route"
   cp $T/resolv.conf.auto "$RUN/ap-addr.resolv" 2>/dev/null
   log "PATRONUS-AP-ADDR trial: ${new%%|*} (dhcp when empty) next to $(tr '\n' ' ' < "$KEEP"), confirm within $secs s"
+  n=${new%%|*}
+  if [ -n "$n" ]; then echo static > "$MODE"; echo "$n" > "$RUN/ap-addr.new"; echo "$n" >> "$KEEP"   # a static trial address also survives a DHCP renew meanwhile
+  else
+    # DHCP: the new address is the lease, whenever it comes (the script writes $LEASE). No fallback addresses meanwhile: a
+    # link-local one is not "the new address" and the old address is still up.
+    echo dhcp > "$MODE"; : > "$RUN/ap-addr.new"; rm -f "$LEASE"; mv -f "$FB" "$FB.trial" 2>/dev/null
+  fi
   configure "$new" > /dev/null
-  # the address(es) the new settings brought: static at once, DHCP once the lease is in
-  n=${new%%|*}; [ -n "$n" ] && echo "$n" >> "$KEEP"   # a static trial address also survives a DHCP renew meanwhile
-  if [ -z "$n" ]; then i=0; while [ $i -lt 20 ]; do n=$(addrs | grep -vxF -f "$KEEP"); [ -n "$n" ] && break; i=$((i + 1)); sleep 1; done; fi
-  echo "$n" > "$RUN/ap-addr.new"
-  [ -z "${new%%|*}" ] && echo "$n" > "$RUN/ap-addr.dhcp-new"
   deadline=$(cat "$PEND" 2>/dev/null || echo 0)
   while [ -f "$PEND" ] && [ "$(up)" -lt "$deadline" ]; do sleep 1; done
   if [ -f "$PEND" ]; then
     # not confirmed: everything the new settings brought goes, the previous file and settings come back
     cp "$PREV" "$ENV" && chmod 600 "$ENV"
-    if [ -z "${new%%|*}" ] && [ -n "${old%%|*}" ]; then p=$(dhcp_pid); [ -n "$p" ] && kill "$p"; rm -f /run/udhcpc-$BR.pid; fi
-    for x in $(cat "$RUN/ap-addr.new" 2>/dev/null); do grep -qxF "$x" "$RUN/ap-addr.old" || $IP addr del "$x" dev $BR 2>/dev/null; done
-    rm -f "$KEEP"
+    if [ -z "${new%%|*}" ] && [ -n "${old%%|*}" ]; then p=$(dhcp_pid); [ -n "$p" ] && kill "$p"; rm -f $PIDF; fi
+    for x in $(newaddrs) $(cat "$RUN/ap-addr.new" 2>/dev/null); do grep -qxF "$x" "$RUN/ap-addr.old" || $IP addr del "$x" dev $BR 2>/dev/null; done
+    rm -f "$KEEP" "$LEASE" "$MODE"; mv -f "$FB.trial" "$FB" 2>/dev/null
     configure "$old" > /dev/null
     r=$(cat "$RUN/ap-addr.route" 2>/dev/null); [ -n "$r" ] && $IP route replace $r 2>/dev/null
     [ -f "$RUN/ap-addr.resolv" ] && cp "$RUN/ap-addr.resolv" $T/resolv.conf.auto
@@ -107,27 +119,30 @@ _trial)
     log "PATRONUS-AP-ADDR reverted: not confirmed within $secs s, back on $(addrs | tr '\n' ' ')"
   else
     # confirmed: the old settings' address(es) go (unless the new settings use the same one)
-    keep_new=$(cat "$RUN/ap-addr.new" 2>/dev/null)
-    echo "$keep_new" > "$KEEP"
+    # a unit that ends on DHCP is reachable on its fallback addresses whenever the lease is lost from now on
+    [ -z "${new%%|*}" ] && { rm -f "$FB.trial"; fallback_list > "$FB"; }
+    [ -n "${new%%|*}" ] && mv -f "$FB.trial" "$FB" 2>/dev/null
     if [ "$old" != "$new" ]; then
       oa=${old%%|*}
-      if [ -n "$oa" ]; then [ "$oa" = "${new%%|*}" ] || $IP addr del "$oa" dev $BR 2>/dev/null
-      elif [ -n "${new%%|*}" ]; then p=$(dhcp_pid); [ -n "$p" ] && kill "$p"; rm -f /run/udhcpc-$BR.pid
+      if [ -n "$oa" ]; then [ "$oa" = "${new%%|*}" ] || [ "$oa" = "$(cat "$LEASE" 2>/dev/null)" ] || $IP addr del "$oa" dev $BR 2>/dev/null
+      elif [ -n "${new%%|*}" ]; then p=$(dhcp_pid); [ -n "$p" ] && kill "$p"; rm -f $PIDF
         for x in $(cat "$RUN/ap-addr.dhcp" 2>/dev/null); do [ "$x" = "${new%%|*}" ] || $IP addr del "$x" dev $BR 2>/dev/null; done
       fi
     fi
-    rm -f "$KEEP" "$PREV" "$RUN"/ap-addr.new "$RUN"/ap-addr.dhcp "$RUN"/ap-addr.dhcp-new "$RUN"/ap-addr.route "$RUN"/ap-addr.resolv "$RUN"/ap-addr.old; sync
+    rm -f "$KEEP" "$PREV" "$MODE" "$RUN"/ap-addr.new "$RUN"/ap-addr.dhcp "$RUN"/ap-addr.dhcp-new "$RUN"/ap-addr.route "$RUN"/ap-addr.resolv "$RUN"/ap-addr.old; sync
     log "PATRONUS-AP-ADDR confirmed: $(addrs | tr '\n' ' ')"
   fi ;;
 confirm)
   [ -f "$PEND" ] || { echo "ap-addr: no address change is waiting" >&2; exit 1; }
+  [ -n "$(newaddrs)" ] || { echo "ap-addr: the DHCP server has not given an address yet" >&2; exit 1; }
   rm -f "$PEND"; sync
   i=0; while [ -f "$PREV" ] && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
   echo "confirmed" ;;
 status)
   if [ -f "$PEND" ]; then echo "pending=yes"; echo "left=$(( $(cat "$PEND") - $(up) ))"
   else echo "pending=no"; fi
-  echo "new=$(cat "$RUN/ap-addr.new" 2>/dev/null | tr '\n' ' ')"
+  echo "new=$(newaddrs | tr '\n' ' ')"
+  [ -f "$PEND" ] && [ -z "$(newaddrs)" ] && echo "waiting=dhcp"
   echo "current=$(addrs | tr '\n' ' ')"
   echo "dhcp=$([ -n "$(dhcp_pid)" ] && echo yes || echo no)" ;;
 *) echo "usage: ap-addr boot|trial SECS|confirm|status" >&2; exit 2 ;;

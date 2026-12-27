@@ -189,8 +189,8 @@ function addrShow(d) {
         const news = (p.new || '').trim().split(/\s+/).filter(Boolean).map(a => a.split('/')[0]);
         const here = location.hostname.replace(/^\[|\]$/g, '');
         const onNew = news.includes(here);
-        box.appendChild(el('div', {class: 'dev-warn', id: 'addr-trial', text: 'Waiting for confirmation: ' + p.left + ' s left. New address: ' + (news.join(', ') || 'not up yet') + '. ' +
-            (onNew ? 'You are on the new address: confirm to keep it.' : 'Open this page at the new address and confirm there (https://' + (news[0] || '...') + '/device); otherwise the previous settings come back.')}));
+        box.appendChild(el('div', {class: 'dev-warn', id: 'addr-trial', text: 'Waiting for confirmation: ' + p.left + ' s left. ' + (news.length ? 'New address: ' + news.join(', ') + '. ' : 'Waiting for the DHCP server to answer; the current address stays in force and the previous settings come back if none arrives in time. ') +
+            (!news.length ? '' : onNew ? 'You are on the new address: confirm to keep it.' : 'Open this page at the new address and confirm there (https://' + (news[0] || '...') + '/device); otherwise the previous settings come back.')}));
         if (onNew && CAN_MODIFY) box.appendChild(el('button', {class: 'btn btn-primary', type: 'button', id: 'addr-confirm', text: 'Confirm the new address', onclick: async () => {
             try { await api('POST', '/api/device/address/confirm'); msg('New address kept.', false); } catch (e) { msg('Not confirmed: ' + e.message, true); }
             loadAddr();

@@ -821,6 +821,35 @@ pub fn address_set(ap_env: &Path, v: &Value) -> Result<Value> {
     }))
 }
 
+/// The confirm rule: the page must have been opened at one of the addresses the trial REALLY brought. While a DHCP
+/// trial has no lease there is none (`new` empty): the link-local/last-lease fallback is never "the new address".
+fn check_confirm_host(new: &[String], host: &str) -> Result<()> {
+    let host = host
+        .trim()
+        .trim_start_matches('[')
+        .split(']')
+        .next()
+        .unwrap_or("");
+    let host = if host.matches(':').count() == 1 {
+        host.split(':').next().unwrap_or("")
+    } else {
+        host
+    };
+    if new.is_empty() {
+        return Err(invalid(
+            "the DHCP server has not given an address yet: the unit stays on its current address and nothing is lost; \
+             try again when the new address shows up, otherwise the previous settings come back by themselves",
+        ));
+    }
+    if !new.iter().any(|a| a == host) {
+        return Err(invalid(format!(
+            "confirm from the new address ({}): this page was opened at {host}",
+            new.join(", ")
+        )));
+    }
+    Ok(())
+}
+
 /// Keep the trial settings. `host` = the address the confirming browser used, which must be one of the NEW
 /// addresses: a confirmation that only reached the unit over its old address proves nothing about the new one.
 pub fn address_confirm(host: &str) -> Result<Value> {
@@ -835,27 +864,7 @@ pub fn address_confirm(host: &str) -> Result<Value> {
         .split_whitespace()
         .map(|a| a.split('/').next().unwrap_or("").to_string())
         .collect();
-    let host = host
-        .trim()
-        .trim_start_matches('[')
-        .split(']')
-        .next()
-        .unwrap_or("");
-    let host = if host.matches(':').count() == 1 {
-        host.split(':').next().unwrap_or("")
-    } else {
-        host
-    };
-    if !new.iter().any(|a| a == host) {
-        return Err(invalid(format!(
-            "confirm from the new address ({}): this page was opened at {host}",
-            if new.is_empty() {
-                "not up yet".to_string()
-            } else {
-                new.join(", ")
-            }
-        )));
-    }
+    check_confirm_host(&new, host)?;
     run(&libexec("ap-addr"), &["confirm"])?;
     Ok(json!({ "ok": true, "confirmed": new }))
 }
@@ -1132,6 +1141,23 @@ pub fn assignment(k: &str, v: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn confirm_needs_the_address_the_unit_really_got() {
+        let lease = vec!["10.0.2.15".to_string()];
+        // no lease yet (DHCP still asked): nothing can be confirmed, whatever the page was opened at
+        assert!(check_confirm_host(&[], "169.254.52.86").is_err());
+        assert!(check_confirm_host(&[], "10.0.2.15").is_err());
+        // the lease is the address; the old address and the link-local fallback are not
+        assert!(check_confirm_host(&lease, "10.0.2.15").is_ok());
+        assert!(check_confirm_host(&lease, "10.0.2.15:443").is_ok());
+        assert!(check_confirm_host(&lease, "10.0.2.77").is_err());
+        assert!(check_confirm_host(&lease, "169.254.52.86").is_err());
+        // a lease that changed: only the current one counts
+        let moved = vec!["10.0.2.16".to_string()];
+        assert!(check_confirm_host(&moved, "10.0.2.15").is_err());
+        assert!(check_confirm_host(&moved, "10.0.2.16").is_ok());
+    }
+
     use super::*;
 
     const ED: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMZCoQbywI87vj5xHCZCN3GeRyG77PKWc5YUW/XNmwrh user@host";

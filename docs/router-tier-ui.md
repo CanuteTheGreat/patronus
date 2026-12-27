@@ -162,8 +162,13 @@ whether ACS picked it. The same settings as a document: `patronus ap-wifi export
 - Address (access point): DHCP or a fixed address/gateway/DNS. `ap-addr trial` brings the new address up next to the
   current one; unless the change is confirmed within the chosen time (1-5 min) from a browser that reached the unit
   over the NEW address, the previous settings come back by themselves. The pending marker lives on `/etc`, so a
-  restart during the trial also undoes it. Proof: `ci/embedded-aarch64/ax1800/tests/addr-netns.sh` (real bridge) and
-  the QEMU gate (revert, confirm, back to DHCP).
+  restart during the trial also undoes it. Back to DHCP: the new address is the one the DHCP server really gave (the
+  udhcpc script records it in `/run/patronus/ap-addr.lease`); while the server has not answered, no new address is
+  announced (never the link-local/last-lease fallback), the page says it is waiting, confirm is refused and the old
+  address stays up, so a slow or silent server can neither strand the owner nor get a self-made address confirmed. A
+  lease that changes meanwhile is followed; no answer within the window = the previous settings come back. Proof:
+  `ci/embedded-aarch64/ax1800/tests/addr-netns.sh` and `addr-dhcp-netns.sh` (real bridge, stand-in DHCP client that
+  answers after 5/20/60 s, never, or with another lease) and the QEMU gate (revert, confirm, back to DHCP).
 
 API: `GET/PUT /api/device/leds`, `GET/PUT /api/device/restart-schedule`, `GET/POST /api/device/ssh-keys`,
 `DELETE /api/device/ssh-keys/:user/:fingerprint`, `GET/PUT /api/device/address`, `POST /api/device/address/confirm`,
