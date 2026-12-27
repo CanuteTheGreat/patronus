@@ -15,6 +15,10 @@ concurrency:
   group: patronus-overlay-resolves-daily
   cancel-in-progress: false
 
+# read-only token: these jobs only read the repository and write nothing
+permissions:
+  contents: read
+
 jobs:
   resolves:
     name: Plain world update resolves on every track (${{ matrix.which }})
