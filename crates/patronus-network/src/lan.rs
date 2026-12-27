@@ -818,6 +818,11 @@ pub async fn render_dnsmasq(
         .collect();
     ifaces.sort();
     ifaces.dedup();
+    #[cfg(feature = "ha")]
+    {
+        let vips = crate::ha_v2::identity_vips(store).await;
+        ifaces = crate::ha_v2::with_identity_devices(&ifaces, &vips);
+    }
     let dns = parts.iter().any(|(_, p)| p.dns);
     let mut s = header(
         "#",

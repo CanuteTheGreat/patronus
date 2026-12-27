@@ -38,6 +38,52 @@ pub async fn enabled(store: &ConfigStore) -> bool {
         .is_some_and(|v| lan::flag(&v))
 }
 
+/// Pure: add the identity devices of every NIC in `ifaces` that has HA VIPs (`vips` = (NIC, vrid)). With the shared
+/// identity on macvlan children, a client that uses the virtual IP talks to `hav4_<vrid>`/`hav6_<vrid>`, so a daemon that
+/// binds per interface (dnsmasq `bind-dynamic`) must list them or it never sees those clients. Sorted, no duplicates.
+pub fn with_identity_devices(ifaces: &[String], vips: &[(String, i64)]) -> Vec<String> {
+    let mut out: Vec<String> = ifaces.to_vec();
+    for (nic, vrid) in vips {
+        if ifaces.contains(nic) {
+            out.push(id::vmac_ifname(*vrid as u8, false));
+            out.push(id::vmac_ifname(*vrid as u8, true));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The (NIC, vrid) pairs of the enabled, non-alias HA VIPs when `ha.v2` is on; empty otherwise.
+pub async fn identity_vips(store: &ConfigStore) -> Vec<(String, i64)> {
+    use sqlx::Row;
+    if !enabled(store).await {
+        return Vec::new();
+    }
+    let Ok(pool) = store.pool() else {
+        return Vec::new();
+    };
+    let Ok(rows) = sqlx::query(
+        "SELECT interface, vrid FROM ha_vips WHERE enabled != 0 AND mode != 'alias' ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for r in rows {
+        let spec: String = r.get(0);
+        let vrid = r.get::<i64, _>(1);
+        let devs = match spec.strip_prefix('@') {
+            Some(role) => store.interfaces_with_role(role).await.unwrap_or_default(),
+            None => vec![spec],
+        };
+        out.extend(devs.into_iter().map(|d| (d, vrid)));
+    }
+    out
+}
+
 async fn advert_ms(store: &ConfigStore) -> u32 {
     lan::settings_with_prefix(store, "ha.")
         .await
@@ -459,6 +505,16 @@ impl Applier for HaV2Applier {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dnsmasq_listens_on_the_identity_devices_of_its_nics_only() {
+        let ifs = vec!["rtr-lan".to_string(), "rtr-opt1".to_string()];
+        let vips = vec![("rtr-lan".to_string(), 7), ("other".to_string(), 9)];
+        let out = with_identity_devices(&ifs, &vips);
+        assert_eq!(out, ["hav4_7", "hav6_7", "rtr-lan", "rtr-opt1"]);
+        assert_eq!(with_identity_devices(&ifs, &[]), ["rtr-lan", "rtr-opt1"]);
+        assert_eq!(with_identity_devices(&out, &vips), out, "idempotent");
+    }
 
     fn vip(addr: &str, dev: &str, vrid: u8) -> ResolvedVip {
         ResolvedVip {
