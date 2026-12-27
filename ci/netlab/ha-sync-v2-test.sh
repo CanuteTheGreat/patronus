@@ -282,6 +282,11 @@ T0=$(jget "d['selftest']['ts']")
 timer_ran() { api 3 GET /api/ha/sync/selftest >/dev/null && [ "$(jget "d['selftest']['ts']")" -gt "$T0" ] && [ "$(jget "d['selftest']['trigger']")" = timer ]; }
 wait_for "a timer self-test on B (60 s period)" 100 timer_ran
 ok "no push, no click: a new self-test report (trigger timer) appeared within the 60 s period"
+# an idle pair stays idle: nothing a background task records on its own (GeoIP/ASN refresh, counters) may move A's
+# hash, or A would push a new generation every few minutes and overwrite what the standby holds
+want 200 2 GET /api/ha/sync
+[ "$(jget "d['v2']['source_generation']")" = "$GEN_A" ] || fail "A's generation moved on its own ($GEN_A -> $(jget "d['v2']['source_generation']")): a per-node value is being synced"
+ok "A's generation stayed $GEN_A while nothing was configured (no per-node bookkeeping in the synced document)"
 
 echo "=== 9. a hand change on B turns the self-test red, the next push makes it green"
 want 201 3 POST /api/firewall/rules '{"name":"b-by-hand","action":"accept","interface":"any","protocol":"tcp","source":"any","destination":"any","port":"9990","description":"","enabled":true,"chain":"input"}'

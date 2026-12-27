@@ -59,8 +59,22 @@ const LOCAL_KEYS: &[&str] = &[
     "defaults.seeded",
 ];
 
+/// Bookkeeping a background task writes about ITS OWN last run (the GeoIP / ASN database refresh keeps
+/// `<area>.db_updated`, `.db_status`, `.db_attempt`): each node refreshes by itself, and a synced copy would
+/// change the hash every few minutes and overwrite the standby's own record.
+const LOCAL_SUFFIXES: &[&str] = &[
+    ".db_updated",
+    ".db_status",
+    ".db_attempt",
+    ".last_update",
+    ".last_run",
+    ".last_success",
+];
+
 pub fn is_local_key(key: &str) -> bool {
-    LOCAL_KEYS.contains(&key) || LOCAL_PREFIXES.iter().any(|p| key.starts_with(p))
+    LOCAL_KEYS.contains(&key)
+        || LOCAL_PREFIXES.iter().any(|p| key.starts_with(p))
+        || LOCAL_SUFFIXES.iter().any(|s| key.ends_with(s))
 }
 
 /// Tables whose rows are `key`/`value` settings filtered row by row.
@@ -603,6 +617,25 @@ mod tests {
         );
         let ok = json!({"tables":{"nat_rules":[{"interface_in":"@lan"}]}});
         assert!(missing_roles(&local, &ok).is_empty());
+    }
+
+    #[test]
+    fn what_a_background_task_records_about_its_own_run_is_local() {
+        for k in [
+            "firewall.geoip.db_updated",
+            "firewall.geoip.db_status",
+            "insight.asn.db_attempt",
+            "ipdb.last_update",
+        ] {
+            assert!(is_local_key(k), "{k}");
+        }
+        for k in [
+            "firewall.geoip.enabled",
+            "dns.forwarders",
+            "firewall.default_policy",
+        ] {
+            assert!(!is_local_key(k), "{k} is configuration");
+        }
     }
 
     #[test]
