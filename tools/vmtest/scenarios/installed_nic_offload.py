@@ -21,6 +21,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from vmtest import Disk, Network, Nic, NodeSpec, Test  # noqa: E402
+from vmtest import payload  # noqa: E402
 from vmtest.recipes import PROJECTS, PW, make_answers, unattended_install  # noqa: E402
 
 DEV = "enp0s1"                   # the virtio NIC under test (QEMU user net, first port)
@@ -32,8 +33,8 @@ LONG = {"gro": "generic-receive-offload", "tso": "tcp-segmentation-offload", "lr
 def define(args):
     P = PROJECTS["patronus"]
     answers, key = make_answers("patronus")
-    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args["iso"], iso_media="usb", firmware="uefi",
-                  disks=[Disk("24G")], extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8",
+    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args.get("iso"), iso_media="usb", firmware="uefi",
+                  disks=payload.disks(args, [Disk("24G")]), extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8",
                   boot_timeout=420, nics=[Nic("user", forwards={}, mac="52:54:00:01:00:00"), Nic("lan", mac="52:54:00:01:00:01")])
 
     def run(m):
@@ -62,12 +63,14 @@ def define(args):
             return (mm.group(1), "[fixed]" in mm.group(2)) if mm else None
 
         m.phase("install and first boot")
-        unattended_install(m, fw)
+        payload.provision(m, fw, args, unattended_install)
         fw.start()
         m.check("fw-boots-to-login", fw.q.expect(r"login:", fw.T(420)), "")
         fw.wait_for_shell()
         fw.wait_for_unit(P["svc"], 300)
         fw.wait_for_unit("patronus-applyd", 120)
+        payload.deploy(m, fw, args)       # base_disk + payload_dir: the changed binaries on the installed daily image, as an update puts them
+        fw.wait_until_succeeds(f"timeout 3 bash -c ': </dev/tcp/127.0.0.1/{P['port']}'", 120, 3)
         m.check("applyd-active", True, fw.init.name)
         login()
         m.note("ethtool-k-before", True, " | ".join(l.strip() for l in fw.succeed(f"ethtool -k {DEV}").splitlines()[:14])[:700])
