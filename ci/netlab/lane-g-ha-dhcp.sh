@@ -671,7 +671,12 @@ ci)
     if [[ -n ${CI_V6:-} ]]; then specs+=("dhcpcd 6 kill sync 2 good" "dhcpcd 6 kill nosync 2 control"); fi
     for spec in "${specs[@]}"; do
         read -r c f fa v n e <<<"$spec"
+        # a control must be deterministic: the owner must NOT answer the request that triggers the switch (atdrop), else the natural race
+        # (old owner answers in microseconds, then dies) lets even a broken standby pass
+        trig_saved=("${TRIGGERS[@]}")
+        if [[ $e == control ]]; then TRIGGERS=(atdrop); fi
         cell "$c" "$f" "$fa" "$v" "$n" "$out"
+        TRIGGERS=("${trig_saved[@]}")
         tsv=$out/$c-$f-$fa-$v.tsv
         if [[ $e == good ]]; then
             [[ $(fail_count "$tsv") -eq 0 ]] || { echo "FAIL: $spec: $(fail_count "$tsv") failing runs"; rc=1; }
