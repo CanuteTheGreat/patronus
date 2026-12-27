@@ -204,6 +204,9 @@ class Run:
             res["at_boot"] = dict(ok=okb, version=self.version_of(fpb), package_complete=bool(self.package_complete(fpb)),
                                   services=self.services_ok(fpb), traffic=self.traffic(), web=self.web_login(),
                                   config_diff=bool(self.compare(fpb)))
+            if not okb or not self.package_complete(fpb):
+                rc, o = box.ssh("find /usr /etc /var/lib/patronus -xdev \\( -path '*patronus*' \\) -type f -size 0 2>/dev/null | head -20; echo ---; (patronus --version 2>&1 || true) | head -3; echo ---; (rc-status -a 2>/dev/null | grep -v started | head -20) || true; systemctl --failed --no-legend 2>/dev/null | head; ls -d /var/db/pkg/net-firewall/*MERGING* /var/db/pkg/net-firewall/patronus-* 2>/dev/null", timeout=60)
+                res["boot_diag"] = o.strip()[:1500]
             rc, o = box.ssh("cat /var/lib/patronus/autoupdate/run.json 2>/dev/null | head -c 600; ls /var/lib/patronus/autoupdate/rollback 2>/dev/null | head", timeout=30)
             res["journal_at_boot"] = o.strip()[:700]
             # ---- the hourly trigger (what cron / the timer does, no --now): finds the interrupted run
@@ -244,6 +247,7 @@ def main():
     ap.add_argument("--seed", type=int, default=int(time.time()))
     ap.add_argument("--out", default=None)
     ap.add_argument("--first", type=int, default=1)
+    ap.add_argument("--only", default="", help="comma list of segment names")
     ap.add_argument("--world", action="store_true", help="cut the @world phase: base2 and long windows")
     a = ap.parse_args()
     out = a.out or f"/w/out/{a.combo}/campaign" + ("-world" if a.world else "")
@@ -255,10 +259,13 @@ def main():
     subprocess.Popen(["python3", "-c", "import http.server as h\nclass H(h.BaseHTTPRequestHandler):\n def do_GET(s):\n  s.send_response(200); s.end_headers(); s.wfile.write(b'traffic-ok')\n def log_message(*a): pass\nh.HTTPServer(('127.0.0.1', %d), H).serve_forever()  # traffic-ok-server" % TRAFFIC_PORT],
                      start_new_session=True)
     time.sleep(1)
-    # segments in turn by weight, shuffled
-    plan = [s for s in SEG for _ in range(s[4])]
+    # every segment once, the rest by weight, shuffled
+    if a.only:
+        SEG = [x for x in SEG if x[0] in a.only.split(",")]
+    plan = list(SEG)
+    pool = [x for x in SEG for _ in range(x[4])]
     while len(plan) < a.n:
-        plan += [s for s in SEG]
+        plan.append(r.rng.choice(pool))
     r.rng.shuffle(plan)
     plan = plan[:a.n]
     log("campaign", a.combo, "cuts", a.n, "seed", a.seed)
