@@ -149,11 +149,10 @@ done
 guest 'NOCOLOR=true emerge --color=n --pretend --verbose --update --deep --newuse --with-bdeps=y --getbinpkg @world' \
     > "$work/plan.log" 2>&1
 ! grep -Eq '\[blocks|masked or don.t exist|changes are necessary' "$work/plan.log" || {
+    # The job log keeps only the last 60 lines of this script's stderr: keep the dump short and put the cause last.
     {
-        echo '::group::why Portage cannot resolve @world (plan.log head, track masks, visible Patronus versions)'
-        head -n 40 "$work/plan.log"
-        guest 'cd /etc/portage && for f in package.mask/* package.unmask/* package.accept_keywords/*; do [ -f "$f" ] && { echo "== $f"; cat "$f"; }; done; echo "== visible:"; portageq best_visible / net-firewall/patronus; ls /var/db/repos/patronus/net-firewall/patronus' 2>&1 | head -80
-        echo '::endgroup::'
+        echo '== track files that mask or unmask (comments dropped):'
+        guest 'cd /etc/portage && grep -H -v -e "^#" -e "^$" package.mask/patronus-* package.unmask/patronus-* 2>/dev/null | cut -c1-160 | head -20; echo "== Portage on the atom:"; NOCOLOR=true emerge --color=n -pv --nodeps net-firewall/patronus 2>&1 | grep -v "^$" | tail -14' 2>&1
     } >&2
     echo '@world requires manual package resolution' >&2; exit 1;
 }
