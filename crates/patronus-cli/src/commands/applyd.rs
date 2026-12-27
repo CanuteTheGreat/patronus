@@ -129,6 +129,11 @@ pub async fn run(
         let store = std::sync::Arc::new(open_store(db.as_deref()).await?);
         patronus_network::v6follow::spawn(v6, store);
     }
+    // NIC offload: a driver reset or link up puts features back; apply the stored wish again (docs/NIC-OFFLOAD.md)
+    if reg.by_name("offload").is_some() {
+        let store = std::sync::Arc::new(open_store(db.as_deref()).await?);
+        patronus_network::offload::spawn(store, 15);
+    }
     // access point: names of Wi-Fi clients from the DHCP requests crossing the bridge (read only)
     let ap = patronus_network::apwifi::Paths::default();
     if ap.present() {

@@ -78,6 +78,7 @@ pub const LAN_TABLES: &[&str] = &[
     "frr_ospf_interfaces",
     "wol_hosts",
     "cron_jobs",
+    "nic_offload",
     "guest_vouchers",
     // reverse proxy (USE=reverse-proxy): frontends, backends, servers, rules
     "revproxy_frontends",
@@ -998,6 +999,8 @@ pub fn appliers_with(env: LanEnv) -> Vec<Arc<dyn patronus_config::Applier>> {
     v.push(Arc::new(crate::ddns::DdnsApplier::new(env.clone())));
     // after DHCP/RA: it adjusts the lifetimes of the prefixes those daemons advertise
     v.push(Arc::new(crate::v6follow::V6FollowApplier::new(env.clone())));
+    // NIC offload (ethtool -K): Phase::Interfaces, so it runs right after the interfaces applier at boot
+    v.push(Arc::new(crate::offload::OffloadApplier::default()));
     #[cfg(feature = "ha")]
     v.push(Arc::new(crate::ha::HaApplier::new(env.clone())));
     #[cfg(feature = "qos")]

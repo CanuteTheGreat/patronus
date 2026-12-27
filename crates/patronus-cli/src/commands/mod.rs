@@ -35,6 +35,7 @@ pub mod keaddns;
 pub mod l2nudge;
 pub mod metrics;
 pub mod nic_identity;
+pub mod offload;
 #[cfg(feature = "plugins")]
 pub mod plugin;
 pub mod policy;

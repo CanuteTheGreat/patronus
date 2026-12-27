@@ -63,6 +63,7 @@ RDEPEND="
 	sys-auth/pambase
 	sys-libs/pam
 	sys-apps/iproute2
+	sys-apps/ethtool
 	net-firewall/nftables
 "
 # dev-vcs/git: the overlay (repos.conf, written by `patronus update configure`) is a git repository: without git `emerge --sync` cannot reach it.
