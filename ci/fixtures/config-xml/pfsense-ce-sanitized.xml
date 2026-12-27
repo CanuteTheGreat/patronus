@@ -1,0 +1,277 @@
+<?xml version="1.0"?>
+<pfsense>
+	<version>21.4</version>
+	<lastchange/>
+	<system>
+		<optimization>normal</optimization>
+		<hostname>pfSense</hostname>
+		<domain>home.arpa</domain>
+		<dnsserver/>
+		<dnsallowoverride/>
+		<group>
+			<name>all</name>
+			<description><![CDATA[All Users]]></description>
+			<scope>system</scope>
+			<gid>1998</gid>
+			<member>0</member>
+		</group>
+		<group>
+			<name>admins</name>
+			<description><![CDATA[System Administrators]]></description>
+			<scope>system</scope>
+			<gid>1999</gid>
+			<member>0</member>
+			<priv>page-all</priv>
+		</group>
+		<user>
+			<name>admin</name>
+			<descr><![CDATA[System Administrator]]></descr>
+			<scope>system</scope>
+			<groupname>admins</groupname>
+			<bcrypt-hash>REDACTED</bcrypt-hash>
+			<uid>0</uid>
+			<priv>user-shell-access</priv>
+		</user>
+		<user><name>pfguser</name><descr><![CDATA[pfg test user]]></descr><scope>user</scope><groupname>admins</groupname><bcrypt-hash>REDACTED</bcrypt-hash><uid>2000</uid><email>pfg@example.invalid</email><expires/><authorizedkeys/><ipsecpsk/></user>
+		<nextuid>2001</nextuid>
+		<nextgid>2000</nextgid>
+		<timeservers>2.pfsense.pool.ntp.org</timeservers>
+		<webgui>
+			<protocol>https</protocol>
+			<loginautocomplete/>
+		</webgui>
+		<disablenatreflection>yes</disablenatreflection>
+		<disablesegmentationoffloading/>
+		<disablelargereceiveoffloading/>
+		<ipv6allow/>
+		<maximumtableentries>400000</maximumtableentries>
+		<powerd_ac_mode>hadp</powerd_ac_mode>
+		<powerd_battery_mode>hadp</powerd_battery_mode>
+		<powerd_normal_mode>hadp</powerd_normal_mode>
+		<bogons>
+			<interval>monthly</interval>
+		</bogons>
+		<hn_altq_enable></hn_altq_enable>
+	</system>
+	<interfaces>
+		<wan>
+			<enable/>
+			<if>em0</if>
+			<mtu/>
+			<ipaddr>dhcp</ipaddr>
+			<ipaddrv6>dhcp6</ipaddrv6>
+			<subnet/>
+			<gateway>PFGGW_A</gateway>
+			<blockpriv/>
+			<blockbogons/>
+			<dhcphostname/>
+			<media/>
+			<mediaopt/>
+			<dhcp6-duid/>
+			<dhcp6-ia-pd-len>0</dhcp6-ia-pd-len>
+		</wan>
+		<lan>
+			<enable/>
+			<if>em1</if>
+			<ipaddr>192.168.1.1</ipaddr>
+			<subnet>24</subnet>
+			<ipaddrv6>track6</ipaddrv6>
+			<subnetv6>64</subnetv6>
+			<media/>
+			<mediaopt/>
+			<track6-interface>wan</track6-interface>
+			<track6-prefix-id>0</track6-prefix-id>
+		</lan>
+<opt1><descr><![CDATA[GUESTS]]></descr><if>em1.20</if><enable/><ipaddr>10.20.0.1</ipaddr><subnet>24</subnet></opt1>
+	</interfaces>
+	<vlans><vlan><if>em1</if><tag>20</tag><pcp/><descr><![CDATA[Guests VLAN20]]></descr><vlanif>em1.20</vlanif></vlan></vlans>
+	<staticroutes><route><network>172.16.50.0/24</network><gateway>PFGGW_A</gateway><descr><![CDATA[pfg static route]]></descr></route></staticroutes>
+	<gateways><gateway_item><interface>wan</interface><gateway>10.0.2.2</gateway><name>PFGGW_A</name><weight>1</weight><ipprotocol>inet</ipprotocol><interval/><descr><![CDATA[pfg gw A]]></descr><monitor>1.1.1.1</monitor></gateway_item><gateway_item><interface>lan</interface><gateway>192.168.1.254</gateway><name>PFGGW_B</name><weight>1</weight><ipprotocol>inet</ipprotocol><interval/><descr><![CDATA[pfg gw B (backup)]]></descr></gateway_item><gateway_group><name>PFG_FAILOVER</name><item>PFGGW_A|1|address</item><item>PFGGW_B|2|address</item><trigger>down</trigger><descr><![CDATA[pfg gateway group]]></descr></gateway_group></gateways>
+	<dhcpd>
+		<lan>
+			<enable/>
+			<range>
+				<from>192.168.1.100</from>
+				<to>192.168.1.199</to>
+			</range><staticmap><mac>aa:bb:cc:00:00:01</mac><cid/><ipaddr>192.168.1.50</ipaddr><hostname>printer</hostname><descr><![CDATA[pfg printer static]]></descr></staticmap><staticmap><mac>aa:bb:cc:00:00:02</mac><cid/><ipaddr>192.168.1.51</ipaddr><hostname>nas</hostname><descr><![CDATA[pfg nas static]]></descr></staticmap>
+		</lan>
+	</dhcpd>
+	<dhcpdv6>
+		<lan>
+			<enable/>
+			<range>
+				<from>::1000</from>
+				<to>::2000</to>
+			</range>
+			<ramode>assist</ramode>
+			<rapriority>medium</rapriority>
+		</lan>
+	</dhcpdv6>
+	<snmpd>
+		<syslocation/>
+		<syscontact/>
+		<rocommunity>REDACTED</rocommunity>
+	</snmpd>
+	<diag>
+		<ipv6nat>
+			<ipaddr/>
+		</ipv6nat>
+	</diag>
+	<syslog>
+		<filterdescriptions>1</filterdescriptions>
+	</syslog>
+	<nat>
+		<outbound>
+			<mode>hybrid</mode>
+			<rule><source><network>10.20.0.0/24</network></source><sourceport/><descr><![CDATA[pfg outbound NAT guests]]></descr><target/><targetip/><targetip_subnet/><interface>wan</interface><poolopts/><source_hash_key/><destination><any/></destination></rule>
+		</outbound>
+<rule><source><any/></source><destination><network>wanip</network><port>8080</port></destination><protocol>tcp</protocol><target>10.20.0.10</target><local-port>80</local-port><interface>wan</interface><descr><![CDATA[pfg port forward web]]></descr><associated-rule-id>nat_pfg_1</associated-rule-id></rule>
+	</nat>
+	<filter>
+		<rule>
+			<type>pass</type>
+			<ipprotocol>inet</ipprotocol>
+			<descr><![CDATA[Default allow LAN to any rule]]></descr>
+			<interface>lan</interface>
+			<tracker>0100000101</tracker>
+			<source>
+				<network>lan</network>
+			</source>
+			<destination>
+				<any/>
+			</destination>
+		</rule>
+		<rule>
+			<type>pass</type>
+			<ipprotocol>inet6</ipprotocol>
+			<descr><![CDATA[Default allow LAN IPv6 to any rule]]></descr>
+			<interface>lan</interface>
+			<tracker>0100000102</tracker>
+			<source>
+				<network>lan</network>
+			</source>
+			<destination>
+				<any/>
+			</destination>
+		</rule>
+<rule><type>pass</type><ipprotocol>inet</ipprotocol><interface>lan</interface><protocol>tcp</protocol><source><network>lan</network></source><destination><any/><port>pfg_web_ports</port></destination><descr><![CDATA[LAN to web ports]]></descr><tracker>1700000001</tracker></rule><rule><type>pass</type><ipprotocol>inet</ipprotocol><interface>lan</interface><protocol>udp</protocol><source><network>lan</network></source><destination><address>pfg_rfc_dns</address><port>pfg_dns_ports</port></destination><descr><![CDATA[LAN DNS to upstream]]></descr><tracker>1700000002</tracker></rule><rule><type>block</type><ipprotocol>inet</ipprotocol><interface>wan</interface><source><address>pfg_blocklist</address></source><destination><any/></destination><descr><![CDATA[Block listed hosts inbound]]></descr><tracker>1700000003</tracker></rule><rule><type>pass</type><ipprotocol>inet</ipprotocol><interface>opt1</interface><protocol>tcp</protocol><source><network>opt1</network></source><destination><any/><port>pfg_web_ports</port></destination><descr><![CDATA[GUESTS web only]]></descr><tracker>1700000004</tracker></rule><rule><type>block</type><ipprotocol>inet</ipprotocol><interface>opt1</interface><source><network>opt1</network></source><destination><address>pfg_mgmt_nets</address></destination><descr><![CDATA[GUESTS no mgmt access]]></descr><tracker>1700000005</tracker></rule><rule><type>pass</type><ipprotocol>inet</ipprotocol><interface>lan</interface><protocol>icmp</protocol><source><network>lan</network></source><destination><any/></destination><descr><![CDATA[LAN ping]]></descr><tracker>1700000006</tracker></rule><rule><type>pass</type><ipprotocol>inet</ipprotocol><interface>wan</interface><protocol>tcp</protocol><source><any/></source><destination><network>wanip</network><port>22</port></destination><descr><![CDATA[SSH from wan (mgmt)]]></descr><tracker>1700000007</tracker></rule><rule><type>pass</type><ipprotocol>inet</ipprotocol><interface>lan</interface><protocol>tcp</protocol><source><address>pfg_mgmt_nets</address></source><destination><network>(self)</network><port>443</port></destination><descr><![CDATA[Mgmt to webgui]]></descr><tracker>1700000008</tracker></rule><rule><type>pass</type><ipprotocol>inet</ipprotocol><interface>wan</interface><protocol>udp</protocol><source><any/></source><destination><network>wanip</network><port>51820</port></destination><descr><![CDATA[WireGuard in]]></descr><tracker>1700000009</tracker></rule><rule><type>pass</type><ipprotocol>inet</ipprotocol><interface>wan</interface><protocol>udp</protocol><source><any/></source><destination><network>wanip</network><port>500</port></destination><descr><![CDATA[IPsec IKE in]]></descr><tracker>1700000010</tracker></rule><rule><type>pass</type><ipprotocol>inet</ipprotocol><interface>wan</interface><protocol>udp</protocol><source><any/></source><destination><network>wanip</network><port>1194</port></destination><descr><![CDATA[OpenVPN in]]></descr><tracker>1700000011</tracker></rule>
+	</filter>
+	<shaper/>
+	<ipsec><phase1><ikeid>1</ikeid><iketype>ikev2</iketype><interface>wan</interface><remote-gateway>198.51.100.30</remote-gateway><protocol>inet</protocol><myid_type>fqdn</myid_type><myid_data>fw.lab.example</myid_data><peerid_type>fqdn</peerid_type><peerid_data>peer.lab.example</peerid_data><authentication_method>pre_shared_key</authentication_method><pre-shared-key>REDACTED</pre-shared-key><descr><![CDATA[pfg ipsec site2site]]></descr><lifetime>28800</lifetime><nat_traversal>on</nat_traversal><dpd_delay>10</dpd_delay><dpd_maxfail>5</dpd_maxfail><encryption><item><encryption-algorithm><name>aes</name><keylen>256</keylen></encryption-algorithm><hash-algorithm>sha256</hash-algorithm><dhgroup>14</dhgroup></item></encryption></phase1><phase2><ikeid>1</ikeid><uniqid>pfg0001</uniqid><mode>tunnel</mode><protocol>esp</protocol><localid><type>network</type><address>192.168.1.0</address><netbits>24</netbits></localid><remoteid><type>network</type><address>10.50.0.0</address><netbits>24</netbits></remoteid><encryption-algorithm-option><name>aes</name><keylen>256</keylen></encryption-algorithm-option><hash-algorithm-option>hmac_sha256</hash-algorithm-option><pfsgroup>14</pfsgroup><lifetime>3600</lifetime><descr><![CDATA[pfg child]]></descr></phase2></ipsec>
+	<aliases><alias><name>pfg_web_servers</name><type>host</type><address>10.20.0.10 10.20.0.11</address><descr><![CDATA[web servers]]></descr><detail>entry||entry</detail></alias><alias><name>pfg_mgmt_nets</name><type>network</type><address>192.168.1.0/24 10.20.0.0/24</address><descr><![CDATA[management nets]]></descr><detail>entry||entry</detail></alias><alias><name>pfg_web_ports</name><type>port</type><address>80 443 8443</address><descr><![CDATA[web ports]]></descr><detail>entry||entry||entry</detail></alias><alias><name>pfg_dns_ports</name><type>port</type><address>53</address><descr><![CDATA[dns]]></descr><detail>entry</detail></alias><alias><name>pfg_blocklist</name><type>host</type><address>203.0.113.5 203.0.113.6</address><descr><![CDATA[blocklist]]></descr><detail>entry||entry</detail></alias><alias><name>pfg_rfc_dns</name><type>host</type><address>1.1.1.1 9.9.9.9</address><descr><![CDATA[upstream dns]]></descr><detail>entry||entry</detail></alias></aliases>
+	<proxyarp/>
+	<cron>
+		<item>
+			<minute>*/1</minute>
+			<hour>*</hour>
+			<mday>*</mday>
+			<month>*</month>
+			<wday>*</wday>
+			<who>root</who>
+			<command>/usr/sbin/newsyslog</command>
+		</item>
+		<item>
+			<minute>1</minute>
+			<hour>3</hour>
+			<mday>*</mday>
+			<month>*</month>
+			<wday>*</wday>
+			<who>root</who>
+			<command>/etc/rc.periodic daily</command>
+		</item>
+		<item>
+			<minute>15</minute>
+			<hour>4</hour>
+			<mday>*</mday>
+			<month>*</month>
+			<wday>6</wday>
+			<who>root</who>
+			<command>/etc/rc.periodic weekly</command>
+		</item>
+		<item>
+			<minute>30</minute>
+			<hour>5</hour>
+			<mday>1</mday>
+			<month>*</month>
+			<wday>*</wday>
+			<who>root</who>
+			<command>/etc/rc.periodic monthly</command>
+		</item>
+		<item>
+			<minute>1,31</minute>
+			<hour>0-5</hour>
+			<mday>*</mday>
+			<month>*</month>
+			<wday>*</wday>
+			<who>root</who>
+			<command>/usr/bin/nice -n20 adjkerntz -a</command>
+		</item>
+		<item>
+			<minute>1</minute>
+			<hour>3</hour>
+			<mday>1</mday>
+			<month>*</month>
+			<wday>*</wday>
+			<who>root</who>
+			<command>/usr/bin/nice -n20 /etc/rc.update_bogons.sh</command>
+		</item>
+		<item>
+			<minute>1</minute>
+			<hour>1</hour>
+			<mday>*</mday>
+			<month>*</month>
+			<wday>*</wday>
+			<who>root</who>
+			<command>/usr/bin/nice -n20 /etc/rc.dyndns.update</command>
+		</item>
+		<item>
+			<minute>*/60</minute>
+			<hour>*</hour>
+			<mday>*</mday>
+			<month>*</month>
+			<wday>*</wday>
+			<who>root</who>
+			<command>/usr/bin/nice -n20 /usr/local/sbin/expiretable -v -t 3600 virusprot</command>
+		</item>
+		<item>
+			<minute>30</minute>
+			<hour>12</hour>
+			<mday>*</mday>
+			<month>*</month>
+			<wday>*</wday>
+			<who>root</who>
+			<command>/usr/bin/nice -n20 /etc/rc.update_urltables</command>
+		</item>
+		<item>
+			<minute>1</minute>
+			<hour>0</hour>
+			<mday>*</mday>
+			<month>*</month>
+			<wday>*</wday>
+			<who>root</who>
+			<command>/usr/bin/nice -n20 /etc/rc.update_pkg_metadata</command>
+		</item>
+	</cron>
+	<wol/>
+	<rrd>
+		<enable/>
+	</rrd>
+	<widgets>
+		<sequence>system_information:col1:show,netgate_services_and_support:col2:show,interfaces:col2:show</sequence>
+		<period>10</period>
+	</widgets>
+	<openvpn><openvpn-server><vpnid>1</vpnid><mode>server_tls</mode><protocol>UDP4</protocol><dev_mode>tun</dev_mode><interface>wan</interface><local_port>1194</local_port><description><![CDATA[pfg openvpn server]]></description><caref>pfgca01</caref><certref>pfgcert01</certref><tunnel_network>10.99.0.0/24</tunnel_network><local_network>192.168.1.0/24</local_network><data_ciphers>AES-256-GCM,CHACHA20-POLY1305</data_ciphers><data_ciphers_fallback>AES-256-GCM</data_ciphers_fallback><digest>SHA256</digest><topology>subnet</topology><tlsauth_enable/><verbosity_level>1</verbosity_level></openvpn-server></openvpn>
+	<dnshaper/>
+	<installedpackages><package><name>WireGuard</name><internal_name>wireguard</internal_name><descr>WireGuard</descr><version>0.2.x</version></package><wireguard><config><enable>on</enable></config><tunnels><item><name>tun_wg0</name><enabled>yes</enabled><descr><![CDATA[pfgwg0]]></descr><privatekey>kH6cb5hltgBHbfvzEueJfROUZ7ipXYXp0rvbkj3QRmk=</privatekey><publickey>D5Q/Eol1WKJTXmfedijYgnjFN87QK4CP2YUt3pXEOyc=</publickey><listenport>51820</listenport><mtu>1420</mtu><addresses><row><address>10.98.0.1</address><mask>24</mask><descr/></row></addresses></item></tunnels><peers><item><enabled>yes</enabled><tun>tun_wg0</tun><descr><![CDATA[pfg-peer1]]></descr><endpoint>198.51.100.20</endpoint><port>51820</port><persistentkeepalive>25</persistentkeepalive><publickey>QGH2imHUGuaSPxlWgCKySl3A6mX9QLV0li3to6dCDBs=</publickey><allowedips><row><address>10.98.0.2</address><mask>32</mask><descr/></row></allowedips></item></peers></wireguard></installedpackages>
+	<unbound>
+		<enable/>
+		<dnssec/>
+		<active_interface/>
+		<outgoing_interface/>
+		<custom_options/>
+		<hideidentity/>
+		<hideversion/>
+		<dnssecstripped/>
+	<hosts><host>intranet</host><domain>lan.example</domain><ip>10.20.0.10</ip><descr><![CDATA[pfg intranet]]></descr><aliases/></hosts><hosts><host>files</host><domain>lan.example</domain><ip>192.168.1.51</ip><descr><![CDATA[pfg files]]></descr><aliases/></hosts>
+	</unbound>
+</pfsense>
