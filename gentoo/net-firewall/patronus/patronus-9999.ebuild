@@ -152,6 +152,7 @@ RDEPEND="
 	dhcpcd? ( net-misc/dhcpcd )
 	!dhcpcd? ( sys-apps/busybox )
 	sys-apps/iproute2
+	sys-apps/ethtool
 	web? ( net-firewall/conntrack-tools net-misc/curl )
 	insight? (
 		net-misc/curl

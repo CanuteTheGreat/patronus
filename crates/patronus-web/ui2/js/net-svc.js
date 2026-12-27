@@ -5,9 +5,9 @@
 (function () {
   'use strict';
   var P = PK, $ = P.$, $$ = P.$$, esc = P.esc, ic = P.ic, N = NET;
-  var SLUGS = ['guest', 'mdns', 'igmp', 'udp-relay', 'upnp', 'nat64', 'kea-ddns', 'syslog', 'netflow', 'revproxy', 'proxy', 'wol'];
+  var SLUGS = ['guest', 'mdns', 'igmp', 'udp-relay', 'upnp', 'nat64', 'kea-ddns', 'syslog', 'netflow', 'revproxy', 'proxy', 'wol', 'offload'];
   var COMPONENT = { igmp: 'igmpproxy', mdns: 'avahi', upnp: 'miniupnpd', proxy: 'squid', revproxy: 'haproxy', frr: 'frr', netflow: 'softflowd', nat64: 'tayga', syslog: 'rsyslog' };
-  var NICE = { guest: 'Guest network', mdns: 'mDNS repeater', igmp: 'IGMP proxy', 'udp-relay': 'UDP broadcast relay', upnp: 'UPnP & NAT-PMP', nat64: 'NAT64 / DNS64', 'kea-ddns': 'Names for DHCP clients', syslog: 'Syslog', netflow: 'NetFlow export', revproxy: 'Reverse proxy', proxy: 'Web proxy', wol: 'Wake-on-LAN' };
+  var NICE = { guest: 'Guest network', mdns: 'mDNS repeater', igmp: 'IGMP proxy', 'udp-relay': 'UDP broadcast relay', upnp: 'UPnP & NAT-PMP', nat64: 'NAT64 / DNS64', 'kea-ddns': 'Names for DHCP clients', syslog: 'Syslog', netflow: 'NetFlow export', revproxy: 'Reverse proxy', proxy: 'Web proxy', wol: 'Wake-on-LAN', offload: 'NIC offload' };
   var LINKS = null; /* pages of their own that live in this grid: traffic shaping and the time server */
   var slug = (location.pathname.match(/^\/svc\/([^/]+)/) || [])[1] || 'mdns', S = null, CARDS = {}, SC = null;
 
@@ -70,6 +70,12 @@
       P.api.json('/api/svc/revproxy/action/stats', { method: 'POST', body: {} }).then(function (r) {
         if (!r.ok || !r.data || !Array.isArray(r.data.stats)) { box.innerHTML = '<div class="card" style="margin-top:12px"><div class="ch">Live statistics</div><div class="cb muted" data-testid="rp-nostats">No live statistics (the proxy is not running).</div></div>'; return; }
         box.innerHTML = '<div class="card" style="margin-top:12px"><div class="ch">Live statistics</div><div class="tw" data-testid="rp-stats"><table class="stack"><thead><tr><th>Proxy</th><th>Server</th><th>Status</th><th class="num">Sessions</th><th class="num">Total</th><th class="num hp">Bytes in</th><th class="num hp">Bytes out</th></tr></thead><tbody>' + r.data.stats.map(function (x) { return '<tr><td>' + esc(x.pxname || '') + '</td><td>' + esc(x.svname || '') + '</td><td>' + esc(x.status || '') + '</td><td class="num">' + esc(x.scur || '') + '</td><td class="num">' + esc(x.stot || '') + '</td><td class="num hp">' + esc(x.bin || '') + '</td><td class="num hp">' + esc(x.bout || '') + '</td></tr>'; }).join('') + '</tbody></table></div></div>';
+        P.table.label(box);
+      });
+    } else if (slug === 'offload') {
+      P.api.json('/api/svc/offload/action/features', { method: 'POST', body: {} }).then(function (r) {
+        var ds = r.ok && r.data && Array.isArray(r.data.devices) ? r.data.devices : [];
+        box.innerHTML = '<div class="card" style="margin-top:12px" data-testid="offload-live"><div class="ch">What each card offers now</div>' + (ds.length ? '<div class="tw"><table class="stack"><thead><tr><th>Device</th><th>Feature</th><th>Now</th><th>Can be changed</th><th>Set here</th></tr></thead><tbody>' + ds.map(function (d) { return d.features.map(function (f) { return '<tr data-dev="' + esc(d.device) + '" data-feature="' + esc(f.name) + '"><td class="mono">' + esc(d.device) + '</td><td><b class="mono">' + esc(f.name) + '</b> <span class="faint">' + esc(f.what) + '</span></td><td>' + (f.on ? 'on' : 'off') + '</td><td>' + (f.fixed ? 'no (fixed by the card)' : 'yes') + '</td><td>' + esc(f.wanted || '—') + '</td></tr>'; }).join(''); }).join('') + '</tbody></table></div>' : '<div class="cb muted">No card answered (ethtool missing or no network device).</div>') + '</div>';
         P.table.label(box);
       });
     } else if (slug === 'kea-ddns') {
