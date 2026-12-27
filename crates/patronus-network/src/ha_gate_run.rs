@@ -14,6 +14,7 @@
 
 use crate::ha_fence::State;
 use crate::ha_gate::*;
+use crate::ha_gate_nl::Nl;
 use std::io::Write;
 use std::net::UdpSocket;
 use std::os::fd::RawFd;
@@ -30,14 +31,20 @@ extern "C" fn on_term(_: libc::c_int) {
 }
 
 pub fn mono_ms() -> u64 {
-    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     // SAFETY: plain libc call with a valid out pointer
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
     ts.tv_sec as u64 * 1000 + ts.tv_nsec as u64 / 1_000_000
 }
 
 fn wall_ms(offset_file: Option<&Path>) -> u64 {
-    let real = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let real = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
     let off = offset_file
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| s.trim().parse::<i64>().ok())
@@ -62,19 +69,27 @@ pub struct Run {
 }
 
 pub fn parse_mac(s: &str) -> Option<[u8; 6]> {
-    let p: Vec<u8> = s.split(':').filter_map(|x| u8::from_str_radix(x, 16).ok()).collect();
+    let p: Vec<u8> = s
+        .split(':')
+        .filter_map(|x| u8::from_str_radix(x, 16).ok())
+        .collect();
     <[u8; 6]>::try_from(p).ok()
 }
 
 pub fn mac_str(m: &[u8; 6]) -> String {
-    m.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")
+    m.iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(":")
 }
 
 impl Run {
     pub fn from_args(args: impl Iterator<Item = String>) -> Result<Self, String> {
         let mut kv = std::collections::HashMap::new();
         for a in args {
-            let (k, v) = a.split_once('=').ok_or(format!("argument `{a}` is not key=value"))?;
+            let (k, v) = a
+                .split_once('=')
+                .ok_or(format!("argument `{a}` is not key=value"))?;
             kv.insert(k.to_string(), v.to_string());
         }
         let get = |k: &str| kv.get(k).cloned().ok_or(format!("missing {k}="));
@@ -83,7 +98,8 @@ impl Run {
         if node == peer {
             return Err("node and peer must differ".into());
         }
-        let secret = std::fs::read_to_string(get("secret_file")?).map_err(|e| format!("secret_file: {e}"))?;
+        let secret = std::fs::read_to_string(get("secret_file")?)
+            .map_err(|e| format!("secret_file: {e}"))?;
         let mut cfg = Config::new(&node, secret.trim(), if node < peer { 0 } else { 1 });
         let num = |k: &str, d: &mut u64| -> Result<(), String> {
             if let Some(v) = kv.get(k) {
@@ -99,6 +115,7 @@ impl Run {
         num("tau_ms", &mut cfg.tau_ms)?;
         num("stagger_ms", &mut cfg.stagger_ms)?;
         num("damp_base_ms", &mut cfg.damp_base_ms)?;
+        num("damp_cap_ms", &mut cfg.damp_cap_ms)?;
         num("fault_clear_ms", &mut cfg.fault_clear_ms)?;
         cfg.validate()?;
         let mac = |k: &str| parse_mac(&get(k)?).ok_or(format!("{k}= is not a MAC"));
@@ -108,7 +125,11 @@ impl Run {
             shared_mac: mac("shared_mac")?,
             member_mac: mac("member_mac")?,
             ctl: PathBuf::from(get("ctl")?),
-            state_file: PathBuf::from(kv.get("state").cloned().unwrap_or_else(|| STATE_FILE.into())),
+            state_file: PathBuf::from(
+                kv.get("state")
+                    .cloned()
+                    .unwrap_or_else(|| STATE_FILE.into()),
+            ),
             sync_local: kv.get("sync_local").cloned(),
             sync_peer: kv.get("sync_peer").cloned(),
             lan_local: kv.get("lan_local").cloned(),
@@ -140,7 +161,12 @@ fn raw_socket(dev: &str) -> std::io::Result<RawFd> {
         sll.sll_family = libc::AF_PACKET as u16;
         sll.sll_protocol = ETH_P_ALL.to_be();
         sll.sll_ifindex = ifindex as i32;
-        if libc::bind(fd, &sll as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_ll>() as u32) < 0 {
+        if libc::bind(
+            fd,
+            &sll as *const _ as *const libc::sockaddr,
+            std::mem::size_of::<libc::sockaddr_ll>() as u32,
+        ) < 0
+        {
             let e = std::io::Error::last_os_error();
             libc::close(fd);
             return Err(e);
@@ -150,43 +176,109 @@ fn raw_socket(dev: &str) -> std::io::Result<RawFd> {
 }
 
 enum Ev {
-    Frame(Seen),
     Msg(PeerMsg),
 }
 
-fn listener(fd: RawFd, run: Run, tx: mpsc::Sender<Ev>) {
-    let tv = libc::timeval { tv_sec: 0, tv_usec: 50_000 };
-    // SAFETY: setsockopt with a valid timeval
-    unsafe {
-        libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVTIMEO, &tv as *const _ as *const libc::c_void, std::mem::size_of::<libc::timeval>() as u32);
+/// Kernel-side filter: only (a) signed-ethertype beacons to the beacon address and (b) frames with the
+/// shared MAC as source reach user space, and never our own outgoing frames. The WAN carries the whole
+/// uplink; the owner must not parse a packet of it.
+fn attach_filter(fd: RawFd, shared: &[u8; 6]) -> std::io::Result<()> {
+    const LD_W: u16 = 0x20;
+    const LD_H: u16 = 0x28;
+    const JEQ: u16 = 0x15;
+    const RET: u16 = 0x06;
+    const PKTTYPE: u32 = (-0x1000i32 + 4) as u32; // SKF_AD_OFF + SKF_AD_PKTTYPE
+    let w = |b: &[u8]| u32::from_be_bytes(b.try_into().unwrap());
+    let h = |b: &[u8]| u16::from_be_bytes(b.try_into().unwrap()) as u32;
+    let ins = |code: u16, jt: u8, jf: u8, k: u32| libc::sock_filter { code, jt, jf, k };
+    let prog = [
+        ins(LD_W, 0, 0, PKTTYPE),
+        ins(JEQ, 11, 0, 4), // outgoing: drop
+        ins(LD_H, 0, 0, 12),
+        ins(JEQ, 0, 4, BEACON_ETHERTYPE as u32),
+        ins(LD_W, 0, 0, 0),
+        ins(JEQ, 0, 7, w(&BEACON_DST[0..4])),
+        ins(LD_H, 0, 0, 4),
+        ins(JEQ, 4, 5, h(&BEACON_DST[4..6])),
+        ins(LD_W, 0, 0, 6),
+        ins(JEQ, 0, 3, w(&shared[0..4])),
+        ins(LD_H, 0, 0, 10),
+        ins(JEQ, 0, 1, h(&shared[4..6])),
+        ins(RET, 0, 0, 0xffff),
+        ins(RET, 0, 0, 0),
+    ];
+    let fp = libc::sock_fprog {
+        len: prog.len() as u16,
+        filter: prog.as_ptr() as *mut libc::sock_filter,
+    };
+    // SAFETY: attaching a classic BPF program that lives for the duration of the call
+    let rc = unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_ATTACH_FILTER,
+            &fp as *const _ as *const libc::c_void,
+            std::mem::size_of::<libc::sock_fprog>() as u32,
+        )
+    };
+    if rc < 0 {
+        return Err(std::io::Error::last_os_error());
     }
-    let mut buf = vec![0u8; 4096];
-    while !STOP.load(Ordering::Relaxed) {
-        // SAFETY: recvfrom into our own buffer; sll receives the packet type
-        let (n, outgoing) = unsafe {
-            let mut sll: libc::sockaddr_ll = std::mem::zeroed();
-            let mut l = std::mem::size_of::<libc::sockaddr_ll>() as u32;
-            let n = libc::recvfrom(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len(), 0, &mut sll as *mut _ as *mut libc::sockaddr, &mut l);
-            (n, sll.sll_pkttype == libc::PACKET_OUTGOING)
-        };
-        if n < 14 || outgoing {
-            continue;
+    Ok(())
+}
+
+fn set_nonblock(fd: RawFd) {
+    // SAFETY: fcntl on our own fd
+    unsafe {
+        let fl = libc::fcntl(fd, libc::F_GETFL);
+        libc::fcntl(fd, libc::F_SETFL, fl | libc::O_NONBLOCK);
+    }
+}
+
+/// Everything queued on the socket right now, in order. Returns Err on a dead socket.
+fn drain_frames(fd: RawFd, secret: &str, out: &mut Vec<Seen>) -> Result<(), String> {
+    let mut buf = vec![0u8; 2048];
+    for _ in 0..10_000 {
+        // SAFETY: recv into our own buffer
+        let n = unsafe { libc::recv(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len(), 0) };
+        if n < 0 {
+            let e = std::io::Error::last_os_error();
+            return match e.kind() {
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted => Ok(()),
+                _ => Err(format!("rx socket: {e}")),
+            };
         }
         let f = &buf[..n as usize];
-        let seen = if f[12..14] == BEACON_ETHERTYPE.to_be_bytes() && f[0..6] == BEACON_DST {
-            match Beacon::parse(f, &run.cfg.secret) {
-                Some(b) => Seen::Beacon(b),
-                None => continue, // unsigned noise on our ethertype proves nothing
+        if f.len() < 14 {
+            continue;
+        }
+        if f[12..14] == BEACON_ETHERTYPE.to_be_bytes() {
+            // unsigned noise on our ethertype proves nothing
+            if let Some(b) = Beacon::parse(f, secret) {
+                out.push(Seen::Beacon(b));
             }
-        } else if f[6..12] == run.shared_mac {
-            Seen::SharedData
         } else {
-            Seen::Modem
-        };
-        if tx.send(Ev::Frame(seen)).is_err() {
-            return;
+            out.push(Seen::SharedData);
         }
     }
+    Ok(())
+}
+
+fn rx_packets(wan: &str) -> u64 {
+    std::fs::read_to_string(format!("/sys/class/net/{wan}/statistics/rx_packets"))
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+fn poll_readable(fd: RawFd, ms: u64) {
+    let mut p = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: poll on one valid pollfd
+    unsafe { libc::poll(&mut p, 1, ms as i32) };
 }
 
 fn udp_listener(sock: UdpSocket, secret: String, tx: mpsc::Sender<Ev>) {
@@ -194,7 +286,10 @@ fn udp_listener(sock: UdpSocket, secret: String, tx: mpsc::Sender<Ev>) {
     let mut buf = [0u8; 512];
     while !STOP.load(Ordering::Relaxed) {
         if let Ok(n) = sock.recv(&mut buf) {
-            if let Some(m) = std::str::from_utf8(&buf[..n]).ok().and_then(|s| PeerMsg::parse(s, &secret)) {
+            if let Some(m) = std::str::from_utf8(&buf[..n])
+                .ok()
+                .and_then(|s| PeerMsg::parse(s, &secret))
+            {
                 if tx.send(Ev::Msg(m)).is_err() {
                     return;
                 }
@@ -215,12 +310,19 @@ fn nft(script: &str) -> Result<(), String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("spawn nft: {e}"))?;
-    c.stdin.take().unwrap().write_all(script.as_bytes()).map_err(|e| format!("nft stdin: {e}"))?;
+    c.stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .map_err(|e| format!("nft stdin: {e}"))?;
     let o = c.wait_with_output().map_err(|e| format!("nft wait: {e}"))?;
     if o.status.success() {
         Ok(())
     } else {
-        Err(format!("nft: {}", String::from_utf8_lossy(&o.stderr).trim()))
+        Err(format!(
+            "nft: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        ))
     }
 }
 
@@ -230,7 +332,16 @@ fn nft(script: &str) -> Result<(), String> {
 /// ruleset belongs to the boot sequence (`ha_gate install`, before the WAN link comes up): a process
 /// that is not running yet must not mean an open line.
 pub fn install_ruleset(wan: &str) -> Result<(), String> {
-    nft(&format!("add table netdev {GATE_TABLE}\ndelete table netdev {GATE_TABLE}\n{}", render_ruleset(wan)))
+    nft(&format!(
+        "add table netdev {GATE_TABLE}\ndelete table netdev {GATE_TABLE}\n{}",
+        render_ruleset(wan)
+    ))
+}
+
+/// Close the gate: netlink first, the `nft` binary if the socket fails (closing must not depend on one path).
+fn flush_gate(nl: &mut Nl) -> Result<(), String> {
+    nl.flush(GATE_TABLE, "owner")
+        .or_else(|_| nft(&render_flush()))
 }
 
 fn read_flag(ctl: &Path, name: &str, default: bool) -> bool {
@@ -269,10 +380,27 @@ fn run_cli(args: impl Iterator<Item = String>) -> Result<(), String> {
     let args: Vec<String> = args.collect();
     match args.first().map(String::as_str) {
         Some("ruleset") => {
-            print!("{}", render_ruleset(args.get(1).map(String::as_str).unwrap_or("wan0")));
+            print!(
+                "{}",
+                render_ruleset(args.get(1).map(String::as_str).unwrap_or("wan0"))
+            );
             return Ok(());
         }
-        Some("install") => return install_ruleset(args.get(1).ok_or("install needs the WAN device")?),
+        Some("install") => {
+            return install_ruleset(args.get(1).ok_or("install needs the WAN device")?)
+        }
+        Some("nl-renew") => {
+            let mac = parse_mac(args.get(1).ok_or("nl-renew MAC MS")?).ok_or("bad MAC")?;
+            let ms = args
+                .get(2)
+                .and_then(|v| v.parse().ok())
+                .ok_or("nl-renew MAC MS")?;
+            let t = mono_ms();
+            Nl::open()?.renew(GATE_TABLE, "owner", mac, ms)?;
+            println!("renewed in {} ms", mono_ms() - t);
+            return Ok(());
+        }
+        Some("nl-flush") => return Nl::open()?.flush(GATE_TABLE, "owner"),
         _ => {}
     }
     let run = Run::from_args(args.into_iter())?;
@@ -286,25 +414,31 @@ pub fn serve(run: Run) -> Result<(), String> {
     }
     // SAFETY: installing a handler that only stores to an atomic
     unsafe {
-        libc::signal(libc::SIGTERM, on_term as usize);
-        libc::signal(libc::SIGINT, on_term as usize);
+        libc::signal(libc::SIGTERM, on_term as *const () as usize);
+        libc::signal(libc::SIGINT, on_term as *const () as usize);
     }
     install_ruleset(&run.wan)?;
-    let persisted = std::fs::read_to_string(&run.state_file).map(|s| State::parse(&s)).unwrap_or_default();
-    let boot = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(1);
+    let persisted = std::fs::read_to_string(&run.state_file)
+        .map(|s| State::parse(&s))
+        .unwrap_or_default();
+    let boot = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(1);
     let mut gate = Gate::new(run.cfg.clone(), persisted, mono_ms());
     // an owner marker found at boot is a previous life; write what we start as
     write_atomic(&run.state_file, &gate.st.render());
 
     let rx_fd = raw_socket(&run.wan).map_err(|e| format!("rx socket on {}: {e}", run.wan))?;
+    attach_filter(rx_fd, &run.shared_mac).map_err(|e| format!("socket filter: {e}"))?;
+    set_nonblock(rx_fd);
     let tx_fd = raw_socket(&run.wan).map_err(|e| format!("tx socket on {}: {e}", run.wan))?;
     let (tx, rx) = mpsc::channel::<Ev>();
-    {
-        let (r, t) = (run.clone(), tx.clone());
-        std::thread::spawn(move || listener(rx_fd, r, t));
-    }
     let mut socks: Vec<(UdpSocket, String)> = vec![];
-    for (local, peer) in [(&run.sync_local, &run.sync_peer), (&run.lan_local, &run.lan_peer)] {
+    for (local, peer) in [
+        (&run.sync_local, &run.sync_peer),
+        (&run.lan_local, &run.lan_peer),
+    ] {
         if let (Some(l), Some(p)) = (local, peer) {
             let s = UdpSocket::bind(l).map_err(|e| format!("bind {l}: {e}"))?;
             let rs = s.try_clone().map_err(|e| e.to_string())?;
@@ -317,15 +451,49 @@ pub fn serve(run: Run) -> Result<(), String> {
     let mut beacon_seq = 0u64;
     let mut next_tick = mono_ms();
     let mut last_status = String::new();
-    log(&format!("started node={} rank={} wan={} window={}ms refresh={}ms probe={}ms", run.cfg.node, run.cfg.rank, run.wan, run.cfg.window_ms, run.cfg.refresh_ms, run.cfg.probe_ms));
+    let mut last_rx = rx_packets(&run.wan);
+    log(&format!(
+        "started node={} rank={} wan={} window={}ms refresh={}ms probe={}ms",
+        run.cfg.node,
+        run.cfg.rank,
+        run.wan,
+        run.cfg.window_ms,
+        run.cfg.refresh_ms,
+        run.cfg.probe_ms
+    ));
 
-    let mut exec = |gate: &mut Gate, acts: Vec<Act>, beacon_seq: &mut u64| {
+    let mut nl = Nl::open()?;
+    let mac = run.shared_mac;
+    // `t_dec`: when the decision behind this action list was taken. A renewal that reaches the kernel later
+    // than `exec_lag_ms` after that was decided before a stall (SIGSTOP, a paused VM, a starved scheduler)
+    // and must not be executed: the peer may own the line by now. The same check runs again right after the
+    // kernel call; a renewal that turned stale in between is undone at once. What remains is the few
+    // instructions between the first check and the `send` (see ha_gate_nl.rs and docs/HA-GATE.md).
+    let exec = |gate: &mut Gate, nl: &mut Nl, acts: Vec<Act>, beacon_seq: &mut u64, t_dec: u64| {
+        let lag = run.cfg.exec_lag_ms();
         for a in acts {
             let r = match a {
-                Act::Renew => nft(&render_renew(&mac_str(&run.shared_mac), run.cfg.window_ms)).and_then(|_| {
-                    send_beacon(tx_fd, &run, Kind::Own, gate.epoch(), beacon_seq)
-                }),
-                Act::Flush => nft(&render_flush()),
+                Act::Renew => {
+                    if mono_ms() > t_dec + lag {
+                        Err(format!(
+                            "renewal decided {} ms ago is stale (limit {lag} ms)",
+                            mono_ms() - t_dec
+                        ))
+                    } else {
+                        nl.renew(GATE_TABLE, "owner", mac, run.cfg.window_ms)
+                            .and_then(|_| {
+                                if mono_ms() > t_dec + lag {
+                                    Err(format!(
+                                        "renewal turned stale during the kernel call ({} ms)",
+                                        mono_ms() - t_dec
+                                    ))
+                                } else {
+                                    send_beacon(tx_fd, &run, Kind::Own, gate.epoch(), beacon_seq)
+                                }
+                            })
+                    }
+                }
+                Act::Flush => flush_gate(nl),
                 Act::Beacon(k) => send_beacon(tx_fd, &run, k, gate.epoch(), beacon_seq),
                 Act::Persist(s) => {
                     write_atomic(&run.state_file, &s.render());
@@ -338,11 +506,10 @@ pub fn serve(run: Run) -> Result<(), String> {
             };
             if let Err(e) = r {
                 log(&format!("ERROR {e}: closing the gate"));
-                let more = gate.io_error(mono_ms());
-                for b in more {
+                for b in gate.io_error(mono_ms()) {
                     match b {
                         Act::Flush => {
-                            let _ = nft(&render_flush());
+                            let _ = flush_gate(nl);
                         }
                         Act::Persist(s) => write_atomic(&run.state_file, &s.render()),
                         Act::Log(l) => log(&l),
@@ -354,22 +521,35 @@ pub fn serve(run: Run) -> Result<(), String> {
         }
     };
 
+    let mut seen: Vec<Seen> = Vec::new();
     while !STOP.load(Ordering::SeqCst) {
-        let now = mono_ms();
-        let wait = next_tick.saturating_sub(now).min(50);
-        match rx.recv_timeout(Duration::from_millis(wait)) {
-            Ok(Ev::Frame(seen)) => {
-                let acts = gate.frame(mono_ms(), seen);
-                exec(&mut gate, acts, &mut beacon_seq);
-            }
-            Ok(Ev::Msg(m)) => {
-                gate.peer_msg(mono_ms(), m);
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        poll_readable(rx_fd, next_tick.saturating_sub(mono_ms()).min(50));
+        // Every frame that reached the socket before this instant is processed BEFORE any decision
+        // below. A stall (a slow nft, a starved process) therefore never lets a decision overtake the
+        // beacons that arrived meanwhile.
+        seen.clear();
+        if let Err(e) = drain_frames(rx_fd, &run.cfg.secret, &mut seen) {
+            log(&format!("ERROR {e}: gate closed, exiting"));
+            let _ = flush_gate(&mut nl);
+            return Err(e);
+        }
+        for s in seen.drain(..) {
+            let t = mono_ms();
+            let acts = gate.frame(t, s);
+            exec(&mut gate, &mut nl, acts, &mut beacon_seq, t);
+        }
+        while let Ok(Ev::Msg(m)) = rx.try_recv() {
+            gate.peer_msg(mono_ms(), m);
         }
         let now = mono_ms();
         if now >= next_tick {
+            // the medium is alive when the NIC received anything since the last tick (modem chatter,
+            // router advertisements, the peer's beacons): our receive path demonstrably works
+            let rxp = rx_packets(&run.wan);
+            if rxp != last_rx {
+                gate.frame(now, Seen::Modem);
+                last_rx = rxp;
+            }
             let inp = Inputs {
                 want: read_flag(&run.ctl, "want", false),
                 carrier: carrier(&run.wan),
@@ -377,8 +557,9 @@ pub fn serve(run: Run) -> Result<(), String> {
                 provider_up: read_flag(&run.ctl, "provider", true),
                 force: read_flag(&run.ctl, "force", false),
             };
-            let acts = gate.tick(now, wall_ms(run.wall_offset_file.as_deref()), &inp);
-            exec(&mut gate, acts, &mut beacon_seq);
+            let t_dec = mono_ms();
+            let acts = gate.tick(t_dec, wall_ms(run.wall_offset_file.as_deref()), &inp);
+            exec(&mut gate, &mut nl, acts, &mut beacon_seq, t_dec);
             let msg = gate.my_msg(boot, &inp).render(&run.cfg.secret);
             for (s, p) in &socks {
                 let _ = s.send_to(msg.as_bytes(), p);
@@ -406,7 +587,7 @@ pub fn serve(run: Run) -> Result<(), String> {
         }
     }
     // planned stop: close first, then say goodbye
-    let _ = nft(&render_flush());
+    let _ = flush_gate(&mut nl);
     let _ = send_beacon(tx_fd, &run, Kind::Bye, gate.epoch(), &mut beacon_seq);
     log("stopped");
     Ok(())
@@ -414,7 +595,12 @@ pub fn serve(run: Run) -> Result<(), String> {
 
 fn send_beacon(fd: RawFd, run: &Run, kind: Kind, epoch: u64, seq: &mut u64) -> Result<(), String> {
     *seq += 1;
-    let b = Beacon { kind, node: run.cfg.node.clone(), epoch, seq: *seq };
+    let b = Beacon {
+        kind,
+        node: run.cfg.node.clone(),
+        epoch,
+        seq: *seq,
+    };
     let f = b.frame(run.member_mac, &run.cfg.secret);
     // SAFETY: send on a bound AF_PACKET socket from a valid buffer
     let n = unsafe { libc::send(fd, f.as_ptr() as *const libc::c_void, f.len(), 0) };

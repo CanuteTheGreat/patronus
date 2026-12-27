@@ -120,6 +120,8 @@ pub mod ha_fence_ctl;
 #[cfg(feature = "ha")]
 pub mod ha_gate;
 #[cfg(feature = "ha")]
+pub mod ha_gate_nl;
+#[cfg(feature = "ha")]
 pub mod ha_gate_run;
 #[cfg(all(feature = "ha", test))]
 mod ha_gate_sim;

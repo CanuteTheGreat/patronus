@@ -74,11 +74,26 @@ pub struct World {
     pub chaos: bool,
     /// negative controls: weaken the config (skips `validate`) to prove the harness can see a violation
     pub weaken: Option<fn(&mut Config)>,
+    /// the runtime drops a renewal that was decided before a stall (default); off = the hole the first
+    /// namespace run found (a SIGSTOP between deciding and executing, then the old decision runs)
+    pub stale_check: bool,
+    /// decision-to-execution delay bound in ms: a netlink call is a few ms at worst, a spawned `nft` under load much more
+    pub exec_max: u64,
 }
 
 impl World {
     pub fn standard() -> Self {
-        World { secs: 40, loss_pct: 0, medium_max: 40, restart_flush: true, kernel_freezes_on_pause: false, chaos: true, weaken: None }
+        World {
+            secs: 40,
+            loss_pct: 0,
+            medium_max: 40,
+            restart_flush: true,
+            kernel_freezes_on_pause: false,
+            chaos: true,
+            weaken: None,
+            stale_check: true,
+            exec_max: 6,
+        }
     }
 }
 
@@ -96,10 +111,11 @@ pub struct Report {
     /// itself once in the tail, e.g. after a refresher stall longer than the lease)
     pub tail_single_ms: u64,
     pub max_overlap_ms: u64,
+    /// actions decided before a pause that executed after it
+    pub late_execs: u64,
     pub data_frames: [u64; 2],
     /// both members emitted a data frame within the same 20 ms window
     pub double_windows: u64,
-    pub flushes_while_provider_down: u64,
     /// the last ms at which a member was the only one open and had been so for a while
     pub log: Vec<String>,
 }
@@ -152,7 +168,7 @@ impl Q {
 enum Ev {
     Frame(usize, Seen),
     Msg(usize, PeerMsg),
-    ApplyActs(usize, Vec<Act>, bool),
+    ApplyActs(usize, Vec<Act>, u64),
 }
 
 fn lt(m: &Member, t: u64) -> u64 {
@@ -195,12 +211,19 @@ fn at_or(tl: &[(u64, bool)], t: u64, tail_from: u64, tail: Option<bool>) -> bool
 }
 
 fn at(tl: &[(u64, bool)], t: u64) -> bool {
-    tl.iter().rev().find(|(x, _)| *x <= t).map(|(_, v)| *v).unwrap_or(false)
+    tl.iter()
+        .rev()
+        .find(|(x, _)| *x <= t)
+        .map(|(_, v)| *v)
+        .unwrap_or(false)
 }
 
 pub fn run(seed: u64, w: &World) -> Report {
     let mut r = Rng::new(seed);
-    let mut rep = Report { seed, ..Default::default() };
+    let mut rep = Report {
+        seed,
+        ..Default::default()
+    };
     let total = w.secs * 1000;
     let quiet_from = total.saturating_sub(15_000);
 
@@ -222,8 +245,17 @@ pub fn run(seed: u64, w: &World) -> Report {
             let cfg = mk(i as u8);
             let rate = 0.99 + (r.below(201) as f64) / 10_000.0; // 0.99 .. 1.01
             let base = r.range(1, 1_000_000);
-            let start_at = if both_boot { r.range(0, 5) } else { r.range(0, 4000) };
-            let want_mode = if both_boot { r.below(2) * 0 } else { r.below(4) };
+            let start_at = if both_boot {
+                r.range(0, 5)
+            } else {
+                r.range(0, 4000)
+            };
+            let want_mode = if both_boot {
+                let _ = r.below(2); // keeps the random stream of existing seeds
+                0
+            } else {
+                r.below(4)
+            };
             Member {
                 gate: Gate::new(cfg.clone(), State::default(), base + start_at),
                 cfg,
@@ -242,7 +274,11 @@ pub fn run(seed: u64, w: &World) -> Report {
                 wall_jump: 0,
                 backlog: VecDeque::new(),
                 want: timeline(&mut r, w.secs, want_mode),
-                fault: if w.chaos && r.pct(40) { timeline(&mut r, w.secs, 3) } else { vec![(0, false)] },
+                fault: if w.chaos && r.pct(40) {
+                    timeline(&mut r, w.secs, 3)
+                } else {
+                    vec![(0, false)]
+                },
                 stall_until: 0,
                 consec_lost: 0,
                 last_data: 0,
@@ -267,7 +303,7 @@ pub fn run(seed: u64, w: &World) -> Report {
         WallJump(usize, i64),
         Carrier(usize, u64),
         ModemQuiet(u64),
-        MsgPartition(u64, u64, u8),
+        MsgPartition(u64, u8),
     }
     let mut faults: Vec<(u64, F)> = vec![];
     if w.chaos {
@@ -276,12 +312,35 @@ pub fn run(seed: u64, w: &World) -> Report {
             let m = r.below(2) as usize;
             let room = quiet_from.saturating_sub(t).max(1); // every fault is over before the quiet tail starts
             let f = match r.below(6) {
-                0 => F::Pause(m, (if r.pct(50) { r.range(50, 800) } else { r.range(800, 12_000) }).min(room)),
+                0 => F::Pause(
+                    m,
+                    (if r.pct(50) {
+                        r.range(50, 800)
+                    } else {
+                        r.range(800, 12_000)
+                    })
+                    .min(room),
+                ),
                 1 => F::Crash(m, r.range(0, 6000).min(room)),
-                2 => F::WallJump(m, if r.pct(50) { r.range(2, 7200) as i64 * 1000 } else { -(r.range(2, 7200) as i64) * 1000 }),
-                3 => F::Carrier(m, (if r.pct(50) { r.range(20, 600) } else { r.range(600, 8000) }).min(room)),
+                2 => F::WallJump(
+                    m,
+                    if r.pct(50) {
+                        r.range(2, 7200) as i64 * 1000
+                    } else {
+                        -(r.range(2, 7200) as i64) * 1000
+                    },
+                ),
+                3 => F::Carrier(
+                    m,
+                    (if r.pct(50) {
+                        r.range(20, 600)
+                    } else {
+                        r.range(600, 8000)
+                    })
+                    .min(room),
+                ),
                 4 => F::ModemQuiet(r.range(500, 20_000).min(quiet_from.saturating_sub(t))),
-                _ => F::MsgPartition(r.range(500, 15_000).min(room), 0, r.below(3) as u8),
+                _ => F::MsgPartition(r.range(500, 15_000).min(room), r.below(3) as u8),
             };
             faults.push((t, f));
         }
@@ -290,7 +349,10 @@ pub fn run(seed: u64, w: &World) -> Report {
     let mut fi = 0;
     let mut modem_quiet_until = 0u64;
     let mut part: [u64; 3] = [0; 3]; // sync, lan, both: partition until (index 2 = both)
-    let mut q = Q { v: vec![], order: 0 };
+    let mut q = Q {
+        v: vec![],
+        order: 0,
+    };
     let modem_phase = [r.range(0, 999), r.range(0, 999)];
     let mut last_double_window: [u64; 2] = [u64::MAX; 2];
     let mut overlap_run = 0u64;
@@ -319,7 +381,7 @@ pub fn run(seed: u64, w: &World) -> Report {
                 F::WallJump(m, j) => mem[m].wall_jump += j,
                 F::Carrier(m, d) => mem[m].carrier_down_until = t + d,
                 F::ModemQuiet(d) => modem_quiet_until = t + d,
-                F::MsgPartition(d, _, which) => part[which as usize] = t + d,
+                F::MsgPartition(d, which) => part[which as usize] = t + d,
             }
         }
         // restarts of crashed members
@@ -340,10 +402,10 @@ pub fn run(seed: u64, w: &World) -> Report {
             }
         }
         // process start
-        for m in 0..2 {
-            if !mem[m].started && t >= mem[m].start_at {
-                mem[m].started = true;
-                mem[m].alive = true;
+        for x in mem.iter_mut() {
+            if !x.started && t >= x.start_at {
+                x.started = true;
+                x.alive = true;
             }
         }
 
@@ -398,8 +460,15 @@ pub fn run(seed: u64, w: &World) -> Report {
                     let now = lt(&mem[m], t);
                     mem[m].gate.peer_msg(now, msg);
                 }
-                Ev::ApplyActs(m, acts, _) => {
-                    effect(&mut mem, m, acts, t, &mut q, w, &mut r);
+                Ev::ApplyActs(m, acts, t_dec) => {
+                    if t < mem[m].paused_until && mem[m].alive {
+                        // the process was stopped between deciding and executing: the action runs when it resumes
+                        let at = mem[m].paused_until;
+                        rep.late_execs += 1;
+                        q.push(at, Ev::ApplyActs(m, acts, t_dec));
+                        continue;
+                    }
+                    effect(&mut mem, m, acts, t, t_dec, &mut q, w, &mut r);
                 }
             }
         }
@@ -412,7 +481,10 @@ pub fn run(seed: u64, w: &World) -> Report {
             if mem[m].paused_until > t {
                 continue;
             }
-            if mem[m].paused_until != 0 && mem[m].pause_started != u64::MAX && mem[m].paused_until == t {
+            if mem[m].paused_until != 0
+                && mem[m].pause_started != u64::MAX
+                && mem[m].paused_until == t
+            {
                 // the instant a pause ends: guest-frozen kernels also stood still
                 if w.kernel_freezes_on_pause {
                     let paused = t - mem[m].pause_started;
@@ -439,10 +511,6 @@ pub fn run(seed: u64, w: &World) -> Report {
                 let now = lt(&mem[m], t);
                 let wall = (now as i64 + mem[m].wall_jump + 1_700_000_000_000).max(0) as u64;
                 let acts = mem[m].gate.tick(now, wall, &inp);
-                if !inp.provider_up && acts.iter().any(|a| matches!(a, Act::Flush)) && mem[m].gate.is_open() == false {
-                    // informational only
-                    rep.flushes_while_provider_down += 0;
-                }
                 apply(&mut mem, m, acts, t, &mut r, &mut q, w, &mut rep);
                 // peer message on both paths
                 let boot = mem[m].boot;
@@ -454,13 +522,22 @@ pub fn run(seed: u64, w: &World) -> Report {
                     }
                     let copies = if r.pct(10) { 2 } else { 1 };
                     for _ in 0..copies {
-                        let d = if r.pct(15) { r.range(100, 6000) } else { r.range(1, 30) };
+                        let d = if r.pct(15) {
+                            r.range(100, 6000)
+                        } else {
+                            r.range(1, 30)
+                        };
                         q.push(t + d, Ev::Msg(1 - m, pm.clone()));
                     }
                 }
                 // tick jitter, sometimes a stall (CPU starvation) up to just below the window
-                let j = if r.pct(5) { r.range(100, 250) } else { r.range(0, 25) };
-                mem[m].next_tick = t + mem[m].cfg.refresh_ms * 1000 / (mem[m].rate * 1000.0) as u64 + j;
+                let j = if r.pct(5) {
+                    r.range(100, 250)
+                } else {
+                    r.range(0, 25)
+                };
+                mem[m].next_tick =
+                    t + mem[m].cfg.refresh_ms * 1000 / (mem[m].rate * 1000.0) as u64 + j;
                 // listener-side processing continues independently of the tick
             }
             if tick_first {
@@ -469,14 +546,19 @@ pub fn run(seed: u64, w: &World) -> Report {
         }
 
         // kernel: data frames from an open gate, and the double-owner invariant
-        let open: [bool; 2] = [0, 1].map(|m| t >= mem[m].carrier_down_until && lt(&mem[m], t) < mem[m].lease_until);
+        let open: [bool; 2] =
+            [0, 1].map(|m| t >= mem[m].carrier_down_until && lt(&mem[m], t) < mem[m].lease_until);
         for m in 0..2 {
             if !open[m] {
                 continue;
             }
             let lnow = lt(&mem[m], t);
             let gasp = lnow + 1 >= mem[m].lease_until && mem[m].gasp_for != mem[m].lease_until;
-            let due = if mem[m].traffic == 0 { t >= mem[m].last_data + 5 } else { t >= mem[m].next_data };
+            let due = if mem[m].traffic == 0 {
+                t >= mem[m].last_data + 5
+            } else {
+                t >= mem[m].next_data
+            };
             if due || gasp {
                 if gasp {
                     mem[m].gasp_for = mem[m].lease_until;
@@ -488,7 +570,9 @@ pub fn run(seed: u64, w: &World) -> Report {
                     let d = r.range(1, w.medium_max);
                     q.push(t + d, Ev::Frame(1 - m, Seen::SharedData));
                 }
-                if last_double_window[1 - m] != u64::MAX && t.saturating_sub(last_double_window[1 - m]) < 20 {
+                if last_double_window[1 - m] != u64::MAX
+                    && t.saturating_sub(last_double_window[1 - m]) < 20
+                {
                     rep.double_windows += 1;
                 }
                 last_double_window[m] = t;
@@ -569,32 +653,32 @@ fn apply(
         return;
     }
     let acts = real;
-    let d = r.range(0, 6);
-    q.push(t + d, Ev::ApplyActs(m, acts, false));
+    let d = r.range(0, _w.exec_max);
+    q.push(t + d, Ev::ApplyActs(m, acts, t));
 }
 
+/// Execute decided actions. Mirrors the runtime: a renewal older than `exec_lag_ms` at execution time
+/// (the process was stopped between deciding and executing) is dropped and the member closes; the
+/// in-process netlink call leaves no child process that could finish a renewal after a kill.
 #[allow(clippy::too_many_arguments)]
 fn effect(
     mem: &mut [Member],
     m: usize,
     acts: Vec<Act>,
     t: u64,
+    t_dec: u64,
     q: &mut Q,
     w: &World,
     r: &mut Rng,
 ) {
     if !mem[m].alive {
-        // killed between the decision and the execution: the nft command may still have been
-        // handed over; a renewal that was not started never happens. Take the worst case for
-        // safety: a renewal that already happened stays.
-        for a in &acts {
-            if matches!(a, Act::Renew) {
-                let now = lt(&mem[m], t);
-                mem[m].lease_until = now + mem[m].cfg.window_ms;
-            }
-        }
-        return;
+        return; // killed before the call: nothing happens
     }
+    let lag = if w.stale_check {
+        mem[m].cfg.exec_lag_ms()
+    } else {
+        u64::MAX / 4
+    };
     let mut seq = 0u64;
     for a in acts {
         match a {
@@ -603,6 +687,22 @@ fn effect(
                 mem[m].lease_until = 0
             }
             Act::Renew => {
+                if t > t_dec + lag {
+                    tr(
+                        t,
+                        &mem[m].cfg.node,
+                        format!("stale renewal ({} ms) dropped", t - t_dec),
+                    );
+                    mem[m].lease_until = 0;
+                    let now = lt(&mem[m], t);
+                    let more = mem[m].gate.io_error(now);
+                    for b in more {
+                        if let Act::Persist(s) = b {
+                            mem[m].persisted = s;
+                        }
+                    }
+                    return;
+                }
                 tr(t, &mem[m].cfg.node, "renew".into());
                 let now = lt(&mem[m], t);
                 mem[m].lease_until = now + mem[m].cfg.window_ms;
@@ -637,12 +737,20 @@ fn send_beacon(
     }
     mem[m].consec_lost = 0;
     let d = r.range(1, w.medium_max);
-    let b = Beacon { kind, node: mem[m].cfg.node.clone(), epoch: mem[m].gate.epoch(), seq: q.order };
+    let b = Beacon {
+        kind,
+        node: mem[m].cfg.node.clone(),
+        epoch: mem[m].gate.epoch(),
+        seq: q.order,
+    };
     q.push(t + d, Ev::Frame(1 - m, Seen::Beacon(b)));
 }
 
 fn n() -> u64 {
-    std::env::var("HA_GATE_SIM_N").ok().and_then(|v| v.parse().ok()).unwrap_or(600)
+    std::env::var("HA_GATE_SIM_N")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(600)
 }
 
 fn sweep(name: &str, w: World, seed0: u64) -> (u64, Vec<Report>) {
@@ -739,7 +847,10 @@ fn both_booting_at_once_ends_with_exactly_one_owner() {
         }
     }
     eprintln!("[ha_gate_sim:boot] {single}/{total} runs ended with exactly one owner");
-    assert!(single * 100 >= total * 55, "an owner emerges in most runs ({single}/{total})");
+    assert!(
+        single * 100 >= total * 55,
+        "an owner emerges in most runs ({single}/{total})"
+    );
 }
 
 /// Assumption K broken on purpose (a paused guest's nft timers stand still): the exposure is
@@ -755,7 +866,10 @@ fn frozen_kernel_timers_bound_the_overlap_by_the_lease() {
         worst = worst.max(rep.max_overlap_ms);
     }
     eprintln!("[ha_gate_sim:frozen-kernel] worst overlap {worst} ms (window 400 ms)");
-    assert!(worst <= 400 + 150, "overlap {worst} ms exceeds lease + one tick of jitter");
+    assert!(
+        worst <= 400 + 150,
+        "overlap {worst} ms exceeds lease + one tick of jitter"
+    );
 }
 
 #[test]
@@ -779,18 +893,38 @@ fn phase_after_pause_is_superseded() {
     let mut t = 0;
     while t < 3000 {
         g.frame(t, Seen::Modem);
-        g.tick(t, t, &Inputs { want: true, carrier: true, local_fault: false, provider_up: true, force: false });
+        g.tick(
+            t,
+            t,
+            &Inputs {
+                want: true,
+                carrier: true,
+                local_fault: false,
+                provider_up: true,
+                force: false,
+            },
+        );
         t += 10;
     }
     assert!(g.is_open());
-    g.tick(t + 10_000, t + 10_000, &Inputs { want: true, carrier: true, ..Default::default() });
+    g.tick(
+        t + 10_000,
+        t + 10_000,
+        &Inputs {
+            want: true,
+            carrier: true,
+            ..Default::default()
+        },
+    );
     assert_eq!(g.st.phase, Phase::Superseded);
 }
 
 // ---- negative controls: the same harness must SEE a violation when the safety margins are removed ----
 
 fn violations(w: &World, seed0: u64, count: u64) -> u64 {
-    (0..count).filter(|i| run(seed0 + i, w).double_ms > 0).count() as u64
+    (0..count)
+        .filter(|i| run(seed0 + i, w).double_ms > 0)
+        .count() as u64
 }
 
 #[test]
@@ -801,8 +935,13 @@ fn control_probe_shorter_than_the_lease_is_caught() {
         c.stagger_ms = 130;
     });
     let v = violations(&w, 8_000_000, 400);
-    eprintln!("[ha_gate_sim:control-short-probe] {v}/400 schedules with a double owner (must be > 0)");
-    assert!(v > 0, "the harness failed to see a known-unsafe configuration");
+    eprintln!(
+        "[ha_gate_sim:control-short-probe] {v}/400 schedules with a double owner (must be > 0)"
+    );
+    assert!(
+        v > 0,
+        "the harness failed to see a known-unsafe configuration"
+    );
 }
 
 #[test]
@@ -812,26 +951,65 @@ fn control_lease_longer_than_the_probe_is_caught() {
         c.window_ms = 3000;
     });
     let v = violations(&w, 9_000_000, 400);
-    eprintln!("[ha_gate_sim:control-long-lease] {v}/400 schedules with a double owner (must be > 0)");
-    assert!(v > 0, "the harness failed to see a known-unsafe configuration");
+    eprintln!(
+        "[ha_gate_sim:control-long-lease] {v}/400 schedules with a double owner (must be > 0)"
+    );
+    assert!(
+        v > 0,
+        "the harness failed to see a known-unsafe configuration"
+    );
 }
 
 /// Replay one seed with a trace: `HA_GATE_SIM_SEED=1000261 cargo test replay -- --nocapture`
 #[test]
 fn replay() {
-    let Some(seed) = std::env::var("HA_GATE_SIM_SEED").ok().and_then(|v| v.parse::<u64>().ok()) else {
+    let Some(seed) = std::env::var("HA_GATE_SIM_SEED")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    else {
         return;
     };
     TRACE.with(|c| *c.borrow_mut() = Some(vec![]));
     let mut w = World::standard();
-    if let Some(v) = std::env::var("HA_GATE_SIM_MEDIUM").ok().and_then(|v| v.parse().ok()) {
+    if let Some(v) = std::env::var("HA_GATE_SIM_MEDIUM")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
         w.medium_max = v;
     }
     let rep = run(seed, &w);
     let tr = TRACE.with(|c| c.borrow_mut().take().unwrap());
     let cut = rep.first_double.unwrap_or(u64::MAX);
-    for l in tr.iter().filter(|l| l.trim_start().split_whitespace().next().and_then(|x| x.parse::<u64>().ok()).is_some_and(|t| (std::env::var("HA_GATE_SIM_ALL").is_ok() && t + 20_000 >= 40_000) || (t + 4500 >= cut && t <= cut + 100))) {
+    for l in tr.iter().filter(|l| {
+        l.split_whitespace()
+            .next()
+            .and_then(|x| x.parse::<u64>().ok())
+            .is_some_and(|t| {
+                (std::env::var("HA_GATE_SIM_ALL").is_ok() && t + 20_000 >= 40_000)
+                    || (t + 4500 >= cut && t <= cut + 100)
+            })
+    }) {
         eprintln!("{l}");
     }
     eprintln!("report: {rep:?}");
+}
+
+#[test]
+fn control_executing_a_stale_decision_after_a_stop_is_caught() {
+    // the hole found by the first namespace runs: a stop between "decide to renew" and "execute it", with a
+    // spawned `nft` (tens of ms under load) in between
+    let mut w = World::standard();
+    w.stale_check = false;
+    w.exec_max = 60;
+    let v = violations(&w, 10_000_000, 1500);
+    eprintln!(
+        "[ha_gate_sim:control-stale-exec] {v}/1500 schedules with a double owner (must be > 0)"
+    );
+    assert!(
+        v > 0,
+        "the simulator does not model a stop between decision and execution"
+    );
+    // and with the runtime's age check on, the same schedules are safe
+    w.stale_check = true;
+    assert_eq!(violations(&w, 10_000_000, 1500), 0);
 }

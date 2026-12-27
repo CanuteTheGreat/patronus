@@ -20,7 +20,7 @@
 //!   own listener demonstrably works). Any foreign activity while listening or probing aborts.
 //!
 //! Proof sketch for "never two open gates", with medium delay <= tau, probes/beacons at most one
-//! refresh apart and `probe_ms >= window + 2 tau + refresh` (checked by [`Config::validate`]):
+//! refresh apart and `probe_ms >= window + 2 tau + refresh + exec_lag` (checked by [`Config::validate`]):
 //! take two members that both complete their probe windows, M1 opening at x, M0 at m > x.
 //! M1 emits continuously (probes, then beacons, never a gap above one refresh) from the start of
 //! its window. Either M0's window starts after x - tau: then M1's beacons land inside it and M0
@@ -84,10 +84,10 @@ impl Config {
             rank,
             window_ms: 400,
             refresh_ms: 100,
-            probe_ms: 700,
+            probe_ms: 750,
             probe_period_ms: 100,
             tau_ms: 50,
-            stagger_ms: 900,
+            stagger_ms: 1000,
             modem_silence_ms: 5000,
             peer_fresh_ms: 1500,
             damp_base_ms: 60_000,
@@ -95,6 +95,12 @@ impl Config {
             damp_decay_ms: 600_000,
             fault_clear_ms: 5000,
         }
+    }
+
+    /// How old a decision may be when the kernel sees it. A renewal (or the opening) executed later than
+    /// this was decided before a stall and is dropped: the member then closes and starts from silence.
+    pub fn exec_lag_ms(&self) -> u64 {
+        2 * self.tau_ms
     }
 
     /// Quiet needed before probing starts: longer than one beacon gap, so a live owner always
@@ -113,12 +119,18 @@ impl Config {
 
     /// The timing relations the safety argument needs (5 % clock-rate margin included).
     pub fn validate(&self) -> Result<(), String> {
-        let need = (self.window_ms + 2 * self.tau_ms + self.refresh_ms) * 105 / 100;
+        let need =
+            (self.window_ms + 2 * self.tau_ms + self.refresh_ms + self.exec_lag_ms()) * 105 / 100;
         if self.probe_ms < need {
-            return Err(format!("probe_ms {} < {} (window + 2 tau + refresh, +5%)", self.probe_ms, need));
+            return Err(format!(
+                "probe_ms {} < {} (window + 2 tau + refresh + exec lag, +5%)",
+                self.probe_ms, need
+            ));
         }
         if self.probe_period_ms == 0 || self.probe_period_ms > self.refresh_ms {
-            return Err("probe_period_ms must be 1..=refresh_ms (no gap in a claimant's emission)".into());
+            return Err(
+                "probe_period_ms must be 1..=refresh_ms (no gap in a claimant's emission)".into(),
+            );
         }
         if self.refresh_ms * 3 > self.window_ms {
             return Err("window_ms must hold at least three refreshes".into());
@@ -232,7 +244,12 @@ impl Beacon {
         if p[22 + nl..22 + nl + 12] != tag12(secret, body) {
             return None;
         }
-        Some(Beacon { kind, node, epoch, seq })
+        Some(Beacon {
+            kind,
+            node,
+            epoch,
+            seq,
+        })
     }
 }
 
@@ -252,15 +269,27 @@ impl PeerMsg {
     pub fn render(&self, secret: &str) -> String {
         let body = format!(
             "HGT1 node={} boot={} seq={} epoch={} owner={} healthy={} carrier={}",
-            self.node, self.boot, self.seq, self.epoch, self.owner as u8, self.healthy as u8, self.carrier as u8
+            self.node,
+            self.boot,
+            self.seq,
+            self.epoch,
+            self.owner as u8,
+            self.healthy as u8,
+            self.carrier as u8
         );
-        let t: String = tag12(secret, body.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let t: String = tag12(secret, body.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         format!("{body} tag={t}")
     }
 
     pub fn parse(line: &str, secret: &str) -> Option<Self> {
         let (body, t) = line.trim().rsplit_once(" tag=")?;
-        let want: String = tag12(secret, body.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let want: String = tag12(secret, body.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         if t != want {
             return None;
         }
@@ -330,7 +359,11 @@ impl Damper {
         self.hold_until
     }
     pub fn record_takeover(&mut self, now: u64, base: u64, cap: u64, decay: u64) {
-        while self.takeovers.front().is_some_and(|t| now.saturating_sub(*t) > decay) {
+        while self
+            .takeovers
+            .front()
+            .is_some_and(|t| now.saturating_sub(*t) > decay)
+        {
             self.takeovers.pop_front();
         }
         self.takeovers.push_back(now);
@@ -508,14 +541,27 @@ impl Gate {
                 if b.node == self.cfg.node {
                     return acts; // a reflection of our own beacon
                 }
-                self.foreign(now, b.kind == Kind::Bye, b.kind == Kind::Own, b.epoch, &mut acts);
+                self.foreign(
+                    now,
+                    b.kind == Kind::Bye,
+                    b.kind == Kind::Own,
+                    b.epoch,
+                    &mut acts,
+                );
             }
             Seen::SharedData => self.foreign(now, false, true, 0, &mut acts),
         }
         acts
     }
 
-    fn foreign(&mut self, now: u64, bye: bool, owner_activity: bool, epoch: u64, acts: &mut Vec<Act>) {
+    fn foreign(
+        &mut self,
+        now: u64,
+        bye: bool,
+        owner_activity: bool,
+        epoch: u64,
+        acts: &mut Vec<Act>,
+    ) {
         if owner_activity && epoch > 0 {
             self.st.generation = self.st.generation.max(epoch);
         }
@@ -529,7 +575,12 @@ impl Gate {
                     self.conflicts += 1;
                     self.st = self.st.on_resume();
                     acts.push(Act::Persist(self.st));
-                    self.close(now, acts, "foreign owner frames while open (double owner)", false);
+                    self.close(
+                        now,
+                        acts,
+                        "foreign owner frames while open (double owner)",
+                        false,
+                    );
                     self.anchor_bye = false;
                 }
                 // a probe or bye while we are the owner: the claimant will hear our beacon and give up
@@ -561,7 +612,9 @@ impl Gate {
                 self.st = self.st.on_resume();
                 acts.push(Act::Persist(self.st));
             }
-            acts.push(Act::Log(format!("time jump or pause (gap {gap:?} ms): requalifying")));
+            acts.push(Act::Log(format!(
+                "time jump or pause (gap {gap:?} ms): requalifying"
+            )));
             self.requalify(now);
         }
         // `inp.provider_up` is deliberately not read: an upstream outage is never a reason to
@@ -604,7 +657,9 @@ impl Gate {
                     acts.push(Act::Flush);
                     self.st = self.st.on_resume();
                     acts.push(Act::Persist(self.st));
-                    acts.push(Act::Log("lease lapsed without a renewal: requalifying".into()));
+                    acts.push(Act::Log(
+                        "lease lapsed without a renewal: requalifying".into(),
+                    ));
                     self.requalify(now);
                     return acts;
                 }
@@ -615,7 +670,9 @@ impl Gate {
                 } else {
                     if inp.local_fault && !self.fault_logged {
                         self.fault_logged = true;
-                        acts.push(Act::Log("local fault, but the peer cannot take over: staying owner".into()));
+                        acts.push(Act::Log(
+                            "local fault, but the peer cannot take over: staying owner".into(),
+                        ));
                     } else if !inp.local_fault {
                         self.fault_logged = false;
                     }
@@ -629,7 +686,9 @@ impl Gate {
                 let may_try = inp.want && fault_ok && (inp.force || self.damp.allows(now));
                 if !may_try {
                     if self.mode != Mode::Closed {
-                        acts.push(Act::Log("claim dropped: not wanted, faulty or damped".into()));
+                        acts.push(Act::Log(
+                            "claim dropped: not wanted, faulty or damped".into(),
+                        ));
                     }
                     self.mode = Mode::Closed;
                     // keep the anchor current while we only listen
@@ -645,7 +704,10 @@ impl Gate {
                     && modem_ok
                     && now.saturating_sub(self.anchor) >= self.cfg.listen_need(self.anchor_bye)
                 {
-                    self.mode = Mode::Probe { start: now, last_probe: None };
+                    self.mode = Mode::Probe {
+                        start: now,
+                        last_probe: None,
+                    };
                 }
                 if let Mode::Probe { start, last_probe } = self.mode {
                     if !modem_ok {
@@ -656,8 +718,13 @@ impl Gate {
                     } else if now.saturating_sub(start) >= self.cfg.probe_ms {
                         // quiet for the whole window and we announced ourselves throughout
                         self.open(now, inp, &mut acts);
-                    } else if last_probe.is_none_or(|t| now.saturating_sub(t) >= self.cfg.probe_period_ms) {
-                        self.mode = Mode::Probe { start, last_probe: Some(now) };
+                    } else if last_probe
+                        .is_none_or(|t| now.saturating_sub(t) >= self.cfg.probe_period_ms)
+                    {
+                        self.mode = Mode::Probe {
+                            start,
+                            last_probe: Some(now),
+                        };
                         acts.push(Act::Beacon(Kind::Probe));
                     }
                 }
@@ -669,14 +736,21 @@ impl Gate {
     fn open(&mut self, now: u64, inp: &Inputs, acts: &mut Vec<Act>) {
         let takeover = self.peer_owned_last;
         if takeover {
-            self.damp
-                .record_takeover(now, self.cfg.damp_base_ms, self.cfg.damp_cap_ms, self.cfg.damp_decay_ms);
+            self.damp.record_takeover(
+                now,
+                self.cfg.damp_base_ms,
+                self.cfg.damp_cap_ms,
+                self.cfg.damp_decay_ms,
+            );
             self.takeovers += 1;
         }
         let _ = inp;
         self.peer_owned_last = false;
         self.opens += 1;
-        self.st = State { phase: Phase::Owner, generation: self.st.generation + 1 };
+        self.st = State {
+            phase: Phase::Owner,
+            generation: self.st.generation + 1,
+        };
         self.mode = Mode::Open;
         self.last_renew = now;
         acts.push(Act::Persist(self.st));
@@ -708,7 +782,11 @@ impl Gate {
 /// The nft ruleset of the WAN egress gate. Beacons always pass; everything else only while the
 /// timed `owner` element lives. Nothing else on the device may transmit.
 pub fn render_ruleset(wan_dev: &str) -> String {
-    let d = BEACON_DST.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":");
+    let d = BEACON_DST
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(":");
     format!(
         "table netdev {GATE_TABLE} {{\n\
          \x20set owner {{ type ether_addr; flags timeout; }}\n\
@@ -761,7 +839,12 @@ mod tests {
 
     #[test]
     fn beacon_roundtrip_and_tamper() {
-        let b = Beacon { kind: Kind::Own, node: "alpha".into(), epoch: 7, seq: 99 };
+        let b = Beacon {
+            kind: Kind::Own,
+            node: "alpha".into(),
+            epoch: 7,
+            seq: 99,
+        };
         let f = b.frame([2, 0, 0, 0, 0, 1], "k");
         assert_eq!(Beacon::parse(&f, "k"), Some(b.clone()));
         assert_eq!(Beacon::parse(&f, "other"), None);
@@ -774,7 +857,15 @@ mod tests {
 
     #[test]
     fn peer_msg_roundtrip_stale_dup_and_reboot() {
-        let m = PeerMsg { node: "bravo".into(), boot: 5, seq: 3, epoch: 2, owner: false, healthy: true, carrier: true };
+        let m = PeerMsg {
+            node: "bravo".into(),
+            boot: 5,
+            seq: 3,
+            epoch: 2,
+            owner: false,
+            healthy: true,
+            carrier: true,
+        };
         let line = m.render("k");
         assert_eq!(PeerMsg::parse(&line, "k"), Some(m.clone()));
         assert_eq!(PeerMsg::parse(&line, "x"), None);
@@ -787,7 +878,10 @@ mod tests {
         let mut reboot = m.clone();
         reboot.boot = 6;
         reboot.seq = 1;
-        assert!(t.record(13, "alpha", reboot), "a new boot starts a new sequence");
+        assert!(
+            t.record(13, "alpha", reboot),
+            "a new boot starts a new sequence"
+        );
         let mut own = m;
         own.node = "alpha".into();
         assert!(!t.record(14, "alpha", own), "our own message looped back");
@@ -807,7 +901,13 @@ mod tests {
     }
 
     fn inputs(want: bool) -> Inputs {
-        Inputs { want, carrier: true, local_fault: false, provider_up: true, force: false }
+        Inputs {
+            want,
+            carrier: true,
+            local_fault: false,
+            provider_up: true,
+            force: false,
+        }
     }
 
     /// Drive one gate alone on a silent medium that has a modem.
@@ -831,14 +931,29 @@ mod tests {
         let c = cfg(0);
         let mut g = Gate::new(c.clone(), State::default(), 0);
         let acts = run_alone(&mut g, 0, 3000, &inputs(true));
-        let open_at = acts.iter().find(|(_, a)| *a == Act::Renew).map(|(t, _)| *t).unwrap();
-        let first_probe = acts.iter().find(|(_, a)| *a == Act::Beacon(Kind::Probe)).map(|(t, _)| *t).unwrap();
+        let open_at = acts
+            .iter()
+            .find(|(_, a)| *a == Act::Renew)
+            .map(|(t, _)| *t)
+            .unwrap();
+        let first_probe = acts
+            .iter()
+            .find(|(_, a)| *a == Act::Beacon(Kind::Probe))
+            .map(|(t, _)| *t)
+            .unwrap();
         assert!(first_probe >= c.listen_base_ms());
-        assert!(open_at >= first_probe + c.probe_ms, "open at {open_at}, probing began {first_probe}");
+        assert!(
+            open_at >= first_probe + c.probe_ms,
+            "open at {open_at}, probing began {first_probe}"
+        );
         assert!(g.is_open());
         assert_eq!(g.epoch(), 1);
         // from then on: a renewal at least every refresh
-        let renews: Vec<u64> = acts.iter().filter(|(_, a)| *a == Act::Renew).map(|(t, _)| *t).collect();
+        let renews: Vec<u64> = acts
+            .iter()
+            .filter(|(_, a)| *a == Act::Renew)
+            .map(|(t, _)| *t)
+            .collect();
         assert!(renews.windows(2).all(|w| w[1] - w[0] <= c.refresh_ms + 10));
     }
 
@@ -868,7 +983,12 @@ mod tests {
     #[test]
     fn foreign_owner_beacons_keep_a_standby_silent() {
         let mut g = Gate::new(cfg(0), State::default(), 0);
-        let b = Beacon { kind: Kind::Own, node: "bravo".into(), epoch: 4, seq: 1 };
+        let b = Beacon {
+            kind: Kind::Own,
+            node: "bravo".into(),
+            epoch: 4,
+            seq: 1,
+        };
         let mut t = 0;
         let mut probes = 0;
         while t < 10_000 {
@@ -876,18 +996,30 @@ mod tests {
                 g.frame(t, Seen::Beacon(b.clone()));
             }
             g.frame(t, Seen::Modem);
-            probes += g.tick(t, t, &inputs(true)).iter().filter(|a| **a == Act::Beacon(Kind::Probe)).count();
+            probes += g
+                .tick(t, t, &inputs(true))
+                .iter()
+                .filter(|a| **a == Act::Beacon(Kind::Probe))
+                .count();
             t += 10;
         }
         assert!(!g.is_open());
-        assert_eq!(probes, 0, "a healthy owner's beacons keep the standby out of the probe phase");
+        assert_eq!(
+            probes, 0,
+            "a healthy owner's beacons keep the standby out of the probe phase"
+        );
         assert_eq!(g.epoch(), 4, "it learned the owner's epoch");
     }
 
     #[test]
     fn own_reflection_is_ignored() {
         let mut g = Gate::new(cfg(0), State::default(), 0);
-        let b = Beacon { kind: Kind::Own, node: "alpha".into(), epoch: 1, seq: 1 };
+        let b = Beacon {
+            kind: Kind::Own,
+            node: "alpha".into(),
+            epoch: 1,
+            seq: 1,
+        };
         assert!(g.frame(5, Seen::Beacon(b)).is_empty());
     }
 
@@ -909,8 +1041,16 @@ mod tests {
         run_alone(&mut g, 0, 3000, &inputs(true));
         assert!(g.is_open());
         // SIGSTOP-like gap: the next tick comes much later
-        let acts = g.tick(3000 + 5 * c.window_ms, 3000 + 5 * c.window_ms, &inputs(true));
-        assert_eq!(acts.first(), Some(&Act::Flush), "flush is the first thing a resumed member does");
+        let acts = g.tick(
+            3000 + 5 * c.window_ms,
+            3000 + 5 * c.window_ms,
+            &inputs(true),
+        );
+        assert_eq!(
+            acts.first(),
+            Some(&Act::Flush),
+            "flush is the first thing a resumed member does"
+        );
         assert!(!acts.contains(&Act::Renew));
         assert!(!g.is_open());
         assert_eq!(g.st.phase, Phase::Superseded);
@@ -927,7 +1067,14 @@ mod tests {
 
     #[test]
     fn owner_marker_at_boot_is_a_previous_life() {
-        let g = Gate::new(cfg(0), State { phase: Phase::Owner, generation: 9 }, 0);
+        let g = Gate::new(
+            cfg(0),
+            State {
+                phase: Phase::Owner,
+                generation: 9,
+            },
+            0,
+        );
         assert_eq!(g.st.phase, Phase::Superseded);
         assert_eq!(g.epoch(), 9);
         assert!(!g.is_open());
@@ -939,7 +1086,10 @@ mod tests {
         run_alone(&mut g, 0, 3000, &inputs(true));
         let acts = g.tick(3010, 3010, &inputs(false));
         let f = acts.iter().position(|a| *a == Act::Flush).unwrap();
-        let b = acts.iter().position(|a| *a == Act::Beacon(Kind::Bye)).unwrap();
+        let b = acts
+            .iter()
+            .position(|a| *a == Act::Beacon(Kind::Bye))
+            .unwrap();
         assert!(f < b, "the gate closes before it says goodbye");
         // a rank 1 member that hears the Bye needs no stagger
         let c1 = cfg(1);
@@ -947,21 +1097,42 @@ mod tests {
         let mut t = 0;
         while t < 3000 {
             h.frame(t, Seen::Modem);
-            h.frame(t, Seen::Beacon(Beacon { kind: Kind::Own, node: "alpha".into(), epoch: 1, seq: t }));
+            h.frame(
+                t,
+                Seen::Beacon(Beacon {
+                    kind: Kind::Own,
+                    node: "alpha".into(),
+                    epoch: 1,
+                    seq: t,
+                }),
+            );
             h.tick(t, t, &inputs(true));
             t += 10;
         }
-        h.frame(3000, Seen::Beacon(Beacon { kind: Kind::Bye, node: "alpha".into(), epoch: 1, seq: 9 }));
+        h.frame(
+            3000,
+            Seen::Beacon(Beacon {
+                kind: Kind::Bye,
+                node: "alpha".into(),
+                epoch: 1,
+                seq: 9,
+            }),
+        );
         let mut t = 3010;
         let mut probe_at = None;
         while t < 6000 && probe_at.is_none() {
             h.frame(t, Seen::Modem);
-            if h.tick(t, t, &inputs(true)).contains(&Act::Beacon(Kind::Probe)) {
+            if h.tick(t, t, &inputs(true))
+                .contains(&Act::Beacon(Kind::Probe))
+            {
                 probe_at = Some(t);
             }
             t += 10;
         }
-        assert!(probe_at.unwrap() < 3000 + c1.stagger_ms, "no stagger after a bye");
+        assert!(
+            probe_at.unwrap() < 3000 + c1.stagger_ms,
+            "no stagger after a bye"
+        );
     }
 
     #[test]
@@ -975,7 +1146,15 @@ mod tests {
         assert!(!acts.contains(&Act::Flush));
         assert!(g.is_open());
         // peer reports itself healthy and not owner: release
-        let m = PeerMsg { node: "bravo".into(), boot: 1, seq: 1, epoch: 1, owner: false, healthy: true, carrier: true };
+        let m = PeerMsg {
+            node: "bravo".into(),
+            boot: 1,
+            seq: 1,
+            epoch: 1,
+            owner: false,
+            healthy: true,
+            carrier: true,
+        };
         assert!(g.peer_msg(3020, m));
         let acts = g.tick(3030, 3030, &sick);
         assert!(acts.contains(&Act::Flush));
@@ -996,8 +1175,15 @@ mod tests {
         sick.local_fault = true;
         let acts = run_alone(&mut g, 3010, 8000, &sick);
         assert!(g.is_open());
-        let renews: Vec<u64> = acts.iter().filter(|(_, a)| *a == Act::Renew).map(|(t, _)| *t).collect();
-        assert!(renews.windows(2).all(|w| w[1] - w[0] <= c.refresh_ms + 10), "renewals {renews:?}");
+        let renews: Vec<u64> = acts
+            .iter()
+            .filter(|(_, a)| *a == Act::Renew)
+            .map(|(t, _)| *t)
+            .collect();
+        assert!(
+            renews.windows(2).all(|w| w[1] - w[0] <= c.refresh_ms + 10),
+            "renewals {renews:?}"
+        );
     }
 
     #[test]
@@ -1024,7 +1210,10 @@ mod tests {
         out.provider_up = false;
         let acts = run_alone(&mut g, 3010, 120_000, &out);
         assert!(g.is_open());
-        assert!(acts.iter().all(|(_, a)| !matches!(a, Act::Flush)), "the owner keeps the line during an outage");
+        assert!(
+            acts.iter().all(|(_, a)| !matches!(a, Act::Flush)),
+            "the owner keeps the line during an outage"
+        );
     }
 
     #[test]

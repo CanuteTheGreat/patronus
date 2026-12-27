@@ -90,7 +90,9 @@ class Env:
         p = os.path.join(self.dir, f"ctl-{w}")
         os.makedirs(p, exist_ok=True)
         if val is not None:
-            open(os.path.join(p, name), "w").write(f"{val}\n")
+            f = os.path.join(p, name)
+            open(f + ".tmp", "w").write(f"{val}\n")
+            os.replace(f + ".tmp", f)
         return os.path.join(p, name)
 
     def start_gate(self, w):
@@ -98,7 +100,7 @@ class Env:
         o = 2 if w == "a" else 1
         self.ctl(w, "want", self.want.get(w, 1))
         wall = os.path.join(self.dir, f"wall-{w}")
-        open(wall, "w").write(str(self.wall[w] * 1000))
+        self.set_wall(w)
         log = open(os.path.join(self.dir, f"gate-{w}.log"), "a")
         cmd = ["ip", "netns", "exec", self.ns[w], self.bin,
                f"node={NODE[w]}", f"peer={NODE['b' if w == 'a' else 'a']}",
@@ -106,8 +108,13 @@ class Env:
                f"ctl={self.dir}/ctl-{w}", f"state={self.dir}/state-{w}",
                f"sync_local=10.1.1.{i}:7001", f"sync_peer=10.1.1.{o}:7001",
                f"lan_local=10.2.2.{i}:7001", f"lan_peer=10.2.2.{o}:7001",
-               f"wall_offset_file={wall}"]
+               f"wall_offset_file={wall}"] + GATE_ARGS
         self.proc[w] = subprocess.Popen(cmd, stdout=log, stderr=log)
+
+    def set_wall(self, w):
+        p = os.path.join(self.dir, f"wall-{w}")
+        open(p + ".tmp", "w").write(str(self.wall[w] * 1000))
+        os.replace(p + ".tmp", p)
 
     def start_traffic(self, w):
         self.traffic[w] = subprocess.Popen(["ip", "netns", "exec", self.ns[w], sys.executable, os.path.join(HERE, "traffic.py")],
@@ -160,6 +167,7 @@ class Env:
                     os.unlink(p)
             shutil.rmtree(os.path.join(self.dir, f"ctl-{w}"), ignore_errors=True)
             self.wall[w] = 0
+            open(os.path.join(self.dir, f"gate-{w}.log"), "w").close()
             self.x(w, "ip link set wan up", check=False)
             self.x(w, "ip link set sync up", check=False)
             self.x(w, "ip link set lan up", check=False)
@@ -217,7 +225,7 @@ def owners_in(rows, t0, t1):
 
 # ---------------------------------------------------------------------------------------------
 OTHER = {"a": "b", "b": "a"}
-GATE_ARGS = ["damp_base_ms=3000"]   # flap damping at a 3 s scale so a 25 s sequence can still converge
+GATE_ARGS = ["damp_base_ms=3000", "damp_cap_ms=6000", "fault_clear_ms=1000"]   # damping and fault hold at a seconds scale: the liveness horizon of a sequence is then bounded (<= 6 s hold + 1.1 s stagger + 0.7 s probe + modem wait)
 
 def start_pair(env, rnd, offset_ms=None, want=None):
     env.reset()
@@ -343,11 +351,33 @@ def heal(env):
             else:
                 p.send_signal(signal.SIGCONT)
         env.ctl(w, "want", 1); env.ctl(w, "fault", 0); env.ctl(w, "provider", 1)
-        open(os.path.join(env.dir, f"wall-{w}"), "w").write("0")
+        env.wall[w] = 0
+        env.set_wall(w)
     if os.path.exists(env.quiet_file):
         os.unlink(env.quiet_file)
 
-def random_sequence(env, seed):
+def dump_double(env, seed, rows):
+    """frames within +-1.5 s of every double-owner window, relative to the first one"""
+    f = owner_frames(rows)
+    w = WINDOW_MS * 1_000_000
+    hits = [ta for ta in f["A"] if any(abs(tb - ta) < w for tb in f["B"])]
+    if not hits:
+        return
+    t0 = hits[0]
+    with open(os.path.join(env.out, f"seed-{seed}-double.txt"), "w") as fh:
+        fh.write(f"first double at +0; frames within -2.0 s .. +1.0 s, ms relative, port kind\n")
+        last = None
+        for t, p, k in rows:
+            if t0 - 2_000_000_000 <= t <= t0 + 1_000_000_000:
+                line = (p, k)
+                if k == "X":
+                    continue
+                if line == last and k in ("D",):
+                    continue  # collapse runs of data frames: print only the first of a run per port
+                fh.write(f"{(t - t0) / 1e6:10.1f} {p} {k}\n")
+                last = line
+
+def random_sequence(env, seed, kinds=None):
     rnd = random.Random(seed)
     wmode = rnd.random()
     want = {"a": 1, "b": 1} if wmode < 0.7 else ({"a": 1, "b": 0} if wmode < 0.85 else {"a": 0, "b": 1})
@@ -355,7 +385,7 @@ def random_sequence(env, seed):
     time.sleep(rnd.uniform(2.5, 4.5))
     log = []
     for _ in range(rnd.randint(3, 6)):
-        kind = rnd.choice(["stop", "kill", "cut", "wan", "quiet", "wall", "fault", "wantflip"])
+        kind = rnd.choice(kinds or ["stop", "kill", "cut", "wan", "quiet", "wall", "fault", "wantflip"])
         w = rnd.choice("ab")
         d = rnd.uniform(0.15, 3.0)
         log.append(f"{kind}:{w}:{d:.2f}")
@@ -386,7 +416,7 @@ def random_sequence(env, seed):
         elif kind == "wall":
             j = rnd.choice([-1, 1]) * rnd.randint(2, 7200)
             env.wall[w] += j
-            open(os.path.join(env.dir, f"wall-{w}"), "w").write(str(env.wall[w] * 1000))
+            env.set_wall(w)
             log[-1] += f":{j}s"
         elif kind == "fault":
             env.ctl(w, "fault", 1); time.sleep(d + 0.5); env.ctl(w, "fault", 0)
@@ -396,15 +426,22 @@ def random_sequence(env, seed):
             env.ctl("a", "want", vb); env.ctl("b", "want", va)
         time.sleep(rnd.uniform(0.3, 2.0))
     heal(env)
-    time.sleep(8.0)
+    time.sleep(12.0)
     final = open_set(env)
     rows = env.stop_sniffer()
     env.stop_all()
+    dbl = double_events(rows)
+    if dbl:
+        dump_double(env, seed, rows)
+    if os.environ.get("HG_KEEP") or len(final) != 1 or dbl:
+        # keep the evidence of every sequence that did not end with one owner
+        for w in "ab":
+            shutil.copy(os.path.join(env.dir, f"gate-{w}.log"), os.path.join(env.out, f"seed-{seed}-gate-{w}.log"))
     return {"seed": seed, "faults": log, "double_events": double_events(rows), "final_open": final,
             "single_owner_at_end": len(final) == 1, "min_handover_gap_ms": min_gap_ms(rows),
             "owner_frames": {p: sum(1 for t, q, k in rows if q == p and k in ("D", "O")) for p in "AB"}}
 
-def run_random(binpath, out, seeds, workers, tagbase):
+def run_random(binpath, out, seeds, workers, tagbase, kinds=None):
     results, lock = [], threading.Lock()
     todo = list(seeds)
     def worker(i):
@@ -419,7 +456,7 @@ def run_random(binpath, out, seeds, workers, tagbase):
                         return
                     seed = todo.pop(0)
                 try:
-                    r = random_sequence(env, seed)
+                    r = random_sequence(env, seed, kinds)
                 except Exception as e:  # a harness failure is reported, not hidden
                     r = {"seed": seed, "error": repr(e), "double_events": None}
                     env.stop_all()
@@ -444,11 +481,12 @@ def main():
     ap.add_argument("--n", type=int, default=20)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--tag", default="hg")
+    ap.add_argument("--kinds", default="", help="comma list restricting the random fault kinds")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     rnd = random.Random(a.seed)
     if a.mode == "random":
-        res = run_random(a.bin, a.out, range(a.seed, a.seed + a.n), a.workers, a.tag)
+        res = run_random(a.bin, a.out, range(a.seed, a.seed + a.n), a.workers, a.tag, [k for k in a.kinds.split(',') if k] or None)
         summary = {"sequences": len(res), "errors": sum(1 for r in res if "error" in r),
                    "double_owner_events": sum(r.get("double_events") or 0 for r in res),
                    "sequences_with_double": [r["seed"] for r in res if r.get("double_events")],
