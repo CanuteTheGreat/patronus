@@ -12,26 +12,57 @@
 # HWSIM_STALE_MIN. The default wait (65 min) is longer than the stale limit (60 min) on purpose: a waiter must outlast
 # the longest legitimate holder (the Wi-Fi job, 60 min limit) or a leaked lock, otherwise it fails a green tree red
 # (xbss-hwsim 2026-11-19 gave up after 20 min).
+# Waiters take the lock in the order they arrived: every waiter first creates a ticket network `<lock>-q-<ns time>-<pid>` and only the lowest
+# ticket may try to create the lock. A plain spin lock let later arrivals overtake: run 11246 (2026-12-27) started its xbss job at 04:08 PT, three
+# later jobs of the same push got the lock one after the other (band steering, active steering, per-device credentials: 6 + 22 + 13 min) and it gave
+# up after 65 min with only "another run still holds the lock". Tickets of waiters that are gone (their job container no longer exists, or older than
+# the longest wait plus 10 min) are removed by whoever looks. On a refusal the reason names the holder, its age, the queue and the hwsim containers.
+# HWSIM_WAIT_S / HWSIM_POLL_S override the 65 min / 15 s (unit test).
+hwsim_queue() { # prints the ticket names in arrival order
+  ${HWSIM_DOCKER:-docker} network ls --format '{{.Name}}' 2>/dev/null | grep -E "^${HWSIM_LOCK_NAME:-patronus-hwsim-lock}-q-[0-9]+-[0-9]+$" | sort; }
+hwsim_queue_prune() { # LONGEST_WAIT_S
+  _d=${HWSIM_DOCKER:-docker}; for _t in $(hwsim_queue); do
+    [ "$_t" = "${_q:-}" ] && continue
+    _i=$($_d network inspect -f '{{index .Labels "patronus.hwsim-holder"}} {{index .Labels "patronus.hwsim-lock"}}' "$_t" 2>/dev/null) || continue
+    _h=${_i%% *}; _ts=${_i#* }
+    case "$_h" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+      if [ "$_h" != "$(hostname)" ] && ! $_d container inspect "$_h" >/dev/null 2>&1; then echo "removing the queue ticket $_t of the dead job container $_h"; $_d network rm "$_t" >/dev/null 2>&1; continue; fi;; esac
+    if [ -n "$_ts" ] && [ "$_ts" -gt 0 ] 2>/dev/null && [ $(( $(date +%s) - _ts )) -gt $(( $1 + 600 )) ]; then
+      echo "removing the stale queue ticket $_t"; $_d network rm "$_t" >/dev/null 2>&1; fi; done; }
+hwsim_lock_why() { # what is in the way, for the refusal
+  _d=${HWSIM_DOCKER:-docker}; _n=${HWSIM_LOCK_NAME:-patronus-hwsim-lock}
+  _i=$($_d network inspect -f '{{index .Labels "patronus.hwsim-holder"}} {{index .Labels "patronus.hwsim-lock"}}' "$_n" 2>/dev/null) || _i="? 0"
+  _h=${_i%% *}; _ts=${_i#* }; _age="?"; [ "$_ts" -gt 0 ] 2>/dev/null && _age=$(( ($(date +%s) - _ts) / 60 ))
+  echo "holder: ${_h:-?} (a job container id, or a host name for a run started by hand), holding for $_age min; waiting in the queue: $(hwsim_queue | wc -l); hwsim containers on this host: $($_d ps --format '{{.Names}}' 2>/dev/null | grep -E '(^|-)hwsim-[0-9]+$' | tr '\n' ' ')"; }
 hwsim_lock_take() {
   _d=${HWSIM_DOCKER:-docker}; _n=${HWSIM_LOCK_NAME:-patronus-hwsim-lock}
-  _stale=$(( ${HWSIM_STALE_MIN:-60} * 60 )); _wait=$(( ${HWSIM_WAIT_MIN:-65} * 60 )); _t0=$(date +%s)
-  while ! $_d network create --label "patronus.hwsim-lock=$(date +%s)" --label "patronus.hwsim-holder=$(hostname)" "$_n" >/dev/null 2>&1; do
-    # one inspect gives the lock's id, holder and age together; removal is by ID, so a lock that a racing waiter re-created
-    # under the same name (a different network id) is never removed by a waiter that judged the OLD one dead (run 10550:
-    # two jobs both removed a dead lock and both "held" it, one loaded the module under the other, which then waited 65 min)
-    _i=$($_d network inspect -f '{{.Id}} {{index .Labels "patronus.hwsim-holder"}} {{index .Labels "patronus.hwsim-lock"}}' "$_n" 2>/dev/null) || { continue; }
-    _id=${_i%% *}; _r=${_i#* }; _h=${_r%% *}; _ts=${_r#* }
-    case "$_h" in
-      [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
-        if [ "$_h" != "$(hostname)" ] && ! $_d container inspect "$_h" >/dev/null 2>&1; then
-          echo "removing the mac80211_hwsim lock of the dead job container $_h"; $_d network rm "$_id" >/dev/null 2>&1; continue; fi;;
-    esac
-    if [ -n "$_ts" ] && [ "$_ts" -gt 0 ] 2>/dev/null && [ $(( $(date +%s) - _ts )) -gt "$_stale" ]; then
-      echo "removing the stale mac80211_hwsim lock ($(( ($(date +%s) - _ts) / 60 )) min old)"; $_d network rm "$_id" >/dev/null 2>&1; continue; fi
-    [ $(( $(date +%s) - _t0 )) -gt "$_wait" ] && { echo "another mac80211_hwsim run still holds the host lock $_n after $((_wait / 60)) min: refusing"; return 1; }
-    echo "another mac80211_hwsim run holds the host lock: waiting"; sleep 15
-  done
-  HWSIM_LOCK_HELD=1; }
+  _stale=$(( ${HWSIM_STALE_MIN:-60} * 60 )); _wait=${HWSIM_WAIT_S:-$(( ${HWSIM_WAIT_MIN:-65} * 60 ))}; _poll=${HWSIM_POLL_S:-15}; _t0=$(date +%s)
+  _q="${_n}-q-$(date +%s%N)-$$"
+  $_d network create --label "patronus.hwsim-lock=$(date +%s)" --label "patronus.hwsim-holder=$(hostname)" "$_q" >/dev/null 2>&1 || _q=
+  while :; do
+    hwsim_queue_prune "$_wait"
+    _head=$(hwsim_queue | head -1) || _head=
+    if [ -z "$_q" ] || [ -z "$_head" ] || [ "$_head" = "$_q" ]; then
+      if $_d network create --label "patronus.hwsim-lock=$(date +%s)" --label "patronus.hwsim-holder=$(hostname)" "$_n" >/dev/null 2>&1; then
+        [ -n "$_q" ] && $_d network rm "$_q" >/dev/null 2>&1; HWSIM_LOCK_HELD=1; return 0; fi
+      # one inspect gives the lock's id, holder and age together; removal is by ID, so a lock that a racing waiter re-created
+      # under the same name (a different network id) is never removed by a waiter that judged the OLD one dead (run 10550:
+      # two jobs both removed a dead lock and both "held" it, one loaded the module under the other, which then waited 65 min)
+      _i=$($_d network inspect -f '{{.Id}} {{index .Labels "patronus.hwsim-holder"}} {{index .Labels "patronus.hwsim-lock"}}' "$_n" 2>/dev/null) || { continue; }
+      _id=${_i%% *}; _r=${_i#* }; _h=${_r%% *}; _ts=${_r#* }
+      case "$_h" in
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+          if [ "$_h" != "$(hostname)" ] && ! $_d container inspect "$_h" >/dev/null 2>&1; then
+            echo "removing the mac80211_hwsim lock of the dead job container $_h"; $_d network rm "$_id" >/dev/null 2>&1; continue; fi;;
+      esac
+      if [ -n "$_ts" ] && [ "$_ts" -gt 0 ] 2>/dev/null && [ $(( $(date +%s) - _ts )) -gt "$_stale" ]; then
+        echo "removing the stale mac80211_hwsim lock ($(( ($(date +%s) - _ts) / 60 )) min old)"; $_d network rm "$_id" >/dev/null 2>&1; continue; fi
+    fi
+    if [ $(( $(date +%s) - _t0 )) -gt "$_wait" ]; then
+      [ -n "$_q" ] && $_d network rm "$_q" >/dev/null 2>&1
+      echo "::error::another mac80211_hwsim run still holds the host lock $_n after $((_wait / 60)) min: refusing. $(hwsim_lock_why)"; return 1; fi
+    echo "waiting for the mac80211_hwsim host lock (queue place $(hwsim_queue | grep -n -x -F "${_q:-none}" | cut -d: -f1 | head -1 | sed 's/^$/-/') of $(hwsim_queue | wc -l)); $(hwsim_lock_why)"; sleep "$_poll"
+  done; }
 hwsim_lock_drop() {
   [ "${HWSIM_LOCK_HELD:-}" = 1 ] || return 0
   ${HWSIM_DOCKER:-docker} network rm "${HWSIM_LOCK_NAME:-patronus-hwsim-lock}" >/dev/null 2>&1; HWSIM_LOCK_HELD=; }

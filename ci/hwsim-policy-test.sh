@@ -45,6 +45,33 @@ HWSIM_RECHECK_S=0 FAKE_LOG=$FL HWSIM_DOCKER=$FD bash -c "set -euo pipefail; . ci
 if [ "$(cat "$FL")" = "RM bandsteer-hwsim-153" ]; then echo "ok - orphaned scenario container removed, fresh and unrelated ones kept"
 else echo "FAIL - orphan reaping: got '$(cat "$FL")'"; fails=$((fails + 1)); fi
 rm -f "$FD" "$FL"
+# the host lock: first come, first served, and a refusal names its reason. Stateful fake docker (networks = files).
+FS=$(mktemp -d); mkdir -p "$FS/net"; FD=$FS/docker; cat > "$FD" <<'F'
+#!/bin/bash
+N=$FAKE_STATE/net
+case "$1 $2" in
+  "network create") shift 2; h=; ts=; while [ "$1" = --label ]; do case "$2" in patronus.hwsim-holder=*) h=${2#*=};; patronus.hwsim-lock=*) ts=${2#*=};; esac; shift 2; done
+    [ -e "$N/$1" ] && exit 1; echo "$h $ts" > "$N/$1";;
+  "network inspect") [ -e "$N/${@: -1}" ] || exit 1; case "$4" in *.Id*) echo "${@: -1} $(cat "$N/${@: -1}")";; *) cat "$N/${@: -1}";; esac;;
+  "network rm") rm -f "$N/$3";;
+  "network ls") ls "$N";;
+  "container inspect") exit 1;;
+esac
+F
+chmod +x "$FD"; export FAKE_STATE=$FS HWSIM_DOCKER=$FD HWSIM_POLL_S=0.2
+echo "somebody $(date +%s)" > "$FS/net/patronus-hwsim-lock"
+tk() { bash -c ". ci/hwsim-lock.sh; hwsim_lock_take >/dev/null; echo $1 >> $FS/order; sleep 1; hwsim_lock_drop" & }
+tk B; for _ in $(seq 50); do [ "$(ls "$FS/net" | grep -c -- '-q-')" -ge 1 ] && break; sleep 0.1; done
+tk C; for _ in $(seq 50); do [ "$(ls "$FS/net" | grep -c -- '-q-')" -ge 2 ] && break; sleep 0.1; done
+rm -f "$FS/net/patronus-hwsim-lock"; wait
+if [ "$(tr '\n' ' ' < "$FS/order")" = "B C " ] && [ -z "$(ls "$FS/net")" ]; then echo "ok - waiters get the host lock in the order they arrived; no ticket or lock is left"
+else echo "FAIL - lock order: '$(tr '\n' ' ' < "$FS/order")' left: $(ls "$FS/net" | tr '\n' ' ')"; fails=$((fails + 1)); fi
+echo "somebody $(( $(date +%s) - 125 * 60 + 5400 ))" > "$FS/net/patronus-hwsim-lock"
+out=$(HWSIM_WAIT_S=1 bash -c ". ci/hwsim-lock.sh; hwsim_lock_take" 2>&1) && rc=0 || rc=$?
+if [ "$rc" = 1 ] && grep -F '::error::another mac80211_hwsim run still holds' <<<"$out" >/dev/null && grep -F 'holder: somebody' <<<"$out" >/dev/null && [ -z "$(ls "$FS/net" | grep -- '-q-' || true)" ]; then echo "ok - a refusal names the holder, its age and the queue, and leaves no ticket"
+else echo "FAIL - refusal: rc=$rc"; echo "$out" | sed 's/^/    /'; fails=$((fails + 1)); fi
+unset HWSIM_DOCKER HWSIM_POLL_S FAKE_STATE; rm -rf "$FS"
+rm -f "$FL"
 rm -f "$LM" "$NM"
 [ "$fails" = 0 ] || { echo "$fails hwsim policy test(s) failed"; exit 1; }
 echo "PASS hwsim-policy-test"
