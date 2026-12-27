@@ -114,3 +114,6 @@ THIRD-PARTY-LICENSES.txt.gz
 !gentoo/live-iso/common/tests/fixtures/profiles/generic-xfce/secrets/wifi.psk
 !gentoo/live-iso/common/tests/fixtures/profiles/generic-kde/secrets/
 !gentoo/live-iso/common/tests/fixtures/profiles/generic-kde/secrets/wifi.psk
+
+# generated per image build (ci-run.sh): the list of changes the image contains
+gentoo/live-iso/common/overlay/usr/share/live-installer/IMAGE-CHANGES.txt

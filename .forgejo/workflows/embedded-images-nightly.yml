@@ -1,7 +1,8 @@
 name: Embedded images nightly (router/AP firmware + tier images)
 
-# THE nightly build of every full router/AP firmware image of this repo (Ron 2026-12-07: "Patronus should get the same once per day cycle", same rule as
-# the live ISOs in live-iso-nightly.yml). One scheduled run builds main HEAD for ALL image variants:
+# THE build of every full router/AP firmware image of this repo, now ONCE A WEEK (Ron 2026-12-26: changes are collected, one build of the set per week, like
+# the live ISOs in live-iso-nightly.yml; before: once a day since 2026-12-07). A firmware image carries the whole program, so there is no package path for it:
+# a trial image of ONE sha for an AP rollout is still one dispatch away (see ON DEMAND). One scheduled run builds main HEAD for ALL image variants:
 #   ax1800-openrc  ax1800-systemd   GL-AX1800 (IPQ6018 aarch64) AP image: userland + assemble (release-signed) + NAND budget + QEMU gate + boot rollback gate
 #   slate-nor                        GL-AR750S / NOR tier (MIPS BE): router rootfs for OpenRC + systemd, release-signed, flash budget
 # Pushes, branches, train branches and PRs never start an image build. They get the cheap guards instead: embedded-aarch64.yml / embedded-router-guards.yml
@@ -17,7 +18,7 @@ name: Embedded images nightly (router/AP firmware + tier images)
 # progress (output, files, container CPU) for ISO_STALL_MIN minutes; there is no wall-clock cap of our own.
 on:
   schedule:
-    - cron: '45 10 * * *'
+    - cron: '45 21 * * 2'   # TUESDAY ONLY (Ron 2026-12-26: collected changes, one build of the set per week; after the ISO build at 20:17 UTC)
   workflow_dispatch:
     inputs:
       only:

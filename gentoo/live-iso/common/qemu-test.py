@@ -883,6 +883,15 @@ def ssh(port, key, cmd, extra=(), timeout=40):
         return 255, "timeout"
 
 
+def binhost_up_from_host(url="https://binhost.errant.solutions/ctg-binhost.asc"):
+    """the host that runs the test can reach the binhost (else an online package test is not decidable and only the structure is checked)"""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=20) as r:
+            return 200 <= r.status < 300
+    except Exception:
+        return False
+
+
 def ssh_put(port, key, local, remote, timeout=120):
     """copy a local file to the guest over the test's ssh session (stdin -> cat), for fixtures too large for a command line"""
     args = ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=10", "-o", "LogLevel=ERROR", "-p", str(port)]
@@ -1327,14 +1336,14 @@ class Runner:
         slot = (lambda n: f",addr=0x{0x10 + n:x}") if fault == "rename" and ARCH == "x86_64" else (lambda n: "")
         if a.project == "horcrux":
             ip = self.guest_ip(installed)
-            args += ["-netdev", f"user,id=n0,hostfwd=tcp:{FWD_BIND}:{FWD_WEB}-{ip}:{self.P['port']},hostfwd=tcp:{FWD_BIND}:{FWD_SSH}-{ip}:22",
+            args += ["-netdev", f"user,id=n0{self.restrict()},hostfwd=tcp:{FWD_BIND}:{FWD_WEB}-{ip}:{self.P['port']},hostfwd=tcp:{FWD_BIND}:{FWD_SSH}-{ip}:22",
                      "-device", f"{nic},netdev=n0,mac=52:54:00:00:00:01{slot(1)}"]
         else:
             # n0 = WAN (QEMU user net, DHCP), n1 = LAN (own user net; the firewall's LAN address is static)
             wan = f"hostfwd=tcp:{FWD_BIND}:{FWD_WAN}-10.0.2.15:{self.P['port']},hostfwd=tcp:{FWD_BIND}:{FWD_SSH + 1}-10.0.2.15:22"
             # swap: the two cables exchanged (the WAN card now sits on the LAN network and the other way round)
             d0, d1 = ("n1", "n0") if fault == "swap" else ("n0", "n1")
-            args += ["-netdev", f"user,id=n0,{wan}", "-device", f"{nic},netdev={d0},mac=52:54:00:00:00:01{slot(1)}",
+            args += ["-netdev", f"user,id=n0{self.restrict()},{wan}", "-device", f"{nic},netdev={d0},mac=52:54:00:00:00:01{slot(1)}",
                      "-netdev", f"user,id=n1,net=10.77.0.0/24,host=10.77.0.2,hostfwd=tcp:{FWD_BIND}:{FWD_WEB}-{a.lan_ip}:{self.P['port']},hostfwd=tcp:{FWD_BIND}:{FWD_SSH}-{a.lan_ip}:22",
                      "-device", f"{nic},netdev={d1},mac=52:54:00:00:00:02{slot(2)}"]
         if getattr(self, "tpm_ctrl", None):
@@ -2957,6 +2966,51 @@ sync
             self.step("secure-boot-zfs-module-signed-and-loaded", "ZFSMOD=2" in o, flat)
         self.step("secure-boot-machine-key-configured", "machine.key" in o and "machine.der" in o, flat)
 
+    def restrict(self):
+        """`,restrict=on` on the guest's outside network unless --packages online: the guest can not reach the internet (hostfwd still works), so the
+        installer's package update runs its OFFLINE path in every present flow (duration and results as before, plus the offline message on the last screen)"""
+        return "" if getattr(self.a, "packages", "offline") == "online" else ",restrict=on"
+
+    def packages_checks(self):
+        """--packages online: what a user gets. The installed system must have today's packages: the installer's own update (package-update.json) or, for an
+        image whose installer predates the stage, one binary-only emerge in the guest; then nothing is pending, nothing was compiled."""
+        a = self.a
+        G = lambda cmd, t=900: ssh(FWD_SSH, self.key, cmd, timeout=int(T(t)))
+        rc, out = G("cat /var/lib/live-installer/package-update.json 2>/dev/null; echo; cat /usr/share/live-installer/IMAGE-CHANGES.txt 2>/dev/null | head -3", 60)
+        try:
+            res = json.loads(out.split("\n\n")[0].strip() or "{}")
+        except ValueError:
+            res = {}
+        st = res.get("status", "")
+        reach = binhost_up_from_host()
+        self.step("package-update-result-recorded", bool(st) or not a.require_installer_update, f"status={st or 'absent (image predates the update stage)'} packages={res.get('packages', '-')} installed={res.get('installed_version', '-')}")
+        if a.require_installer_update and reach:
+            self.step("installer-updated-packages", st in ("updated", "current"), f"status={st} reason={res.get('reason', '')[:120]}")
+        upd = ["emerge", "--update", "--newuse", "--changed-use", "--deep", "--with-bdeps=n", "--usepkgonly", "--getbinpkg", "--binpkg-respect-use=y", "--quiet-build=y", "--ask=n", "--color=n", "@world"]
+        if st not in ("updated", "current"):
+            # the first online boot of an image without the installer stage: configuration packages first, then @world, binary only
+            cfg = "for p in sys-apps/horcrux-repo-config sys-apps/horcrux-core sys-apps/horcrux-autoupdate; do portageq has_version / $p && emerge --oneshot --update --usepkgonly --getbinpkg --quiet-build=y --ask=n --color=n $p; done; "
+            G("rm -f /var/tmp/pf-fallback.done; nohup sh -c '(emerge-webrsync -q || true); " + cfg + " ".join(upd) + " > /var/tmp/pf-fallback.log 2>&1; echo $? > /var/tmp/pf-fallback.done' >/dev/null 2>&1 &", 60)
+            out = ""; rc = 255
+            for _ in range(int(T(3600)) // 20):         # an updated openssh restarts sshd: poll with fresh sessions, tolerate a dropped one
+                time.sleep(20)
+                r, o = G("cat /var/tmp/pf-fallback.done 2>/dev/null && tail -15 /var/tmp/pf-fallback.log", 60)
+                if r == 0 and o.strip():
+                    rc = int(o.split()[0]) if o.split()[0].isdigit() else 1; out = o; break
+            self.step("update-binary-only-ok", rc == 0 and "!!!" not in out, out.strip()[-160:].replace("\n", " | "))
+        rc, out = G("emerge -p --update --newuse --changed-use --deep --with-bdeps=n --usepkgonly --getbinpkg --binpkg-respect-use=y --color=n @world 2>&1 | grep -E '^\\[(binary|ebuild)' | head -5; echo END", 900)
+        pend_all = [l for l in out.splitlines() if l.startswith("[")]
+        # a NEW SLOT of a package whose newer slot is installed (python 3.13 beside 3.14, pulled only by a binary built for both targets) is no old software:
+        # every installed package is at its newest version. It is reported, and the next ordinary update adds it; it is not "pending" in the sense of this check.
+        slot_only = [l for l in pend_all if re.match(r"\[binary\s+N\w*S", l)]
+        pend = [l for l in pend_all if l not in slot_only]
+        if pend:        # say WHY it is pending (the reverse dependency), so a red run can be read from the log alone
+            rc, why = G("emerge -pvt --update --newuse --changed-use --deep --with-bdeps=n --usepkgonly --getbinpkg --binpkg-respect-use=y --color=n @world 2>&1 | head -40; "
+                        "echo ---; emerge -p --depclean --color=n 2>&1 | tail -3; echo ---; portageq envvar PYTHON_TARGETS PYTHON_SINGLE_TARGET", 900)
+            print("PENDING-WHY\n" + why, flush=True)
+        self.step("no-package-pending-today", not pend, ("pending: " + " ; ".join(pend[:3])) if pend else "newest binary packages of the track are installed" + (f" (only new slots beside installed ones: {len(slot_only)}: {slot_only[0][:90]})" if slot_only else ""))
+        self.step("no-source-build", not any(l.startswith("[ebuild") for l in pend), "binary packages only")
+
     def ssh_checks(self):
         a = self.a
         end = time.time() + T(90)
@@ -2984,17 +3038,19 @@ sync
                 self.step("ssh-root-password-login-refused", not ok and "Permission denied" in r.stderr, (r.stdout + r.stderr).strip()[-100:])
         else:
             print("[SKIP] sshpass not installed: the password attempt itself was not made (offered auth methods were checked)")
-        rc, out = ssh(FWD_SSH, self.key, "echo KEYLOGIN-OK; sshd -T 2>/dev/null | grep -Ei '^(permitrootlogin|passwordauthentication) '; hostname; cat /etc/timezone; findmnt -no FSTYPE /; id -u")
+        rc, out = ssh(FWD_SSH, self.key, "echo KEYLOGIN-OK; sshd -T 2>/dev/null | grep -Ei '^(permitrootlogin|passwordauthentication) '; hostname; (cat /etc/timezone 2>/dev/null; readlink -f /etc/localtime); findmnt -no FSTYPE /; id -u")
         flat = out.strip().replace("\n", " | ")[:220]
         self.step("ssh-key-login-accepted", rc == 0 and "KEYLOGIN-OK" in out, flat)
         ssh(FWD_SSH, self.key, HOLD_UPDATER)   # no cron-started update under the remaining (slow, TCG) gates
+        if a.packages == "online":
+            self.packages_checks()
         if SECURE_BOOT == "mok":
             self.secure_boot_checks()
         HG.admin_tools_gate(lambda cmd, timeout=60: ssh(FWD_SSH, self.key, cmd, timeout=int(T(timeout))), self.step)
         HG.editor_defaults_gate(lambda cmd, timeout=60: ssh(FWD_SSH, self.key, cmd, timeout=int(T(timeout))), self.step)
         if getattr(self, "P", {}).get("web_user"):
             # the installer-created administrator: in the portage group, runs equery + eix itself (owner 2026-11-17)
-            HG.portage_group_gate(lambda cmd, timeout=90: ssh(FWD_SSH, self.key, cmd, timeout=int(T(timeout))), self.step, self.P["web_user"], wait=int(T(300)))
+            HG.portage_group_gate(lambda cmd, timeout=90: ssh(FWD_SSH, self.key, cmd, timeout=int(T(timeout))), self.step, self.P["web_user"], wait=int(T(300)), offline=bool(self.restrict()))
         HG.docker_forward_gate(lambda cmd, timeout=60: ssh(FWD_SSH, self.key, cmd, timeout=int(T(timeout))), self.step, slow=SLOW)
         HG.vm_scope_gate(lambda cmd, timeout=60: ssh(FWD_SSH, self.key, cmd, timeout=int(T(timeout))), self.step, slow=SLOW)
         UG.gate(lambda cmd, timeout=60: ssh(FWD_SSH, self.key, cmd, timeout=int(T(timeout))), self.step, HG.b64)
@@ -3226,6 +3282,11 @@ def main():
     ap.add_argument("--secure-boot", choices=["off", "mok", "nokey"], default="off",
                     help="UEFI Secure Boot: mok = ON with the ISO's certificate enrolled in MokList (installer + installed system must boot), "
                          "nokey = ON with nothing enrolled (use secureboot-test.py for that case); needs the .ms OVMF/AAVMF build + virt-fw-vars")
+    ap.add_argument("--packages", choices=["offline", "online"], default="offline",
+                    help="offline (default): the guest's user network is restricted (no way out; the host forwards still work), so the installer's package update says 'no network' and every present flow proves the offline install; "
+                         "online: the guest can reach the binhost and packages_checks() proves the installed system has today's packages")
+    ap.add_argument("--require-installer-update", action="store_true",
+                    help="online only: the INSTALLER itself must have updated the packages (package-update.json status updated|current). Without it an image whose installer predates the update stage is brought current by a binary-only emerge in the guest (what the first online boot does)")
     ap.add_argument("--init", choices=init_cmds.INITS, default="openrc", help="init system of the image under test (its INIT, common/image-name.sh): selects the service checks run in the guest")
     args = ap.parse_args()
     ARCH = args.arch
