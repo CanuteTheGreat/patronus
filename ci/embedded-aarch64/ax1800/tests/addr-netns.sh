@@ -6,7 +6,8 @@ D=$(cd "$(dirname "$0")/.." && pwd); S=$D/overlay/usr/libexec/patronus/ap-addr
 pass=0 fail=0; ok() { echo "PASS: $1"; pass=$((pass + 1)); }; no() { echo "FAIL: $1"; fail=$((fail + 1)); }
 ip netns add rtg-addr 2>/dev/null || { echo "SKIP: no network namespaces"; exit 0; }
 T=$(mktemp -d); trap 'ip netns del rtg-addr; rm -rf "$T"' EXIT
-X() { ip netns exec rtg-addr "$@"; }
+# /run/systemd hidden: on a systemd host the trial would be handed to the HOST systemd (outside the namespace) instead of setsid
+X() { ip netns exec rtg-addr unshare -m sh -c 'mount -t tmpfs t /run/systemd 2>/dev/null; exec "$@"' sh "$@"; }
 X ip link add br-lan type bridge; X ip link set br-lan up; X ip addr add 192.0.2.10/24 dev br-lan; X ip route add default via 192.0.2.1
 E="AP_ENV=$T/ap.env AP_ADDR_RUN=$T/run AP_ADDR_TMP=$T"
 echo "AP_ADDR=192.0.2.10/24 AP_GW=192.0.2.1 AP_DNS=192.0.2.1" > "$T/ap.env.addr-prev"
