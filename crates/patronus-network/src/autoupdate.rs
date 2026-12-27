@@ -2276,6 +2276,9 @@ impl<'a> Engine<'a> {
     /// failure may be exactly that its service would not start: restoring the files must not leave it down).
     fn restart_services_with(&self, also_stopped: bool) -> Vec<String> {
         if self.boot {
+            // nothing runs yet, but systemd has already read the unit files of this start: after a rollback it must read the old ones
+            // again, or the services start from the definitions of the version that was just taken back
+            let _ = self.services().reload_definitions();
             return Vec::new();
         }
         let mgr = self.services();
