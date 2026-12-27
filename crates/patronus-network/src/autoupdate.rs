@@ -3057,11 +3057,21 @@ exit 0
         let hc = health::cfg_from_store(&self.store).await;
         let window = Duration::from_secs(env_num("PATRONUS_AU_CONFIRM_SECS", 300u64));
         let t0 = std::time::Instant::now();
+        // healthy right after the start is not enough (a fault that shows 20 seconds later, a port that goes down after the
+        // boot apply): the measurements have to stay good for the settle time, one after the other
+        let gap = self.tune.health_gap.as_secs().max(1);
+        let need = if self.tune.health_gap.is_zero() {
+            1
+        } else {
+            env_num("PATRONUS_AU_SETTLE_SECS", 90u64).div_ceil(gap).max(1)
+        };
+        let mut good = 0u64;
         let mut regs;
         loop {
             let (_after, r) = self.health_after(&hc, &t.journal.health_before);
             regs = r;
-            if regs.is_empty() || t0.elapsed() >= window {
+            good = if regs.is_empty() { good + 1 } else { 0 };
+            if good >= need || t0.elapsed() >= window {
                 break;
             }
             (self.sleep)(self.tune.health_gap);
