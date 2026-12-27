@@ -130,7 +130,7 @@ guest bash -s < "$repo/ci/upgrade-path/seed-settings.sh"
 guest 'sync'
 settings "$work/before.settings"
 grep -q 'upgrade-qa-block' "$work/before.settings"
-grep -q '^update.channel=testing$' "$work/before.settings"
+grep -q '^update.channel=daily$' "$work/before.settings"
 check 'baseline saved an admin-edited patronus.toml, a firewall rule, a static route and a store setting'
 capture "$work/before"
 guest 'nft -s list table inet patronus' > "$work/before.nft"
@@ -149,6 +149,12 @@ done
 guest 'NOCOLOR=true emerge --color=n --pretend --verbose --update --deep --newuse --with-bdeps=y --getbinpkg @world' \
     > "$work/plan.log" 2>&1
 ! grep -Eq '\[blocks|masked or don.t exist|changes are necessary' "$work/plan.log" || {
+    {
+        echo '::group::why Portage cannot resolve @world (plan.log head, track masks, visible Patronus versions)'
+        head -n 40 "$work/plan.log"
+        guest 'cd /etc/portage && for f in package.mask/* package.unmask/* package.accept_keywords/*; do [ -f "$f" ] && { echo "== $f"; cat "$f"; }; done; echo "== visible:"; portageq best_visible / net-firewall/patronus; ls /var/db/repos/patronus/net-firewall/patronus' 2>&1 | head -80
+        echo '::endgroup::'
+    } >&2
     echo '@world requires manual package resolution' >&2; exit 1;
 }
 # BINHOST LAG vs REAL FAILURE. The overlay is synced the moment overlay-sync publishes it, the binhost gains its binary
