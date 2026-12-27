@@ -1,6 +1,6 @@
 # UEFI Secure Boot
 
-Secure Boot works with the x86_64 ISO and installed x86_64 systems, at no cost: the boot chain is signed with our
+Secure Boot works with the x86_64 and aarch64 ISOs and the systems installed from them, at no cost: the boot chain is signed with our
 own key, and you enroll our public certificate **once**, on the first boot, through MokManager (the standard Linux "Machine
 Owner Key" screen, the same one Ubuntu, Fedora and openSUSE use for extra keys). After that, Secure Boot stays ON.
 
@@ -89,8 +89,9 @@ Microsoft keys enrolled, Secure Boot enforcing):
   test asserts SB is enabled inside the guest, the ESP holds the shim chain, the signed ZFS modules loaded, and the machine
   key is configured.
 
-An x86_64 publish run fails if the ISO carries no signed chain. arm64 uses the same chain (shimaa64, grubaa64); its images are
-signed when the kernel image is an EFI binary and the gates run in the aarch64 CI, but arm64 Secure Boot is not proven yet.
+A publish run fails if the ISO carries no signed chain. x86_64 uses shim x64 and arm64 the same chain (shimaa64, grubaa64); both are tested in
+QEMU with Secure Boot firmware (OVMF for x86_64, AAVMF for aarch64, the aarch64 one under emulation), and the published daily images of
+2026-12-26 passed all 22 checks of `secureboot-test.py` and the installed-system check on both. Neither has been tried on real hardware.
 riscv64 has no Microsoft-signed shim and stays unsigned.
 
 ## Key custody

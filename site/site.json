@@ -24,7 +24,7 @@
   "No certificate manager and no ACME client; remote syslog forwarding fails.",
   "No stable release yet (0.x versions only), and no release-to-release upgrade and rollback test of an installed appliance.",
   "In progress, not merged: a security suite (managed IDS rule sets, DNS filtering catalog, brute-force bans, a LAN scan, CVE exposure of the router's own packages), captive portal, reverse proxy with ACME certificates.",
-  "Secure Boot is not supported.",
+  "Secure Boot works on x86_64 and aarch64 after a one-time key enrollment, but it has only been tested in virtual machines, not on real hardware.",
   "aarch64 ISOs are tested under QEMU emulation; Wi-Fi is proven on simulated radios, and real radios depend on their drivers.",
   "The automated security audit in the repo is not an independent review."
  ],
