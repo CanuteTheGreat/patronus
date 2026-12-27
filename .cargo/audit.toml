@@ -59,6 +59,12 @@ ignore = [
                          # curve25519-dalek >=5.1.0 (breaking, pulled via ed25519/x25519-dalek and
                          # ssh/rustls chains) - deferred to a CI-verifiable dependency pass; remove
                          # this entry when bumped.
+    "RUSTSEC-2026-0724", # zbus 3.15.2 (published 2026-12-26) - an unknown D-Bus header field stops the
+                         # connection reader (local DoS). Only reachable via patronus-secrets' OPTIONAL
+                         # `system-keyring` feature (keyring 2.3 -> secret-service 3 -> zbus 3); no crate
+                         # enables it (default = memory-store), so no shipped binary links zbus. Fix is
+                         # zbus >=6.9, i.e. a keyring major bump with a new secret-service backend that
+                         # cannot be build-verified in a CI-fix commit; remove with that bump.
 ]
 
 # Unmaintained-crate warnings (not vulnerabilities) for transitive deps we
