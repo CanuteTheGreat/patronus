@@ -9,11 +9,12 @@ Rivals compared: pfSense CE 2.9.2, pfSense Plus 26.10, OPNsense Community 26.7.1
 
 | Status | Functions |
 |---|---|
-| works | 193 |
+| works | 202 |
 | partial | 248 |
 | broken | 26 |
-| missing | 219 |
+| missing | 209 |
 | unproven | 1 |
+| tested (one row, FW-061) | 1 |
 | not-applicable | 16 |
 | **all** | **703** |
 

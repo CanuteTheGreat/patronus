@@ -37,7 +37,17 @@ Each of these was shown working on the installed image in the audit:
 * **Certificates**: there is no certificate authority manager, no certificate create/import/renew, and no ACME (Let's Encrypt) client. The web UI certificate is set by two file paths.
 * **Multi-WAN**: policy routing by gateway group is partial, replies to inbound connections on the second WAN leave through the default WAN, and there is no per-gateway DNS.
 * **PPPoE** exists but was not run against a real PPPoE server.
-* **pfSense/OPNsense configuration import**: not there. (Only an OpenWrt import exists.)
+* **pfSense/OPNsense configuration import**: not in the audited image. Since the audit it exists: `patronus import-pfsense` / `import-opnsense` (dry run by default) bring in interfaces, aliases, rules and NAT, and report what they skipped (for example an OPNsense port forward without an external port). Shown on an installed image, not on the audited one.
+
+## Closed since the audit (tested on installed images, OpenRC and systemd)
+
+These were found missing in the audit and are now in the code, each with an installed-image test on a daily image plus the changed binaries. They reach users with the next daily image. The audit counts above are not changed; the function ledger ([FEATURE-PARITY.md](FEATURE-PARITY.md)) is.
+
+* **Cron jobs**: page, API and CLI; one managed crontab; cronie is a named component.
+* **Custom DHCP options**: codes such as 43, 66, 67, 119 and 252 are sent in the form dnsmasq accepts and were seen on the wire.
+* **FQDN aliases**: host names in host aliases are resolved periodically.
+* **pfSense/OPNsense config.xml import**: see above.
+* **NIC offload settings**: per-interface checksum/TSO/LRO toggles through ethtool. Only partly closed: the IPv6 allow toggle of the same pfSense page is not covered.
 
 ## In progress, not merged
 
