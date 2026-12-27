@@ -303,6 +303,11 @@ that are not finished are listed separately under
   as nobody or root) in the web UI, the API or `patronus cron`; jobs are
   written to one managed /etc/cron.d file, a bad schedule is refused with the
   field named, and they survive a reboot. [C1777]
+- Firewall rules have an address family for ICMP too: a "block ping" rule
+  covers IPv4 and IPv6 unless you pick one, ICMP types have plain names (ping,
+  ping reply), a blocking rule never touches neighbour discovery or the error
+  messages, and ICMP rules made before the update stay IPv4 only (shown as
+  such, with an offer to add IPv6). [C5120]
 - Backup and restore: export the whole configuration and import it onto the
   same box or a replacement; an import that does not apply is reverted.
   [C8]
