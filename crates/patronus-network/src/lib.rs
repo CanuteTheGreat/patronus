@@ -35,6 +35,7 @@ pub mod lan;
 pub mod linkstate;
 pub mod netconf;
 pub mod nic_names;
+pub mod offload;
 pub mod overlay;
 pub mod relay;
 pub mod routes;

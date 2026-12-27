@@ -205,6 +205,7 @@ pub fn all() -> Vec<Arc<dyn Svc>> {
     #[cfg(feature = "dynamic-routing")]
     v.push(Arc::new(crate::frr::FrrSvc));
     v.push(Arc::new(crate::wol::WolSvc));
+    v.push(Arc::new(crate::offload::OffloadSvc));
     v.push(Arc::new(crate::v6follow::V6FollowSvc));
     #[cfg(feature = "guest")]
     v.push(Arc::new(crate::guest::GuestSvc));
@@ -301,6 +302,7 @@ pub const SVC_TABLES: &[&str] = &[
     "frr_bgp_networks",
     "frr_ospf_interfaces",
     "wol_hosts",
+    "nic_offload",
     "edge_endpoints",
     "edge_subnets",
     "guest_vouchers",

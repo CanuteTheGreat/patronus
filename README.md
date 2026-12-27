@@ -358,6 +358,11 @@ that are not finished are listed separately under
   preferred and deprecate the other one (an uplink with no delegation can
   masquerade the LAN's private prefix instead, NAT66), so hosts keep working
   IPv6 on either line. [C1900]
+- NIC offload: checksum, TSO, GSO, GRO, LRO and VLAN offload of a network card
+  can be switched on or off per interface (page, API and `patronus offload`);
+  the card's fixed features and unknown names are refused, one failing feature
+  does not stop the others, and the setting is applied at boot and again after
+  a driver reset. [C2850]
 - Updates and power: the System page checks and applies updates through
   Portage as background jobs, and reboots or powers off the box. [C41]
 - Syslog (USE=syslog): forward the system log to remote collectors (UDP or
