@@ -392,6 +392,15 @@ pub struct FirewallRule {
     pub schedule: String,
     /// ipv4 | ipv6 | any
     pub ip_version: String,
+    /// "IPv4 + IPv6" | "IPv4 only" | "IPv6 only" (the list shows this)
+    #[serde(default)]
+    pub family_display: String,
+    /// ICMP rules: ping | ping-reply | any
+    #[serde(default)]
+    pub icmp_type: String,
+    /// An IPv4-only ICMP rule the page offers to extend to IPv6.
+    #[serde(default)]
+    pub can_add_ipv6: bool,
     /// Policy routing: gateway or gateway group this traffic is sent
     /// through ("" = the default route).
     #[serde(default)]

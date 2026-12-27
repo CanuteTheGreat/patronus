@@ -434,8 +434,9 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 ("icmp", "type") | ("icmpv6", "type") => {
-                    // an echo request is the only ICMP a probe can be
-                    if p.proto == "icmp" || p.proto == "icmpv6" {
+                    // an echo request is the only ICMP a probe can be; `icmp type` is IPv4's,
+                    // `icmpv6 type` IPv6's (a rule for one never decides a packet of the other)
+                    if p.proto == proto {
                         Some(V::Str("echo-request".into()))
                     } else {
                         None
@@ -1339,6 +1340,69 @@ mod tests {
         v.push(json!({"rule": {"family":"inet","table":"patronus","chain":"input","comment":"Default: ping answers unless a rule says otherwise",
             "expr":[l4("icmp"), echo, {"accept":null}]}}));
         json!({"nftables": v})
+    }
+
+    /// What `render_filter_rule` writes for one ICMP rule without a family: one nft rule per
+    /// family (`meta nfproto`, then `icmp type` or `icmpv6 type`).
+    fn ping_both_families_doc() -> Value {
+        let nfp = |f: &str| m(json!({"meta": {"key": "nfproto"}}), json!(f));
+        let ty = |proto: &str| {
+            m(
+                json!({"payload": {"protocol": proto, "field": "type"}}),
+                json!("echo-request"),
+            )
+        };
+        json!({"nftables": [
+            {"chain": {"family":"inet","table":"patronus","name":"input","type":"filter","hook":"input","prio":0,"policy":"drop"}},
+            {"rule": {"family":"inet","table":"patronus","chain":"input","comment":"block ping #r5",
+                "expr":[iif("eth1"), nfp("ipv4"), ty("icmp"), {"counter":{"packets":0,"bytes":0}}, {"drop":null}]}},
+            {"rule": {"family":"inet","table":"patronus","chain":"input","comment":"block ping #r5",
+                "expr":[iif("eth1"), nfp("ipv6"), ty("icmpv6"), {"counter":{"packets":0,"bytes":0}}, {"drop":null}]}},
+            {"rule": {"family":"inet","table":"patronus","chain":"input","comment":"Default: ping answers unless a rule says otherwise",
+                "expr":[ty("icmp"), {"accept":null}]}},
+            {"rule": {"family":"inet","table":"patronus","chain":"input","comment":"Default: ping answers unless a rule says otherwise",
+                "expr":[ty("icmpv6"), {"accept":null}]}},
+        ]})
+    }
+
+    #[test]
+    fn a_ping_block_for_both_families_decides_an_ipv4_and_an_ipv6_ping_each() {
+        let rs = Ruleset::parse(&ping_both_families_doc());
+        for (src, dst, proto) in [
+            ("192.168.1.50", "192.168.1.1", "icmp"),
+            ("2001:db8:1::50", "2001:db8:1::1", "icmpv6"),
+        ] {
+            let t = trace(&rs, &FakeEnv, &probe(src, dst, proto, 0, "eth1"));
+            assert_eq!(t.verdict, Verdict::Drop, "{proto}: {t:?}");
+            assert_eq!(t.decided_by.id, Some(5), "{proto}");
+        }
+        // from another interface the default accept answers both
+        for (src, dst, proto) in [
+            ("192.168.1.50", "192.168.1.1", "icmp"),
+            ("2001:db8:1::50", "2001:db8:1::1", "icmpv6"),
+        ] {
+            let t = trace(&rs, &FakeEnv, &probe(src, dst, proto, 0, "eth0"));
+            assert_eq!(t.verdict, Verdict::Accept, "{proto}: {t:?}");
+        }
+    }
+
+    #[test]
+    fn an_ipv4_only_ping_block_does_not_decide_an_ipv6_ping() {
+        let mut v = ping_both_families_doc();
+        v["nftables"].as_array_mut().unwrap().remove(2); // the IPv6 half
+        let rs = Ruleset::parse(&v);
+        let t = trace(
+            &rs,
+            &FakeEnv,
+            &probe("192.168.1.50", "192.168.1.1", "icmp", 0, "eth1"),
+        );
+        assert_eq!(t.verdict, Verdict::Drop, "{t:?}");
+        let t = trace(
+            &rs,
+            &FakeEnv,
+            &probe("2001:db8:1::50", "2001:db8:1::1", "icmpv6", 0, "eth1"),
+        );
+        assert_eq!(t.verdict, Verdict::Accept, "{t:?}");
     }
 
     #[test]

@@ -395,6 +395,47 @@ fn l4_match(
     Ok(out)
 }
 
+/// The ICMP part of a filter rule for one family. `ty` is a plain name from
+/// `patronus_core::types::ICMP_TYPES` (`None`/"any" = every message). A rule that blocks (drop,
+/// reject) and names no type never touches the messages the network needs to work: errors,
+/// path-MTU, neighbour and router discovery, MLD (`ICMP4_ESSENTIAL`, `ICMP6_ESSENTIAL`).
+fn icmp_match(ty: Option<&str>, fam: Option<IpVersion>, blocks: bool) -> Result<Vec<String>> {
+    let v6 = fam == Some(IpVersion::V6);
+    let ty = ty.map(str::trim).filter(|t| !t.is_empty() && *t != "any");
+    if let Some(name) = ty {
+        let Some((_, t4, t6)) = patronus_core::types::ICMP_TYPES
+            .iter()
+            .find(|(n, _, _)| *n == name)
+        else {
+            let names: Vec<&str> = patronus_core::types::ICMP_TYPES
+                .iter()
+                .map(|(n, _, _)| *n)
+                .collect();
+            return Err(Error::Firewall(format!(
+                "Invalid ICMP type {name:?} ({}, or any)",
+                names.join(", ")
+            )));
+        };
+        return Ok(vec![if v6 {
+            format!("icmpv6 type {t6}")
+        } else {
+            format!("icmp type {t4}")
+        }]);
+    }
+    let mut out = vec![format!(
+        "meta l4proto {}",
+        if v6 { "ipv6-icmp" } else { "icmp" }
+    )];
+    if blocks {
+        out.push(if v6 {
+            format!("icmpv6 type != {{ {ICMP6_ESSENTIAL} }}")
+        } else {
+            format!("icmp type != {{ {ICMP4_ESSENTIAL} }}")
+        });
+    }
+    Ok(out)
+}
+
 fn iface_expr(kw: &str, v: Option<&String>, what: &str) -> Result<Option<String>> {
     let Some(iface) = v else { return Ok(None) };
     if iface.eq_ignore_ascii_case("any") || iface.eq_ignore_ascii_case("all") {
@@ -495,7 +536,18 @@ pub fn render_filter_rule(rule: &FirewallRule, aliases: &AliasMap) -> Result<Vec
     let src = parse_addr("source", rule.source.as_ref(), aliases, what)?;
     let dst = parse_addr("destination", rule.destination.as_ref(), aliases, what)?;
     let mut lines = Vec::new();
-    for fam in families(&[&src, &dst], rule.ip_version, what)? {
+    let mut fams = families(&[&src, &dst], rule.ip_version, what)?;
+    if rule.protocol == Some(Protocol::Icmp) && fams == [None] {
+        // ICMP and ICMPv6 are two protocols: a rule that names no family and no address means
+        // BOTH, one nft rule each (`meta l4proto icmp` alone would only ever match IPv4)
+        fams = vec![Some(IpVersion::V4), Some(IpVersion::V6)];
+    }
+    if rule.icmp_type.is_some() && rule.protocol != Some(Protocol::Icmp) {
+        return Err(Error::Firewall(
+            "Invalid rule: an ICMP type needs protocol icmp".to_string(),
+        ));
+    }
+    for fam in fams {
         let mut parts: Vec<String> = Vec::new();
         parts.extend(iin.clone());
         parts.extend(iout.clone());
@@ -506,13 +558,26 @@ pub fn render_filter_rule(rule: &FirewallRule, aliases: &AliasMap) -> Result<Vec
         }
         parts.extend(s);
         parts.extend(d);
-        parts.extend(l4_match(
-            rule.protocol.as_ref(),
-            rule.sport.as_ref(),
-            rule.dport.as_ref(),
-            fam,
-            aliases,
-        )?);
+        if rule.protocol == Some(Protocol::Icmp) {
+            if rule.sport.is_some() || rule.dport.is_some() {
+                return Err(Error::Firewall(
+                    "Invalid rule: a port match needs protocol tcp or udp".to_string(),
+                ));
+            }
+            parts.extend(icmp_match(
+                rule.icmp_type.as_deref(),
+                fam,
+                matches!(rule.action, FirewallAction::Drop | FirewallAction::Reject),
+            )?);
+        } else {
+            parts.extend(l4_match(
+                rule.protocol.as_ref(),
+                rule.sport.as_ref(),
+                rule.dport.as_ref(),
+                fam,
+                aliases,
+            )?);
+        }
         if rule.log {
             let tag = match rule.id {
                 Some(id) => format!("patronus[{id}] {}: ", rule.action),
@@ -1391,6 +1456,139 @@ mod render_contract_tests {
         assert_eq!(
             port_expr(&PortSpec::Range(80, 90), &none(), "rule").unwrap(),
             "80-90"
+        );
+    }
+
+    fn icmp_rule(action: FirewallAction, fam: Option<IpVersion>, ty: Option<&str>) -> FirewallRule {
+        let mut r = FirewallRule::new("r".into(), ChainType::Input, action);
+        r.protocol = Some(Protocol::Icmp);
+        r.interface_in = Some("eth1".into());
+        r.ip_version = fam;
+        r.icmp_type = ty.map(str::to_string);
+        r
+    }
+
+    #[test]
+    fn a_ping_rule_without_family_covers_icmp_and_icmpv6() {
+        let r = icmp_rule(FirewallAction::Drop, None, Some("ping"));
+        let l = render_filter_rule(&r, &none()).unwrap();
+        assert_eq!(l.len(), 2, "{l:?}");
+        assert!(
+            l[0].contains("meta nfproto ipv4 icmp type echo-request drop"),
+            "{}",
+            l[0]
+        );
+        assert!(
+            l[1].contains("meta nfproto ipv6 icmpv6 type echo-request drop"),
+            "{}",
+            l[1]
+        );
+    }
+
+    #[test]
+    fn a_rule_pinned_to_one_family_stays_in_that_family() {
+        for (fam, want, other) in [
+            (IpVersion::V4, "icmp type echo-request", "icmpv6"),
+            (IpVersion::V6, "icmpv6 type echo-request", "icmp type"),
+        ] {
+            let l = render_filter_rule(
+                &icmp_rule(FirewallAction::Accept, Some(fam), Some("ping")),
+                &none(),
+            )
+            .unwrap();
+            assert_eq!(l.len(), 1, "{l:?}");
+            assert!(l[0].contains(want), "{}", l[0]);
+            assert!(!l[0].contains(other), "{}", l[0]);
+        }
+    }
+
+    #[test]
+    fn a_blocking_icmp_rule_without_a_type_never_blocks_what_the_network_needs() {
+        for action in [FirewallAction::Drop, FirewallAction::Reject] {
+            let l = render_filter_rule(&icmp_rule(action, None, None), &none()).unwrap();
+            assert_eq!(l.len(), 2, "{l:?}");
+            for need in [
+                "destination-unreachable",
+                "time-exceeded",
+                "parameter-problem",
+            ] {
+                assert!(
+                    l[0].contains(&format!("icmp type != {{ {ICMP4_ESSENTIAL} }}"))
+                        && l[0].contains(need),
+                    "{}",
+                    l[0]
+                );
+            }
+            for need in [
+                "packet-too-big",
+                "nd-neighbor-solicit",
+                "nd-neighbor-advert",
+                "nd-router-solicit",
+                "nd-router-advert",
+            ] {
+                assert!(
+                    l[1].contains("icmpv6 type != {") && l[1].contains(need),
+                    "{}",
+                    l[1]
+                );
+            }
+        }
+        // an accept rule has nothing to protect
+        let l =
+            render_filter_rule(&icmp_rule(FirewallAction::Accept, None, None), &none()).unwrap();
+        assert!(l.iter().all(|x| !x.contains("!=")), "{l:?}");
+    }
+
+    #[test]
+    fn rules_without_addresses_for_tcp_udp_or_any_protocol_are_one_rule_for_both_families() {
+        for proto in [Some(Protocol::Tcp), Some(Protocol::Udp)] {
+            let mut r = FirewallRule::new("r".into(), ChainType::Input, FirewallAction::Drop);
+            r.protocol = proto;
+            r.dport = Some(PortSpec::Single(7001));
+            let l = render_filter_rule(&r, &none()).unwrap();
+            assert_eq!(l.len(), 1, "{l:?}");
+            assert!(
+                !l[0].contains("nfproto") && !l[0].contains("ip saddr") && !l[0].contains("ip6"),
+                "{}",
+                l[0]
+            );
+        }
+        let l = render_filter_rule(
+            &FirewallRule::new("r".into(), ChainType::Input, FirewallAction::Drop),
+            &none(),
+        )
+        .unwrap();
+        assert_eq!(l.len(), 1, "{l:?}");
+    }
+
+    #[test]
+    fn icmp_type_needs_icmp_and_a_known_name() {
+        let mut r = icmp_rule(FirewallAction::Drop, None, Some("ping"));
+        r.protocol = Some(Protocol::Tcp);
+        assert!(render_filter_rule(&r, &none()).is_err());
+        assert!(render_filter_rule(
+            &icmp_rule(FirewallAction::Drop, None, Some("nd-neighbor-advert")),
+            &none()
+        )
+        .is_err());
+        let l = render_filter_rule(
+            &icmp_rule(FirewallAction::Drop, None, Some("ping-reply")),
+            &none(),
+        )
+        .unwrap();
+        assert!(l[0].contains("echo-reply") && l[1].contains("echo-reply"));
+    }
+
+    #[test]
+    fn an_ipv6_literal_in_an_icmp_rule_selects_icmpv6_by_itself() {
+        let mut r = icmp_rule(FirewallAction::Drop, None, Some("ping"));
+        r.source = Some("fd77::/64".into());
+        let l = render_filter_rule(&r, &none()).unwrap();
+        assert_eq!(l.len(), 1);
+        assert!(
+            l[0].contains("ip6 saddr fd77::/64") && l[0].contains("icmpv6 type echo-request"),
+            "{}",
+            l[0]
         );
     }
 

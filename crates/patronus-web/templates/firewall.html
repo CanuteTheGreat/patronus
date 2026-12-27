@@ -118,7 +118,7 @@
                 <td>{{ rule.source }}</td>
                 <td>{{ rule.destination }}</td>
                 <td>{{ rule.port }}</td>
-                <td>{{ rule.ip_version }}</td>
+                <td>{{ rule.family_display }}{% if rule.protocol == "icmp" && rule.icmp_type != "any" %}<div class="rule-desc">{{ rule.icmp_type }}</div>{% endif %}{% if rule.can_add_ipv6 && rule.origin != "system" %}<div class="rule-desc">ICMP is two protocols: this rule does not cover ICMPv6. <button class="btn btn-secondary btn-sm" data-act="add-ipv6" onclick="addIpv6({{ rule.id }})">Also IPv6</button></div>{% endif %}</td>
                 <td>{% if rule.log %}yes{% endif %}</td>
                 <td>{{ rule.schedule }}{% if !rule.gateway.is_empty() %}<br><span class="badge info" title="Policy routing: matching traffic leaves through this gateway">via {{ rule.gateway }}</span>{% endif %}</td>
             </tr>
@@ -171,7 +171,13 @@
                     <label>Protocol
                         <select name="protocol">
                             <option value="any">any</option><option value="tcp">TCP</option>
-                            <option value="udp">UDP</option><option value="icmp">ICMP</option>
+                            <option value="udp">UDP</option><option value="icmp">ICMP (ping and friends; IPv4 and IPv6 as chosen under IP version)</option>
+                        </select></label>
+                    <label title="ICMP rules: ping = echo request (IPv4 and ICMPv6 alike). A blocking rule never touches neighbour discovery, router discovery, packet-too-big or the error messages.">ICMP type
+                        <select name="icmp_type">
+                            <option value="any">any (except what the network needs)</option>
+                            <option value="ping">ping (echo request)</option>
+                            <option value="ping-reply">ping reply (echo reply)</option>
                         </select></label>
                     <label>Source <input name="source" value="any" list="host-alias-list" placeholder="any, 10.0.0.0/8, 2001:db8::/32, $alias"></label>
                     <label>Destination <input name="destination" value="any" list="host-alias-list"></label>
@@ -708,11 +714,20 @@ function filterRules() {
     document.getElementById('rule-filter-count').textContent = q ? shown + ' of ' + total + ' rules' : '';
 }
 
+// An IPv4-only ICMP rule (made so, or by an older version): extend it to both families.
+async function addIpv6(id) {
+    try {
+        const r = await api('GET', '/firewall/rules/' + id);
+        await api('PUT', '/firewall/rules/' + id, Object.assign(ruleBody(r), { ip_version: 'any' }));
+        location.reload();
+    } catch (e) { flash(e.message, false); }
+}
+
 function ruleBody(r) {
     return {
         name: r.name, action: r.action, chain: r.chain, interface: r.interface,
         interface_out: r.chain === 'forward' ? r.interface_out : null,
-        ip_version: r.ip_version, protocol: r.protocol, source: r.source, destination: r.destination, port: r.port,
+        ip_version: r.ip_version, icmp_type: r.protocol === 'icmp' ? r.icmp_type : null, protocol: r.protocol, source: r.source, destination: r.destination, port: r.port,
         schedule: r.schedule || null, description: r.description, gateway: r.gateway || null,
         log: r.log, enabled: r.enabled,
     };
@@ -754,7 +769,7 @@ function ruleBody(r) {
     return {
         name: r.name, action: r.action, chain: r.chain, interface: r.interface,
         interface_out: r.chain === 'forward' ? r.interface_out : null,
-        ip_version: r.ip_version, protocol: r.protocol, source: r.source, destination: r.destination, port: r.port,
+        ip_version: r.ip_version, icmp_type: r.protocol === 'icmp' ? r.icmp_type : null, protocol: r.protocol, source: r.source, destination: r.destination, port: r.port,
         schedule: r.schedule || null, description: r.description, gateway: r.gateway || null,
         log: r.log, enabled: r.enabled,
     };
@@ -789,7 +804,7 @@ async function editRule(id) {
         f.elements['id'].value = r.id; f.elements['name'].value = r.name; f.elements['action'].value = r.action.toLowerCase();
         f.elements['chain'].value = r.chain; ifaceSet(f.elements['interface'], r.interface); f.elements['interface_out'].value = r.interface_out;
         f.elements['direction'].value = r.direction || 'in';
-        f.elements['ip_version'].value = r.ip_version; f.elements['protocol'].value = r.protocol; f.elements['source'].value = r.source;
+        f.elements['ip_version'].value = r.ip_version; f.elements['protocol'].value = r.protocol; f.elements['icmp_type'].value = r.icmp_type || 'any'; f.elements['source'].value = r.source;
         f.elements['destination'].value = r.destination; f.elements['port'].value = r.port; f.elements['schedule'].value = r.schedule;
         f.elements['gateway'].value = r.gateway || '';
         f.elements['description'].value = r.description; f.elements['log'].checked = r.log; f.elements['enabled'].checked = r.enabled;
@@ -808,6 +823,7 @@ function saveRule(ev) {
         interface: ifaceGet(f.elements['interface']), direction: f.elements['direction'].value,
         interface_out: f.elements['chain'].value === 'forward' && f.elements['direction'].value === 'in' ? f.elements['interface_out'].value : null,
         ip_version: f.elements['ip_version'].value, protocol: f.elements['protocol'].value,
+        icmp_type: f.elements['protocol'].value === 'icmp' ? f.elements['icmp_type'].value : null,
         source: f.elements['source'].value, destination: f.elements['destination'].value, port: f.elements['port'].value,
         schedule: f.elements['schedule'].value || null, description: f.elements['description'].value,
         gateway: f.elements['gateway'].value || null,

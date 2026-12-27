@@ -407,6 +407,7 @@ mod wg {
             log: false,
             schedule: None,
             ip_version: Some("ipv4".into()),
+            icmp_type: None,
             gateway: None,
             before: None,
             expires_in: None,
@@ -1420,6 +1421,9 @@ mod tests {
             log: false,
             schedule: String::new(),
             ip_version: String::new(),
+            family_display: String::new(),
+            icmp_type: String::new(),
+            can_add_ipv6: false,
             direction: String::new(),
             gateway: String::new(),
         };

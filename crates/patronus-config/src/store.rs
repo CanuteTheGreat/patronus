@@ -377,8 +377,8 @@ impl ConfigStore {
             "INSERT INTO firewall_rules
              (id, name, enabled, chain, action, source, destination, protocol, sport, dport,
               interface_in, interface_out, comment, priority, origin, created_at, updated_at,
-              log, schedule, ip_version, gateway, match_either)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              log, schedule, ip_version, gateway, match_either, icmp_type)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(rule.id.map(|i| i as i64))
         .bind(&rule.name)
@@ -402,6 +402,7 @@ impl ConfigStore {
         .bind(rule.ip_version.map(|v| v.to_string()))
         .bind(&rule.gateway)
         .bind(rule.either as i32)
+        .bind(&rule.icmp_type)
         .execute(self.pool()?)
         .await
         .map_err(db_err("Failed to save firewall rule"))?;
@@ -485,7 +486,7 @@ impl ConfigStore {
             "UPDATE firewall_rules SET name = ?, enabled = ?, chain = ?, action = ?, source = ?,
                  destination = ?, protocol = ?, sport = ?, dport = ?, interface_in = ?,
                  interface_out = ?, comment = ?, updated_at = ?, log = ?, schedule = ?,
-                 ip_version = ?, gateway = ?, match_either = ?
+                 ip_version = ?, gateway = ?, match_either = ?, icmp_type = ?
              WHERE id = ?",
         )
         .bind(&rule.name)
@@ -506,6 +507,7 @@ impl ConfigStore {
         .bind(rule.ip_version.map(|v| v.to_string()))
         .bind(&rule.gateway)
         .bind(rule.either as i32)
+        .bind(&rule.icmp_type)
         .bind(id as i64)
         .execute(self.pool()?)
         .await
@@ -538,7 +540,7 @@ impl ConfigStore {
         let rows = sqlx::query(
             "SELECT id, name, enabled, chain, action, source, destination, protocol,
                     sport, dport, interface_in, interface_out, comment, origin,
-                    log, schedule, ip_version, gateway, match_either
+                    log, schedule, ip_version, gateway, match_either, icmp_type
              FROM firewall_rules
              ORDER BY priority ASC, id ASC",
         )
@@ -588,6 +590,7 @@ impl ConfigStore {
                     schedule: row.get("schedule"),
                     gateway: row.get("gateway"),
                     either: row.get::<i32, _>("match_either") != 0,
+                    icmp_type: row.get("icmp_type"),
                     // An unknown family must not load as "both families"
                     // (that would widen an accept rule): fail closed.
                     ip_version: match row.get::<Option<String>, _>("ip_version").as_deref() {
@@ -1191,6 +1194,22 @@ impl ConfigStore {
             .await
             .map_err(db_err("keep device keys"))?;
         }
+        // A document written before ICMP rules had a family (no `icmp_type` column in its rows):
+        // its ICMP rules without a family meant IPv4 only (see migration 0127). Keep that.
+        let old_rules = tables
+            .get("firewall_rules")
+            .and_then(|r| r.as_array())
+            .is_some_and(|rows| {
+                rows.iter()
+                    .filter_map(|r| r.as_object())
+                    .any(|o| !o.is_empty() && !o.contains_key("icmp_type"))
+            });
+        if old_rules {
+            sqlx::query(PIN_OLD_ICMP_RULES_SQL)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err("keep old ICMP rules IPv4 only"))?;
+        }
         tx.commit().await.map_err(db_err("commit import"))?;
         // An import replaces every table, `lan_settings` with them: a document written
         // without the wizard marker (`config import`, HA sync, an older export) would
@@ -1331,6 +1350,13 @@ fn parse_port(
         }),
     }
 }
+
+/// ICMP rules that named no family and no IPv6/alias address were IPv4-only before ICMP rules
+/// had a family choice; they stay so (migration 0127, and documents exported before it).
+const PIN_OLD_ICMP_RULES_SQL: &str = "UPDATE firewall_rules SET ip_version = 'ipv4'
+     WHERE protocol = 'icmp' AND ip_version IS NULL
+       AND COALESCE(source, '') NOT LIKE '%:%' AND COALESCE(source, '') NOT LIKE '$%'
+       AND COALESCE(destination, '') NOT LIKE '%:%' AND COALESCE(destination, '') NOT LIKE '$%'";
 
 /// Same for protocols: an unknown protocol is an error, never "all".
 fn parse_protocol(id: i64, s: Option<String>) -> Result<Option<Protocol>> {
@@ -1545,6 +1571,106 @@ mod tests {
         assert_eq!(back.protocol, Some(Protocol::All));
         assert_eq!(back.sport, Some(PortSpec::Range(1024, 2048)));
         assert_eq!(back.dport, Some(PortSpec::Multiple(vec![22, 8443])));
+    }
+
+    /// A raw rules row as an older version stored it: no icmp_type, no family.
+    async fn raw_rule(
+        s: &ConfigStore,
+        name: &str,
+        proto: &str,
+        source: Option<&str>,
+        fam: Option<&str>,
+    ) {
+        sqlx::query(
+            "INSERT INTO firewall_rules (name, chain, action, protocol, source, ip_version, created_at, updated_at, origin)
+             VALUES (?, 'input', 'accept', ?, ?, ?, 0, 0, 'user')",
+        )
+        .bind(name)
+        .bind(proto)
+        .bind(source)
+        .bind(fam)
+        .execute(s.pool().unwrap())
+        .await
+        .unwrap();
+    }
+
+    async fn family_of(s: &ConfigStore, name: &str) -> Option<IpVersion> {
+        s.load_firewall_rules()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.name == name)
+            .unwrap()
+            .ip_version
+    }
+
+    #[tokio::test]
+    async fn the_icmp_type_round_trips() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        let mut r = rule("ping");
+        r.protocol = Some(Protocol::Icmp);
+        r.dport = None;
+        r.icmp_type = Some("ping".into());
+        s.save_firewall_rule(&r).await.unwrap();
+        let got = s.load_firewall_rules().await.unwrap().remove(0);
+        assert_eq!(got.icmp_type.as_deref(), Some("ping"));
+        assert_eq!(got.ip_version, None, "no family stored = both");
+    }
+
+    #[tokio::test]
+    async fn the_migration_pins_old_icmp_rules_to_ipv4_and_leaves_the_rest() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        raw_rule(&s, "icmp-any", "icmp", None, None).await;
+        raw_rule(&s, "icmp-v4net", "icmp", Some("10.0.0.0/8"), None).await;
+        raw_rule(&s, "icmp-v6net", "icmp", Some("fd77::/64"), None).await;
+        raw_rule(&s, "icmp-alias", "icmp", Some("$kids"), None).await;
+        raw_rule(&s, "icmp-v6", "icmp", None, Some("ipv6")).await;
+        raw_rule(&s, "tcp-any", "tcp", None, None).await;
+        raw_rule(&s, "any-any", "all", None, None).await;
+        let sql = include_str!("../migrations/0127_b_icmp_family.sql");
+        let update = &sql[sql.find("UPDATE").unwrap()..];
+        sqlx::query(update)
+            .execute(s.pool().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(family_of(&s, "icmp-any").await, Some(IpVersion::V4));
+        assert_eq!(family_of(&s, "icmp-v4net").await, Some(IpVersion::V4));
+        assert_eq!(
+            family_of(&s, "icmp-v6net").await,
+            None,
+            "an IPv6 address already implies IPv6"
+        );
+        assert_eq!(
+            family_of(&s, "icmp-alias").await,
+            None,
+            "an alias rule already covered both"
+        );
+        assert_eq!(family_of(&s, "icmp-v6").await, Some(IpVersion::V6));
+        assert_eq!(
+            family_of(&s, "tcp-any").await,
+            None,
+            "tcp and udp already matched both families"
+        );
+        assert_eq!(family_of(&s, "any-any").await, None);
+    }
+
+    #[tokio::test]
+    async fn restoring_a_document_from_before_icmp_families_keeps_its_ipv4_only_rules() {
+        let src = ConfigStore::open_in_memory().await.unwrap();
+        raw_rule(&src, "old-ping", "icmp", None, None).await;
+        let mut doc = src.export_json().await.unwrap();
+        // what an older version wrote: rows without the icmp_type column
+        for row in doc["tables"]["firewall_rules"].as_array_mut().unwrap() {
+            row.as_object_mut().unwrap().remove("icmp_type");
+        }
+        let dst = ConfigStore::open_in_memory().await.unwrap();
+        dst.import_json(&doc).await.unwrap();
+        assert_eq!(family_of(&dst, "old-ping").await, Some(IpVersion::V4));
+        // a current document keeps "both" as written
+        let cur = src.export_json().await.unwrap();
+        let dst2 = ConfigStore::open_in_memory().await.unwrap();
+        dst2.import_json(&cur).await.unwrap();
+        assert_eq!(family_of(&dst2, "old-ping").await, None);
     }
 
     // --- tests added for surviving mutants (ci/mutants.sh baseline) ---

@@ -167,7 +167,18 @@ pub struct FirewallRule {
     /// the outbound interface of the packet.
     #[serde(default)]
     pub either: bool,
+    /// ICMP rules only: which message, by plain name (see [`ICMP_TYPES`]). `None` = every ICMP
+    /// message of the chosen family (the network-essential ones are never dropped by it).
+    #[serde(default)]
+    pub icmp_type: Option<String>,
 }
+
+/// The plain ICMP type names a rule can use, and what each means in IPv4 and in IPv6.
+/// (name, ICMP type, ICMPv6 type)
+pub const ICMP_TYPES: &[(&str, &str, &str)] = &[
+    ("ping", "echo-request", "echo-request"),
+    ("ping-reply", "echo-reply", "echo-reply"),
+];
 
 impl FirewallRule {
     pub fn new(name: String, chain: ChainType, action: FirewallAction) -> Self {
@@ -190,6 +201,7 @@ impl FirewallRule {
             ip_version: None,
             gateway: None,
             either: false,
+            icmp_type: None,
         }
     }
 }

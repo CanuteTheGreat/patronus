@@ -75,6 +75,10 @@ pub struct FirewallRule {
     /// `ipv4`, `ipv6` or `any` (default: implied by the addresses).
     #[serde(default)]
     pub ip_version: Option<String>,
+    /// ICMP rules: `ping` (echo request), `ping-reply` (echo reply) or `any` (every message except
+    /// the ones the network needs, which a drop/reject never touches).
+    #[serde(default)]
+    pub icmp_type: Option<String>,
     /// Policy routing: a gateway or gateway group (Routing page) that
     /// traffic this accept rule matches is sent through.
     #[serde(default)]
@@ -369,6 +373,7 @@ const RULE_FIELDS: &[&str] = &[
     "log",
     "schedule",
     "ip_version",
+    "icmp_type",
     "gateway",
     "before",
     "expires_in",
@@ -381,7 +386,6 @@ fn unsupported_option(key: &str) -> bool {
         "tcp_flags",
         "tcpflags",
         "flags",
-        "icmp_type",
         "icmptype",
         "icmp_code",
         "icmp6_type",
@@ -1415,6 +1419,7 @@ pub async fn allow_above(State(state): State<AppState>, Json(b): Json<AllowAbove
         log: false,
         schedule: None,
         ip_version: None,
+        icmp_type: None,
         gateway: None,
         before: Some(b.above),
         expires_in: b.expires_in.clone(),
@@ -1475,7 +1480,7 @@ mod strict_rule_tests {
     async fn options_patronus_cannot_enforce_are_refused_by_name() {
         for opt in [
             r#","tcp_flags":"syn""#,
-            r#","icmp_type":"echo-request""#,
+            r#","icmp_code":"3""#,
             r#","dscp":"cs1""#,
             r#","max_states":100"#,
             r#","state_type":"synproxy""#,

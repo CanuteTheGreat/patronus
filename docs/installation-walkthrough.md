@@ -552,6 +552,8 @@ patronus-cli firewall add-rule \
    - **Name:** Allow ICMP
    - **Action:** ACCEPT
    - **Protocol:** ICMP
+   - **IP version:** IPv4 + IPv6 (the default; ICMP and ICMPv6 are two protocols, the rule covers both)
+   - **ICMP type:** ping (echo request) to allow or block only ping; neighbour discovery and the error messages are never blocked by a blocking rule
 3. Click **Save**
 
 ### Apply Rules

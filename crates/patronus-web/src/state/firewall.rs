@@ -171,6 +171,17 @@ fn parse_protocol(s: &str) -> anyhow::Result<Option<Protocol>> {
     })
 }
 
+/// The ICMP message of a rule, by plain name (`patronus_core::types::ICMP_TYPES`); the protocol's
+/// own type names are accepted too. `None` = every message.
+fn parse_icmp_type(s: Option<&str>) -> anyhow::Result<Option<String>> {
+    Ok(match s.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("any") | Some("all") => None,
+        Some("ping" | "echo-request" | "echo" | "ping-request") => Some("ping".into()),
+        Some("ping-reply" | "pong" | "echo-reply") => Some("ping-reply".into()),
+        Some(o) => anyhow::bail!("Invalid icmp_type {o:?} (ping, ping-reply or any)"),
+    })
+}
+
 /// "80", "8000-8010", "22,443", "$alias", "any" -> PortSpec.
 fn parse_ports(port: &str) -> anyhow::Result<Option<PortSpec>> {
     let port = port.trim();
@@ -286,6 +297,25 @@ impl FirewallManager {
         rule: &ApiFirewallRule,
     ) -> anyhow::Result<CoreFirewallRule> {
         let protocol = parse_protocol(&rule.protocol)?;
+        // "icmpv6" names the IPv6 half by itself
+        let proto_v6 = matches!(
+            rule.protocol.trim().to_ascii_lowercase().as_str(),
+            "icmpv6" | "ipv6-icmp"
+        );
+        let mut ip_version = parse_ip_version(rule.ip_version.as_deref())?;
+        if proto_v6 {
+            match ip_version {
+                None => ip_version = Some(IpVersion::V6),
+                Some(IpVersion::V4) => {
+                    anyhow::bail!("Invalid rule: icmpv6 is IPv6, the rule says IPv4")
+                }
+                Some(IpVersion::V6) => {}
+            }
+        }
+        let icmp_type = parse_icmp_type(rule.icmp_type.as_deref())?;
+        if icmp_type.is_some() && protocol != Some(Protocol::Icmp) {
+            anyhow::bail!("Invalid rule: an ICMP type needs protocol icmp");
+        }
         let dport = parse_ports(&rule.port)?;
         if dport.is_some() && !matches!(protocol, Some(Protocol::Tcp | Protocol::Udp)) {
             anyhow::bail!("Invalid rule: a port needs protocol tcp or udp");
@@ -380,7 +410,8 @@ impl FirewallManager {
             comment: Some(rule.description.clone()).filter(|d| !d.is_empty()),
             log: rule.log,
             schedule,
-            ip_version: parse_ip_version(rule.ip_version.as_deref())?,
+            ip_version,
+            icmp_type,
             gateway: rule
                 .gateway
                 .as_deref()
@@ -512,6 +543,19 @@ impl FirewallManager {
                 .ip_version
                 .map(|v| v.to_string())
                 .unwrap_or_else(|| "any".into()),
+            family_display: match r.ip_version {
+                None => "IPv4 + IPv6",
+                Some(IpVersion::V4) => "IPv4 only",
+                Some(IpVersion::V6) => "IPv6 only",
+            }
+            .into(),
+            icmp_type: r.icmp_type.clone().unwrap_or_else(|| "any".into()),
+            // an ICMP rule that only covers IPv4 (made that way, or by an older version): the
+            // page offers "also IPv6" (never done by itself: it would widen an accept rule)
+            can_add_ipv6: r.protocol == Some(Protocol::Icmp)
+                && r.ip_version == Some(IpVersion::V4)
+                && !r.source.as_deref().is_some_and(|a| a.contains(':'))
+                && !r.destination.as_deref().is_some_and(|a| a.contains(':')),
         }
     }
 
@@ -1719,6 +1763,7 @@ mod tests {
             log: false,
             schedule: None,
             ip_version: None,
+            icmp_type: None,
             gateway: None,
             before: None,
             expires_in: None,
@@ -2170,6 +2215,85 @@ mod tests {
         assert!(FirewallManager::rule_to_core(None, &r).is_err());
         r.interface = "eth0\" accept #".into();
         assert!(FirewallManager::rule_to_core(None, &r).is_err());
+    }
+
+    #[test]
+    fn icmp_rules_take_a_family_and_a_plain_type_name() {
+        let mk = |proto: &str, fam: Option<&str>, ty: Option<&str>| {
+            let mut r = sample_rule("ping");
+            r.protocol = proto.into();
+            r.port = "any".into();
+            r.ip_version = fam.map(str::to_string);
+            r.icmp_type = ty.map(str::to_string);
+            FirewallManager::rule_to_core(None, &r)
+        };
+        // the page's defaults: family any, type any -> both families, every message
+        let c = mk("icmp", Some("any"), Some("any")).unwrap();
+        assert_eq!((c.ip_version, c.icmp_type), (None, None));
+        // plain names, and the protocol's own spelling of them
+        assert_eq!(
+            mk("icmp", None, Some("ping")).unwrap().icmp_type.as_deref(),
+            Some("ping")
+        );
+        assert_eq!(
+            mk("icmp", None, Some("echo-request"))
+                .unwrap()
+                .icmp_type
+                .as_deref(),
+            Some("ping")
+        );
+        assert_eq!(
+            mk("icmp", None, Some("pong")).unwrap().icmp_type.as_deref(),
+            Some("ping-reply")
+        );
+        // nothing else is silently widened to "all ICMP"
+        assert!(mk("icmp", None, Some("nd-neighbor-advert")).is_err());
+        assert!(mk("tcp", None, Some("ping")).is_err());
+        // "icmpv6" is IPv6 by itself, and contradicts "ipv4"
+        assert_eq!(
+            mk("icmpv6", None, None).unwrap().ip_version,
+            Some(IpVersion::V6)
+        );
+        assert!(mk("icmpv6", Some("ipv4"), None).is_err());
+    }
+
+    #[test]
+    fn the_list_says_which_family_an_icmp_rule_covers_and_offers_ipv6_for_an_ipv4_only_one() {
+        let mut r = CoreFirewallRule::new("p".into(), ChainType::Input, FirewallAction::Drop);
+        r.id = Some(3);
+        r.protocol = Some(Protocol::Icmp);
+        let show = |r: &CoreFirewallRule| FirewallManager::core_to_template(r, RuleOrigin::User);
+        let t = show(&r);
+        assert_eq!(
+            (
+                t.family_display.as_str(),
+                t.can_add_ipv6,
+                t.icmp_type.as_str()
+            ),
+            ("IPv4 + IPv6", false, "any")
+        );
+        r.ip_version = Some(IpVersion::V4);
+        r.icmp_type = Some("ping".into());
+        let t = show(&r);
+        assert_eq!(
+            (
+                t.family_display.as_str(),
+                t.can_add_ipv6,
+                t.icmp_type.as_str()
+            ),
+            ("IPv4 only", true, "ping")
+        );
+        r.source = Some("10.0.0.0/8".into());
+        assert!(
+            show(&r).can_add_ipv6,
+            "an IPv4 network does not stop the offer"
+        );
+        r.ip_version = Some(IpVersion::V6);
+        let t = show(&r);
+        assert_eq!(
+            (t.family_display.as_str(), t.can_add_ipv6),
+            ("IPv6 only", false)
+        );
     }
 
     #[tokio::test]

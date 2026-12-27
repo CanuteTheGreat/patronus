@@ -176,6 +176,7 @@ impl RuleGenerator {
                     ip_version: None,
                     gateway: None,
                     either: false,
+                    icmp_type: None,
                 })
             }
 
@@ -200,6 +201,7 @@ impl RuleGenerator {
                     ip_version: None,
                     gateway: None,
                     either: false,
+                    icmp_type: None,
                 })
             }
 
@@ -224,6 +226,7 @@ impl RuleGenerator {
                     ip_version: None,
                     gateway: None,
                     either: false,
+                    icmp_type: None,
                 })
             }
 
@@ -248,6 +251,7 @@ impl RuleGenerator {
                     ip_version: None,
                     gateway: None,
                     either: false,
+                    icmp_type: None,
                 })
             }
         }
@@ -405,6 +409,7 @@ impl RuleGenerator {
                 ip_version: None,
                 gateway: None,
                 either: false,
+                icmp_type: None,
             };
 
             let auto_rule = AutoRule {

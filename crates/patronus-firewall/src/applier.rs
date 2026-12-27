@@ -3333,7 +3333,7 @@ add rule inet patronus input iifname \"eth2\" accept\n";
                 .script,
         );
         assert!(
-            sc.contains("input meta nfproto ipv6 meta l4proto ipv6-icmp drop"),
+            sc.contains("input meta nfproto ipv6 meta l4proto ipv6-icmp icmpv6 type != { destination-unreachable, packet-too-big"),
             "{sc}"
         );
         let mut mixed = FirewallRule::new("mixed".into(), ChainType::Forward, FirewallAction::Drop);
