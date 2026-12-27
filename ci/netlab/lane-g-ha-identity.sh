@@ -91,7 +91,9 @@ owner_count() {
     for m in a b; do if has_addr $m 'inet 10.77.0.1/24'; then n=$((n + 1)); fi; done
     echo $n
 }
-start_member() { N "$1" keepalived -n -l -P -f "$work/ka-$1.conf" -p "$work/ka-$1.pid" -r "$work/ka-$1.vrrp" -b "$work/ka-$1.bfd" -c "$work/ka-$1.chk" >"$work/ka-$1.log" 2>&1 & }
+# keepalived 2.3.4 (the CI image) enters FAULT for good when it starts while the only link-local is still tentative
+ll_ready() { local o; o=$(N "$1" ip -6 addr show dev $BASE scope link 2>/dev/null) || return 1; [[ -n $o && $o != *tentative* ]]; }
+start_member() { wait_for 10 ll_ready "$1" || fail "$1: no usable link-local on $BASE (DAD did not finish)"; N "$1" keepalived -n -l -P -f "$work/ka-$1.conf" -p "$work/ka-$1.pid" -r "$work/ka-$1.vrrp" -b "$work/ka-$1.bfd" -c "$work/ka-$1.chk" >"$work/ka-$1.log" 2>&1 & }
 start_radvd() {
     wait_for 10 has_link "$1" hav6_$VRID || fail "$1: no hav6_$VRID"
     N "$1" radvd -n -u root -C "$work/radvd-$1.conf" -p "$work/radvd-$1.pid" >"$work/radvd-$1.log" 2>&1 &
@@ -171,6 +173,12 @@ up_pair
 bridge fdb replace $VMAC4 dev p-b master static
 N c ip neigh replace 10.77.0.1 lladdr $VMAC4 dev $BASE nud permanent
 N c ip route replace 10.99.0.0/24 via 10.77.0.1
+# under load b can claim MASTER for a moment before a's first advert reaches it (VRRP's own behaviour); its notify script
+# (which closes the guard again) runs a little after the address is gone. Start only when b has been closed for a second.
+guard_closed() { local o; o=$(N "$1" nft list set inet patronus_ha_guard master 2>/dev/null) || return 1; [[ $o != *elements* ]]; }
+wait_for 15 guard_closed b || fail "b's guard never closed (b stays MASTER?)"
+sleep 1
+guard_closed b || fail "b's guard opened again within a second"
 if has_addr b 'inet 10.77.0.1/24'; then fail "b should be the standby here"; fi
 if N c ping -c 3 -W 1 -q 10.99.0.9 >"$work/p-guard" 2>&1; then cat "$work/p-guard"; fail "standby b FORWARDED client traffic with the guard in place"; fi
 drops=$(N b nft list table inet patronus_ha_guard | grep -o 'packets [0-9]*' | head -1 | cut -d' ' -f2)
@@ -187,6 +195,9 @@ kill_both() { # both keepalived processes of a (the OOM killer, a service manage
     local m v
     m=$(cat "$work/ka-a.pid")
     v=$(cat "$work/ka-a.vrrp")
+    # stop both first: a SIGKILLed parent lets the child see its death and clean up before our second kill lands
+    # (2 of 20 runs in the CI image saw one owner); a stopped process cannot, and SIGKILL still works on it
+    kill -STOP "$m" "$v"
     kill -KILL "$m" "$v"
 }
 up_pair

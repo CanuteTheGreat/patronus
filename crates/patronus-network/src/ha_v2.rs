@@ -221,6 +221,13 @@ impl Applier for HaV2Applier {
             self.env.services.restart(IDENTITY_UNIT)?;
             rep.applied("started the HA v2 identity unit");
         }
+        // keepalived 2.3.4 stays in FAULT for good when it starts while the link-local is tentative: wait for DAD
+        if !id::wait_link_local(&p.base_dev, 10_000).await {
+            rep.warn(format!(
+                "{} has no usable IPv6 link-local address after 10 s: keepalived's IPv6 instance may stay in FAULT",
+                p.base_dev
+            ));
+        }
         // 2. keepalived: a config change is a reload (SIGHUP keeps the addresses), never a restart of a running one
         if kchanged && self.env.services.is_running("keepalived") {
             let reloaded = ["/run/keepalived.pid", "/var/run/keepalived.pid"]
