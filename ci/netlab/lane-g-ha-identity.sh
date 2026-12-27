@@ -1,0 +1,212 @@
+#!/bin/bash
+# Lane G, HA v2: what a real keepalived pair does around the shared identity (design-v2.md R7, R8, D4 and "a role change starts nothing").
+#   1. a planned hand-off starts no daemon: the long-running processes of the standby keep their pids, the standby guard table keeps
+#      its rules, and no ICMPv6 redirect reaches the client (D4)
+#   2. R8, the standby forwards nothing: frames for the virtual MAC that reach the STANDBY (a learning bridge floods them when the
+#      owner's port goes away) are dropped before routing. Control: without the guard the standby forwards them.
+#   3. R7, keepalived dying alone: kill -9 of the owner's keepalived leaves the virtual MAC and the addresses on it (two owners of one
+#      virtual MAC once the peer takes over). Control: without the supervisor they stay. With it they are gone within 2 s.
+# Real keepalived, real radvd, real kernel client, namespaces. The VM versions of 2 and 3 are in the bench (ci/habench).
+set -euo pipefail
+if [[ ${1:-} != inside ]]; then
+    exec unshare --mount --net --pid --fork --mount-proc bash "$0" inside
+fi
+mount --make-rprivate /
+mkdir -p /run/netns
+mount -t tmpfs tmpfs /run
+mkdir -p /run/netns /run/patronus
+work=$(mktemp -d)
+cleanup() {
+    local f
+    for f in "${work:?}"/*.pid "${work:?}"/*.vrrp; do
+        if [[ -s $f ]]; then kill -KILL "$(cat "$f")" 2>/dev/null || true; fi
+    done
+    for f in $(cat "${work:?}/bg.pids" 2>/dev/null); do kill "$f" 2>/dev/null || true; done
+    rm -rf "${work:?}"
+}
+trap cleanup EXIT
+PAT=${PATRONUS:-}
+if [[ -z $PAT ]]; then
+    for c in /t/patronus ./target/debug/patronus-cli ./patronus; do [[ -x $c ]] && PAT=$c && break; done
+fi
+[[ -x $PAT ]] || { echo "FAIL: no patronus binary (set PATRONUS)"; exit 1; }
+mkdir -p /usr/local/bin
+ln -sf "$(readlink -f "$PAT")" /usr/local/bin/patronus
+for t in keepalived radvd tc ip nft tcpdump; do command -v $t >/dev/null || { echo "FAIL: $t missing"; exit 1; }; done
+
+VRID=51
+BASE=lan0
+VMAC4=00:00:5e:00:01:33
+VMAC6=00:00:5e:00:02:33
+fail() { echo "FAIL: $*" >&2; exit 1; }
+ok() { echo "ok - $*"; }
+wait_for() { local n=$(($1 * 10)); shift; for ((i = 0; i < n; i++)); do "$@" && return 0; sleep 0.1; done; return 1; }
+N() { local ns=$1; shift; ip netns exec "$ns" "$@"; }
+bg() { "$@" & echo $! >>"${work:?}/bg.pids"; }
+
+ip link add name lanbr type bridge
+ip link set lanbr up
+for m in a b c f; do ip netns add $m; ip -n $m link set lo up; done
+for m in a b c; do
+    ip link add p-$m type veth peer name $BASE netns $m
+    ip link set p-$m master lanbr up
+    ip -n $m link set $BASE up
+done
+ip -n a addr add 10.77.0.2/24 dev $BASE
+ip -n b addr add 10.77.0.3/24 dev $BASE
+ip -n c addr add 10.77.0.50/24 dev $BASE
+# a far side behind member b only (so a frame that b FORWARDS has somewhere to go)
+ip link add far0 netns b type veth peer name f0 netns f
+ip -n b link set far0 up
+ip -n f link set f0 up
+ip -n b addr add 10.99.0.1/24 dev far0
+ip -n b addr add fd99::1/64 dev far0 nodad
+ip -n f addr add 10.99.0.9/24 dev f0
+ip -n f addr add fd99::9/64 dev f0 nodad
+ip -n f route add 10.77.0.0/24 via 10.99.0.1
+ip -n f -6 route add default via fd99::1
+N f sysctl -qw net.ipv6.conf.all.accept_ra=0
+N c sysctl -qw net.ipv6.conf.all.forwarding=0 net.ipv6.conf.$BASE.accept_ra=1 net.ipv6.conf.$BASE.accept_ra_defrtr=1 net.ipv6.conf.$BASE.accept_dad=0
+
+write_member() { # MEMBER PRIORITY PEER OWN
+    local m=$1
+    "$PAT" ha-identity notify-script --vrid $VRID >"$work/notify-$m"
+    chmod 755 "$work/notify-$m"
+    "$PAT" ha-identity render --base $BASE --vrid $VRID --priority "$2" --advert-ms 100 --vip 10.77.0.1/24 --vip fd77::1/64 \
+        --unicast-src "$4" --unicast-peer "$3" --router-id "m-$m" --no-preempt --notify-script "$work/notify-$m" >"$work/ka-$m.conf"
+    cat >"$work/radvd-$m.conf" <<CONF
+interface hav6_$VRID {
+    AdvSendAdvert on; MinRtrAdvInterval 3; MaxRtrAdvInterval 4; AdvDefaultLifetime 1800;
+    AdvRASrcAddress { fe80::1; };
+    prefix fd77::/64 { AdvOnLink on; AdvAutonomous on; };
+};
+CONF
+}
+has_addr() { local o; o=$(N "$1" ip addr show 2>/dev/null) || return 1; grep -q "$2" <<<"$o"; }
+has_link() { local o; o=$(N "$1" ip link show "$2" 2>/dev/null) || return 1; [[ -n $o ]]; }
+no_link() { ! has_link "$@"; }
+client_has_default() { local o; o=$(N c ip -6 route show default 2>/dev/null) || return 1; grep -q 'via fe80::1 ' <<<"$o"; }
+owner_count() {
+    local n=0 m
+    for m in a b; do if has_addr $m 'inet 10.77.0.1/24'; then n=$((n + 1)); fi; done
+    echo $n
+}
+start_member() { N "$1" keepalived -n -l -P -f "$work/ka-$1.conf" -p "$work/ka-$1.pid" -r "$work/ka-$1.vrrp" -b "$work/ka-$1.bfd" -c "$work/ka-$1.chk" >"$work/ka-$1.log" 2>&1 & }
+start_radvd() {
+    wait_for 10 has_link "$1" hav6_$VRID || fail "$1: no hav6_$VRID"
+    N "$1" radvd -n -u root -C "$work/radvd-$1.conf" -p "$work/radvd-$1.pid" >"$work/radvd-$1.log" 2>&1 &
+}
+guard_dump() {
+    local o
+    # the chain's rules (the counter changes by itself; the master set's elements are the one thing a role change moves)
+    o=$(N "$1" nft list chain inet patronus_ha_guard pre 2>/dev/null) || return 0
+    grep -v packets <<<"$o" | sha256sum | cut -d' ' -f1
+}
+kill_pidfile() { # SIGNAL FILE
+    if [[ -s $2 ]]; then kill "-$1" "$(cat "$2")" 2>/dev/null || true; fi
+}
+stop_all() {
+    local f m l
+    for f in ka-a ka-b radvd-a radvd-b; do kill_pidfile TERM "${work:?}/$f.pid"; done
+    sleep 1.5
+    for f in ka-a ka-b radvd-a radvd-b; do kill_pidfile KILL "${work:?}/$f.pid"; rm -f "${work:?}/$f.pid"; done
+    rm -f "${work:?}/ka-a.vrrp" "${work:?}/ka-b.vrrp"
+    for m in a b; do
+        for l in hav4_$VRID hav6_$VRID; do N $m ip link del $l 2>/dev/null || true; done
+        N $m tc qdisc del dev $BASE clsact 2>/dev/null || true
+        N $m nft delete table inet patronus_ha_guard 2>/dev/null || true
+    done
+    N c ip -6 route flush default 2>/dev/null || true
+    N c ip neigh flush dev $BASE || true
+    bridge fdb del $VMAC4 dev p-b master 2>/dev/null || true
+    bridge fdb del $VMAC6 dev p-b master 2>/dev/null || true
+    sleep 1
+}
+up_pair() {
+    local m
+    write_member a 200 10.77.0.3 10.77.0.2
+    write_member b 100 10.77.0.2 10.77.0.3
+    for m in a b; do N $m "$PAT" ha-identity prepare --base $BASE --vrid $VRID; done
+    start_member a
+    wait_for 10 has_addr a 'inet 10.77.0.1/24' || { cat "$work/ka-a.log"; fail "a not MASTER"; }
+    start_member b
+    start_radvd a
+    start_radvd b
+    wait_for 15 client_has_default || fail "client has no default route via fe80::1"
+}
+pids() { # daemons of member $1 that must live through a role change
+    cat "$work/ka-$1.pid" "$work/radvd-$1.pid"
+    pgrep -P "$(cat "$work/ka-$1.pid")" 2>/dev/null || true
+}
+
+echo "=== 1. a planned hand-off starts nothing; no ICMPv6 redirect reaches the client"
+up_pair
+sleep 4
+before_b=$(pids b | sort | tr '\n' ' ')
+g_before=$(guard_dump b)
+bg N c tcpdump -ni $BASE -l "icmp6 and ip6[40]==137" >"$work/redirects" 2>&1
+bg N c ping -6 -c 60 -i 0.2 -q fd99::9 >"$work/ping6" 2>&1
+sleep 1
+kill -TERM "$(cat "$work/ka-a.pid")"
+wait_for 10 has_addr b 'inet 10.77.0.1/24' || fail "b did not take over"
+sleep 6
+after_b=$(pids b | sort | tr '\n' ' ')
+[[ $before_b == "$after_b" ]] || fail "member b's daemons changed at the hand-off: before [$before_b] after [$after_b]"
+ok "b's keepalived, radvd and children kept their pids across the hand-off ($before_b)"
+[[ $(guard_dump b) == "$g_before" ]] || fail "b's guard table changed at the hand-off (only its set element may)"
+ok "b's guard chain unchanged; only the master set's elements moved"
+log=$(cat /run/patronus/ha-v2-notify.log)
+grep -q ' master ' <<<"$log" || fail "no master notify recorded"
+ok "the notify script ran for MASTER"
+sleep 3
+red=$(grep -c "redirect" "$work/redirects" || true)
+echo "ICMPv6 redirects seen by the client during the planned hand-off: $red"
+[[ $red -eq 0 ]] || { cat "$work/redirects"; fail "ICMPv6 redirects reached the client ($red)"; }
+ok "0 ICMPv6 redirects at the hand-off (D4)"
+stop_all
+
+echo "=== 2. R8: the standby never forwards"
+up_pair
+# pin the virtual MAC to the STANDBY's port: what a learning bridge does when the owner's port vanishes
+bridge fdb replace $VMAC4 dev p-b master static
+N c ip neigh replace 10.77.0.1 lladdr $VMAC4 dev $BASE nud permanent
+N c ip route replace 10.99.0.0/24 via 10.77.0.1
+if has_addr b 'inet 10.77.0.1/24'; then fail "b should be the standby here"; fi
+if N c ping -c 3 -W 1 -q 10.99.0.9 >"$work/p-guard" 2>&1; then cat "$work/p-guard"; fail "standby b FORWARDED client traffic with the guard in place"; fi
+drops=$(N b nft list table inet patronus_ha_guard | grep -o 'packets [0-9]*' | head -1 | cut -d' ' -f2)
+[[ ${drops:-0} -ge 1 ]] || fail "the guard counted no drop (${drops:-none})"
+ok "with the guard the standby dropped $drops frame(s) for the virtual MAC and forwarded none"
+# control: without the guard the standby forwards (it is a router with forwarding on)
+N b nft delete table inet patronus_ha_guard
+N c ping -c 3 -W 1 -q 10.99.0.9 >"$work/p-ctl" 2>&1 || { cat "$work/p-ctl"; fail "control did not fire: the unguarded standby did not forward either, so the test proves nothing"; }
+ok "control: without the guard the standby forwards (the bug is real)"
+stop_all
+
+echo "=== 3. R7: keepalived dying alone"
+kill_both() { # both keepalived processes of a (the OOM killer, a service manager's SIGKILL of the control group): pids first, the files go
+    local m v
+    m=$(cat "$work/ka-a.pid")
+    v=$(cat "$work/ka-a.vrrp")
+    kill -KILL "$m" "$v"
+}
+up_pair
+# control: no supervisor
+kill_both
+sleep 3
+has_link a hav4_$VRID || fail "control: expected the virtual interface to stay after kill -9 of both processes (E1's observation); it did not, so the test proves nothing"
+wait_for 10 has_addr b 'inet 10.77.0.1/24' || fail "control: b did not take over"
+[[ $(owner_count) -eq 2 ]] || fail "control: expected two owners of 10.77.0.1 (the dead member's leftovers and b), got $(owner_count)"
+ok "control: after kill -9 of keepalived on the owner its virtual interface and address stay: 2 owners of 10.77.0.1 (the bug is real)"
+stop_all
+up_pair
+bg N a "$PAT" ha-identity supervise --vrid $VRID --pid "$work/ka-a.pid" --vrrp-pid "$work/ka-a.vrrp"
+sleep 1
+kill_both
+wait_for 2 no_link a hav4_$VRID || fail "the supervisor did not remove a's virtual interface within 2 s of the death"
+ok "the supervisor removed the dead keepalived's virtual interfaces"
+wait_for 10 has_addr b 'inet 10.77.0.1/24' || fail "b did not take over"
+sleep 1
+[[ $(owner_count) -eq 1 ]] || fail "owners of 10.77.0.1: $(owner_count)"
+ok "exactly one owner of the shared address after keepalived died alone"
+stop_all
+echo "PASS lane-g-ha-identity"
