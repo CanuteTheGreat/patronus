@@ -32,6 +32,8 @@ pub const KEEPALIVED_VRRP_PID: &str = "/run/keepalived_vrrp.pid";
 pub const CONF_FILE: &str = "/etc/patronus/ha-identity.conf";
 /// keepalived's notify script of v2.
 pub const NOTIFY_PATH: &str = "/usr/libexec/patronus/ha-v2-notify";
+/// Control directory of the WAN gate (`ha_gate_run`): the notify script writes `want` (1 = VRRP MASTER) there.
+pub const GATE_CTL: &str = "/run/patronus/ha-gate";
 /// The shared router link-local address (design-v2.md: `fe80::1`).
 pub const ROUTER_LL: Ipv6Addr = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
 
@@ -282,6 +284,10 @@ pub fn render_notify(p: &Params) -> String {
     );
     o.push_str("STATE=\"$1\"\nmkdir -p /run/patronus\n");
     o.push_str("printf '%s %s %s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n");
+    // the WAN gate (ha_gate_run) is told what VRRP says; it alone decides whether the WAN may open (design-v2.md 2.2.E)
+    o.push_str(&format!(
+        "GATE=${{PATRONUS_HA_GATE_CTL:-{GATE_CTL}}}\nif [ -d \"$GATE\" ]; then\n    case \"$STATE\" in master) W=1 ;; *) W=0 ;; esac\n    printf '%s\\n' \"$W\" > \"$GATE/want.tmp\" && mv \"$GATE/want.tmp\" \"$GATE/want\"\nfi\n"
+    ));
     o.push_str("case \"$STATE\" in\n  master)\n");
     for a in notify_actions(p, "master") {
         o.push_str(&format!(
@@ -745,6 +751,19 @@ mod tests {
         assert!(c.iter().any(|a| a
             .join(" ")
             .contains("flush set inet patronus_ha_guard master")));
+    }
+
+    #[test]
+    fn notify_tells_the_gate_what_vrrp_says_before_anything_else() {
+        let n = render_notify(&params());
+        let g = n.find("GATE=${PATRONUS_HA_GATE_CTL:-/run/patronus/ha-gate}").unwrap();
+        let c = n.find("case \"$STATE\" in\n  master)").unwrap();
+        assert!(g < c, "the gate hears first");
+        assert!(n.contains("master) W=1 ;; *) W=0 ;; esac"));
+        assert!(
+            n.contains("mv \"$GATE/want.tmp\" \"$GATE/want\""),
+            "atomic write: the gate reads the file every tick"
+        );
     }
 
     #[test]
