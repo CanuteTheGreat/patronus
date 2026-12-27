@@ -453,6 +453,35 @@ pub fn prepare(p: &Params) -> Result<(), String> {
     Ok(())
 }
 
+/// Is there a usable (not tentative, DAD not failed) link-local address on `dev` in this `/proc/net/if_inet6` text?
+/// keepalived 2.3.4 enters FAULT ("no IPv6 address for interface") when it starts while the only link-local is
+/// still tentative, and never leaves FAULT again (measured in the CI netlab image), so it must not be started before.
+pub fn link_local_ready(if_inet6: &str, dev: &str) -> bool {
+    if_inet6.lines().any(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        f.len() >= 6
+            && f[5] == dev
+            && f[0].starts_with("fe80")
+            && u32::from_str_radix(f[4], 16).is_ok_and(|fl| fl & (0x40 | 0x08) == 0)
+    })
+}
+
+/// Wait up to `max_ms` for [`link_local_ready`]; false when it never became ready (the caller warns and goes on).
+pub async fn wait_link_local(dev: &str, max_ms: u64) -> bool {
+    let mut waited = 0;
+    loop {
+        let t = std::fs::read_to_string("/proc/net/if_inet6").unwrap_or_default();
+        if link_local_ready(&t, dev) {
+            return true;
+        }
+        if waited >= max_ms {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        waited += 100;
+    }
+}
+
 /// The unit's job: install the pre-keepalived parts for the identity in `conf`, then supervise. Never returns.
 pub fn run_unit(conf: &str) -> Result<std::convert::Infallible, String> {
     let text = std::fs::read_to_string(conf).map_err(|e| format!("{conf}: {e}"))?;
@@ -768,6 +797,18 @@ mod tests {
         assert!(c.iter().any(|a| a
             .join(" ")
             .contains("flush set inet patronus_ha_guard master")));
+    }
+
+    #[test]
+    fn link_local_ready_ignores_tentative_and_failed_addresses() {
+        let t = "fe800000000000000000000000000001 02 40 20 40 lan0\nfd770000000000000000000000000002 02 40 00 80 lan0\n";
+        assert!(!link_local_ready(t, "lan0"), "tentative (0x40)");
+        let t = "fe800000000000000000000000000001 02 40 20 80 lan0\n";
+        assert!(link_local_ready(t, "lan0"), "permanent (0x80)");
+        assert!(!link_local_ready(t, "lan1"), "other device");
+        let t = "fe800000000000000000000000000001 02 40 20 c8 lan0\n";
+        assert!(!link_local_ready(t, "lan0"), "dadfailed (0x08)");
+        assert!(!link_local_ready("", "lan0"));
     }
 
     #[test]
