@@ -9,9 +9,22 @@
 #   kill     the owner vanishes: every process of it killed and both of its NICs down (power loss / VM kill)
 #   pause    every process of the owner SIGSTOPped and both NICs down for 8 s, then resumed (VM pause)
 #   link     the owner's LAN link pulled, processes alive
-#   idle     nothing injected for IDLE_S seconds (default 120): counts role changes (false takeovers); use with LOAD=N
+#   idle     nothing injected for IDLE_S seconds (default 120): counts role changes (false takeovers); use with LOAD=N;
+#            also records the CPU time (utime+stime from /proc) of keepalived (parent + vrrp child) and ha-gate of both members
+#   stall    the owner's keepalived (parent + vrrp child) is SIGSTOPped for STALL_MS ms (a list is fine: "100 200 400"), RUNS times
+#            per length, then continued; a takeover by the other member is a false takeover; after a takeover the pair is restarted.
+#            A cell whose first 5 bursts all took over is closed as saturated. Ping traffic is off in this mode.
 #
-# Env: LOAD=N busy loops (run by the caller under `taskset -c 6,7`; this script never loads a host by itself), IDLE_S, PATRONUS, GATE.
+# Double owner (owners_max column, all modes but idle/stall): the nft counter of `ether saddr @owner counter accept` in both members' gate
+# egress table (patronus_ha_gate/tx) is sampled every 100 ms from the fault to the end of the settle window. A member that still forwards
+# frames from the shared MAC in a window after the first window in which the other one did is a double owner (owners_max=2). The status
+# files are not used for this (they go stale when a process is stopped or killed). OUTDIR/MODE-ADVERT.own holds the raw samples of the last run.
+#
+# Env: LOAD=N busy loops (run by the caller under `taskset -c 6,7`; this script never loads a host by itself), IDLE_S, PATRONUS, GATE,
+#   GATE_ARGS (extra key=value for the gate), NO_NEIGH, DEBUG, PING_I (ping interval, default 0.02), KEEP_PING=1 (keep the ping logs),
+#   CG_PCT_A=N  member a (the first owner) runs in a cgroup with cpu.max = N % of one CPU (needs a writable cgroup2 with the cpu
+#               controller, e.g. a container with `mount -o remount,rw /sys/fs/cgroup`), CG_PERIOD_US (default 100000),
+#   CPU_A / CPU_B  taskset list for the members' processes (e.g. 6 and 7).
 # Output: OUTDIR/MODE-ADVERT.tsv one line per run: run v4_gap_s v6_gap_s redirects role_changes owners_max notes
 set -euo pipefail
 MODE=${1:?mode}
@@ -36,12 +49,32 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 wait_for() { local n=$(($1 * 20)); shift; for ((i = 0; i < n; i++)); do "$@" && return 0; sleep 0.05; done; return 1; }
 N() { local ns=$1; shift; ip netns exec "$ns" "$@"; }
 bgp() { "$@" & echo $! >>"${work:?}/bg.pids"; }
+CGDIR=""
 cleanup() {
     local p
     for p in $(cat "${work:?}/bg.pids" 2>/dev/null); do kill -KILL "$p" 2>/dev/null || true; done
+    if [[ -n $CGDIR ]]; then
+        for p in $(cat "$CGDIR/cgroup.procs" 2>/dev/null); do kill -KILL "$p" 2>/dev/null || true; done
+        sleep 0.2
+        rmdir "$CGDIR" 2>/dev/null || true
+    fi
     rm -rf "${work:?}"
 }
 trap cleanup EXIT
+if [[ -n ${CG_PCT_A:-} ]]; then
+    CGDIR=/sys/fs/cgroup/series-$$
+    mkdir "$CGDIR" || fail "cannot create $CGDIR (cgroup2 not writable?)"
+    echo "$((CG_PCT_A * ${CG_PERIOD_US:-100000} / 100)) ${CG_PERIOD_US:-100000}" >"$CGDIR/cpu.max" || fail "cpu.max not writable (cpu controller not enabled?)"
+fi
+# prefix command of a member's processes: into the quota cgroup (a only) and onto its CPU
+mprefix() { # m  -> words
+    local m=$1 cpu=""
+    [[ $m == a ]] && cpu=${CPU_A:-} || cpu=${CPU_B:-}
+    if [[ $m == a && -n $CGDIR ]]; then
+        printf '%s\n' bash -c 'echo $$ >"$1"; shift; exec "$@"' x "$CGDIR/cgroup.procs"
+    fi
+    if [[ -n $cpu ]]; then printf '%s\n' taskset -c "$cpu"; fi
+}
 
 # ---- topology (once) ----
 ip link add name lanbr type bridge
@@ -124,7 +157,10 @@ NFT
 
 write_member() { # m priority peer own
     local m=$1
-    "$PAT" ha-identity notify-script --vrid $VRID >"$work/notify-$m"
+    "$PAT" ha-identity notify-script --vrid $VRID >"$work/notify-$m.real"
+    chmod 755 "$work/notify-$m.real"
+    # member-tagged role log (the product's own log has no member name)
+    printf '#!/bin/sh\necho "$(date +%%s.%%N) %s $1" >>%s/roles.log\nexec %s/notify-%s.real "$@"\n' "$m" "$work" "$work" "$m" >"$work/notify-$m"
     chmod 755 "$work/notify-$m"
     "$PAT" ha-identity render --base $BASE --vrid $VRID --priority "$2" --advert-ms "$ADVERT" --vip 10.77.0.1/24 --vip fd77::1/64 \
         --unicast-src "$4" --unicast-peer "$3" --router-id "m-$m" --no-preempt --notify-script "$work/notify-$m" >"$work/ka-$m.conf"
@@ -147,7 +183,57 @@ gate_open() { local s; s=$(cat "$work/ctl-$1/status" 2>/dev/null) || return 1; g
 has_addr() { local o; o=$(N "$1" ip addr show 2>/dev/null) || return 1; grep -q "$2" <<<"$o"; }
 client_default() { local o; o=$(N c ip -6 route show default 2>/dev/null) || return 1; grep -q 'via fe80::1 ' <<<"$o"; }
 owners() { local n=0 m; for m in a b; do if has_addr $m 'inet 10.77.0.1/24'; then n=$((n + 1)); fi; done; echo $n; }
-gate_owners() { local n=0 m; for m in a b; do if gate_open $m; then n=$((n + 1)); fi; done; echo $n; }
+# frames the gate let through for the shared MAC (the `ether saddr @owner counter accept` rule), per member; empty if the table is gone
+gate_cnt() { N "$1" nft list chain netdev patronus_ha_gate tx 2>/dev/null | awk '/ether saddr @owner/ { for (i = 1; i <= NF; i++) if ($i == "packets") { print $(i + 1); exit } }'; }
+own_sampler() { # outfile: "epoch count_a count_b" every ~100 ms until killed
+    local ca cb
+    while :; do
+        ca=$(gate_cnt a); cb=$(gate_cnt b)
+        echo "$(date +%s.%N) ${ca:--} ${cb:--}"
+        sleep 0.1
+    done >"$1"
+}
+# owners_of FILE -> "maxowners overlap_windows note": 2 owners if a member forwards in a window after the first window the other did
+owners_of() { python3 - "$1" <<'PY'
+import sys
+rows=[]
+for l in open(sys.argv[1]):
+    f=l.split()
+    if len(f)==3: rows.append(f)
+def adv(col):
+    last=None; out=[]
+    for r in rows:
+        v=None if r[col]=='-' else int(r[col])
+        out.append(bool(v is not None and last is not None and v>last))
+        if v is not None: last=v
+    return out
+a=adv(1); b=adv(2)
+n=len(rows)
+fa=next((i for i in range(n) if a[i]),None); fb=next((i for i in range(n) if b[i]),None)
+same=sum(1 for i in range(n) if a[i] and b[i])
+late=0
+if fa is not None and fb is not None:
+    first=min(fa,fb)
+    # the member that started later must be the only one forwarding after the first window of the later one,
+    # unless the other one was already the only one before it and stops: a "late" window = a window after the later
+    # member's first window in which the earlier member still forwards
+    later_first=max(fa,fb); earlier=a if fa<fb else b
+    late=sum(1 for i in range(later_first+1,n) if earlier[i])
+print(2 if late>0 else 1, same, "samples=%d fwd_a=%d fwd_b=%d late=%d"%(n,sum(a),sum(b),late))
+PY
+}
+# CPU time (clock ticks, utime+stime) of one process from /proc; empty pid -> 0
+ticks_of() { [[ -n ${1:-} && -r /proc/$1/stat ]] || { echo 0; return; }; sed 's/^.*) //' /proc/$1/stat | awk '{print $12 + $13}'; }
+# on-CPU time in ns of all threads of a process (schedstat, exact; utime+stime is tick-sampled and 10 ms coarse)
+ns_of() { local t n=0 v; [[ -n ${1:-} && -d /proc/$1/task ]] || { echo 0; return; }; for t in /proc/$1/task/*/schedstat; do v=$(cut -d' ' -f1 "$t" 2>/dev/null) && n=$((n + ${v:-0})); done; echo $n; }
+cpu_snapshot() { # -> "a_ka a_vrrp a_gate b_ka b_vrrp b_gate" ticks, then the same six in ns
+    local m out="" outns=""
+    for m in a b; do
+        out="$out $(ticks_of "$(cat "$work/ka-$m.pid" 2>/dev/null)") $(ticks_of "$(cat "$work/ka-$m.vrrp" 2>/dev/null)") $(ticks_of "$(cat "$work/gate-$m.pid" 2>/dev/null)")"
+        outns="$outns $(ns_of "$(cat "$work/ka-$m.pid" 2>/dev/null)") $(ns_of "$(cat "$work/ka-$m.vrrp" 2>/dev/null)") $(ns_of "$(cat "$work/gate-$m.pid" 2>/dev/null)")"
+    done
+    echo $out $outns
+}
 
 diag() {
     echo "--- c"; N c ip -br addr; N c ip route; N c ip -6 route; N c ip neigh
@@ -164,16 +250,22 @@ start_all() {
     for m in a b; do member_prepare $m; done
     for m in a b; do
         # shellcheck disable=SC2046
-        N $m env PATRONUS_HA_GATE_CTL="$work/ctl-$m" "$PAT" ha-gate $(gate_cmd $m) >"$work/gate-$m.log" 2>&1 &
-        echo $! >"$work/gate-$m.pid"
+        mapfile -t PFX < <(mprefix $m)
+        # the pid file must hold the gate's own pid: `$!` of a backgrounded function is the subshell around it (so SIGSTOP of "the gate"
+        # stopped nothing and /proc accounting read the subshell); the sh wrapper writes its pid and execs into the gate
+        N $m env PATRONUS_HA_GATE_CTL="$work/ctl-$m" sh -c 'echo $$ >"$0"; exec "$@"' "$work/gate-$m.pid" "${PFX[@]}" "$PAT" ha-gate $(gate_cmd $m) >"$work/gate-$m.log" 2>&1 &
         echo $! >>"$work/bg.pids"
+        wait_for 5 test -s "$work/gate-$m.pid" || fail "gate $m did not start"
     done
-    N a env PATRONUS_HA_GATE_CTL="$work/ctl-a" keepalived -n -l -P -f "$work/ka-a.conf" -p "$work/ka-a.pid" -r "$work/ka-a.vrrp" -b "$work/ka-a.bfd" -c "$work/ka-a.chk" >"$work/ka-a.log" 2>&1 &
+    mapfile -t PFX < <(mprefix a)
+    N a env PATRONUS_HA_GATE_CTL="$work/ctl-a" "${PFX[@]}" keepalived -n -l -P -f "$work/ka-a.conf" -p "$work/ka-a.pid" -r "$work/ka-a.vrrp" -b "$work/ka-a.bfd" -c "$work/ka-a.chk" >"$work/ka-a.log" 2>&1 &
     wait_for 15 has_addr a 'inet 10.77.0.1/24' || { cat "$work/ka-a.log"; fail "a not MASTER"; }
-    N b env PATRONUS_HA_GATE_CTL="$work/ctl-b" keepalived -n -l -P -f "$work/ka-b.conf" -p "$work/ka-b.pid" -r "$work/ka-b.vrrp" -b "$work/ka-b.bfd" -c "$work/ka-b.chk" >"$work/ka-b.log" 2>&1 &
+    mapfile -t PFX < <(mprefix b)
+    N b env PATRONUS_HA_GATE_CTL="$work/ctl-b" "${PFX[@]}" keepalived -n -l -P -f "$work/ka-b.conf" -p "$work/ka-b.pid" -r "$work/ka-b.vrrp" -b "$work/ka-b.bfd" -c "$work/ka-b.chk" >"$work/ka-b.log" 2>&1 &
     for m in a b; do
         wait_for 10 bash -c "ip -n $m link show hav6_$VRID >/dev/null 2>&1" || fail "$m: no hav6_$VRID"
-        N $m radvd -n -u root -C "$work/radvd-$m.conf" -p "$work/radvd-$m.pid" >"$work/radvd-$m.log" 2>&1 &
+        mapfile -t PFX < <(mprefix $m)
+        N $m "${PFX[@]}" radvd -n -u root -C "$work/radvd-$m.conf" -p "$work/radvd-$m.pid" >"$work/radvd-$m.log" 2>&1 &
     done
     wait_for 30 gate_open a || { cat "$work/gate-a.log" "$work/ctl-a/status"; fail "a's WAN gate never opened"; }
     wait_for 15 client_default || fail "client has no default route via fe80::1"
@@ -224,19 +316,60 @@ PY
 }
 
 result="$OUT/$MODE-$ADVERT.tsv"
+now_ms() { python3 -c "import time;print(int(time.monotonic()*1000))"; }
+stall_main() {
+    echo -e "stall_ms\tburst\tactual_ms\toutcome\tnote" >"$result"
+    local dur n done_n took first5 up=0 rl t1 t2 act
+    for dur in ${STALL_MS:-100 200 300 400 500 600 800}; do
+        done_n=0; took=0; first5=0; n=0
+        while ((done_n < RUNS)); do
+            if ((!up)); then start_all; sleep 3; up=1; fi
+            n=$((n + 1))
+            local base; base=$(grep -c . "$work/roles.log" 2>/dev/null || echo 0)
+            local KA VR
+            KA=$(cat "$work/ka-a.pid"); VR=$(cat "$work/ka-a.vrrp" 2>/dev/null || true)
+            t1=$(now_ms)
+            kill -STOP "$KA" ${VR:+"$VR"}
+            sleep "$(printf '%d.%03d' $((dur / 1000)) $((dur % 1000)))"
+            kill -CONT "$KA" ${VR:+"$VR"}
+            t2=$(now_ms); act=$((t2 - t1))
+            sleep 2.5
+            # a takeover = member b reports master after the burst
+            if tail -n +"$((base + 1))" "$work/roles.log" 2>/dev/null | grep -q ' b master'; then
+                echo -e "$dur\t$n\t$act\ttakeover\t$(tail -n +"$((base + 1))" "$work/roles.log" | tr '\n' ';')" | tee -a "$result"
+                took=$((took + 1)); done_n=$((done_n + 1)); stop_all; up=0
+                ((n <= 5)) && first5=$((first5 + 1))
+                if ((n == 5 && first5 == 5)); then echo -e "$dur\t-\t-\tsaturated (first 5 bursts all took over, cell closed)\t" | tee -a "$result"; break; fi
+            else
+                echo -e "$dur\t$n\t$act\tok\t" | tee -a "$result"
+                done_n=$((done_n + 1))
+            fi
+        done
+        echo "cell stall=${dur}ms advert=${ADVERT}ms: $took takeovers in $done_n bursts" >&2
+    done
+    ((up)) && stop_all
+    return 0
+}
+if [[ $MODE == stall ]]; then stall_main; exit 0; fi
 echo -e "run\tv4_gap_s\tv6_gap_s\tredirects\trole_changes\towners_max\tnote" >"$result"
 for ((run = 1; run <= RUNS; run++)); do
+    : >"$work/roles.log"
     start_all
     sleep 4
     N c tcpdump -ni $BASE -l "icmp6 and ip6[40]==137" >"$work/redirects" 2>&1 &
     td=$!
     echo $td >>"$work/bg.pids"
     changes0=$(grep -c . /run/patronus/ha-v2-notify.log 2>/dev/null || echo 0)
-    N c ping -D -i 0.02 192.0.2.1 >"$work/p4" 2>&1 &
+    N c ping -D -i "${PING_I:-0.02}" 192.0.2.1 >"$work/p4" 2>&1 &
     p4=$!
-    N c ping -6 -D -i 0.02 fd99::1 >"$work/p6" 2>&1 &
+    N c ping -6 -D -i "${PING_I:-0.02}" fd99::1 >"$work/p6" 2>&1 &
     p6=$!
     echo "$p4 $p6" >>"$work/bg.pids"
+    own_sampler "$work/own.samples" &
+    echo $! >>"$work/bg.pids"
+    smp=$!
+    cpu0=$(cpu_snapshot)
+    mono0=$(python3 -c "import time;print(time.monotonic())")
     sleep 2
     t0=$(date +%s.%N)
     t0m=$(python3 -c "import time;print(int(time.monotonic()*1000))")
@@ -265,6 +398,15 @@ for ((run = 1; run <= RUNS; run++)); do
     esac
     if [[ $MODE == idle ]]; then
         sleep 1
+        cpu1=$(cpu_snapshot)
+        mono1=$(python3 -c "import time;print(time.monotonic())")
+        [[ -s $OUT/$MODE-$ADVERT.cpu.tsv ]] || echo -e "run\twindow_s\ta_ka\ta_vrrp\ta_gate\tb_ka\tb_vrrp\tb_gate\tns_a_ka\tns_a_vrrp\tns_a_gate\tns_b_ka\tns_b_vrrp\tns_b_gate\t(first six: utime+stime clock ticks, CLK_TCK=$(getconf CLK_TCK); last six: schedstat on-CPU ns; deltas over the window)" >"$OUT/$MODE-$ADVERT.cpu.tsv"
+        python3 - "$run" "$mono0" "$mono1" "$cpu0" "$cpu1" >>"$OUT/$MODE-$ADVERT.cpu.tsv" <<'PY'
+import sys
+r,m0,m1,c0,c1=sys.argv[1:6]
+d=[int(b)-int(a) for a,b in zip(c0.split(),c1.split())]
+print("\t".join([r,"%.1f"%(float(m1)-float(m0))]+[str(x) for x in d]))
+PY
     else
         wait_for 20 gate_open b || note="b's gate never opened"
         # the other member, if frozen, comes back
@@ -276,14 +418,34 @@ for ((run = 1; run <= RUNS; run++)); do
             kill -CONT "$A_KA" ${A_VR:+"$A_VR"} "$A_GA" "$A_RA"
         fi
         sleep 8
-        [[ $(gate_owners) -le 1 ]] || { note="$note;TWO gates open"; maxown=2; }
     fi
+    kill "$smp" 2>/dev/null || true
+    if [[ $MODE != idle ]]; then
+        read -r maxown ovl detail < <(owners_of "$work/own.samples")
+        [[ $maxown -le 1 ]] || note="$note;TWO owners (counters: $detail, same-window=$ovl)"
+        cp "$work/own.samples" "$OUT/$MODE-$ADVERT.own"
+    fi
+    cp "$work/roles.log" "$OUT/$MODE-$ADVERT.roles.$run" 2>/dev/null || true
+    for m in a b; do cp "$work/gate-$m.log" "$OUT/$MODE-$ADVERT.gate-$m.$run" 2>/dev/null || true; done
     kill "$p4" "$p6" "$td" 2>/dev/null || true
     sleep 0.3
+    if [[ -n ${KEEP_PING:-} ]]; then cp "$work/p4" "$OUT/$MODE-$ADVERT.p4.$run"; cp "$work/p6" "$OUT/$MODE-$ADVERT.p6.$run"; fi
     g4=$(gap_of "$work/p4" "$t0")
     g6=$(gap_of "$work/p6" "$t0")
+    if [[ $MODE == idle ]]; then
+        # every ping gap over 0.5 s in an idle window is a client-visible blip, role change or not: "t=<s after first reply>:<gap s>"
+        for f in p4 p6; do
+            note="$note;$f:$(python3 - "$work/$f" <<'PY'
+import re,sys
+ts=[float(m.group(1)) for l in open(sys.argv[1]) for m in [re.match(r'\[(\d+\.\d+)\] .*icmp_seq=\d+',l)] if m]
+print(",".join("t=%.1f:%.2f"%(b-ts[0],b-a) for a,b in zip(ts,ts[1:]) if b-a>0.5) or "-")
+PY
+)"
+        done
+    fi
     red=$(grep -c redirect "$work/redirects" || true)
     changes1=$(grep -c . /run/patronus/ha-v2-notify.log 2>/dev/null || echo 0)
+    note="$note;host_cpu_psi_avg10=$(awk '/^some/{print $2}' /proc/pressure/cpu 2>/dev/null | cut -d= -f2)"
     echo -e "$run\t$g4\t$g6\t$red\t$((changes1 - changes0))\t$maxown\t$note" | tee -a "$result"
     if [[ -n ${DEBUG:-} ]]; then
         echo "t0=$t0 t0_mono_ms=$t0m"; echo "--- gate b"; cat "$work/gate-b.log"; echo "--- ka b"; cat "$work/ka-b.log"; echo "--- notify"; cat /run/patronus/ha-v2-notify.log
