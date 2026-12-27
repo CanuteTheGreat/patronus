@@ -1,0 +1,516 @@
+//! HA v2, the shared LAN identity (design-v2.md R1 to R4, R7, R8). Off by default: nothing in a running
+//! Patronus calls this until `ha.v2` is switched on (a later slice).
+//!
+//! The pair wears ONE router identity on the LAN: the v4 gateway address on a v4 virtual MAC
+//! (`00:00:5e:00:01:VRID`), `fe80::1` and the v6 gateway addresses on a v6 virtual MAC (`00:00:5e:00:02:VRID`).
+//! keepalived 2.2.8 runs two instances (it cannot mix families) with `use_vmac` + `vmac_xmit_base`, so adverts leave from
+//! the member's own MAC on the base NIC and the standby never sends a frame from a virtual MAC.
+//!
+//! Everything here is a pure renderer or decision (unit tested) plus thin installers:
+//!
+//! * [`render_keepalived`]: version 3, advert_int in ms, `vrrp_min_garp`, one garp burst, unicast v4 peer, sync group.
+//! * [`tc_commands`] (R1): keepalived announces `fe80::1` with neighbour advertisements whose ROUTER FLAG IS CLEAR; a
+//!   kernel with `accept_ra=1` deletes its RA-learned default route on such an advertisement (E1: 25 of 25 runs, 12 s
+//!   v6 gap, TCP broken). The advertisement cannot be switched off in keepalived.conf and nft cannot see it (packet
+//!   socket), so a `clsact` egress u32 filter on the base NIC drops it; [`crate::ha_ndisc::announce_router`] sends the
+//!   correct one (R=1, O=1) from the notify script.
+//! * [`member_sysctls`] (R4): a member's own link-local must never look like a router.
+//! * [`guard_nft`] (R8): until the member is MASTER nothing that arrives on a virtual-MAC interface is processed
+//!   (prerouting drop: the kernel sends an ICMPv6 redirect BEFORE the forward hook, so a forward rule would not do).
+//! * [`Supervisor`] (R7): keepalived dying alone leaves the vMAC and the addresses on the member; the supervisor
+//!   removes the virtual interfaces as soon as either keepalived process is gone.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+/// nft table of the standby guard.
+pub const GUARD_TABLE: &str = "patronus_ha_guard";
+/// Written by `ha-identity prepare`, read by the supervisor and the notify script.
+pub const IDENTITY_FILE: &str = "/run/patronus/ha-identity.conf";
+pub const KEEPALIVED_PID: &str = "/run/keepalived.pid";
+pub const KEEPALIVED_VRRP_PID: &str = "/run/keepalived_vrrp.pid";
+/// The shared router link-local address (design-v2.md: `fe80::1`).
+pub const ROUTER_LL: Ipv6Addr = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+
+/// `00:00:5e:00:01:VRID` (v4) or `00:00:5e:00:02:VRID` (v6), RFC 9568 7.3.
+pub fn vmac(vrid: u8, v6: bool) -> [u8; 6] {
+    [0x00, 0x00, 0x5e, 0x00, if v6 { 2 } else { 1 }, vrid]
+}
+
+pub fn mac_str(m: [u8; 6]) -> String {
+    m.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")
+}
+
+/// Name of the virtual interface keepalived creates (`use_vmac NAME`). <= 15 characters.
+pub fn vmac_ifname(vrid: u8, v6: bool) -> String {
+    format!("hav{}_{}", if v6 { 6 } else { 4 }, vrid)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Params {
+    /// the real LAN NIC (adverts leave from it with the member's own MAC)
+    pub base_dev: String,
+    pub vrid: u8,
+    pub priority: u8,
+    /// keepalived accepts 0.01 s steps (VRRPv3); `design-v2.md` section 3 picks the value
+    pub advert_ms: u32,
+    pub preempt: bool,
+    /// this member's own v4 address on `base_dev` and the peer's (unicast VRRP), both or none
+    pub unicast: Option<(Ipv4Addr, Ipv4Addr)>,
+    /// the v4 gateway address with its prefix length, e.g. 10.0.0.1/24
+    pub v4: Vec<(Ipv4Addr, u8)>,
+    /// v6 gateway addresses besides fe80::1 (ULA, delegated /64s), with prefix length
+    pub v6: Vec<(Ipv6Addr, u8)>,
+    /// links whose loss demotes the member
+    pub track: Vec<String>,
+    pub router_id: String,
+    pub notify_script: String,
+}
+
+fn ident(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+}
+
+/// `0.150` from 150 ms (keepalived wants seconds with a decimal point).
+fn secs(ms: u32) -> String {
+    format!("{}.{:03}", ms / 1000, ms % 1000)
+}
+
+pub fn instance_name(p: &Params, v6: bool) -> String {
+    format!("PAT2_{}_{}{}", ident(&p.base_dev), p.vrid, if v6 { "_6" } else { "" })
+}
+
+/// keepalived.conf of one member. Both instances are in one sync group, so v4 and v6 move together and `notify_master` runs once.
+pub fn render_keepalived(p: &Params) -> Result<String, String> {
+    if p.advert_ms < 10 || p.advert_ms > 40_950 {
+        return Err(format!("advert_int {} ms outside 10..40950 (VRRPv3, 0.01 s steps)", p.advert_ms));
+    }
+    if p.v4.is_empty() && p.v6.is_empty() {
+        return Err("no virtual address".into());
+    }
+    let mut o = String::new();
+    o.push_str("# Managed by Patronus (HA v2). Do not edit.\n");
+    o.push_str(&format!(
+        "global_defs {{\n    router_id {}\n    enable_script_security\n    script_user root\n    vrrp_min_garp on\n    vrrp_garp_master_repeat 1\n    vrrp_garp_master_refresh 0\n}}\n\n",
+        ident(&p.router_id)
+    ));
+    let mut names = vec![];
+    for v6 in [false, true] {
+        if !v6 && p.v4.is_empty() {
+            continue;
+        }
+        let name = instance_name(p, v6);
+        names.push(name.clone());
+        o.push_str(&format!("vrrp_instance {name} {{\n"));
+        o.push_str("    state BACKUP\n");
+        o.push_str(&format!("    interface {}\n", p.base_dev));
+        o.push_str(&format!("    use_vmac {}\n    vmac_xmit_base\n", vmac_ifname(p.vrid, v6)));
+        o.push_str(&format!("    virtual_router_id {}\n    priority {}\n", p.vrid, p.priority));
+        o.push_str(&format!("    advert_int {}\n    version 3\n", secs(p.advert_ms)));
+        if !p.preempt {
+            o.push_str("    nopreempt\n");
+        }
+        if v6 {
+            o.push_str("    native_ipv6\n");
+        } else if let Some((src, peer)) = p.unicast {
+            o.push_str(&format!("    unicast_src_ip {src}\n    unicast_peer {{\n        {peer}\n    }}\n"));
+        }
+        if !p.track.is_empty() {
+            o.push_str("    track_interface {\n");
+            for t in &p.track {
+                o.push_str(&format!("        {t}\n"));
+            }
+            o.push_str("    }\n");
+        }
+        o.push_str("    virtual_ipaddress {\n");
+        // no `dev`: with use_vmac the addresses go on the virtual interface, which does not exist when the file is read
+        // (keepalived 2.2.8: "interface hav4_51 for ip address ... doesn't exist", permanent CONFIG error; found by lane-g-ha-routerflag)
+        if v6 {
+            // an explicit /64: a bare IPv6 address is added /128 and "deprecated", and radvd does not choose a deprecated source
+            o.push_str(&format!("        {ROUTER_LL}/64\n"));
+            for (a, l) in &p.v6 {
+                o.push_str(&format!("        {a}/{l}\n"));
+            }
+        } else {
+            for (a, l) in &p.v4 {
+                o.push_str(&format!("        {a}/{l}\n"));
+            }
+        }
+        o.push_str("    }\n}\n\n");
+    }
+    o.push_str("vrrp_sync_group PATRONUS2 {\n    group {\n");
+    for n in &names {
+        o.push_str(&format!("        {n}\n"));
+    }
+    o.push_str(&format!(
+        "    }}\n    notify_master \"{s} master\"\n    notify_backup \"{s} backup\"\n    notify_fault \"{s} fault\"\n    notify_stop \"{s} stop\"\n}}\n",
+        s = p.notify_script
+    ));
+    Ok(o)
+}
+
+/// tc commands (argv lists) that install the egress filter of R1 on `base_dev`. Idempotent (`replace`).
+pub fn tc_commands(base_dev: &str, vrid: u8) -> Vec<Vec<String>> {
+    let m = vmac(vrid, true);
+    let w = |i: usize| format!("0x{:02x}{:02x}", m[i], m[i + 1]);
+    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    let mut f = s(&["tc", "filter", "replace", "dev", base_dev, "egress", "protocol", "ipv6", "prio", "1", "u32"]);
+    // network header is at 14: the frame's source MAC is at -8..-2; ICMPv6 type at 40, its flags octet at 44 (R is 0x80)
+    for (val, at) in [(w(0), "-8"), (w(2), "-6"), (w(4), "-4")] {
+        f.extend(s(&["match", "u16", &val, "0xffff", "at", at]));
+    }
+    f.extend(s(&["match", "u8", "136", "0xff", "at", "40", "match", "u8", "0x00", "0x80", "at", "44", "action", "drop"]));
+    vec![s(&["tc", "qdisc", "replace", "dev", base_dev, "clsact"]), f]
+}
+
+/// The sysctls of a member, IN THIS ORDER (R4). Writing `all.forwarding` resets every per-interface value, so the base NIC
+/// is written after it.
+pub fn member_sysctls(base_dev: &str) -> Vec<(String, String)> {
+    let b = base_dev;
+    let k = |s: String, v: &str| (s, v.to_string());
+    // paths under /proc/sys: an interface name may contain dots (VLANs), so the keys are not dotted
+    vec![
+        k("net/ipv4/ip_forward".into(), "1"),
+        k("net/ipv6/conf/all/forwarding".into(), "1"),
+        k(format!("net/ipv6/conf/{b}/forwarding"), "0"),
+        k(format!("net/ipv6/conf/{b}/accept_ra"), "0"),
+        k("net/ipv4/conf/all/arp_ignore".into(), "1"),
+        k(format!("net/ipv4/conf/{b}/arp_ignore"), "1"),
+        k("net/ipv4/conf/all/arp_announce".into(), "2"),
+        k(format!("net/ipv4/conf/{b}/arp_announce"), "2"),
+        // a fresh link-local is otherwise unusable for 0.6 to 2 s (E2): the vmac interface must answer at once
+        k("net/ipv6/conf/default/accept_dad".into(), "0"),
+        k(format!("net/ipv6/conf/{b}/accept_dad"), "0"),
+    ]
+}
+
+/// nft ruleset of the standby guard (R8). `master` is the set the notify script fills on MASTER and flushes otherwise.
+pub fn guard_nft(vrid: u8) -> String {
+    let (a, b) = (vmac_ifname(vrid, false), vmac_ifname(vrid, true));
+    format!(
+        "table inet {t}\ndelete table inet {t}\n\
+table inet {t} {{\n\
+  set master {{ type ifname; }}\n\
+  chain pre {{\n\
+    type filter hook prerouting priority -310; policy accept;\n\
+    iifname @master return\n\
+    iifname {{ \"{a}\", \"{b}\" }} drop\n\
+  }}\n\
+}}\n",
+        t = GUARD_TABLE
+    )
+}
+
+/// What the notify script does for `state` (the pure half; the script runs these argv lists).
+pub fn notify_actions(p: &Params, state: &str) -> Vec<Vec<String>> {
+    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    let (a, b) = (vmac_ifname(p.vrid, false), vmac_ifname(p.vrid, true));
+    match state {
+        "master" => vec![
+            // open the guard first (the addresses are already there), then say who the router is
+            s(&["nft", "add", "element", "inet", GUARD_TABLE, "master", &format!("{{ \"{a}\", \"{b}\" }}")]),
+            s(&["patronus", "ha-identity", "announce", &b, &ROUTER_LL.to_string()]),
+        ],
+        _ => vec![s(&["nft", "flush", "set", "inet", GUARD_TABLE, "master"])],
+    }
+}
+
+/// The notify script keepalived runs (`SCRIPT STATE`). Small on purpose: no service start, no applier, no reload.
+pub fn render_notify(p: &Params) -> String {
+    let mut o = String::from("#!/bin/sh\n# Managed by Patronus (HA v2). A role change only moves the identity.\n");
+    o.push_str("STATE=\"$1\"\nmkdir -p /run/patronus\n");
+    o.push_str("printf '%s %s %s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n");
+    o.push_str("case \"$STATE\" in\n  master)\n");
+    for a in notify_actions(p, "master") {
+        o.push_str(&format!("    {}\n", a.join(" ").replace('{', "'{").replace('}', "}'")));
+    }
+    o.push_str("    ;;\n  *)\n");
+    for a in notify_actions(p, "backup") {
+        o.push_str(&format!("    {}\n", a.join(" ")));
+    }
+    o.push_str("    ;;\nesac\nexit 0\n");
+    o
+}
+
+// ---------------------------------------------------------------------------
+// supervisor (R7)
+// ---------------------------------------------------------------------------
+
+/// What the supervisor sees each tick.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Seen {
+    pub main_alive: bool,
+    pub vrrp_alive: bool,
+    /// a virtual interface of this identity exists
+    pub vmac_present: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Step {
+    Nothing,
+    /// delete the virtual interfaces, flush the guard set, kill what is left of keepalived
+    Clean,
+}
+
+/// Armed once keepalived has been seen alive with its virtual interfaces; any later state in which one of its two processes is
+/// gone while the virtual interfaces are still present is "keepalived died alone". A planned stop removes the interfaces itself
+/// and the supervisor disarms without doing anything.
+#[derive(Debug, Default)]
+pub struct Supervisor {
+    armed: bool,
+}
+
+impl Supervisor {
+    pub fn tick(&mut self, s: Seen) -> Step {
+        let healthy = s.main_alive && s.vrrp_alive;
+        if healthy {
+            self.armed = true;
+            return Step::Nothing;
+        }
+        if !self.armed {
+            return Step::Nothing;
+        }
+        if s.vmac_present {
+            Step::Clean
+        } else {
+            // gone and clean: disarm until it runs again
+            self.armed = false;
+            Step::Nothing
+        }
+    }
+    pub fn after_clean(&mut self) {
+        self.armed = false;
+    }
+}
+
+/// `ip` argv lists the supervisor runs to remove the identity of `vrid`.
+pub fn clean_commands(vrid: u8) -> Vec<Vec<String>> {
+    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    vec![
+        s(&["nft", "flush", "set", "inet", GUARD_TABLE, "master"]),
+        s(&["ip", "link", "del", &vmac_ifname(vrid, false)]),
+        s(&["ip", "link", "del", &vmac_ifname(vrid, true)]),
+    ]
+}
+
+fn pid_alive(path: &str) -> bool {
+    let Ok(t) = std::fs::read_to_string(path) else { return false };
+    let Ok(pid) = t.trim().parse::<i32>() else { return false };
+    // /proc/PID/stat: a zombie is not alive
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(s) => s.rsplit(')').next().map(|r| !r.trim_start().starts_with('Z')).unwrap_or(false),
+        Err(_) => false,
+    }
+}
+
+fn run(argv: &[String]) -> bool {
+    std::process::Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn link_exists(name: &str) -> bool {
+    std::path::Path::new(&format!("/sys/class/net/{name}")).exists()
+}
+
+/// Install the pre-keepalived parts: sysctls, the egress filter, the guard (closed). Run before keepalived starts.
+pub fn prepare(p: &Params) -> Result<(), String> {
+    for (k, v) in member_sysctls(&p.base_dev) {
+        let path = format!("/proc/sys/{k}");
+        std::fs::write(&path, v).map_err(|e| format!("{path}: {e}"))?;
+    }
+    for c in tc_commands(&p.base_dev, p.vrid) {
+        if !run(&c) {
+            return Err(format!("failed: {}", c.join(" ")));
+        }
+    }
+    let mut child = std::process::Command::new("nft")
+        .args(["-f", "-"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("nft: {e}"))?;
+    {
+        use std::io::Write;
+        child.stdin.take().unwrap().write_all(guard_nft(p.vrid).as_bytes()).map_err(|e| e.to_string())?;
+    }
+    if !child.wait().map_err(|e| e.to_string())?.success() {
+        return Err("nft guard table failed".into());
+    }
+    Ok(())
+}
+
+/// The supervisor loop: 50 ms ticks, never returns.
+pub fn supervise(vrid: u8) -> ! {
+    let mut s = Supervisor::default();
+    loop {
+        let seen = Seen {
+            main_alive: pid_alive(KEEPALIVED_PID),
+            vrrp_alive: pid_alive(KEEPALIVED_VRRP_PID),
+            vmac_present: link_exists(&vmac_ifname(vrid, false)) || link_exists(&vmac_ifname(vrid, true)),
+        };
+        if s.tick(seen) == Step::Clean {
+            // what is left of keepalived must not keep advertising or answering either
+            for f in [KEEPALIVED_VRRP_PID, KEEPALIVED_PID] {
+                if let Ok(t) = std::fs::read_to_string(f) {
+                    if let Ok(pid) = t.trim().parse::<i32>() {
+                        // SAFETY: plain kill(2) of a pid read from keepalived's own pid file; a stale pid at worst gets ESRCH
+                        unsafe { libc::kill(pid, libc::SIGKILL) };
+                    }
+                }
+            }
+            for c in clean_commands(vrid) {
+                run(&c);
+            }
+            eprintln!("ha-identity: keepalived died alone: virtual interfaces removed");
+            s.after_clean();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Is `a` something the v6 instance carries? (used by the tests and by the notify path)
+pub fn is_router_address(a: &IpAddr) -> bool {
+    matches!(a, IpAddr::V6(x) if *x == ROUTER_LL)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params() -> Params {
+        Params {
+            base_dev: "lan0".into(),
+            vrid: 51,
+            priority: 100,
+            advert_ms: 150,
+            preempt: false,
+            unicast: Some(("10.0.0.2".parse().unwrap(), "10.0.0.3".parse().unwrap())),
+            v4: vec![("10.0.0.1".parse().unwrap(), 24)],
+            v6: vec![("fd00::1".parse().unwrap(), 64)],
+            track: vec!["lan0".into()],
+            router_id: "rtr-a".into(),
+            notify_script: "/usr/libexec/patronus/ha-v2-notify".into(),
+        }
+    }
+
+    #[test]
+    fn two_instances_two_vmacs_version_3_and_one_garp_burst() {
+        let c = render_keepalived(&params()).unwrap();
+        assert_eq!(c.matches("vrrp_instance ").count(), 2, "one instance per family: {c}");
+        assert_eq!(c.matches("version 3").count(), 2, "VRRPv2 would round advert_int to whole seconds");
+        assert_eq!(c.matches("use_vmac").count(), 2);
+        assert_eq!(c.matches("vmac_xmit_base").count(), 2);
+        assert!(c.contains("use_vmac hav4_51") && c.contains("use_vmac hav6_51"));
+        assert!(c.contains("vrrp_min_garp on") && c.contains("vrrp_garp_master_repeat 1"));
+        assert!(c.contains("advert_int 0.150"));
+        assert!(c.contains("        fe80::1/64\n"), "the shared link-local is the first v6 address, with a /64");
+        assert!(c.contains("        10.0.0.1/24\n") && c.contains("        fd00::1/64\n"));
+        assert!(!c.contains(" dev hav"), "a vmac interface does not exist when the file is read: no `dev` on the addresses");
+        assert!(c.contains("vrrp_sync_group PATRONUS2"));
+        assert!(c.contains("unicast_peer"));
+        assert!(!c.contains("authentication"), "VRRPv3 has no authentication");
+    }
+
+    #[test]
+    fn advert_interval_bounds() {
+        let mut p = params();
+        p.advert_ms = 5;
+        assert!(render_keepalived(&p).is_err(), "0.005 s is refused by keepalived");
+        p.advert_ms = 10;
+        assert!(render_keepalived(&p).unwrap().contains("advert_int 0.010"));
+    }
+
+    #[test]
+    fn vmac_bytes() {
+        assert_eq!(mac_str(vmac(51, false)), "00:00:5e:00:01:33");
+        assert_eq!(mac_str(vmac(51, true)), "00:00:5e:00:02:33");
+        assert!(vmac_ifname(255, true).len() <= 15);
+    }
+
+    #[test]
+    fn the_egress_filter_is_the_one_measured_in_e1() {
+        // E1's command, with VRID 0x33: the same bytes
+        let c = tc_commands("lan0", 0x33);
+        assert_eq!(c[0].join(" "), "tc qdisc replace dev lan0 clsact");
+        assert_eq!(
+            c[1].join(" "),
+            "tc filter replace dev lan0 egress protocol ipv6 prio 1 u32 match u16 0x0000 0xffff at -8 match u16 0x5e00 0xffff at -6 match u16 0x0233 0xffff at -4 match u8 136 0xff at 40 match u8 0x00 0x80 at 44 action drop"
+        );
+    }
+
+    #[test]
+    fn base_nic_forwarding_is_written_after_all() {
+        let s = member_sysctls("lan0");
+        let pos = |k: &str| s.iter().position(|(a, _)| a == k).unwrap();
+        assert!(pos("net/ipv6/conf/all/forwarding") < pos("net/ipv6/conf/lan0/forwarding"));
+        assert_eq!(s[pos("net/ipv6/conf/lan0/forwarding")].1, "0");
+        assert_eq!(s[pos("net/ipv6/conf/lan0/accept_ra")].1, "0");
+        assert_eq!(s[pos("net/ipv4/conf/lan0/arp_ignore")].1, "1");
+        assert_eq!(s[pos("net/ipv4/conf/all/arp_announce")].1, "2");
+    }
+
+    #[test]
+    fn guard_drops_before_routing_unless_master() {
+        let g = guard_nft(51);
+        assert!(g.contains("hook prerouting"), "a forward-hook rule comes after the ICMPv6 redirect is sent");
+        let r = g.find("iifname @master return").unwrap();
+        let d = g.find("drop").unwrap();
+        assert!(r < d, "the master set is checked first");
+        assert!(g.contains("\"hav4_51\"") && g.contains("\"hav6_51\""));
+    }
+
+    #[test]
+    fn notify_never_starts_or_reloads_anything() {
+        let p = params();
+        for st in ["master", "backup", "fault", "stop"] {
+            for a in notify_actions(&p, st) {
+                let j = a.join(" ");
+                assert!(!j.contains("rc-service") && !j.contains("systemctl") && !j.contains("patronus apply") && !j.contains("nft -f"), "{j}");
+            }
+        }
+        let master = notify_actions(&p, "master");
+        assert_eq!(master.len(), 2, "open the guard, announce: nothing else");
+        assert!(render_notify(&p).contains("ha-identity announce hav6_51 fe80::1"));
+    }
+
+    #[test]
+    fn supervisor_cleans_when_keepalived_dies_alone() {
+        let mut s = Supervisor::default();
+        let up = Seen { main_alive: true, vrrp_alive: true, vmac_present: true };
+        assert_eq!(s.tick(Seen { main_alive: false, vrrp_alive: false, vmac_present: false }), Step::Nothing, "not armed before it ran");
+        assert_eq!(s.tick(up), Step::Nothing);
+        // kill -9 of the main process: the vrrp child may live a little longer; either one missing is a death
+        assert_eq!(s.tick(Seen { main_alive: false, vrrp_alive: true, vmac_present: true }), Step::Clean);
+        assert_eq!(s.tick(Seen { main_alive: false, vrrp_alive: false, vmac_present: true }), Step::Clean, "still there: clean again");
+        s.after_clean();
+        assert_eq!(s.tick(Seen { main_alive: false, vrrp_alive: false, vmac_present: false }), Step::Nothing);
+    }
+
+    #[test]
+    fn a_planned_stop_is_not_touched() {
+        let mut s = Supervisor::default();
+        assert_eq!(s.tick(Seen { main_alive: true, vrrp_alive: true, vmac_present: true }), Step::Nothing);
+        // keepalived removed its own interfaces and exited
+        assert_eq!(s.tick(Seen { main_alive: false, vrrp_alive: false, vmac_present: false }), Step::Nothing);
+        // and a later restart arms it again
+        assert_eq!(s.tick(Seen { main_alive: true, vrrp_alive: true, vmac_present: true }), Step::Nothing);
+        assert_eq!(s.tick(Seen { main_alive: false, vrrp_alive: false, vmac_present: true }), Step::Clean);
+    }
+
+    #[test]
+    fn clean_removes_both_interfaces_and_closes_the_guard() {
+        let c = clean_commands(51);
+        assert!(c.iter().any(|a| a.join(" ") == "ip link del hav4_51"));
+        assert!(c.iter().any(|a| a.join(" ") == "ip link del hav6_51"));
+        assert!(c.iter().any(|a| a.join(" ").contains("flush set inet patronus_ha_guard master")));
+    }
+
+    #[test]
+    fn router_address_is_fe80_1() {
+        assert!(is_router_address(&"fe80::1".parse().unwrap()));
+        assert!(!is_router_address(&"fe80::2".parse().unwrap()));
+    }
+}
