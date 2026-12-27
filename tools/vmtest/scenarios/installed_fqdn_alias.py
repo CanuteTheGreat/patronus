@@ -121,7 +121,7 @@ def define(args):
         fw_.wait_for_unit(P["svc"], 300)
         fw_.wait_for_unit("patronus-applyd", 120)
         payload.deploy(m, fw_, args)      # base_disk + payload_dir: the changed binaries on the installed daily image, as an update puts them
-        payload.needs(m, args, "75ca824c", "FQDN host aliases (PUT /firewall/fqdn)")     # the product must contain the feature: red with that sentence, not an HTTP 404
+        payload.needs(m, args, "1ac06b48d", "FQDN host aliases (PUT /firewall/fqdn)")     # the product must contain the feature: red with that sentence, not an HTTP 404
         fw_.wait_until_succeeds(f"timeout 3 bash -c ': </dev/tcp/127.0.0.1/{P['port']}'", 120, 3)
         cli_.wait_until_succeeds(ping, 240, 3)
         login()

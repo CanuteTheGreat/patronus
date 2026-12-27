@@ -61,7 +61,7 @@ def define(args):
         payload.provision(m, fw_, args, unattended_install)
         cli_.start()
         cli_.wait_for_shell()
-        cli_.succeed(f"ip link set eth1 up && ip addr add {CLI4}/24 dev eth1 && ip -6 addr add {CLI6}/64 dev eth1 nodad")
+        cli_.succeed(f"ip link set eth1 up && ip addr add {CLI4}/24 dev eth1 && ip -6 addr add {CLI6}/64 dev eth1 && sleep 4")
 
         m.phase("firewall first boot")
         fw_.start()

@@ -167,6 +167,17 @@ class PayloadNeeds(unittest.TestCase):
         self.assertIn("package of commit aaaaaaaa did not arrive", m.checks[0][2])
         self.assertIn("did not arrive", str(e.exception))
 
+    def test_history_file_decides_in_a_shallow_checkout(self):
+        from vmtest import payload
+        import tempfile
+        a = self._args("b" * 40)
+        open(os.path.join(a["payload_dir"], "HISTORY"), "w").write("b" * 40 + "\n" + "a" * 40 + "\n")
+        m = self.M()
+        payload.needs(m, a, "a" * 8, "feature", run=self._run(128))       # git itself would say 'unknown commit' in a shallow clone
+        self.assertTrue(m.checks[0][1])
+        with self.assertRaises(AssertionError):
+            payload.needs(self.M(), a, "d" * 8, "feature", run=self._run(128))
+
     def test_without_payload_nothing_is_claimed(self):
         from vmtest import payload
         m = self.M()

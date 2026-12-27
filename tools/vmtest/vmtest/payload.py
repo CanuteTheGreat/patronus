@@ -25,7 +25,7 @@ def disks(args, default):
 
 
 def names(payload_dir):
-    return sorted(n for n in os.listdir(payload_dir) if n != "COMMIT" and os.path.isfile(os.path.join(payload_dir, n)))
+    return sorted(n for n in os.listdir(payload_dir) if n not in ("COMMIT", "HISTORY") and os.path.isfile(os.path.join(payload_dir, n)))
 
 
 def commit(args):
@@ -43,9 +43,19 @@ def _image(payload_dir):
     return img
 
 
-def is_ancestor(since, built, run=subprocess.run):
-    """True when commit `since` is contained in `built` (git history of the checkout the test runs from)"""
+def is_ancestor(since, built, run=subprocess.run, history=None):
+    """True when commit `since` is contained in `built`. The scenario jobs check out ONE commit (shallow), so the product job writes the history of the
+    commit it built (`HISTORY`, one hash per line) next to the binaries; without that file git decides (a full checkout)."""
+    if history:
+        return any(h.startswith(since) or since.startswith(h) for h in history)
     return run(["git", "merge-base", "--is-ancestor", since, built], capture_output=True).returncode == 0
+
+
+def history(args):
+    try:
+        return [l.strip() for l in open(os.path.join(args["payload_dir"], "HISTORY")) if l.strip()]
+    except (KeyError, OSError):
+        return None
 
 
 def needs(m, args, since, what, run=subprocess.run):
@@ -55,7 +65,7 @@ def needs(m, args, since, what, run=subprocess.run):
     if not built:
         m.note("product-version", True, f"no payload: the product is the one on the image; {what} (commit {since}) is not checked")
         return
-    ok = is_ancestor(since, built, run)
+    ok = is_ancestor(since, built, run, history(args))
     m.check(f"product-has-commit-{since[:8]}", ok,
             f"{what}: needs commit {since}; the product under test was built from {built[:12]}" if ok else
             f"package of commit {since} did not arrive: the product under test was built from {built[:12]}, which does not contain it ({what})")

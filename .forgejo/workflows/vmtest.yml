@@ -82,6 +82,7 @@ jobs:
           mkdir -p payload
           cp target/debug/patronus-cli target/debug/patronus-web payload/
           git rev-parse HEAD > payload/COMMIT
+          git log --format=%H -n 6000 > payload/HISTORY      # the scenario jobs check out one commit: payload.needs() asks this list
           ls -l payload
       - name: Upload the payload for the scenario jobs
         uses: actions/upload-artifact@v3
