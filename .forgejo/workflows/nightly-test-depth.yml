@@ -59,9 +59,9 @@ jobs:
   mutants:
     name: Mutation testing (core modules, score floors)
     if: github.event_name != 'workflow_dispatch' || github.event.inputs.only == '' || github.event.inputs.only == 'mutants'
-    # shared mutation/chaos lane (x86 slots on rw-man-01..05 since 2026-10-18,
-    # ctg-infrastructure ci-runners/README.md); jobs that must stay on colo set CI_COLO_ONLY=1.
-    runs-on: mutation-x86_64
+    # mutation-any (2026-12-27): x86 AND arm64 slots (proved on arm64 in the CI image: same mutant lists, same baseline tests, same caught/missed;
+    # the single x86 slot kept this job queued for hours). The cargo cache is keyed by runner.arch. netlab-deep below stays on x86.
+    runs-on: mutation-any
     timeout-minutes: 300
     env:
       # MUTANTS_JOBS mutants at a time x 2 rustc each = the 4 CPUs below (was 2 x 4 rustc)
@@ -108,9 +108,9 @@ jobs:
             ~/.cargo/git
             ~/.cargo/bin/cargo-mutants
             target
-          key: ${{ runner.os }}-cargo-mutants-${{ hashFiles('**/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-mutants-${{ hashFiles('**/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-mutants-
+            ${{ runner.os }}-${{ runner.arch }}-cargo-mutants-
       - name: Install cargo-mutants
         if: env.MUT_MODE != 'skip'
         run: command -v cargo-mutants || cargo install --locked cargo-mutants
