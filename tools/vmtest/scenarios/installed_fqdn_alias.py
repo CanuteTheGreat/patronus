@@ -24,6 +24,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from vmtest import Disk, Network, Nic, NodeSpec, Test, cache  # noqa: E402
+from vmtest import payload  # noqa: E402
 from vmtest.recipes import PROJECTS, PW, make_answers, unattended_install  # noqa: E402
 
 ALPINE = ("https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-virt-3.24.4-x86_64.iso",
@@ -42,9 +43,9 @@ def define(args):
     P = PROJECTS["patronus"]
     plain = bool(args.get("plain_ip"))
     answers, key = make_answers("patronus")
-    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args["iso"], iso_media="usb", firmware="uefi",
-                  disks=[Disk("24G")], extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8",
-                  boot_timeout=420, nics=[Nic("user", forwards={}), Nic("lan", mac="52:54:00:01:00:01")])
+    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args.get("iso"), iso_media="usb", firmware="uefi",
+                  disks=payload.disks(args, [Disk("24G")]), extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8",
+                  boot_timeout=420, nics=[Nic("user", forwards={}, mac="52:54:00:01:00:00"), Nic("lan", mac="52:54:00:01:00:01")])
     cli = NodeSpec(name="cli", mem=512, cpus=1, iso=args.get("client_iso") or cache.fetch(*ALPINE), disks=[Disk("1G")],
                    nics=[Nic("user", forwards={}), Nic("lan", mac="52:54:00:02:00:01")])
 
@@ -108,7 +109,7 @@ def define(args):
                            f"{addr} gone from {SET}")
 
         m.phase("install the firewall, boot the client")
-        unattended_install(m, fw_)
+        payload.provision(m, fw_, args, unattended_install)
         cli_.start()
         cli_.wait_for_shell()
         cli_.succeed(f"ip link set eth1 up && ip addr add {CLI}/24 dev eth1")
@@ -119,6 +120,8 @@ def define(args):
         fw_.wait_for_shell()
         fw_.wait_for_unit(P["svc"], 300)
         fw_.wait_for_unit("patronus-applyd", 120)
+        payload.deploy(m, fw_, args)      # base_disk + payload_dir: the changed binaries on the installed daily image, as an update puts them
+        fw_.wait_until_succeeds(f"timeout 3 bash -c ': </dev/tcp/127.0.0.1/{P['port']}'", 120, 3)
         cli_.wait_until_succeeds(ping, 240, 3)
         login()
         m.note("init-system", True, fw_.init.name)
