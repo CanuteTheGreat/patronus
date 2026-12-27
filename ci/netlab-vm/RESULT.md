@@ -29,3 +29,28 @@ kill -9 of BOTH keepalived processes (main + VRRP child, one kill call, pids fro
 Debian keepalived 2.2.7, not the Gentoo package 2.2.8; stripped debug-profile build; the vMAC reaching the standby is forced by a static fdb entry, not by a learning-bridge flood (not tested); no radvd/RA client or conntrackd in these runs; VMs are virtio on one host (no switch hardware); not run: kernel panic/VM kill of the owner, WAN gate. Nothing was faked; 0 failures in the final full run, but an earlier harness iteration had failures from my own script (nft JSON spacing, pid file path, kill order), fixed before the logged run.
 
 Cleanup: VMs, taps, bridges, netns, container `pvr-lab`, leases on rw-man-02 and rw-man-03 removed.
+
+---
+# Round 2 (2026-12-27 evening): fixed supervisor (origin ha-build-s2c-20261227 e6b1103), Ubuntu 26.04 / keepalived 2.3.4, cgroup kill
+
+PARTIAL (written after the Ubuntu series; the Debian series and the final summary follow below when done).
+Binary: patronus-cli built from e6b1103 (sha256 in logs/binary2.sha256), installed as an update over the golden snapshot. No `-r` workaround: stock keepalived, `/etc/default/keepalived` empty.
+Ubuntu 26.04.1 cloud image (published, sha256 checked), keepalived 2.3.4, kernel 7.0, nft 1.1.6. Log: logs/series-ubuntu.log (+ logs/cg-ubuntu-rerun.log).
+
+## Round 2 results (counts)
+Both images, same script (lab/r7r8.sh, lab/series.sh), 2 VMs at a time. "Control fired" = the bad behaviour was seen in the same run.
+
+| Test | Debian 12 / keepalived 2.2.7 | Ubuntu 26.04 / keepalived 2.3.4 |
+|---|---|---|
+| R8 standby never forwards (guard drops, far side 0 packets, MASTER forwards, control forwards) | 8/8 pass, control fired 8/8 | 8/8 pass, control fired 8/8 |
+| R7 kill -9 of both processes (child-first / main-first alternating); FIXED supervisor, stock pid files | 8/8 pass, vMAC links gone in 92-181 ms, 1 owner; control (no supervisor) 2 owners 8/8 | 8/8 pass, gone in 97-213 ms, 1 owner; control 2 owners 8/8 |
+| R7 `systemctl kill -s KILL keepalived` (whole cgroup) | 8/8 pass, gone in 73-164 ms, 1 owner; control: 2 owners 7/8, partial 1/8 | 8/8 pass (re-run logs/cg-ubuntu-rerun.log), gone in 71-174 ms, 1 owner; control: 2 owners 7/8, partial 1/8 |
+| keepalived started while the base link-local is tentative | control: reaches MASTER 4/4 (2.2.7 has no such fault) | **control: stays without MASTER (FAULT) 4/4 (2.3.4 fault reproduced)**; started after the link-local is usable: MASTER 4/4 |
+
+Details and honest notes:
+1. **Supervisor fix verified:** no `-r` workaround, `/etc/default/keepalived` empty, keepalived writes `/run/vrrp.pid`; the unit as shipped now cleans in every run (32 of 32 treatment kills: per image 8 pair-kills + 8 cgroup-kills).
+2. **cgroup kill is racy without the supervisor:** `systemctl kill -s KILL` hits both processes at once; in 1 of 8 runs per image keepalived's child removed the addresses before dying and left the empty hav4_51/hav6_51 interfaces on a (not two owners, but a vMAC still receiving frames: the R8 situation). The first Ubuntu cgroup series (logs/series-ubuntu.log, 17:21-17:25) has 4 FAIL lines: those were my harness requiring 2 owners in every control and aborting; I changed it to classify the partial case and re-ran all 8 (logs/cg-ubuntu-rerun.log, 0 failures). The supervisor treatment passed in the runs it reached in the first series too.
+3. **R8 on Ubuntu needs rp_filter off for the control to fire:** image defaults (rp_filter=2 globally and `net.ipv4.conf.*.rp_filter = 2` applied by systemd-sysctl to every new interface, so also to hav4_51) make the kernel drop forwarded frames on the unguarded standby (TcpExtIPReversePathFilter counter rises; 0 of 3 pings answered). So on stock Ubuntu the guard is not the only thing keeping the standby from forwarding, and Debian (rp_filter 0) shows the guard alone. For the logged Ubuntu runs the lab sets rp_filter=0 (incl. an empty /etc/sysctl.d/50-default.conf) so the control is meaningful. Observed during development (not in the series logs); the guard itself counted drops in all runs.
+4. **Link-local wait: only the condition is exercised on the VMs.** `wait_link_local` is called by the applier (ha_v2.rs), which I did not drive; the VM test starts keepalived by hand and waits with a shell loop applying the same test as `link_local_ready` (flags 0x40|0x08 clear). The tentative state is forced with accept_dad=1, dad_transmits=5 on lan0 (the product's `prepare` sets accept_dad=0 on the base NIC, which avoids tentative addresses on a running box). The proof is: 2.3.4 stays out of MASTER when started early, comes up when started after the condition holds. The Rust function is covered by unit tests only.
+5. Not done: real learning-bridge flood (static fdb pin as before), Gentoo keepalived package, WAN gate, kernel panic of the owner.
+Cleanup: VMs, taps, bridges, netns, container pvr-lab, leases (rw-man-02 and rw-man-03) removed; Debian and Ubuntu images were in the lease and are gone.

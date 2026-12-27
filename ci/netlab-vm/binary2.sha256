@@ -1,0 +1,2 @@
+fb26bf5cf42c94fb2df048d478b4252614c62cb857ddee9a1069ee4ddfc621ea  patronus-cli2.bin
+e6b1103 ha-v2: wait for the link-local before keepalived (2.3.4 stays in FAULT), deterministic R7/R8 lane steps, netns_test HG_EXTRA_ARGS

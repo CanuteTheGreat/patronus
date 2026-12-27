@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# builds patronus-cli from src/ in a rust:1.100-bookworm container on rw-man-03 (pattern of ../build-test.sh), strips it
+# builds patronus-cli from src2/ in a rust:1.100-bookworm container on rw-man-03 (pattern of ../build-test.sh), strips it
 set -euo pipefail
 cd "$(dirname "$0")"
 W=$(cat w3.path)
-rsync -rlptz --checksum --no-g --no-o --exclude target --exclude .git --exclude Cargo.lock src/ rw-man-03:$W/pat/
+rsync -rlptz --checksum --no-g --no-o --exclude target --exclude .git --exclude Cargo.lock src2/ rw-man-03:$W/pat/
 ssh rw-man-03 "cat > $W/cmd.sh" <<'IN'
 cargo build -p patronus-cli 2>&1 | grep -E "^error|Finished" -A6
 cp target/debug/patronus-cli /w/patronus-cli && strip /w/patronus-cli && ls -l /w/patronus-cli

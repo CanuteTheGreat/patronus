@@ -6,8 +6,9 @@
 #   down:      stop qemu, remove taps/bridges/netns (only the ones this script created)
 set -euo pipefail
 W=${W:-/w}; R=$W/run; mkdir -p $R
-BASE=$W/debian-12-genericcloud-amd64.qcow2
-GOLD=$W/golden.qcow2
+DIST=${DIST:-debian}   # debian | ubuntu
+if [[ $DIST == ubuntu ]]; then BASE=$W/ubuntu-26.04-server-cloudimg-amd64.img; else BASE=$W/debian-12-genericcloud-amd64.qcow2; fi
+GOLD=$W/golden-$DIST.qcow2
 KEY=$R/key
 SSHO="-i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes"
 MGMT_MAC=52:54:00:aa:00:01
@@ -45,7 +46,7 @@ waitssh() { local i; for ((i = 0; i < 120; i++)); do vmssh "$1" true 2>/dev/null
 case ${1:-} in
 provision)
     seed
-    qemu-img create -q -f qcow2 -b $BASE -F qcow2 $GOLD 4G
+    qemu-img create -q -f qcow2 -b $BASE -F qcow2 $GOLD 8G
     qemu_vm g $GOLD 2209
     waitssh g
     vmssh g 'cloud-init status --wait; dpkg -l keepalived nftables tcpdump | grep ^ii; systemctl cat keepalived | grep -E "ExecStart|PIDFile|Type|Restart|KillMode"; keepalived --version 2>&1 | head -1; uname -r; cat /etc/os-release | head -2'
