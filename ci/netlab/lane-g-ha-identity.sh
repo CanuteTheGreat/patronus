@@ -43,6 +43,19 @@ ok() { echo "ok - $*"; }
 wait_for() { local n=$(($1 * 10)); shift; for ((i = 0; i < n; i++)); do "$@" && return 0; sleep 0.1; done; return 1; }
 N() { local ns=$1; shift; ip netns exec "$ns" "$@"; }
 bg() { "$@" & echo $! >>"${work:?}/bg.pids"; }
+# The shipped units run `patronus ha-identity` as an unprivileged account with exactly CAP_NET_ADMIN, CAP_NET_RAW and CAP_KILL
+# (PRIVILEGES.md). The lane runs prepare and the supervisor the same way, so a step that secretly needs root turns it red.
+SVC_UID=65534
+CAPS=net_admin,net_raw,kill
+C=${CAPS//,/,+}
+cat >"${work:?}/svc" <<EOS
+#!/bin/sh
+exec setpriv --reuid=$SVC_UID --regid=$SVC_UID --clear-groups --bounding-set=-all,+$C --inh-caps=-all,+$C --ambient-caps=+$C --no-new-privs -- "\$@"
+EOS
+chmod 755 "${work:?}/svc"
+svc="$work/svc"
+chown $SVC_UID:$SVC_UID /run/patronus
+chmod 755 "$work"
 
 ip link add name lanbr type bridge
 ip link set lanbr up
@@ -128,7 +141,7 @@ up_pair() {
     local m
     write_member a 200 10.77.0.3 10.77.0.2
     write_member b 100 10.77.0.2 10.77.0.3
-    for m in a b; do N $m "$PAT" ha-identity prepare --base $BASE --vrid $VRID; done
+    for m in a b; do N $m "$svc" "$PAT" ha-identity prepare --base $BASE --vrid $VRID; done
     start_member a
     wait_for 10 has_addr a 'inet 10.77.0.1/24' || { cat "$work/ka-a.log"; fail "a not MASTER"; }
     start_member b
@@ -210,7 +223,7 @@ wait_for 10 has_addr b 'inet 10.77.0.1/24' || fail "control: b did not take over
 ok "control: after kill -9 of keepalived on the owner its virtual interface and address stay: 2 owners of 10.77.0.1 (the bug is real)"
 stop_all
 up_pair
-bg N a "$PAT" ha-identity supervise --vrid $VRID --pid "$work/ka-a.pid" --vrrp-pid "$work/ka-a.vrrp"
+bg N a "$svc" "$PAT" ha-identity supervise --vrid $VRID --pid "$work/ka-a.pid" --vrrp-pid "$work/ka-a.vrrp"
 sleep 1
 kill_both
 wait_for 2 no_link a hav4_$VRID || fail "the supervisor did not remove a's virtual interface within 2 s of the death"
