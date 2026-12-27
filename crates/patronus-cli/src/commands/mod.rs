@@ -30,6 +30,8 @@ pub mod haidentity;
 pub mod hasync;
 #[cfg(feature = "uci-import")]
 pub mod import_uci;
+#[cfg(feature = "uci-import")]
+pub mod import_xml;
 pub mod init;
 pub mod ipdb;
 pub mod keaddns;

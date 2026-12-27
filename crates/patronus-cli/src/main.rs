@@ -33,6 +33,46 @@ struct Cli {
     command: Commands,
 }
 
+/// Arguments shared by `import-xml`, `import-pfsense` and `import-opnsense`.
+#[cfg(feature = "uci-import")]
+#[derive(clap::Args)]
+struct ImportXmlArgs {
+    /// The config.xml export (at most 16 MiB; no DTD or entities are accepted)
+    input: PathBuf,
+    /// Logical name (`wan`, `opt1`) or physical device (`em0`) -> Patronus device, repeatable
+    /// (`--map wan=enp0s2 --map lan=enp0s3`)
+    #[arg(long = "map", value_name = "SOURCE=DEVICE")]
+    map: Vec<String>,
+    /// Write the store and apply it as a new configuration generation (default: dry run)
+    #[arg(long, conflicts_with = "stage")]
+    apply: bool,
+    /// Only write the store (review with `patronus apply --dry-run`)
+    #[arg(long)]
+    stage: bool,
+    /// With --apply: revert by itself unless confirmed within N seconds (commit-confirmed)
+    #[arg(long, value_name = "SECONDS", requires = "apply")]
+    confirm_in: Option<i64>,
+}
+
+#[cfg(feature = "uci-import")]
+impl ImportXmlArgs {
+    fn options(
+        self,
+        db: Option<PathBuf>,
+        flavor: Option<commands::import_xml::Flavor>,
+    ) -> commands::import_xml::Options {
+        commands::import_xml::Options {
+            db,
+            input: self.input,
+            flavor,
+            maps: self.map,
+            apply: self.apply,
+            stage: self.stage,
+            confirm_in: self.confirm_in,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Commands {
     /// Read the previous boot's embedded system, service, and kernel log checkpoint.
@@ -86,6 +126,33 @@ enum Commands {
     /// Import an OpenWrt UCI config (a `sysupgrade -b` tarball or a directory
     /// with etc/config/*) into the config store. Review with `patronus apply
     /// --dry-run`.
+    #[cfg(feature = "uci-import")]
+    #[command(
+        name = "import-xml",
+        about = "Import a pfSense or OPNsense config.xml (dry run unless --apply or --stage)"
+    )]
+    ImportXml {
+        /// Product of the file (auto reads it from the root element)
+        #[arg(long, default_value = "auto")]
+        flavor: String,
+        #[command(flatten)]
+        args: ImportXmlArgs,
+    },
+    /// Import a pfSense config.xml (same as `import-xml --flavor pfsense`)
+    #[cfg(feature = "uci-import")]
+    #[command(name = "import-pfsense")]
+    ImportPfsense {
+        #[command(flatten)]
+        args: ImportXmlArgs,
+    },
+    /// Import an OPNsense config.xml (same as `import-xml --flavor opnsense`)
+    #[cfg(feature = "uci-import")]
+    #[command(name = "import-opnsense")]
+    ImportOpnsense {
+        #[command(flatten)]
+        args: ImportXmlArgs,
+    },
+
     #[cfg(feature = "uci-import")]
     #[command(name = "import-uci")]
     ImportUci {
@@ -1389,6 +1456,21 @@ async fn main() -> anyhow::Result<()> {
             commands::wifi::event(cli.db, iface, mac, keyid).await?;
         }
 
+        #[cfg(feature = "uci-import")]
+        Commands::ImportXml { flavor, args } => {
+            let f = commands::import_xml::Flavor::parse(&flavor)?;
+            commands::import_xml::run(args.options(cli.db, f)).await?;
+        }
+        #[cfg(feature = "uci-import")]
+        Commands::ImportPfsense { args } => {
+            let f = Some(commands::import_xml::Flavor::Pfsense);
+            commands::import_xml::run(args.options(cli.db, f)).await?;
+        }
+        #[cfg(feature = "uci-import")]
+        Commands::ImportOpnsense { args } => {
+            let f = Some(commands::import_xml::Flavor::Opnsense);
+            commands::import_xml::run(args.options(cli.db, f)).await?;
+        }
         #[cfg(feature = "uci-import")]
         Commands::ImportUci {
             input,
