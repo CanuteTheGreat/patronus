@@ -158,3 +158,11 @@ pub fn run(a: HaIdentityCommands) -> anyhow::Result<()> {
         } => id::supervise(vrid, &pid, &vrrp_pid),
     }
 }
+
+/// `patronus ha-gate ARGS...`: the WAN gate runtime (`ha_gate_run::main_args`): `ruleset|install|nl-renew|nl-flush` or `key=value...`.
+pub fn run_gate(args: Vec<String>) -> anyhow::Result<()> {
+    match patronus_network::ha_gate_run::main_args(args.into_iter()) {
+        0 => Ok(()),
+        c => Err(anyhow!("ha-gate exited {c}")),
+    }
+}

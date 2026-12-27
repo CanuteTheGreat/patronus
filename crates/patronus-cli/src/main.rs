@@ -314,6 +314,13 @@ enum Commands {
         action: commands::hafence::HaFenceCommands,
     },
 
+    /// HA v2 WAN gate runtime (USE=ha, off unless ha.v2)
+    #[cfg(feature = "ha")]
+    HaGate {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
     /// HA v2 shared LAN identity pieces (USE=ha, off unless ha.v2)
     #[cfg(feature = "ha")]
     HaIdentity {
@@ -1265,6 +1272,11 @@ async fn main() -> anyhow::Result<()> {
         #[cfg(feature = "ha")]
         Commands::HaFence { action } => {
             commands::hafence::run(action)?;
+        }
+
+        #[cfg(feature = "ha")]
+        Commands::HaGate { args } => {
+            commands::haidentity::run_gate(args)?;
         }
 
         #[cfg(feature = "ha")]
