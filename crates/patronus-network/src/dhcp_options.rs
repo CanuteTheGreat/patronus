@@ -348,13 +348,44 @@ pub fn kea_entries(opts: &[DhcpOption]) -> Vec<Value> {
         .collect()
 }
 
-/// dnsmasq `dhcp-option-force` lines for the pool tag. A single byte is a
-/// decimal number (dnsmasq reads a bare `0a` as text), longer values colon hex.
+/// Option codes dnsmasq types as text (`dnsmasq --help dhcp`): root-path, extension-path,
+/// nis-domain, netbios-scope, nis+-domain, tftp-server, bootfile-name, posix/tzdb timezone.
+const DNSMASQ_TEXT: &[u8] = &[17, 18, 40, 47, 64, 66, 67, 100, 101];
+
+/// dnsmasq `dhcp-option-force` lines for the pool tag. dnsmasq refuses raw
+/// colon-hex for the options it knows by type (44 WINS, 119 domain search:
+/// "bad IP address" / "bad domain", seen on the installed image), so address
+/// lists and 119 go out in dnsmasq's own text form; everything else is a
+/// decimal byte or colon hex.
 pub fn dnsmasq_lines(tag: &str, opts: &[DhcpOption]) -> Vec<String> {
+    let mut native: std::collections::HashMap<u8, String> = std::collections::HashMap::new();
+    for o in opts {
+        let Ok((n, _)) = o.check() else { continue };
+        if n.vendor {
+            continue;
+        }
+        let code = n.code.unwrap_or(0) as u8;
+        match n.kind.as_deref() {
+            Some("ip" | "ip-list") => {
+                native.insert(code, words(&n.value).join(","));
+            }
+            Some("domain-list") if code == 119 => {
+                native.insert(code, words(&n.value).join(","));
+            }
+            // string options dnsmasq knows by name (66 tftp-server, 67 bootfile-name, ...)
+            // take the TEXT: colon hex would be sent as the literal characters
+            Some("string") if DNSMASQ_TEXT.contains(&code) && !n.value.contains(['"', '\\']) => {
+                native.insert(code, format!("\"{}\"", n.value));
+            }
+            _ => {}
+        }
+    }
     encode(opts)
         .into_iter()
         .map(|(c, b)| {
-            let v = if b.len() == 1 {
+            let v = if let Some(t) = native.get(&c) {
+                t.clone()
+            } else if b.len() == 1 {
                 b[0].to_string()
             } else {
                 b.iter()
@@ -491,8 +522,20 @@ mod tests {
         ])
         .unwrap();
         let d = dnsmasq_lines("p1", &l);
-        assert_eq!(d[0], "dhcp-option-force=tag:p1,66,31:30:2e:31:2e:31:2e:31");
+        assert_eq!(d[0], "dhcp-option-force=tag:p1,66,\"10.1.1.1\"");
         assert_eq!(d[1], "dhcp-option-force=tag:p1,200,10");
+        let w = validate(&[
+            o(Some("wins"), None, None, "10.0.0.5, 10.0.0.6"),
+            o(Some("domain-search"), None, None, "a.example b.example"),
+        ])
+        .unwrap();
+        assert_eq!(
+            dnsmasq_lines("p1", &w),
+            vec![
+                "dhcp-option-force=tag:p1,44,10.0.0.5,10.0.0.6",
+                "dhcp-option-force=tag:p1,119,a.example,b.example"
+            ]
+        );
         let k = kea_entries(&l);
         assert_eq!(k[0]["code"], 66);
         assert_eq!(k[0]["data"], "31302e312e312e31");

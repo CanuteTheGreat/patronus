@@ -14,10 +14,12 @@ import json
 import os
 import re
 import sys
+import struct
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from vmtest import Disk, Network, Nic, NodeSpec, Test, cache  # noqa: E402
+from vmtest import payload  # noqa: E402
 from vmtest.recipes import PROJECTS, PW, make_answers, unattended_install  # noqa: E402
 
 ALPINE = ("https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-virt-3.24.4-x86_64.iso",
@@ -77,11 +79,41 @@ def _tmp(text, suffix=".sh"):
     return f.name
 
 
+def wire_options(pcap):
+    """{code: bytes} of the LAST DHCP server->client packet (OFFER/ACK) on the hub's capture: what the server really put on the wire.
+    (busybox udhcpc exports no variable for an option it has no name for, e.g. 252.)"""
+    d = open(pcap, "rb").read()
+    last, o = {}, 24
+    while o + 16 <= len(d):
+        incl = struct.unpack("<I", d[o + 8:o + 12])[0]
+        f = d[o + 16:o + 16 + incl]
+        o += 16 + incl
+        if len(f) < 42 or f[12:14] != b"\x08\x00" or f[23] != 17:
+            continue
+        ihl = (f[14] & 15) * 4
+        udp = f[14 + ihl:]
+        if len(udp) < 8 or struct.unpack(">HH", udp[:4]) != (67, 68):
+            continue
+        dh = udp[8:]
+        if len(dh) < 240 or dh[236:240] != b"\x63\x82\x53\x63":
+            continue
+        opts, i = {}, 240
+        while i < len(dh) and dh[i] != 255:
+            if dh[i] == 0:
+                i += 1
+                continue
+            opts[dh[i]] = dh[i + 2:i + 2 + dh[i + 1]]
+            i += 2 + dh[i + 1]
+        if opts.get(53, b"")[:1] in (b"\x02", b"\x05"):
+            last = opts
+    return last
+
+
 def define(args):
     P = PROJECTS["patronus"]
     answers, key = make_answers("patronus")
-    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args["iso"], iso_media="usb", firmware="uefi",
-                  disks=[Disk("24G")], extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8", boot_timeout=420,
+    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args.get("iso"), iso_media="usb", firmware="uefi",
+                  disks=payload.disks(args, [Disk("24G")]), extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8", boot_timeout=420,
                   nics=[Nic("user", forwards={}, mac=WAN_MAC), Nic("lan", mac=LAN_MAC)])
     cli = NodeSpec(name="cli", mem=512, cpus=1, iso=args.get("client_iso") or cache.fetch(*ALPINE), disks=[Disk("1G")],
                    nics=[Nic("user", forwards={}), Nic("lan", mac=CLIENT_MAC)])
@@ -115,13 +147,15 @@ def define(args):
             m.check(f"client-got-domain-search-119-{label}", "lan.example" in g("search", "opt119") and "corp.example" in g("search", "opt119"), g("search", "opt119"))
             rt = g("staticroutes", "opt121")
             m.check(f"client-got-classless-routes-121-{label}", "10.99.0.0/16" in rt and "10.77.0.2" in rt, rt)
-            wpad = g("opt252")
-            m.check(f"client-got-option-252-wpad-{label}", "wpad.lan.example/wpad.dat" in wpad or "687474703a2f2f77706164" in wpad.lower().replace(" ", ""), wpad)
+            wire = wire_options(os.path.join(m.out, "net-lan.pcap"))
+            wpad = wire.get(252, b"")
+            m.check(f"server-sent-option-252-wpad-{label}", wpad == b"http://wpad.lan.example/wpad.dat", repr(wpad))
             v43 = g("opt43", "vendor_specific").lower().replace(" ", "").replace(":", "")
             m.check(f"client-got-vendor-option-43-{label}", "0106766d74657374" in v43 or "vmtest" in g("opt43", "vendor_specific"), v43)
+            m.check(f"server-sent-vendor-option-43-{label}", wire.get(43, b"") == bytes.fromhex("0106766d74657374020107"), repr(wire.get(43)))
 
         m.phase("install the firewall, boot the client")
-        unattended_install(m, fw)
+        payload.provision(m, fw, args, unattended_install)
         cli.start()
         cli.wait_for_shell()
         cli.succeed("ip link set eth1 up")
@@ -129,6 +163,8 @@ def define(args):
         m.check("fw-boots-to-login", fw.q.expect(r"login:", fw.T(420)), "")
         fw.wait_for_shell()
         fw.wait_for_unit(P["svc"], 300)
+        fw.wait_until_succeeds(f"timeout 3 bash -c ': </dev/tcp/127.0.0.1/{P['port']}'", 120, 3)
+        payload.deploy(m, fw, args)       # base_disk + payload_dir: the changed binaries, as an update would put them on the installed daily image
         fw.wait_until_succeeds(f"timeout 3 bash -c ': </dev/tcp/127.0.0.1/{P['port']}'", 120, 3)
         fw.put_file(_tmp(API_PY, ".py"), "/tmp/fwapi.py")
         cli.put_file(_tmp(UDHCPC_SCRIPT), "/tmp/udhcpc.sh", mode="755")
