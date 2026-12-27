@@ -51,10 +51,20 @@ pub enum HaIdentityCommands {
         #[arg(long, default_value_t = 2)]
         repeat: u32,
     },
+    /// the unit: prepare, then supervise (reads base= and vrid= from the file); never returns
+    Run {
+        #[arg(long, default_value = id::CONF_FILE)]
+        conf: String,
+    },
     /// remove the virtual interfaces when keepalived dies alone; never returns
     Supervise {
         #[arg(long)]
         vrid: u8,
+        /// keepalived's main and VRRP child pid files
+        #[arg(long, default_value = id::KEEPALIVED_PID)]
+        pid: String,
+        #[arg(long, default_value = id::KEEPALIVED_VRRP_PID)]
+        vrrp_pid: String,
     },
 }
 
@@ -138,6 +148,13 @@ pub fn run(a: HaIdentityCommands) -> anyhow::Result<()> {
             repeat,
         } => patronus_network::ha_ndisc::announce_router(&dev, target, repeat)
             .map_err(|e| anyhow!("{dev}: {e}")),
-        HaIdentityCommands::Supervise { vrid } => id::supervise(vrid),
+        HaIdentityCommands::Run { conf } => id::run_unit(&conf)
+            .map(|n| match n {})
+            .map_err(|e| anyhow!(e)),
+        HaIdentityCommands::Supervise {
+            vrid,
+            pid,
+            vrrp_pid,
+        } => id::supervise(vrid, &pid, &vrrp_pid),
     }
 }

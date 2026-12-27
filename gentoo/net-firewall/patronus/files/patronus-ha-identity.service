@@ -1,0 +1,11 @@
+[Unit]
+Description=Patronus HA v2 shared LAN identity (egress filter, member sysctls, standby guard, keepalived supervisor)
+After=patronus-firewall.service network.target
+Before=keepalived.service
+ConditionPathExists=/etc/patronus/ha-identity.conf
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/patronus ha-identity run
+Restart=on-failure
+RestartSec=1
