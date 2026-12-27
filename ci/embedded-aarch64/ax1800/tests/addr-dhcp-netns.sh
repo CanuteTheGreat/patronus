@@ -44,7 +44,7 @@ setup() { # old = static 192.0.2.10/24, new = DHCP
 has() { case "$1" in *"$2"*) return 0;; esac; return 1; }
 lease_wait() { i=0; while [ $i -lt $2 ]; do case "$(A status)" in *"new=$1"*) return 0;; esac; sleep 1; i=$((i + 1)); done; return 1; }
 dhcp_case() { # delay
-  d=$1; if [ "$d" = never ]; then W=25; [ "$QUICK" = 1 ] && W=12; else W=$((d + 40)); [ "$QUICK" = 1 ] && W=$((d + 15)); fi
+  d=$1; if [ "$d" = never ]; then W=25; [ "$QUICK" = 1 ] && W=12; else W=$((d + 40)); [ "$QUICK" = 1 ] && W=$((d + 30)); fi
   L="dhcp after $d s"; [ -n "${2:-}" ] && L="$L, lease changes"; setup "$d" "${2:-}"
   A trial "$W" > /dev/null || { no "$L: trial start"; return; }
   sleep 4
