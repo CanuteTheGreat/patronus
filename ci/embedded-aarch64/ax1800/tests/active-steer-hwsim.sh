@@ -240,6 +240,12 @@ pingstat() { # FILE T0 T1 -> "received lost max_gap_ms"
 wpa_ev() { awk -v a="$2" -v b="$3" -v p="$1" '{ ts = $1 + 0; if (ts >= a && ts <= b && $0 ~ p) n++ } END { print n + 0 }' $WPALOG; }
 wpa_first() { awk -v a="$2" -v p="$1" '{ ts = $1 + 0; if (ts >= a && $0 ~ p) { printf "%.3f\n", ts; exit } }' $WPALOG; }
 hap_ev() { awk -v a="$2" -v b="$3" -v p="$1" '{ if ($1 + 0 >= a && $1 + 0 <= b && $0 ~ p) n++ } END { print n + 0 }' $EVLOG; }
+# Evidence for a red: both units' state directories and decisions, hostapd's view of the station and wpa_supplicant's, copied to $L/snap-NAME
+# (the workdir named at the end keeps $L). Reading only; takes well under a second.
+SNAPN=0
+snap() { local d=$L/snap-$(printf %02d $((SNAPN += 1)))-$1 x; mkdir -p $d
+  for x in A B; do cp -r $W/st-$x $d/st-$x 2>/dev/null; cp -r $W/db-$x $d/db-$x 2>/dev/null; hcli $x sta $STAMAC > $d/hostapd-sta-$x.txt 2>&1; done
+  { date +%s.%N; wcli status; wcli scan_results; wcli bssid_ignore; } > $d/wpa.txt 2>&1; return 0; }
 PINGF=; PINGP=
 ping_start() { PINGF=$L/ping-$1.log; ip netns exec sta ping -D -s 1000 -i 0.2 -W 1 $SRV > $PINGF 2>&1 & PINGP=$!; sleep 1; }
 ping_stop() { kill $PINGP 2>/dev/null; wait $PINGP 2>/dev/null; }
@@ -282,7 +288,7 @@ reset_to() { # A|B [nobtm]: steering off, forget the station, associate it afres
   for k in 1 2 3 4 5 6; do wcli scan >/dev/null 2>&1; sleep 4; [ "$(wcli scan_results | grep -c "$(to_bss $1)")" -ge 1 ] && break; done
   if on_bss $t; then wcli bssid_ignore clear >/dev/null; wcli roam $o >/dev/null; for i in $(seq 20); do on_bss $o && break; sleep 0.5; done; sleep 1; fi
   local k; for k in 1 2 3; do wcli bssid_ignore clear >/dev/null; wcli roam $t >/dev/null; for i in $(seq 20); do on_bss $t && break; sleep 0.5; done; on_bss $t && break; done
-  wcli bssid_ignore clear >/dev/null; waitfor "station on $1" 5 on_bss $t; sleep 8; }
+  wcli bssid_ignore clear >/dev/null; waitfor "station on $1" 5 on_bss $t; sleep 8; snap "reset-$1-on-$(cur_bss)"; }
 json_add() { echo "$2" >> $OUT/$1.jsonl; }
 CHK=; chk() { # NAME OK(0/1) DETAIL
   if [ "$2" = 1 ]; then say "PASS $1: $3"; CHK="$CHK{\"check\":\"$1\",\"pass\":true,\"detail\":\"$3\"},"; else bad "$1: $3"; CHK="$CHK{\"check\":\"$1\",\"pass\":false,\"detail\":\"$3\"},"; fi; }
@@ -407,7 +413,7 @@ chk move-landed-recorded $ld "A decision landed@${tl:--} (needs B's peer-link sh
 decs A $T0 $T1 | grep ' btm ' | head -1 | grep 'asked to move (no disconnect)' >/dev/null && chk move-btm-plain 1 "request without disassociation imminent" || chk move-btm-plain 0 "no plain 'asked to move' btm decision on A"
 decs A $T0 $T1 | awk '$2 == "btm" { print $3, $4 }' | head -1 | { read -r s k; [ "${s:--0}" -le -10 ] && [ "${k:-0}" -ge 0 ]; } && chk move-poor-signal 1 "signal at the request: $(decs A $T0 $T1 | awk '$2 == "btm" { print $3 " dBm, " $4 " kbit/s" ; exit }')" || chk move-poor-signal 0 "no btm record with a signal at/below -10"
 LAND_T=$t1
-json_add cases "{\"case\":\"move\",\"seconds_to_B\":\"$rt\",\"replies\":$rcv,\"lost\":$lost,\"max_gap_ms\":$gap,\"disconnect_events\":$dis,\"bss_tm_resp_status0\":$tmr,\"decisions_A\":\"$(acts A $T0 $T1)\"}"
+snap move; json_add cases "{\"case\":\"move\",\"seconds_to_B\":\"$rt\",\"replies\":$rcv,\"lost\":$lost,\"max_gap_ms\":$gap,\"disconnect_events\":$dis,\"bss_tm_resp_status0\":$tmr,\"decisions_A\":\"$(acts A $T0 $T1)\"}"
 
 say "=== case 2: stays on B for ${WATCH:-180} s (hold 60 s, then B's own evidence: A is not better)"
 t2=$(tnow); sleep "${WATCH:-180}"; t3=$(tnow); ping_stop
@@ -420,7 +426,7 @@ chk stay-on-B $(on_bss $BSSB && [ "$ev" = 0 ] && echo 1 || echo 0) "on B after $
 chk stay-no-request-from-B-while-held $([ "$bmoves" = 0 ] && echo 1 || echo 0) "move requests sent by B in the 55 s after the landing (HOLD 60): $bmoves; later (hold over, station declines, stays): $bafter"
 decs B $T1 ${t3%.*} | grep 'held for\|staying\|not clearly better' >/dev/null && chk stay-B-says-why 1 "B logs why it holds/stays" || chk stay-B-says-why 0 "no 'held for'/'staying' decision on B"
 chk stay-ping $([ "$gap2" -le $GAPMAX ] && echo 1 || echo 0) "lost=$lost2 max_gap_ms=$gap2"
-json_add cases "{\"case\":\"stay\",\"watch_s\":${WATCH:-180},\"connect_events\":$ev,\"requests_from_B_in_hold\":$bmoves,\"requests_from_B_after_hold\":$bafter,\"lost\":$lost2,\"max_gap_ms\":$gap2,\"decisions_B\":\"$bdec\"}"
+snap stay; json_add cases "{\"case\":\"stay\",\"watch_s\":${WATCH:-180},\"connect_events\":$ev,\"requests_from_B_in_hold\":$bmoves,\"requests_from_B_after_hold\":$bafter,\"lost\":$lost2,\"max_gap_ms\":$gap2,\"decisions_B\":\"$bdec\"}"
 logfmt
 
 # ================= case 3: FORCE
@@ -441,7 +447,7 @@ if wcli set disable_btm 1 2>/dev/null | grep OK >/dev/null; then
   chk force-on-B $([ -n "$got" ] && on_bss $BSSB && echo 1 || echo 0) "on B after ${rt}s; disconnect events $dis; disconnected-to-connected ${gapdis}s"
   chk force-disconnected-once $([ "$dis" -ge 1 ] && echo 1 || echo 0) "expected a disconnect here: $dis event(s)"
   say "force: lost=$lost max_gap_ms=$gap (a disconnect is expected for this case)"
-  json_add cases "{\"case\":\"force\",\"seconds_to_B\":\"$rt\",\"escalate_after_s\":\"$w\",\"disconnect_events\":$dis,\"disconnect_to_connect_s\":\"$gapdis\",\"lost\":$lost,\"max_gap_ms\":$gap,\"decisions_A\":\"$(acts A $T0 $T1)\"}"
+  snap force; json_add cases "{\"case\":\"force\",\"seconds_to_B\":\"$rt\",\"escalate_after_s\":\"$w\",\"disconnect_events\":$dis,\"disconnect_to_connect_s\":\"$gapdis\",\"lost\":$lost,\"max_gap_ms\":$gap,\"decisions_A\":\"$(acts A $T0 $T1)\"}"
 else say "skip case 3: this wpa_supplicant has no 'set disable_btm'"; chk force-skipped 0 "wpa_cli set disable_btm unsupported"; fi
 
 # ================= case 4: LEGACY (no 802.11v at all: one disconnect, only with proof; POOR lowered to -10 so -20 dBm is "below POOR")
@@ -457,7 +463,7 @@ if [ "${LEGACY:-1}" = 1 ]; then
   rt=-; [ -n "$got" ] && rt=$(awk -v a="$got" -v b="$t0" 'BEGIN { printf "%.1f", a - b }')
   chk legacy-one-kick $([ -n "$tk" ] && [ "$nb" = 0 ] && echo 1 || echo 0) "kick@${tk:--}, move requests sent to a station without 802.11v: $nb"
   chk legacy-on-B $([ -n "$got" ] && on_bss $BSSB && [ "$dis" -ge 1 ] && [ "$dis" -le 2 ] && echo 1 || echo 0) "on B after ${rt}s, disconnect events $dis (one disconnect expected); lost=$lost max_gap_ms=$gap"
-  json_add cases "{\"case\":\"legacy\",\"seconds_to_B\":\"$rt\",\"disconnect_events\":$dis,\"lost\":$lost,\"max_gap_ms\":$gap,\"decisions_A\":\"$(acts A $T0 $T1)\"}"
+  snap legacy; json_add cases "{\"case\":\"legacy\",\"seconds_to_B\":\"$rt\",\"disconnect_events\":$dis,\"lost\":$lost,\"max_gap_ms\":$gap,\"decisions_A\":\"$(acts A $T0 $T1)\"}"
 fi
 
 # ================= case 5: HOLD (B would send it back; the hold must stop it)
@@ -478,7 +484,7 @@ holdcase hold 150 "${HOLD2WATCH:-100}"
 chk hold-no-request-from-B $([ "${HREQ:-1}" = 0 ] && echo 1 || echo 0) "move requests from B in ${HOLD2WATCH:-100} s: ${HREQ:-?}"
 chk hold-B-says-held $([ "${HHELD:-0}" -ge 1 ] && echo 1 || echo 0) "'held for N s more' decisions on B: ${HHELD:-0}"
 chk hold-stays-on-B $([ "${HON:-0}" = 1 ] && [ "${HEV:-1}" = 0 ] && echo 1 || echo 0) "on B at the end: ${HON:-?}, connect/disconnect events: ${HEV:-?}"
-json_add cases "{\"case\":\"hold\",\"watch_s\":${HOLD2WATCH:-100},\"requests_from_B\":${HREQ:-null},\"held_records\":${HHELD:-0},\"connect_events\":${HEV:-null}}"
+snap hold; json_add cases "{\"case\":\"hold\",\"watch_s\":${HOLD2WATCH:-100},\"requests_from_B\":${HREQ:-null},\"held_records\":${HHELD:-0},\"connect_events\":${HEV:-null}}"
 if [ "${HOLDCTRL:-1}" = 1 ]; then
   say "=== case 5 control: same without the hold (AP_STEER_ACTIVE_HOLD=0 on B): B should ask it back"
   holdcase holdctl 0 60
@@ -512,7 +518,7 @@ chk call-no-measure-no-force $([ "$cforce" = 0 ] && [ "$cbcn" = 0 ] && echo 1 ||
 chk call-moved-to-B-in-time $([ "$crt" != - ] && awk -v r="$crt" 'BEGIN { print (r <= 40) ? 1 : 0 }' || echo 0) "on B ${crt}s after the call started (RT_AFTER 5 s, limit 40 s)"
 chk call-no-disconnect $([ "$cdis" = 0 ] && echo 1 || echo 0) "CTRL-EVENT-DISCONNECTED during the move: $cdis"
 chk call-flow-gap $([ "${cgap:-99999}" -le 300 ] && echo 1 || echo 0) "flow kept running: replies=$crcv lost=$clost max_gap_ms=$cgap (limit 300 = a ceiling of this rig, ~4x its idle-host maximum; no FT)"
-json_add cases "{\"case\":\"call\",\"moved_after_s\":\"$crt\",\"btm\":$cbtm,\"forced_or_measured\":$cforce,\"max_gap_ms\":${cgap:-null},\"lost\":${clost:-null},\"disconnects\":$cdis}"
+snap call; json_add cases "{\"case\":\"call\",\"moved_after_s\":\"$crt\",\"btm\":$cbtm,\"forced_or_measured\":$cforce,\"max_gap_ms\":${cgap:-null},\"lost\":${clost:-null},\"disconnects\":$cdis}"
 
 # ---------- report
 board A 0; board B 0
