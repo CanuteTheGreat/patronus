@@ -208,6 +208,10 @@ boot() { # start QEMU (U-Boot -> the env script -> Linux); resets (guest restart
 stop() { [ -n "$QP" ] && {
   # watchdog scenarios: end a boot cleanly (supervisor stopped, unclean-boot streak cleared) so the next scenario does not inherit a streak
   [ "${WDOG:-0}" = 1 ] && R 'rc-service patronus-health stop >/dev/null 2>&1; rm -f /data/patronus-health/unclean-boots /data/patronus-health/no-revert /data/patronus-health/running' >/dev/null 2>&1
+  # systemd image (WDOG=0): the harness kills QEMU, which patronus-health counts as an unclean boot of the build; good2 is booted and killed many
+  # times, and at HEALTH_UNCLEAN_REVERT the supervisor asks for the previous image ~15 s into a boot (runs 10881, 10942, 11028, 11104: the updater
+  # block's first boot rolled back and reset in a loop). End the boot cleanly, as the WDOG scenarios already do on OpenRC.
+  [ "${WDOG:-0}" != 1 ] && [ "$INIT" = systemd ] && R 'systemctl stop patronus-health >/dev/null 2>&1; rm -f /data/patronus-health/unclean-boots /data/patronus-health/no-revert /data/patronus-health/running' >/dev/null 2>&1
   R sync >/dev/null 2>&1; kill $QP 2>/dev/null; wait $QP 2>/dev/null; }; QP=; }
 wait_ssh() { t0=$(date +%s); until R true 2>/dev/null; do
   kill -0 $QP 2>/dev/null || return 1; [ $(( $(date +%s) - t0 )) -gt "$TMO" ] && return 1; sleep 5; done; }
