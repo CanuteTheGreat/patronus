@@ -102,7 +102,12 @@ class Box:
         self.boots += 1
         with open(self.serial_log, "a") as f:
             f.write(f"\n=== BOOT {self.boots} {time.strftime('%H:%M:%S')} ===\n")
-        self.qemu = subprocess.Popen(self.qemu_args(), stdout=open(f"{self.work}/qemu.out", "a"), stderr=subprocess.STDOUT)
+        for _ in range(12):     # the tap device may still be held by the QEMU of an earlier run that is going away
+            self.qemu = subprocess.Popen(self.qemu_args(), stdout=open(f"{self.work}/qemu.out", "a"), stderr=subprocess.STDOUT)
+            time.sleep(3)
+            if self.qemu.poll() is None:
+                break
+            time.sleep(5)
         self.t_start = time.time()
 
     def setup_lan(self):

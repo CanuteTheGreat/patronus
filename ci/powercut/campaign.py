@@ -15,15 +15,27 @@ X, Y = "0.2.0_p202612270100", "0.2.0_p202612270200"
 
 # (name, anchor, lo, hi, weight): anchor "update" = seconds after the update was started, "reboot" = after the reboot command was given
 # (so the shutdown, the boot loader, the kernel and the first boot are all in). Measured by the pilot of the combo (pilot.py).
+# (name, anchor, lo, hi, weight, arg). Anchors: "phase:<journal phase>" = lo..hi seconds after the update engine's journal entered that phase
+# (a slow host must not move the cuts out of the phase they are named for), "log:<regex>" = after the last line of /var/log/emerge.log matched,
+# "reboot" = seconds after the reboot command (shutdown, firmware, boot loader, kernel and first boot are all in).
 SEGMENTS = [
-    ("sync-and-prepare", "update", 0.5, 16, 3),
-    ("quickpkg-and-keep-files", "update", 16, 32, 4),
-    ("download-and-prove-installable", "update", 32, 49, 4),
-    ("unpack-and-merge", "update", 49, 54, 6),
-    ("post-install-and-restart", "update", 54, 62, 4),
+    ("prepare-start", "phase:preparing", 0, 12, 4),
+    ("prepare-middle", "phase:preparing", 12, 40, 5),
+    ("prepare-late", "phase:preparing", 40, 80, 4),
+    ("merge-unpack-and-install", "phase:installing", 0, 12, 5),
+    ("merge-late-and-post-install", "phase:installing", 12, 40, 4),
+    ("verify-and-restart", "phase:verifying", 0, 10, 4),
+    ("world-check", "phase:world", 0, 60, 3),
     ("shutdown", "reboot", 0.5, 12, 3),
-    ("firmware-boot-loader-kernel", "reboot", 12, 40, 4),
-    ("first-boot", "reboot", 40, 100, 4),
+    ("firmware-boot-loader-kernel", "reboot", 12, 50, 4),
+    ("first-boot", "reboot", 50, 110, 4),
+]
+# --world: base2 (the whole `@world` update still to do, 30-40 minutes of merging, a ZFS rebuild in the end)
+WORLD_SEGMENTS = [
+    ("world-first-packages", "phase:world", 0, 500, 3),
+    ("world-middle", "phase:world", 500, 1100, 3),
+    ("world-zfs-build", "log:Compiling/Packaging \\(sys-fs/zfs", 0, 400, 2),
+    ("world-zfs-merge", "log:Merging \\(sys-fs/zfs", 0, 40, 4),
 ]
 PROBE_DONE = "pgrep -f '[p]atronus autoupdate run' >/dev/null && echo busy || echo done"
 
@@ -47,6 +59,44 @@ class Run:
     def fingerprint(self, box):
         rc, o = box.ssh(f"bash /root/pc/guest_fp.sh {self.init}", timeout=180)
         return o
+
+    def run_long(self, box, cmd, tag):
+        """a long command (a whole update) runs detached and is polled: an ssh session that long would break first"""
+        box.ssh(f"rm -f /root/{tag}.out /root/{tag}.rc; setsid nohup bash -c '{cmd} > /root/{tag}.out 2>&1; echo $? > /root/{tag}.rc' > /dev/null 2>&1 < /dev/null &", timeout=30)
+        while True:
+            time.sleep(15)
+            rc, o = box.ssh(f"cat /root/{tag}.rc 2>/dev/null; echo END", timeout=60)
+            if o.strip() not in ("", "END") and o.strip().endswith("END") and o.strip() != "END":
+                break
+            if not box.vm_alive():
+                return "VM died"
+        rc, o = box.ssh(f"tail -n 8 /root/{tag}.out", timeout=60)
+        return o
+
+    def wait_anchor(self, box, anchor, delay):
+        """polls the guest (journal phase, last Portage log line) until the anchor is reached, then waits `delay` s more and returns the
+        last state seen. The cut itself is made by the caller right after."""
+        kind, _, arg = anchor.partition(":")
+        t_hit = None
+        last = ""
+        q = "grep -o '\"phase\": \"[a-z]*\"' /var/lib/patronus/autoupdate/run.json 2>/dev/null; tail -n1 /var/log/emerge.log | cut -c12-110; pgrep -f '[p]atronus autoupdate run' >/dev/null && echo ENGINE-RUNNING || echo ENGINE-GONE"
+        t_end = time.time() + 6 * 3600
+        while time.time() < t_end:
+            if t_hit is None or time.time() - t_hit < delay - 3:
+                rc, o = box.ssh(q, timeout=20)
+                if rc == 0 and o.strip():
+                    last = o.strip().replace("\n", " | ")
+                hit = (f'"phase": "{arg}"' in o) if kind == "phase" else (re.search(arg, o) is not None)
+                if hit and t_hit is None:
+                    t_hit = time.time()
+                if "ENGINE-GONE" in o and t_hit is None:
+                    return f"anchor {anchor} never reached, the engine had ended; last seen: {last}"
+                time.sleep(0.4 if t_hit is None else 0.2)
+            else:
+                break
+        while t_hit is not None and time.time() - t_hit < delay:
+            time.sleep(0.02)
+        return f"anchor {anchor} +{delay:.1f}s; last seen: {last}"
 
     def web_login(self):
         r = sh(["curl", "-sk", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", "-H", "content-type: application/json",
@@ -104,7 +154,7 @@ class Run:
 
     # ---------------- one cut
     def cycle(self, n, seg, tmark):
-        name, anchor, lo, hi, _ = seg
+        name, anchor, lo, hi, _ = seg[:5]
         t_cut = self.rng.uniform(lo, hi)
         res = dict(n=n, segment=name, anchor=anchor, t_cut=round(t_cut, 2), began=time.strftime("%F %T"))
         work = f"{self.out}/box{n:02d}"
@@ -120,10 +170,8 @@ class Run:
             # ---- the update, and the cut
             t0 = time.time()
             box.ssh("setsid nohup patronus autoupdate run --now > /root/au.out 2>&1 < /dev/null &", timeout=30)
-            if anchor == "update":
-                while time.time() - t0 < t_cut:
-                    time.sleep(0.05)
-                res["state_at_cut"] = "update running"
+            if anchor.startswith(("phase:", "log:")):
+                res["state_at_cut"] = self.wait_anchor(box, anchor, t_cut)
             else:
                 while True:       # let the update finish, then reboot, then cut
                     rc, o = box.ssh(PROBE_DONE, timeout=30)
@@ -138,7 +186,7 @@ class Run:
                     time.sleep(0.05)
             c = box.cut()
             res["cut"] = {k: c[k] for k in ("mode", "volatile_blocks", "kept", "lost", "flushes", "fua", "writes")}
-            res["cut_at_s_since_anchor"] = round(c["t"] - (t0 if anchor == "update" else t1), 2)
+            res["cut_at_s_since_anchor"] = round(c["t"] - (t1 if anchor == "reboot" else t0), 2)
             time.sleep(1)
             # ---- power back: nobody at the console
             box.start_vm(); tb = time.time()
@@ -159,7 +207,7 @@ class Run:
             rc, o = box.ssh("cat /var/lib/patronus/autoupdate/run.json 2>/dev/null | head -c 600; ls /var/lib/patronus/autoupdate/rollback 2>/dev/null | head", timeout=30)
             res["journal_at_boot"] = o.strip()[:700]
             # ---- the hourly trigger (what cron / the timer does, no --now): finds the interrupted run
-            rc, o = box.ssh("patronus autoupdate run 2>&1 | tail -n 8", timeout=1800)
+            o = self.run_long(box, "patronus autoupdate run", "recover")
             res["recover_run"] = o.strip()[-700:]
             time.sleep(10)
             okf, fpf = self.settled(box)
@@ -170,7 +218,7 @@ class Run:
             if ver not in (X, Y):
                 res["after"]["bad_version"] = ver
             # ---- the next update works
-            rc, o = box.ssh("patronus autoupdate run --now 2>&1 | tail -n 6", timeout=1800)
+            o = self.run_long(box, "patronus autoupdate run --now", "next")
             res["next_update"] = o.strip()[-500:]
             time.sleep(20)
             if ver == X:
@@ -196,18 +244,21 @@ def main():
     ap.add_argument("--seed", type=int, default=int(time.time()))
     ap.add_argument("--out", default=None)
     ap.add_argument("--first", type=int, default=1)
+    ap.add_argument("--world", action="store_true", help="cut the @world phase: base2 and long windows")
     a = ap.parse_args()
-    out = a.out or f"/w/out/{a.combo}/campaign"
+    out = a.out or f"/w/out/{a.combo}/campaign" + ("-world" if a.world else "")
     r = Run(a.combo, out, a.seed)
+    SEG = WORLD_SEGMENTS if a.world else SEGMENTS
+    r.base = f"{r.O}/{'base2' if a.world else 'base3'}.raw"
     # the server the guest's WAN reaches (the 'internet' of the traffic check)
     sh(f"pkill -f '[t]raffic-ok-server' || true")
     subprocess.Popen(["python3", "-c", "import http.server as h\nclass H(h.BaseHTTPRequestHandler):\n def do_GET(s):\n  s.send_response(200); s.end_headers(); s.wfile.write(b'traffic-ok')\n def log_message(*a): pass\nh.HTTPServer(('127.0.0.1', %d), H).serve_forever()  # traffic-ok-server" % TRAFFIC_PORT],
                      start_new_session=True)
     time.sleep(1)
     # segments in turn by weight, shuffled
-    plan = [s for s in SEGMENTS for _ in range(s[4])]
+    plan = [s for s in SEG for _ in range(s[4])]
     while len(plan) < a.n:
-        plan += [s for s in SEGMENTS]
+        plan += [s for s in SEG]
     r.rng.shuffle(plan)
     plan = plan[:a.n]
     log("campaign", a.combo, "cuts", a.n, "seed", a.seed)
@@ -217,7 +268,7 @@ def main():
     summ = dict(combo=a.combo, cuts=len(results), did_not_recover=sum(1 for x in results if x.get("did_not_recover")),
                 booted_by_itself=sum(1 for x in results if x.get("boots_by_itself")),
                 healthy_at_boot=sum(1 for x in results if x.get("at_boot", {}).get("ok")),
-                segments={s[0]: sum(1 for x in results if x["segment"] == s[0]) for s in SEGMENTS},
+                segments={s[0]: sum(1 for x in results if x["segment"] == s[0]) for s in SEG},
                 final_versions={v: sum(1 for x in results if x.get("final_version_after_recovery") == v) for v in (X, Y)},
                 cut_modes={m: sum(1 for x in results if x.get("cut", {}).get("mode") == m) for m in ("none", "prefix", "subset", "torn-heavy")})
     json.dump(summ, open(f"{out}/summary.json", "w"), indent=1)
