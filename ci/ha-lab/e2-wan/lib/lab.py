@@ -4,7 +4,7 @@
               |- pa -- wan0 [ns a]     both members' WAN carry the SHARED MAC 02:e2:00:00:00:99
               |- pb -- wan0 [ns b]
    sw ns:   lbr (LAN switch)  la -- lan0 [a], lb -- lan0 [b], lc -- eth0 [c = LAN client]
-   Both members' lan0 carry the shared LAN MAC, v4 gateway 10.66.69.1, link-local fe80::1 (E1's subject, used here only as a fixture).
+   Both members' lan0 carry the shared LAN MAC, v4 gateway 10.77.88.1, link-local fe80::1 (E1's subject, used here only as a fixture).
 """
 import json
 import os
@@ -107,7 +107,7 @@ class Lab:
             open(nf, "w").write('table ip nat {\n chain post {\n  type nat hook postrouting priority 100;\n  oifname "wan0" masquerade\n }\n}\n')
             self.x(who, "nft -f %s" % nf)
         # LAN client
-        self.ipb("c", ["link set eth0 up", "addr add 10.66.69.100/24 dev eth0", "route add default via 10.66.69.1",
+        self.ipb("c", ["link set eth0 up", "addr add 10.77.88.100/24 dev eth0", "route add default via 10.77.88.1",
                        "addr add 2001:db8:100::100/64 dev eth0 nodad", "route add ::/0 via fe80::1 dev eth0"])
         self.up = True
 
@@ -128,7 +128,7 @@ class Lab:
 
     # -- member state fixtures
     def lan_side(self, who, gua=True, up=False):
-        self.ipb(who, ["addr add 10.66.69.1/24 dev lan0", "addr add fe80::1/64 dev lan0 nodad"] +
+        self.ipb(who, ["addr add 10.77.88.1/24 dev lan0", "addr add fe80::1/64 dev lan0 nodad"] +
                  (["addr add 2001:db8:100::1/64 dev lan0 nodad"] if gua else []) + (["link set lan0 up"] if up else []))
 
     def wan_steady(self, who, lease):
