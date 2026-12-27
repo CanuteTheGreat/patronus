@@ -726,7 +726,10 @@ impl FirewallApplier {
         let mut script = if lockdown {
             script
         } else {
-            via_vrf_devices(&script, &vrf_members(store).await)
+            via_ha_identity_devices(
+                &via_vrf_devices(&script, &vrf_members(store).await),
+                &ha_identity_devices(store).await,
+            )
         };
         if !lockdown {
             // device segmentation: own table at priority -10, same atomic transaction
@@ -796,6 +799,125 @@ pub fn via_vrf_devices(script: &str, members: &[(String, String)]) -> String {
                 }
             }
         }
+        out.push_str(&l);
+        out.push('\n');
+    }
+    out
+}
+
+/// HA v2 puts the shared router identity on macvlan children of the LAN NIC (`hav4_<vrid>`, `hav6_<vrid>`; the names
+/// must match `patronus_network::ha_identity::vmac_ifname`). Traffic sent to the shared MAC (clients whose gateway is the
+/// virtual IP) then arrives and leaves on those devices, not on the NIC, so a rule that names the NIC would stop matching
+/// for exactly the clients HA is for. (NIC, [its identity devices]) pairs from the store; empty when HA v2 is off.
+async fn ha_identity_devices(store: &ConfigStore) -> Vec<(String, Vec<String>)> {
+    use sqlx::Row;
+    let Ok(pool) = store.pool() else {
+        return Vec::new();
+    };
+    let on = sqlx::query("SELECT value FROM lan_settings WHERE key = 'ha.v2'")
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .map(|r| matches!(r.get::<String, _>(0).trim(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false);
+    if !on {
+        return Vec::new();
+    }
+    let Ok(rows) = sqlx::query(
+        "SELECT interface, vrid FROM ha_vips WHERE enabled != 0 AND mode != 'alias' ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await
+    else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for r in rows {
+        let spec: String = r.get(0);
+        let vrid = r.get::<i64, _>(1);
+        let devs = match spec.strip_prefix('@') {
+            Some(role) => store.interfaces_with_role(role).await.unwrap_or_default(),
+            None => vec![spec],
+        };
+        for d in devs {
+            let ids = vec![format!("hav4_{vrid}"), format!("hav6_{vrid}")];
+            match out.iter_mut().find(|(b, _)| *b == d) {
+                Some((_, v)) => {
+                    for i in ids {
+                        if !v.contains(&i) {
+                            v.push(i);
+                        }
+                    }
+                }
+                None => out.push((d, ids)),
+            }
+        }
+    }
+    out
+}
+
+/// Every `iifname`/`oifname` match (single name or set) that names a NIC with an HA identity also names its identity
+/// devices. Rules of other devices and every other token stay as they are.
+pub fn via_ha_identity_devices(script: &str, ids: &[(String, Vec<String>)]) -> String {
+    if ids.is_empty() {
+        return script.to_string();
+    }
+    let mut out = String::with_capacity(script.len() + 128);
+    for line in script.lines() {
+        let mut rest = line;
+        let mut l = String::with_capacity(line.len() + 64);
+        while let Some((pos, kw_len)) = ["iifname ", "oifname "]
+            .iter()
+            .filter_map(|k| rest.find(k).map(|p| (p, k.len())))
+            .min_by_key(|(p, _)| *p)
+        {
+            let head = pos + kw_len;
+            l.push_str(&rest[..head]);
+            let tail = &rest[head..];
+            // the operand: "x" or { "x", "y" }
+            let (operand, after) = if let Some(t) = tail.strip_prefix('{') {
+                match t.find('}') {
+                    Some(e) => (&tail[..e + 2], &tail[e + 2..]),
+                    None => (tail, ""),
+                }
+            } else if tail.starts_with('"') {
+                match tail[1..].find('"') {
+                    Some(e) => (&tail[..e + 2], &tail[e + 2..]),
+                    None => (tail, ""),
+                }
+            } else {
+                // unquoted (a set reference, @name): leave it
+                l.push_str(tail);
+                rest = "";
+                break;
+            };
+            let mut names: Vec<String> = operand
+                .split('"')
+                .skip(1)
+                .step_by(2)
+                .map(|x| x.to_string())
+                .collect();
+            let mut extra = false;
+            for (base, devs) in ids {
+                if names.contains(base) {
+                    for d in devs {
+                        if !names.contains(d) {
+                            names.push(d.clone());
+                            extra = true;
+                        }
+                    }
+                }
+            }
+            if extra {
+                let q: Vec<String> = names.iter().map(|n| format!("\"{n}\"")).collect();
+                l.push_str(&format!("{{ {} }}", q.join(", ")));
+            } else {
+                l.push_str(operand);
+            }
+            rest = after;
+        }
+        l.push_str(rest);
         out.push_str(&l);
         out.push('\n');
     }
@@ -2463,6 +2585,65 @@ mod tests {
         // lockdown keeps only anti-lockout: no service rules at all
         let lock = FirewallApplier.render_script(&s, true).await.unwrap();
         assert!(!flat(&lock.script).contains("web proxy"), "{}", lock.script);
+    }
+
+    fn ha_ids() -> Vec<(String, Vec<String>)> {
+        vec![(
+            "eth1".to_string(),
+            vec!["hav4_51".to_string(), "hav6_51".to_string()],
+        )]
+    }
+
+    #[test]
+    fn ha_identity_devices_join_the_nic_in_every_interface_match() {
+        let src = "add rule inet patronus input iifname \"eth1\" tcp dport 443 accept\n\
+add rule inet patronus forward iifname \"eth1\" oifname \"eth0\" accept\n\
+add rule inet patronus forward iifname \"eth0\" oifname \"eth1\" ct state established accept\n\
+add rule inet patronus input iifname { \"eth1\", \"vrf-red\" } udp dport 53 accept\n\
+add rule inet patronus input iifname \"eth2\" accept\n";
+        let out = via_ha_identity_devices(src, &ha_ids());
+        let ids = "{ \"eth1\", \"hav4_51\", \"hav6_51\" }";
+        assert!(out.contains(&format!("input iifname {ids} tcp dport 443 accept")));
+        assert!(out.contains(&format!("iifname {ids} oifname \"eth0\" accept")));
+        assert!(out.contains(&format!("iifname \"eth0\" oifname {ids} ct state")));
+        assert!(out
+            .contains("iifname { \"eth1\", \"vrf-red\", \"hav4_51\", \"hav6_51\" } udp dport 53"));
+        assert!(
+            out.contains("input iifname \"eth2\" accept"),
+            "other devices stay"
+        );
+        assert_eq!(
+            via_ha_identity_devices(src, &[]),
+            src,
+            "HA v2 off: nothing changes"
+        );
+        assert_eq!(via_ha_identity_devices(&out, &ha_ids()), out, "idempotent");
+    }
+
+    #[tokio::test]
+    async fn ha_identity_devices_come_from_the_store_only_when_v2_is_on() {
+        let s = seeded(&["eth0"], &["eth1"]).await;
+        assert!(ha_identity_devices(&s).await.is_empty());
+        sqlx::query(
+            "INSERT INTO ha_vips (id, name, interface, address, vrid, mode, enabled, description, updated_at) VALUES (1, 'lan', '@lan', '10.0.0.1/24', 51, 'carp', 1, '', 0)",
+        )
+        .execute(s.pool().unwrap())
+        .await
+        .unwrap();
+        assert!(ha_identity_devices(&s).await.is_empty(), "v2 flag not set");
+        sqlx::query(
+            "INSERT INTO lan_settings (key, value, updated_at) VALUES ('ha.v2', 'true', 0)",
+        )
+        .execute(s.pool().unwrap())
+        .await
+        .unwrap();
+        assert_eq!(
+            ha_identity_devices(&s).await,
+            vec![(
+                "eth1".to_string(),
+                vec!["hav4_51".to_string(), "hav6_51".to_string()]
+            )]
+        );
     }
 
     #[tokio::test]
