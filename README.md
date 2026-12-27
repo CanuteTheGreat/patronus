@@ -295,6 +295,10 @@ that are not finished are listed separately under
   (66/67), WINS, a domain search list, classless static routes, any other
   option code with a typed value and vendor-encapsulated option 43, checked
   before saving and rendered for both DHCP servers. [C2377]
+- Host aliases take host names: the router asks its own resolver for the
+  addresses again after their TTL, swaps the firewall set without reloading the
+  rules, keeps the last good answer when a lookup fails, and shows the
+  addresses and the time of the last answer. [C4140]
 - Backup and restore: export the whole configuration and import it onto the
   same box or a replacement; an import that does not apply is reverted.
   [C8]

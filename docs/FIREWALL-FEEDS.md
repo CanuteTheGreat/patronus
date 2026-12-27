@@ -97,3 +97,42 @@ returns only lines newer than the cursor (`last_id` of the previous answer), whi
 is how the **Live** switch follows the log. `DELETE /api/firewall/logs` clears it,
 `PUT /api/firewall/logs/default-deny {"enabled":true}` switches default-deny
 logging.
+
+## Host names (FQDN) in host aliases
+A host alias may list host names next to addresses, CIDRs and ranges
+(`cam.example.com`, pfSense "host alias with hostname", OPNsense "host(s) with
+FQDN"). Code: `crates/patronus-firewall/src/fqdn.rs`; web side
+`state/fwfeeds.rs::refresh_fqdn`; table `firewall_alias_resolved` (migration
+0177, measured data: not exported, not rolled back).
+
+- **Validation (strict):** letters, digits and hyphens, at least two labels,
+  labels of 1-63 characters, no wildcard, no underscore, no non-ASCII, last
+  label not all digits; stored lower case. At most 64 names per alias, 256 in
+  all aliases, 32 addresses kept per name (the rest is cut and says so).
+  Loopback, unspecified and multicast answers are ignored.
+- **Resolver:** a small DNS stub client in the web process (UDP, TCP on a
+  truncated answer, A and AAAA at once) that asks the router's **own unbound**
+  on 127.0.0.1:53 first, then the servers of `/etc/resolv.conf`. Why: it is
+  the resolver LAN clients use, so the alias follows what they see (local data,
+  host overrides, split DNS), it shares unbound's cache, it needs no privilege
+  and no external tool (`dig`/`drill` may not be installed, `getent` gives no
+  TTL). Other resolvers can be set in `/api/firewall/fqdn`.
+- **Timing:** a name is asked again after the smallest TTL of its answer,
+  clamped to `min_secs` (default 60) .. `max_secs` (default 3600); a failed
+  lookup is retried after `min_secs`. `GET/PUT /api/firewall/fqdn`
+  (`min_secs` 10-3600, `max_secs` up to 86400, `resolvers`).
+  `POST /api/firewall/aliases/refresh` looks names up now.
+- **Set update:** changed addresses replace the nft set in one transaction
+  (`flush set` + `add element`); the ruleset is not reloaded. Only if nft
+  refuses, the ruleset is applied again.
+- **Failure:** if both families fail, or the answer holds no usable address
+  (NXDOMAIN, empty), the last good answer stays in the set and the alias shows
+  `error: ... (kept the last good answer, N addresses)`. If one family fails
+  the other updates and the failed one keeps its old addresses.
+- **API/UI:** `GET /api/firewall/aliases[/name]` has `resolved: [{host, addrs,
+  ttl, last_attempt, last_ok, status}]`; the Aliases page shows the addresses
+  and the last good lookup.
+- **Reboot:** the answers are stored, so the sets are rebuilt from them at
+  boot before the first new lookup.
+- Proof: unit tests in `fqdn.rs`, `lane_fh_tests.rs`, and the installed-system
+  scenario `tools/vmtest/scenarios/installed_fqdn_alias.py` (openrc + systemd).
