@@ -1078,6 +1078,19 @@ actrace 5000 5020 "AP_STEER_DRYRUN=1"; mkdir -p "$AS/state"; rep 5022 $M1:11 -52
 head -1 "$AS/state/share" | grep '^PL1 ' >/dev/null && grep "^S $M1:12 5 " "$AS/state/share" >/dev/null && ok "ap-steer: a unit that never moved anyone still shares its station list with the other unit (peer_out)" || { no "ap-steer: no share file on a unit that moved nobody"; ls "$AS/state" | head -20; }
 rm -rf "$AS/state" "$AS/db"; : > "$AS/cli.log"; ASLAST=0; fdbhead
 actrace 5000 5040 "AP_STEER_ACTIVE=off"; ! grep -q 'bss_tm_req\|req_beacon' "$AS/cli.log" && ok "active steering: AP_STEER_ACTIVE=off turns it off" || no "active steering: still active when off"
+# a station without 802.11v whose poor spell is first noticed late (a slow pass: no pass fell between 3 s and AP_STEER_ACTIVE_AFTER s
+# of it, or the one early request got lost) is asked what it hears when the time is up, and is then disconnected once. It used to say
+# "no proof ... left alone" forever: the only beacon request of a legacy station was the one inside that window (hwsim run 63427)
+rm -rf "$AS/state" "$AS/db"; : > "$AS/cli.log"; ASLAST=0; fdbhead; printf 'R 7000 83:c4:12:83:d7\n' > "$AS/run/peer-sta"; echo "$BCN" > "$AS/sta/$M1:40"
+for n in 7000 7020; do stsay wl5-m $M1:40 -82 $((n * 100000)) 700; asr $n "AP_STEER_ACTIVE_AFTER=15"; done
+mkdir -p "$AS/state"; al $M1:40 req_beacon | grep . >/dev/null && rep 7022 $M1:40 -60 -82   # the station answers only if it was asked
+for n in 7025 7030 7035; do stsay wl5-m $M1:40 -82 $((n * 100000)) 700; asr $n "AP_STEER_ACTIVE_AFTER=15"; done
+[ "$(al $M1:40 req_beacon | head -1 | cut -d' ' -f1)" = 7020 ] && [ "$(al $M1:40 req_beacon | wc -l)" = 1 ] \
+  && ok "active steering: a station without 802.11v that was first seen poor after the early window is asked what it hears (once) when AP_STEER_ACTIVE_AFTER is over" \
+  || { no "active steering: late legacy station: beacon requests [$(al $M1:40 req_beacon | cut -d' ' -f1 | tr '\n' ' ')]"; tail -4 "$AS/db/decisions"; }
+[ "$(awk -v m=$M1:40 '$3 == "deny_acl" && $4 == "ADD_MAC" && $5 == m { print $1 }' "$AS/cli.log" | sort -u | tr '\n' ' ')" = "7025 " ] && ! al $M1:40 bss_tm_req | grep . >/dev/null \
+  && ok "active steering: ... and with its report (22 dB better elsewhere) it gets the one disconnect, no move request" \
+  || { no "active steering: late legacy station not disconnected once: $(grep $M1:40 "$AS/cli.log" | cut -c1-80 | tr '\n' '|')"; tail -4 "$AS/db/decisions"; }
 # ap-coord peerlink: strict parsing of the other unit's message, where the other unit is
 PL=$W/pl; rm -rf "$PL"; mkdir -p "$PL/run" "$PL/bin"; printf 'interface=wl5-m\nbssid=94:83:c4:18:83:fc\n' > "$PL/run/ap5.conf"; echo "94:83:c4:12:83:d7 5180 -60 none 80 42 Home_Net" > "$PL/run/peers-5"
 printf '. %s\n' "$O/etc/patronus/board.sh" > "$PL/board.sh"
