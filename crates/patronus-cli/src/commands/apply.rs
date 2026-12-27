@@ -481,7 +481,10 @@ pub async fn rollback(id: i64, opts: ApplyOptions, confirm_in: Option<i64>) -> a
 /// (what the next boot loads) never disagrees with what is enforced. Used
 /// to leave the store holding the change while the kernel kept the old
 /// ruleset -- and the next boot then failed into lockdown.
-async fn apply_or_revert(opts: ApplyOptions, before: serde_json::Value) -> anyhow::Result<()> {
+pub(super) async fn apply_or_revert(
+    opts: ApplyOptions,
+    before: serde_json::Value,
+) -> anyhow::Result<()> {
     let again = ApplyOptions {
         db: opts.db.clone(),
         bootstrap: opts.bootstrap.clone(),

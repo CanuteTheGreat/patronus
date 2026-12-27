@@ -2326,6 +2326,10 @@ pub async fn apply_ext(
             out.push(format!("gateway {}: created", g.name));
         }
         for gr in &x.groups {
+            if cfg.groups.iter().any(|c| c.name == gr.name) {
+                out.push(format!("gateway group {}: already present", gr.name));
+                continue;
+            }
             let spec = gr
                 .members
                 .iter()
