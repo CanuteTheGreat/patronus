@@ -81,3 +81,16 @@ All new behaviour is off by default (`ha.v2` setting absent or false): a current
 ## 6. What this document does not claim
 
 No real-modem measurement exists; the real provider times in `README-PM.md` (DHCPv4 under 1 s, DHCPv6 within 1 to 2 s, RA within 1 s, second router with the same MAC/DUID/IAID gets the same leases) are the normal profile and E2's slow modem is the bad one. Whether the real modem forwards the second router's traffic before any DHCP packet is unknown. House tests need a separate yes from the owner; nothing is prepared on house devices.
+
+## Advert interval, measured (Dec 27)
+
+Namespace bench, 20 runs per cell, collision-stagger gate, one-way kill of the master. Gap = longest reply gap seen by a kernel-RA client.
+
+| advert | kill min/median/max | pause max | link max | stall that causes a false takeover |
+|---|---|---|---|---|
+| 100 ms | 0.98 / 1.22 / 1.35 s | 1.79 s | 1.35 s | about 300 ms (22 of 50) |
+| 150 ms | 0.98 / 1.40 / 2.19 s | 1.88 s | 1.47 s | about 400 to 500 ms |
+| 200 ms | 1.37 / 1.48 / 1.72 s | n/a | n/a | about 600 ms |
+| 300 ms | 1.04 / 1.90 / 1.95 s | n/a | n/a | none up to 800 ms |
+
+The default is 100 ms (`ha.advert_ms` overrides). In 30-minute idle windows with a CPU quota of 50 % and 20 % and busy loops on the same CPUs there were 0 role changes at every advert. A false takeover is safe (the gate keeps one owner) but costs clients about a second. These numbers come from an emulated slow target (cgroup quota), not embedded hardware.

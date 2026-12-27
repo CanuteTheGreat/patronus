@@ -26,8 +26,12 @@ pub const GATE_ARGS_FILE: &str = "/etc/patronus/ha-gate.args";
 pub const GATE_SECRET_FILE: &str = "/etc/patronus/ha-gate.secret";
 const GATE_CTL: &str = "/run/patronus/ha-gate";
 const GATE_STATE: &str = "/var/lib/patronus/ha-gate.state";
-/// Default advert interval in ms; `design-v2.md` section 3 explains the choice, `ha.advert_ms` overrides it (10..=40950).
-pub const DEFAULT_ADVERT_MS: u32 = 150;
+/// Default advert interval in ms (`ha.advert_ms` overrides it, 10..=40950). Measured in the lab (namespaces, 20 runs per cell,
+/// collision-stagger gate): at 100 ms every unplanned case stayed under 2.0 s (kill max 1.35 s, pause max 1.79 s); at 150 ms one
+/// kill run took 2.19 s. The price is stall tolerance: a master that stalls longer than about 250 ms (dead interval 361 ms)
+/// is replaced (22 of 50 at 300 ms; 150 ms tolerates about 400 ms). A slow target that stalls that long should raise
+/// `ha.advert_ms`; the gate keeps a false takeover safe (never two owners) but clients see about a second of pause.
+pub const DEFAULT_ADVERT_MS: u32 = 100;
 
 /// Is HA v2 switched on (`ha.v2`)?
 pub async fn enabled(store: &ConfigStore) -> bool {
@@ -505,6 +509,13 @@ impl Applier for HaV2Applier {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_advert_keeps_the_unplanned_budget() {
+        // 3 x advert + skew (about 3.75 x) for master-down, plus the gate's listen 0.2 s and probe 0.75 s, stays under 2.0 s.
+        let master_down = f64::from(DEFAULT_ADVERT_MS) * 3.75 / 1000.0;
+        assert!(master_down + 0.2 + 0.75 < 2.0, "{master_down}");
+    }
 
     #[test]
     fn dnsmasq_listens_on_the_identity_devices_of_its_nics_only() {
