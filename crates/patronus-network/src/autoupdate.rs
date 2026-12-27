@@ -2269,14 +2269,23 @@ impl<'a> Engine<'a> {
 
     /// Restart the Patronus services that run (after an install or a rollback).
     fn restart_services(&self) -> Vec<String> {
+        self.restart_services_with(false)
+    }
+
+    /// `also_stopped`: after a rollback the services that are enabled are started even when they are not running (the new version's
+    /// failure may be exactly that its service would not start: restoring the files must not leave it down).
+    fn restart_services_with(&self, also_stopped: bool) -> Vec<String> {
         if self.boot {
             return Vec::new();
         }
         let mgr = self.services();
+        // the unit files may have changed under systemd (an update or a rollback replaced them): read them again first
+        let _ = mgr.reload_definitions();
         let mut did = Vec::new();
         for svc in RESTART_SERVICES {
-            // only what runs now is restarted (a stopped or missing service stays as it is)
-            if !mgr.is_running(svc).unwrap_or(false) {
+            // after an install only what runs now is restarted (a stopped or missing service stays as it is)
+            let running = mgr.is_running(svc).unwrap_or(false);
+            if !running && !(also_stopped && mgr.is_enabled(svc).unwrap_or(false)) {
                 continue;
             }
             did.push(match mgr.restart(svc) {
@@ -2693,7 +2702,7 @@ impl<'a> Engine<'a> {
             }
         }
         let _ = self.sh(&["patronus-cli", "config", "merge"]);
-        let svc = self.restart_services();
+        let svc = self.restart_services_with(true);
         if !svc.is_empty() {
             did.push(format!("restarted {}", svc.join(", ")));
         }

@@ -63,6 +63,7 @@ def one(combo, sc, out):
         res["log_tail"] = bl.strip()[-1500:]
         res["final"] = dict(ok=okf, version=r.version_of(fpf), package_complete=bool(r.package_complete(fpf)), config_diff=diff,
                             web=r.web_login(), traffic=r.traffic(), services=r.services_ok(fpf))
+        res["final"]["fp_package"] = "\n".join(fpf.splitlines()[:8])
         res["returned_to_old_version"] = bool(okf and r.version_of(fpf) == X and r.package_complete(fpf) and not diff)
     except Exception as e:                       # noqa
         res["error"] = repr(e); res["returned_to_old_version"] = False

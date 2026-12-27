@@ -332,25 +332,49 @@ and with ZFS a boot environment is made before the update and the run goes back 
 
 With `update.safe_swap = on` (store key, system settings):
 
-- **With ZFS** as before, plus: when Portage cannot put the old version back and the kept files do not work either, the
-  engine selects the boot environment (`patronus-be rollback`) and restarts the machine. What happens when a boot itself
-  fails is the existing boot-menu fallback (`patronus-grub-unattended`, kernel entries); this change adds no boot-time
-  rollback of its own and it is not part of its proof.
+- **With ZFS** as before, plus: when the kept files and Portage cannot put the old version back, the engine selects the boot
+  environment (`patronus-be rollback`) and restarts the machine.
 - **Without ZFS** the update is still done, and the old version is never removed before the replacement is proven: the
   binary package is fetched, Portage resolves it as installable here (`emerge --pretend --usepkgonly`), the files of the old
   version (every file in its `CONTENTS`) and its package database entry are kept in
   `/var/lib/patronus/autoupdate/rollback/` (tar archives synced to disk, with a SHA-256 record), and only then is the merge
-  started (from the proven binary package). A cut in the middle of the merge, or a failed health check, goes back through
-  Portage; when Portage refuses, the kept files are extracted after the checksum is verified and the files only the new
-  version installed are removed. The kept files stay until the next update replaces them.
+  started (from the proven binary package).
+- **The way back uses the kept files first** (with or without ZFS): the files are extracted after the checksum is verified,
+  the files only the new version installed are removed, and the package database entry of the old version comes back with
+  the checksums of the pristine files, so a file the owner edited under `/etc` is still "modified" for the next update and
+  is not overwritten. (A reinstall from the quickpkg records the owner's edits as the package's own: measured by the power-cut
+  campaign, the next update replaced `/etc/patronus/patronus.toml`.) Portage is the fallback when there are no kept files.
+- **A power cut does not blame the version.** A run that was cut and is rolled back (or finished) at the next start does not
+  put the version on the "rolled back, not tried again" list; only a version measured bad, or one that did not come up,
+  is held back.
+- **Whole files, not only a whole record.** After the merge the engine syncs the disk and checks the files against the
+  checksums Portage recorded (files under `/etc` excepted); the same check decides whether an interrupted run that
+  "installed the new version" really did. Empty or short programs behind a complete package database entry are a rollback.
+- **At start-up, before the Patronus services**, the unit `patronus-update-recover` (OpenRC: init script, same name) runs
+  `patronus autoupdate recover --boot`: it finishes or undoes an update a power cut interrupted, so the machine does not run
+  half-merged programs until the next hourly trigger. If the `patronus` program itself was cut, the script copies the one
+  from the kept files to `/run` and runs that. The script, the units and the watchdog are written by the engine into
+  `/var/lib/patronus/autoupdate/` and `/etc`, outside the package, so a cut merge cannot damage what repairs it.
+- **A new version is on trial until the machine has started healthy once** (`trial.json`, at most 2 starts and 14 days).
+  `patronus-update-confirm` measures after the Patronus services are up, with the measurements the update itself used: healthy
+  ends the trial; worse than before the update for 5 minutes takes the previous version back (and holds the new one back).
+  A start that hangs is restarted by the trial watchdog (a sysrq reboot after 15 minutes, no hardware watchdog needed); the
+  third start takes the version back before the services start. This is for faults the update's own check cannot see: a
+  boot-only hang, a boot that comes up without network.
+- **The other packages** (`@world`) are not covered by the kept files: a cut there leaves them for the next run, which now
+  finishes the same `@world` update (`emerge --update ... @world` is idempotent) instead of answering "up to date" and
+  leaving them half done. Only ZFS boot environments undo them.
 - **Standby self-test.** On an HA standby with sync v2 on, a failed required self-test after the install (see HA-MAINTENANCE.md)
   counts as a regression: the update is rolled back. The "configuration equals" check is left out of this gate, because an
   update's migrations change the store.
 
 Proof: `crates/patronus-cli/tests/autoupdate_harness.rs` (the real engine, killed at every step, fake Portage) and
-`ci/netlab/update-undo-test.sh` (the engine under the real OpenRC / systemd, killed from outside in the middle of the merge).
-The kill is a process-level power cut: everything the engine started dies at once and none of its clean-up runs, but the
-disk and its caches are not cut.
+`ci/netlab/update-undo-test.sh` (the engine under the real OpenRC / systemd, killed from outside in the middle of the merge)
+are process-level power cuts: everything the engine started dies at once and none of its clean-up runs, but the disk and
+its caches are not cut. `ci/powercut/` pulls the plug for real: QEMU is killed (kill -9) on a disk that loses what the guest
+never flushed, at random moments of a real Portage update in a VM installed from the published image (OpenRC and systemd,
+ZFS and XFS), and then checks that nobody has to touch the machine (`ci/powercut/README.md`). A small version runs every
+night (`.forgejo/workflows/powercut-nightly.yml`).
 
 ## Rolling back
 
