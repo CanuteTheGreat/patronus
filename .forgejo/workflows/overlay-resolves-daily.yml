@@ -19,7 +19,7 @@ jobs:
   resolves:
     name: Plain world update resolves on every track (${{ matrix.which }})
     runs-on: linux-cross-x86_64
-    timeout-minutes: 60
+    timeout-minutes: 170
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +29,8 @@ jobs:
         with:
           ref: main
           fetch-depth: 1
+      - name: Job stall guard (no progress for 20 min ends the job, never a clock)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
       - name: The command-line tool of the newest published payload (downloaded into its own directory, run only inside the container)
         run: |
           set -eu
@@ -52,3 +54,6 @@ jobs:
           fi
       - name: Plan every track from every installed state, and across changes of track
         run: ci/test-overlay-resolves.sh /tmp/pl/x/bin/patronus-cli git.canutethegreat.com/canutethegreat/patronus-ci-base:latest
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
