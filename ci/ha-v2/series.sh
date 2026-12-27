@@ -280,6 +280,16 @@ startdiag() {
     {
         for m in a b; do echo "--- gate-$m.log"; cat "$work/gate-$m.log"; echo "--- ctl-$m/status"; cat "$work/ctl-$m/status"; echo "--- nft $m"; N $m nft list ruleset; echo "--- link $m"; ip -n $m -br link; done
         echo "--- ka-a"; cat "$work/ka-a.log"; echo "--- roles"; cat "$work/roles.log"
+        # is the modem heard? (the gate opens only if the NIC received something since its last tick, and the listen phase needs silence)
+        echo "--- a wan0 rx_packets now / +2 s"; N a cat /sys/class/net/wan0/statistics/rx_packets; sleep 2; N a cat /sys/class/net/wan0/statistics/rx_packets
+        echo "--- a wan0 3 s of frames"; N a timeout 3 tcpdump -eni wan0 -c 40 2>&1 | cut -c1-200
+        echo "--- modem side: radvd-f alive? f0 3 s of frames; bridge ports/mdb"
+        kill -0 "$(cat "$work/radvd-f.pid" 2>/dev/null)" 2>&1 && echo "radvd-f alive" || echo "radvd-f DEAD"
+        cat "$work/radvd-f.log" | tail -5
+        N f timeout 3 tcpdump -eni f0 -c 10 2>&1 | cut -c1-160
+        bridge -d link show 2>&1 | grep -E "w-|master" | cut -c1-200; bridge mdb show 2>&1 | head; ip -d link show farbr | grep -o "mcast_snooping [0-9]\|multicast_snooping [0-9]"
+        echo "--- ctl-a"; ls -l "$work/ctl-a"; head -c 200 "$work"/ctl-a/want "$work"/ctl-a/fault "$work"/ctl-a/provider 2>&1
+        echo "--- status after"; cat "$work/ctl-a/status"; cat "$work/gate-a.log"
     } >"$d" 2>&1 || true
 }
 start_all() {
@@ -293,14 +303,14 @@ start_all() {
 }
 stop_all() {
     local f p
-    for f in "$work"/ka-?.pid "$work"/radvd-?.pid "$work"/gate-?.pid; do
+    for f in "$work"/ka-?.pid "$work"/radvd-[ab].pid "$work"/gate-?.pid; do
         [[ -s $f ]] || continue
         p=$(cat "$f")
         kill -CONT "$p" 2>/dev/null || true
         kill -TERM "$p" 2>/dev/null || true
     done
     sleep 1.2
-    for f in "$work"/ka-?.pid "$work"/ka-?.vrrp "$work"/radvd-?.pid "$work"/gate-?.pid; do
+    for f in "$work"/ka-?.pid "$work"/ka-?.vrrp "$work"/radvd-[ab].pid "$work"/gate-?.pid; do
         [[ -s $f ]] || continue
         kill -KILL "$(cat "$f")" 2>/dev/null || true
         rm -f "${f:?}"
@@ -376,6 +386,10 @@ stall_main() {
     return 0
 }
 if [[ $MODE == stall ]]; then stall_main; exit 0; fi
+if [[ $MODE == startonly ]]; then # RUNS starts of the pair, nothing injected: counts failed starts
+    for ((run = 1; run <= RUNS; run++)); do start_all; echo "start $run ok, failures so far $STARTFAILS" | tee -a "$result"; sleep 1; stop_all; done
+    exit 0
+fi
 echo -e "run\tv4_gap_s\tv6_gap_s\tredirects\trole_changes\towners_max\tnote" >"$result"
 for ((run = 1; run <= RUNS; run++)); do
     : >"$work/roles.log"
