@@ -76,6 +76,9 @@ pub mod wireguard;
 pub mod dhcp;
 
 #[cfg(feature = "dhcp")]
+pub mod dhcp_options;
+
+#[cfg(feature = "dhcp")]
 pub mod dhcp6;
 
 #[cfg(feature = "dhcp")]

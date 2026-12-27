@@ -118,6 +118,8 @@ mod dhcp_routes {
         pub dns: String,
         pub domain: String,
         pub ntp: String,
+        /// Custom options, one per line (see `dhcp_options::to_text`).
+        pub options: String,
         pub description: String,
         pub statics: Vec<StaticView>,
     }
@@ -266,6 +268,7 @@ mod dhcp_routes {
                     dns: ips(&p.dns_servers),
                     domain: opt_s(&p.domain),
                     ntp: ips(&p.ntp_servers),
+                    options: patronus_network::dhcp_options::to_text(&p.options),
                     description: opt_s(&p.description),
                     statics: p
                         .static_mappings
@@ -1146,7 +1149,7 @@ mod dhcp_page_tests {
             "every pool row has an Edit button"
         );
         assert!(
-            page.contains("'PUT', '/api/dhcp/pools/' + id"),
+            page.contains("'PUT' : 'POST', id ? '/api/dhcp/pools/' + id"),
             "edit saves with PUT on the pool"
         );
         assert!(

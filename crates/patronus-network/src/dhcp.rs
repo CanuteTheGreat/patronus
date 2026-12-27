@@ -78,6 +78,9 @@ pub struct DhcpPool {
     pub dns_servers: Vec<IpAddr>,
     pub domain: Option<String>,
     pub ntp_servers: Vec<IpAddr>,
+    /// Custom DHCP options ([`crate::dhcp_options`]).
+    #[serde(default)]
+    pub options: Vec<crate::dhcp_options::DhcpOption>,
     pub description: Option<String>,
     pub static_mappings: Vec<StaticMapping>,
 }
@@ -99,6 +102,9 @@ pub struct PoolInput {
     pub domain: Option<String>,
     #[serde(default)]
     pub ntp_servers: Option<String>,
+    /// Custom options: arbitrary codes, shortcuts (tftp-server, boot-file, wins, domain-search, classless-routes), vendor sub-options.
+    #[serde(default)]
+    pub options: Vec<crate::dhcp_options::DhcpOption>,
     #[serde(default)]
     pub description: Option<String>,
 }
@@ -142,6 +148,7 @@ impl PoolInput {
                 .map(|d| lan::check_dns_name("domain", d))
                 .transpose()?,
             ntp_servers: lan::parse_ip_list("NTP server", opt(&self.ntp_servers).unwrap_or(""))?,
+            options: crate::dhcp_options::validate(&self.options)?,
             description: lan::check_description(self.description.as_deref())?,
             static_mappings: vec![],
         })
@@ -257,6 +264,12 @@ fn row_to_pool(r: &sqlx::sqlite::SqliteRow) -> Option<DhcpPool> {
         dns_servers: list("dns_servers"),
         domain: r.get("domain"),
         ntp_servers: list("ntp_servers"),
+        options: r
+            .try_get::<Option<String>, _>("custom_options")
+            .ok()
+            .flatten()
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default(),
         description: r.get("description"),
         static_mappings: vec![],
     })
@@ -305,13 +318,13 @@ pub async fn upsert_pool(store: &ConfigStore, id: Option<i64>, p: &DhcpPool) -> 
     let mut q = match id {
         None => sqlx::query(
             "INSERT INTO dhcp_pools (interface, enabled, range_start, range_end, lease_time,
-             gateway, dns_servers, domain, ntp_servers, description, updated_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+             gateway, dns_servers, domain, ntp_servers, description, custom_options, updated_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         ),
         Some(_) => sqlx::query(
             "UPDATE dhcp_pools SET interface=?, enabled=?, range_start=?, range_end=?,
              lease_time=?, gateway=?, dns_servers=?, domain=?, ntp_servers=?, description=?,
-             updated_at=? WHERE id=?",
+             custom_options=?, updated_at=? WHERE id=?",
         ),
     }
     .bind(&p.interface)
@@ -324,6 +337,7 @@ pub async fn upsert_pool(store: &ConfigStore, id: Option<i64>, p: &DhcpPool) -> 
     .bind(&p.domain)
     .bind(lan::join_ips(&p.ntp_servers))
     .bind(&p.description)
+    .bind(serde_json::to_string(&p.options).unwrap_or_else(|_| "[]".into()))
     .bind(now());
     if let Some(i) = id {
         q = q.bind(i);
@@ -701,6 +715,7 @@ pub fn render_kea4_ddns(
             if let Some(d) = r.pool.domain.as_deref().or(local_domain) {
                 opts.push(json!({"name": "domain-name", "data": d}));
             }
+            opts.extend(crate::dhcp_options::kea_entries(&r.pool.options));
             let reservations: Vec<Value> = r
                 .pool
                 .static_mappings
@@ -801,6 +816,7 @@ fn dnsmasq_v4_lines(
     if let Some(d) = r.pool.domain.as_deref().or(local_domain) {
         v.push(format!("dhcp-option=tag:{tag},option:domain-name,{d}"));
     }
+    v.extend(crate::dhcp_options::dnsmasq_lines(&tag, &r.pool.options));
     for m in &r.pool.static_mappings {
         let mut f = vec![m.mac.clone(), m.ip.to_string()];
         if let Some(h) = &m.hostname {
@@ -1873,6 +1889,7 @@ mod tests {
             dns_servers: vec![],
             domain: None,
             ntp_servers: vec![],
+            options: vec![],
             description: None,
             static_mappings: vec![],
         };

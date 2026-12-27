@@ -291,6 +291,10 @@ that are not finished are listed separately under
   traffic (NAT, aliases, schedules and default rules included, and checked
   against real packets), a rule can remove itself after a time, and "allow this
   above rule N" puts an accept rule where it wins. [C1801]
+- Custom DHCP options: each DHCP pool can hand out TFTP server and boot file
+  (66/67), WINS, a domain search list, classless static routes, any other
+  option code with a typed value and vendor-encapsulated option 43, checked
+  before saving and rendered for both DHCP servers. [C2377]
 - Backup and restore: export the whole configuration and import it onto the
   same box or a replacement; an import that does not apply is reverted.
   [C8]
