@@ -14,6 +14,7 @@ on:
     paths:
       - 'gentoo/**'
       - 'ci/overlay-tree.sh'
+      - 'ci/overlay-aliases*'
       - '.forgejo/workflows/overlay-sync.yml'
   # a push with [skip ci] skips this workflow too: the hourly poll catches it (idempotent: an unchanged tree exits at once)
   schedule:

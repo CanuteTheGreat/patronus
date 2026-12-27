@@ -17,6 +17,7 @@
 # Neither is ever printed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. ci/overlay-aliases-index.sh
 TEMPLATE=gentoo/live-iso/project/image/patronus-image.ebuild
 PKG=net-firewall/patronus
 GH_REPO=${GH_REPO:-CanuteTheGreat/patronus}
@@ -139,6 +140,9 @@ PY
     export GIT_INDEX_FILE; GIT_INDEX_FILE=$(mktemp -u)
     git read-tree "$tip"
     blob=$(git hash-object -w "$eb"); git update-index --add --cacheinfo "100644,$blob,$PKG/$ebname"
+    # the version an installed image carries must stay visible on every track: the same aliases overlay-sync.yml creates, and the same
+    # refusal when a day has none (never push an overlay in which an image's package has no visible ebuild: CI run 63170)
+    overlay_add_aliases "$v" || { echo "the overlay would have no image-build alias ebuild for a day (see above): not publishing"; exit 1; }
     # keep the newest KEEP published versions (the new one included)
     keepset=$(git ls-files -- "$PKG/" | grep -E '_p[0-9]{12}(-r[0-9]+)?\.ebuild$' | sort -V -r | head -n "$KEEP")
     git ls-files -- "$PKG/" | grep -E '_p[0-9]{12}(-r[0-9]+)?\.ebuild$' | while read -r p; do

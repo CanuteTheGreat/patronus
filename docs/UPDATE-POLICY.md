@@ -97,6 +97,19 @@ covered at once. The automatic rollback unmasks the one saved version for the le
 `ci/check-overlay-resolves.py` (every ebuild of the overlay holds its REQUIRED_USE with the image's USE on every track) and
 `ci/test-overlay-resolves.sh` (real Portage and the real `patronus-cli`: every track from every installed state resolves, never a downgrade) keep this true.
 
+**The installed version needs an ebuild to stay visible (run 63170, 2026-12-26).** An unmask acts on an ebuild. An image merges its product from
+an image-local repository that the image deletes, so on `stable` and `testing` (which hide every `_p*` build) the world entry
+`net-firewall/patronus` had no visible ebuild left, and a plain `emerge -avuUND @world` ended with "Problems have been detected with your world
+file ... masked or don't exist: net-firewall/patronus". Hence the overlay carries one **image-build alias** ebuild per day,
+`net-firewall/patronus/patronus-<ver>_p<YYYYMMDD>.ebuild` (the version `Dockerfile.app` gives an image built that day): a copy of the image
+template (same IUSE and dependencies, so nothing is rebuilt) without payload, whose `pkg_pretend` refuses an install. `ci/overlay-aliases.py`
+creates the missing days and tomorrow, `ci/overlay-tree.sh` (overlay-sync.yml, hourly) and `ci/payload-publish.sh` both call it and **refuse to
+publish** an overlay with a day missing; an existing alias is carried over unchanged and never pruned (published 12-digit builds are pruned to
+the newest 3). The CLI writes the unmask of the installed version whether or not the track hides it. `ci/test-overlay-aliases.sh` tests the
+generator and the gate; `ci/test-overlay-resolves.sh` reads Portage's world-file report as a failure.
+Known gap: a patronus-cli older than 2026-12-26 13:31 UTC that has rewritten its enumerated mask after a sync (the web UI update page does it)
+masks the alias of its own version too; the overlay cannot unmask it, one update by hand (or `emerge --sync` before the first UI visit) resolves it.
+
 **The policy holds in Portage itself.** On the standard tier the setting is written as masks
 (`/etc/portage/package.mask/patronus-policy`, marked "managed by Patronus"): In-series masks every version from the next
 series up, None masks everything newer than the installed version, so a hand-run `emerge -uDN @world` respects the setting

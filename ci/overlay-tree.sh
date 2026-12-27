@@ -7,6 +7,11 @@
 # net-firewall/patronus/patronus-<ver>_p<12-digit stamp>.ebuild and the Manifest next to them (ci/payload-publish.sh cuts them
 # when the nightly payload is published). When OVERLAY_REMOTE_REF names the overlay's current commit, those files are carried over
 # unchanged, so a sync of main never deletes a published version. Without it the tree is the plain filtered gentoo/ tree.
+#
+# Also GENERATED here: one image-build alias ebuild per day (net-firewall/patronus/patronus-<ver>_p<YYYYMMDD>.ebuild, ci/overlay-aliases.py),
+# so the version an installed image carries stays visible to Portage on the stable and testing tracks (CI run 63170). Existing ones are
+# carried over unchanged and never pruned; missing days (and tomorrow) are created from the image template. The tree is refused
+# (exit 1) when a day still has none.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 idx=$(mktemp); trap 'rm -f "$idx"' EXIT
@@ -33,10 +38,15 @@ if [ -n "${OVERLAY_REMOTE_REF:-}" ]; then
   git ls-tree -r "$OVERLAY_REMOTE_REF" -- net-firewall/patronus/ | while IFS=$'\t' read -r meta path; do
     f=${path##*/}
     case "$f" in
-      Manifest|patronus-*_p[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].ebuild|patronus-*_p[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-r[0-9]*.ebuild)
+      Manifest|patronus-*_p[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].ebuild|patronus-*_p[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-r[0-9]*.ebuild|patronus-*_p[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].ebuild|patronus-*_p[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-r[0-9]*.ebuild)
         set -- $meta
         git update-index --add --cacheinfo "$1,$3,$path" ;;
     esac
   done
 fi
+# image-build aliases for the days that have none yet (the workspace version is the version an image built today carries)
+. ci/overlay-aliases-index.sh
+ver=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+[ -n "$ver" ] || { echo "overlay-tree: no workspace version in Cargo.toml" >&2; exit 1; }
+overlay_add_aliases "$ver"
 git write-tree
