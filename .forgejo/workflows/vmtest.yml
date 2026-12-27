@@ -9,6 +9,10 @@ name: vmtest (multi-VM netlab lane)
 # system (OpenRC and systemd ISOs, the same init-agnostic script). `--arg require_generations=1`: an ISO without config generations FAILS the
 # lane (it used to print a note and return green without testing anything: the first real run was only on 2026-12-26). The other
 # scenarios have no such early return (they fail on a missing feature).
+# PRODUCT OF THIS COMMIT (2026-12-27): images are built once a week, so the published image is up to a week older than main. Every scenario therefore
+# installs the PUBLISHED image and puts the product built from THIS commit on top, as an update would (the `product` job builds patronus-cli and
+# patronus-web once per run; tools/vmtest/vmtest/payload.py deploys them; a scenario states the commit it needs with payload.needs(): a product without it
+# is RED with "package of commit X did not arrive", not a 404). No image build. Ping rule: scenarios/installed_block_ping.py (IPv4 + IPv6).
 on:
   push:
     branches: [main, 'feat/vmtest*']
@@ -29,8 +33,69 @@ permissions:
   contents: read
 
 jobs:
+  product:
+    # THE product of this commit, built ONCE per run and handed to every scenario job below: they install the PUBLISHED image (up to a week old now that
+    # images are built once a week) and put these binaries on top, as an update would (tools/vmtest/vmtest/payload.py). No image build.
+    name: build the product of this commit (patronus-cli, patronus-web)
+    runs-on: linux-cross-x86_64
+    timeout-minutes: 170
+    env:
+      CARGO_BUILD_JOBS: 4
+      CARGO_PROFILE_DEV_DEBUG: 0
+    container:
+      image: catthehacker/ubuntu:act-26.04   # the same OS image as rust-ci's netlab build: one warm shared cache prefix; the binaries run on the Gentoo guest
+      options: --memory 6g --memory-swap 6g --cpus 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+      - name: Install Rust
+        run: bash ci/install-rust.sh
+      - name: Install dependencies
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/*ppa*.list /etc/apt/sources.list.d/*ppa*.sources
+          bash ci/apt-install.sh build-essential libmnl-dev libnftnl-dev libssl-dev pkg-config libelf-dev zlib1g-dev protobuf-compiler libdbus-1-dev
+      - name: Build env (mold linker, no incremental)
+        run: CI_NO_SCCACHE=1 CI_RUST_ENV_EXPORT=1 . ci/ci-rust-env.sh
+      - name: Cache cargo
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-netlab-${{ hashFiles('**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-netlab-
+      - name: Shared build cache (rw-build-cache)
+        continue-on-error: true
+        run: |
+          if [ -n '${{ vars.RW_CACHE_PIN }}' ] && [ -n '${{ vars.RW_CACHE_HUB_HTTPS }}' ] && curl -fsS -m 10 -k --pinnedpubkey '${{ vars.RW_CACHE_PIN }}' 'https://${{ vars.RW_CACHE_HUB_HTTPS }}/ci/env.sh' -o /tmp/rw-cache-env.sh; then
+            RW_CACHE_PIN='${{ vars.RW_CACHE_PIN }}' RW_CACHE_HUB_HTTPS='${{ vars.RW_CACHE_HUB_HTTPS }}' RW_CACHE_WANT=rust RW_CACHE_EXPORT=1 . /tmp/rw-cache-env.sh || true
+          else echo "rw-build-cache: env.sh not fetched (unverified), building uncached"; fi
+      - name: Build the shipped binaries
+        run: |
+          cargo build -p patronus-cli -p patronus-web --bins
+          mkdir -p payload
+          cp target/debug/patronus-cli target/debug/patronus-web payload/
+          git rev-parse HEAD > payload/COMMIT
+          ls -l payload
+      - name: Upload the payload for the scenario jobs
+        uses: actions/upload-artifact@v3
+        with:
+          name: product-payload
+          path: payload
+          retention-days: 2
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
+
   vmtest:
     name: vmtest selftest + Patronus LAN-client lane (KVM)
+    needs: product
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 170  # was 150: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
@@ -48,6 +113,12 @@ jobs:
           bash ci/apt-install.sh qemu-system-x86 qemu-utils ovmf python3 curl ca-certificates openssh-client e2fsprogs openssl netcat-openbsd
           ls -l /dev/kvm || echo "no /dev/kvm: guests run under TCG (x4 timeouts)"
 
+      - name: The product of this commit (from the product job)
+        uses: actions/download-artifact@v3
+        with:
+          name: product-payload
+          path: /tmp/payload
+
       - name: Unit tests (no QEMU)
         run: python3 -m unittest discover -s tools/vmtest/tests -v
 
@@ -57,14 +128,12 @@ jobs:
       - name: Patronus 2-node lane (installed firewall + LAN client)
         run: |
           curl -fsSL --retry 3 -o /tmp/patronus.iso https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-openrc-daily-x86_64.iso
-          cd tools/vmtest && python3 -u -m vmtest run scenarios/netlab_lan_client.py --arg iso=/tmp/patronus.iso --out $OUT/lan-client
+          cd tools/vmtest && python3 -u -m vmtest run scenarios/netlab_lan_client.py --arg iso=/tmp/patronus.iso --arg payload_dir=/tmp/payload --out $OUT/lan-client
 
       - name: Patronus OpenWrt migration lane (import-uci on the installed systemd image + LAN client)
-        # not on push: a tools/vmtest push must not test a feature against an image built before it landed
-        if: github.event_name != 'push'
         run: |
           curl -fsSL --retry 3 -o /tmp/patronus-sd.iso https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-systemd-daily-x86_64.iso
-          cd tools/vmtest && python3 -u -m vmtest run scenarios/uci_import_lan.py --arg iso=/tmp/patronus-sd.iso --out $OUT/uci-import
+          cd tools/vmtest && python3 -u -m vmtest run scenarios/uci_import_lan.py --arg iso=/tmp/patronus-sd.iso --arg payload_dir=/tmp/payload --out $OUT/uci-import
 
       - name: Evidence (always)
         if: always()
@@ -77,9 +146,7 @@ jobs:
 
   commit-confirm:
     name: commit-confirm lane (${{ matrix.init }} ISO, KVM)
-    # not on push: like the OpenWrt lane above, a push must not test a fix against the daily ISO built BEFORE it landed (the 2026-12-26
-    # ping-block fix is in the ISO only after the next nightly); scheduled and dispatched runs test the published image
-    if: github.event_name != 'push'
+    needs: product
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 170  # was 120: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
@@ -92,6 +159,11 @@ jobs:
       OUT: /tmp/vmtest-out
     steps:
       - uses: actions/checkout@v4
+      - name: The product of this commit (from the product job)
+        uses: actions/download-artifact@v3
+        with:
+          name: product-payload
+          path: /tmp/payload
       - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
         run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
 
@@ -105,7 +177,7 @@ jobs:
       - name: Commit-confirmed change on a real Patronus VM (${{ matrix.init }})
         run: |
           curl -fsSL --retry 3 -o /tmp/patronus.iso "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-${{ matrix.init }}-daily-x86_64.iso"
-          cd tools/vmtest && python3 -u -m vmtest run scenarios/config_commit_confirm.py --arg iso=/tmp/patronus.iso --arg require_generations=1 --out $OUT/commit-confirm-${{ matrix.init }}
+          cd tools/vmtest && python3 -u -m vmtest run scenarios/config_commit_confirm.py --arg iso=/tmp/patronus.iso --arg require_generations=1 --arg payload_dir=/tmp/payload --out $OUT/commit-confirm-${{ matrix.init }}
 
       - name: Evidence (always)
         if: always()
@@ -118,8 +190,7 @@ jobs:
 
   dhcp-options:
     name: custom DHCP options lane (${{ matrix.init }} ISO, KVM)
-    # not on push: like the OpenWrt lane above, a push must not test a fix against the daily ISO built BEFORE it landed (the feature is in the ISO only after the next nightly); scheduled and dispatched runs test the published image
-    if: github.event_name != 'push'
+    needs: product
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 170  # was 120: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
@@ -132,6 +203,11 @@ jobs:
       OUT: /tmp/vmtest-out
     steps:
       - uses: actions/checkout@v4
+      - name: The product of this commit (from the product job)
+        uses: actions/download-artifact@v3
+        with:
+          name: product-payload
+          path: /tmp/payload
       - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
         run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
 
@@ -145,7 +221,7 @@ jobs:
       - name: Custom DHCP options reach a real client on a Patronus VM (${{ matrix.init }})
         run: |
           curl -fsSL --retry 3 -o /tmp/patronus.iso "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-${{ matrix.init }}-daily-x86_64.iso"
-          cd tools/vmtest && python3 -u -m vmtest run scenarios/installed_dhcp_options.py --arg iso=/tmp/patronus.iso --out $OUT/dhcp-options-${{ matrix.init }}
+          cd tools/vmtest && python3 -u -m vmtest run scenarios/installed_dhcp_options.py --arg iso=/tmp/patronus.iso --arg payload_dir=/tmp/payload --out $OUT/dhcp-options-${{ matrix.init }}
 
       - name: Evidence (always)
         if: always()
@@ -158,9 +234,7 @@ jobs:
 
   fqdn-alias:
     name: FQDN host alias lane (${{ matrix.init }} ISO, KVM)
-    # not on push: like the OpenWrt lane above, a push must not test a fix against the daily ISO built BEFORE it landed (the 2026-12-26
-    # ping-block fix is in the ISO only after the next nightly); scheduled and dispatched runs test the published image
-    if: github.event_name != 'push'
+    needs: product
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 170  # was 120: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
@@ -173,6 +247,11 @@ jobs:
       OUT: /tmp/vmtest-out
     steps:
       - uses: actions/checkout@v4
+      - name: The product of this commit (from the product job)
+        uses: actions/download-artifact@v3
+        with:
+          name: product-payload
+          path: /tmp/payload
       - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
         run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
 
@@ -186,7 +265,51 @@ jobs:
       - name: FQDN host alias on a real Patronus VM (${{ matrix.init }})
         run: |
           curl -fsSL --retry 3 -o /tmp/patronus.iso "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-${{ matrix.init }}-daily-x86_64.iso"
-          cd tools/vmtest && python3 -u -m vmtest run scenarios/installed_fqdn_alias.py --arg iso=/tmp/patronus.iso --out $OUT/fqdn-alias-${{ matrix.init }}
+          cd tools/vmtest && python3 -u -m vmtest run scenarios/installed_fqdn_alias.py --arg iso=/tmp/patronus.iso --arg payload_dir=/tmp/payload --out $OUT/fqdn-alias-${{ matrix.init }}
+
+      - name: Evidence (always)
+        if: always()
+        run: |
+          for d in $OUT/*/; do echo "== $d"; head -c 3000 $d/result.json 2>/dev/null; done
+          for f in $OUT/*/*/*-serial.log; do [ -f "$f" ] && { echo "== tail $f"; tail -c 1500 "$f" | tr -d '\r'; }; done 2>/dev/null | head -150 || true
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
+
+  block-ping:
+    name: block-ping rule lane (${{ matrix.init }} ISO, KVM)
+    needs: product
+    runs-on: kvm-x86_64
+    container: catthehacker/ubuntu:act-latest
+    timeout-minutes: 170  # was 120: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
+    strategy:
+      fail-fast: false
+      matrix:
+        init: [openrc, systemd]
+    env:
+      VMTEST_CACHE: /tmp/vmtest-cache
+      OUT: /tmp/vmtest-out
+    steps:
+      - uses: actions/checkout@v4
+      - name: The product of this commit (from the product job)
+        uses: actions/download-artifact@v3
+        with:
+          name: product-payload
+          path: /tmp/payload
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+
+      - name: Host deps
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils ovmf python3 curl ca-certificates openssh-client e2fsprogs openssl netcat-openbsd >/dev/null
+          ls -l /dev/kvm || echo "no /dev/kvm: guests run under TCG (x4 timeouts)"
+
+      - name: A user's block-ping rule on a real Patronus VM (${{ matrix.init }})
+        run: |
+          curl -fsSL --retry 3 -o /tmp/patronus.iso "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-${{ matrix.init }}-daily-x86_64.iso"
+          cd tools/vmtest && python3 -u -m vmtest run scenarios/installed_block_ping.py --arg iso=/tmp/patronus.iso --arg payload_dir=/tmp/payload --out $OUT/block-ping-${{ matrix.init }}
 
       - name: Evidence (always)
         if: always()

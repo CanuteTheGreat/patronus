@@ -125,3 +125,57 @@ class NoInitCallsInScenarios(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PayloadNeeds(unittest.TestCase):
+    """payload.needs: a scenario that needs commit X on a product built from a commit without X is RED with the cause, not a 404 later"""
+
+    class M:
+        def __init__(self):
+            self.checks, self.notes = [], []
+
+        def check(self, name, ok, detail=""):
+            self.checks.append((name, ok, detail))
+
+        def note(self, name, ok, detail=""):
+            self.notes.append((name, ok, detail))
+
+    def _args(self, built):
+        import tempfile
+        d = tempfile.mkdtemp()
+        if built is not None:
+            open(os.path.join(d, "COMMIT"), "w").write(built + "\n")
+        open(os.path.join(d, "patronus-web"), "w").write("x")
+        return {"payload_dir": d}
+
+    def _run(self, rc):
+        import subprocess
+        return lambda cmd, **k: subprocess.CompletedProcess(cmd, rc)
+
+    def test_contains_the_commit(self):
+        from vmtest import payload
+        m = self.M()
+        payload.needs(m, self._args("b" * 40), "a" * 8, "feature", run=self._run(0))
+        self.assertTrue(m.checks[0][1])
+
+    def test_older_product_is_red_with_the_cause(self):
+        from vmtest import payload
+        m = self.M()
+        with self.assertRaises(AssertionError) as e:
+            payload.needs(m, self._args("b" * 40), "a" * 8, "FQDN aliases", run=self._run(1))
+        self.assertFalse(m.checks[0][1])
+        self.assertIn("package of commit aaaaaaaa did not arrive", m.checks[0][2])
+        self.assertIn("did not arrive", str(e.exception))
+
+    def test_without_payload_nothing_is_claimed(self):
+        from vmtest import payload
+        m = self.M()
+        payload.needs(m, {}, "a" * 8, "feature")
+        self.assertEqual(m.checks, [])
+        self.assertTrue(m.notes)
+
+    def test_payload_files_exclude_the_commit_marker(self):
+        from vmtest import payload
+        a = self._args("c" * 40)
+        self.assertEqual(payload.names(a["payload_dir"]), ["patronus-web"])
+        self.assertEqual(payload.commit(a), "c" * 40)

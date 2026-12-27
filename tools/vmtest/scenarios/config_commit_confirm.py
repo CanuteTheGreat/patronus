@@ -23,6 +23,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from vmtest import Disk, Network, Nic, NodeSpec, Test, cache  # noqa: E402
+from vmtest import payload  # noqa: E402
 from vmtest.recipes import PROJECTS, PW, make_answers, unattended_install  # noqa: E402
 
 ALPINE = ("https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-virt-3.24.4-x86_64.iso",
@@ -91,7 +92,7 @@ def define(args):
             m.check(f"access-returns-{what}", True, "ping works again and the rule is gone from nft")
 
         m.phase("install the firewall, boot the client")
-        unattended_install(m, fw_)
+        payload.provision(m, fw_, args, unattended_install)
         cli_.start()
         cli_.wait_for_shell()
         cli_.succeed("ip link set eth1 up && ip addr add 10.77.0.2/24 dev eth1")
@@ -101,6 +102,7 @@ def define(args):
         m.check("fw-boots-to-login", fw_.q.expect(r"login:", fw_.T(420)), "")
         fw_.wait_for_shell()
         fw_.wait_for_unit(P["svc"], 300)
+        payload.deploy(m, fw_, args)     # payload_dir: the product built from THIS commit on the installed published image
         fw_.wait_for_unit("patronus-applyd", 120)
         m.check("applyd-active", True, f"{fw_.init.name}: patronus-applyd, the root daemon that owns the revert timer")
         cli_.wait_until_succeeds(ping, 240, 3)

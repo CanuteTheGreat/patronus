@@ -22,6 +22,7 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from vmtest import Disk, Network, Nic, NodeSpec, Test, cache  # noqa: E402
+from vmtest import payload  # noqa: E402
 from vmtest.recipes import PROJECTS, PW, make_answers, unattended_install  # noqa: E402
 
 ALPINE = ("https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-virt-3.24.4-x86_64.iso",
@@ -71,7 +72,7 @@ def define(args):
         RTR = "192.168.50.1"
 
         m.phase("install the firewall, boot the client")
-        unattended_install(m, m.fw)
+        payload.provision(m, m.fw, args, unattended_install)
         m.cli.start()
         m.cli.wait_for_shell()
         m.cli.succeed("ip link set eth1 up", "sysctl -w net.ipv6.conf.eth1.accept_ra=2 net.ipv6.conf.eth1.autoconf=1")
@@ -81,6 +82,7 @@ def define(args):
         m.check("fw-boots-to-login", m.fw.q.expect(r"login:", m.fw.T(420)), "")
         m.fw.wait_for_shell()
         m.fw.wait_for_unit(P["svc"], 300)
+        payload.deploy(m, m.fw, args)     # payload_dir: the product built from THIS commit on the installed published image
         m.check(f"{P['svc']}-active", True, m.fw.init.name)
 
         m.phase("import the OpenWrt configuration")
