@@ -50,6 +50,10 @@ pub enum Kind {
     /// Stored, never returned (`"********"` when set); `"********"` or empty on
     /// write keeps the stored value. 8..=128 printable ASCII without quotes.
     Secret,
+    /// One field of a cron schedule (`*/5`, `1,15`, `mon-fri`), see `cron::check_part`.
+    Cron(crate::cron::CronPart),
+    /// A one-line shell command, see `cron::check_command`.
+    Command,
 }
 
 pub const SECRET_MASK: &str = "********";
@@ -205,6 +209,7 @@ pub fn all() -> Vec<Arc<dyn Svc>> {
     #[cfg(feature = "dynamic-routing")]
     v.push(Arc::new(crate::frr::FrrSvc));
     v.push(Arc::new(crate::wol::WolSvc));
+    v.push(Arc::new(crate::cron::CronSvc));
     v.push(Arc::new(crate::v6follow::V6FollowSvc));
     #[cfg(feature = "guest")]
     v.push(Arc::new(crate::guest::GuestSvc));
@@ -301,6 +306,7 @@ pub const SVC_TABLES: &[&str] = &[
     "frr_bgp_networks",
     "frr_ospf_interfaces",
     "wol_hosts",
+    "cron_jobs",
     "edge_endpoints",
     "edge_subnets",
     "guest_vouchers",
@@ -409,6 +415,8 @@ pub fn check(f: &Field, v: &Value) -> Result<String> {
             }
         }
         Kind::Mac => lan::check_mac(&t),
+        Kind::Cron(p) => crate::cron::check_part(p, &t).map_err(|e| bad(&e)),
+        Kind::Command => crate::cron::check_command(&t).map_err(|e| bad(&e)),
         Kind::Ports => check_ports(&t).map_err(|e| bad(&e)),
         Kind::Ifaces => {
             let mut out: Vec<String> = Vec::new();

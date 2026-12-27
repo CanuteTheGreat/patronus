@@ -283,6 +283,12 @@ enum Commands {
         action: GuestCommands,
     },
 
+    /// Cron jobs: scheduled commands, written to /etc/cron.d/patronus-jobs
+    Cron {
+        #[command(subcommand)]
+        action: CronCommands,
+    },
+
     /// Kea DDNS (USE=kea-ddns)
     KeaDdns {
         #[command(subcommand)]
@@ -605,6 +611,39 @@ enum CertCommands {
     Crl { ca: String },
     /// Record expiry warnings now
     Check,
+}
+
+#[derive(Subcommand)]
+pub enum CronCommands {
+    /// The stored jobs
+    List,
+    /// The cron file the enabled jobs render to
+    Show,
+    /// Live state: cronie installed/running, file present
+    Status,
+    /// Add a job, e.g. `patronus cron add backup "30 2 * * *" "/usr/local/bin/backup.sh" --user root`
+    Add {
+        /// Short unique name
+        name: String,
+        /// Five cron fields in one quoted argument: minute hour day-of-month month day-of-week
+        schedule: String,
+        /// One-line command (run by /bin/sh)
+        command: String,
+        /// Account to run as
+        #[arg(long, default_value = "nobody", value_parser = ["nobody", "root"])]
+        user: String,
+        #[arg(long)]
+        description: Option<String>,
+        /// Store it switched off
+        #[arg(long)]
+        disabled: bool,
+    },
+    /// Delete a job by name
+    Remove { name: String },
+    /// Switch a job on
+    Enable { name: String },
+    /// Switch a job off (kept in the list, removed from the cron file)
+    Disable { name: String },
 }
 
 #[derive(Subcommand)]
@@ -1198,6 +1237,10 @@ async fn main() -> anyhow::Result<()> {
         #[cfg(feature = "guest")]
         Commands::Guest { action } => {
             commands::guest::run(action, cli.db).await?;
+        }
+
+        Commands::Cron { action } => {
+            commands::cron::run(action, cli.db).await?;
         }
 
         Commands::KeaDdns { action } => {
