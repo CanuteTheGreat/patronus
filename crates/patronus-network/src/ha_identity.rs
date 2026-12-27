@@ -268,7 +268,18 @@ pub fn notify_actions(p: &Params, state: &str) -> Vec<Vec<String>> {
     }
 }
 
-/// SIGUSR1 to every running radvd (see the master notify action). Returns how many were signalled.
+/// Does this `/proc/PID/status` text say the process catches SIGUSR1? radvd's default action for SIGUSR1 is to terminate, so a
+/// radvd that has just been forked and has not installed its handler yet must not be signalled (CI run 64533: the lane
+/// started radvd and keepalived together, the MASTER notify hit radvd before its handler existed, radvd died, no RAs).
+pub fn catches_sigusr1(status: &str) -> bool {
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("SigCgt:"))
+        .and_then(|h| u64::from_str_radix(h.trim(), 16).ok())
+        .is_some_and(|m| m & (1 << (libc::SIGUSR1 - 1)) != 0)
+}
+
+/// SIGUSR1 to every running radvd that has its handler installed (see the master notify action). Returns how many were signalled.
 pub fn ra_now() -> usize {
     let mut n = 0;
     if let Ok(rd) = std::fs::read_dir("/proc") {
@@ -278,7 +289,8 @@ pub fn ra_now() -> usize {
                 continue;
             };
             let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default();
-            if comm.trim() == "radvd" {
+            let status = std::fs::read_to_string(e.path().join("status")).unwrap_or_default();
+            if comm.trim() == "radvd" && catches_sigusr1(&status) {
                 // SAFETY: plain kill(2) of a pid we just read from /proc whose comm is radvd; a stale pid at worst gets ESRCH
                 if unsafe { libc::kill(pid, libc::SIGUSR1) } == 0 {
                     n += 1;
@@ -583,6 +595,15 @@ pub fn is_router_address(a: &IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_process_that_catches_sigusr1_is_signalled() {
+        // SigCgt bit 9 (signal 10) set / clear
+        assert!(catches_sigusr1("Name:\tradvd\nSigCgt:\t0000000000000200\n"));
+        assert!(catches_sigusr1("SigCgt:\t0000000180014a07\n") == (0x0000000180014a07u64 & 0x200 != 0));
+        assert!(!catches_sigusr1("Name:\tradvd\nSigCgt:\t0000000000010000\n"));
+        assert!(!catches_sigusr1("Name:\tradvd\n"));
+    }
 
     fn params() -> Params {
         Params {
