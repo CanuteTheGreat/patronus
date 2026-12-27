@@ -287,12 +287,13 @@ impl HaV2Applier {
             })
     }
 
+    /// The HA services run as `patronus` with a few capabilities (PRIVILEGES.md), so they read their files through the group.
     fn file(path: &'static str, content: String, mode: u32) -> ManagedFile {
         ManagedFile {
             path,
             content,
             mode,
-            group: None,
+            group: Some("patronus"),
             check: None,
         }
     }
@@ -414,7 +415,7 @@ impl Applier for HaV2Applier {
                 lan::ensure_dir(&self.env, "/var/lib/patronus", 0o755, None);
                 let sec = lan::install(
                     &self.env,
-                    &Self::file(GATE_SECRET_FILE, format!("{}\n", g.secret), 0o600),
+                    &Self::file(GATE_SECRET_FILE, format!("{}\n", g.secret), 0o640),
                 )?;
                 let args =
                     lan::install(&self.env, &Self::file(GATE_ARGS_FILE, gate_args(&g), 0o640))?;
