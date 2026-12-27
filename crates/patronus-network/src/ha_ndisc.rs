@@ -276,7 +276,11 @@ mod tests {
         assert_eq!(p.len(), 32);
         assert_eq!(p[4], 0xa0, "router flag and override set, not solicited");
         assert_eq!(&p[8..24], &t.octets());
-        assert_eq!(&p[26..], &[0, 0, 0x5e, 0, 2, 0x33], "target link-layer address = the virtual MAC");
+        assert_eq!(
+            &p[26..],
+            &[0, 0, 0x5e, 0, 2, 0x33],
+            "target link-layer address = the virtual MAC"
+        );
     }
 
     #[test]

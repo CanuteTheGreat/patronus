@@ -60,10 +60,23 @@ pub enum HaIdentityCommands {
 
 pub fn run(a: HaIdentityCommands) -> anyhow::Result<()> {
     match a {
-        HaIdentityCommands::Render { base, vrid, priority, advert_ms, vips, unicast_src, unicast_peer, router_id, no_preempt, notify_script } => {
+        HaIdentityCommands::Render {
+            base,
+            vrid,
+            priority,
+            advert_ms,
+            vips,
+            unicast_src,
+            unicast_peer,
+            router_id,
+            no_preempt,
+            notify_script,
+        } => {
             let (mut v4, mut v6) = (vec![], vec![]);
             for v in vips {
-                let (a, l) = v.split_once('/').ok_or_else(|| anyhow!("{v}: need ADDRESS/LEN"))?;
+                let (a, l) = v
+                    .split_once('/')
+                    .ok_or_else(|| anyhow!("{v}: need ADDRESS/LEN"))?;
                 let l: u8 = l.parse()?;
                 match a.parse::<std::net::IpAddr>()? {
                     std::net::IpAddr::V4(x) => v4.push((x, l)),
@@ -119,9 +132,12 @@ pub fn run(a: HaIdentityCommands) -> anyhow::Result<()> {
             };
             id::prepare(&p).map_err(|e| anyhow!(e))
         }
-        HaIdentityCommands::Announce { dev, target, repeat } => {
-            patronus_network::ha_ndisc::announce_router(&dev, target, repeat).map_err(|e| anyhow!("{dev}: {e}"))
-        }
+        HaIdentityCommands::Announce {
+            dev,
+            target,
+            repeat,
+        } => patronus_network::ha_ndisc::announce_router(&dev, target, repeat)
+            .map_err(|e| anyhow!("{dev}: {e}")),
         HaIdentityCommands::Supervise { vrid } => id::supervise(vrid),
     }
 }
