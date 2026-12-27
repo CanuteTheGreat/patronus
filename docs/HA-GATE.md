@@ -24,19 +24,20 @@ argument uses only things that cannot lie about the line itself:
 1. **Kernel lease.** The WAN device has an nft `netdev` egress table (policy drop). Beacons always pass;
    everything else passes only while the set element `owner` (= the shared MAC) lives. The element has a
    400 ms timeout and the refresher renews it every 100 ms. A hung, stopped or dead process cannot renew:
-   egress ends within 400 ms with nobody doing anything.
+   egress ends within 400 ms with nobody doing anything. The renewal is one nfnetlink batch (flush +
+   add element, one transaction) on an open socket (`ha_gate_nl.rs`), not a spawned `nft`.
 2. **Beacons.** While open the owner sends a signed beacon at every refresh (ethertype 0x88b5, dst
    `03:00:00:48:47:01`, source = the member's own MAC, never the shared one, so the modem bridge never
    relearns the shared MAC onto the standby's port). The standby keeps its link up with the gate closed and
    listens.
-3. **Open rule.** A member opens only after (a) 200 ms (rank 0) or 1.1 s (rank 1) without foreign
-   activity, then (b) a 700 ms probe window in which it sends probe beacons itself and still hears
+3. **Open rule.** A member opens only after (a) 200 ms (rank 0) or 1.2 s (rank 1) without foreign
+   activity, then (b) a 750 ms probe window in which it sends probe beacons itself and still hears
    nothing, and (c) it heard the modem within the last 5 s (its listener demonstrably works). Foreign
    activity = any beacon of the peer or any frame from the shared MAC that it did not send. Any of it
    during listen or probe aborts.
 4. **Proof sketch** (full text in the module header of `ha_gate.rs`): two members that both complete a
    probe window cannot do so unless one of them failed to hear the other's continuous emission, which
-   `probe_ms >= window + 2 tau + refresh` rules out; a vanished owner's lease is shorter than any probe
+   `probe_ms >= window + 2 tau + refresh + exec_lag` rules out; a vanished owner's lease is shorter than any probe
    window. The rank stagger only decides who wins a collision, never whether two can win.
    `Config::validate` enforces the timing relations.
 5. **Messages** (`HGT1`, UDP over the sync link and the LAN, 10 Hz, signed) are hints: whether the peer is
@@ -51,6 +52,23 @@ an owner that hears a foreign owner frame closes (belt and braces); upstream (pr
 input that is deliberately never read; takeovers are damped (one per 60 s, doubling to 15 min, decaying
 after 10 min), a member resuming its own ownership after a blink is not damped; an owner marker found at
 boot is a previous life (`ha_fence::State::after_boot`).
+
+## Stale decisions (the one that bit)
+
+A process can be stopped (SIGSTOP, a paused VM, a starved scheduler) after it decided to renew and before the
+kernel saw the renewal, and then run the old decision when it wakes up, seconds later, while the peer owns the
+line. The first namespace runs with a spawned `nft` (a fork+exec is milliseconds wide) had 17 double-owner events
+in 80 SIGSTOP-only sequences (15 sequences), always at the instant of the resume; the same seeds with the fix: 0.
+The fixes, all in the runtime: (1) the renewal goes through an open netlink socket, so the window between
+"check the age of the decision" and "the kernel has it" is a few instructions; (2) a renewal older than
+`exec_lag_ms` (2 tau = 100 ms) at execution time is dropped and the member closes and starts again from silence;
+(3) the age is checked again right after the call and a renewal that turned stale in between is undone at
+once; (4) the main loop reads the WAN socket itself and processes every queued frame before each decision, so a
+stall can never let a decision overtake the beacons that arrived meanwhile. A kernel BPF filter keeps that
+socket to beacons and shared-MAC frames only. What remains is the instructions between the first age check and
+the `send`: a stop landing exactly there is not excluded (the old design's notes call the same limit "a freeze
+can occur after the last software check and before submission"); the exposure is then the flush that follows
+the second check, tens of microseconds, and never more than one lease.
 
 ## Assumptions the proof needs (state them to whoever wires it in)
 
@@ -84,3 +102,18 @@ boot is a previous life (`ha_fence::State::after_boot`).
   `deadman` (SIGSTOP), `partitions` (each path, all paths, carrier, owner alive/killed/hung) and `random`
   (N seeded fault sequences). A double-owner event = ownership frames from both ports within one 20 ms
   window.
+
+### Results of the final run (code of commit 25fb94dd; this file is the only later change)
+
+* Simulator, `HA_GATE_SIM_N=3000`: 33 tests pass. chaos, no-restart-flush, 8 % message loss and slow-medium:
+  3000 schedules each, 0 double-owner milliseconds, a single owner for at least 70 % of the last 10 s in all.
+  Both-boot: 0 doubles, 399 of 400 ended with exactly one owner (the other fenced itself after a modelled CPU
+  stall near the end and had a single owner for 9.2 s of the last 10 s). Negative controls fire (long lease 5/400,
+  short probe 2/400, stale execution without the age check 8/1500, with it 0). Frozen kernel timer during a
+  guest pause (simulated only): worst overlap 6 ms.
+* Namespaces: `deadman` 30 reps, SIGSTOP of user space stops WAN egress after 307 to 395 ms (limit 400 ms), no
+  frame afterwards; `partitions` 12 of 12 expectations met, 0 doubles; `random` 500 sequences, 0 doubles, 500
+  of 500 with one owner at the end.
+* Earlier history kept on purpose: the first 500-sequence run (spawned `nft` renewals) had 5 doubles and a
+  SIGSTOP-only storm 17; that is the stale-decision hole described above.
+* Not tried: the frozen-kernel-timer case on KVM, port isolation of the two WAN ports.
