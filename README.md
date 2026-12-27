@@ -542,6 +542,8 @@ EOF
 emerge net-firewall/patronus          # USE="web" (default) for the web UI
 ```
 
+Prebuilt signed packages (nothing prebuilt is compiled): see [docs/BINHOST.md](docs/BINHOST.md) and https://binhost.errant.solutions/.
+
 Tell Patronus which interface is which in `/etc/patronus/patronus.toml`
 (the installer writes this for you):
 

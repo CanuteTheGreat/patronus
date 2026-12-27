@@ -386,6 +386,6 @@ MIT
 
 ## Support
 
-- Documentation: https://docs.patronus.firewall/ansible
+- Documentation: https://patronus.errant.solutions/
 - Issues: https://github.com/patronus/ansible-collection-patronus/issues
 - Community: https://community.patronus.firewall

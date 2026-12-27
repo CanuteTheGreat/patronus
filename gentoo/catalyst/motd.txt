@@ -17,5 +17,5 @@ Quick Commands:
   patronus-install          - Install to disk
 
 Documentation: https://docs.patronus.dev
-GitHub: https://github.com/yourusername/patronus
+GitHub: https://github.com/CanuteTheGreat/patronus
 

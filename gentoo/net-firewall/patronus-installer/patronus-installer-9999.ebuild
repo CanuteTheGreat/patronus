@@ -8,13 +8,13 @@ CRATES=""
 inherit cargo
 
 DESCRIPTION="Full-featured installer for Patronus firewall/SD-WAN system"
-HOMEPAGE="https://github.com/yourusername/patronus"
+HOMEPAGE="https://github.com/CanuteTheGreat/patronus"
 
 if [[ ${PV} == 9999 ]]; then
 	inherit git-r3
-	EGIT_REPO_URI="https://github.com/yourusername/patronus.git"
+	EGIT_REPO_URI="https://github.com/CanuteTheGreat/patronus.git"
 else
-	SRC_URI="https://github.com/yourusername/patronus/archive/v${PV}.tar.gz -> ${P}.tar.gz"
+	SRC_URI="https://github.com/CanuteTheGreat/patronus/archive/v${PV}.tar.gz -> ${P}.tar.gz"
 	KEYWORDS="~amd64 ~arm64 ~riscv"
 fi
 

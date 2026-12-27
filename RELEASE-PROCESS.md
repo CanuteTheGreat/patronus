@@ -131,7 +131,7 @@ git push origin v$VERSION
 
 #### Main Repository
 
-1. Go to https://github.com/yourusername/patronus/releases/new
+1. Go to https://github.com/CanuteTheGreat/patronus/releases/new
 2. Select tag: `v$VERSION`
 3. Release title: `Patronus Firewall v$VERSION`
 4. Description:
@@ -163,15 +163,15 @@ emerge -av net-firewall/patronus
 
 ### From Source
 ```bash
-curl -L https://github.com/yourusername/patronus/archive/v$VERSION.tar.gz | tar xz
+curl -L https://github.com/CanuteTheGreat/patronus/archive/v$VERSION.tar.gz | tar xz
 cd patronus-$VERSION
 cargo build --release --all-features
 ```
 
 ## Documentation
-- [README](https://github.com/yourusername/patronus/blob/v$VERSION/README.md)
-- [Building Guide](https://github.com/yourusername/patronus/blob/v$VERSION/BUILDING.md)
-- [Security Hardening](https://github.com/yourusername/patronus/blob/v$VERSION/SECURITY-HARDENING.md)
+- [README](https://github.com/CanuteTheGreat/patronus/blob/v$VERSION/README.md)
+- [Building Guide](https://github.com/CanuteTheGreat/patronus/blob/v$VERSION/BUILDING.md)
+- [Security Hardening](https://github.com/CanuteTheGreat/patronus/blob/v$VERSION/SECURITY-HARDENING.md)
 
 ## Checksums
 SHA256: [paste from .sha256 file]
@@ -186,7 +186,7 @@ SHA256: [paste from .sha256 file]
 
 #### Overlay Repository
 
-1. Go to https://github.com/yourusername/patronus-overlay/releases/new
+1. Go to https://github.com/CanuteTheGreat/patronus-overlay/releases/new
 2. Select tag: `v$VERSION`
 3. Release title: `Patronus Overlay v$VERSION`
 4. Description:
@@ -200,7 +200,7 @@ Gentoo overlay for Patronus Firewall v$VERSION
 
 ## Installation
 ```bash
-eselect repository add patronus git https://github.com/yourusername/patronus-overlay
+eselect repository add patronus git https://github.com/CanuteTheGreat/patronus-overlay
 emaint sync -r patronus
 emerge -av net-firewall/patronus
 ```
@@ -214,12 +214,12 @@ Compatible with Patronus Firewall v$VERSION
 
 After creating the GitHub release, the tarball will be available at:
 ```
-https://github.com/yourusername/patronus/archive/v$VERSION.tar.gz
+https://github.com/CanuteTheGreat/patronus/archive/v$VERSION.tar.gz
 ```
 
 The ebuild already uses this format:
 ```bash
-SRC_URI="https://github.com/yourusername/patronus/archive/v${PV}.tar.gz -> ${P}.tar.gz
+SRC_URI="https://github.com/CanuteTheGreat/patronus/archive/v${PV}.tar.gz -> ${P}.tar.gz
 	$(cargo_crate_uris ${CRATES})"
 ```
 

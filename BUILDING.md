@@ -26,7 +26,7 @@ emerge -av sys-devel/llvm sys-kernel/linux-headers
 ### 1. Clone Repository
 
 ```bash
-git clone https://github.com/yourusername/patronus.git
+git clone https://github.com/CanuteTheGreat/patronus.git
 cd patronus
 ```
 
@@ -121,12 +121,12 @@ arm64, rv64gc; see `.cargo/config.toml`): never ship a `native` build.
 
 ```bash
 # Using eselect repository
-eselect repository add patronus git https://github.com/yourusername/patronus-overlay
+eselect repository add patronus git https://github.com/CanuteTheGreat/patronus-overlay
 emaint sync -r patronus
 
 # Or manually
 mkdir -p /var/db/repos/patronus
-git clone https://github.com/yourusername/patronus-overlay /var/db/repos/patronus
+git clone https://github.com/CanuteTheGreat/patronus-overlay /var/db/repos/patronus
 ```
 
 ### 2. Configure USE Flags

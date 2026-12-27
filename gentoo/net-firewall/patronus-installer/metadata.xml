@@ -18,8 +18,8 @@
 		- Unattended installation via config file
 	</longdescription>
 	<upstream>
-		<remote-id type="github">yourusername/patronus</remote-id>
-		<bugs-to>https://github.com/yourusername/patronus/issues</bugs-to>
+		<remote-id type="github">CanuteTheGreat/patronus</remote-id>
+		<bugs-to>https://github.com/CanuteTheGreat/patronus/issues</bugs-to>
 		<doc>https://docs.patronus.dev</doc>
 	</upstream>
 </pkgmetadata>

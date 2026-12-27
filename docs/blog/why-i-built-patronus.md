@@ -423,7 +423,7 @@ Patronus is open source (MIT License) and welcoming contributions!
 
 **For Developers:**
 ```bash
-git clone https://github.com/yourusername/patronus.git
+git clone https://github.com/CanuteTheGreat/patronus.git
 cd patronus
 cargo build --release --workspace
 cargo test --workspace
@@ -444,8 +444,8 @@ cargo test --workspace
 
 ### Community
 
-- **GitHub:** github.com/yourusername/patronus
-- **Issues:** github.com/yourusername/patronus/issues
+- **GitHub:** github.com/CanuteTheGreat/patronus
+- **Issues:** github.com/CanuteTheGreat/patronus/issues
 - **Discord:** discord.gg/patronus (coming soon)
 - **Subreddit:** r/patronus (coming soon)
 

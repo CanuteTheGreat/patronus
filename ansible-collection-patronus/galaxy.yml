@@ -13,6 +13,6 @@ tags:
   - security
   - patronus
 repository: https://github.com/patronus/ansible-collection-patronus
-documentation: https://docs.patronus.firewall/ansible
+documentation: https://patronus.errant.solutions/
 homepage: https://patronus.firewall
 issues: https://github.com/patronus/ansible-collection-patronus/issues

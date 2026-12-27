@@ -310,6 +310,6 @@ See LICENSE file.
 
 ## Resources
 
-- [Patronus Documentation](https://docs.patronus.firewall)
+- [Patronus Documentation](https://patronus.errant.solutions/)
 - [Terraform Plugin Framework](https://developer.hashicorp.com/terraform/plugin/framework)
 - [Terraform Provider Development](https://developer.hashicorp.com/terraform/plugin)

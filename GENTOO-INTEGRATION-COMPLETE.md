@@ -250,7 +250,7 @@ Patronus Firewall is now fully integrated with Gentoo Linux with complete ebuild
 
 ```bash
 # Add overlay
-eselect repository add patronus git https://github.com/yourusername/patronus-overlay
+eselect repository add patronus git https://github.com/CanuteTheGreat/patronus-overlay
 emaint sync -r patronus
 
 # Install with default features
@@ -481,13 +481,13 @@ USE="web cli api nftables iptables dhcp dns dns-unbound \
 ## 📞 Support
 
 ### Issues
-Report bugs: https://github.com/yourusername/patronus/issues
+Report bugs: https://github.com/CanuteTheGreat/patronus/issues
 
 ### Gentoo Overlay
-Repository: https://github.com/yourusername/patronus-overlay
+Repository: https://github.com/CanuteTheGreat/patronus-overlay
 
 ### Documentation
-Full docs: https://docs.patronus.firewall (when available)
+Full docs: https://patronus.errant.solutions/
 
 ### Community
 - Gentoo Forums: [TBD]

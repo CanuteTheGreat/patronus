@@ -123,7 +123,7 @@ Gentoo provides the most integrated experience with native ebuild packaging and 
 sudo emerge --ask app-eselect/eselect-repository
 
 # Add the Patronus overlay
-sudo eselect repository add patronus git https://github.com/yourusername/patronus-gentoo
+sudo eselect repository add patronus git https://github.com/CanuteTheGreat/patronus-overlay
 
 # Sync the overlay
 sudo emaint sync -r patronus
@@ -265,7 +265,7 @@ sudo pacman -S \
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/patronus.git
+git clone https://github.com/CanuteTheGreat/patronus.git
 cd patronus
 
 # Build all workspace crates
@@ -760,7 +760,7 @@ Congratulations! You now have a working Patronus firewall installation.
 ### Resources
 
 - **Documentation:** https://patronus.readthedocs.io
-- **GitHub:** https://github.com/yourusername/patronus
+- **GitHub:** https://github.com/CanuteTheGreat/patronus
 - **Blog:** https://patronus.dev/blog
 - **Discord:** https://discord.gg/patronus
 
