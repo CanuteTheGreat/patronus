@@ -142,6 +142,8 @@ def define(args):
         m.phase("2. a rule using the alias really blocks the LAN client")
         code, out = api("POST", "/firewall/rules", BLOCK)
         m.check("rule-with-alias-created", code == 201, f"HTTP {code} {out[:160]!r}")
+        _, dbg = fw_.execute(f"nft -a list chain inet patronus input | cut -c1-160; nft list set inet patronus {SET}")
+        m.note("input-chain-and-set", True, " ; ".join(dbg.strip().splitlines())[-1200:])
         cli_.wait_until_fails(ping, 60, 2)
         cli_.fail(ping)
         cli_.succeed(f"nc -z -w 3 {FW} {P['port']}")
