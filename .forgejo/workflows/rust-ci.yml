@@ -275,7 +275,7 @@ jobs:
           # from; a Launchpad 503 made `apt-get update` exit 100 and fail the job
           # (run 385, 2026-10-16). Drop third-party PPA lists and retry archive flakes.
           sudo rm -f /etc/apt/sources.list.d/*ppa*.list /etc/apt/sources.list.d/*ppa*.sources
-          bash ci/apt-install.sh build-essential libmnl-dev libnftnl-dev libssl-dev pkg-config libelf-dev zlib1g-dev protobuf-compiler
+          bash ci/apt-install.sh python3-yaml build-essential libmnl-dev libnftnl-dev libssl-dev pkg-config libelf-dev zlib1g-dev protobuf-compiler
       - name: Build env (mold linker, no incremental)
         # ci/ci-rust-env.sh: pinned mold release (sha256-checked) as the
         # linker for every following step. No sccache here: a job container
