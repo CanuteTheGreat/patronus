@@ -5,8 +5,8 @@ document. A throw-away spike backs the two riskiest claims; it lives on the bran
 `spike/device-segmentation` (commit `c1503ba4`, `spikes/device-segmentation/`, not in the
 workspace, not on `main`).
 
-Origin: the owner asked to compare SPR (Secure Programmable Router,
-github.com/spr-networks/super, BSD-3-Clause) with Patronus and design the best ideas into
+Origin: a comparison of SPR (Secure Programmable Router,
+github.com/spr-networks/super, BSD-3-Clause) with Patronus and a design of the best ideas for
 Patronus. SPR is a reference for *ideas*. Nothing is copied: every part below is a Rust
 re-implementation on Patronus' own store / applier / netlab pattern. If a later change does
 copy an SPR file, keep its BSD-3 notice beside it.
@@ -128,7 +128,7 @@ Wi-Fi, DNS, time and insight tables are given in their sections. Rules of the ro
 - **Seeding / migration**: nothing changes on upgrade. `seg.enabled` is `0`. Turning
   segmentation on for an interface runs an *adoption* step: every current DHCP lease /
   reservation / ARP entry on that interface becomes a device in the built-in group `home`
-  (`intra=1`, `internet=allow`) so behaviour is identical on day one. The owner then
+  (`intra=1`, `internet=allow`) so behaviour is identical on day one. The admin then
   tightens (move the TV to `iot`, add a link, ...). Built-in groups: `home`, `quarantine`
   (`internet=deny`, `quarantine=1`).
 - **GitOps**: `resource_kinds()` for `SegGroup`, `SegLink`, `SegService`, `SegDevice`
@@ -747,7 +747,7 @@ The spike's generator and the three netlab-style scripts are reused, which is wh
 | d | `AsnDb` + refresh (1.5), collector + `ins_usage` (2), API/UI (1.5), uplink samples/probes/events (1.5) | 6.5 |
 | | **Total** | **33.5** |
 
-Not included: a hostapd SAE-reload patch (~3 d, only if the owner wants live SAE revoke),
+Not included: a hostapd SAE-reload patch (~3 d, only if live SAE revoke is wanted),
 IPv6 identity binding (~4 d), DHCP `/32` + classless-route hardening for wired devices behind
 dumb switches (~2 d plus real-device validation).
 
@@ -762,7 +762,7 @@ Recommended order and why:
 4. **c2**, then **e** (e uses c's family DNS preset and b's sets), then **d** (largest
    data-handling surface, least coupling).
 
-## 10. Risks and decisions needed from the owner
+## 10. Risks and open decisions
 
 1. **SAE live revoke**: accept hostapd restart on SAE changes (default), carry a hostapd
    patch (+~3 d plus upkeep), or ship WPA2-only per device. Recommendation: accept the
@@ -794,5 +794,4 @@ spikes/device-segmentation/
 
 Hosts touched and restored: CI host (docker `--rm` containers, `mac80211_hwsim` loaded and
 removed, `iw` installed and removed, `/tmp/segspike-*` deleted); the lab VM (`/root/seg-spike`
-removed, namespaces gone, `nft list tables` unchanged). Nothing on the owner's home network
-was touched beyond ssh to the lab VM.
+removed, namespaces gone, `nft list tables` unchanged). Nothing outside the lab was touched.

@@ -1,7 +1,7 @@
 # Headless first: Patronus is an appliance, not a desktop
 
-Owner rule (2026-11-03, after the Horcrux rule "it should work on a headless server too, it shouldn't be a desktop-only OS"):
-**"Same for Patronus."** A Patronus box is installed, operated and recovered with a console (serial or VGA), SSH and the web UI.
+Project rule (2026-11-03, after the same rule for Horcrux, "it should work on a headless server too"):
+**Patronus works headless too.** A Patronus box is installed, operated and recovered with a console (serial or VGA), SSH and the web UI.
 No part of that needs a display server, a compositor, a toolkit or a desktop account.
 
 ## Layers
@@ -11,7 +11,7 @@ No part of that needs a display server, a compositor, a toolkit or a desktop acc
 | **core** | the headless appliance: kernel, OpenRC, `patronus-{firewall,applyd,web}`, chrony, dhcpcd, sshd, console menu, the text installers (serial + VGA) and the unattended answer-file install, every shared fix | `gentoo/live-iso/{common,project}` -> `patronus-server-openrc-<channel>-<arch>.iso` | yes |
 | live-only installer GUI | cage + GTK4 + PyGObject (+ seatd, dbus, fonts, mesa stubs) for the *graphical installer on the stick*; recorded in `/etc/live-installer/live-only-packages` and **removed from every installed Server** (`strip_live_gui`) | `common/packages-gui.txt` | yes, on the media only |
 | optional desktop | **none exists for Patronus** and none is planned (a firewall has no user session). The vendored installer still carries the Workstation/Desktop type, but `AVAILABLE_TYPES = ("server",)`, the profile offers no desktop and `ci/check-headless-image.sh` fails if a desktop package or install type appears in the Patronus inputs | - | - |
-| **per-device private** | the owner's own boxes: SSH keys, root hash, host name, WAN/LAN assignment, Wi-Fi, per-box `patronus.toml`/GitOps repo | **outside the repo and outside the image**: the answer file on the install USB (`PATRONUS-ANSWERS`) plus `patronus gitops` for configuration. Nothing personal is baked into any ISO | never |
+| **per-device private** | each box's own settings: SSH keys, root hash, host name, WAN/LAN assignment, Wi-Fi, per-box `patronus.toml`/GitOps repo | **outside the repo and outside the image**: the answer file on the install USB (`PATRONUS-ANSWERS`) plus `patronus gitops` for configuration. Nothing personal is baked into any ISO | never |
 
 There is deliberately **no private image variant** for Patronus: everything a box needs that is its own travels in the answer file or the
 GitOps repo, so the public ISO is the only ISO. (Horcrux's per-machine private images exist because it has desktop machines with firmware blobs;
@@ -30,12 +30,12 @@ the ebuild's `IUSE`/`RDEPEND`, `profile.toml`, the live boot menu, the matrix. I
   menu is mirrored on the UART - or the **Automated install** entry with an answer file. Both are gated on both architectures.
 * Dormant vendored installer code for a desktop profile (`desktop.py`, `t2.py`, Surface/T2 hardware profiles, GNOME stages, `horcrux-t2-firmware`): shared with Horcrux,
   never reachable on Patronus (`AVAILABLE_TYPES`, no hardware profile ships a desktop, no GNOME packages in the image). Left to the Horcrux core/desktop restructuring to move
-  out of the shared core (tracked in `~/.ctg/state/patronus-coord.md`).
+  out of the shared core.
 
-**Personal to the owner**
+**Personal to one machine**
 * In the Patronus image inputs: **none found** (no Tailscale, Nextcloud, browser, Rustinion agent, SSH key, auth key; `ci/check-headless-image.sh` now fails the build on any of them).
 * In the vendored shared code (`common/`, comments and Horcrux-only recipes, never installed on a Patronus box): `Dockerfile.private` (the Surface private layer), `publish-github.sh`
-  repo names, lab-laptop name mentions in comments and tests,. Public, no secrets; the Horcrux restructuring moves the private recipes out of `common/`.
+  repo names, lab machine names in comments and tests. Public, no secrets; the Horcrux restructuring moves the private recipes out of `common/`.
 * `HOME_URL` in `/etc/os-release` is the project's public repo.
 
 **Machine-specific**

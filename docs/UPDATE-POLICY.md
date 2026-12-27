@@ -178,8 +178,7 @@ every night and are marked daily.
 | Daily | Rolling ISOs of `main` (OpenRC and, once published, systemd; x86_64 and aarch64), replaced in place, published only after the QEMU boot, install, reboot and web tests passed | After each passing daily build |
 | Live ebuild | `net-firewall/patronus-9999`, built from `main` | Every commit |
 
-A daily build is a test build, not a release. A paid or delayed stable update stream is only a design
-([stable-channel.md](stable-channel.md)); it does not exist and nothing is for sale.
+A daily build is a test build, not a release. A paid or delayed stable update stream is planned after 1.0; it does not exist and nothing is for sale.
 
 ## How a device is updated
 

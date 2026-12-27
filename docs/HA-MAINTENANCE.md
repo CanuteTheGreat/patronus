@@ -103,7 +103,6 @@ takeover later leaves the mode and lets the same appliers run.
   key (including `ha.standby`) are never exported by a source and a push naming them is refused by the target
   (`hasync` unit tests).
 
-The house-router pair that uses this: HA-HOUSE-ROUTER.md
 
 ### Headless setup: `patronus ha-sync`
 

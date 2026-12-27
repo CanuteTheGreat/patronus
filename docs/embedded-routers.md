@@ -4,7 +4,6 @@ Status: plan + feasibility spike, 2026-11-05; local web UI proven in QEMU 2026-1
 Spike scripts: `ci/embedded-mips/` (numbered in run order). Measured numbers are marked **[measured]**,
 numbers taken from other repos' docs **[documented]**, guesses **[estimate]**.
 
-Owner order: do the Slate first, then a test VM on the lab hypervisor, then replace kingscross.
 Patronus has to be "smart" enough to fit on the Slate.
 
 ## 1. Verdict
@@ -28,7 +27,7 @@ The first version of this document called the web UI "out" (build effort, axum +
 - GL.iNet GL-AR750S, board id `glinet,gl-ar750s-nor-nand` on official OpenWrt 25.12.x (kernel 6.12.x, ath79, `apk`),
   QCA9563 (MIPS 24Kc **big-endian**, soft-float, no FPU, **no 64-bit atomics**), 128 MB RAM (118 MB `MemTotal` in the 128 MB QEMU twin),
   16 MB NOR + 128 MB NAND, QCA9563 2.4 GHz (ath9k) + QCA9887 5 GHz (ath10k), 1 USB port.
-- Hostname `slate`, MAC `e6:95:6e:49:a6:4c`, LAN 10.0.66.1, usually a **Wi-Fi client (repeater)** of the home router. It lives in the owner's bag.
+- Usually a **Wi-Fi client (repeater)** of the home router.
 - Already runs: ETPhoneHome router client (mips package 4.0 MiB installed, RSS about 3 MB **[documented]**) and the Rustinion agent
   (router build; it was OOM-killed on this unit on 2026-10-21, so the agent has a CI memory gate: `scripts/ci/agent-memory-budget/run.py`, peak anon RSS <= 12 MiB on a 128 MB OpenWrt malta/be QEMU).
 - A bad `network restart` leaves it unreachable until a power cycle. Every change we make has an on-device rollback armed first.
@@ -489,7 +488,7 @@ about +128 KiB (46 KB of scripts and the policy code; NOR is not offered updates
 
 **Updater / second slot (branch autoupdate-20261223).** A second root slot cannot exist on the 16 MiB NOR (one 11.4 MiB root already uses most of the
 firmware partition) and the NOR root has no `gpgv` (it would cost 576 KiB), so the updater is "unverified, informational" there and never installs: NOR
-units are reflashed by hand. NAND (the owner's Slate, `glinet,gl-ar750s-nor-nand`) and AX1800 have the second slot in UBI and are not under this budget.
+units are reflashed by hand. NAND (the `glinet,gl-ar750s-nor-nand` board) and AX1800 have the second slot in UBI and are not under this budget.
 The updater's files are in the numbers above.
 
 **systemd on NOR: not realistic, not offered.** kernel 3008 + settings 1024 leave 11968 KiB for the root; the systemd root measures 13184 KiB,
@@ -498,13 +497,13 @@ rule: always baked in) or the web UI. `assemble.sh` now refuses NOR + systemd (e
 `nor-ci.sh` measures it that way every night only to show the trend, and says "NO IMAGE for the 16 MiB NOR".
 
 **Does the GL-AR750S have NAND?** Yes: the GL-AR750S is sold as NOR 16 MiB + NAND 128 MiB, OpenWrt board `glinet,gl-ar750s-nor-nand` (the stock
-image the profile pins; the owner's unit "Hogwarts Express" is this one and runs its Patronus root from UBI on NAND, OpenRC or systemd, 70 MiB of
+image the profile pins; the NAND variant of the GL-AR750S is this one and runs its Patronus root from UBI on NAND, OpenRC or systemd, 70 MiB of
 NAND free). What NAND allows: a 14.5-16.5 MiB root with everything (certificates, util-linux tools, systemd), a second root slot and `rootfs_prev`
 (guard rollback, updates), a 16 MiB settings volume with wear levelling. What it risks: the kernel stays in NOR (a kernel change is not atomic with
 the root), NAND wears and ages (bad blocks, UBI scrubbing, the settings volume is written all day: log volume and the stat tables matter), SPI-NAND
 UBI attach needs the right page size or the unit does not boot, and a NOR-only build must not be flashed onto it (and the other way round): the
 board id in the fwtool metadata is `glinet,gl-ar750s-nor-nand`, the NOR-only board is `glinet,gl-ar750s-nor`. The NOR budget gate therefore protects
-the NOR-only variant; the owner's unit is not limited by it.
+the NOR-only variant; the NAND unit is not limited by it.
 
 **Push report.** `.forgejo/workflows/size-report.yml` runs `ci/size-report.py` on every push that touches the web UI or the embedded tier (no build): the
 budget, web asset groups (raw/gzip/xz and delta against the merge base; which are in the NOR image), embedded tier files, new always-built Rust modules in
@@ -653,7 +652,7 @@ What the router build contains (`patronus-web --no-default-features --features d
 
 The local UI is **always on and always sufficient**; central management is additive and can never be the only way in.
 - Source of truth: the router's own config store. The UI, the REST API and `patronus gitops` all write that same store through the same appliers; the audit log records which one changed what.
-- Central **pull** (preferred; needs no inbound path to the Slate, which lives in a bag behind someone else's NAT): `patronus gitops watch` against the main Patronus' repo. Resources it manages are re-applied at the next sync, so a local edit of a gitops-managed resource is overwritten; everything else the owner sets locally stays. A local "pause gitops" switch is part of the contract.
+- Central **pull** (preferred; needs no inbound path to the Slate, which may sit behind someone else's NAT): `patronus gitops watch` against the main Patronus' repo. Resources it manages are re-applied at the next sync, so a local edit of a gitops-managed resource is overwritten; everything else the owner sets locally stays. A local "pause gitops" switch is part of the contract.
 - Central **push** (from the main Patronus UI): its API client talks to the router's REST API with a per-router **API key** (role-limited; keys cannot manage accounts, keys, factory reset or backup targets by design) over the LAN or a WireGuard management tunnel; port 443 is never opened to the WAN.
 - Status: the pieces (store, API keys, gitops engine) exist and are proven on x86; **on the MIPS build `gitops` is not compiled in yet and no main-UI fleet page exists**. This paragraph is the contract to build against, not a proven feature.
 
@@ -702,35 +701,6 @@ Setup: one capped container each (`--cpus 3 --memory 6-8g`), Gentoo stage3 amd64
 4. **ath79 kernel:** With OpenWrt's config the build failed in `fs/jffs2/compr_lzma.o` (`stddef.h` not found by the cross compiler for the bundled LZMA); set `CONFIG_JFFS2_LZMA=n` (we do not use JFFS2). The DTS Makefile needs one added line for the GL-AR750S dtb.
 5. **Not proven:** the ath79 kernel booting on QCA9563 (no QEMU machine; real-board proof = the initramfs serial test in section 9, step B), Wi-Fi radios, NAND/UBI attach, the sysupgrade path, OpenRC. (`patronus-web` is proven in QEMU: section 6a.)
 6. **Web spike notes (2026-11-06):** QEMU malta needed `-device pcnet,romfile=` (the Debian image lacks the option ROMs) and the data disk on `if=ide` (a third virtio PCI device failed to probe, `-28`); busybox `ip` has no `-br`; `/etc` and `/var/lib` must be overlays or the dnsmasq/lease/DB writes hit the read-only squashfs. A fat-LTO web build takes about 1 min after the dependencies, a cold one 2-3 min on 16 cores.
-
-## 9. Rollout and exact owner steps
-
-Principle: the Slate stays on OpenWrt for ETPhoneHome QA until step D passes. Patronus development uses the malta QEMU twin and (phase 2) a lab-hypervisor VM. Nothing below is run without the owner.
-
-**Safety net already in place:** `backups/router-config-pull.sh` pulls `sysupgrade -b` of the Slate (by MAC, hostname-verified) into the nightly restic job whenever it is on the LAN; last good copy is `router-slate.tar.gz`. Stock OpenWrt 25.12.6 image staged at `~/.ctg/state/patronus-embedded/openwrt-25.12.6-ath79-nand-glinet_gl-ar750s-nor-nand-squashfs-sysupgrade.bin` (sha256 `3d58b599daca2a239f745cf5d739d624d6262302000df1615295ca03c594ed03`, matches the downloads.openwrt.org `sha256sums`).
-
-A. **Back up (owner, 10 minutes, Slate on the home Wi-Fi):**
- 1. `ssh root@<slate> 'sysupgrade -b -' > slate-config-$(date +%F).tgz` (and compare with the staged one).
- 2. Full flash dumps, especially ART and U-Boot env: `ssh root@<slate> 'cat /proc/mtd'`, then for each NOR partition `ssh root@<slate> 'cat /dev/mtdblockN' > mtdN-<label>.bin` (u-boot, u-boot-env, art, kernel). ART is the Wi-Fi calibration; without it the radios are lost. Keep copies on the control host and B2.
- 3. `ssh root@<slate> 'fw_printenv' > uboot-env.txt`.
-B. **Boot-test without flashing (one reboot, nothing written):** from the U-Boot console (serial, 115200 8N1, 3.3 V, hold any key at boot) `tftpboot 0x81000000 patronus-initramfs.bin; bootm 0x81000000` against a TFTP server on the LAN port. Proves the kernel/DTS/Wi-Fi/NAND attach with the OpenWrt install untouched; a power cycle returns to OpenWrt.
-C. **Flash Patronus (only after B passes and a QA sign-off):** `scp` the sysupgrade image to `/tmp`, `sysupgrade -T` (test), then `sysupgrade -n /tmp/patronus-...sysupgrade.bin` (`-n`: do not keep OpenWrt's config; Patronus imports it from the saved tarball). Arm the rollback first: an on-device timer that reflashes nothing but reverts the slot (`bootcount`) if the new slot is not marked good in 5 minutes.
-D. **Import the repeater config:** `patronus import-uci slate-config-*.tgz --dry-run`, review the report (two STA networks, the wrong-key one stays disabled), then apply. Never run a full network restart without the guard from the ETPhoneHome QA notes.
-E. **Recovery (if it does not come up):**
- 1. Unplug, hold **Reset**, plug in, release after about 5-6 s (LED pattern per GL.iNet docs; confirm on this unit when we do B): U-Boot's failsafe web page answers on `http://192.168.1.1` (static IP 192.168.1.2 on the laptop). Upload the staged stock OpenWrt `*-squashfs-sysupgrade.bin` (NOR/NAND build). Wait for the reboot (about 3-5 min).
- 2. If the web failsafe does not answer: serial console (as in B), `tftpboot` the initramfs of OpenWrt 25.12.6 from the same download page, boot it, then `sysupgrade -n` the stock image from it.
- 3. Wi-Fi dead after any flash: restore ART from the dump in A.2 from a booted system (`mtd write art.bin art`). Do not do this unless the radios really have no calibration.
- 4. If SSH is gone but the box boots: power-cycle (70 s), the previous slot comes back by the rollback timer.
- The GL.iNet web failsafe and exact button timing are **per GL.iNet documentation and not yet verified on this unit**; step B/E will verify them before C.
-
-What ETPhoneHome QA uses meanwhile: the Slate unchanged on OpenWrt 25.12 (router-realphone.sh, USB tests as today) plus the isolated OpenWrt container/VM path (`router-usb-realphone.sh`, `openwrt.yml` VMs). Once Patronus runs on the Slate the same scripts run against it; until then the Patronus embedded tier is exercised in QEMU malta (CI) with `patronus apply` + the nft/dnsmasq/wireguard checks.
-
-## 10. Phases
-
-1. **Slate (this document):** hardware profile + embedded tier, musl cross rootfs, kernel from OpenWrt patches, sysupgrade image + QEMU gate in CI, importer, web-lite measurement, A-E above.
-   Exit: `patronus apply` green in malta QEMU on every push (kernel config, nft inet, wireguard, dnsmasq), a booted initramfs on the real Slate (B), then flash (C).
-2. **lab-hypervisor test VM:** `standard` tier (glibc, x86_64, OpenRC, full web UI) imported from kingscross' OpenWrt config (`kingscross` is OpenWrt VM 100; its config tarball is about 10 MB and is covered by the nightly vzdump, not the router pull). Same importer, run in a VM that mirrors kingscross' interfaces on a spare bridge with test clients. Exit: LAN/WAN/VPN parity checklist passes for 7 days.
-3. **kingscross replacement:** cut over in a maintenance window with the VM already proven: snapshot VM 100, switch the bridge/VLANs to the Patronus VM, keep the OpenWrt VM powered off for instant rollback for 2 weeks.
 
 ## 11. Next work items
 
@@ -1259,8 +1229,7 @@ the QEMU gate logs in through the web API with a yescrypt account and expects a 
 logins still go through dropbear's `crypt()` and so need a hash musl can check; key logins work with any hash.
 
 Accounts come from packages, not from copied shadow lines. An image carries `/usr/share/patronus/accounts.d/<user>/`
-(`passwd`, `shadow`, `group`, `member-of`, `authorized_keys`), put there by `assemble.sh` from `ACCOUNTS_DIR` (the owner's
-account lives in the private overlay package `net-misc/ctg-router-accounts`, which is where the build takes the directory from).
+(`passwd`, `shadow`, `group`, `member-of`, `authorized_keys`), put there by `assemble.sh` from `ACCOUNTS_DIR` (the account directory comes from a private overlay package, never from this repository).
 `/usr/libexec/patronus/accounts-sync` (run by the early boot after the `/etc` overlay is mounted, every boot) reconciles it into
 the live files: adds or corrects the passwd line, creates the groups, joins them, sets the password hash and installs the key
 into the account's home (on the data volume, dropbear's strict-modes ownership). Units whose `/etc` already holds the account
@@ -2086,7 +2055,7 @@ same AQL/ATF patches). The line is configuration (`KERNEL_LINE` in `kernel.pin`)
   18 of 596 armsr and 18 of 629 ath79 patches no longer apply) while every board package, kmod and the Wi-Fi SDK pin is built from the release tag. So 6.12.x at the
   newest patch IS current today, and the daily check prints `LINE-GAP` until an OpenWrt release carries 6.18 and `LINE-BEHIND` (red) from that day on. The same rule
   is written in `kernel.pin`. Moving to an OpenWrt `main` snapshot for 6.18 earlier is an owner decision (unreleased userland on the routers), not made here.
-- the project's daily `kernel-track` job (`ctg-job@kernel-track` on the agent host; it replaced the old cron) runs `--bump` and, on a newer patch, queues one work item that does the whole chain: build per
+- the project's daily `kernel-track` job runs `--bump` and, on a newer patch, queues one work item that does the whole chain: build per
   board (`build-owrt.sh ax1800|virt|slate`), upload the artefacts as Forgejo generic packages (`publish-pins.py` also moves `stock.pin`, `kmods.pin`, `sdk.pin`,
   `wifi-kmods.pin`), run the gates, ff-merge, build the per-unit AP images and flash the house APs promptly, one at a time (.10 first, the other AP serving, rollback armed).
   There is no fixed night window: kernel bumps carry security fixes and ship when proven (`ci/embedded-openwrt/README.md` "Chain").
@@ -2189,8 +2158,8 @@ What ships (GL-AX1800 / `ci/embedded-aarch64/ax1800/`):
   scp is SFTP; legacy `scp -O` needs the remote scp). No `ssh` client, agent, keysign, pkcs11. Only extra library: `libcrypto.so.3`, already in the image.
 - `/etc/ssh/sshd_config` = `Include /etc/ssh/sshd_config.d/*.conf`; `10-patronus-embedded.conf` (key-only root, `PasswordAuthentication no`,
   `UsePAM no`, `Banner /etc/issue.net`, host keys in `/etc/ssh`); `30-ctg-user-ca.conf` + `/etc/ctg-ssh-ca/user_ca.pub` are the SAME files the full
-  tier gets from the `ctg-ssh-ca-fleet` package. `assemble.sh` takes them from `FLEET_SSH_DIR`; `embedded-common/fleet-ssh-from-overlay.sh
-  <ctg-infrastructure checkout> <dir>` produces that dir with `git archive` of the private overlay (never hand-copied). A build without a CA is
+  tier gets from the `ctg-ssh-ca-fleet` package. `assemble.sh` takes them from `FLEET_SSH_DIR`; `embedded-common/fleet-ssh-from-overlay.sh`
+  produces that dir from a private overlay (never hand-copied). A build without a CA is
   refused (`NO_SSH_CA=1` to build one on purpose). The Patronus ssh applier (`50-patronus.conf`) can manage the same sshd later.
 - `/usr/libexec/patronus/sshd-run` (both inits: OpenRC `/etc/init.d/sshd`, systemd `patronus-sshd.service`): creates `/run/sshd`, creates or
   MIGRATES host keys into `/etc/ssh` (an overlay on `/data`, so they survive image upgrades), checks `sshd -t` and starts

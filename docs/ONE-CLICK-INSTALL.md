@@ -42,7 +42,7 @@ and the binhost's `30-estate` carry the same keyword lines, so binary packages a
   `gentoo/stage3` container with the signed binhost: 424 first, install job to `ok`, the same action succeeds, and the effect
   is observed (a log line reaching a collector, keepalived config check, OpenVPN process, `swanctl --list-conns`).
 
-## Measured (arm64 lab, rw-man-04, stock Gentoo stage3 + the signed binhost, 2026-12-22)
+## Measured (arm64 lab, stock Gentoo stage3 + the signed binhost, 2026-12-22)
 
 | Click | Time | Source |
 |---|---|---|

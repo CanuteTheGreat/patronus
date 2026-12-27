@@ -343,7 +343,7 @@ patronus/
 - Billing integration
 - Tenant administration UI
 
-**Benefits**: SaaS-ready architecture, revenue opportunities
+**Benefits**: multi-tenant architecture
 
 **Option 3: Advanced Networking**
 - BGP integration for dynamic routing
