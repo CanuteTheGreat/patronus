@@ -225,7 +225,7 @@ def owners_in(rows, t0, t1):
 
 # ---------------------------------------------------------------------------------------------
 OTHER = {"a": "b", "b": "a"}
-GATE_ARGS = ["damp_base_ms=3000", "damp_cap_ms=6000", "fault_clear_ms=1000"]   # damping and fault hold at a seconds scale: the liveness horizon of a sequence is then bounded (<= 6 s hold + 1.1 s stagger + 0.7 s probe + modem wait)
+GATE_ARGS = ["damp_base_ms=3000", "damp_cap_ms=6000", "fault_clear_ms=1000"] + os.environ.get("HG_EXTRA_ARGS", "").split()   # HG_EXTRA_ARGS e.g. collision_stagger=1; damping and fault hold at a seconds scale: the liveness horizon of a sequence is then bounded (<= 6 s hold + 1.1 s stagger + 0.7 s probe + modem wait)
 
 def start_pair(env, rnd, offset_ms=None, want=None):
     env.reset()

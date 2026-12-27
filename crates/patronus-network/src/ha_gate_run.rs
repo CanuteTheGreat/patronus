@@ -114,6 +114,9 @@ impl Run {
         num("probe_period_ms", &mut cfg.probe_period_ms)?;
         num("tau_ms", &mut cfg.tau_ms)?;
         num("stagger_ms", &mut cfg.stagger_ms)?;
+        if let Some(v) = kv.get("collision_stagger") {
+            cfg.collision_stagger = v == "1" || v == "true";
+        }
         num("damp_base_ms", &mut cfg.damp_base_ms)?;
         num("damp_cap_ms", &mut cfg.damp_cap_ms)?;
         num("fault_clear_ms", &mut cfg.fault_clear_ms)?;
