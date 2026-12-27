@@ -173,7 +173,7 @@ up(){ local noha=0 noclients=0 fresh=0 a
   for m in a b; do msh $m 'ip link show ens20 >/dev/null 2>&1' || step0_guest $m >/dev/null; done
   sleep 20
   ns bash "$L/guard.sh" add "$(tap_of b wan)" 2>/dev/null
-  ns sh -c "ip netns exec client sh -c 'ip route show default | grep -q . || ip route add default via $LANP.1'"
+  ns sh -c "ip netns exec client sh -c 'ip route show default | grep . >/dev/null || ip route add default via $LANP.1'"
   [[ $noclients = 0 ]] && { "$L/clients.sh" up || say "clients: some did not start"; sleep 20; }
   say "waiting for v4 and v6 internet through the single router"; local e0=$((SECONDS+240)); while ((SECONDS<e0)); do ns ip netns exec client sh -c 'ping -c1 -W2 1.1.1.1 >/dev/null 2>&1 && ping -6 -c1 -W2 2606:4700:4700::1111 >/dev/null 2>&1' && break; sleep 3; done
   [[ $noha = 1 ]] && return 0
