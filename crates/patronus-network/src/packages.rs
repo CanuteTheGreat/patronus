@@ -34,6 +34,13 @@ pub const CATALOG: &[Component] = &[
         binary: "crond",
     },
     Component {
+        id: "ethtool",
+        feature: "offload",
+        title: "NIC offload settings (ethtool)",
+        atom: "sys-apps/ethtool",
+        binary: "ethtool",
+    },
+    Component {
         id: "igmpproxy",
         feature: "igmp",
         title: "IGMP proxy",
