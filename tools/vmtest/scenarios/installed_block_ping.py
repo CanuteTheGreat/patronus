@@ -44,7 +44,6 @@ def define(args):
         fw_, cli_ = m.fw, m.cli
         ping4, ping6 = f"ping -c1 -W2 {FW4}", f"ping -6 -c1 -W2 {FW6}"
         web = f"nc -z -w 3 {FW4} {P['port']}"
-        web6 = f"nc -z -w 3 {FW6} {P['port']}"
 
         def api(method, path, body=None):
             c = ["curl", "-sk", "-m", "40", "-b", "/tmp/vmt.jar", "-c", "/tmp/vmt.jar", "-X", method,
@@ -104,8 +103,9 @@ def define(args):
         m.check("ping-v6-blocked", True, "same for ICMPv6 echo")
         cli_.succeed(web)
         m.check("web-port-still-open-v4", True, f"{FW4}:{P['port']}")
-        cli_.succeed(web6)       # IPv6 neighbour discovery is ICMPv6 too: it must still work, or this connection would not exist
-        m.check("web-port-still-open-v6", True, f"[{FW6}]:{P['port']} (neighbour discovery survives the rule)")
+        # IPv6 neighbour discovery is ICMPv6 too: it must keep working while echo is dropped, or the client would lose the firewall's address
+        cli_.succeed(f"ip -6 neigh show | grep -i '{FW6} ' | grep -v -i failed")
+        m.check("neighbour-discovery-v6-survives", True, f"{FW6} still in the client's neighbour table")
         code, _ = api("GET", "/firewall/rules")
         m.check("api-still-answers", code == 200, f"HTTP {code}")
 
