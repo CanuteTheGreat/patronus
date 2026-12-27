@@ -82,8 +82,11 @@ CONF
 write_member a 200 10.77.0.3 10.77.0.2
 write_member b 100 10.77.0.2 10.77.0.3
 
+# keepalived 2.3.4 (the CI image) enters FAULT for good when it starts while the only link-local is still tentative
+ll_ready() { local o; o=$(N "$1" ip -6 addr show dev $BASE scope link 2>/dev/null) || return 1; [[ -n $o && $o != *tentative* ]]; }
 start_member() { # MEMBER
     local m=$1
+    wait_for 10 ll_ready "$m" || fail "$m: no usable link-local on $BASE (DAD did not finish)"
     N $m keepalived -n -l -P -f "$work/ka-$m.conf" -p "$work/ka-$m.pid" -r "$work/ka-$m.vrrp" -b "$work/ka-$m.bfd" -c "$work/ka-$m.chk" >"$work/ka-$m.log" 2>&1 &
     echo $! >"$work/ka-$m.shell.pid"
 }
