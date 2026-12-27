@@ -135,6 +135,7 @@ pub mod ha_sync;
 #[cfg(feature = "ha")]
 pub mod ha_wan_quiet;
 
+pub mod cron;
 pub mod svc;
 pub mod v6follow;
 pub mod wol;

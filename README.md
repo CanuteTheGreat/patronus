@@ -291,6 +291,10 @@ that are not finished are listed separately under
   traffic (NAT, aliases, schedules and default rules included, and checked
   against real packets), a rule can remove itself after a time, and "allow this
   above rule N" puts an accept rule where it wins. [C1801]
+- Cron jobs: add a scheduled command (five cron fields, one-line command, run
+  as nobody or root) in the web UI, the API or `patronus cron`; jobs are
+  written to one managed /etc/cron.d file, a bad schedule is refused with the
+  field named, and they survive a reboot. [C1777]
 - Backup and restore: export the whole configuration and import it onto the
   same box or a replacement; an import that does not apply is reverted.
   [C8]
