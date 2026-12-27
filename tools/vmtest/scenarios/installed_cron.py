@@ -20,7 +20,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from vmtest import Disk, Nic, NodeSpec, Test  # noqa: E402
+from vmtest import Disk, Network, Nic, NodeSpec, Test  # noqa: E402
+from vmtest import payload  # noqa: E402
 from vmtest.recipes import PROJECTS, PW, make_answers, unattended_install  # noqa: E402
 
 CRON_FILE = "/etc/cron.d/patronus-jobs"
@@ -30,9 +31,9 @@ ROOT_OUT, NOBODY_OUT, PCT_OUT = "/var/tmp/vmt-cron-root", "/tmp/vmt-cron-nobody"
 def define(args):
     P = PROJECTS["patronus"]
     answers, key = make_answers("patronus")
-    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args["iso"], iso_media="usb", firmware="uefi",
-                  disks=[Disk("24G")], extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8",
-                  boot_timeout=420, nics=[Nic("user", forwards={})])
+    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args.get("iso"), iso_media="usb", firmware="uefi",
+                  disks=payload.disks(args, [Disk("24G")]), extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8",
+                  boot_timeout=420, nics=[Nic("user", forwards={}, mac="52:54:00:01:00:00"), Nic("lan", mac="52:54:00:01:00:01")])  # the NICs of the baseline install (pinned names)
 
     def run(m):
         fw_ = m.fw
@@ -60,13 +61,15 @@ def define(args):
             return fw_.execute(f"cat {CRON_FILE} 2>&1")[1]
 
         m.phase("install and first boot")
-        unattended_install(m, fw_)
+        payload.provision(m, fw_, args, unattended_install)
         fw_.start()
         m.check("fw-boots-to-login", fw_.q.expect(r"login:", fw_.T(420)), "")
         fw_.wait_for_shell()
         fw_.wait_for_unit(P["svc"], 300)
         fw_.wait_for_unit("patronus-applyd", 120)
         fw_.wait_for_unit("cronie", 120)
+        payload.deploy(m, fw_, args)      # base_disk + payload_dir: the changed binaries on the installed daily image, as an update puts them
+        fw_.wait_until_succeeds(f"timeout 3 bash -c ': </dev/tcp/127.0.0.1/{P['port']}'", 120, 3)
         m.note("init-system", True, fw_.init.name)
         m.check("cronie-is-the-cron-daemon", fw_.execute("test -x /usr/sbin/crond")[0] == 0, "/usr/sbin/crond")
         login()
@@ -144,5 +147,5 @@ def define(args):
         time.sleep(75)
         m.check("no-job-runs-after-delete", fw_.execute(f"test -e {ROOT_OUT}")[0] != 0, "")
 
-    return Test("installed-cron", nodes=[fw], networks=[], run=run, timeout=4800,
+    return Test("installed-cron", nodes=[fw], networks=[Network("lan")], run=run, timeout=4800,
                 description="cron jobs from the API/CLI run via cronie on the installed image, disable/delete removes them, malformed ones are refused, survive a reboot")
