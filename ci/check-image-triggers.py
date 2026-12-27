@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""check-image-triggers.py: the 'full router/AP firmware image builds at most once a day' policy as a test (Ron 2026-12-07, sibling of check-iso-triggers.py).
- - embedded-images-nightly.yml exists: schedule (exactly one cron, once a day) + workflow_dispatch only, builds ax1800 (openrc+systemd) and slate-nor,
+"""check-image-triggers.py: the 'full router/AP firmware image builds at most once a WEEK' policy as a test (Ron 2026-12-07, sibling of check-iso-triggers.py).
+ - embedded-images-nightly.yml exists: schedule (exactly one cron, once a week) + workflow_dispatch only, builds ax1800 (openrc+systemd) and slate-nor,
    every build step wrapped by the stall guard, no wall-clock cap below 1440 min, scheduled runs share the concurrency group of live-iso-nightly.yml
    (so the images start only after the ISO nightly) while a dispatch gets a per-branch group (on-demand trial image of one sha starts at once);
  - NO other workflow builds a full image on push/branch/PR/schedule: a workflow that runs ci-docker.sh build|qemu|rollback, nor-ci.sh, assemble.sh or
@@ -26,7 +26,7 @@ else:
     d, on = on_of(NIGHTLY); t = open(NIGHTLY).read()
     sch = on.get("schedule") or []
     if len(sch) != 1: bad.append(f"image nightly: needs exactly one cron, has {len(sch)}")
-    elif not re.fullmatch(r"\d+ \d+ \* \* \*", sch[0]["cron"].strip()): bad.append(f"image nightly: cron must be once a day (m h * * *), got {sch[0]['cron']}")
+    elif not re.fullmatch(r"\d+ \d+ \* \* [0-6]", sch[0]["cron"].strip()): bad.append(f"image nightly: cron must be once a WEEK (m h * * <weekday>), got {sch[0]['cron']}")
     if set(on) - {"schedule", "workflow_dispatch"}: bad.append(f"image nightly: only schedule + workflow_dispatch allowed, has {sorted(on)}")
     if "workflow_dispatch" not in on: bad.append("image nightly: no workflow_dispatch (the on-demand trial image path)")
     jobs = d.get("jobs") or {}

@@ -1,0 +1,37 @@
+{
+  "_doc": "What LIVES IN a live image. A change to one of these paths is collected and goes into the next weekly image build (ci/iso-plan.py). Everything else (the product's own program (firewall, web UI), every package, the overlay ebuilds, docs, tests) reaches people as a package from the signed binhost, because the installer updates the new system to the newest packages during the install (liveinst/pkgupdate.py). A path that is only part of the test harness is excluded: a test change never makes an image.",
+  "product": "patronus",
+  "image_ids_from": ".forgejo/workflows/live-iso-*.yml",
+  "include": [
+    "gentoo/live-iso/**",
+    "ci/iso-inputs.json"
+  ],
+  "exclude": [
+    "gentoo/live-iso/common/tests/**",
+    "gentoo/live-iso/common/fixtures/**",
+    "gentoo/live-iso/common/TREE.sha256",
+    "gentoo/live-iso/common/ci-run.sh",
+    "gentoo/live-iso/common/ci-already-published.sh",
+    "gentoo/live-iso/common/publish.sh",
+    "gentoo/live-iso/common/publish-github.sh",
+    "gentoo/live-iso/common/sign-artifacts.sh",
+    "gentoo/live-iso/common/verify-artifacts.sh",
+    "gentoo/live-iso/common/sbom.py",
+    "gentoo/live-iso/common/qemu-test.py",
+    "gentoo/live-iso/common/boot-modes-test.py",
+    "gentoo/live-iso/common/*-test.py",
+    "gentoo/live-iso/common/*_gate.py",
+    "gentoo/live-iso/common/gnome-vm-gate.py",
+    "gentoo/live-iso/common/headless_gates.py",
+    "gentoo/live-iso/common/tui_walk.py",
+    "gentoo/live-iso/common/stallguard.py",
+    "gentoo/live-iso/common/sni_chromium_fake.py",
+    "gentoo/live-iso/common/image-name.sh",
+    "gentoo/live-iso/sync-common.sh",
+    "**/*.md"
+  ],
+  "urgent_markers": [
+    "security",
+    "cannot-install"
+  ]
+}
