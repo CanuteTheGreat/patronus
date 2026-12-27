@@ -216,7 +216,7 @@ wait_ssh() { t0=$(date +%s); until R true 2>/dev/null; do
 #     transport, not on the updater.  ssh_settled = 3 clean logins in a row; RT = R that retries ONLY on ssh's own rc 255.
 ssh_settled() { ok=0; t0=$(date +%s); while [ "$ok" -lt 3 ]; do
     if R true >/dev/null 2>&1; then ok=$((ok+1)); else ok=0; fi
-    kill -0 "$QP" 2>/dev/null || return 1; [ $(( $(date +%s) - t0 )) -gt "${SETTLE_TMO:-300}" ] && return 1; sleep "${SETTLE_GAP:-3}"; done; }
+    kill -0 "$QP" 2>/dev/null || return 1; [ $(( $(date +%s) - t0 )) -gt "${SETTLE_TMO:-$TMO}" ] && return 1; sleep "${SETTLE_GAP:-3}"; done; }
 RT() { n=0; while :; do out=$(R "$@" 2>&1); rc=$?; [ "$rc" != 255 ] && { printf '%s' "$out"; return "$rc"; }
     n=$((n+1)); [ "$n" -ge "${RT_TRIES:-8}" ] && { printf '%s' "$out"; return 255; }; sleep "${RT_GAP:-10}"; done; }
 # --- end ssh-retry
