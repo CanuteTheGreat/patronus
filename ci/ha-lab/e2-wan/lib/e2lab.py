@@ -23,13 +23,13 @@ OWN_MAC = "02:e2:00:00:00:98"
 # The slow profile is an ASSUMPTION, not a capture: the r16 captures hold no real-modem frames (see result.md).
 SLOW = {"v4_delay": 1.5, "v6_delay": 2.5, "ra_period": 10, "rs_reply": 3.0}
 VARIANTS = {
-    "slow-ok":              dict(modem={}, arms=["adopt", "current", "current-cold"]),
-    "refuse-until-confirm": dict(modem={"revalidate": True}, arms=["adopt", "current"]),
-    "nak":                  dict(modem={"forget_v4": True, "forget_v6": "all"}, arms=["adopt", "current"]),
-    "new-address":          dict(modem={"forget_v4": True, "new_address": True}, arms=["adopt", "current"]),
+    "slow-ok":              dict(modem={}, arms=["adopt", "current", "current-cold", "adopt-v2"]),
+    "refuse-until-confirm": dict(modem={"revalidate": True}, arms=["adopt", "current", "adopt-v2"]),
+    "nak":                  dict(modem={"forget_v4": True, "forget_v6": "all"}, arms=["adopt", "current", "adopt-v2"]),
+    "new-address":          dict(modem={"forget_v4": True, "new_address": True}, arms=["adopt", "current", "adopt-v2"]),
     "mac-lock":             dict(modem={"mac_lock": WAN_MAC}, arms=["adopt", "current", "adopt-ownmac"]),
-    "rare-ra":              dict(modem={"ra_period": 60, "rs_reply": None}, arms=["adopt", "current"]),
-    "forget-pd":            dict(modem={"forget_v6": "pd"}, arms=["adopt", "current"]),
+    "rare-ra":              dict(modem={"ra_period": 60, "rs_reply": None}, arms=["adopt", "current", "adopt-v2"]),
+    "forget-pd":            dict(modem={"forget_v6": "pd"}, arms=["adopt", "current", "adopt-v2"]),
 }
 CAP = {"adopt-ownmac": 25.0}
 DEFAULT_CAP = 150.0
@@ -317,7 +317,7 @@ def load_all(outdir):
     return rs
 
 
-def matrix(work, outdir, runs, workers, only=None, quick=False, shard=None):
+def matrix(work, outdir, runs, workers, only=None, quick=False, shard=None, arms_only=None):
     os.makedirs(outdir + "/evidence", exist_ok=True)
     golden(work)
     jobs = []
@@ -325,7 +325,9 @@ def matrix(work, outdir, runs, workers, only=None, quick=False, shard=None):
         if only and v not in only:
             continue
         for a in V["arms"]:
-            n = runs if a != "current-cold" else runs
+            if arms_only and a not in arms_only:
+                continue
+            n = runs
             for i in range(n):
                 jobs.append((v, a, i))
     jobs.sort()
@@ -381,4 +383,5 @@ if __name__ == "__main__":
         if "--shard" in sys.argv:
             i, n = sys.argv[sys.argv.index("--shard") + 1].split("/")
             shard = (int(i), int(n))
-        matrix(work, sys.argv[3], int(sys.argv[4]), w, only, shard=shard)
+        arms_only = sys.argv[sys.argv.index("--arms") + 1].split(",") if "--arms" in sys.argv else None
+        matrix(work, sys.argv[3], int(sys.argv[4]), w, only, shard=shard, arms_only=arms_only)

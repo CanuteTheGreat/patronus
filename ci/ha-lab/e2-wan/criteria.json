@@ -66,5 +66,20 @@
    "sweep_min_fraction_recovered": 0.98
   }
  },
- "verdict_rule": "holds = faster_baseline AND worst_case_equals_today AND shared_mac_needed AND no_unnat_leak AND max_infra_error_fraction AND all unnat sections pass; otherwise disproved (the failing criteria are named in result.md)"
+ "verdict_rule": "holds = faster_baseline AND worst_case_equals_today AND shared_mac_needed AND no_unnat_leak AND max_infra_error_fraction AND all unnat sections pass; otherwise disproved (the failing criteria are named in result.md)",
+ "posthoc_v2": {
+  "_note": "Added 2026-12-27 00:30 UTC AFTER the 800-run matrix had produced the verdict 'disproved' (cell forget-pd/v6). This is a follow-up on a proposed fix, NOT part of the verdict. The arm 'adopt-v2' sends ONE REBIND carrying IA_NA and IA_PD instead of CONFIRM(NA) followed by RENEW(PD).",
+  "arm": "adopt-v2",
+  "same_tolerances_as": "worst_case_equals_today",
+  "also_must_keep": "faster_baseline ratio in slow-ok",
+  "variants": [
+   "slow-ok",
+   "refuse-until-confirm",
+   "nak",
+   "new-address",
+   "rare-ra",
+   "forget-pd"
+  ],
+  "min_runs_per_arm": 50
+ }
 }

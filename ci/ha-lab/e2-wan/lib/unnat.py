@@ -188,6 +188,7 @@ def run_one(work, labid, name, idx, outdir):
                     lab.spawn("c", ["python3", HERE + "/tools.py", "icmpprobe", lab.w + "/icmp.json", INET4], "icmpprobe.out")]
         if keep:
             helpers.append(lab.spawn("b", ["conntrack", "-E", "-o", "timestamp,extended"], "ct-events-b.log"))
+            helpers.append(lab.spawn("isp", ["tcpdump", "-i", "br0", "-n", "-U", "-w", lab.w + "/isp-tcp.pcap", "tcp", "port", "7778"], "tcpdump-isp.out"))
         time.sleep(4.0)
         if name not in NOSYNC:
             cache = ctd(lab, "b", "-e").stdout
@@ -235,7 +236,7 @@ def run_one(work, labid, name, idx, outdir):
             d = os.path.join(outdir, "logs-%s-%03d" % (name, idx))
             os.makedirs(d, exist_ok=True)
             for f in ("ct-events-b.log", "ct-a.out", "ct-b.out", "icmpprobe.out", "modem.log", "tcpprobe.out", "tcpecho.out",
-                      "probe.out", "echo.out", "sniff.out", "sniff.json", "sniffa.json"):
+                      "probe.out", "echo.out", "sniff.out", "sniff.json", "sniffa.json", "isp-tcp.pcap"):
                 if os.path.exists(lab.w + "/" + f):
                     shutil.copy(lab.w + "/" + f, d)
     except Exception as e:
@@ -312,11 +313,14 @@ def summarize(rs):
     return out
 
 
-def matrix(work, outdir, runs, workers, only=None):
+def matrix(work, outdir, runs, workers, only=None, shard=None):
     os.makedirs(outdir + "/evidence", exist_ok=True)
     if not os.path.exists(work + "/golden/modem-state.json"):
         e2lab.golden(work)
-    jobs = [(n, i) for n in SCEN if (not only or n in only) for i in range(runs)]
+    jobs = sorted((n, i) for n in SCEN if (not only or n in only) for i in range(runs))
+    if shard:
+        jobs = [j for k, j in enumerate(jobs) if k % shard[1] == shard[0]]
+    jobs = [j for j in jobs if not os.path.exists("%s/evidence/%s/run-%03d.json" % (outdir, j[0], j[1]))]  # resume
     random.Random(11).shuffle(jobs)
     free = list(range(1, workers + 1))
     import threading
@@ -341,7 +345,7 @@ def matrix(work, outdir, runs, workers, only=None):
 
     with ThreadPoolExecutor(workers) as ex:
         list(ex.map(one, jobs))
-    json.dump(summarize(results), open(outdir + "/summary.json", "w"), indent=1)
+    json.dump(summarize(e2lab.load_all(outdir) if False else results), open(outdir + "/summary.json", "w"), indent=1)
 
 
 if __name__ == "__main__":
@@ -351,4 +355,8 @@ if __name__ == "__main__":
     elif sys.argv[1] == "matrix":
         w = int(sys.argv[sys.argv.index("--workers") + 1]) if "--workers" in sys.argv else 2
         only = sys.argv[sys.argv.index("--scenarios") + 1].split(",") if "--scenarios" in sys.argv else None
-        matrix(work, sys.argv[3], int(sys.argv[4]), w, only)
+        shard = None
+        if "--shard" in sys.argv:
+            i, n = sys.argv[sys.argv.index("--shard") + 1].split("/")
+            shard = (int(i), int(n))
+        matrix(work, sys.argv[3], int(sys.argv[4]), w, only, shard)

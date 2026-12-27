@@ -22,6 +22,7 @@ import dhcpcodec as dc  # noqa: E402
 
 DB = "/var/lib/dhcpcd"
 LABDIR = [None]
+ARM = [None]
 DH = [None]
 EV = []
 T0 = [None]
@@ -177,11 +178,19 @@ def status_of(m):
     return codes
 
 
-def confirm6(L):
+def confirm6(L, combined=False):
     s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"wan0")
     s.bind(("::", 546))
+    if combined:  # adopt-v2: one REBIND for the address AND the prefix (one round trip instead of two)
+        m = exch6(s, L, dc.REBIND, ia_na=True, ia_pd=True)
+        if m is None or any(c != 0 for c in status_of(m)):
+            mark("confirm6-fail", codes=status_of(m) if m else "timeout")
+            fallback(6, L)
+            return False
+        mark("confirm6-ok")
+        return True
     m = exch6(s, L, dc.CONFIRM)
     if m is None or any(c != 0 for c in status_of(m)):
         mark("confirm6-fail", codes=status_of(m) if m else "timeout")
@@ -212,7 +221,7 @@ def adopt():
          "addr replace %s dev lan0 nodad" % gua_lan(L["pd6"])])
     sysctl("net.ipv4.ip_forward=1", "net.ipv6.conf.all.forwarding=1")
     mark("adopted")
-    th = [threading.Thread(target=confirm4, args=(L,)), threading.Thread(target=confirm6, args=(L,))]
+    th = [threading.Thread(target=confirm4, args=(L,)), threading.Thread(target=confirm6, args=(L, ARM[0] == "adopt-v2"))]
     for t in th:
         t.start()
     return L, th
@@ -235,6 +244,7 @@ def current():
 def main():
     arm, ctl, out = sys.argv[1], sys.argv[2], sys.argv[3]
     LABDIR[0] = sys.argv[4]
+    ARM[0] = arm
     open(LABDIR[0] + "/member-ready", "w").write("1")
     fd = os.open(ctl, os.O_RDONLY)
     os.read(fd, 8)  # blocks until the harness says go
