@@ -77,6 +77,7 @@ pub const LAN_TABLES: &[&str] = &[
     "frr_bgp_networks",
     "frr_ospf_interfaces",
     "wol_hosts",
+    "cron_jobs",
     "guest_vouchers",
     // reverse proxy (USE=reverse-proxy): frontends, backends, servers, rules
     "revproxy_frontends",
@@ -1004,6 +1005,7 @@ pub fn appliers_with(env: LanEnv) -> Vec<Arc<dyn patronus_config::Applier>> {
         env.clone(),
         Arc::new(crate::shaping::SystemTc),
     )));
+    v.push(Arc::new(crate::cron::CronApplier::new(env.clone())));
     #[cfg(feature = "syslog")]
     v.push(Arc::new(crate::syslog::SyslogApplier::new(env.clone())));
     #[cfg(feature = "netflow")]

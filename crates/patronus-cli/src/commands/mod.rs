@@ -10,6 +10,7 @@ pub mod captiveportal;
 #[cfg(feature = "certs")]
 pub mod cert;
 pub mod config_merge;
+pub mod cron;
 pub mod daemon;
 pub mod deploy;
 pub mod doctor;

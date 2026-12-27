@@ -299,6 +299,10 @@ that are not finished are listed separately under
   addresses again after their TTL, swaps the firewall set without reloading the
   rules, keeps the last good answer when a lookup fails, and shows the
   addresses and the time of the last answer. [C4140]
+- Cron jobs: add a scheduled command (five cron fields, one-line command, run
+  as nobody or root) in the web UI, the API or `patronus cron`; jobs are
+  written to one managed /etc/cron.d file, a bad schedule is refused with the
+  field named, and they survive a reboot. [C1777]
 - Backup and restore: export the whole configuration and import it onto the
   same box or a replacement; an import that does not apply is reverted.
   [C8]

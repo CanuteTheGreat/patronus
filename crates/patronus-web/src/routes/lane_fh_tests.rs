@@ -2756,6 +2756,90 @@ async fn feature_pages_validate_apply_undo_and_report_what_is_not_built() {
 }
 
 #[tokio::test]
+async fn the_cron_page_validates_jobs_and_refuses_malformed_ones_readably() {
+    let t = setup().await;
+    let c = t.admin().await;
+    let (s, b) = t.call(&c, Method::GET, "/api/svc/cron", None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["collections"]["jobs"], json!([]), "{b}");
+    let (s, body, _) = t.raw(Method::GET, "/svc/cron", Some(&c), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(body.contains("Cron jobs"));
+    // a malformed schedule, a multi-line command and a stranger account are all 400 with the field named
+    for (bad, word) in [
+        (
+            json!({"name": "a", "minute": "61", "command": "true"}),
+            "minute",
+        ),
+        (
+            json!({"name": "a", "hour": "*/0", "command": "true"}),
+            "hour",
+        ),
+        (
+            json!({"name": "a", "dow": "funday", "command": "true"}),
+            "day of week",
+        ),
+        (
+            json!({"name": "a", "command": "true\nroot reboot"}),
+            "command",
+        ),
+        (
+            json!({"name": "a", "command": "true", "user": "ron"}),
+            "run as",
+        ),
+        (json!({"command": "true"}), "name"),
+    ] {
+        let (s, b) = t
+            .call(&c, Method::POST, "/api/svc/cron/jobs", Some(bad.clone()))
+            .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {b}");
+        assert!(
+            b.to_string().to_lowercase().contains(word),
+            "{bad}: message does not name {word}: {b}"
+        );
+    }
+    let (_, b) = t.call(&c, Method::GET, "/api/svc/cron", None).await;
+    assert_eq!(
+        b["collections"]["jobs"],
+        json!([]),
+        "a refused job was stored: {b}"
+    );
+    let (s, b) = t
+        .call(
+            &c,
+            Method::POST,
+            "/api/svc/cron/jobs",
+            Some(json!({"name": "tick", "minute": "*/1", "command": "touch /tmp/tick", "enabled": false})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let id = b["id"].as_i64().unwrap();
+    let (_, b) = t.call(&c, Method::GET, "/api/svc/cron", None).await;
+    let j = &b["collections"]["jobs"][0];
+    assert_eq!(j["user"], "nobody", "{b}");
+    assert_eq!(j["enabled"], json!(false), "{b}");
+    assert_eq!(j["minute"], "*/1", "{b}");
+    let (s, b) = t
+        .call(
+            &c,
+            Method::PUT,
+            &format!("/api/svc/cron/jobs/{id}"),
+            Some(json!({"description": "every minute"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (s, _) = t
+        .call(
+            &c,
+            Method::DELETE,
+            &format!("/api/svc/cron/jobs/{id}"),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn the_ipv6_failover_page_stores_validated_settings() {
     let t = setup().await;
     let c = t.admin().await;
