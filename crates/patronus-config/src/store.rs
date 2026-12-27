@@ -233,15 +233,27 @@ impl ConfigStore {
 
     /// Close all connections (flushes everything to disk).
     ///
-    /// sqlx's `Pool::close` can return while a connection that was just handed back is still
-    /// being closed by a task it spawned (measured: in 17 of 25 closes under CPU load the
-    /// `-wal` file, holding the whole migrated schema, was still there afterwards). Until the
-    /// last handle is closed SQLite has not checkpointed, so a caller that copies, removes or
-    /// re-owns the database files right after `close()` saw a file without its content. Wait
-    /// until the pool really holds no connection (bounded: a stuck connection is reported, not
-    /// waited on for ever).
+    /// Two things sqlx/SQLite do not promise, measured on a busy CPU (30 closes, 17 left the
+    /// `-wal` holding the whole migrated schema next to a one-page `config.db`):
+    /// * `Pool::close` can return while a just-returned connection is still being closed by a task
+    ///   it spawned, so SQLite has not checkpointed yet;
+    /// * the last close removes `-wal` only when its checkpoint succeeds (CI run 11062: it stayed).
+    ///
+    /// A caller that copies, removes or re-owns the database files right after `close()` must see
+    /// a complete `config.db`. So: checkpoint-and-truncate the WAL while a connection is still
+    /// open, close the pool, then wait until the pool holds no connection (bounded; a stuck one
+    /// is reported, not waited on for ever).
     pub async fn close(&self) {
         if let Some(p) = &self.pool {
+            if let Err(e) = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+                .execute(p)
+                .await
+            {
+                tracing::warn!(
+                    "config store {}: WAL checkpoint at close: {e}",
+                    self.db_path.display()
+                );
+            }
             p.close().await;
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             while p.size() > 0 {
