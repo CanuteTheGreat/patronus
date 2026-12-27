@@ -2866,14 +2866,14 @@ exit 0
             put(
                 "/etc/init.d/patronus-update-recover",
                 &format!(
-                    "#!/sbin/openrc-run\n# Written by `patronus autoupdate`.\ndescription=\"Finish or undo an interrupted Patronus update\"\ndepend() {{\n\tneed localmount\n\tbefore patronus-nic-names patronus-firewall patronus-applyd patronus-web net\n}}\nstart() {{\n\tebegin \"Patronus update recovery\"\n\t{state}/boot-recover.sh\n\tif [ -f {state}/trial.json ]; then\n\t\tstart-stop-daemon --start --background --quiet --make-pidfile --pidfile /run/patronus-trial-watchdog.pid --exec {state}/trial-watchdog.sh\n\tfi\n\teend 0\n}}\n"
+                    "#!/sbin/openrc-run\n# Written by `patronus autoupdate`.\ndescription=\"Finish or undo an interrupted Patronus update\"\ndepend() {{\n\tneed localmount\n\tbefore patronus-nic-names patronus-firewall patronus-applyd patronus-web net\n}}\nstart() {{\n\tebegin \"Patronus update recovery\"\n\t{state}/boot-recover.sh\n\tif [ -f {state}/trial.json ]; then\n\t\t( setsid {state}/trial-watchdog.sh </dev/null >/dev/null 2>&1 & )\n\tfi\n\teend 0\n}}\n"
                 ),
                 0o755,
             );
             put(
                 "/etc/init.d/patronus-update-confirm",
                 &format!(
-                    "#!/sbin/openrc-run\n# Written by `patronus autoupdate`.\ndescription=\"Confirm (or take back) a new Patronus version after the start\"\ndepend() {{\n\tafter patronus-firewall patronus-applyd patronus-web net\n}}\nstart() {{\n\t[ -f {state}/trial.json ] || return 0\n\tebegin \"Patronus update confirmation\"\n\tstart-stop-daemon --start --background --quiet --exec /usr/bin/patronus-cli -- autoupdate confirm\n\teend 0\n}}\n"
+                    "#!/sbin/openrc-run\n# Written by `patronus autoupdate`.\ndescription=\"Confirm (or take back) a new Patronus version after the start\"\ndepend() {{\n\tafter patronus-firewall patronus-applyd patronus-web net\n}}\nstart() {{\n\t[ -f {state}/trial.json ] || return 0\n\tebegin \"Patronus update confirmation\"\n\t( setsid /usr/bin/patronus-cli autoupdate confirm </dev/null >/dev/null 2>&1 & )\n\teend 0\n}}\n"
                 ),
                 0o755,
             );
