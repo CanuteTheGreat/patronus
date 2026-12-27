@@ -32,9 +32,6 @@ sha2 = "0.10"
 # Base64 encoding
 base64 = "0.21"
 
-# System keyring (optional)
-keyring = { version = "2.3", optional = true }
-
 # Environment variables
 dotenvy = "0.15"
 
@@ -51,5 +48,4 @@ tempfile = "3.10"
 default = ["memory-store"]
 memory-store = []
 file-store = []
-system-keyring = ["keyring"]
 vault = []

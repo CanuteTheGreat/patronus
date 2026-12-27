@@ -14,7 +14,7 @@
 //! - Encryption at rest using AES-256-GCM or ChaCha20-Poly1305
 //! - Key derivation from master password using Argon2id
 //! - Memory protection with zeroize on drop
-//! - Multiple backend support (memory, file, system keyring, Vault)
+//! - Multiple backend support (memory, file, Vault)
 //! - Automatic secret rotation
 //! - Audit logging of all access
 
