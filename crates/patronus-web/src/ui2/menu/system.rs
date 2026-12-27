@@ -90,6 +90,14 @@ pub const SECTION: Section = Section {
             false,
         ),
         item(
+            "cron",
+            "Cron jobs",
+            "/svc/cron",
+            &[],
+            "cron jobs scheduled commands schedule crontab task timer periodic",
+            false,
+        ),
+        item(
             "power",
             "Power",
             "/system/power",
