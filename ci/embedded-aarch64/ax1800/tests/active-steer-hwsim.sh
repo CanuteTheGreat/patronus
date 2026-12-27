@@ -25,6 +25,7 @@
 #            refuses the station for BLOCK s, it ends on B. A disconnect is expected here; the gap is recorded.
 #  4. LEGACY disable_btm 1 BEFORE the association (no 802.11v bit) and AP_STEER_ACTIVE_POOR=-10: no request is sent, the one
 #            disconnect (kick, refusal BLOCK s) with the beacon report as proof, it ends on B.
+#  4b. LEGACY-LATE the same with a pass every 20 s (> AP_STEER_ACTIVE_AFTER): no pass falls into the early window; it must still be asked and kicked.
 #  5. HOLD   equal tx power (B WOULD send it back: A is not worse for the station), hold 150 s on B: for HOLD2WATCH s (100)
 #            B sends no request ("held for N s more") and the station stays; HOLDCTRL=1 repeats it with hold 0 on B and
 #            expects B to ask the station back (what the hold is for).
@@ -42,7 +43,7 @@
 # Peer link: the real `ap-coord peerlink run`. Its listener is `nc -lk`, which busybox 1.37 rejects (no -k): reported as a
 # FINDING and worked around with NC_SHIM=1 (default; -lk -> -ll in a wrapper), NC_SHIM=0 runs the product as it is.
 # Takes about 15 min (WATCH, HOLD2WATCH, HOLDCTRL=0, LEGACY=0 shorten it).
-# Env: WATCH (180), HOLD2WATCH (100), HOLDCTRL=1|0, LEGACY=1|0, NC_SHIM=1|0, KEEP=1 (leave container + module), IMAGE (debian:trixie).
+# Env: LEGACY_ONLY=1 (only cases 4 and 4b), WATCH (180), HOLD2WATCH (100), HOLDCTRL=1|0, LEGACY=1|0, NC_SHIM=1|0, KEEP=1 (leave container + module), IMAGE (debian:trixie).
 # One JSON object (RESULT_JSON ...) and a table at the end; non-zero exit on any failed check. Logs of the run are copied to
 # the agent-workdir named at the end.
 # Run ON a KVM/hwsim build host (rw-man-02/06), never on a workstation:  bash ci/embedded-aarch64/ax1800/tests/active-steer-hwsim.sh
@@ -102,7 +103,7 @@ $DOCKER run --rm --net=host --pid=host --cap-add NET_ADMIN "$IMAGE" sh -c \
 echo "--- radios $PHYS moved into $C"
 set -- $PHYS
 rc=0
-$DOCKER exec -e PHYA=$1 -e PHYB=$2 -e PHYSTA=$3 -e WATCH="${WATCH:-180}" -e HOLD2WATCH="${HOLD2WATCH:-100}" -e HOLDCTRL="${HOLDCTRL:-1}" -e LEGACY="${LEGACY:-1}" -e NC_SHIM="${NC_SHIM:-1}" -e NUDGE="${NUDGE:-1}" -e FT="${FT:-0}" -e RA="${RA:-0}" -e VARIANTS="${VARIANTS:-}" -e CAP="${CAP:-0}" "$C" bash /w/inner.sh || rc=$?
+$DOCKER exec -e PHYA=$1 -e PHYB=$2 -e PHYSTA=$3 -e WATCH="${WATCH:-180}" -e HOLD2WATCH="${HOLD2WATCH:-100}" -e HOLDCTRL="${HOLDCTRL:-1}" -e LEGACY="${LEGACY:-1}" -e NC_SHIM="${NC_SHIM:-1}" -e NUDGE="${NUDGE:-1}" -e FT="${FT:-0}" -e RA="${RA:-0}" -e VARIANTS="${VARIANTS:-}" -e CAP="${CAP:-0}" -e LEGACY_ONLY="${LEGACY_ONLY:-0}" "$C" bash /w/inner.sh || rc=$?
 $DOCKER cp "$C:/w/out/result.json" "$WD/result.json" 2>/dev/null && echo "RESULT_JSON $(cat "$WD/result.json")"
 exit $rc
 
@@ -203,8 +204,19 @@ board() { local x=$1 on=$2 peer; shift 2; [ "$x" = A ] && peer=$IPB || peer=$IPA
   printf '. %s\nAP_STEER=1 AP_STEER_INTERVAL=10 AP_STEER_CLOCK=14:00 AP_STEER_ACTIVE=%s AP_STEER_ACTIVE_SIGNAL5=-10 AP_STEER_ACTIVE_SIGNAL24=-10 AP_STEER_ACTIVE_MARGIN=0 AP_STEER_ACTIVE_AFTER=%s AP_STEER_ACTIVE_SETTLE=0 AP_STEER_ACTIVE_INTERVAL=5 AP_STEER_ACTIVE_HOLD=60 AP_STEER_ACTIVE_ESCALATE=%s AP_STEER_ACTIVE_BLOCK=%s AP_STEER_PEERS=%s AP_PEERLINK_EVERY=5\n%s\n' \
     $O/etc/patronus/board.sh "$on" $AAFTER $AESC $ABLOCK "$peer" "AP_L2_NUDGE=${NUDGE:-1} $*" > $W/board-$x.sh.new; mv $W/board-$x.sh.new $W/board-$x.sh; }
 unit_env() { echo "AP_BOARD=$W/board-$1.sh AP_RENDER_OUT=$R/$1 AP_STEER_STATE=$W/st-$1 AP_STEER_DB=$W/db-$1 AP_CTRL=/run/hostapd-$1"; }
+# `ap-steer run` reads the board file only at the top of its loop, after its sleep (5 s active, 10 s otherwise), and a pass that started before the change
+# runs to its end with the old settings: writing "steering off" and sleeping a guessed 7 s left a pass that wrote its state AFTER the next case's reset
+# had cleared it (a stale poor spell: no beacon request, "left alone"), and "steering on" took 0-10 s to be noticed. So the unit is stopped for a reset
+# (steer_stop: gone, not just quiet) and started with the new board (steer_up: its first pass is immediate).
+steer_start() { local x=$1 i
+  rm -f $L/steer-$x.pid; ns ap$x env $(unit_env $x) AP_STEER_PID=$L/steer-$x.pid sh $O/usr/libexec/patronus/ap-steer run >> $L/steer-$x.log 2>&1 &
+  for i in $(seq 40); do [ -s $L/steer-$x.pid ] && break; sleep 0.25; done; [ -s $L/steer-$x.pid ] || bad "ap-steer $x did not start"; }
+steer_alive() { local p; p=$(cat $L/steer-$1.pid 2>/dev/null); [ -n "$p" ] && kill -0 $p 2>/dev/null; }
+steer_up() { local x; for x in A B; do steer_alive $x || steer_start $x; done; }
+steer_stop() { local x p i; for x in A B; do p=$(cat $L/steer-$x.pid 2>/dev/null); [ -n "$p" ] && kill $p 2>/dev/null; done
+  for x in A B; do for i in $(seq 40); do steer_alive $x || break; sleep 0.25; done; steer_alive $x && bad "ap-steer $x did not stop"; rm -f $L/steer-$x.pid; done; }
 start_steer() { local x=$1
-  ns ap$x env $(unit_env $x) AP_STEER_PID=$L/steer-$x.pid sh $O/usr/libexec/patronus/ap-steer run >> $L/steer-$x.log 2>&1 &
+  steer_start $x
   ns ap$x env $(unit_env $x) AP_PEERLINK_PID=$L/pl-$x.pid AP_COORD_SELF=$O/usr/libexec/patronus/ap-coord sh $O/usr/libexec/patronus/ap-coord peerlink run >> $L/peerlink-$x.log 2>&1 & }
 start_ap A
 cat > $L/sta.conf <<X
@@ -280,7 +292,7 @@ nlog() { grep -c . "$1" 2>/dev/null || echo 0; }
 
 reset_to() { # A|B [nobtm]: steering off, forget the station, associate it afresh at that unit (hostapd keeps the capabilities
   # of the association, so a changed disable_btm only counts for the next one), quiet
-  local t o; t=$(to_bss $1); [ "$1" = A ] && o=$BSSB || o=$BSSA; board A 0; board B 0; sleep 7
+  local t o; t=$(to_bss $1); [ "$1" = A ] && o=$BSSB || o=$BSSA; steer_stop; board A 0; board B 0
   for x in A B; do cd $W/st-$x; rm -f act-* rtp-* areqo-* pseen-* rep-* rep5-* btm-* areq-* areqn-* norep-* no7-* stay-* pheld-* cap-* moved landed pblock blocked; cd - >/dev/null; rm -f $R/$x/peer-sta; hcli $x deny_acl DEL_MAC $STAMAC >/dev/null 2>&1; done
   wcli set disable_btm $([ "${2:-}" = nobtm ] && echo 1 || echo 0) >/dev/null 2>&1
   waitfor "station associated" 60 sh -c "ip netns exec sta wpa_cli -p /run/wpa-sta -i $STAIF status | grep wpa_state=COMPLETED" >/dev/null
@@ -288,14 +300,15 @@ reset_to() { # A|B [nobtm]: steering off, forget the station, associate it afres
   for k in 1 2 3 4 5 6; do wcli scan >/dev/null 2>&1; sleep 4; [ "$(wcli scan_results | grep -c "$(to_bss $1)")" -ge 1 ] && break; done
   if on_bss $t; then wcli bssid_ignore clear >/dev/null; wcli roam $o >/dev/null; for i in $(seq 20); do on_bss $o && break; sleep 0.5; done; sleep 1; fi
   local k; for k in 1 2 3; do wcli bssid_ignore clear >/dev/null; wcli roam $t >/dev/null; for i in $(seq 20); do on_bss $t && break; sleep 0.5; done; on_bss $t && break; done
-  wcli bssid_ignore clear >/dev/null; waitfor "station on $1" 5 on_bss $t; sleep 8; snap "reset-$1-on-$(cur_bss)"; }
+  wcli bssid_ignore clear >/dev/null; waitfor "station on $1" 5 on_bss $t || { snap "reset-$1-FAILED-on-$(cur_bss)"; bad "setup: the station is on '$(cur_bss)', not on $1 ($t) after the reset: the case that follows would measure nothing"; return 1; }
+  sleep 8; snap "reset-$1-on-$(cur_bss)"; }
 json_add() { echo "$2" >> $OUT/$1.jsonl; }
 CHK=; chk() { # NAME OK(0/1) DETAIL
   if [ "$2" = 1 ]; then say "PASS $1: $3"; CHK="$CHK{\"check\":\"$1\",\"pass\":true,\"detail\":\"$3\"},"; else bad "$1: $3"; CHK="$CHK{\"check\":\"$1\",\"pass\":false,\"detail\":\"$3\"},"; fi; }
 logfmt() { # steer log files: every line carries a date and time
   local x n bad_n; for x in A B; do n=$(nlog $L/steer-$x.log); bad_n=$(grep -vcE '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} ap-steer: ' $L/steer-$x.log); bad_n=${bad_n:-0}
     [ "$n" -gt 0 ] && [ "$bad_n" -eq 0 ] && chk "log-time-prefix-$x" 1 "$n lines, all start with date+time" || chk "log-time-prefix-$x" 0 "$n lines, $bad_n without prefix: $(grep -vE '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} ap-steer: ' $L/steer-$x.log | head -2 | tr '"\\' "'/")"; done; }
-steering_on() { board A 1 "$1"; board B 1 "$2"; }
+steering_on() { board A 1 "$1"; board B 1 "$2"; steer_up; }
 # A knows where B hears the station once A's steer round has read B's peer-link share ($W/st-A/pseen-<station>): B tells every 5 s, A reads it once
 # per round (AP_STEER_INTERVAL=10), so up to ~15 s, which the fixed `sleep 14` here did not cover. On a loaded host the call then found "no unit known to
 # be 0 dB better: not asked" and the station never moved (2 of 60 roams at host load ~40, 2026-12-27). Waits for the file; gives up only when no
@@ -389,6 +402,8 @@ if [ -n "${VARIANTS:-}" ]; then
  mkdir -p $OUT; echo '{"cases":[],"checks":[],"findings":"variants","ok":true}' > $OUT/result.json; exit 0
 fi
 
+# LEGACY_ONLY=1: only the legacy cases 4 and 4b and the report (about 6 min), to provoke or repeat them without the rest
+if [ "${LEGACY_ONLY:-0}" = 1 ]; then phase A; else
 # ================= case 1 + 2: MOVE, STAY
 say "=== case 1: in use + poor on A -> request -> B (HOLD 60, B hears A 25 dB weaker)"
 phase A; reset_to A; pw A 5; pw B 30; sleep 2
@@ -450,22 +465,33 @@ if wcli set disable_btm 1 2>/dev/null | grep OK >/dev/null; then
   snap force; json_add cases "{\"case\":\"force\",\"seconds_to_B\":\"$rt\",\"escalate_after_s\":\"$w\",\"disconnect_events\":$dis,\"disconnect_to_connect_s\":\"$gapdis\",\"lost\":$lost,\"max_gap_ms\":$gap,\"decisions_A\":\"$(acts A $T0 $T1)\"}"
 else say "skip case 3: this wpa_supplicant has no 'set disable_btm'"; chk force-skipped 0 "wpa_cli set disable_btm unsupported"; fi
 
+fi   # LEGACY_ONLY
 # ================= case 4: LEGACY (no 802.11v at all: one disconnect, only with proof; POOR lowered to -10 so -20 dBm is "below POOR")
-say "=== case 4: station without 802.11v (disable_btm before the association), AP_STEER_ACTIVE_POOR=-10: the one disconnect"
-if [ "${LEGACY:-1}" = 1 ]; then
-  reset_to A nobtm; pw A 5; pw B 30; sleep 2
-  ping_start legacy; t0=$(tnow); steering_on "AP_STEER_ACTIVE_POOR=-10" "AP_STEER_ACTIVE_POOR=-10"; say "active steering on at both units"
-  got=$(wait_on B $t0 90); sleep 8; t1=$(tnow); ping_stop; wcli set disable_btm 0 >/dev/null 2>&1
+legacycase() { # NAME EXTRA_BOARD_SETTINGS WAIT_S
+  local nm=$1 ex=$2 wsec=$3
+  reset_to A nobtm || return 0; pw A 5; pw B 30; sleep 2
+  ping_start $nm; t0=$(tnow); steering_on "AP_STEER_ACTIVE_POOR=-10 $ex" "AP_STEER_ACTIVE_POOR=-10 $ex"; say "active steering on at both units"
+  got=$(wait_on B $t0 $wsec); sleep 8; t1=$(tnow); ping_stop; wcli set disable_btm 0 >/dev/null 2>&1
   T0=${t0%.*}; T1=${t1%.*}
   set -- $(pingstat $PINGF "$t0" "$t1"); rcv=$1; lost=$2; gap=$3
   dis=$(wpa_ev "CTRL-EVENT-DISCONNECTED" "$t0" "$t1"); say "decisions A: $(acts A $T0 $T1)"; decs A $T0 $T1 | cut -c1-260
   tk=$(first_t kick A $T0 $T1); nb=$(decs A $T0 $T1 | awk '$2 == "btm" || $2 == "btm-imminent"' | wc -l)
   rt=-; [ -n "$got" ] && rt=$(awk -v a="$got" -v b="$t0" 'BEGIN { printf "%.1f", a - b }')
-  chk legacy-one-kick $([ -n "$tk" ] && [ "$nb" = 0 ] && echo 1 || echo 0) "kick@${tk:--}, move requests sent to a station without 802.11v: $nb"
-  chk legacy-on-B $([ -n "$got" ] && on_bss $BSSB && [ "$dis" -ge 1 ] && [ "$dis" -le 2 ] && echo 1 || echo 0) "on B after ${rt}s, disconnect events $dis (one disconnect expected); lost=$lost max_gap_ms=$gap"
-  snap legacy; json_add cases "{\"case\":\"legacy\",\"seconds_to_B\":\"$rt\",\"disconnect_events\":$dis,\"lost\":$lost,\"max_gap_ms\":$gap,\"decisions_A\":\"$(acts A $T0 $T1)\"}"
+  chk $nm-one-kick $([ -n "$tk" ] && [ "$nb" = 0 ] && echo 1 || echo 0) "kick@${tk:--}, move requests sent to a station without 802.11v: $nb"
+  # what the station did: said apart, because "on B after -s" once hid that it never left A (run 63427)
+  if [ -z "$got" ]; then where="never connected to B in ${wsec}s (now on '$(cur_bss)')"; else where="connected to B after ${rt}s"; fi
+  chk $nm-on-B $([ -n "$got" ] && on_bss $BSSB && [ "$dis" -ge 1 ] && [ "$dis" -le 2 ] && echo 1 || echo 0) "$where, disconnect events $dis (one disconnect expected); lost=$lost max_gap_ms=$gap"
+  snap $nm; json_add cases "{\"case\":\"$nm\",\"seconds_to_B\":\"$rt\",\"disconnect_events\":$dis,\"lost\":$lost,\"max_gap_ms\":$gap,\"decisions_A\":\"$(acts A $T0 $T1)\"}"; }
+say "=== case 4: station without 802.11v (disable_btm before the association), AP_STEER_ACTIVE_POOR=-10: the one disconnect"
+if [ "${LEGACY:-1}" = 1 ]; then
+  legacycase legacy "" 90
+  # the same with a pass every 20 s (> AP_STEER_ACTIVE_AFTER 15): no pass falls into the window in which the early beacon request is sent, which is
+  # what a slow pass on a loaded unit does by accident (run 63427). The unit must still ask when AFTER is over and then disconnect once.
+  say "=== case 4b: the same, passes every 20 s: no pass inside the early window"
+  legacycase legacy-late "AP_STEER_ACTIVE_INTERVAL=20" 180
 fi
 
+if [ "${LEGACY_ONLY:-0}" != 1 ]; then
 # ================= case 5: HOLD (B would send it back; the hold must stop it)
 holdcase() { # NAME HOLD_B WATCH
   local nm=$1 hb=$2 wsec=$3
@@ -519,6 +545,8 @@ chk call-moved-to-B-in-time $([ "$crt" != - ] && awk -v r="$crt" 'BEGIN { print 
 chk call-no-disconnect $([ "$cdis" = 0 ] && echo 1 || echo 0) "CTRL-EVENT-DISCONNECTED during the move: $cdis"
 chk call-flow-gap $([ "${cgap:-99999}" -le 300 ] && echo 1 || echo 0) "flow kept running: replies=$crcv lost=$clost max_gap_ms=$cgap (limit 300 = a ceiling of this rig, ~4x its idle-host maximum; no FT)"
 snap call; json_add cases "{\"case\":\"call\",\"moved_after_s\":\"$crt\",\"btm\":$cbtm,\"forced_or_measured\":$cforce,\"max_gap_ms\":${cgap:-null},\"lost\":${clost:-null},\"disconnects\":$cdis}"
+
+fi   # not LEGACY_ONLY
 
 # ---------- report
 board A 0; board B 0
