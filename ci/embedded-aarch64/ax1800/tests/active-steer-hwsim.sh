@@ -209,7 +209,8 @@ unit_env() { echo "AP_BOARD=$W/board-$1.sh AP_RENDER_OUT=$R/$1 AP_STEER_STATE=$W
 # had cleared it (a stale poor spell: no beacon request, "left alone"), and "steering on" took 0-10 s to be noticed. So the unit is stopped for a reset
 # (steer_stop: gone, not just quiet) and started with the new board (steer_up: its first pass is immediate).
 steer_start() { local x=$1 i
-  rm -f $L/steer-$x.pid; ns ap$x env $(unit_env $x) AP_STEER_PID=$L/steer-$x.pid sh $O/usr/libexec/patronus/ap-steer run >> $L/steer-$x.log 2>&1 &
+  rm -f $L/steer-$x.pid   # `ip netns exec` straight from here: through the ns() function a subshell stays as its parent and prints "Terminated" into the unit's log when it is stopped
+  ip netns exec ap$x env $(unit_env $x) AP_STEER_PID=$L/steer-$x.pid sh $O/usr/libexec/patronus/ap-steer run >> $L/steer-$x.log 2>&1 &
   for i in $(seq 40); do [ -s $L/steer-$x.pid ] && break; sleep 0.25; done; [ -s $L/steer-$x.pid ] || bad "ap-steer $x did not start"; }
 steer_alive() { local p; p=$(cat $L/steer-$1.pid 2>/dev/null); [ -n "$p" ] && kill -0 $p 2>/dev/null; }
 steer_up() { local x; for x in A B; do steer_alive $x || steer_start $x; done; }
