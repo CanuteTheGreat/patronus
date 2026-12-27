@@ -243,7 +243,7 @@ diag() {
     echo "--- a status"; cat "$work/ctl-a/status"
     echo "--- f"; N f ip route; N f ip -6 route; N f ip neigh
 }
-start_all() {
+start_all_once() {
     local m
     write_member a 200 10.77.0.3 10.77.0.2
     write_member b 100 10.77.0.2 10.77.0.3
@@ -255,21 +255,41 @@ start_all() {
         # stopped nothing and /proc accounting read the subshell); the sh wrapper writes its pid and execs into the gate
         N $m env PATRONUS_HA_GATE_CTL="$work/ctl-$m" sh -c 'echo $$ >"$0"; exec "$@"' "$work/gate-$m.pid" "${PFX[@]}" "$PAT" ha-gate $(gate_cmd $m) >"$work/gate-$m.log" 2>&1 &
         echo $! >>"$work/bg.pids"
-        wait_for 5 test -s "$work/gate-$m.pid" || fail "gate $m did not start"
+        wait_for 5 test -s "$work/gate-$m.pid" || { startdiag; return 1; }
     done
+    # keepalived 2.3.x stays in FAULT when started while the link-local of the base NIC is still tentative (DAD): wait for it
+    for m in a b; do wait_for 10 bash -c "! ip -n $m -6 addr show dev $BASE tentative | grep -q inet6" || { startdiag; return 1; }; done
     mapfile -t PFX < <(mprefix a)
     N a env PATRONUS_HA_GATE_CTL="$work/ctl-a" "${PFX[@]}" keepalived -n -l -P -f "$work/ka-a.conf" -p "$work/ka-a.pid" -r "$work/ka-a.vrrp" -b "$work/ka-a.bfd" -c "$work/ka-a.chk" >"$work/ka-a.log" 2>&1 &
-    wait_for 15 has_addr a 'inet 10.77.0.1/24' || { cat "$work/ka-a.log"; fail "a not MASTER"; }
+    wait_for 15 has_addr a 'inet 10.77.0.1/24' || { startdiag; return 1; }
     mapfile -t PFX < <(mprefix b)
     N b env PATRONUS_HA_GATE_CTL="$work/ctl-b" "${PFX[@]}" keepalived -n -l -P -f "$work/ka-b.conf" -p "$work/ka-b.pid" -r "$work/ka-b.vrrp" -b "$work/ka-b.bfd" -c "$work/ka-b.chk" >"$work/ka-b.log" 2>&1 &
     for m in a b; do
-        wait_for 10 bash -c "ip -n $m link show hav6_$VRID >/dev/null 2>&1" || fail "$m: no hav6_$VRID"
+        wait_for 10 bash -c "ip -n $m link show hav6_$VRID >/dev/null 2>&1" || { startdiag; return 1; }
         mapfile -t PFX < <(mprefix $m)
         N $m "${PFX[@]}" radvd -n -u root -C "$work/radvd-$m.conf" -p "$work/radvd-$m.pid" >"$work/radvd-$m.log" 2>&1 &
     done
-    wait_for 30 gate_open a || { cat "$work/gate-a.log" "$work/ctl-a/status"; fail "a's WAN gate never opened"; }
-    wait_for 15 client_default || fail "client has no default route via fe80::1"
-    wait_for 15 bash -c "ip netns exec c ping -c1 -W1 192.0.2.1 >/dev/null 2>&1 && ip netns exec c ping -6 -c1 -W1 fd99::1 >/dev/null 2>&1" || { diag; fail "client cannot reach the far side v4/v6 through a"; }
+    wait_for 30 gate_open a || { startdiag; return 1; }
+    wait_for 15 client_default || { startdiag; return 1; }
+    wait_for 15 bash -c "ip netns exec c ping -c1 -W1 192.0.2.1 >/dev/null 2>&1 && ip netns exec c ping -6 -c1 -W1 fd99::1 >/dev/null 2>&1" || { diag >>"$OUT/$MODE-$ADVERT.diag" 2>&1; startdiag; return 1; }
+}
+STARTFAILS=0
+# a's gate stays in "listen" for 30 s in about 1 of 15 starts under load (seen: epoch 0, opens 0, fresh state): keep the evidence, restart the pair
+startdiag() {
+    local d="$OUT/$MODE-$ADVERT.startfail.$((STARTFAILS + 1))" m
+    {
+        for m in a b; do echo "--- gate-$m.log"; cat "$work/gate-$m.log"; echo "--- ctl-$m/status"; cat "$work/ctl-$m/status"; echo "--- nft $m"; N $m nft list ruleset; echo "--- link $m"; ip -n $m -br link; done
+        echo "--- ka-a"; cat "$work/ka-a.log"; echo "--- roles"; cat "$work/roles.log"
+    } >"$d" 2>&1 || true
+}
+start_all() {
+    local t
+    for t in 1 2 3; do
+        start_all_once && return 0
+        STARTFAILS=$((STARTFAILS + 1))
+        stop_all
+    done
+    fail "pair did not start in 3 tries"
 }
 stop_all() {
     local f p
@@ -293,8 +313,13 @@ stop_all() {
         ip -n $m addr flush dev wan0 2>/dev/null || true
         ip -n $m link set wan0 down 2>/dev/null || true
         ip -n $m link set $BASE up 2>/dev/null || true
+        # kill and pause take the sync link down and nothing brought it up again: a's gate then sat in "listen" in about 1 of 5 later starts
+        ip -n $m link set sy0 up 2>/dev/null || true
     done
     N c ip -6 route flush default 2>/dev/null || true
+    # each run is a fresh boot of the pair: the gate's persisted state (owner marker, takeover damping 60 s doubling to 15 min) must not
+    # carry over, else from about the 7th run on a's gate sits in "listen" for minutes ("a's WAN gate never opened")
+    rm -f "$work"/state-a "$work"/state-b
     sleep 0.5
 }
 
@@ -365,9 +390,13 @@ for ((run = 1; run <= RUNS; run++)); do
     N c ping -6 -D -i "${PING_I:-0.02}" fd99::1 >"$work/p6" 2>&1 &
     p6=$!
     echo "$p4 $p6" >>"$work/bg.pids"
-    own_sampler "$work/own.samples" &
-    echo $! >>"$work/bg.pids"
-    smp=$!
+    # (not in idle: ~20 nft dumps per second would be the biggest load of a quiet pair, and nft commits of all netns share one kernel mutex)
+    smp=""
+    if [[ $MODE != idle ]]; then
+        own_sampler "$work/own.samples" &
+        smp=$!
+        echo $smp >>"$work/bg.pids"
+    fi
     cpu0=$(cpu_snapshot)
     mono0=$(python3 -c "import time;print(time.monotonic())")
     sleep 2
@@ -419,13 +448,14 @@ PY
         fi
         sleep 8
     fi
-    kill "$smp" 2>/dev/null || true
+    [[ -z $smp ]] || kill "$smp" 2>/dev/null || true
     if [[ $MODE != idle ]]; then
         read -r maxown ovl detail < <(owners_of "$work/own.samples")
         [[ $maxown -le 1 ]] || note="$note;TWO owners (counters: $detail, same-window=$ovl)"
         cp "$work/own.samples" "$OUT/$MODE-$ADVERT.own"
     fi
     cp "$work/roles.log" "$OUT/$MODE-$ADVERT.roles.$run" 2>/dev/null || true
+    [[ -z $CGDIR ]] || cp "$CGDIR/cpu.stat" "$OUT/$MODE-$ADVERT.cgstat.$run" 2>/dev/null || true
     for m in a b; do cp "$work/gate-$m.log" "$OUT/$MODE-$ADVERT.gate-$m.$run" 2>/dev/null || true; done
     kill "$p4" "$p6" "$td" 2>/dev/null || true
     sleep 0.3
@@ -445,7 +475,7 @@ PY
     fi
     red=$(grep -c redirect "$work/redirects" || true)
     changes1=$(grep -c . /run/patronus/ha-v2-notify.log 2>/dev/null || echo 0)
-    note="$note;host_cpu_psi_avg10=$(awk '/^some/{print $2}' /proc/pressure/cpu 2>/dev/null | cut -d= -f2)"
+    note="$note;startfails=$STARTFAILS;host_cpu_psi_avg10=$(awk '/^some/{print $2}' /proc/pressure/cpu 2>/dev/null | cut -d= -f2)"
     echo -e "$run\t$g4\t$g6\t$red\t$((changes1 - changes0))\t$maxown\t$note" | tee -a "$result"
     if [[ -n ${DEBUG:-} ]]; then
         echo "t0=$t0 t0_mono_ms=$t0m"; echo "--- gate b"; cat "$work/gate-b.log"; echo "--- ka b"; cat "$work/ka-b.log"; echo "--- notify"; cat /run/patronus/ha-v2-notify.log
