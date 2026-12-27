@@ -54,13 +54,14 @@
         const el = document.getElementById('svc-error');
         el.textContent = msg; el.style.display = msg ? '' : 'none';
     }
-    async function api(method, url, body) {
+    // quiet: a background refresh must not wipe an error the user has not read yet (a refused save)
+    async function api(method, url, body, quiet) {
         const r = await fetch(url, {method, credentials: 'same-origin',
             headers: body !== undefined ? {'content-type': 'application/json'} : {},
             body: body !== undefined ? JSON.stringify(body) : undefined});
         let j = {}; try { j = await r.json(); } catch (_) {}
         if (!r.ok) { showError('Not applied: ' + (j.error || r.status)); return null; }
-        showError('');
+        if (!quiet) showError('');
         return j;
     }
     function inputFor(f, value) {
@@ -286,7 +287,7 @@
         box.textContent = '';
         const h = document.createElement('div'); h.className = 'card-header';
         const h2 = document.createElement('h2'); h2.className = 'card-title'; h2.textContent = 'Registered names'; h.appendChild(h2); box.appendChild(h);
-        const r0 = await api('POST', '/api/svc/kea-ddns/action/records', {});
+        const r0 = await api('POST', '/api/svc/kea-ddns/action/records', {}, true);
         if (!r0) return;
         // an answer without a list (a reload cut the request short) is an empty list, not a script error
         const r = {names: Array.isArray(r0.names) ? r0.names : [], total: r0.total || 0, truncated: !!r0.truncated};
