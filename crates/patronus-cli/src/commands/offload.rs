@@ -35,10 +35,17 @@ pub async fn show(db: Option<PathBuf>, device: Option<String>, json: bool) -> an
             println!(
                 "  {:<8} {:<4} {:<9} {}{}",
                 f["name"].as_str().unwrap_or(""),
-                if f["on"].as_bool().unwrap_or(false) { "on" } else { "off" },
+                if f["on"].as_bool().unwrap_or(false) {
+                    "on"
+                } else {
+                    "off"
+                },
                 if fixed { "[fixed]" } else { "" },
                 f["what"].as_str().unwrap_or(""),
-                f["wanted"].as_str().map(|w| format!("  (set: {w})")).unwrap_or_default()
+                f["wanted"]
+                    .as_str()
+                    .map(|w| format!("  (set: {w})"))
+                    .unwrap_or_default()
             );
         }
     }
@@ -47,14 +54,22 @@ pub async fn show(db: Option<PathBuf>, device: Option<String>, json: bool) -> an
 
 async fn apply_now(store: &patronus_config::store::ConfigStore) -> anyhow::Result<()> {
     use patronus_config::applier::Applier;
-    let rep = offload::OffloadApplier::default().apply(store).await.map_err(e)?;
+    let rep = offload::OffloadApplier::default()
+        .apply(store)
+        .await
+        .map_err(e)?;
     for l in rep.applied.iter().chain(rep.warnings.iter()) {
         println!("{} {l}", "•".cyan());
     }
     Ok(())
 }
 
-pub async fn set(db: Option<PathBuf>, iface: String, feature: String, state: String) -> anyhow::Result<()> {
+pub async fn set(
+    db: Option<PathBuf>,
+    iface: String,
+    feature: String,
+    state: String,
+) -> anyhow::Result<()> {
     let store = open_store(db.as_deref()).await?;
     let rows = svc::list_rows(&store, &offload_coll()).await.map_err(e)?;
     let id = rows
@@ -62,7 +77,10 @@ pub async fn set(db: Option<PathBuf>, iface: String, feature: String, state: Str
         .find(|r| r["interface"] == iface && r["feature"] == feature)
         .and_then(|r| r["id"].as_i64());
     let body = serde_json::json!({"interface": iface, "feature": feature, "state": state});
-    OffloadSvc.save_row(&store, "settings", id, &body).await.map_err(e)?;
+    OffloadSvc
+        .save_row(&store, "settings", id, &body)
+        .await
+        .map_err(e)?;
     let r = apply_now(&store).await;
     store.close().await;
     r
@@ -76,7 +94,10 @@ pub async fn unset(db: Option<PathBuf>, iface: String, feature: String) -> anyho
         .find(|r| r["interface"] == iface && r["feature"] == feature)
         .and_then(|r| r["id"].as_i64())
         .ok_or_else(|| anyhow::anyhow!("no setting for {feature} on {iface}"))?;
-    OffloadSvc.delete_row(&store, "settings", id).await.map_err(e)?;
+    OffloadSvc
+        .delete_row(&store, "settings", id)
+        .await
+        .map_err(e)?;
     store.close().await;
     println!("{} {feature} on {iface} is no longer managed (the card keeps its present state until the next boot)", "•".cyan());
     Ok(())

@@ -160,6 +160,7 @@ impl SystemEthtool {
                 "NIC offload needs ethtool, which is not installed (emerge sys-apps/ethtool)"
                     .into(),
             )
+            .tag_missing("ethtool")
         })
     }
 }
