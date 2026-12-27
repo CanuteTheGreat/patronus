@@ -336,8 +336,16 @@ chmod +x /tmp/fk/guard'
   ustat() { R cat /var/lib/patronus/update/status.json 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin).get('$1',''))"; }
   umsg() { ustat message; }
   # --- first boot on good2: refusals that need no reboot, then the install
-  boot
-  if wait_ssh && wait_guard '"installed":true' >/dev/null && ssh_settled; then
+  # A TCG guest can freeze early in boot (runs 10942, 11028: serial silent at 29 s / 6.4 s of uptime until the 900 s limit, while later boots of the same
+  # job were fine). Power-cycle it: up to 3 tries of UPD_TRY_TMO s each (the data disk is journaled, nothing is lost); every assertion still runs on the
+  # boot that came up, and the last try keeps the full BOOT_TIMEOUT.
+  upd_up=0; for try in 1 2 3; do
+    boot; lim=${UPD_TRY_TMO:-420}; [ "$try" = 3 ] && lim=$TMO
+    if TMO=$lim wait_ssh && TMO=$lim wait_guard '"installed":true' >/dev/null && TMO=$lim ssh_settled; then upd_up=1; break; fi
+    echo "updater: first boot try $try/3 did not come up in ${lim}s (serial $SER: $(wc -c < "$SER" 2>/dev/null) bytes, last line: $(tail -n 1 "$SER" 2>/dev/null | tr -d '\r' | cut -c1-120))"
+    [ "$try" = 3 ] || stop
+  done
+  if [ "$upd_up" = 1 ]; then
     RT "$GFAKES" >/dev/null
     RT 'ls /usr/libexec/patronus/patronus-update /usr/libexec/patronus/update-pick.awk >/dev/null && patronus update-settings | sed -n "1,3p"' > "$W/us.txt" 2>&1 && grep -q '^UPDATE_POLICY=none' "$W/us.txt" && pass "updater: shipped in the image; patronus update-settings answers, default policy none" || { fail "updater files/settings: $(cat "$W/us.txt")"; }
     t1=$(date +%s); until case "$(R 'rc-service patronus-update status 2>&1 || systemctl is-active patronus-update 2>&1')" in *started*|*active*) true;; *) false;; esac; do [ $(( $(date +%s) - t1 )) -gt 180 ] && break; sleep 5; done
