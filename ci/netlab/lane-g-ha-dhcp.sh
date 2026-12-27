@@ -22,9 +22,9 @@
 #               duid      CONTROL (v6): standby has another DHCPv6 server DUID
 #   The runs cycle through trigger kinds (TRIGGERS below): at, atdrop, sw:X, rb:X.
 #       at      fire when the client's renewal request is seen on the wire (the owner usually answered already)
-#       atdrop  the owner drops DHCP input from T1-0.3 s on, so the request that triggers the switch is never answered by it
+#       atdrop  the owner drops DHCP input from T1-1.5 s on, so the request that triggers the switch is never answered by it
 #       sw:X    fire X seconds from the predicted renewal (last ACK + T1); X<0: the switch is before the renewal
-#       rb:X    the owner is deaf from T1-0.5 s (unicast renewals unanswered), fire at T2+X: the client's REBIND meets the switch
+#       rb:X    the owner is deaf from T1-1.5 s (unicast renewals unanswered), fire at T2+X: the client's REBIND meets the switch
 # Env: T1 (20) T2 (35) ADVERT_MS (100) PATRONUS (binary) KEEP=1 (keep the work dir) DEBUG=1
 # Output: OUTDIR/CLIENT-FAM-FAULT-VARIANT.tsv one line per run, and .pcap
 set -euo pipefail
@@ -537,7 +537,7 @@ cell() { # CLIENT FAM FAULT VARIANT RUNS OUTDIR
             fire "$fault" "$o"
             ;;
         atdrop)
-            sleep_until "$(add "$anchor" "$(add "$CAL" -0.3)")"
+            sleep_until "$(add "$anchor" "$(add "$CAL" -1.5)")"
             deaf "$o"
             pump "$REQ_RE" $((C_T1 + 20)) "$anchor" || fail "run $run: no renewal request seen"
             treq=$RT
@@ -550,7 +550,7 @@ cell() { # CLIENT FAM FAULT VARIANT RUNS OUTDIR
             fire "$fault" "$o"
             ;;
         rb:*)
-            sleep_until "$(add "$anchor" "$(add "$CAL" -0.5)")"
+            sleep_until "$(add "$anchor" "$(add "$CAL" -1.5)")"
             deaf "$o"
             sleep_until "$(add "$anchor" "$CAL2" "${trig#rb:}")"
             tfire=$EPOCHREALTIME
