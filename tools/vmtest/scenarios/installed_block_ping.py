@@ -57,7 +57,7 @@ def define(args):
         fw_, cli_ = m.fw, m.cli
         ping4, ping6 = f"ping -c1 -W2 {FW4}", f"ping -6 -c1 -W2 {FW6}"
         web = f"nc -z -w 3 {FW4} {P['port']}"
-        web6 = f"nc -z -w 3 {FW6} {P['port']}"
+        web6 = f"nc -z -w 3 {FW6} 22"      # sshd listens on :: (the web service may only listen on IPv4); the LAN anti-lockout opens 22 for both families
 
         def api(method, path, body=None):
             c = ["curl", "-sk", "-m", "40", "-b", "/tmp/vmt.jar", "-c", "/tmp/vmt.jar", "-X", method,
@@ -97,6 +97,8 @@ def define(args):
         def nd_survives():
             # a FRESH neighbour table: the client must discover the firewall again (neighbour solicitation/advertisement = ICMPv6)
             cli_.succeed("ip -6 neigh flush dev eth1; sleep 1")
+            _, diag = fw_.execute("ss -ltn | grep -E ':(22|%s) ' | tr -s ' ' | cut -c1-60; ip -6 neigh show | cut -c1-90" % P["port"])
+            m.note("v6-listeners-and-neighbours", True, " ; ".join(diag.strip().splitlines())[-400:])
             cli_.succeed(web6)
 
         m.phase("install the firewall (published image), boot the client")
@@ -142,7 +144,7 @@ def define(args):
         cli_.fail(ping4)
         m.check("ping-v4-and-v6-blocked-by-the-edited-rule", True, "")
         nd_survives()
-        m.check("neighbour-discovery-kept", True, f"fresh ND, then [{FW6}]:{P['port']} answers")
+        m.check("neighbour-discovery-kept", True, f"fresh ND, then [{FW6}]:22 answers")
         cli_.succeed(web)
         code, _ = api("GET", "/firewall/rules")
         m.check("api-still-answers", code == 200, f"HTTP {code}")
