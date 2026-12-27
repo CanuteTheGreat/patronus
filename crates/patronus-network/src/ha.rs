@@ -1378,6 +1378,11 @@ impl Applier for HaApplier {
         let mut rep = ApplyReport::default();
         // alias addresses do not depend on the HA switch
         self.sync_aliases(store, &mut rep).await?;
+        if crate::ha_v2::enabled(store).await {
+            // HA v2 (ha_v2.rs) owns keepalived, the notify script and the units: this applier must not touch them
+            rep.applied("HA v2 is on: the v2 applier owns keepalived");
+            return Ok(rep);
+        }
         let Some((ka, ct, binding)) = self.build(store, &mut rep).await? else {
             if lan::is_managed(&self.env, FENCE) {
                 // Dec 26: HA is going away, nobody will advertise from the shared router address any more. Clients that handle router

@@ -999,6 +999,9 @@ pub fn appliers_with(env: LanEnv) -> Vec<Arc<dyn patronus_config::Applier>> {
     v.push(Arc::new(crate::v6follow::V6FollowApplier::new(env.clone())));
     #[cfg(feature = "ha")]
     v.push(Arc::new(crate::ha::HaApplier::new(env.clone())));
+    // HA v2 (off unless ha.v2): the legacy applier above skips itself when it is on
+    #[cfg(feature = "ha")]
+    v.push(Arc::new(crate::ha_v2::HaV2Applier::new(env.clone())));
     #[cfg(feature = "qos")]
     v.push(Arc::new(crate::shaping::ShapingApplier::new(
         env.clone(),

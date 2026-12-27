@@ -28,6 +28,10 @@ pub const GUARD_TABLE: &str = "patronus_ha_guard";
 pub const IDENTITY_FILE: &str = "/run/patronus/ha-identity.conf";
 pub const KEEPALIVED_PID: &str = "/run/keepalived.pid";
 pub const KEEPALIVED_VRRP_PID: &str = "/run/keepalived_vrrp.pid";
+/// Read by `ha-identity run` (the unit): `base=DEV` and `vrid=N`.
+pub const CONF_FILE: &str = "/etc/patronus/ha-identity.conf";
+/// keepalived's notify script of v2.
+pub const NOTIFY_PATH: &str = "/usr/libexec/patronus/ha-v2-notify";
 /// The shared router link-local address (design-v2.md: `fe80::1`).
 pub const ROUTER_LL: Ipv6Addr = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
 
@@ -223,7 +227,7 @@ table inet {t} {{\n\
   chain pre {{\n\
     type filter hook prerouting priority -310; policy accept;\n\
     iifname @master return\n\
-    iifname {{ \"{a}\", \"{b}\" }} drop\n\
+    iifname {{ \"{a}\", \"{b}\" }} counter drop\n\
   }}\n\
 }}\n",
         t = GUARD_TABLE
@@ -258,6 +262,19 @@ pub fn notify_actions(p: &Params, state: &str) -> Vec<Vec<String>> {
     }
 }
 
+pub fn render_conf(base: &str, vrid: u8) -> String {
+    format!("# Managed by Patronus (HA v2). Do not edit.\nbase={base}\nvrid={vrid}\n")
+}
+
+pub fn parse_conf(text: &str) -> Option<(String, u8)> {
+    let get = |k: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(&format!("{k}=")))
+            .map(|v| v.trim().to_string())
+    };
+    Some((get("base")?, get("vrid")?.parse().ok()?))
+}
+
 /// The notify script keepalived runs (`SCRIPT STATE`). Small on purpose: no service start, no applier, no reload.
 pub fn render_notify(p: &Params) -> String {
     let mut o = String::from(
@@ -276,7 +293,17 @@ pub fn render_notify(p: &Params) -> String {
     for a in notify_actions(p, "backup") {
         o.push_str(&format!("    {}\n", a.join(" ")));
     }
-    o.push_str("    ;;\nesac\nexit 0\n");
+    o.push_str("    ;;\nesac\n");
+    // connection-state sync (the one thing besides the identity that a role change drives): commit the replicated table on
+    // MASTER, shorten timers and ask for a resync otherwise. Only when state sync is configured.
+    o.push_str(
+        "CTB=/usr/sbin/conntrackd\nCTC=/etc/conntrackd/conntrackd.conf\n\
+if [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null; then\n\
+    case \"$STATE\" in\n\
+        master) $CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B ;;\n\
+        *) $CTB -C $CTC -t; $CTB -C $CTC -n ;;\n\
+    esac\nfi\nexit 0\n",
+    );
     o
 }
 
@@ -300,34 +327,50 @@ pub enum Step {
     Clean,
 }
 
-/// Armed once keepalived has been seen alive with its virtual interfaces; any later state in which one of its two processes is
-/// gone while the virtual interfaces are still present is "keepalived died alone". A planned stop removes the interfaces itself
-/// and the supervisor disarms without doing anything.
+/// Ticks (50 ms each) one of keepalived's two processes may be missing before it counts as dead: the parent respawns a crashed VRRP
+/// child within a few ticks (measured: `kill -9` of the child only leaves one owner and a new child).
+pub const HALF_DEAD_TICKS: u32 = 20;
+
+/// Armed once keepalived has been seen alive. Measured (keepalived 2.2.8): `kill -9` of the main process alone makes the VRRP child clean
+/// up and exit by itself; `kill -9` of the child alone is respawned; `kill -9` of BOTH (the OOM killer, a service manager's SIGKILL of the
+/// whole control group, `pkill -9 keepalived`) leaves the virtual interfaces and every address on them in place while the peer takes
+/// over: two owners of one virtual MAC. That case is cleaned at once; one process missing for [`HALF_DEAD_TICKS`] is cleaned as well.
+/// A planned stop removes the interfaces itself and the supervisor disarms without doing anything.
 #[derive(Debug, Default)]
 pub struct Supervisor {
     armed: bool,
+    half: u32,
 }
 
 impl Supervisor {
     pub fn tick(&mut self, s: Seen) -> Step {
-        let healthy = s.main_alive && s.vrrp_alive;
-        if healthy {
+        if s.main_alive && s.vrrp_alive {
             self.armed = true;
+            self.half = 0;
             return Step::Nothing;
         }
         if !self.armed {
             return Step::Nothing;
         }
-        if s.vmac_present {
-            Step::Clean
-        } else {
+        if !s.vmac_present {
             // gone and clean: disarm until it runs again
             self.armed = false;
+            self.half = 0;
+            return Step::Nothing;
+        }
+        if !s.main_alive && !s.vrrp_alive {
+            return Step::Clean;
+        }
+        self.half += 1;
+        if self.half >= HALF_DEAD_TICKS {
+            Step::Clean
+        } else {
             Step::Nothing
         }
     }
     pub fn after_clean(&mut self) {
         self.armed = false;
+        self.half = 0;
     }
 }
 
@@ -404,19 +447,40 @@ pub fn prepare(p: &Params) -> Result<(), String> {
     Ok(())
 }
 
+/// The unit's job: install the pre-keepalived parts for the identity in `conf`, then supervise. Never returns.
+pub fn run_unit(conf: &str) -> Result<std::convert::Infallible, String> {
+    let text = std::fs::read_to_string(conf).map_err(|e| format!("{conf}: {e}"))?;
+    let (base, vrid) = parse_conf(&text).ok_or_else(|| format!("{conf}: need base= and vrid="))?;
+    let p = Params {
+        base_dev: base,
+        vrid,
+        priority: 100,
+        advert_ms: 150,
+        preempt: true,
+        unicast: None,
+        v4: vec![],
+        v6: vec![],
+        track: vec![],
+        router_id: String::new(),
+        notify_script: String::new(),
+    };
+    prepare(&p)?;
+    supervise(vrid, KEEPALIVED_PID, KEEPALIVED_VRRP_PID)
+}
+
 /// The supervisor loop: 50 ms ticks, never returns.
-pub fn supervise(vrid: u8) -> ! {
+pub fn supervise(vrid: u8, main_pid: &str, vrrp_pid: &str) -> ! {
     let mut s = Supervisor::default();
     loop {
         let seen = Seen {
-            main_alive: pid_alive(KEEPALIVED_PID),
-            vrrp_alive: pid_alive(KEEPALIVED_VRRP_PID),
+            main_alive: pid_alive(main_pid),
+            vrrp_alive: pid_alive(vrrp_pid),
             vmac_present: link_exists(&vmac_ifname(vrid, false))
                 || link_exists(&vmac_ifname(vrid, true)),
         };
         if s.tick(seen) == Step::Clean {
             // what is left of keepalived must not keep advertising or answering either
-            for f in [KEEPALIVED_VRRP_PID, KEEPALIVED_PID] {
+            for f in [vrrp_pid, main_pid] {
                 if let Ok(t) = std::fs::read_to_string(f) {
                     if let Ok(pid) = t.trim().parse::<i32>() {
                         // SAFETY: plain kill(2) of a pid read from keepalived's own pid file; a stale pid at worst gets ESRCH
@@ -586,23 +650,14 @@ mod tests {
             "not armed before it ran"
         );
         assert_eq!(s.tick(up), Step::Nothing);
-        // kill -9 of the main process: the vrrp child may live a little longer; either one missing is a death
-        assert_eq!(
-            s.tick(Seen {
-                main_alive: false,
-                vrrp_alive: true,
-                vmac_present: true
-            }),
-            Step::Clean
-        );
+        // both processes gone (SIGKILL of the whole group) and the interfaces still there: at once
         assert_eq!(
             s.tick(Seen {
                 main_alive: false,
                 vrrp_alive: false,
                 vmac_present: true
             }),
-            Step::Clean,
-            "still there: clean again"
+            Step::Clean
         );
         s.after_clean();
         assert_eq!(
@@ -613,6 +668,34 @@ mod tests {
             }),
             Step::Nothing
         );
+    }
+
+    #[test]
+    fn a_respawning_vrrp_child_is_not_cleaned_but_a_stuck_half_is() {
+        let mut s = Supervisor::default();
+        let up = Seen {
+            main_alive: true,
+            vrrp_alive: true,
+            vmac_present: true,
+        };
+        let half = Seen {
+            main_alive: true,
+            vrrp_alive: false,
+            vmac_present: true,
+        };
+        assert_eq!(s.tick(up), Step::Nothing);
+        for _ in 0..HALF_DEAD_TICKS - 1 {
+            assert_eq!(
+                s.tick(half),
+                Step::Nothing,
+                "the parent is respawning the child"
+            );
+        }
+        assert_eq!(s.tick(up), Step::Nothing, "back: the count restarts");
+        for _ in 0..HALF_DEAD_TICKS - 1 {
+            assert_eq!(s.tick(half), Step::Nothing);
+        }
+        assert_eq!(s.tick(half), Step::Clean, "still missing after 1 s");
     }
 
     #[test]
@@ -662,6 +745,28 @@ mod tests {
         assert!(c.iter().any(|a| a
             .join(" ")
             .contains("flush set inet patronus_ha_guard master")));
+    }
+
+    #[test]
+    fn conf_round_trips() {
+        assert_eq!(
+            parse_conf(&render_conf("lan0", 51)),
+            Some(("lan0".to_string(), 51))
+        );
+        assert_eq!(parse_conf("base=lan0\n"), None);
+    }
+
+    #[test]
+    fn notify_drives_conntrackd_only_when_configured() {
+        let n = render_notify(&params());
+        assert!(
+            n.contains("grep -q '^Sync' $CTC"),
+            "no state sync configured: conntrackd is not touched"
+        );
+        assert!(n.contains(
+            "master) $CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B"
+        ));
+        assert!(!n.contains("rc-service") && !n.contains("systemctl"));
     }
 
     #[test]
