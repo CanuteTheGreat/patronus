@@ -1,0 +1,11 @@
+[Unit]
+Description=Patronus HA WAN ownership gate (only one router sends on the shared WAN identity)
+After=patronus-firewall.service patronus-ha-identity.service network.target
+Before=keepalived.service
+ConditionPathExists=/etc/patronus/ha-gate.args
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/patronus ha-gate @/etc/patronus/ha-gate.args
+Restart=on-failure
+RestartSec=1
