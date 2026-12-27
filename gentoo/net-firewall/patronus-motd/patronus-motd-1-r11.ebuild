@@ -13,6 +13,7 @@ KEYWORDS="amd64 arm64 riscv"
 
 # files/patronus-motd is the same file the embedded images ship (ci/embedded-common/patronus-motd; gentoo/live-iso/project/tests
 # asserts the two stay identical), so both tiers print the same message from the same code.
+# -r11: GitHub fallback repo next to every binhost repo on the main address (ctg-binhost-fallback, from pkg_postinst).
 # -r3: the console menu's network pieces reach installed boxes through this normal emerge (no new image): files/net/{netdiag,netfix,consolemenu}.py
 # are byte-identical to gentoo/live-iso/common/overlay/usr/lib/live-installer/liveinst/ (project/tests/test_patronus_netfix.py fails when they
 # differ) plus the live-netfix boot service (OpenRC script + systemd unit), enabled in pkg_postinst. Port probes, option 2 that sticks, option 16.
@@ -24,6 +25,7 @@ RDEPEND="net-misc/openssh sys-apps/coreutils sys-apps/gawk sys-apps/iproute2"
 
 src_install() {
 	exeinto /usr/libexec/patronus
+	doexe "${FILESDIR}/ctg-binhost-fallback"
 	newexe "${FILESDIR}/patronus-motd" motd
 	insinto /etc
 	doins "${FILESDIR}/issue.net"
@@ -60,6 +62,8 @@ pkg_postinst() {
 		done
 	done
 	(( n )) && elog "binhost: ${n} binrepos.conf file(s) now point at ${new}"
+	# second home: a GitHub release-file copy of every lane, used by Portage only when the main address cannot deliver (no hand edit needed)
+	"${EROOT}"/usr/libexec/patronus/ctg-binhost-fallback "${EROOT}"/etc/portage/binrepos.conf || true
 	# take effect without a reboot and without touching a running session: write /etc/issue, empty a static /etc/motd, and ask sshd
 	# to re-read its configuration (SIGHUP keeps the open sessions). Never fails the merge.
 	if [[ -z ${ROOT} ]]; then
