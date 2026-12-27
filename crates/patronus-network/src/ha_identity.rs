@@ -37,7 +37,10 @@ pub fn vmac(vrid: u8, v6: bool) -> [u8; 6] {
 }
 
 pub fn mac_str(m: [u8; 6]) -> String {
-    m.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")
+    m.iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(":")
 }
 
 /// Name of the virtual interface keepalived creates (`use_vmac NAME`). <= 15 characters.
@@ -67,7 +70,9 @@ pub struct Params {
 }
 
 fn ident(s: &str) -> String {
-    s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+    s.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
 }
 
 /// `0.150` from 150 ms (keepalived wants seconds with a decimal point).
@@ -76,13 +81,21 @@ fn secs(ms: u32) -> String {
 }
 
 pub fn instance_name(p: &Params, v6: bool) -> String {
-    format!("PAT2_{}_{}{}", ident(&p.base_dev), p.vrid, if v6 { "_6" } else { "" })
+    format!(
+        "PAT2_{}_{}{}",
+        ident(&p.base_dev),
+        p.vrid,
+        if v6 { "_6" } else { "" }
+    )
 }
 
 /// keepalived.conf of one member. Both instances are in one sync group, so v4 and v6 move together and `notify_master` runs once.
 pub fn render_keepalived(p: &Params) -> Result<String, String> {
     if p.advert_ms < 10 || p.advert_ms > 40_950 {
-        return Err(format!("advert_int {} ms outside 10..40950 (VRRPv3, 0.01 s steps)", p.advert_ms));
+        return Err(format!(
+            "advert_int {} ms outside 10..40950 (VRRPv3, 0.01 s steps)",
+            p.advert_ms
+        ));
     }
     if p.v4.is_empty() && p.v6.is_empty() {
         return Err("no virtual address".into());
@@ -103,16 +116,27 @@ pub fn render_keepalived(p: &Params) -> Result<String, String> {
         o.push_str(&format!("vrrp_instance {name} {{\n"));
         o.push_str("    state BACKUP\n");
         o.push_str(&format!("    interface {}\n", p.base_dev));
-        o.push_str(&format!("    use_vmac {}\n    vmac_xmit_base\n", vmac_ifname(p.vrid, v6)));
-        o.push_str(&format!("    virtual_router_id {}\n    priority {}\n", p.vrid, p.priority));
-        o.push_str(&format!("    advert_int {}\n    version 3\n", secs(p.advert_ms)));
+        o.push_str(&format!(
+            "    use_vmac {}\n    vmac_xmit_base\n",
+            vmac_ifname(p.vrid, v6)
+        ));
+        o.push_str(&format!(
+            "    virtual_router_id {}\n    priority {}\n",
+            p.vrid, p.priority
+        ));
+        o.push_str(&format!(
+            "    advert_int {}\n    version 3\n",
+            secs(p.advert_ms)
+        ));
         if !p.preempt {
             o.push_str("    nopreempt\n");
         }
         if v6 {
             o.push_str("    native_ipv6\n");
         } else if let Some((src, peer)) = p.unicast {
-            o.push_str(&format!("    unicast_src_ip {src}\n    unicast_peer {{\n        {peer}\n    }}\n"));
+            o.push_str(&format!(
+                "    unicast_src_ip {src}\n    unicast_peer {{\n        {peer}\n    }}\n"
+            ));
         }
         if !p.track.is_empty() {
             o.push_str("    track_interface {\n");
@@ -153,12 +177,18 @@ pub fn tc_commands(base_dev: &str, vrid: u8) -> Vec<Vec<String>> {
     let m = vmac(vrid, true);
     let w = |i: usize| format!("0x{:02x}{:02x}", m[i], m[i + 1]);
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-    let mut f = s(&["tc", "filter", "replace", "dev", base_dev, "egress", "protocol", "ipv6", "prio", "1", "u32"]);
+    let mut f = s(&[
+        "tc", "filter", "replace", "dev", base_dev, "egress", "protocol", "ipv6", "prio", "1",
+        "u32",
+    ]);
     // network header is at 14: the frame's source MAC is at -8..-2; ICMPv6 type at 40, its flags octet at 44 (R is 0x80)
     for (val, at) in [(w(0), "-8"), (w(2), "-6"), (w(4), "-4")] {
         f.extend(s(&["match", "u16", &val, "0xffff", "at", at]));
     }
-    f.extend(s(&["match", "u8", "136", "0xff", "at", "40", "match", "u8", "0x00", "0x80", "at", "44", "action", "drop"]));
+    f.extend(s(&[
+        "match", "u8", "136", "0xff", "at", "40", "match", "u8", "0x00", "0x80", "at", "44",
+        "action", "drop",
+    ]));
     vec![s(&["tc", "qdisc", "replace", "dev", base_dev, "clsact"]), f]
 }
 
@@ -207,8 +237,22 @@ pub fn notify_actions(p: &Params, state: &str) -> Vec<Vec<String>> {
     match state {
         "master" => vec![
             // open the guard first (the addresses are already there), then say who the router is
-            s(&["nft", "add", "element", "inet", GUARD_TABLE, "master", &format!("{{ \"{a}\", \"{b}\" }}")]),
-            s(&["patronus", "ha-identity", "announce", &b, &ROUTER_LL.to_string()]),
+            s(&[
+                "nft",
+                "add",
+                "element",
+                "inet",
+                GUARD_TABLE,
+                "master",
+                &format!("{{ \"{a}\", \"{b}\" }}"),
+            ]),
+            s(&[
+                "patronus",
+                "ha-identity",
+                "announce",
+                &b,
+                &ROUTER_LL.to_string(),
+            ]),
         ],
         _ => vec![s(&["nft", "flush", "set", "inet", GUARD_TABLE, "master"])],
     }
@@ -216,12 +260,17 @@ pub fn notify_actions(p: &Params, state: &str) -> Vec<Vec<String>> {
 
 /// The notify script keepalived runs (`SCRIPT STATE`). Small on purpose: no service start, no applier, no reload.
 pub fn render_notify(p: &Params) -> String {
-    let mut o = String::from("#!/bin/sh\n# Managed by Patronus (HA v2). A role change only moves the identity.\n");
+    let mut o = String::from(
+        "#!/bin/sh\n# Managed by Patronus (HA v2). A role change only moves the identity.\n",
+    );
     o.push_str("STATE=\"$1\"\nmkdir -p /run/patronus\n");
     o.push_str("printf '%s %s %s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n");
     o.push_str("case \"$STATE\" in\n  master)\n");
     for a in notify_actions(p, "master") {
-        o.push_str(&format!("    {}\n", a.join(" ").replace('{', "'{").replace('}', "}'")));
+        o.push_str(&format!(
+            "    {}\n",
+            a.join(" ").replace('{', "'{").replace('}', "}'")
+        ));
     }
     o.push_str("    ;;\n  *)\n");
     for a in notify_actions(p, "backup") {
@@ -293,11 +342,19 @@ pub fn clean_commands(vrid: u8) -> Vec<Vec<String>> {
 }
 
 fn pid_alive(path: &str) -> bool {
-    let Ok(t) = std::fs::read_to_string(path) else { return false };
-    let Ok(pid) = t.trim().parse::<i32>() else { return false };
+    let Ok(t) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(pid) = t.trim().parse::<i32>() else {
+        return false;
+    };
     // /proc/PID/stat: a zombie is not alive
     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(s) => s.rsplit(')').next().map(|r| !r.trim_start().starts_with('Z')).unwrap_or(false),
+        Ok(s) => s
+            .rsplit(')')
+            .next()
+            .map(|r| !r.trim_start().starts_with('Z'))
+            .unwrap_or(false),
         Err(_) => false,
     }
 }
@@ -334,7 +391,12 @@ pub fn prepare(p: &Params) -> Result<(), String> {
         .map_err(|e| format!("nft: {e}"))?;
     {
         use std::io::Write;
-        child.stdin.take().unwrap().write_all(guard_nft(p.vrid).as_bytes()).map_err(|e| e.to_string())?;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(guard_nft(p.vrid).as_bytes())
+            .map_err(|e| e.to_string())?;
     }
     if !child.wait().map_err(|e| e.to_string())?.success() {
         return Err("nft guard table failed".into());
@@ -349,7 +411,8 @@ pub fn supervise(vrid: u8) -> ! {
         let seen = Seen {
             main_alive: pid_alive(KEEPALIVED_PID),
             vrrp_alive: pid_alive(KEEPALIVED_VRRP_PID),
-            vmac_present: link_exists(&vmac_ifname(vrid, false)) || link_exists(&vmac_ifname(vrid, true)),
+            vmac_present: link_exists(&vmac_ifname(vrid, false))
+                || link_exists(&vmac_ifname(vrid, true)),
         };
         if s.tick(seen) == Step::Clean {
             // what is left of keepalived must not keep advertising or answering either
@@ -399,26 +462,46 @@ mod tests {
     #[test]
     fn two_instances_two_vmacs_version_3_and_one_garp_burst() {
         let c = render_keepalived(&params()).unwrap();
-        assert_eq!(c.matches("vrrp_instance ").count(), 2, "one instance per family: {c}");
-        assert_eq!(c.matches("version 3").count(), 2, "VRRPv2 would round advert_int to whole seconds");
+        assert_eq!(
+            c.matches("vrrp_instance ").count(),
+            2,
+            "one instance per family: {c}"
+        );
+        assert_eq!(
+            c.matches("version 3").count(),
+            2,
+            "VRRPv2 would round advert_int to whole seconds"
+        );
         assert_eq!(c.matches("use_vmac").count(), 2);
         assert_eq!(c.matches("vmac_xmit_base").count(), 2);
         assert!(c.contains("use_vmac hav4_51") && c.contains("use_vmac hav6_51"));
         assert!(c.contains("vrrp_min_garp on") && c.contains("vrrp_garp_master_repeat 1"));
         assert!(c.contains("advert_int 0.150"));
-        assert!(c.contains("        fe80::1/64\n"), "the shared link-local is the first v6 address, with a /64");
+        assert!(
+            c.contains("        fe80::1/64\n"),
+            "the shared link-local is the first v6 address, with a /64"
+        );
         assert!(c.contains("        10.0.0.1/24\n") && c.contains("        fd00::1/64\n"));
-        assert!(!c.contains(" dev hav"), "a vmac interface does not exist when the file is read: no `dev` on the addresses");
+        assert!(
+            !c.contains(" dev hav"),
+            "a vmac interface does not exist when the file is read: no `dev` on the addresses"
+        );
         assert!(c.contains("vrrp_sync_group PATRONUS2"));
         assert!(c.contains("unicast_peer"));
-        assert!(!c.contains("authentication"), "VRRPv3 has no authentication");
+        assert!(
+            !c.contains("authentication"),
+            "VRRPv3 has no authentication"
+        );
     }
 
     #[test]
     fn advert_interval_bounds() {
         let mut p = params();
         p.advert_ms = 5;
-        assert!(render_keepalived(&p).is_err(), "0.005 s is refused by keepalived");
+        assert!(
+            render_keepalived(&p).is_err(),
+            "0.005 s is refused by keepalived"
+        );
         p.advert_ms = 10;
         assert!(render_keepalived(&p).unwrap().contains("advert_int 0.010"));
     }
@@ -455,7 +538,10 @@ mod tests {
     #[test]
     fn guard_drops_before_routing_unless_master() {
         let g = guard_nft(51);
-        assert!(g.contains("hook prerouting"), "a forward-hook rule comes after the ICMPv6 redirect is sent");
+        assert!(
+            g.contains("hook prerouting"),
+            "a forward-hook rule comes after the ICMPv6 redirect is sent"
+        );
         let r = g.find("iifname @master return").unwrap();
         let d = g.find("drop").unwrap();
         assert!(r < d, "the master set is checked first");
@@ -468,7 +554,13 @@ mod tests {
         for st in ["master", "backup", "fault", "stop"] {
             for a in notify_actions(&p, st) {
                 let j = a.join(" ");
-                assert!(!j.contains("rc-service") && !j.contains("systemctl") && !j.contains("patronus apply") && !j.contains("nft -f"), "{j}");
+                assert!(
+                    !j.contains("rc-service")
+                        && !j.contains("systemctl")
+                        && !j.contains("patronus apply")
+                        && !j.contains("nft -f"),
+                    "{j}"
+                );
             }
         }
         let master = notify_actions(&p, "master");
@@ -479,25 +571,87 @@ mod tests {
     #[test]
     fn supervisor_cleans_when_keepalived_dies_alone() {
         let mut s = Supervisor::default();
-        let up = Seen { main_alive: true, vrrp_alive: true, vmac_present: true };
-        assert_eq!(s.tick(Seen { main_alive: false, vrrp_alive: false, vmac_present: false }), Step::Nothing, "not armed before it ran");
+        let up = Seen {
+            main_alive: true,
+            vrrp_alive: true,
+            vmac_present: true,
+        };
+        assert_eq!(
+            s.tick(Seen {
+                main_alive: false,
+                vrrp_alive: false,
+                vmac_present: false
+            }),
+            Step::Nothing,
+            "not armed before it ran"
+        );
         assert_eq!(s.tick(up), Step::Nothing);
         // kill -9 of the main process: the vrrp child may live a little longer; either one missing is a death
-        assert_eq!(s.tick(Seen { main_alive: false, vrrp_alive: true, vmac_present: true }), Step::Clean);
-        assert_eq!(s.tick(Seen { main_alive: false, vrrp_alive: false, vmac_present: true }), Step::Clean, "still there: clean again");
+        assert_eq!(
+            s.tick(Seen {
+                main_alive: false,
+                vrrp_alive: true,
+                vmac_present: true
+            }),
+            Step::Clean
+        );
+        assert_eq!(
+            s.tick(Seen {
+                main_alive: false,
+                vrrp_alive: false,
+                vmac_present: true
+            }),
+            Step::Clean,
+            "still there: clean again"
+        );
         s.after_clean();
-        assert_eq!(s.tick(Seen { main_alive: false, vrrp_alive: false, vmac_present: false }), Step::Nothing);
+        assert_eq!(
+            s.tick(Seen {
+                main_alive: false,
+                vrrp_alive: false,
+                vmac_present: false
+            }),
+            Step::Nothing
+        );
     }
 
     #[test]
     fn a_planned_stop_is_not_touched() {
         let mut s = Supervisor::default();
-        assert_eq!(s.tick(Seen { main_alive: true, vrrp_alive: true, vmac_present: true }), Step::Nothing);
+        assert_eq!(
+            s.tick(Seen {
+                main_alive: true,
+                vrrp_alive: true,
+                vmac_present: true
+            }),
+            Step::Nothing
+        );
         // keepalived removed its own interfaces and exited
-        assert_eq!(s.tick(Seen { main_alive: false, vrrp_alive: false, vmac_present: false }), Step::Nothing);
+        assert_eq!(
+            s.tick(Seen {
+                main_alive: false,
+                vrrp_alive: false,
+                vmac_present: false
+            }),
+            Step::Nothing
+        );
         // and a later restart arms it again
-        assert_eq!(s.tick(Seen { main_alive: true, vrrp_alive: true, vmac_present: true }), Step::Nothing);
-        assert_eq!(s.tick(Seen { main_alive: false, vrrp_alive: false, vmac_present: true }), Step::Clean);
+        assert_eq!(
+            s.tick(Seen {
+                main_alive: true,
+                vrrp_alive: true,
+                vmac_present: true
+            }),
+            Step::Nothing
+        );
+        assert_eq!(
+            s.tick(Seen {
+                main_alive: false,
+                vrrp_alive: false,
+                vmac_present: true
+            }),
+            Step::Clean
+        );
     }
 
     #[test]
@@ -505,7 +659,9 @@ mod tests {
         let c = clean_commands(51);
         assert!(c.iter().any(|a| a.join(" ") == "ip link del hav4_51"));
         assert!(c.iter().any(|a| a.join(" ") == "ip link del hav6_51"));
-        assert!(c.iter().any(|a| a.join(" ").contains("flush set inet patronus_ha_guard master")));
+        assert!(c.iter().any(|a| a
+            .join(" ")
+            .contains("flush set inet patronus_ha_guard master")));
     }
 
     #[test]
