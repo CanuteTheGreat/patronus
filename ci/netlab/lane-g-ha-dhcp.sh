@@ -522,6 +522,7 @@ cell() { # CLIENT FAM FAULT VARIANT RUNS OUTDIR
         mon0=$(grep -c -i deleted "$work/addrmon" || true)
         # anchor: the last ACK; the next renewal request is at anchor+T1. Too close (or past)? take the next ACK as the anchor.
         drain
+        drain
         anchor=$LAST_ACK
         if awk -v a="$anchor" -v t1="$C_T1" -v n="$EPOCHREALTIME" 'BEGIN{exit !(a == 0 || a + t1 - n < 2.0)}'; then
             pump "$REPLY_RE" $((C_T1 + 15)) "$(add "$EPOCHREALTIME" 0)" || fail "no ACK seen"
@@ -531,7 +532,8 @@ cell() { # CLIENT FAM FAULT VARIANT RUNS OUTDIR
         prefire "$o"
         case $trig in
         at)
-            pump "$REQ_RE" $((C_T1 + 20)) "$anchor" || fail "run $run: no renewal request seen"
+            # only a request after we armed counts: under load an unread backlog holds old requests (a stale match fired the switch 6 s late)
+            pump "$REQ_RE" $((C_T1 + 20)) "$(add "$EPOCHREALTIME" -0.05)" || fail "run $run: no renewal request seen"
             treq=$RT
             tfire=$EPOCHREALTIME
             fire "$fault" "$o"
@@ -539,7 +541,7 @@ cell() { # CLIENT FAM FAULT VARIANT RUNS OUTDIR
         atdrop)
             sleep_until "$(add "$anchor" "$(add "$CAL" -1.5)")"
             deaf "$o"
-            pump "$REQ_RE" $((C_T1 + 20)) "$anchor" || fail "run $run: no renewal request seen"
+            pump "$REQ_RE" $((C_T1 + 20)) "$(add "$EPOCHREALTIME" -0.05)" || fail "run $run: no renewal request seen"
             treq=$RT
             tfire=$EPOCHREALTIME
             fire "$fault" "$o"
