@@ -42,6 +42,31 @@ pub fn build_na_not_a_router(target: Ipv6Addr, mac: [u8; 6]) -> Vec<u8> {
     v
 }
 
+/// Neighbour advertisement for the SHARED router address: router flag SET, override set, unsolicited, with the virtual MAC as target
+/// link-layer address (RFC 9568 6.4.2). keepalived's own advertisement for the same address has the router flag clear, which makes a
+/// kernel that learned its default route from a router advertisement delete that route (E1, 25 of 25 runs); the egress filter in
+/// `ha_identity` drops that one and this one replaces it.
+pub fn build_na_router(target: Ipv6Addr, mac: [u8; 6]) -> Vec<u8> {
+    let mut v = build_na_not_a_router(target, mac);
+    v[4] = 0xa0; // R and O
+    v
+}
+
+/// Send [`build_na_router`] for `target` from `target` on `dev` (the vmac interface, which carries `target` and whose MAC is the
+/// target link-layer address), `repeat` times 50 ms apart.
+pub fn announce_router(dev: &str, target: Ipv6Addr, repeat: u32) -> std::io::Result<()> {
+    let mac = dev_mac(dev).ok_or_else(|| std::io::Error::other(format!("no MAC for {dev}")))?;
+    let idx = nix::net::if_::if_nametoindex(dev).map_err(std::io::Error::from)?;
+    let p = build_na_router(target, mac);
+    for i in 0..repeat.max(1) {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        send_from(idx, target, &p)?;
+    }
+    Ok(())
+}
+
 /// Router advertisement with Router Lifetime 0 (RFC 4861 6.2.5: "not a default router"), unsolicited to all nodes. Only the source
 /// link-layer address option follows: no prefix information and no RDNSS option, so the prefix and DNS lifetimes clients hold are not touched
 /// (a client reads a prefix option of a lifetime-0 RA as new information). Checksum left to the kernel (raw ICMPv6 socket).
@@ -243,6 +268,16 @@ pub fn withdraw_repeated(dev: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shared_address_is_announced_as_a_router() {
+        let t: Ipv6Addr = "fe80::1".parse().unwrap();
+        let p = build_na_router(t, [0, 0, 0x5e, 0, 2, 0x33]);
+        assert_eq!(p.len(), 32);
+        assert_eq!(p[4], 0xa0, "router flag and override set, not solicited");
+        assert_eq!(&p[8..24], &t.octets());
+        assert_eq!(&p[26..], &[0, 0, 0x5e, 0, 2, 0x33], "target link-layer address = the virtual MAC");
+    }
 
     #[test]
     fn the_na_is_a_32_octet_unsolicited_not_a_router_advertisement() {
