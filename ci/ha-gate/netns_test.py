@@ -102,7 +102,14 @@ class Env:
         wall = os.path.join(self.dir, f"wall-{w}")
         self.set_wall(w)
         log = open(os.path.join(self.dir, f"gate-{w}.log"), "a")
-        cmd = ["ip", "netns", "exec", self.ns[w], self.bin,
+        priv = []
+        if os.environ.get("HG_PRIV_UID"):
+            # the shipped unit runs the gate as an unprivileged account with CAP_NET_ADMIN and CAP_NET_RAW only (PRIVILEGES.md)
+            u, caps = os.environ["HG_PRIV_UID"], "+net_admin,+net_raw"
+            subprocess.run(["chmod", "-R", "a+rwX", self.dir], check=True)
+            priv = ["setpriv", f"--reuid={u}", f"--regid={u}", "--clear-groups", f"--bounding-set=-all,{caps}",
+                    f"--inh-caps=-all,{caps}", f"--ambient-caps={caps}", "--no-new-privs", "--"]
+        cmd = ["ip", "netns", "exec", self.ns[w]] + priv + [self.bin,
                f"node={NODE[w]}", f"peer={NODE['b' if w == 'a' else 'a']}",
                f"secret_file={self.dir}/secret", "wan=wan", f"shared_mac={SHARED}", f"member_mac={MEMBER_MAC[w]}",
                f"ctl={self.dir}/ctl-{w}", f"state={self.dir}/state-{w}",
