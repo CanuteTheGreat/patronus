@@ -35,6 +35,12 @@ if (( exit_code != 0 )); then
         sed -n '/^CHECK /!p' "$work/checks.log" | tail -n 120 >&2
         printf '::endgroup::\n' >&2
     fi
+    # the CI job removes the work directory when it ends: keep the logs, the guest evidence and the serial logs for the artifact upload
+    if [[ -n ${UPGRADE_EVIDENCE_DIR:-} ]]; then
+        mkdir -p "$UPGRADE_EVIDENCE_DIR"
+        cp -a "$work"/*.log "$work"/state-diff.* "$UPGRADE_EVIDENCE_DIR"/ 2>/dev/null || true
+        find "$work/install" -maxdepth 2 \( -name '*.log' -o -name '*.json' -o -name '*serial*' \) -size -20M -exec cp --parents -t "$UPGRADE_EVIDENCE_DIR" {} + 2>/dev/null || true
+    fi
     for f in install.log sync.log plan.log emerge.log fault-emerge.log; do
         [[ -s $work/$f ]] || continue
         printf '::group::%s (last 60 lines)\n' "$f" >&2

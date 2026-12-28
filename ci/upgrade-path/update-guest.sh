@@ -47,15 +47,48 @@ reboot_guest() {
     wait_boot "$previous"
 }
 capture() {
-    local target=$1
-    for _ in $(seq 1 60); do
-        if guest bash -s -- "$init" < "$repo/ci/upgrade-path/guest-state.sh" > "$target"; then
+    local target=$1 attempt err="$1.err" first="$1.err.first"
+    rm -f "$err" "$first"
+    for attempt in $(seq 1 60); do
+        # guest-state.sh names the failing command on stderr; keep the first and the last attempt, not 60 copies of the same line
+        if guest bash -s -- "$init" < "$repo/ci/upgrade-path/guest-state.sh" > "$target" 2> "$err"; then
+            rm -f "$err" "$first"
             return 0
         fi
+        [[ -e $first ]] || cp "$err" "$first"
         sleep 3
     done
-    echo "Guest services, routing or firewall did not reach a healthy state" >&2
+    echo "Guest services, routing or firewall did not reach a healthy state (60 attempts, 3 s apart)" >&2
+    printf '::group::why the guest state could not be read (first attempt, then the last one)\n' >&2
+    tail -n 20 "$first" >&2; echo "-- last attempt --" >&2; tail -n 20 "$err" >&2
+    printf '::endgroup::\n' >&2
+    local ev
+    ev=$(guest_failure_evidence) || true
+    printf '%s\n' "$ev" >> "$work/guest-evidence.log"
+    printf '::group::guest evidence at the failure (services, addresses, routes, WAN client log)\n%s\n::endgroup::\n' "$ev" >&2
     return 1
+}
+# What a person would look at first when the guest does not become healthy: failed units, the web login, addresses, routes, the WAN
+# DHCP client and the product services' own logs. Never fails (the caller reports the failure itself).
+guest_failure_evidence() {
+    guest bash -s -- "$init" <<'GUEST' 2>&1 || true
+init=$1
+echo "uptime: $(cut -d' ' -f1 /proc/uptime) s; $(uname -r)"
+if [ "$init" = systemd ]; then
+    systemctl --failed --no-pager --plain 2>&1 | head -n 20
+    for u in patronus-firewall patronus-services patronus-applyd patronus-web dhcpcd systemd-networkd; do printf '%s: ' "$u"; systemctl is-active "$u" 2>&1; done
+else
+    rc-status --crashed 2>&1 | head -n 20
+    for u in patronus-firewall patronus-services patronus-applyd patronus-web dhcpcd; do printf '%s: ' "$u"; rc-service "$u" status 2>&1 | tail -n 1; done
+fi
+ip -br addr 2>&1; ip -4 route 2>&1; ip -6 route 2>&1 | head -n 20
+printf 'login: '; curl -ksS --max-time 5 -o /dev/null -w '%{http_code}\n' https://127.0.0.1/login 2>&1
+if [ "$init" = systemd ]; then
+    journalctl -b --no-pager -o short-monotonic -u dhcpcd -u patronus-firewall -u patronus-services -u patronus-applyd -n 80 2>&1
+else
+    tail -n 80 /var/log/messages 2>&1; tail -n 40 /var/log/dhcpcd.log 2>&1
+fi
+GUEST
 }
 # Evidence about the addresses and the network manager of the guest, printed when a fingerprint really differs.
 guest_net_evidence() {

@@ -59,6 +59,7 @@ jobs:
         if: steps.pick.outputs.run == 'yes'
         env:
           BASELINE: ${{ matrix.baseline }}
+          UPGRADE_EVIDENCE_DIR: ${{ github.workspace }}/upgrade-evidence
         run: |
           set -euo pipefail
           work=$(mktemp -d)
@@ -72,6 +73,13 @@ jobs:
           [ "$rc" = 0 ] || exit "$rc"
           set -a; . "$work/baseline.iso.env"; set +a
           bash ci/upgrade-path/run-upgrade-audit.sh "$work/baseline.iso" "$work/proof"
+      - name: Evidence of a failed proof (logs, guest evidence, serial logs)
+        if: failure()
+        uses: actions/upload-artifact@v3
+        with:
+          name: upgrade-evidence-${{ matrix.baseline }}
+          path: upgrade-evidence
+          if-no-files-found: ignore
       - name: Job stall guard report
         if: always()
         run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report

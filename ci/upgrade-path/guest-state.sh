@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Emit only stable fingerprints from the disposable guest.
 set -euo pipefail
+# say WHICH command failed (a bare "Network is unreachable" from `ip route get` was all the CI log showed, run 65112)
+trap 'echo "guest-state.sh: line $LINENO failed (exit $?): $BASH_COMMAND" >&2' ERR
 case ${1:-openrc} in
     systemd) failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | tr '\n' ' ') ;;
     openrc) failed=$(rc-status --crashed 2>/dev/null | awk 'NF && $1 != "Runlevel:" && $1 != "Dynamic" {print $1}' | tr '\n' ' ') ;;
