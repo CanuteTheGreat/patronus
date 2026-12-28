@@ -376,6 +376,17 @@ def watchdog_action_supported():
     return _ACTION_FLAG[q]
 
 
+MERGE_RX = re.compile(rb">>> (?:Installing|Emerging(?: binary)?) \((\d+) of (\d+)\) (\S+)")
+
+
+def merge_progress(chunk):
+    """last '>>> Installing (N of M) cat/pkg' seen in a piece of serial output -> (N, M, 'cat/pkg') or None (the installer's package update, Portage's own line)"""
+    last = None
+    for m in MERGE_RX.finditer(chunk):
+        last = (int(m.group(1)), int(m.group(2)), m.group(3).decode("ascii", "replace"))
+    return last
+
+
 class VM:
     # a VM built while this is True keeps QEMU alive (paused) after a guest reset/poweroff (-no-reboot + -no-shutdown) so alive() can read the CPU
     # registers (HMP `info registers`) at the moment the guest vanished: with KVM a triple fault, a CF9/ACPI reset and a clean reboot all end as
@@ -390,6 +401,7 @@ class VM:
         self.log = open(f"{out}/{name}-serial.log", "wb")
         self.vt = VT()
         self.raw = b""
+        self.merge_tail, self.merge = b"", None      # last 'Installing (N of M) pkg' line of the package update (merge_progress)
         self.snap_pred, self.snap_text, self.snap_key = None, None, ""     # snap_when(): first screen satisfying a predicate, captured in the reader thread
         self.lock = threading.Lock()
         self.qmp_path, self.ser_path = sock_paths(out, name)
@@ -488,6 +500,10 @@ class VM:
             with self.lock:
                 self.raw += b
                 self.vt.feed(b)
+                self.merge_tail = (self.merge_tail + b)[-600:]
+                mp = merge_progress(self.merge_tail)
+                if mp:
+                    self.merge = mp
                 if self.snap_pred is not None and self.snap_text is None:
                     t = self.vt.text()
                     if self.snap_pred(t):
@@ -574,9 +590,16 @@ class VM:
         the stall guard (no serial/disk/CPU progress for its window) stops the test"""
         rx = re.compile(pat)
         end = float("inf") if progress else time.time() + T(timeout)
+        t0 = beat = time.time()
+        shown = None
         while time.time() < end:
             if rx.search(self.screen()):
                 return True
+            if progress and self.merge and (self.merge != shown or time.time() - beat > 600) and time.time() - beat > 60:
+                # a long install says where it is: nobody takes a 5 hour package merge on a small ARM guest for a hang
+                shown, beat = self.merge, time.time()
+                n, m, name = self.merge
+                print(f"  [install progress] package update: {n} of {m} merged ({name}), {int((time.time() - t0) / 60)} min into the install", flush=True)
             if self.p.poll() is not None:
                 return bool(rx.search(self.screen()))
             if self.poke and time.time() - self.last_rx > 6:
@@ -1534,7 +1557,11 @@ class Runner:
                         time.sleep(2)
                         ok, why = grub_serial_keys(vm, ["s", key], want)
                 self.step("grub-entry-chosen", ok, why)
-                self.step("kernel-boot-started", vm.expect_raw(init_cmds.BOOT_RE, T(90)))   # scaled: unscaled 90 s failed it under aarch64 TCG while the install then ran fine (nightly 16855 t1)
+                # Waits on the guest's PROGRESS, not on 90 s: GRUB loads kernel + initramfs from the CD before the first kernel line, and on a loaded runner that
+                # took longer than 90 s (fresh-install run 65285, server-openrc-x86_64, KVM: "[FAIL] kernel-boot-started" with a healthy ISO; earlier 90 s fixed
+                # waits failed under aarch64 TCG, nightly 16855 t1). A stuck GRUB (no serial byte, disk write or CPU for the window) is still red, with where it stood.
+                got, kinfo = bootwait.expect_boot(vm, init_cmds.BOOT_RE, boot_window(), label="1-install kernel start")
+                self.step("kernel-boot-started", bool(got), "" if got else bootwait.failure_text("no kernel/init output after the boot entry was chosen", kinfo))
             if a.flow == "auto":
                 ok = vm.expect_raw(r"AUTOINSTALL-START", 420)
                 self.step("live-userland-up", ok, "live system booted, answer file found")
@@ -3023,10 +3050,13 @@ sync
         self.step("package-update-result-recorded", bool(st) or not a.require_installer_update, f"status={st or 'absent (image predates the update stage)'} packages={res.get('packages', '-')} installed={res.get('installed_version', '-')}")
         if a.require_installer_update and reach:
             self.step("installer-updated-packages", st in ("updated", "current"), f"status={st} reason={res.get('reason', '')[:120]}")
-        upd = ["emerge", "--update", "--newuse", "--changed-use", "--deep", "--with-bdeps=n", "--usepkgonly", "--getbinpkg", "--binpkg-respect-use=y", "--quiet-build=y", "--ask=n", "--color=n", "@world"]
+        upd = ["emerge", "--update", "--newuse", "--changed-use", "--deep", "--with-bdeps=n", "--usepkgonly", "--rebuilt-binaries=n", "--getbinpkg", "--binpkg-respect-use=y", "--quiet-build=y", "--ask=n", "--color=n", "@world"]
         if st not in ("updated", "current"):
             # the first online boot of an image without the installer stage: configuration packages first, then @world, binary only
-            cfg = "for p in sys-apps/horcrux-repo-config sys-apps/horcrux-core sys-apps/horcrux-autoupdate; do portageq has_version / $p && emerge --oneshot --update --usepkgonly --getbinpkg --quiet-build=y --ask=n --color=n $p; done; "
+            # an image older than the horcrux-release fix (ebuild pkg_postinst drops baselayout's claim on /usr/lib/os-release) still carries that claim, and the
+            # baselayout merge of the update then deletes the file horcrux-release owns (run 65285): do what the fixed package does, before the update
+            un = "for c in /var/db/pkg/sys-apps/baselayout-*/CONTENTS; do [ -f $c ] && grep -q \"^obj /usr/lib/os-release \" /var/db/pkg/sys-apps/horcrux-release-*/CONTENTS 2>/dev/null && sed -i \"\\\\#^obj /usr/lib/os-release #d\" $c; done; "   # no single quote: it is sent inside sh -c '...'
+            cfg = un + "for p in sys-apps/horcrux-repo-config sys-apps/horcrux-core sys-apps/horcrux-autoupdate; do portageq has_version / $p && emerge --oneshot --update --usepkgonly --getbinpkg --quiet-build=y --ask=n --color=n $p; done; "
             G("rm -f /var/tmp/pf-fallback.done; nohup sh -c '(emerge-webrsync -q || true); " + cfg + " ".join(upd) + " > /var/tmp/pf-fallback.log 2>&1; echo $? > /var/tmp/pf-fallback.done' >/dev/null 2>&1 &", 60)
             out = ""; rc = 255
             for _ in range(int(T(3600)) // 20):         # an updated openssh restarts sshd: poll with fresh sessions, tolerate a dropped one
@@ -3035,14 +3065,14 @@ sync
                 if r == 0 and o.strip():
                     rc = int(o.split()[0]) if o.split()[0].isdigit() else 1; out = o; break
             self.step("update-binary-only-ok", rc == 0 and "!!!" not in out, out.strip()[-160:].replace("\n", " | "))
-        rc, out = G("emerge -p --update --newuse --changed-use --deep --with-bdeps=n --usepkgonly --getbinpkg --binpkg-respect-use=y --color=n @world 2>&1 | grep -E '^\\[(binary|ebuild)' | head -5; echo END", 900)
+        rc, out = G("emerge -p --update --newuse --changed-use --deep --with-bdeps=n --usepkgonly --rebuilt-binaries=n --getbinpkg --binpkg-respect-use=y --color=n @world 2>&1 | grep -E '^\\[(binary|ebuild)' | head -5; echo END", 900)
         pend_all = [l for l in out.splitlines() if l.startswith("[")]
         # a NEW SLOT of a package whose newer slot is installed (python 3.13 beside 3.14, pulled only by a binary built for both targets) is no old software:
         # every installed package is at its newest version. It is reported, and the next ordinary update adds it; it is not "pending" in the sense of this check.
         slot_only = [l for l in pend_all if re.match(r"\[binary\s+N\w*S", l)]
         pend = [l for l in pend_all if l not in slot_only]
         if pend:        # say WHY it is pending (the reverse dependency), so a red run can be read from the log alone
-            rc, why = G("emerge -pvt --update --newuse --changed-use --deep --with-bdeps=n --usepkgonly --getbinpkg --binpkg-respect-use=y --color=n @world 2>&1 | head -40; "
+            rc, why = G("emerge -pvt --update --newuse --changed-use --deep --with-bdeps=n --usepkgonly --rebuilt-binaries=n --getbinpkg --binpkg-respect-use=y --color=n @world 2>&1 | head -40; "
                         "echo ---; emerge -p --depclean --color=n 2>&1 | tail -3; echo ---; portageq envvar PYTHON_TARGETS PYTHON_SINGLE_TARGET", 900)
             print("PENDING-WHY\n" + why, flush=True)
         self.step("no-package-pending-today", not pend, ("pending: " + " ; ".join(pend[:3])) if pend else "newest binary packages of the track are installed" + (f" (only new slots beside installed ones: {len(slot_only)}: {slot_only[0][:90]})" if slot_only else ""))
