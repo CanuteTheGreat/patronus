@@ -46,6 +46,7 @@ pub async fn enabled(store: &ConfigStore) -> bool {
 /// `fe80::1` only (radvd `AdvRASrcAddress`; the standby has no `fe80::1`, so it sends none). Otherwise both members advertise
 /// from their own link-local next to the shared one and clients hold a 3-way ECMP default (`own_address_router`). `router` (the
 /// RDNSS address) becomes the first global v6 virtual IP of the NIC, never a member's own address.
+#[cfg(feature = "dhcp")]
 pub fn remap_ras(
     ras: Vec<crate::ra::ResolvedRa>,
     vips: &[(String, i64)],
@@ -543,6 +544,7 @@ impl Applier for HaV2Applier {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "dhcp")]
     #[test]
     fn ra_moves_to_the_identity_device_from_the_shared_link_local() {
         let ra = |dev: &str| crate::ra::ResolvedRa {
