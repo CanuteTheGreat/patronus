@@ -329,11 +329,13 @@ pub fn render_notify(p: &Params) -> String {
     o.push_str(&format!(
         "GATE=${{PATRONUS_HA_GATE_CTL:-{GATE_CTL}}}\nif [ -d \"$GATE\" ]; then\n    case \"$STATE\" in master) W=1 ;; *) W=0 ;; esac\n    printf '%s\\n' \"$W\" > \"$GATE/want.tmp\" && chmod 0644 \"$GATE/want.tmp\" && mv \"$GATE/want.tmp\" \"$GATE/want\"\nfi\n"
     ));
-    // The new owner has no WAN lease (the standby's client could not talk while the gate was closed, and it backs off). Once the gate
-    // has opened, restart the WAN client so it asks the provider NOW instead of after its backoff (bench idx 23: 20 s of no WAN).
-    // In the background; only when the WAN has no global IPv4 address yet; the client is restarted through its init system.
+    // The new owner may have no WAN lease (the standby's client could not talk while the gate was closed and sits in its back-off;
+    // bench idx 23 and 28). On MASTER a watcher runs in the background until the WAN has an IPv4 address and a default route: it
+    // restarts the WAN client with a bounded back-off, writes /run/patronus/ha-wan-status and hands the role back after 30 s
+    // without a WAN. Any other state stops it. (`patronus ha-identity wan-watch`, see ha_wanwatch.rs.)
     o.push_str(&format!(
-        "if [ \"$STATE\" = master ]; then\n  (\n    ARGS=${{PATRONUS_HA_GATE_ARGS:-{}}}\n    WAN=$(sed -n 's/^wan=//p' \"$ARGS\" 2>/dev/null | head -1)\n    [ -n \"$WAN\" ] || exit 0\n    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50; do\n      case \"$(cat \"$GATE/status\" 2>/dev/null)\" in *open=1*) break ;; esac\n      sleep 0.1\n    done\n    HAVE=$(ip -4 -o addr show dev \"$WAN\" scope global 2>/dev/null)\n    [ -z \"$HAVE\" ] || exit 0\n    if command -v rc-service >/dev/null 2>&1 && rc-service -e \"patronus-dhcpc.$WAN\"; then\n      rc-service \"patronus-dhcpc.$WAN\" restart >/dev/null 2>&1\n    elif command -v systemctl >/dev/null 2>&1; then\n      systemctl restart --no-block \"patronus-dhcpc@$WAN.service\" >/dev/null 2>&1\n    fi\n    printf '%s wan-kick %s\\n' \"$(date +%s.%N)\" \"$WAN\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n  ) >/dev/null 2>&1 &\nfi\n",
+        "WW=${{PATRONUS_HA_WAN_PID:-{}}}\nif [ -s \"$WW\" ]; then kill \"$(cat \"$WW\")\" 2>/dev/null; rm -f \"$WW\"; fi\nif [ \"$STATE\" = master ]; then\n  ARGS=${{PATRONUS_HA_GATE_ARGS:-{}}}\n  WAN=$(sed -n 's/^wan=//p' \"$ARGS\" 2>/dev/null | head -1)\n  if [ -n \"$WAN\" ]; then\n    mkdir -p /run/patronus\n    patronus ha-identity wan-watch --wan \"$WAN\" --gate-status \"$GATE/status\" >> /run/patronus/ha-wan-watch.log 2>&1 &\n    echo $! > \"$WW\"\n  fi\nfi\n",
+        crate::ha_wanwatch::PID_FILE,
         crate::ha_v2::GATE_ARGS_FILE
     ));
     o.push_str("case \"$STATE\" in\n  master)\n");
@@ -498,6 +500,9 @@ pub fn prepare(p: &Params) -> Result<(), String> {
     if !child.wait().map_err(|e| e.to_string())?.success() {
         return Err("nft guard table failed".into());
     }
+    // a (re)started identity unit starts as BACKUP: a `want=1` left in /run by the previous life (kill -9, a crash) must not let
+    // the gate open next to a peer that has taken over since (bench idx 28: the restarted member opened "own" 4 s after start)
+    close_gate();
     Ok(())
 }
 
@@ -567,6 +572,23 @@ pub fn resolve_pid<'a>(configured: &'a str, fallbacks: &[&'a str]) -> &'a str {
         .unwrap_or(configured)
 }
 
+/// Write `0` to the gate's `want` file (same atomic write as the notify script).
+pub fn close_gate() {
+    close_gate_in(&std::env::var("PATRONUS_HA_GATE_CTL").unwrap_or_else(|_| GATE_CTL.to_string()));
+}
+
+fn close_gate_in(dir: &str) {
+    let d = std::path::Path::new(dir);
+    if d.is_dir() {
+        let tmp = d.join("want.tmp");
+        if std::fs::write(&tmp, "0\n").is_ok() {
+            let _ =
+                std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o644));
+            let _ = std::fs::rename(&tmp, d.join("want"));
+        }
+    }
+}
+
 /// The supervisor loop: 50 ms ticks, never returns.
 pub fn supervise(vrid: u8, main_pid: &str, vrrp_pid_cfg: &str) -> ! {
     let mut s = Supervisor::default();
@@ -591,7 +613,10 @@ pub fn supervise(vrid: u8, main_pid: &str, vrrp_pid_cfg: &str) -> ! {
             for c in clean_commands(vrid) {
                 run(&c);
             }
-            eprintln!("ha-identity: keepalived died alone: virtual interfaces removed");
+            // no VRRP means no right to the WAN: tell the gate (a notify script that never ran leaves `want` at 1, and the gate
+            // stays open next to the peer that took over: the "foreign owner frames while open (double owner)" events of bench idx 28)
+            close_gate();
+            eprintln!("ha-identity: keepalived died alone: virtual interfaces removed, gate told to close");
             s.after_clean();
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -606,6 +631,25 @@ pub fn is_router_address(a: &IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dead_or_restarted_unit_leaves_the_gate_wanting_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("pha-gate-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("want"), "1\n").unwrap(); // left by the previous life
+        close_gate_in(d.to_str().unwrap());
+        assert_eq!(std::fs::read_to_string(d.join("want")).unwrap(), "0\n");
+        let mode = std::fs::metadata(d.join("want"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o644, "the unprivileged gate must be able to read it");
+        // no gate directory (gate off): nothing happens, nothing is created
+        close_gate_in("/nonexistent-pha-gate-dir");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn only_a_process_that_catches_sigusr1_is_signalled() {
@@ -893,22 +937,18 @@ mod tests {
     }
 
     #[test]
-    fn the_new_owner_kicks_its_wan_client_once_the_gate_is_open() {
+    fn the_new_owner_watches_its_wan_until_it_has_a_lease() {
         let n = render_notify(&params());
-        let k = n.find("wan-kick").expect("kick present");
+        let k = n.find("wan-watch").expect("watcher present");
         let c = n.find("case \"$STATE\" in\n  master)").unwrap();
         assert!(k < c, "after the gate was told, before the identity moves");
         assert!(n.contains("if [ \"$STATE\" = master ]"), "only on MASTER");
-        assert!(n.contains("*open=1*"), "waits for the gate to open");
+        assert!(n.contains("--gate-status \"$GATE/status\""));
         assert!(
-            n.contains("ip -4 -o addr show dev \"$WAN\" scope global"),
-            "only without a WAN address"
+            n.contains("kill \"$(cat \"$WW\")\""),
+            "every role change stops the previous watcher"
         );
-        assert!(
-            n.contains("patronus-dhcpc.$WAN") && n.contains("patronus-dhcpc@$WAN.service"),
-            "both inits"
-        );
-        assert!(n.contains(") >/dev/null 2>&1 &"), "never blocks keepalived");
+        assert!(n.contains("2>&1 &"), "never blocks keepalived");
     }
 
     #[test]
@@ -955,8 +995,8 @@ mod tests {
         assert!(n.contains(
             "master) $CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B"
         ));
-        // the identity move and the conntrackd part start no service; the ONE exception is the WAN client kick of a new owner
-        // whose WAN has no address (tested above), which sits before the identity move
+        // the identity move and the conntrackd part start no service; the WAN watcher (a background process that restarts the
+        // WAN client and, after 30 s without a WAN, keepalived) sits before the identity move and is the one exception
         let after_kick = &n[n.find("case \"$STATE\" in\n  master)").unwrap()..];
         assert!(!after_kick.contains("rc-service") && !after_kick.contains("systemctl"));
     }

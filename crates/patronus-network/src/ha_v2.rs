@@ -268,6 +268,29 @@ pub struct GateSettings {
     pub secret: String,
 }
 
+/// Pure: the MAC the gate sends its beacons from. The NIC's own address, unless that is the shared MAC (then a locally administered
+/// address derived from the node name: stable across restarts, different on the two members, never the shared one).
+pub fn beacon_mac(nic: &str, shared: &str, node: &str) -> String {
+    if !nic.eq_ignore_ascii_case(shared) {
+        return nic.to_string();
+    }
+    let mut h: u32 = 0x811c_9dc5;
+    for b in node.bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    }
+    let m = format!(
+        "02:48:47:{:02x}:{:02x}:{:02x}",
+        (h >> 16) as u8,
+        (h >> 8) as u8,
+        h as u8
+    );
+    if m.eq_ignore_ascii_case(shared) {
+        "02:48:47:00:00:01".to_string()
+    } else {
+        m
+    }
+}
+
 /// Pure: the gate's settings from the `ha.*` store keys; `None` when `ha.gate` is off. The machine facts (hostname,
 /// WAN device and its MAC, own and peer LAN address) are passed in. Errors name the missing key.
 pub fn gate_settings(
@@ -305,6 +328,9 @@ pub fn gate_settings(
     let member_mac = member_mac
         .ok_or_else(|| Error::Config(format!("HA gate: cannot read the MAC of {wan}")))?
         .to_string();
+    // the beacon source must never be the shared MAC (HA-GATE.md rule 2): when the NIC carries the shared MAC (both members were
+    // given it through the interface's `mac` field, the supported setup) the beacons use a stable per-node MAC instead
+    let member_mac = beacon_mac(&member_mac, &shared_mac, hostname);
     // the gate binds/sends to these as `ip:port`; a bare address made it exit at start with "invalid socket address"
     let sync_addr = |k: &str| -> Result<Option<String>> {
         match kv.get(k).map(|v| v.trim()).filter(|v| !v.is_empty()) {
@@ -541,6 +567,14 @@ impl Applier for HaV2Applier {
             peer_lan,
         ) {
             Ok(Some(g)) => {
+                if let Some(nic) = member_mac.as_deref() {
+                    if !nic.eq_ignore_ascii_case(&g.shared_mac) {
+                        rep.warn(format!(
+                            "HA gate: the WAN port {} has the MAC {nic} but ha.gate.shared_mac is {}: the provider binds its lease to one MAC, so after a takeover the new owner's client uses a MAC the provider may ignore. Set the WAN interface's MAC field to {} on BOTH members.",
+                            g.wan, g.shared_mac, g.shared_mac
+                        ));
+                    }
+                }
                 lan::ensure_dir(
                     &self.env,
                     "/var/lib/patronus-ha",
@@ -877,6 +911,23 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn the_beacon_never_comes_from_the_shared_mac() {
+        let sh = "aa:01:99:8b:4c:6f";
+        assert_eq!(
+            beacon_mac("f2:35:f0:ce:99:83", sh, "a"),
+            "f2:35:f0:ce:99:83"
+        );
+        let a = beacon_mac(sh, sh, "habench-alpha");
+        let b = beacon_mac(&sh.to_uppercase(), sh, "habench-bravo");
+        assert_ne!(a, sh);
+        assert_ne!(b, sh);
+        assert_ne!(a, b, "the two members differ");
+        assert_eq!(a, beacon_mac(sh, sh, "habench-alpha"), "stable");
+        assert!(a.starts_with("02:48:47:"), "{a}");
+        assert!(crate::ha_gate_run::parse_mac(&a).is_some());
     }
 
     #[test]
