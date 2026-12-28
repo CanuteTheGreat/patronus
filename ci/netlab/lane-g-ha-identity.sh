@@ -308,6 +308,7 @@ run_case() { # LABEL AUTH-MODE
     stop_all
     echo "$nb" >"$work/nb-$label"
 }
+run_case product authoritative
 # What a renewal at the switch does WITHOUT lease sync (slice 3 adds it): the new owner knows no lease, so the client's unicast
 # renewal gets no ACK and it starts over. Measured here (the events above), asserted: the client is bound again at the end, and the
 # new owner answered it. That the address survives the switch is asserted by the lease-sync lane, not here.
