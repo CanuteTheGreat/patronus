@@ -267,14 +267,17 @@ to_bss() { [ "$1" = A ] && echo $BSSA || echo $BSSB; }
 # frames missing on the wire or a ping that was not scheduled. tcpdump's packet stamps are the kernel's, taken when the frame crossed wsta.
 flowcap_start() { FLOWCAP=$1; ip netns exec sta tcpdump -l -n -tt -i $STAIF -s 96 icmp > $FLOWCAP 2>/dev/null & FLOWCAPP=$!; sleep 1; }
 flowcap_stop() { sleep 0.3; kill $FLOWCAPP 2>/dev/null; wait $FLOWCAPP 2>/dev/null; true; }
-# FILE T0 T1 -> "replies max_reply_gap_ms max_request_gap_ms max_wait_ms":
+# FILE T0 T1 -> "replies max_reply_gap_ms max_request_gap_ms max_wait_ms max_net_gap_ms":
 #  max_reply_gap   longest time between two replies (kernel stamps),
 #  max_request_gap longest time between two requests leaving (a sender that was not scheduled shows here, not in the network),
-#  max_wait        longest time a request waited for its reply (the network's share: a request is only outstanding while it is really in flight).
+#  max_wait        longest time a request waited for its reply (the network's share: a request is only outstanding while it is really in flight),
+#  max_net_gap     the longest reply gap WITHOUT the time the sender itself was not sending: a reply gap minus the longest request gap seen in it (beyond the
+#                  20 ms period). CI run 11758 (2026-12-28, host load 19-24): max_reply_gap 363 = max_request_gap 363, the longest wait of a request 53 ms,
+#                  i.e. the ping process was not scheduled; the network had nothing to do with it. A roam outage with a steady sender keeps its full length.
 kflow() { awk -v a="$2" -v b="$3" '$1 + 0 >= a && $1 + 0 <= b && /ICMP echo (request|reply)/ { t = $1 + 0; match($0, /seq [0-9]+/); q = substr($0, RSTART + 4, RLENGTH - 4) + 0
-      if ($0 ~ /echo request/) { if (pr) { g = (t - pr) * 1000; if (g > mq) mq = g } pr = t; sent[q] = t }
-      else { n++; if (pp) { g = (t - pp) * 1000; if (g > mp) mp = g } pp = t; if (q in sent) { w = (t - sent[q]) * 1000; if (w > mw) mw = w } } }
-    END { printf "%d %.0f %.0f %.0f\n", n, mp, mq, mw }' "$1"; }
+      if ($0 ~ /echo request/) { if (pr) { g = (t - pr) * 1000; if (g > mq) mq = g; if (g > qs) qs = g } pr = t; sent[q] = t }
+      else { n++; if (pp) { g = (t - pp) * 1000; if (g > mp) mp = g; x = qs - 20; if (x < 0) x = 0; if (g - x > mn) mn = g - x } qs = 0; pp = t; if (q in sent) { w = (t - sent[q]) * 1000; if (w > mw) mw = w } } }
+    END { printf "%d %.0f %.0f %.0f %.0f\n", n, mp, mq, mw, mn }' "$1"; }
 cat > $W/dj.py <<'PY'
 import sys, json
 f, t0, t1, mac = sys.argv[1], int(float(sys.argv[2])), int(float(sys.argv[3])) + 1, sys.argv[4]
@@ -534,7 +537,7 @@ call_start call; t0=$(tnow); steering_on "AP_STEER_RT_SIGNAL=-10 AP_STEER_RT_MAR
 got=$(wait_on B $t0 60); sleep 6; te=$(tnow); call_stop
 T0=${t0%.*}; TE=${te%.*}
 set -- $(pingstat $CALLF "$t0" "$te"); crcv=$1; clost=$2; cgap=$3
-set -- $(kflow $L/callcap-call.txt "$t0" "$te"); say "call flow by kernel stamps: replies=$1 max_reply_gap_ms=$2 max_request_gap_ms=$3 max_request_wait_ms=$4 (ping's own stamps: max_gap_ms=$cgap); host load $(cut -d' ' -f1-3 /proc/loadavg)"
+set -- $(kflow $L/callcap-call.txt "$t0" "$te"); knet=${5:-}; say "call flow by kernel stamps: replies=$1 max_reply_gap_ms=$2 max_request_gap_ms=$3 max_request_wait_ms=$4 max_net_gap_ms=$5 (ping's own stamps: max_gap_ms=$cgap); host load $(cut -d' ' -f1-3 /proc/loadavg)"
 cdis=$(wpa_ev "CTRL-EVENT-DISCONNECTED" "$t0" "$te"); cbcn=$(hap_ev "BEACON-RESP-RX" "$t0" "$te")
 cbtm=$(decs A $T0 $TE | awk '$2 == "btm"' | wc -l); cforce=$(decs A $T0 $TE | awk '$2 == "btm-imminent" || $2 == "kick" || $2 == "measure"' | wc -l)
 call_plain=$(decs A $T0 $TE | grep -c 'IN A CALL.*plain move request')
@@ -544,7 +547,9 @@ chk call-plain-request-sent $([ "$cbtm" -ge 1 ] && [ "$call_plain" -ge 1 ] && ec
 chk call-no-measure-no-force $([ "$cforce" = 0 ] && [ "$cbcn" = 0 ] && echo 1 || echo 0) "beacon requests/answers=$cbcn, imminent/kick/measure decisions=$cforce (a call is never measured or forced)"
 chk call-moved-to-B-in-time $([ "$crt" != - ] && awk -v r="$crt" 'BEGIN { print (r <= 40) ? 1 : 0 }' || echo 0) "on B ${crt}s after the call started (RT_AFTER 5 s, limit 40 s)"
 chk call-no-disconnect $([ "$cdis" = 0 ] && echo 1 || echo 0) "CTRL-EVENT-DISCONNECTED during the move: $cdis"
-chk call-flow-gap $([ "${cgap:-99999}" -le 300 ] && echo 1 || echo 0) "flow kept running: replies=$crcv lost=$clost max_gap_ms=$cgap (limit 300 = a ceiling of this rig, ~4x its idle-host maximum; no FT)"
+# the limit is on the network's share of the gap (kernel stamps, the sender's own stalls taken out); no capture = the ping's own stamps
+cg=${knet:-$cgap}; [ -n "${knet:-}" ] && [ "${crcv:-0}" -gt 0 ] || cg=${cgap:-99999}
+chk call-flow-gap $([ "${cg:-99999}" -le 300 ] && echo 1 || echo 0) "flow kept running: replies=$crcv lost=$clost max_gap_ms=$cgap, of which the network's: $cg (limit 300 = a ceiling of this rig, ~4x its idle-host maximum; no FT)"
 snap call; json_add cases "{\"case\":\"call\",\"moved_after_s\":\"$crt\",\"btm\":$cbtm,\"forced_or_measured\":$cforce,\"max_gap_ms\":${cgap:-null},\"lost\":${clost:-null},\"disconnects\":$cdis}"
 
 fi   # not LEGACY_ONLY
