@@ -317,10 +317,24 @@ impl InitBackend for OpenRcBackend {
         } else {
             &[name, a]
         };
-        let o = self
+        let mut o = self
             .run
             .run("rc-service", args)
             .map_err(|e| fail("service", a, e))?;
+        // `restart` of a daemon that is slow to stop (a busy box) can end with start-stop-daemon's "already running": the old process
+        // outlived the stop. Stop it for good, give it a moment, start again once (a restore of the whole configuration failed on
+        // "unbound is already running" and was undone, HA sync v2 lane, openrc).
+        if !o.success
+            && matches!(action, ServiceAction::Start | ServiceAction::Restart)
+            && format!("{}{}", o.stdout, o.stderr).contains("already running")
+        {
+            let _ = self.run.run("rc-service", &[name, "stop"]);
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            o = self
+                .run
+                .run("rc-service", &[name, "start"])
+                .map_err(|e| fail("service", a, e))?;
+        }
         if o.success {
             return Ok(());
         }
@@ -1001,6 +1015,31 @@ mod tests {
                 "detached rc-service kea-dhcp4 restart",
             ]
         );
+    }
+
+    #[test]
+    fn openrc_restart_that_finds_the_old_daemon_still_running_stops_it_and_starts_once_more() {
+        let (m, f) = mgr(InitSystem::OpenRC);
+        f.reply(
+            "rc-service unbound restart",
+            false,
+            "",
+            " * start-stop-daemon: /usr/sbin/unbound is already running\n * ERROR: unbound failed to start",
+        );
+        m.restart("unbound").unwrap();
+        assert_eq!(
+            f.calls(),
+            [
+                "rc-service unbound restart",
+                "rc-service unbound stop",
+                "rc-service unbound start"
+            ]
+        );
+        // any other failure is reported as before, without a second try
+        let (m, f) = mgr(InitSystem::OpenRC);
+        f.reply("rc-service unbound restart", false, "", "config error");
+        assert!(m.restart("unbound").is_err());
+        assert_eq!(f.calls(), ["rc-service unbound restart"]);
     }
 
     #[test]
