@@ -203,7 +203,7 @@ echo 'mode=open open=1 epoch=1 opens=1 takeovers=0 conflicts=0 t=1' >"$gd/status
 run_kick() { # STATE
     rm -f "$work/kick-calls"
     ip netns add hv2-kick-$$ 2>/dev/null || true
-    ( PATH="$kb:$PATH" PATRONUS_HA_GATE_CTL=$gd PATRONUS_HA_GATE_ARGS="$work/kick-args" ip netns exec hv2-kick-$$ sh "$work/notify-b" "$1" >/dev/null 2>&1 || true )
+    ( PATRONUS_HA_GATE_CTL=$gd PATRONUS_HA_GATE_ARGS="$work/kick-args" ip netns exec hv2-kick-$$ env "PATH=$kb:$PATH" sh "$work/notify-b" "$1" >/dev/null 2>&1 || true )
     sleep 1
     ip netns del hv2-kick-$$ 2>/dev/null || true
 }
