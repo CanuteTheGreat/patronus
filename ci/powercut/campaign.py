@@ -69,17 +69,36 @@ class Run:
         return o
 
     def run_long(self, box, cmd, tag):
-        """a long command (a whole update) runs detached and is polled: an ssh session that long would break first"""
-        box.ssh(f"rm -f /root/{tag}.out /root/{tag}.rc; setsid nohup bash -c '{cmd} > /root/{tag}.out 2>&1; echo $? > /root/{tag}.rc' > /dev/null 2>&1 < /dev/null &", timeout=30)
-        while True:
-            time.sleep(15)
-            rc, o = box.ssh(f"cat /root/{tag}.rc 2>/dev/null; echo END", timeout=60)
-            if o.strip() not in ("", "END") and o.strip().endswith("END") and o.strip() != "END":
-                break
-            if not box.vm_alive():
+        """a long command (a whole update) runs detached and is polled: an ssh session that long would break first.
+        If the VM dies by itself meanwhile (the host killed QEMU: that is one more power cut, at a moment nobody chose), the disk is cut,
+        the VM is started again, nobody touches it and the command is issued once more."""
+        for attempt in range(4):
+            box.ssh(f"rm -f /root/{tag}.out /root/{tag}.rc; setsid nohup bash -c '{cmd} > /root/{tag}.out 2>&1; echo $? > /root/{tag}.rc' > /dev/null 2>&1 < /dev/null &", timeout=30)
+            died = False
+            while True:
+                time.sleep(15)
+                rc, o = box.ssh(f"cat /root/{tag}.rc 2>/dev/null; echo END", timeout=60)
+                if o.strip() not in ("", "END") and o.strip().endswith("END") and o.strip() != "END":
+                    break
+                if not box.vm_alive():
+                    died = True
+                    break
+            if not died:
+                rc, o = box.ssh(f"tail -n 8 /root/{tag}.out", timeout=60)
+                return o
+            log(f"VM died during '{tag}' (qemu exit {box.qemu.returncode}): an extra power cut, starting it again")
+            self.extra_cuts = getattr(self, "extra_cuts", 0) + 1
+            try:
+                box.cut()
+            except Exception:
+                pass
+            time.sleep(1)
+            box.start_vm()
+            if not box.wait_ssh():
                 return "VM died"
-        rc, o = box.ssh(f"tail -n 8 /root/{tag}.out", timeout=60)
-        return o
+            time.sleep(40)
+            self.put_scripts(box)
+        return "VM died"
 
     def wait_anchor(self, box, anchor, delay):
         """polls the guest (journal phase, last Portage log line) until the anchor is reached, then waits `delay` s more and returns the
@@ -165,6 +184,7 @@ class Run:
         name, anchor, lo, hi, _ = seg[:5]
         t_cut = self.rng.uniform(lo, hi)
         res = dict(n=n, segment=name, anchor=anchor, t_cut=round(t_cut, 2), began=time.strftime("%F %T"))
+        self.extra_cuts = 0
         work = f"{self.out}/box{n:02d}"
         box = Box(self.base, f"{self.O}/OVMF_VARS.fd", f"{self.O}/test_key", work, seed=self.rng.randrange(1 << 32))
         try:
@@ -248,6 +268,7 @@ class Run:
             good = (okf and ver in (X, Y) and res["after"]["package_complete"] and not diff
                     and okn and res["next"]["version"] == Y and res["next"]["package_complete"] and not dn)
             res["did_not_recover"] = not good
+            res["extra_cuts"] = getattr(self, "extra_cuts", 0)
             res["final_version_after_recovery"] = ver
             return res
         finally:
