@@ -244,6 +244,18 @@ pub fn gate_settings(
     let member_mac = member_mac
         .ok_or_else(|| Error::Config(format!("HA gate: cannot read the MAC of {wan}")))?
         .to_string();
+    // the gate binds/sends to these as `ip:port`; a bare address made it exit at start with "invalid socket address"
+    let sync_addr = |k: &str| -> Result<Option<String>> {
+        match kv.get(k).map(|v| v.trim()).filter(|v| !v.is_empty()) {
+            None => Ok(None),
+            Some(v) if v.parse::<std::net::SocketAddr>().is_ok() => Ok(Some(v.to_string())),
+            Some(v) => Err(Error::Config(format!(
+                "HA gate: {k} {v:?} is not ip:port (for example 10.9.0.1:7002, [fd00::1]:7002)"
+            ))),
+        }
+    };
+    let sync_local = sync_addr("ha.gate.sync_local")?;
+    let sync_peer = sync_addr("ha.gate.sync_peer")?;
     Ok(Some(GateSettings {
         node: hostname.to_string(),
         peer_node,
@@ -252,14 +264,8 @@ pub fn gate_settings(
         member_mac,
         own_lan,
         peer_lan,
-        sync_local: kv
-            .get("ha.gate.sync_local")
-            .cloned()
-            .filter(|v| !v.is_empty()),
-        sync_peer: kv
-            .get("ha.gate.sync_peer")
-            .cloned()
-            .filter(|v| !v.is_empty()),
+        sync_local,
+        sync_peer,
         // the collision-only stagger passed the gate's safety suite (simulator 3000 schedules x 2 modes, netns SIGSTOP/partition/random);
         // `ha.gate.collision_stagger=0` restores the rank stagger on every start
         collision_stagger: kv
@@ -695,6 +701,29 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn gate_sync_addresses_must_be_ip_and_port() {
+        let kvs = |l: &str, p: &str| {
+            kv(&[
+                ("ha.gate", "true"),
+                ("ha.gate.shared_mac", "02:00:00:ca:fe:01"),
+                ("ha.gate.peer_node", "b"),
+                ("ha.gate.secret", "s"),
+                ("ha.gate.sync_local", l),
+                ("ha.gate.sync_peer", p),
+            ])
+        };
+        let (own, peer) = (
+            Some("10.0.0.2".parse().unwrap()),
+            Some("10.0.0.3".parse().unwrap()),
+        );
+        let go = |k| gate_settings(&k, "a", Some("wan0"), Some("02:00:00:00:00:01"), own, peer);
+        assert!(go(kvs("10.9.0.1:7002", "[fd00::2]:7002")).is_ok());
+        let e = go(kvs("10.9.0.1", "10.9.0.2:7002")).unwrap_err();
+        assert!(format!("{e}").contains("ha.gate.sync_local"), "{e}");
+        assert!(go(kvs("10.9.0.1:7002", "nope")).is_err());
     }
 
     #[test]
