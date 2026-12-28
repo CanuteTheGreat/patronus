@@ -1956,6 +1956,30 @@ impl<'a> Engine<'a> {
             }
             last = format!("rc {code}: {}", o.tail(2));
         }
+        // a power cut in the middle of an earlier sync can leave the git checkout itself broken (rc 128, "bad object", "index.lock"
+        // that nobody removes): the checkout is only a copy, so it is put aside and fetched again; if that fails too it comes back
+        let dir = self.paths.root.join("var/db/repos").join(REPO_NAME);
+        let aside = dir.with_extension("broken");
+        if dir.join(".git").exists() {
+            let _ = std::fs::remove_dir_all(&aside);
+            if std::fs::rename(&dir, &aside).is_ok() {
+                self.say(&format!("the overlay checkout is damaged ({last}): fetching it again"));
+                let o = self.runner.run(
+                    &["emaint", "sync", "-r", REPO_NAME],
+                    &RunOpts {
+                        timeout: Some(Duration::from_secs(1800)),
+                        ..Default::default()
+                    },
+                );
+                let codes = parse_sync(&o.text);
+                if codes.get(REPO_NAME).copied().unwrap_or(o.rc) == 0 {
+                    let _ = std::fs::remove_dir_all(&aside);
+                    return Ok(());
+                }
+                let _ = std::fs::remove_dir_all(&dir);
+                let _ = std::fs::rename(&aside, &dir);
+            }
+        }
         Err(last)
     }
 
