@@ -48,8 +48,8 @@ pub const BEACON_ETHERTYPE: u16 = 0x88b5;
 /// locally administered multicast: flooded by every bridge, never learned as a source
 pub const BEACON_DST: [u8; 6] = [0x03, 0x00, 0x00, 0x48, 0x47, 0x01];
 pub const GATE_TABLE: &str = "patronus_ha_gate";
-pub const STATE_FILE: &str = "/var/lib/patronus/ha-gate";
-pub const STATUS_FILE: &str = "/run/patronus/ha-gate.status";
+pub const STATE_FILE: &str = "/var/lib/patronus-ha/ha-gate";
+pub const STATUS_FILE: &str = "/run/patronus-ha/ha-gate.status";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {

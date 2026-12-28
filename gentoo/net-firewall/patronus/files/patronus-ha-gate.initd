@@ -1,11 +1,11 @@
 #!/sbin/openrc-run
 description="Patronus HA WAN ownership gate: only one router sends on the shared WAN identity"
 command=/usr/bin/patronus
-command_args="ha-gate @/etc/patronus/ha-gate.args"
+command_args="ha-gate @/etc/patronus-ha/gate.args"
 supervisor=supervise-daemon
 # Least privilege (PRIVILEGES.md): own account, only these capabilities (ambient), no new privileges (supervise-daemon
 # --no-new-privs, OpenRC 0.52 and later; an older OpenRC ignores the variable).
-command_user="patronus:patronus"
+command_user="patronus-ha:patronus-ha"
 capabilities="^cap_net_admin,^cap_net_raw"
 no_new_privs="yes"
 respawn_delay=1
@@ -19,6 +19,7 @@ depend() {
 }
 
 start_pre() {
-    checkpath --directory --owner patronus:patronus --mode 0755 /run/patronus || return 1
-    test -r /etc/patronus/ha-gate.args
+    checkpath --directory --owner patronus-ha:patronus-ha --mode 0755 /run/patronus-ha || return 1
+    checkpath --directory --owner patronus-ha:patronus-ha --mode 0750 /var/lib/patronus-ha || return 1
+    test -r /etc/patronus-ha/gate.args
 }

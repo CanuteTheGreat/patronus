@@ -21,11 +21,11 @@ use std::net::{IpAddr, Ipv4Addr};
 const IDENTITY_UNIT: &str = "patronus-ha-identity";
 const GATE_UNIT: &str = "patronus-ha-gate";
 /// One `key=value` per line, read by `patronus ha-gate @FILE` (see `haidentity::run_gate`).
-pub const GATE_ARGS_FILE: &str = "/etc/patronus/ha-gate.args";
+pub const GATE_ARGS_FILE: &str = "/etc/patronus-ha/gate.args";
 /// The pair's shared secret for beacon authentication (`ha.gate.secret`, the same on both members), mode 0600.
-pub const GATE_SECRET_FILE: &str = "/etc/patronus/ha-gate.secret";
-const GATE_CTL: &str = "/run/patronus/ha-gate";
-const GATE_STATE: &str = "/var/lib/patronus/ha-gate.state";
+pub const GATE_SECRET_FILE: &str = "/etc/patronus-ha/gate.secret";
+const GATE_CTL: &str = "/run/patronus-ha/gate";
+const GATE_STATE: &str = "/var/lib/patronus-ha/ha-gate.state";
 /// Default advert interval in ms (`ha.advert_ms` overrides it, 10..=40950). Measured in the lab (namespaces, 20 runs per cell,
 /// collision-stagger gate): at 100 ms every unplanned case stayed under 2.0 s (kill max 1.35 s, pause max 1.79 s); at 150 ms one
 /// kill run took 2.19 s. The price is stall tolerance: a master that stalls longer than about 250 ms (dead interval 361 ms)
@@ -388,13 +388,13 @@ impl HaV2Applier {
             })
     }
 
-    /// The HA services run as `patronus` with a few capabilities (PRIVILEGES.md), so they read their files through the group.
+    /// The HA services run as their own account `patronus-ha` with a few capabilities (PRIVILEGES.md), so they read their files through its group (the web UI account has no access to the gate secret).
     fn file(path: &'static str, content: String, mode: u32) -> ManagedFile {
         ManagedFile {
             path,
             content,
             mode,
-            group: Some("patronus"),
+            group: Some("patronus-ha"),
             check: None,
         }
     }
@@ -468,6 +468,12 @@ impl Applier for HaV2Applier {
         )?;
         let ka = id::render_keepalived(&p).map_err(Error::Config)?;
         lan::ensure_dir(&self.env, "/etc/patronus", 0o750, None);
+        lan::ensure_dir(
+            &self.env,
+            "/etc/patronus-ha",
+            0o750,
+            Some(("root", "patronus-ha")),
+        );
         lan::ensure_dir(&self.env, "/etc/keepalived", 0o755, None);
         lan::ensure_dir(&self.env, "/usr/libexec/patronus", 0o755, None);
         let notify = lan::install(
@@ -516,7 +522,12 @@ impl Applier for HaV2Applier {
             peer_lan,
         ) {
             Ok(Some(g)) => {
-                lan::ensure_dir(&self.env, "/var/lib/patronus", 0o755, None);
+                lan::ensure_dir(
+                    &self.env,
+                    "/var/lib/patronus-ha",
+                    0o750,
+                    Some(("patronus-ha", "patronus-ha")),
+                );
                 let sec = lan::install(
                     &self.env,
                     &Self::file(GATE_SECRET_FILE, format!("{}\n", g.secret), 0o640),

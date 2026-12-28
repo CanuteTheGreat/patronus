@@ -88,6 +88,7 @@ RDEPEND="
 	sys-auth/pambase
 	sys-libs/pam
 	acct-group/patronus
+	ha? ( acct-user/patronus-ha acct-group/patronus-ha )
 	gitops? ( dev-libs/openssl:0= sys-libs/zlib:= )
 	nftables? ( net-firewall/nftables )
 	iptables? ( net-firewall/iptables )
@@ -634,6 +635,14 @@ src_install() {
 	fowners patronus:patronus /etc/patronus/certificates
 	# group patronus so the service user can reach /etc/patronus/tls
 	fowners root:patronus /etc/patronus
+	# the HA identity and gate services have their own account (least privilege): their files live apart from the web UI's
+	if use ha; then
+		keepdir /etc/patronus-ha /var/lib/patronus-ha
+		fowners root:patronus-ha /etc/patronus-ha
+		fperms 0750 /etc/patronus-ha
+		fowners patronus-ha:patronus-ha /var/lib/patronus-ha
+		fperms 0750 /var/lib/patronus-ha
+	fi
 	fperms 0750 /etc/patronus
 	fperms 0750 /etc/patronus/openvpn
 	fperms 0750 /etc/patronus/ipsec

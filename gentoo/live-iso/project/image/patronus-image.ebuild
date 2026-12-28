@@ -59,6 +59,7 @@ RDEPEND="
 	dev-vcs/git
 	acct-user/patronus
 	acct-group/patronus
+	ha? ( acct-user/patronus-ha acct-group/patronus-ha )
 	sec-keys/openpgp-keys-errantsolutions
 	sys-auth/pambase
 	sys-libs/pam
@@ -169,6 +170,14 @@ src_install() {
 	fowners root:patronus /etc/patronus /etc/patronus/patronus.toml /etc/patronus/web-auth.toml
 	fperms 0750 /etc/patronus /etc/patronus/openvpn /etc/patronus/ipsec
 	fperms 0640 /etc/patronus/patronus.toml /etc/patronus/web-auth.toml
+	# the HA identity and gate services have their own account (least privilege): their files live apart from the web UI's
+	if use ha; then
+		keepdir /etc/patronus-ha /var/lib/patronus-ha
+		fowners root:patronus-ha /etc/patronus-ha
+		fperms 0750 /etc/patronus-ha
+		fowners patronus-ha:patronus-ha /var/lib/patronus-ha
+		fperms 0750 /var/lib/patronus-ha
+	fi
 	fperms 0700 /etc/patronus/certificates /etc/patronus/tls
 }
 

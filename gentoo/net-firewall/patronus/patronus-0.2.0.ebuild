@@ -82,6 +82,7 @@ RDEPEND="
 	sys-auth/pambase
 	sys-libs/pam
 	acct-group/patronus
+	ha? ( acct-user/patronus-ha acct-group/patronus-ha )
 	gitops? ( dev-libs/openssl:0= sys-libs/zlib:= )
 	nftables? ( net-firewall/nftables )
 	iptables? ( net-firewall/iptables )

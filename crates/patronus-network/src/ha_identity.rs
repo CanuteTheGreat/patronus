@@ -29,11 +29,11 @@ pub const IDENTITY_FILE: &str = "/run/patronus/ha-identity.conf";
 pub const KEEPALIVED_PID: &str = "/run/keepalived.pid";
 pub const KEEPALIVED_VRRP_PID: &str = "/run/keepalived_vrrp.pid";
 /// Read by `ha-identity run` (the unit): `base=DEV` and `vrid=N`.
-pub const CONF_FILE: &str = "/etc/patronus/ha-identity.conf";
+pub const CONF_FILE: &str = "/etc/patronus-ha/identity.conf";
 /// keepalived's notify script of v2.
 pub const NOTIFY_PATH: &str = "/usr/libexec/patronus/ha-v2-notify";
 /// Control directory of the WAN gate (`ha_gate_run`): the notify script writes `want` (1 = VRRP MASTER) there.
-pub const GATE_CTL: &str = "/run/patronus/ha-gate";
+pub const GATE_CTL: &str = "/run/patronus-ha/gate";
 /// The shared router link-local address (design-v2.md: `fe80::1`).
 pub const ROUTER_LL: Ipv6Addr = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
 
@@ -899,7 +899,7 @@ mod tests {
     fn notify_tells_the_gate_what_vrrp_says_before_anything_else() {
         let n = render_notify(&params());
         let g = n
-            .find("GATE=${PATRONUS_HA_GATE_CTL:-/run/patronus/ha-gate}")
+            .find("GATE=${PATRONUS_HA_GATE_CTL:-/run/patronus-ha/gate}")
             .unwrap();
         let c = n.find("case \"$STATE\" in\n  master)").unwrap();
         assert!(g < c, "the gate hears first");

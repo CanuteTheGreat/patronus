@@ -2,24 +2,24 @@
 Description=Patronus HA v2 shared LAN identity (egress filter, member sysctls, standby guard, keepalived supervisor)
 After=patronus-firewall.service network.target
 Before=keepalived.service
-ConditionPathExists=
+ConditionPathExists=/etc/patronus-ha/identity.conf
 
 [Service]
 Type=simple
 ExecStart=/usr/bin/patronus ha-identity run
 Restart=on-failure
 RestartSec=1
-# Least privilege (PRIVILEGES.md): own account, only the capabilities named here, no way to gain more.
-User=patronus
-Group=patronus
+# Least privilege (PRIVILEGES.md): own account (patronus-ha, not the web UI's), only the capabilities named here, no way to gain more.
+User=patronus-ha
+Group=patronus-ha
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_KILL
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_KILL
 NoNewPrivileges=yes
 # The whole file system is read-only except the two directories the service writes; /proc/sys/net stays writable for the
 # member sysctls (CAP_NET_ADMIN is what allows it for a non-root account), so ProtectKernelTunables is NOT set.
 ProtectSystem=strict
-ReadWritePaths=-/var/lib/patronus
-RuntimeDirectory=patronus
+ReadWritePaths=-/var/lib/patronus-ha
+RuntimeDirectory=patronus-ha
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
 ProtectHome=yes
