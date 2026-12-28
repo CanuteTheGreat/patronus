@@ -374,8 +374,7 @@ jobs:
 
   cron:
     name: cron jobs lane (${{ matrix.init }} ISO, KVM)
-    # not on push: like the OpenWrt lane above, a push must not test a fix against the daily ISO built BEFORE it landed (the cron page is in the ISO only after the next nightly); scheduled and dispatched runs test the published image
-    if: github.event_name != 'push'
+    needs: product
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 170  # was 120: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
@@ -388,6 +387,11 @@ jobs:
       OUT: /tmp/vmtest-out
     steps:
       - uses: actions/checkout@v4
+      - name: The product of this commit (from the product job)
+        uses: actions/download-artifact@v3
+        with:
+          name: product-payload
+          path: /tmp/payload
       - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
         run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
 
@@ -402,7 +406,7 @@ jobs:
         run: |
           curl -fsSL --retry 3 -o /tmp/patronus.iso "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-${{ matrix.init }}-daily-x86_64.iso"
           # tools/vmtest/scenarios/installed_cron.py
-          cd tools/vmtest && python3 -u -m vmtest run scenarios/installed_cron.py --arg iso=/tmp/patronus.iso --out $OUT/cron-${{ matrix.init }}
+          cd tools/vmtest && python3 -u -m vmtest run scenarios/installed_cron.py --arg iso=/tmp/patronus.iso --arg payload_dir=/tmp/payload --out $OUT/cron-${{ matrix.init }}
 
       - name: Evidence (always)
         if: always()
@@ -416,7 +420,7 @@ jobs:
   config-xml-import:
     name: pfSense/OPNsense config.xml import (${{ matrix.flavor }} sample, ${{ matrix.init }} ISO, KVM)
     # not on push, like the lanes above: it tests the published daily ISO, which only carries `patronus import-xml` after the nightly that follows the merge
-    if: github.event_name != 'push'
+    needs: product
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 170
@@ -430,6 +434,11 @@ jobs:
       OUT: /tmp/vmtest-out
     steps:
       - uses: actions/checkout@v4
+      - name: The product of this commit (from the product job)
+        uses: actions/download-artifact@v3
+        with:
+          name: product-payload
+          path: /tmp/payload
       - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
         run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
 
@@ -443,7 +452,7 @@ jobs:
       - name: config.xml import on a real Patronus VM (${{ matrix.flavor }}, ${{ matrix.init }})
         run: |
           curl -fsSL --retry 3 -o /tmp/patronus.iso "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-${{ matrix.init }}-daily-x86_64.iso"
-          cd tools/vmtest && python3 -u -m vmtest run scenarios/installed_configxml.py --arg iso=/tmp/patronus.iso --arg flavor=${{ matrix.flavor }} --out $OUT/configxml-${{ matrix.flavor }}-${{ matrix.init }}
+          cd tools/vmtest && python3 -u -m vmtest run scenarios/installed_configxml.py --arg iso=/tmp/patronus.iso --arg payload_dir=/tmp/payload --arg flavor=${{ matrix.flavor }} --out $OUT/configxml-${{ matrix.flavor }}-${{ matrix.init }}
 
       - name: Evidence (always)
         if: always()
@@ -456,8 +465,7 @@ jobs:
 
   nic-offload:
     name: NIC offload lane (${{ matrix.init }} ISO, KVM)
-    # not on push: like the commit-confirm lane, a push must not test a fix against the daily ISO built BEFORE it landed
-    if: github.event_name != 'push'
+    needs: product
     runs-on: kvm-x86_64
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 170  # was 120: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
@@ -470,6 +478,11 @@ jobs:
       OUT: /tmp/vmtest-out
     steps:
       - uses: actions/checkout@v4
+      - name: The product of this commit (from the product job)
+        uses: actions/download-artifact@v3
+        with:
+          name: product-payload
+          path: /tmp/payload
       - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
         run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
 
@@ -483,7 +496,7 @@ jobs:
       - name: NIC offload (ethtool -K) off via the API, kept over a reboot, on a real Patronus VM (${{ matrix.init }})
         run: |
           curl -fsSL --retry 3 -o /tmp/patronus.iso "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-${{ matrix.init }}-daily-x86_64.iso"
-          cd tools/vmtest && python3 -u -m vmtest run scenarios/installed_nic_offload.py --arg iso=/tmp/patronus.iso --out $OUT/nic-offload-${{ matrix.init }}
+          cd tools/vmtest && python3 -u -m vmtest run scenarios/installed_nic_offload.py --arg iso=/tmp/patronus.iso --arg payload_dir=/tmp/payload --out $OUT/nic-offload-${{ matrix.init }}
 
       - name: Evidence (always)
         if: always()

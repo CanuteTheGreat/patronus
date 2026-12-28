@@ -70,6 +70,7 @@ def define(args):
         fw.wait_for_unit(P["svc"], 300)
         fw.wait_for_unit("patronus-applyd", 120)
         payload.deploy(m, fw, args)       # base_disk + payload_dir: the changed binaries on the installed daily image, as an update puts them
+        payload.needs(m, args, "a9a8ffd21", "NIC offload tunables")
         fw.wait_until_succeeds(f"timeout 3 bash -c ': </dev/tcp/127.0.0.1/{P['port']}'", 120, 3)
         m.check("applyd-active", True, fw.init.name)
         login()
