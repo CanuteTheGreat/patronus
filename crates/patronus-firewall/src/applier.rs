@@ -2647,6 +2647,40 @@ add rule inet patronus input iifname \"eth2\" accept\n";
     }
 
     #[tokio::test]
+    async fn ha_identity_devices_merge_per_nic_without_repeating_an_id() {
+        // kills `==` -> `!=` (the NIC lookup) and the deleted `!` (the duplicate guard)
+        let s = seeded(&["eth0"], &["eth1"]).await;
+        sqlx::query(
+            "INSERT INTO lan_settings (key, value, updated_at) VALUES ('ha.v2', 'true', 0)",
+        )
+        .execute(s.pool().unwrap())
+        .await
+        .unwrap();
+        // ORDER BY name: a (@lan = eth1, vrid 51), b (eth1, vrid 52), c (eth1, vrid 51 again), d (eth2, vrid 60)
+        sqlx::query(
+            "INSERT INTO ha_vips (id, name, interface, address, vrid, mode, enabled, description, updated_at) VALUES \
+             (1, 'a', '@lan', '10.0.0.1/24', 51, 'carp', 1, '', 0), \
+             (2, 'b', 'eth1', '10.0.1.1/24', 52, 'carp', 1, '', 0), \
+             (3, 'c', 'eth1', '10.0.2.1/24', 51, 'carp', 1, '', 0), \
+             (4, 'd', 'eth2', '10.0.3.1/24', 60, 'carp', 1, '', 0)",
+        )
+        .execute(s.pool().unwrap())
+        .await
+        .unwrap();
+        let ids = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            ha_identity_devices(&s).await,
+            vec![
+                (
+                    "eth1".to_string(),
+                    ids(&["hav4_51", "hav6_51", "hav4_52", "hav6_52"])
+                ),
+                ("eth2".to_string(), ids(&["hav4_60", "hav6_60"])),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn vrf_members_from_the_store_get_their_vrf_device_in_input_rules() {
         let s = seeded(&["eth0"], &["eth1"]).await;
         assert!(vrf_members(&s).await.is_empty());
