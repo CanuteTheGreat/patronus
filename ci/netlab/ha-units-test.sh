@@ -146,7 +146,8 @@ ok "and installed its nft tables"
 
 echo "=== 2b. the lease sync unit (no capability at all)"
 check_unit patronus-ha-link 'ha-link' 0
-wait_for "the link port" 10 bash -c "ss -ltn | grep -q ':7003 '"
+port_up() { local o; o=$(ss -ltn 2>/dev/null) || return 1; [[ $o == *:7003\ * ]]; }
+wait_for "the link port" 10 port_up
 ok "the unprivileged sync unit listens on 7003"
 wait_for "the reservations file" 10 test -e /var/lib/patronus-ha/dhcp-hosts.d/synced
 ok "and keeps the dnsmasq reservations file (empty: this member holds the lease itself)"
