@@ -226,6 +226,9 @@ count_redirects() { # SECONDS: pings fe80::1 from the client and counts ICMPv6 t
     wait "$tp" 2>/dev/null || true
     grep -c "redirect" "$work/redir-$1" || true
 }
+# a router forwards IPv6 (the redirect is generated on the forwarding path); the lab member must do too
+N b sysctl -qw net.ipv6.conf.all.forwarding=1
+N b sysctl -qw net.ipv6.conf.default.forwarding=1
 bridge fdb replace $VMAC6 dev p-b master static
 N c ip -6 neigh replace fe80::1 lladdr $VMAC6 dev $BASE nud permanent
 r_guard=$(count_redirects guard)
