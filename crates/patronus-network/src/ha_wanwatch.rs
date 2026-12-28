@@ -118,38 +118,22 @@ pub fn wan_is_up(wan: &str) -> bool {
             .is_empty()
 }
 
-fn ok(cmd: &str, args: &[&str]) -> bool {
-    Command::new(cmd)
-        .args(args)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+/// The instance unit name of a per-device service under the init system that runs here (OpenRC `<base>.<dev>`, systemd `<base>@<dev>.service`).
+pub fn instance_unit(init: patronus_core::service::InitSystem, base: &str, dev: &str) -> String {
+    match init {
+        patronus_core::service::InitSystem::Systemd => format!("{base}@{dev}.service"),
+        _ => format!("{base}.{dev}"),
+    }
 }
 
-/// Restart a unit through whichever init system runs here (OpenRC `<base>.<wan>`, systemd `<base>@<wan>.service`).
+/// Restart a unit through the init abstraction (`patronus_core::service`, which picks the backend at run time).
 fn restart_unit(base: &str, wan: &str) {
-    let rc = format!("{base}.{wan}");
-    if ok("rc-service", &["-e", &rc]) {
-        let _ = ok("rc-service", &[&rc, "restart"]);
-    } else {
-        let _ = ok(
-            "systemctl",
-            &["restart", "--no-block", &format!("{base}@{wan}.service")],
-        );
-    }
+    let m = patronus_core::service::ServiceManager::new();
+    let _ = m.restart(&instance_unit(m.init_system(), base, wan));
 }
 
 fn restart_keepalived() {
-    if ok("rc-service", &["-e", "keepalived"]) {
-        let _ = ok("rc-service", &["keepalived", "restart"]);
-    } else {
-        let _ = ok(
-            "systemctl",
-            &["restart", "--no-block", "keepalived.service"],
-        );
-    }
+    let _ = patronus_core::service::ServiceManager::new().restart("keepalived");
 }
 
 fn wall() -> u64 {
@@ -238,6 +222,19 @@ pub fn _pid_file_exists(p: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_unit_name_follows_the_init_system() {
+        use patronus_core::service::InitSystem::*;
+        assert_eq!(
+            instance_unit(OpenRC, "patronus-dhcpc", "wan0"),
+            "patronus-dhcpc.wan0"
+        );
+        assert_eq!(
+            instance_unit(Systemd, "patronus-dhcpc", "wan0"),
+            "patronus-dhcpc@wan0.service"
+        );
+    }
 
     /// A fake provider: the client restart number `works_on` brings the lease.
     fn simulate(works_on: u32, limit_ms: u64, may_hand_back: bool) -> (Option<u64>, u32, bool) {
