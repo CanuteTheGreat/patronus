@@ -38,6 +38,21 @@ pub enum HaIdentityCommands {
         wan: String,
         #[arg(long, default_value = "/run/patronus/ha-gate/status")]
         gate_status: String,
+        /// the WAN port's MAC was just changed: the client must start again whatever the WAN looks like
+        #[arg(long)]
+        restart_first: bool,
+    },
+    /// Give the WAN port the MAC its role needs: MASTER the shared one, every other state its own (prints `changed` or `unchanged`)
+    WanMac {
+        #[arg(long)]
+        wan: String,
+        #[arg(long)]
+        shared: String,
+        #[arg(long)]
+        own: Option<String>,
+        /// the keepalived state: master, backup, fault, stop
+        #[arg(long)]
+        state: String,
     },
     /// The notify script of a member to stdout
     NotifyScript {
@@ -126,8 +141,23 @@ pub fn run(a: HaIdentityCommands) -> anyhow::Result<()> {
             print!("{}", id::render_keepalived(&p).map_err(|e| anyhow!(e))?);
             Ok(())
         }
-        HaIdentityCommands::WanWatch { wan, gate_status } => {
-            patronus_network::ha_wanwatch::run(&wan, &gate_status);
+        HaIdentityCommands::WanWatch {
+            wan,
+            gate_status,
+            restart_first,
+        } => {
+            patronus_network::ha_wanwatch::run(&wan, &gate_status, restart_first);
+            Ok(())
+        }
+        HaIdentityCommands::WanMac {
+            wan,
+            shared,
+            own,
+            state,
+        } => {
+            let changed = id::apply_wan_mac(&wan, own.as_deref(), &shared, state == "master")
+                .map_err(|e| anyhow!(e))?;
+            println!("{}", if changed { "changed" } else { "unchanged" });
             Ok(())
         }
         HaIdentityCommands::NotifyScript { vrid } => {

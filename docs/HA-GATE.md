@@ -55,13 +55,15 @@ boot is a previous life (`ha_fence::State::after_boot`).
 
 ## The WAN MAC (what the provider sees)
 
-The provider binds its lease to ONE client MAC. Both members must therefore present the same MAC on the WAN port: set the WAN
-interface's **MAC** field to `ha.gate.shared_mac` on BOTH members (the applier warns when a member's NIC MAC differs). The standby
-sends nothing while its gate is closed, so the shared MAC is only ever transmitted by the owner. The gate's own beacons never use
-it as source: when the NIC carries the shared MAC the gate sends them from a stable per-node address `02:48:47:xx:xx:xx`
-(derived from the node name; `ha_v2::beacon_mac`). A beacon is foreign by its signed node name, not by its MAC.
-Nothing moves a MAC at takeover. Different NIC MACs with a provider that binds one of them is a configuration the product cannot
-repair: the new owner's client would use a MAC the provider ignores (bench series 69, modem log "modem bound to another MAC").
+The provider binds its lease to ONE client MAC (a real modem does; the bench's stand-in does too). So the member that owns the
+line must present that MAC, and only the owner may: `ha.gate.shared_mac` is the provider-bound MAC, every member keeps its own
+MAC while it is not the owner. The notify script moves it with the role (`ha-identity wan-mac`): MASTER takes the shared MAC
+before the gate may open and starts the WAN client again (the old lease belongs to the old MAC); every other state gives it back
+after the gate was told to close. A member's own MAC is the NIC's address while it is not the shared one, remembered in
+`/var/lib/patronus-ha/wan-own-mac` (a NIC that only ever had the shared MAC, e.g. both members configured with the interface's
+MAC field, keeps it: that setup works too, the standby is silent anyway). The gate's beacons never use the shared MAC as source:
+they come from the member's own MAC, or a stable per-node `02:48:47:xx:xx:xx` when it has none (`ha_v2::beacon_mac`). A beacon
+is foreign by its signed node name, not by its MAC. The lane test (`lane-g-ha-identity.sh`) runs a modem that answers one MAC.
 
 A restarted member never inherits ownership: `ha-identity prepare` (identity unit start) and the supervisor's "keepalived died
 alone" path write `want=0` for the gate (a `want=1` left in `/run` by a killed previous life opened the gate next to the peer

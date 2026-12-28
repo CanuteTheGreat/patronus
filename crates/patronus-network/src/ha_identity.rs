@@ -325,16 +325,23 @@ pub fn render_notify(p: &Params) -> String {
     o.push_str("printf '%s %s %s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n");
     // the state file the warm standby reads (ha_standby::v2_is_master): owner-only publishers (DDNS, UPnP) follow it
     o.push_str("U=$(printf '%s' \"$STATE\" | tr a-z A-Z)\nprintf '%s %s\\n' \"$U\" \"$(date +%s)\" > /run/patronus/ha-state.tmp 2>/dev/null && mv /run/patronus/ha-state.tmp /run/patronus/ha-state 2>/dev/null\n");
+    // The WAN MAC: the provider binds its lease to ONE MAC, so only the owner carries the shared one. MASTER takes it BEFORE the gate
+    // may open (the gate needs a listen and a probe window first); every other state gives it back AFTER the gate was told to close.
+    o.push_str(&format!(
+        "ARGS=${{PATRONUS_HA_GATE_ARGS:-{}}}\nwanmac() {{\n  W_DEV=$(sed -n 's/^wan=//p' \"$ARGS\" 2>/dev/null | head -1)\n  W_SH=$(sed -n 's/^shared_mac=//p' \"$ARGS\" 2>/dev/null | head -1)\n  W_OWN=$(sed -n 's/^own_mac=//p' \"$ARGS\" 2>/dev/null | head -1)\n  if [ -n \"$W_DEV\" ] && [ -n \"$W_SH\" ]; then\n    patronus ha-identity wan-mac --wan \"$W_DEV\" --shared \"$W_SH\" ${{W_OWN:+--own \"$W_OWN\"}} --state \"$STATE\" 2>>/run/patronus/ha-v2-notify.log\n  fi\n}}\nMACCH=\nif [ \"$STATE\" = master ]; then MACCH=$(wanmac); fi\n",
+        crate::ha_v2::GATE_ARGS_FILE
+    ));
     // the WAN gate (ha_gate_run) is told what VRRP says; it alone decides whether the WAN may open (design-v2.md 2.2.E)
     o.push_str(&format!(
         "GATE=${{PATRONUS_HA_GATE_CTL:-{GATE_CTL}}}\nif [ -d \"$GATE\" ]; then\n    case \"$STATE\" in master) W=1 ;; *) W=0 ;; esac\n    printf '%s\\n' \"$W\" > \"$GATE/want.tmp\" && chmod 0644 \"$GATE/want.tmp\" && mv \"$GATE/want.tmp\" \"$GATE/want\"\nfi\n"
     ));
+    o.push_str("if [ \"$STATE\" != master ]; then wanmac >/dev/null; fi\n");
     // The new owner may have no WAN lease (the standby's client could not talk while the gate was closed and sits in its back-off;
     // bench idx 23 and 28). On MASTER a watcher runs in the background until the WAN has an IPv4 address and a default route: it
     // restarts the WAN client with a bounded back-off, writes /run/patronus/ha-wan-status and hands the role back after 30 s
     // without a WAN. Any other state stops it. (`patronus ha-identity wan-watch`, see ha_wanwatch.rs.)
     o.push_str(&format!(
-        "WW=${{PATRONUS_HA_WAN_PID:-{}}}\nif [ -s \"$WW\" ]; then kill \"$(cat \"$WW\")\" 2>/dev/null; rm -f \"$WW\"; fi\nif [ \"$STATE\" = master ]; then\n  ARGS=${{PATRONUS_HA_GATE_ARGS:-{}}}\n  WAN=$(sed -n 's/^wan=//p' \"$ARGS\" 2>/dev/null | head -1)\n  if [ -n \"$WAN\" ]; then\n    mkdir -p /run/patronus\n    patronus ha-identity wan-watch --wan \"$WAN\" --gate-status \"$GATE/status\" >> /run/patronus/ha-wan-watch.log 2>&1 &\n    echo $! > \"$WW\"\n  fi\nfi\n",
+        "WW=${{PATRONUS_HA_WAN_PID:-{}}}\nif [ -s \"$WW\" ]; then kill \"$(cat \"$WW\")\" 2>/dev/null; rm -f \"$WW\"; fi\nif [ \"$STATE\" = master ]; then\n  ARGS=${{PATRONUS_HA_GATE_ARGS:-{}}}\n  WAN=$(sed -n 's/^wan=//p' \"$ARGS\" 2>/dev/null | head -1)\n  if [ -n \"$WAN\" ]; then\n    mkdir -p /run/patronus\n    RF=; [ \"$MACCH\" = changed ] && RF=--restart-first\n    patronus ha-identity wan-watch --wan \"$WAN\" $RF --gate-status \"$GATE/status\" >> /run/patronus/ha-wan-watch.log 2>&1 &\n    echo $! > \"$WW\"\n  fi\nfi\n",
         crate::ha_wanwatch::PID_FILE,
         crate::ha_v2::GATE_ARGS_FILE
     ));
@@ -572,6 +579,51 @@ pub fn resolve_pid<'a>(configured: &'a str, fallbacks: &[&'a str]) -> &'a str {
         .unwrap_or(configured)
 }
 
+/// Pure: the MAC the WAN port must have for this role, `None` when it is right already. The owner (MASTER) presents the SHARED
+/// MAC, because the provider binds its lease to one MAC; every other state presents the member's OWN MAC, so the shared one is
+/// only ever on one port. Without an own MAC (the NIC only ever had the shared one) a non-owner is left alone.
+pub fn wan_mac_target(
+    current: &str,
+    own: Option<&str>,
+    shared: &str,
+    master: bool,
+) -> Option<String> {
+    let cur = current.trim().to_ascii_lowercase();
+    let sh = shared.trim().to_ascii_lowercase();
+    if master {
+        return (cur != sh).then_some(sh);
+    }
+    let own = own?.trim().to_ascii_lowercase();
+    (cur == sh && own != sh).then_some(own)
+}
+
+/// Move the WAN port's MAC for `master`/not (see [`wan_mac_target`]). `Ok(true)` when it was changed.
+pub fn apply_wan_mac(
+    wan: &str,
+    own: Option<&str>,
+    shared: &str,
+    master: bool,
+) -> Result<bool, String> {
+    let cur = std::fs::read_to_string(format!("/sys/class/net/{wan}/address"))
+        .map_err(|e| format!("{wan}: {e}"))?;
+    let Some(t) = wan_mac_target(&cur, own, shared, master) else {
+        return Ok(false);
+    };
+    if run(&[
+        "ip".into(),
+        "link".into(),
+        "set".into(),
+        "dev".into(),
+        wan.into(),
+        "address".into(),
+        t.clone(),
+    ]) {
+        Ok(true)
+    } else {
+        Err(format!("ip link set dev {wan} address {t} failed"))
+    }
+}
+
 /// Write `0` to the gate's `want` file (same atomic write as the notify script).
 pub fn close_gate() {
     close_gate_in(&std::env::var("PATRONUS_HA_GATE_CTL").unwrap_or_else(|_| GATE_CTL.to_string()));
@@ -631,6 +683,44 @@ pub fn is_router_address(a: &IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_owner_carries_the_shared_wan_mac() {
+        let (sh, own) = ("aa:01:99:8b:4c:6f", Some("f2:35:f0:ce:99:83"));
+        // a new owner takes the shared MAC, an owner that has it already does nothing
+        assert_eq!(
+            wan_mac_target("f2:35:f0:ce:99:83", own, sh, true).as_deref(),
+            Some(sh)
+        );
+        assert_eq!(wan_mac_target("AA:01:99:8B:4C:6F", own, sh, true), None);
+        // everybody else gives it back (also a member that was never master and has its own already: nothing)
+        assert_eq!(wan_mac_target(sh, own, sh, false).as_deref(), own);
+        assert_eq!(wan_mac_target("f2:35:f0:ce:99:83", own, sh, false), None);
+        // a NIC that only ever had the shared MAC keeps it
+        assert_eq!(wan_mac_target(sh, None, sh, false), None);
+    }
+
+    #[test]
+    fn the_notify_script_moves_the_wan_mac_around_the_gate() {
+        let n = render_notify(&params());
+        let take = n
+            .find("MACCH=$(wanmac)")
+            .expect("MASTER takes the shared MAC");
+        let gate = n.find("want.tmp").expect("gate told");
+        let give = n.find("wanmac >/dev/null").expect("others give it back");
+        assert!(
+            take < gate,
+            "the owner has the MAC before the gate may open"
+        );
+        assert!(
+            gate < give,
+            "the MAC goes back only after the gate was told to close"
+        );
+        assert!(
+            n.contains("--restart-first"),
+            "a changed MAC restarts the client"
+        );
+    }
 
     #[test]
     fn a_dead_or_restarted_unit_leaves_the_gate_wanting_nothing() {

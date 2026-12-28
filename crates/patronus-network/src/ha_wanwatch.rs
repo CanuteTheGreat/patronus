@@ -156,7 +156,7 @@ fn log(msg: &str) {
 }
 
 /// Run until the WAN is up (or the process is killed by the notify script on a role change).
-pub fn run(wan: &str, gate_status: &str) {
+pub fn run(wan: &str, gate_status: &str, restart_first: bool) {
     let t0 = Instant::now();
     let ms = || t0.elapsed().as_millis() as u64;
     let cooldown_ok = std::fs::metadata(HANDBACK_STAMP)
@@ -177,7 +177,8 @@ pub fn run(wan: &str, gate_status: &str) {
     ));
     let mut last_status = String::new();
     loop {
-        let up = wan_is_up(wan);
+        // right after the MAC changed the old lease belongs to another MAC: the client starts again whatever the WAN looks like
+        let up = wan_is_up(wan) && !(restart_first && w.attempts == 0);
         let act = w.tick(ms(), up);
         let st = w.status_line(ms(), wall(), up);
         if st != last_status {
