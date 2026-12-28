@@ -9,18 +9,25 @@
 set -euo pipefail
 init=$1; fs=$2; C=$init-$fs; O=/w/out/$C; P=/w/src/ci/powercut
 mkdir -p $O /w/out/$C/campaign
+# (a hand run that kept its work directory resumes: each step is skipped when its result is there)
+if [ ! -s $O/target.qcow2 ]; then
 echo "::group::install the published image ($init, $fs)"
 python3 /w/src/gentoo/live-iso/common/qemu-test.py --iso /w/iso/$init.iso --project patronus --mode uefi --media usb --flow auto --fs $fs --zfs-raid single \
     --init $init --mem 5120 --disk-gb 20 --install-only --keep-disks --out $O > $O/install.log 2>&1 || { tail -n 40 $O/install.log; exit 1; }
 echo "::endgroup::"
+fi
 # the two packages the test updates between, from this tree's build
 bash $P/make_payloads.sh /w/payload-pub /w/payload-built /w/payloads
 mkdir -p /w/payload-X /w/payload-Y; cp -a /w/payloads/payload-X/. /w/payload-X/; cp -a /w/payloads/payload-Y/. /w/payload-Y/
 # the mirrors: an overlay (git://) with the ebuilds of X, Y and the bad versions, a signed binary-package host (http://), a key
-bash $P/nightly-mirrors.sh
+[ -d /w/overlay.git ] || bash $P/nightly-mirrors.sh
 # install: Portage tree, version X, then base2 (settings, mirrors, key), base3 (@world done)
-bash $P/prep_combo.sh $C 2>&1 | tail -n 40
+[ -f $O/base3.raw ] || bash $P/prep_combo.sh $C 2>&1 | tail -n 40
 test -f $O/base3.raw
+# the servers of the test (a resumed run did not go through prep_combo.sh, which starts them) and the scripts the guests get
+pgrep -f '[g]it daemon' >/dev/null || (setsid git daemon --reuseaddr --base-path=/w --export-all --listen=127.0.0.1 --port=9418 /w >/dev/null 2>&1 < /dev/null &)
+pgrep -f '[h]ttp.server 8000' >/dev/null || (cd /w && setsid python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 < /dev/null &)
+mkdir -p /w/guest-scripts; cp $P/guest_*.sh /w/src/ci/upgrade-path/seed-settings.sh /w/src/ci/upgrade-path/settings-state.sh /w/guest-scripts/
 # the packages: Y and the three bad versions (signed with the test key), built by the guest's own Portage
 export PC_BASE=base3.raw
 python3 -u $P/build_binpkg.py $C 0.2.0_p202612270200 /w/payload-Y overlay /w/binhost/amd64
