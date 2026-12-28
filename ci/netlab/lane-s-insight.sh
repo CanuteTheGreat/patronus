@@ -103,9 +103,17 @@ nl_ok "before any traffic: the client has no history, no invented rows; page ren
 
 # --- 2. real traffic -> hourly rows ---------------------------------------
 dl() { C curl -s -m 30 -o /dev/null -w '%{size_download}' "http://$1:8081/big.bin"; }
+# Segments the server had to send twice: the conntrack counters (rightly) count
+# every packet that crossed the router, so a retransmission on a starved runner
+# adds bytes that are not payload. A healthy run counts +0.2 % (measured: AU
+# 3151203 and DE 1050401 for 3145728 and 1048576 B); a run that lost segments
+# counted +12 % (DE 1173949). Count the retransmissions and allow exactly those.
+retrans() { INET awk '/^Tcp:/{if(!h){h=1;for(i=1;i<=NF;i++)if($i=="RetransSegs")c=i}else print $c}' /proc/net/snmp; }
+retr0=$(retrans)
 total_au=0
 for _ in 1 2 3; do n=$(dl $NL_WWW); total_au=$((total_au + n)); done
 total_de=$(dl $NL_BLOCKED)
+retr_bytes=$(( ($(retrans) - retr0) * 1500 ))   # one IP packet per retransmitted segment
 [ "$total_au" -ge 3145728 ] && [ "$total_de" -ge 1048576 ] || fail "downloads were short: au=$total_au de=$total_de"
 has_rows() { nl_api GET "/insights/countries?window=1h" && [ "$NL_CODE" = 200 ] && [ "$(jget 'len(d["rows"])')" -ge 2 ] \
   && [ "$(jget 'sum(r["down_bytes"] for r in d["rows"])')" -ge 4000000 ]; }
@@ -114,9 +122,11 @@ must 200 GET "/insights/countries?window=1h"
 [ "$(jget 'd["rows"][0]["country"]')" = AU ] && [ "$(jget 'd["rows"][1]["country"]')" = DE ] \
   || fail "countries not ranked AU, DE: $(cat "$NL_OUT")"
 au=$(jget 'd["rows"][0]["down_bytes"]'); de=$(jget 'd["rows"][1]["down_bytes"]'); up=$(jget 'd["rows"][0]["up_bytes"]')
-# IP-level counters include headers: a few percent above the payload, never below
-[ "$au" -ge "$total_au" ] && [ "$au" -le $((total_au * 11 / 10)) ] || fail "AU download bytes $au vs payload $total_au"
-[ "$de" -ge "$total_de" ] && [ "$de" -le $((total_de * 11 / 10)) ] || fail "DE download bytes $de vs payload $total_de"
+# IP-level counters include headers: a few percent above the payload, never
+# below; plus whatever the server had to retransmit (counted above, split
+# between the two hosts' flows by taking the whole amount for each: an upper bound)
+[ "$au" -ge "$total_au" ] && [ "$au" -le $((total_au * 11 / 10 + retr_bytes)) ] || fail "AU download bytes $au vs payload $total_au (retransmitted on the server: $retr_bytes B)"
+[ "$de" -ge "$total_de" ] && [ "$de" -le $((total_de * 11 / 10 + retr_bytes)) ] || fail "DE download bytes $de vs payload $total_de (retransmitted on the server: $retr_bytes B)"
 [ "$up" -gt 0 ] && [ "$up" -lt $((au / 10)) ] || fail "AU upload bytes $up (download $au)"
 nl_ok "countries: AU $au B down / $up B up, DE $de B down; payload was $total_au + $total_de B"
 must 200 GET "/insights/asns?window=1h"

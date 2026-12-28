@@ -295,18 +295,30 @@ echo "=== 6. service control from the web UI (through applyd, as root)"
 want 200 GET /api/system/services
 has "$(cat /tmp/api.out)" "\"name\":\"$SVC\"" "services list lacks $SVC"
 svc_status() { python3 -c 'import json,sys; print(next(s["status"] for s in json.load(open("/tmp/api.out")) if s["name"]==sys.argv[1]))' "$SVC"; }
+# The page reads the init system's state; right after a start/stop that state
+# is still settling (systemd "activating", OpenRC "starting"), so ask again
+# until it shows the wanted word, and say what the init system itself reports.
+svc_wait() {  # svc_wait Running|Stopped
+  local want_s=$1 got= i
+  for i in $(seq 1 30); do
+    want 200 GET /api/system/services
+    got=$(svc_status)
+    [ "$got" = "$want_s" ] && return 0
+    sleep 0.5
+  done
+  fail "System page lists $SVC as '$got' after 15 s, wanted '$want_s' (init: $(case "$INIT" in systemd) systemctl is-active "$SVC" 2>&1 ;; *) rc-service "$SVC" status 2>&1 | head -c 200; ls /run/openrc/started 2>&1 | tr '\n' ' ' ;; esac))"
+}
 # Gentoo's OpenRC `ipsec` script answers `status` with `ipsec statusall`
 # output (no started/stopped word): it used to be listed as "Unknown".
 if [ "$INIT" != fake ]; then
-  [ "$(svc_status)" = Running ] || fail "System page lists running $SVC as '$(svc_status)' (OpenRC started: $(ls /run/openrc/started 2>&1 | tr '\n' ' '))"
+  svc_wait Running
   ok "System page lists $SVC as Running"
 fi
 want 200 POST "/api/system/services/$SVC/stop"
 for i in $(seq 1 20); do charon_up || break; sleep 0.5; done
 if charon_up; then fail "$SVC still running after stop from the web UI"; fi
-want 200 GET /api/system/services
 if [ "$INIT" != fake ]; then
-  [ "$(svc_status)" = Stopped ] || fail "System page lists stopped $SVC as '$(svc_status)'"
+  svc_wait Stopped
 fi
 ok "web UI stopped $SVC (patronus-web is unprivileged: applyd did it)"
 want 200 POST "/api/system/services/$SVC/start"
