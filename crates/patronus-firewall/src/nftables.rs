@@ -1469,6 +1469,37 @@ mod render_contract_tests {
     }
 
     #[test]
+    fn an_icmp_type_of_any_or_blank_means_every_message() {
+        // kills `&&` -> `||` in icmp_match's type filter: "any" and "" must not be looked up
+        for ty in ["any", "", "  "] {
+            let l = render_filter_rule(
+                &icmp_rule(FirewallAction::Accept, Some(IpVersion::V4), Some(ty)),
+                &none(),
+            )
+            .unwrap_or_else(|e| panic!("type {ty:?} must mean every message: {e}"));
+            assert_eq!(l.len(), 1, "{l:?}");
+            assert!(l[0].contains("meta l4proto icmp"), "{}", l[0]);
+            assert!(!l[0].contains("icmp type"), "{}", l[0]);
+        }
+    }
+
+    #[test]
+    fn an_icmp_rule_refuses_a_port_match_on_either_side() {
+        // kills `||` -> `&&` on the sport/dport check: one port alone is already an error
+        for (sport, dport) in [
+            (Some(PortSpec::Single(53)), None),
+            (None, Some(PortSpec::Single(53))),
+            (Some(PortSpec::Single(53)), Some(PortSpec::Single(53))),
+        ] {
+            let mut r = icmp_rule(FirewallAction::Drop, Some(IpVersion::V4), None);
+            r.sport = sport;
+            r.dport = dport;
+            let e = render_filter_rule(&r, &none()).unwrap_err().to_string();
+            assert!(e.contains("port match needs protocol tcp or udp"), "{e}");
+        }
+    }
+
+    #[test]
     fn a_ping_rule_without_family_covers_icmp_and_icmpv6() {
         let r = icmp_rule(FirewallAction::Drop, None, Some("ping"));
         let l = render_filter_rule(&r, &none()).unwrap();
