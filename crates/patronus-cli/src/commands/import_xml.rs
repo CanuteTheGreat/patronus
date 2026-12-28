@@ -1025,6 +1025,33 @@ struct Raw {
     gateway: Option<String>,
     floating: bool,
     outbound: bool,
+    /// `icmptype` of the rule (pfSense/OPNsense, comma list of their type names)
+    icmp: Option<String>,
+    /// protocol was icmpv6 / ipv6-icmp (implies IPv6)
+    v6proto: bool,
+}
+
+fn is_v6_icmp(p: &str) -> bool {
+    matches!(p.to_ascii_lowercase().as_str(), "icmpv6" | "ipv6-icmp")
+}
+
+/// One ICMP type of a pfSense/OPNsense rule as a Patronus plain name. Only ping is
+/// expressible; everything else is refused by the caller (never widened to all ICMP).
+fn icmp_name(list: &str) -> Result<Option<String>, String> {
+    let toks: Vec<&str> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && *t != "any")
+        .collect();
+    match toks.as_slice() {
+        [] => Ok(None),
+        ["echoreq"] => Ok(Some("ping".into())),
+        ["echorep"] => Ok(Some("ping-reply".into())),
+        other => Err(format!(
+            "ICMP type {} is not imported (only ping and ping reply)",
+            other.join(", ")
+        )),
+    }
 }
 
 fn proto_list(p: &str) -> Result<Vec<Option<Protocol>>, String> {
@@ -1087,6 +1114,8 @@ fn raw_rules(cx: &Cx) -> Vec<Raw> {
                     gateway: r.t("gateway").map(str::to_string),
                     floating: r.t("floating") == Some("yes"),
                     outbound: r.t("direction") == Some("out"),
+                    icmp: r.t("icmptype").or(r.t("icmp6-type")).map(str::to_string),
+                    v6proto: is_v6_icmp(r.t("protocol").unwrap_or("")),
                 });
             }
         }
@@ -1122,6 +1151,8 @@ fn raw_rules(cx: &Cx) -> Vec<Raw> {
                         gateway: r.t("gateway").map(str::to_string),
                         floating: r.t("interface").is_none(),
                         outbound: r.t("direction") == Some("out"),
+                        icmp: r.t("icmptype").or(r.t("icmp6-type")).map(str::to_string),
+                        v6proto: is_v6_icmp(pr),
                     });
                 }
             }
@@ -1178,6 +1209,22 @@ fn filter_rules(cx: &mut Cx) {
             skip(cx, "no interface".into());
             continue;
         }
+        // ICMP is two protocols: icmpv6 is IPv6 by itself; the type names are Patronus' plain ones
+        let ipproto = match (r.v6proto, r.ipproto) {
+            (true, Some(IpVersion::V4)) => {
+                skip(cx, "protocol icmpv6 with address family IPv4".into());
+                continue;
+            }
+            (true, _) => Some(IpVersion::V6),
+            (false, fam) => fam,
+        };
+        let icmp_type = match icmp_name(r.icmp.as_deref().unwrap_or("")) {
+            Ok(t) => t,
+            Err(why) => {
+                skip(cx, why);
+                continue;
+            }
+        };
         let src = match cx.addr(&r.src) {
             Ok(Addr::This) => {
                 skip(cx, "source is the firewall itself".into());
@@ -1272,7 +1319,10 @@ fn filter_rules(cx: &mut Cx) {
                 f.sport = sport.clone();
                 f.dport = dport.clone();
                 f.interface_in = Some(spec.clone());
-                f.ip_version = r.ipproto;
+                f.ip_version = ipproto;
+                if p == &Some(Protocol::Icmp) {
+                    f.icmp_type = icmp_type.clone();
+                }
                 f.log = r.log;
                 f.gateway = gateway.clone();
                 f.comment = Some(format!("imported from {} config.xml", cx.flavor.name()));
@@ -1908,6 +1958,17 @@ mod tests {
     const PF: &str = include_str!("../../../../ci/fixtures/config-xml/pfsense-ce-sanitized.xml");
     const OPN: &str =
         include_str!("../../../../ci/fixtures/config-xml/opnsense-26.7-sanitized.xml");
+
+    #[test]
+    fn icmp_in_a_config_xml_rule_keeps_its_family_and_only_ping_types_are_taken() {
+        assert!(is_v6_icmp("icmpv6") && is_v6_icmp("ipv6-icmp") && !is_v6_icmp("icmp"));
+        assert_eq!(icmp_name("").unwrap(), None);
+        assert_eq!(icmp_name("echoreq").unwrap().as_deref(), Some("ping"));
+        assert_eq!(icmp_name("echorep").unwrap().as_deref(), Some("ping-reply"));
+        // nothing else is widened to "all ICMP": the rule is reported as not imported
+        assert!(icmp_name("unreach").is_err());
+        assert!(icmp_name("echoreq,echorep").is_err());
+    }
 
     fn maps(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs
