@@ -24,6 +24,12 @@ sys.path[:0] = [HERE, os.path.dirname(HERE)]   # e2e_kit.py lives in ci/ (run-e2
 import e2e_kit as kit  # noqa: E402
 
 
+# true when no scrolling table / container lacks a tab stop (the same test as the page's own fixer in base.html)
+WAIT_SCROLL_FOCUS = """() => ![...document.querySelectorAll('.content table, .table-container')].some(el =>
+    el.scrollWidth > el.clientWidth + 1 && ['auto', 'scroll'].includes(getComputedStyle(el).overflowX) && el.offsetParent !== null
+    && !el.querySelector('a[href], button, input, select, textarea, [tabindex]') && el.getAttribute('tabindex') !== '0')"""
+
+
 def log(msg):
     print(msg, flush=True)
 
@@ -113,6 +119,13 @@ def main():
                         for sel in pg.get("click", []):
                             page.click(sel)
                         kit.settle(page, what="the page after its clicks")
+                        # base.html gives a table that scrolls sideways a tab stop 150 ms after a click/resize/DOM change (debounced). The settled page can be
+                        # measured inside that window (run 65727: the port-forward tab of an empty NAT page, phone width, 1 node 'scrollable-region-focusable'),
+                        # so wait until every scrolling table has what axe asks for. A table that never gets it still fails: the wait only ends at its timeout.
+                        try:
+                            page.wait_for_function(WAIT_SCROLL_FOCUS, timeout=5000)
+                        except Exception:  # noqa: BLE001
+                            pass
                         if "/login" in page.url and pg.get("auth", True):
                             failures.append({"where": label, "rule": "page-not-reached", "impact": "critical", "detail": f"redirected to {page.url}"})
                             continue

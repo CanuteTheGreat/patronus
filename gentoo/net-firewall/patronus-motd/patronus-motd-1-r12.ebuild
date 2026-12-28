@@ -21,6 +21,9 @@ KEYWORDS="amd64 arm64 riscv"
 # ship it, so every box updated with `emerge @world` booted with live-netfix.service failed and the console menu dead (ImportError: cannot import
 # name 'netlayout'). Found by ci/upgrade-path (previous published nightly -> @world); test_patronus_netfix.py now checks that every liveinst module
 # the shipped files import is shipped too.
+# -r12 also ships initsys.py: consolemenu.py imports it (the Horcrux sync of 2026-12-19) and -r11 did not, so netfix (live-netfix.service, and the
+# postinst run below) died with "cannot import name 'initsys' from 'liveinst'" on a box installed from an image older than that sync (run 65727). The
+# test now computes the import closure of the shipped files; the only module it may leave to the image is system.py (always there, it is the installer).
 RDEPEND="net-misc/openssh sys-apps/coreutils sys-apps/gawk sys-apps/iproute2"
 
 src_install() {
@@ -40,7 +43,7 @@ src_install() {
 	# /etc/motd is never emptied on a systemd full-tier system (installed-firstrun issue-live-and-motd-empty).
 	# network safety net + console menu (see -r3 above); the installer's other modules stay as the image shipped them
 	insinto /usr/lib/live-installer/liveinst
-	doins "${FILESDIR}"/net/netdiag.py "${FILESDIR}"/net/netfix.py "${FILESDIR}"/net/netlayout.py "${FILESDIR}"/net/consolemenu.py
+	doins "${FILESDIR}"/net/netdiag.py "${FILESDIR}"/net/netfix.py "${FILESDIR}"/net/netlayout.py "${FILESDIR}"/net/initsys.py "${FILESDIR}"/net/consolemenu.py
 	newinitd "${FILESDIR}/net/live-netfix.initd" live-netfix
 	insinto /usr/lib/systemd/system
 	doins "${FILESDIR}/net/live-netfix.service"
