@@ -48,5 +48,9 @@ if [ -n "$hits" ]; then
   echo "$hits"
   bad "direct rc-service/rc-update/systemctl use outside patronus_core::service (see docs/design/init-parity.md)"
 fi
+# 4. an HA member's WAN client never speaks before the WAN gate's closed egress table exists (a provider binds its lease to the first
+#    MAC it hears: bench series 69). Both init systems order the DHCP client after the gate; a gate that is not installed is ignored.
+grep -Eq '^After=.*patronus-ha-gate\.service' "$F/patronus-dhcpc@.service" || bad "patronus-dhcpc@.service must be ordered After=patronus-ha-gate.service"
+grep -Eq '^[[:space:]]*after .*patronus-ha-gate' "$F/patronus-dhcpc.initd" || bad "patronus-dhcpc.initd must say 'after patronus-ha-gate'"
 [ $rc -eq 0 ] && echo "[init-parity] ok"
 exit $rc
