@@ -54,6 +54,9 @@ pub fn vmac_ifname(vrid: u8, v6: bool) -> String {
     format!("hav{}_{}", if v6 { 6 } else { 4 }, vrid)
 }
 
+/// keepalived `preempt_delay`: seconds after its start before a preempting member takes the master role back.
+pub const PREEMPT_DELAY_S: u32 = 30;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Params {
     /// the real LAN NIC (adverts leave from it with the member's own MAC)
@@ -136,6 +139,10 @@ pub fn render_keepalived(p: &Params) -> Result<String, String> {
         ));
         if !p.preempt {
             o.push_str("    nopreempt\n");
+        } else {
+            // a member that comes back (restart, respawn after a kill) waits before it takes the role back from a master that
+            // took over meanwhile: no second hand-over in the middle of the first one (bench s13 idx 28)
+            o.push_str(&format!("    preempt_delay {PREEMPT_DELAY_S}\n"));
         }
         if v6 {
             o.push_str("    native_ipv6\n");
@@ -778,6 +785,23 @@ mod tests {
             router_id: "rtr-a".into(),
             notify_script: "/usr/libexec/patronus/ha-v2-notify".into(),
         }
+    }
+
+    #[test]
+    fn a_preempting_member_waits_before_it_takes_the_role_back() {
+        let mut p = params();
+        p.preempt = true;
+        let c = render_keepalived(&p).unwrap();
+        assert_eq!(
+            c.matches(&format!("preempt_delay {PREEMPT_DELAY_S}"))
+                .count(),
+            2,
+            "{c}"
+        );
+        assert!(!c.contains("nopreempt"));
+        p.preempt = false;
+        let c = render_keepalived(&p).unwrap();
+        assert!(c.contains("nopreempt") && !c.contains("preempt_delay"));
     }
 
     #[test]

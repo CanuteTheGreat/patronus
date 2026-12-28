@@ -20,7 +20,7 @@ use std::net::UdpSocket;
 use std::os::fd::RawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -29,6 +29,11 @@ static STOP: AtomicBool = AtomicBool::new(false);
 extern "C" fn on_term(_: libc::c_int) {
     STOP.store(true, Ordering::SeqCst);
 }
+
+/// How long a respawned gate (owner marker found at start) ignores `want`.
+pub const RESPAWN_HOLD_MS: u64 = 3000;
+// longer than the supervisor needs to notice a dead keepalived (1 s) and write want=0
+const _: () = assert!(RESPAWN_HOLD_MS >= 2000);
 
 pub fn mono_ms() -> u64 {
     let mut ts = libc::timespec {
@@ -243,7 +248,19 @@ fn drain_frames(fd: RawFd, secret: &str, out: &mut Vec<Seen>) -> Result<(), Stri
     let mut buf = vec![0u8; 2048];
     for _ in 0..10_000 {
         // SAFETY: recv into our own buffer
-        let n = unsafe { libc::recv(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len(), 0) };
+        // SAFETY: sockaddr_ll is plain data; recvfrom fills it
+        let mut sll: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
+        let mut sl = std::mem::size_of::<libc::sockaddr_ll>() as libc::socklen_t;
+        let n = unsafe {
+            libc::recvfrom(
+                fd,
+                buf.as_mut_ptr() as *mut libc::c_void,
+                buf.len(),
+                0,
+                &mut sll as *mut _ as *mut libc::sockaddr,
+                &mut sl,
+            )
+        };
         if n < 0 {
             let e = std::io::Error::last_os_error();
             return match e.kind() {
@@ -261,10 +278,43 @@ fn drain_frames(fd: RawFd, secret: &str, out: &mut Vec<Seen>) -> Result<(), Stri
                 out.push(Seen::Beacon(b));
             }
         } else {
+            // what exactly counted as "the shared MAC speaks"? (bench s13 idx 28: a double owner nobody could attribute)
+            // At most one line per second.
+            static LAST_LOG_MS: AtomicU64 = AtomicU64::new(0);
+            let now = mono_ms();
+            if now.saturating_sub(LAST_LOG_MS.load(Ordering::Relaxed)) >= 1000 {
+                LAST_LOG_MS.store(now, Ordering::Relaxed);
+                log(&format!(
+                    "shared-MAC frame seen: {}",
+                    describe_frame(f, sll.sll_pkttype)
+                ));
+            }
             out.push(Seen::SharedData);
         }
     }
     Ok(())
+}
+
+/// One line about a frame: src, dst, ethertype, how it reached us (`pkttype`: 0 host, 1 broadcast, 2 multicast, 3 other host, 4 outgoing).
+pub fn describe_frame(f: &[u8], pkttype: u8) -> String {
+    if f.len() < 14 {
+        return format!("short frame ({} bytes)", f.len());
+    }
+    let kind = match pkttype {
+        0 => "host",
+        1 => "broadcast",
+        2 => "multicast",
+        3 => "otherhost",
+        4 => "outgoing",
+        _ => "?",
+    };
+    format!(
+        "src={} dst={} ethertype=0x{:04x} len={} pkttype={kind}",
+        mac_str(f[6..12].try_into().unwrap()),
+        mac_str(f[0..6].try_into().unwrap()),
+        u16::from_be_bytes([f[12], f[13]]),
+        f.len()
+    )
 }
 
 fn rx_packets(wan: &str) -> u64 {
@@ -428,6 +478,11 @@ pub fn serve(run: Run) -> Result<(), String> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(1);
+    // A gate that finds an owner marker was killed while it owned the WAN: the `want` it finds may be that of the dead life
+    // (keepalived died with it, the supervisor has not written 0 yet). Ignore `want` for a moment so that the answer is
+    // the current one, then do the full listen and probe like any take-over.
+    let respawn_hold_until =
+        (persisted.phase == crate::ha_fence::Phase::Owner).then(|| mono_ms() + RESPAWN_HOLD_MS);
     let mut gate = Gate::new(run.cfg.clone(), persisted, mono_ms());
     // an owner marker found at boot is a previous life; write what we start as
     write_atomic(&run.state_file, &gate.st.render());
@@ -569,7 +624,8 @@ pub fn serve(run: Run) -> Result<(), String> {
                 last_rx = rxp;
             }
             let inp = Inputs {
-                want: read_flag(&run.ctl, "want", false),
+                want: read_flag(&run.ctl, "want", false)
+                    && respawn_hold_until.is_none_or(|t| mono_ms() >= t),
                 carrier: carrier(&run.wan),
                 local_fault: read_flag(&run.ctl, "fault", false),
                 provider_up: read_flag(&run.ctl, "provider", true),
@@ -626,4 +682,23 @@ fn send_beacon(fd: RawFd, run: &Run, kind: Kind, epoch: u64, seq: &mut u64) -> R
         return Err(format!("beacon send: {}", std::io::Error::last_os_error()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_is_described_with_how_it_reached_us() {
+        let mut f = vec![0u8; 20];
+        f[0..6].copy_from_slice(&[0x33, 0x33, 0, 0, 0, 2]);
+        f[6..12].copy_from_slice(&[0xaa, 1, 0x99, 0x8b, 0x4c, 0x6f]);
+        f[12..14].copy_from_slice(&0x86ddu16.to_be_bytes());
+        let d = describe_frame(&f, 2);
+        assert_eq!(
+            d,
+            "src=aa:01:99:8b:4c:6f dst=33:33:00:00:00:02 ethertype=0x86dd len=20 pkttype=multicast"
+        );
+        assert!(describe_frame(&f[..5], 0).starts_with("short frame"));
+    }
 }
