@@ -190,7 +190,11 @@ pub fn v2_held(name: &str, master: bool) -> bool {
 pub fn v2_is_master(env: &LanEnv) -> bool {
     std::fs::read_to_string(env.path(STATE_FILE))
         .ok()
-        .and_then(|s| s.split_whitespace().next().map(|w| w.eq_ignore_ascii_case("master")))
+        .and_then(|s| {
+            s.split_whitespace()
+                .next()
+                .map(|w| w.eq_ignore_ascii_case("master"))
+        })
         .unwrap_or(false)
 }
 
@@ -991,7 +995,15 @@ mod v2_warm_tests {
             assert_eq!(v2_held(name, false), owner_only, "{name} on a v2 standby");
             assert!(!v2_held(name, true), "{name} on a v2 owner");
         }
-        for name in ["dhcp", "dns", "wireguard", "ipsec", "frr", "guest", "sysctl"] {
+        for name in [
+            "dhcp",
+            "dns",
+            "wireguard",
+            "ipsec",
+            "frr",
+            "guest",
+            "sysctl",
+        ] {
             assert!(!v2_held(name, false), "{name} must run warm");
         }
     }

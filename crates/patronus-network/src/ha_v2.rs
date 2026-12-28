@@ -546,7 +546,10 @@ mod tests {
         let ifs = vec!["rtr-lan".to_string(), "rtr-opt1".to_string()];
         let vips = vec![("rtr-lan".to_string(), 7), ("other".to_string(), 9)];
         assert_eq!(no_dhcp_nics(&ifs, &vips), ["rtr-lan"]);
-        assert!(no_dhcp_nics(&ifs, &[]).is_empty(), "no identity, nothing changes");
+        assert!(
+            no_dhcp_nics(&ifs, &[]).is_empty(),
+            "no identity, nothing changes"
+        );
     }
 
     fn vip(addr: &str, dev: &str, vrid: u8) -> ResolvedVip {
