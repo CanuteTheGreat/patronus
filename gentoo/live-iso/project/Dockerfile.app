@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/cache/target,sharing=locked --mount=type=cache,ta
     P=/out/usr/share/patronus-image; mkdir -p $P/payload/bin $P/payload/files $P/repo/net-firewall/patronus; \
     cp /cache/target/release/patronus-cli /cache/target/release/patronus-web /cache/target/release/patronus-install $P/payload/bin/; \
     python3 gentoo/live-iso/common/check-cpu-baseline.py $P/payload/bin/patronus-cli $P/payload/bin/patronus-web $P/payload/bin/patronus-install; \
-    ver=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1); [ -n "$ver" ]; \
+    ver=$(python3 -I ci/portage-version.py cargo-version); [ -n "$ver" ]; \
     bash -c '. ci/buildinfo.sh; pb_release_lines /src' > $P/payload/buildinfo; \
     cp -a gentoo/net-firewall/patronus/files/. $P/payload/files/; \
     cp -a gentoo/acct-group gentoo/acct-user gentoo/sec-keys $P/repo/; \

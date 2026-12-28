@@ -27,7 +27,7 @@ RELTAG=${RELTAG:-daily}
 # paths whose change changes the shipped product
 PRODUCT_PATHS=(crates Cargo.toml Cargo.lock gentoo/net-firewall gentoo/net-misc gentoo/acct-user gentoo/acct-group gentoo/sec-keys gentoo/live-iso/project)
 
-ver() { sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1; }
+ver() { python3 -I ci/portage-version.py cargo-version; }   # X.Y.Z, or a refusal: never a version that makes a name Portage refuses
 overlay_fetch() { # prints the overlay tip commit (empty when the repository is unreachable)
   git fetch -q --depth 1 "$OV_URI" main 2>/dev/null && git rev-parse FETCH_HEAD || true
 }

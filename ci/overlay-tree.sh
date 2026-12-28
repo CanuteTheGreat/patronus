@@ -46,7 +46,7 @@ if [ -n "${OVERLAY_REMOTE_REF:-}" ]; then
 fi
 # image-build aliases for the days that have none yet (the workspace version is the version an image built today carries)
 . ci/overlay-aliases-index.sh
-ver=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+ver=$(python3 -I ci/portage-version.py cargo-version)
 [ -n "$ver" ] || { echo "overlay-tree: no workspace version in Cargo.toml" >&2; exit 1; }
 overlay_add_aliases "$ver"
 git write-tree

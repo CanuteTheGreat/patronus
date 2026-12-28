@@ -1,0 +1,4 @@
+# lane: lint ebuild names Portage accepts, and no script makes one out of the workspace version by itself
+set -eu
+python3 -I ci/check-ebuild-names.py gentoo
+python3 ci/test-portage-version.py

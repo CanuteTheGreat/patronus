@@ -9,7 +9,7 @@ fail() { echo "FAIL overlay-resolves: $*"; fails=$((fails + 1)); }
 # What Portage prints when it cannot resolve. The world-file report is the one that matters for an installed system: "Problems have been
 # detected with your world file ... Ebuilds for the following packages are either all masked or don't exist: net-firewall/patronus" ends a
 # plain `emerge -uUND @world` with "@world requires manual package resolution" in ci/upgrade-path (run 63170) and exits 0 under --pretend.
-PROBLEM_RE='Problem resolving|unmet requirements|REQUIRED_USE|masked by|conflict|Multiple package instances|Problems have been detected|masked or don.t exist|changes are necessary|manual package resolution'
+PROBLEM_RE='Problem resolving|unmet requirements|REQUIRED_USE|masked by|conflict|Multiple package instances|Problems have been detected|masked or don.t exist|changes are necessary|manual package resolution|Invalid ebuild( name)?'
 
 [ -d /var/db/repos/gentoo/profiles ] || [ -d /var/db/repos/gentoo/metadata ] || { echo "SKIP overlay-resolves: no Portage tree in this image"; exit 0; }
 export FEATURES="-sandbox -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox"
@@ -35,6 +35,33 @@ if [ ! -d $SRC/overlay ]; then
   python3 -I $SRC/ci/overlay-aliases.py write "$P" --version 0.2.0 || { echo "FAIL overlay-resolves: cannot generate the image-build aliases"; exit 1; }
 fi
 chmod -R a+rX "$P"   # the files arrive with the owner's umask: Portage's ebuild.sh sources them as the portage user
+# Every package of the overlay, not only the ones a plan touches: Portage PRINTS "Invalid ebuild name" (exit status 0) only for a package it looks at,
+# so a name like patronus-0.2.0-dev_p...ebuild never showed in the plans below (Horcrux 2026-12-28: it reached every machine). Any such line, or any
+# ebuild file Portage does not list, fails.
+SCAN_OUT=$(python3 - "$P" 2>&1 <<'PY'
+import os, sys, portage
+tree = sys.argv[1]
+db = portage.db[portage.root]["porttree"].dbapi
+n = 0
+for cat in sorted(os.listdir(tree)):
+    if cat in ("profiles", "metadata", "eclass", ".git") or not os.path.isdir(os.path.join(tree, cat)):
+        continue
+    for pn in sorted(os.listdir(os.path.join(tree, cat))):
+        d = os.path.join(tree, cat, pn)
+        files = sorted(f for f in os.listdir(d) if f.endswith(".ebuild")) if os.path.isdir(d) else []
+        if not files:
+            continue
+        listed = {portage.versions.cpv_getversion(c) for c in db.cp_list(cat + "/" + pn, mytree=tree)}
+        n += len(files)
+        for f in files:
+            if not f.startswith(pn + "-") or f[len(pn) + 1:-len(".ebuild")] not in listed:
+                print("UNLISTED " + cat + "/" + pn + "/" + f)
+print("SCANNED %d ebuilds" % n)
+PY
+)
+if grep -E -q 'Invalid ebuild|^UNLISTED ' <<<"$SCAN_OUT" || ! grep -E -q 'SCANNED [1-9][0-9]* ebuilds' <<<"$SCAN_OUT"; then
+  fail "the overlay has an ebuild that Portage refuses: $(grep -E -m3 'Invalid ebuild|^UNLISTED |Traceback|Error' <<<"$SCAN_OUT" | tr '\n' ' ')"
+else echo "ok   every ebuild of the overlay is listed by Portage ($(grep -o 'SCANNED.*' <<<"$SCAN_OUT"))"; fi
 # a stub of the product is what "installed" means here: the image template's IUSE ("ha"), an empty install, in a repository that is gone afterwards
 newest=$(ls "$P/net-firewall/patronus" | sed -nE 's/^patronus-(.*_p[0-9]{12})\.ebuild$/\1/p' | sort -V | tail -1)   # the newest published build of the overlay under test
 [ -n "$newest" ] || { echo "FAIL overlay-resolves: the overlay has no published build"; exit 1; }

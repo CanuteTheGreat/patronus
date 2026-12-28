@@ -34,6 +34,9 @@ jobs:
           ref: main
           fetch-depth: 1
 
+      - name: Every ebuild name is one Portage accepts (Horcrux 2026-12-28 "Invalid ebuild name" on every machine, Portage only prints it)
+        run: python3 -I ci/check-ebuild-names.py gentoo
+
       - name: Every ebuild resolves with the image's USE on every track (CI run 61729 hit a plain release ebuild whose default USE could not be satisfied)
         run: python3 -I ci/check-overlay-resolves.py
 
@@ -58,3 +61,31 @@ jobs:
           if [ -n "$remote" ]; then c=$(git commit-tree "$tree" -p "$remote" -m "$msg"); else c=$(git commit-tree "$tree" -m "$msg"); fi
           git push "$OV" "$c:refs/heads/main"
           echo "published $c"
+
+  # Portage only PRINTS "Invalid ebuild name" (exit 0) and only for a package it looks at, and the one job that emerges the overlay like a user
+  # (overlay-resolves-daily.yml) queues for hours on x86. This reads the overlay as machines get it, right after the publish and on every hourly
+  # poll, on the light runner, with the name rules of Portage. Fails on any invalid name.
+  verify-published:
+    name: The published overlay has no invalid ebuild names
+    needs: publish
+    if: ${{ always() }}
+    runs-on: arm64-light  # git + python only; never queue it behind heavy builds
+    container: catthehacker/ubuntu:act-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: ci
+      - name: Clone patronus-overlay as machines get it and check every ebuild name
+        env:
+          OVERLAY_DEPLOY_KEY: ${{ secrets.OVERLAY_DEPLOY_KEY }}
+        run: |
+          set -eu
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$OVERLAY_DEPLOY_KEY" > ~/.ssh/overlay_key && chmod 600 ~/.ssh/overlay_key
+          export GIT_SSH_COMMAND='ssh -i ~/.ssh/overlay_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new'
+          git clone -q --depth 1 git@git.canutethegreat.com:CanuteTheGreat/patronus-overlay.git /tmp/published
+          rm -f ~/.ssh/overlay_key
+          echo "published overlay tip: $(git -C /tmp/published rev-parse --short HEAD)"
+          python3 -I ci/check-ebuild-names.py /tmp/published
