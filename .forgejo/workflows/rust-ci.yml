@@ -629,6 +629,7 @@ jobs:
           #   ci/netlab/ha-sync-test.sh                       lane G phase 2, HA configuration sync
           #   ci/netlab/ha-update-test.sh                     lane G + update policy, automatic update of an HA pair
           #   ci/netlab/ha-sync-v2-test.sh                    lane G, whole-configuration sync v2 + standby self-test (off by default)
+          #   ci/netlab/ha-units-test.sh                       lane G, the HA v2 identity and gate units under the real init (own account, capabilities)
           #   ci/netlab/update-undo-test.sh                   lane G, updates that can be undone: safe swap without ZFS, power cut, self-test
           #   ci/netlab/segmentation-dns-services-test.sh     device segmentation, DNS policy + logs
           while read -r _ init test; do

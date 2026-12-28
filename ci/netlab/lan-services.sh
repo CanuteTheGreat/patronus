@@ -73,6 +73,7 @@ cp "$CLI" "$OUT/patronus-cli"
 cp "$WEB" "$OUT/patronus-web"
 cp "ci/netlab/$TEST" "$OUT/"
 cp gentoo/net-firewall/patronus/files/patronus-{applyd,web,firewall}.{service,initd} "$OUT/"
+cp gentoo/net-firewall/patronus/files/patronus-ha-{identity,gate}.{service,initd} "$OUT/"
 
 COMMON=(--cap-add NET_ADMIN --cap-add NET_RAW --cap-add SYS_ADMIN
         --security-opt apparmor=unconfined --security-opt systempaths=unconfined
