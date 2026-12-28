@@ -20,7 +20,8 @@ curl -fsSL --proto '=https' -o "$work/payload.tar.zst" "$asset"
 tar --zstd -xf "$work/payload.tar.zst" -C "$work/payload-pub"
 [ -d "$work/payload-pub/bin" ] || { d=$(ls -d "$work"/payload-pub/*/ | head -1); mv "$d"/* "$work/payload-pub/"; }
 # this tree's programs
-bash "$here/build-payload.sh" "$repo" "$work/payload-built"
+if [ -n "${POWERCUT_PAYLOAD_BUILT:-}" ]; then cp -a "$POWERCUT_PAYLOAD_BUILT" "$work/payload-built"   # (a hand run that has the build already)
+else bash "$here/build-payload.sh" "$repo" "$work/payload-built"; fi
 docker build -q -t pc-qemu:ci -f "$here/Dockerfile" "$here" >/dev/null
 docker run --rm --name "pc-nightly-$$" --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN --cpus 4 --memory 8g \
   -v "$work":/w -v "$repo":/w/src:ro pc-qemu:ci bash /w/src/ci/powercut/nightly-box.sh "$INIT_MODE" "$fs"
