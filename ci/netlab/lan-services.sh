@@ -77,7 +77,7 @@ cp gentoo/net-firewall/patronus/files/patronus-ha-{identity,gate,link}.{service,
 
 COMMON=(--cap-add NET_ADMIN --cap-add NET_RAW --cap-add SYS_ADMIN
         --security-opt apparmor=unconfined --security-opt systempaths=unconfined
-        --memory 2g --memory-swap 2g --cpus 2 --hostname router)
+        --memory 2g --memory-swap 2g --cpus 2 ${NETLAB_DOCKER_ARGS:-} --hostname router)
 if [ "$INIT" = systemd ]; then
   # systemd needs a writable cgroup2 tree. Keep the container in its own
   # cgroup namespace (never hand it the host's tree) and remount that

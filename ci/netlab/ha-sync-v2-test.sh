@@ -263,6 +263,9 @@ ok "B keeps its own interfaces, ha.* keys, host name and accounts"
 echo "=== 7. generation + hash, and the self-test result the HA page shows"
 has_gen() { api 3 GET /api/ha/sync/selftest >/dev/null && [ "$(jget "d['applied']['generation']")" -ge 1 ] 2>/dev/null; }
 wait_for "B reports a generation" 30 has_gen
+# the generation is recorded BEFORE the self-test of that apply runs: until then the answer says selftest_state=pending (not red)
+st_done() { api 3 GET /api/ha/sync/selftest >/dev/null && [ "$(jget "d['selftest_state']")" != pending ]; }
+wait_for "B's self-test of the applied generation has run" 30 st_done
 want 200 3 GET /api/ha/sync/selftest
 GEN_B=$(jget "d['applied']['generation']")
 [ "$(jget "d['selftest']['ok']")" = True ] || fail "B's self-test is red: $(cat /tmp/api.out)"
@@ -271,8 +274,9 @@ GEN_B=$(jget "d['applied']['generation']")
 want 200 2 GET /api/ha/sync
 GEN_A=$(jget "d['v2']['source_generation']")
 [ "$GEN_B" -le "$GEN_A" ] && [ "$GEN_B" -ge 1 ] || fail "generation: A $GEN_A, B $GEN_B"
-has_peer() { api 2 GET /api/ha/sync >/dev/null && [ "$(jget "d['v2']['peer_selftest']['ok']")" = True ] 2>/dev/null && [ "$(jget "d['v2']['peer_selftest']['hash_match']")" = True ]; }
-wait_for "A shows B's self-test" 30 has_peer
+# A reads B's report on a push and every 60 s: until it has read the one for A's CURRENT hash the state says "behind"
+has_peer() { api 2 GET /api/ha/sync >/dev/null && [ "$(jget "d['v2']['peer_selftest_state']")" = ok ] 2>/dev/null && [ "$(jget "d['v2']['peer_selftest']['hash_match']")" = True ]; }
+wait_for "A shows B's self-test of its current hash" 90 has_peer
 [ "$(jget "d['v2']['peer_selftest']['applied_hash']")" = "$(jget "d['v2']['source_hash']")" ] || fail "B's applied hash is not A's source hash: $(cat /tmp/api.out)"
 ok "B holds generation $GEN_B (A is at $GEN_A), hash equals A's, self-test OK; A shows the same"
 

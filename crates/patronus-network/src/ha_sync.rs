@@ -726,14 +726,54 @@ pub async fn v2_status(store: &ConfigStore) -> Result<Value> {
     let peer: Option<Value> = state_get(store, "peer_selftest")
         .await?
         .and_then(|v| serde_json::from_str(&v).ok());
+    let source_hash = state_get(store, "source_hash").await?;
+    let applied = applied(store).await?;
+    let selftest = last_selftest(store).await?;
     Ok(json!({
         "source_generation": gen,
-        "source_hash": state_get(store, "source_hash").await?,
-        "applied": applied(store).await?,
-        "selftest": last_selftest(store).await?,
+        "source_hash": source_hash,
+        "applied": applied,
+        "selftest": selftest,
+        "selftest_state": selftest_state(applied.as_ref(), selftest.as_ref()),
         "peer_selftest": peer,
+        "peer_selftest_state": peer_selftest_state(peer.as_ref(), gen, source_hash.as_deref()),
         "paused": paused(store).await?,
     }))
+}
+
+/// What the self-test of THIS node says, in words a reader (and a test) can rely on: `none` (nothing applied yet, nothing to test),
+/// `pending` (a configuration was applied and its self-test has not finished: `selftest` is null or still the one of an older
+/// generation: NOT red), `ok` or `red`.
+pub fn selftest_state(applied: Option<&Applied>, st: Option<&SelfTest>) -> &'static str {
+    match (applied, st) {
+        (None, None) => "none",
+        (Some(_), None) => "pending",
+        (Some(a), Some(t)) if t.generation != a.generation => "pending",
+        (_, Some(t)) if t.ok => "ok",
+        (_, Some(_)) => "red",
+    }
+}
+
+/// The same for the peer's report as the source last read it: `unknown` (never read), `behind` (the report is about an older
+/// generation or hash than the source holds now: read it again, it says nothing about the current configuration), `ok` or `red`.
+pub fn peer_selftest_state(
+    peer: Option<&Value>,
+    source_gen: i64,
+    source_hash: Option<&str>,
+) -> &'static str {
+    let Some(p) = peer else {
+        return "unknown";
+    };
+    let gen = p["generation"].as_i64().unwrap_or(-1);
+    let hash = p["applied_hash"].as_str().unwrap_or_default();
+    if gen != source_gen || source_hash.is_none_or(|h| h != hash) {
+        return "behind";
+    }
+    if p["ok"] == true {
+        "ok"
+    } else {
+        "red"
+    }
 }
 
 #[cfg(test)]
@@ -747,6 +787,55 @@ mod tests {
     }
 
     const PIN: &str = "sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
+    #[tokio::test]
+    async fn a_selftest_that_has_not_run_is_pending_not_red() {
+        let a = Applied {
+            generation: 3,
+            hash: "h".into(),
+            schema: 2,
+            at: 1,
+        };
+        let t = |generation, ok| SelfTest {
+            ts: 5,
+            trigger: "apply".into(),
+            generation,
+            applied_hash: "h".into(),
+            local_hash: "h".into(),
+            hash_match: ok,
+            schema: 2,
+            version: "x".into(),
+            ok,
+            checks: vec![],
+        };
+        assert_eq!(selftest_state(None, None), "none");
+        assert_eq!(selftest_state(Some(&a), None), "pending");
+        assert_eq!(
+            selftest_state(Some(&a), Some(&t(2, true))),
+            "pending",
+            "the report of an older generation"
+        );
+        assert_eq!(selftest_state(Some(&a), Some(&t(3, true))), "ok");
+        assert_eq!(selftest_state(Some(&a), Some(&t(3, false))), "red");
+        let p = |g: i64, h: &str, ok: bool| json!({"generation": g, "applied_hash": h, "ok": ok});
+        assert_eq!(peer_selftest_state(None, 3, Some("h")), "unknown");
+        assert_eq!(
+            peer_selftest_state(Some(&p(2, "h0", true)), 3, Some("h")),
+            "behind"
+        );
+        assert_eq!(
+            peer_selftest_state(Some(&p(3, "h", true)), 3, Some("h")),
+            "ok"
+        );
+        assert_eq!(
+            peer_selftest_state(Some(&p(3, "h", false)), 3, Some("h")),
+            "red"
+        );
+        assert_eq!(
+            peer_selftest_state(Some(&p(3, "h", true)), 3, None),
+            "behind"
+        );
+    }
 
     #[tokio::test]
     async fn a_passive_standby_is_never_a_sync_source() {
