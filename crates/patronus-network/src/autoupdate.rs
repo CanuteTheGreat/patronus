@@ -1963,7 +1963,9 @@ impl<'a> Engine<'a> {
         if dir.join(".git").exists() {
             let _ = std::fs::remove_dir_all(&aside);
             if std::fs::rename(&dir, &aside).is_ok() {
-                self.say(&format!("the overlay checkout is damaged ({last}): fetching it again"));
+                self.say(&format!(
+                    "the overlay checkout is damaged ({last}): fetching it again"
+                ));
                 let o = self.runner.run(
                     &["emaint", "sync", "-r", REPO_NAME],
                     &RunOpts {
@@ -2389,7 +2391,9 @@ impl<'a> Engine<'a> {
                     .join(", ")
             );
             let before = j.health_before.clone();
-            return self.roll_back(j, &before, &why, regs, in_pair, hc, true).await;
+            return self
+                .roll_back(j, &before, &why, regs, in_pair, hc, true)
+                .await;
         }
         // Patronus itself is fine. Other packages next (In-series and All; None never gets here).
         self.start_trial(j);
@@ -2636,7 +2640,9 @@ impl<'a> Engine<'a> {
                     did.push(m);
                     restored = true;
                 }
-                Err(e) => self.say(&format!("the kept files could not be used ({e}); asking Portage")),
+                Err(e) => self.say(&format!(
+                    "the kept files could not be used ({e}); asking Portage"
+                )),
             }
         }
         if !restored {
@@ -2649,7 +2655,8 @@ impl<'a> Engine<'a> {
                 .unwrap_or_else(|| self.paths.rollback_dir());
             // The way back is OLDER than what is installed: the floor (and a channel that hides daily builds) would make
             // Portage refuse it ("masked by: package.mask"). The one version is unmasked for the length of the merge.
-            let unmasked = crate::update_channel::rollback_unmask_write(&self.portage, &j.from).is_ok();
+            let unmasked =
+                crate::update_channel::rollback_unmask_write(&self.portage, &j.from).is_ok();
             let o = self.runner.run(
                 &[
                     "emerge",
@@ -2840,7 +2847,11 @@ fi
 "$BIN" autoupdate recover --boot
 "#
         );
-        put("/var/lib/patronus/autoupdate/boot-recover.sh", &script, 0o755);
+        put(
+            "/var/lib/patronus/autoupdate/boot-recover.sh",
+            &script,
+            0o755,
+        );
         let secs = env_num("PATRONUS_AU_TRIAL_SECS", 900u64);
         let watch = format!(
             r#"#!/bin/sh
@@ -2851,7 +2862,11 @@ sleep {secs}
 exit 0
 "#
         );
-        put("/var/lib/patronus/autoupdate/trial-watchdog.sh", &watch, 0o755);
+        put(
+            "/var/lib/patronus/autoupdate/trial-watchdog.sh",
+            &watch,
+            0o755,
+        );
         if root.join("run/systemd/system").exists() {
             put(
                 "/etc/systemd/system/patronus-update-recover.service",
@@ -2904,7 +2919,10 @@ exit 0
                 ),
                 0o755,
             );
-            for (svc, lvl) in [("patronus-update-recover", "boot"), ("patronus-update-confirm", "default")] {
+            for (svc, lvl) in [
+                ("patronus-update-recover", "boot"),
+                ("patronus-update-confirm", "default"),
+            ] {
                 let d = root.join(format!("etc/runlevels/{lvl}"));
                 let _ = std::fs::create_dir_all(&d);
                 let link = d.join(svc);
@@ -2962,15 +2980,22 @@ exit 0
         let mut list = String::new();
         let mut n = 0;
         for l in text.lines() {
-            let Some(rest) = l.strip_prefix("obj ") else { continue };
+            let Some(rest) = l.strip_prefix("obj ") else {
+                continue;
+            };
             // obj <path> <md5> <mtime>; the path may hold spaces
             let mut it = rest.rsplitn(3, ' ');
             let (_mtime, md5, path) = (it.next(), it.next(), it.next());
-            let (Some(md5), Some(path)) = (md5, path) else { continue };
+            let (Some(md5), Some(path)) = (md5, path) else {
+                continue;
+            };
             if path.starts_with("/etc/") {
                 continue;
             }
-            list.push_str(&format!("{md5}  {}\n", self.paths.root.join(path.trim_start_matches('/')).display()));
+            list.push_str(&format!(
+                "{md5}  {}\n",
+                self.paths.root.join(path.trim_start_matches('/')).display()
+            ));
             n += 1;
         }
         if n == 0 {
@@ -3067,7 +3092,8 @@ exit 0
         let in_pair = self.ha.view(&self.store).await.configured;
         let before = j.health_before.clone();
         let why = format!("{why}");
-        self.roll_back(&mut j, &before, &why, regs, in_pair, &hc, true).await
+        self.roll_back(&mut j, &before, &why, regs, in_pair, &hc, true)
+            .await
     }
 
     /// `patronus autoupdate confirm`, after the Patronus services have started: measure as the update did; healthy = the trial
@@ -3090,7 +3116,9 @@ exit 0
         let need = if self.tune.health_gap.is_zero() {
             1
         } else {
-            env_num("PATRONUS_AU_SETTLE_SECS", 90u64).div_ceil(gap).max(1)
+            env_num("PATRONUS_AU_SETTLE_SECS", 90u64)
+                .div_ceil(gap)
+                .max(1)
         };
         let mut good = 0u64;
         let mut regs;
@@ -3115,7 +3143,10 @@ exit 0
             let why = format!(
                 "after the restart {} is worse than before the update: {}",
                 t.journal.to,
-                regs.iter().map(|r| r.what.as_str()).collect::<Vec<_>>().join(", ")
+                regs.iter()
+                    .map(|r| r.what.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             );
             let _ = std::fs::remove_file(self.paths.trial());
             self.take_back(t.journal.clone(), &why, regs).await
@@ -3133,7 +3164,9 @@ exit 0
         // leave the record and empty or short programs (the files were never flushed)
         if plan == Recovery::Verify && !j.files.is_empty() {
             if let Some(bad) = self.package_damage(&j.to) {
-                plan = Recovery::RollBack(format!("the files of the new version are not whole ({bad})"));
+                plan = Recovery::RollBack(format!(
+                    "the files of the new version are not whole ({bad})"
+                ));
             }
         }
         self.say(&format!(
@@ -3188,12 +3221,17 @@ exit 0
                 // merged stays, a package that was cut in its merge is merged again); the next run would say "up to date"
                 // and leave them half done
                 self.say("finishing the update of the other packages that a power cut interrupted");
-                let off = std::fs::metadata(&self.paths.emerge_log).map(|m| m.len()).unwrap_or(0);
+                let off = std::fs::metadata(&self.paths.emerge_log)
+                    .map(|m| m.len())
+                    .unwrap_or(0);
                 let o = self.world_emerge();
                 let merged = merged_since(&self.paths.emerge_log, off);
                 let mut note = String::new();
                 if !o.ok() {
-                    note = format!(" The other packages are still not all updated ({}).", o.tail(2));
+                    note = format!(
+                        " The other packages are still not all updated ({}).",
+                        o.tail(2)
+                    );
                 } else if !merged.is_empty() {
                     let _ = self.restart_services();
                 }
@@ -3201,7 +3239,11 @@ exit 0
                     .unwrap_or_default()
                     .trim()
                     .to_string();
-                let reasons = reboot_reasons(&merged, &running, newest_kernel(&self.paths.modules).as_deref());
+                let reasons = reboot_reasons(
+                    &merged,
+                    &running,
+                    newest_kernel(&self.paths.modules).as_deref(),
+                );
                 add_reboot_reasons(&self.paths, &reasons);
                 Journal::clear(&self.paths);
                 let msg = format!(
@@ -4700,7 +4742,10 @@ mod tests {
         std::fs::create_dir_all(&rb).unwrap();
         std::fs::write(rb.join("patronus-0.3.1-1.gpkg.tar"), "x").unwrap();
         let mut j = jr(Phase::Installing);
-        j.package = rb.join("patronus-0.3.1-1.gpkg.tar").to_string_lossy().into();
+        j.package = rb
+            .join("patronus-0.3.1-1.gpkg.tar")
+            .to_string_lossy()
+            .into();
         j.save(&w.paths).unwrap();
         let f = machine(&w, good());
         let mut e = engine(&w, store, &f, &NoHa, "09:00");
@@ -4721,7 +4766,10 @@ mod tests {
         std::fs::create_dir_all(&rb).unwrap();
         std::fs::write(rb.join("patronus-0.3.1-1.gpkg.tar"), "x").unwrap();
         let mut t = trial_for(&w, TRIAL_STARTS);
-        t.journal.package = rb.join("patronus-0.3.1-1.gpkg.tar").to_string_lossy().into();
+        t.journal.package = rb
+            .join("patronus-0.3.1-1.gpkg.tar")
+            .to_string_lossy()
+            .into();
         write_atomic(&w.paths.trial(), &serde_json::to_string(&t).unwrap()).unwrap();
         let f = machine(&w, good());
         let mut e = engine(&w, store, &f, &NoHa, "09:00");
@@ -4730,30 +4778,52 @@ mod tests {
         assert_eq!(r.result(), Some("rolled-back"), "{}", r.message);
         assert!(!w.paths.trial().exists(), "the trial is over");
         let held = e.store.load_system_config(K_FAILED_VERSION).await.unwrap();
-        assert_eq!(held.as_deref(), Some("0.3.2"), "a version that did not start is not tried again");
-        assert!(!f.called("snapshot"), "nothing is measured or restarted this early");
+        assert_eq!(
+            held.as_deref(),
+            Some("0.3.2"),
+            "a version that did not start is not tried again"
+        );
+        assert!(
+            !f.called("snapshot"),
+            "nothing is measured or restarted this early"
+        );
     }
 
     #[tokio::test]
     async fn the_first_starts_of_a_new_version_are_only_counted() {
         let w = world("0.3.2", &["0.3.1", "0.3.2"]);
         let store = store_for(&w, "all", "stable").await;
-        write_atomic(&w.paths.trial(), &serde_json::to_string(&trial_for(&w, 0)).unwrap()).unwrap();
+        write_atomic(
+            &w.paths.trial(),
+            &serde_json::to_string(&trial_for(&w, 0)).unwrap(),
+        )
+        .unwrap();
         let f = machine(&w, good());
         let mut e = engine(&w, store, &f, &NoHa, "09:00");
         e.clock.epoch = 100;
         let r = e.recover_at_boot().await;
         assert!(r.result().is_none(), "nothing to undo yet");
-        let t: Trial = serde_json::from_str(&std::fs::read_to_string(w.paths.trial()).unwrap()).unwrap();
+        let t: Trial =
+            serde_json::from_str(&std::fs::read_to_string(w.paths.trial()).unwrap()).unwrap();
         assert_eq!(t.boots, 1);
-        assert_eq!(VdbState::read(&w.paths.vdb).installed().unwrap().to_string(), "0.3.2");
+        assert_eq!(
+            VdbState::read(&w.paths.vdb)
+                .installed()
+                .unwrap()
+                .to_string(),
+            "0.3.2"
+        );
     }
 
     #[tokio::test]
     async fn a_healthy_start_confirms_the_new_version() {
         let w = world("0.3.2", &["0.3.1", "0.3.2"]);
         let store = store_for(&w, "all", "stable").await;
-        write_atomic(&w.paths.trial(), &serde_json::to_string(&trial_for(&w, 1)).unwrap()).unwrap();
+        write_atomic(
+            &w.paths.trial(),
+            &serde_json::to_string(&trial_for(&w, 1)).unwrap(),
+        )
+        .unwrap();
         let f = machine(&w, good());
         let mut e = engine(&w, store, &f, &NoHa, "09:00");
         let r = e.confirm_after_boot().await;
@@ -4778,8 +4848,13 @@ mod tests {
         .unwrap();
         std::fs::create_dir_all(&p.state).unwrap();
         let runner = SysRunner::new(p.clone());
-        let store_rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let store = store_rt.block_on(ConfigStore::open(&dir.path().join("c.db"))).unwrap();
+        let store_rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let store = store_rt
+            .block_on(ConfigStore::open(&dir.path().join("c.db")))
+            .unwrap();
         let mut e = Engine::new(store, &runner, &NoHa);
         e.paths = p;
         assert_eq!(e.package_damage("0.3.2"), None);
@@ -4796,7 +4871,10 @@ mod tests {
         let mut e = engine(&w, store, &f, &NoHa, "09:00");
         let r = e.run_once().await;
         assert_eq!(r.result(), Some("updated"), "{}", r.message);
-        assert!(f.called("@world"), "the same update of the other packages runs again");
+        assert!(
+            f.called("@world"),
+            "the same update of the other packages runs again"
+        );
         assert!(Journal::load(&w.paths).is_none());
         // and at start-up nothing of it is done (the services are not up): the hourly run does it
         jr(Phase::World).save(&w.paths).unwrap();
