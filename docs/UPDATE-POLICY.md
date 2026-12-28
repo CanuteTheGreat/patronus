@@ -382,6 +382,35 @@ never flushed, at random moments of a real Portage update in a VM installed from
 ZFS and XFS), and then checks that nobody has to touch the machine (`ci/powercut/README.md`). A small version runs every
 night (`.forgejo/workflows/powercut-nightly.yml`).
 
+### Can `update.safe_swap` become the default?
+
+Not yet. What the real power-cut campaign (December 2026) shows: on OpenRC and systemd, with ZFS and with XFS, 32 plugs pulled per
+combination (128 in all: preparing, merge, post-install, verification, `@world`, shutdown, firmware / boot loader / kernel, first boot),
+each followed by a machine nobody touched that booted, routed, let the web page log in, kept its configuration, sat on the old or the
+new version complete and took the next update; and three bad versions (hangs at boot, boots without network, fails its own self-test)
+each taken back by itself on all four combinations. With the fixes listed in `ci/powercut/README.md`; before them the same campaign
+found nine faults, so the number is a lower bound on what is left, not a proof of none.
+
+What is missing before it is the default:
+
+1. **A published package with the engine.** The proof updates between two builds of this tree served from the test's own signed binary
+   host (no published package has the safe-swap engine yet; the baseline image, Portage, the init systems and the file systems are the
+   published ones). It has to be repeated published-to-published once a release carries the engine; the nightly
+   (`powercut-nightly`) then does it every night.
+2. **A cut in the middle of a store migration.** The updates tested change no database schema. The engine backs the store up and
+   restores it, but a plug pulled while the new version migrates has not been tested for real.
+3. **A kernel or boot loader that does not start.** The bad versions here are a userspace hang and a lost network port; a hang before
+   the first unit is only recovered by a hardware watchdog or the boot loader's fallback entry, neither of which exists on the images.
+4. **The other packages (`@world`)** have no kept files: a failed or cut `@world` update is finished, not undone (only a ZFS boot
+   environment undoes it). A cut there is survived (24 of the 128 cuts are inside it), a bad other package is not rolled back.
+5. **A fresh install.** The engine syncs the Patronus overlay only; the Gentoo tree of a new image is empty until someone runs
+   `emerge --sync`, which the test did before the baseline. Whether a freshly installed machine updates `@world` by itself was not
+   tested.
+6. **An HA pair, a disk that lies about flushes, bit rot**: not covered.
+
+Until 1 to 3 are done, `safe_swap` is right for a machine without ZFS that would otherwise get no automatic update at all, and not
+yet a default for everyone.
+
 ## Rolling back
 
 ### Configuration
