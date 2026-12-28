@@ -2495,6 +2495,7 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------------------------ rollback
 
+    #[allow(clippy::too_many_arguments)]
     async fn roll_back(
         &mut self,
         j: &mut Journal,
@@ -3091,8 +3092,7 @@ exit 0
         let hc = health::cfg_from_store(&self.store).await;
         let in_pair = self.ha.view(&self.store).await.configured;
         let before = j.health_before.clone();
-        let why = format!("{why}");
-        self.roll_back(&mut j, &before, &why, regs, in_pair, &hc, true)
+        self.roll_back(&mut j, &before, why, regs, in_pair, &hc, true)
             .await
     }
 
