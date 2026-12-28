@@ -1379,14 +1379,16 @@
                 else if (el.getAttribute('tabindex') === '0' && el.dataset.scrollFocus !== undefined) el.removeAttribute('tabindex');
                 if (scrolls && !inner) el.dataset.scrollFocus = '';
             });
+            watch.takeRecords();   // our own class changes must not start the next round (it re-ran every 150 ms for ever on a wide table)
         }
         let t;
         const later = () => { clearTimeout(t); t = setTimeout(fix, 150); };
+        const watch = new MutationObserver(later);
         window.addEventListener('load', later);
         window.addEventListener('resize', later);
         // a tab or panel that becomes visible (class/style change, no DOM insertion) needs a re-check too
         document.addEventListener('click', later);
-        new MutationObserver(later).observe(document.querySelector('.content') || document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden']});
+        watch.observe(document.querySelector('.content') || document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden']});
     })();
     </script>
 </body>
