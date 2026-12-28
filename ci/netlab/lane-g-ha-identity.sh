@@ -196,6 +196,8 @@ ok "prepare (identity unit start) closes the gate's want: no stale ownership fro
 # the new owner WATCHES its WAN: it restarts the WAN client until the WAN has an address and a default route (bench idx 23, 28),
 # also when the first restart does not help; it leaves a WAN that has an address alone; BACKUP stops the watcher
 kb="$work/kickbin"; mkdir -p "$kb" /run/patronus
+# the product picks its init backend by what booted the box (patronus_core::service): /run/openrc makes it OpenRC, whose `rc-service` is our fake
+mkdir -p /run/openrc
 cat >"$kb/rc-service" <<KSCR
 #!/bin/sh
 [ "\$1" = -e ] && exit 0
