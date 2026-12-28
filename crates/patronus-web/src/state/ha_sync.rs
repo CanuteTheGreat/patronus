@@ -710,6 +710,7 @@ async fn receive_v2(
                     hash: hash.clone(),
                     schema,
                     at: chrono::Utc::now().timestamp(),
+                    tables: hasync_v2::table_hashes(cfg),
                 },
             )
             .await;

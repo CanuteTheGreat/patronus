@@ -260,6 +260,29 @@ pub fn whole_hash(doc: &Value) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Hash of each non-empty table of a v2 document (what a target keeps so a red self-test can name the tables that changed).
+pub fn table_hashes(doc: &Value) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    if let Some(t) = doc.get("tables").and_then(Value::as_object) {
+        for (n, rows) in t {
+            let rows = rows.as_array().cloned().unwrap_or_default();
+            if rows.is_empty() {
+                continue;
+            }
+            let mut h = Sha256::new();
+            for r in sorted_rows(&rows) {
+                h.update(r.as_bytes());
+                h.update([1]);
+            }
+            out.insert(
+                n.clone(),
+                h.finalize().iter().map(|b| format!("{b:02x}")).collect(),
+            );
+        }
+    }
+    out
+}
+
 /// Names of the tables whose rows differ between two v2 documents (for "differs in: ...").
 pub fn differing_tables(a: &Value, b: &Value) -> Vec<String> {
     let names = |d: &Value| -> Vec<String> {

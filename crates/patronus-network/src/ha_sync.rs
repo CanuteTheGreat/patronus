@@ -478,6 +478,9 @@ pub struct Applied {
     pub hash: String,
     pub schema: i64,
     pub at: i64,
+    /// hash of every table of the received document (so a red self-test says WHICH tables changed); empty for older records
+    #[serde(default)]
+    pub tables: std::collections::BTreeMap<String, String>,
 }
 
 pub async fn applied(store: &ConfigStore) -> Result<Option<Applied>> {
@@ -620,7 +623,8 @@ pub async fn run_selftest(store: &ConfigStore, env: &dyn Env, trigger: &str) -> 
         });
     };
     let held = applied(store).await?;
-    let local = v2::whole_hash(&v2::export_whole(store).await?);
+    let local_doc = v2::export_whole(store).await?;
+    let local = v2::whole_hash(&local_doc);
     let (gen, want, schema) = held
         .as_ref()
         .map(|a| (a.generation, a.hash.clone(), a.schema))
@@ -633,10 +637,26 @@ pub async fn run_selftest(store: &ConfigStore, env: &dyn Env, trigger: &str) -> 
         match (&held, hash_match) {
             (None, _) => "no configuration has been received from the owner yet".into(),
             (Some(a), true) => format!("identical to the owner's generation {}", a.generation),
-            (Some(a), false) => format!(
-                "differs from what was received at generation {}: the configuration here was changed after it was applied",
-                a.generation
-            ),
+            (Some(a), false) => {
+                let mine = v2::table_hashes(&local_doc);
+                let mut t: Vec<&str> = mine
+                    .keys()
+                    .chain(a.tables.keys())
+                    .filter(|k| mine.get(*k) != a.tables.get(*k))
+                    .map(String::as_str)
+                    .collect();
+                t.sort_unstable();
+                t.dedup();
+                format!(
+                    "differs from what was received at generation {}: the configuration here was changed after it was applied{}",
+                    a.generation,
+                    if t.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" (tables: {})", t.join(", "))
+                    }
+                )
+            }
         },
     );
     add(
@@ -795,6 +815,7 @@ mod tests {
             hash: "h".into(),
             schema: 2,
             at: 1,
+            tables: Default::default(),
         };
         let t = |generation, ok| SelfTest {
             ts: 5,
@@ -1044,6 +1065,7 @@ mod tests {
             hash: "x".into(),
             schema: 2,
             at: 1,
+            tables: Default::default(),
         };
         assert!(generation_verdict(Some(&held), 7).is_ok());
         assert!(generation_verdict(Some(&held), 8).is_ok());
@@ -1075,6 +1097,7 @@ mod tests {
                 hash: h.clone(),
                 schema: 2,
                 at: now(),
+                tables: Default::default(),
             },
         )
         .await
@@ -1102,6 +1125,7 @@ mod tests {
                 hash: v2::whole_hash(&v2::export_whole(&s).await.unwrap()),
                 schema: 2,
                 at: now(),
+                tables: Default::default(),
             },
         )
         .await
@@ -1124,6 +1148,7 @@ mod tests {
                 hash: h,
                 schema: 2,
                 at: now(),
+                tables: Default::default(),
             },
         )
         .await
