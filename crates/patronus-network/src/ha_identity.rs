@@ -324,7 +324,7 @@ pub fn render_notify(p: &Params) -> String {
     o.push_str("umask 022\nSTATE=\"$1\"\nmkdir -p /run/patronus\n");
     o.push_str("printf '%s %s %s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n");
     // the state file the warm standby reads (ha_standby::v2_is_master): owner-only publishers (DDNS, UPnP) follow it
-    o.push_str("U=$(printf '%s' \"$STATE\" | tr a-z A-Z)\nprintf '%s %s\\n' \"$U\" \"$(date +%s)\" > /run/patronus/ha-state.tmp 2>/dev/null && mv /run/patronus/ha-state.tmp /run/patronus/ha-state 2>/dev/null\n");
+    o.push_str("U=$(printf '%s' \"$STATE\" | tr a-z A-Z)\nHS=${PATRONUS_HA_STATE:-/run/patronus/ha-state}\nprintf '%s %s\\n' \"$U\" \"$(date +%s)\" > \"$HS.tmp\" 2>/dev/null && mv \"$HS.tmp\" \"$HS\" 2>/dev/null\n");
     // the WAN gate (ha_gate_run) is told what VRRP says; it alone decides whether the WAN may open (design-v2.md 2.2.E)
     o.push_str(&format!(
         "GATE=${{PATRONUS_HA_GATE_CTL:-{GATE_CTL}}}\nif [ -d \"$GATE\" ]; then\n    case \"$STATE\" in master) W=1 ;; *) W=0 ;; esac\n    printf '%s\\n' \"$W\" > \"$GATE/want.tmp\" && chmod 0644 \"$GATE/want.tmp\" && mv \"$GATE/want.tmp\" \"$GATE/want\"\nfi\n"

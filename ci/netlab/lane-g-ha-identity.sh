@@ -108,7 +108,7 @@ owner_count() {
 }
 # keepalived 2.3.4 (the CI image) enters FAULT for good when it starts while the only link-local is still tentative
 ll_ready() { local o; o=$(N "$1" ip -6 addr show dev $BASE scope link 2>/dev/null) || return 1; [[ -n $o && $o != *tentative* ]]; }
-start_member() { wait_for 10 ll_ready "$1" || fail "$1: no usable link-local on $BASE (DAD did not finish)"; N "$1" keepalived -n -l -P -f "$work/ka-$1.conf" -p "$work/ka-$1.pid" -r "$work/ka-$1.vrrp" -b "$work/ka-$1.bfd" -c "$work/ka-$1.chk" >"$work/ka-$1.log" 2>&1 & }
+start_member() { wait_for 10 ll_ready "$1" || fail "$1: no usable link-local on $BASE (DAD did not finish)"; PATRONUS_HA_STATE="$work/state-$1" N "$1" keepalived -n -l -P -f "$work/ka-$1.conf" -p "$work/ka-$1.pid" -r "$work/ka-$1.vrrp" -b "$work/ka-$1.bfd" -c "$work/ka-$1.chk" >"$work/ka-$1.log" 2>&1 & }
 start_radvd() {
     wait_for 10 has_link "$1" hav6_$VRID || fail "$1: no hav6_$VRID"
     N "$1" radvd -n -u root -C "$work/radvd-$1.conf" -p "$work/radvd-$1.pid" >"$work/radvd-$1.log" 2>&1 &
@@ -324,15 +324,40 @@ write_dnsmasq() { # MEMBER [authoritative|plain] [nic-serves|nic-silent]
         echo "dhcp-range=set:p1,10.77.0.100,10.77.0.150,255.255.255.0,120"
         echo "dhcp-option=tag:p1,option:router,10.77.0.1"
         echo "dhcp-leasefile=$work/leases-$m"
+        [[ ${SYNC:-0} == 1 ]] && echo "dhcp-hostsdir=$work/hosts-$m"
         echo "pid-file=$work/dm-$m.pid"
     } >"$work/dm-$m.conf"
 }
 start_dnsmasq() {
     rm -f "${work:?}/leases-$1"
+    if [[ ${SYNC:-0} == 1 ]]; then
+        # the sync unit as shipped: its own unprivileged account, no capability at all, no new privileges
+        rm -rf "${work:?}/hosts-$1" "${work:?}/recv-$1"
+        mkdir -p "$work/hosts-$1" "$work/recv-$1"
+        : >"$work/leases-$1"
+        chmod 644 "$work/leases-$1"
+        chown -R $SVC_UID:$SVC_UID "$work/hosts-$1" "$work/recv-$1"
+        printf 'lanlinksecret\n' >"$work/link.secret"
+        chmod 644 "$work/link.secret"
+        local own peer
+        if [[ $1 == a ]]; then own=10.77.0.2 peer=10.77.0.3; else own=10.77.0.3 peer=10.77.0.2; fi
+        cat >"$work/link-$1.args" <<ARGS
+listen=$own:7003
+peer=$peer:7003
+secret_file=$work/link.secret
+leases=$work/leases-$1
+hosts_dir=$work/hosts-$1
+recv=$work/recv-$1
+state=$work/state-$1
+ARGS
+        N "$1" setpriv --reuid=$SVC_UID --regid=$SVC_UID --clear-groups --bounding-set=-all --inh-caps=-all --no-new-privs -- \
+            "$PAT" ha-link "@$work/link-$1.args" >"$work/link-$1.log" 2>&1 &
+        echo $! >"$work/link-$1.spid"
+    fi
     N "$1" dnsmasq -k --conf-file="$work/dm-$1.conf" >"$work/dm-$1.log" 2>&1 &
     echo $! >"$work/dm-$1.spid"
 }
-stop_dnsmasq() { for m in a b; do if [[ -s $work/dm-$m.spid ]]; then kill "$(cat "$work/dm-$m.spid")" 2>/dev/null || true; fi; rm -f "${work:?}/dm-$m.spid"; done; }
+stop_dnsmasq() { for m in a b; do if [[ -s $work/link-$m.spid ]]; then kill "$(cat "$work/link-$m.spid")" 2>/dev/null || true; fi; rm -f "${work:?}/link-$m.spid";  if [[ -s $work/dm-$m.spid ]]; then kill "$(cat "$work/dm-$m.spid")" 2>/dev/null || true; fi; rm -f "${work:?}/dm-$m.spid"; done; }
 cat >"$work/udhcpc.sh" <<'SCR'
 #!/bin/sh
 # busybox/udhcpc script: record every event, apply the address like a real client
@@ -346,6 +371,7 @@ chmod 755 "$work/udhcpc.sh"
 run_case() { # LABEL AUTH-MODE
     local label=$1 auth=$2 ev="$work/events-$1"
     : >"$ev"
+    rm -f "${work:?}/state-a" "${work:?}/state-b"
     write_dnsmasq a "$auth"
     write_dnsmasq b "$auth"
     up_pair
@@ -367,6 +393,12 @@ run_case() { # LABEL AUTH-MODE
     nb=$(grep -c 'BOOTP' "$work/cap-b" || true)
     [[ $nb -eq 0 ]] || { cat "$work/cap-b"; fail "$label: the standby answered DHCP ($nb frames)"; }
     ok "$label: the standby sent no DHCP frame while the owner served the client"
+    if [[ ${SYNC:-0} == 1 ]]; then
+        local mac
+        mac=$(N c cat /sys/class/net/$BASE/address)
+        wait_for 20 grep -qi "$mac,$got" "$work/hosts-b/synced" || { cat "$work/link-a.log" "$work/link-b.log"; ls -l "$work/hosts-b"; fail "$label: the lease of $mac ($got) never reached the standby's reservations"; }
+        ok "$label: the owner's lease reached the standby as a reservation ($mac,$got)"
+    fi
     # the switch, with the client forced to renew (SIGUSR1) every 150 ms across it
     kill -TERM "$(cat "$work/ka-a.pid")"
     cpid=$(pgrep -f 'udhcpc -i lan0' | head -1)
@@ -390,4 +422,17 @@ case $(last_event product) in bound | renew) ok "after the switch the new owner 
 first=$(awk '$2=="bound"{print $3; exit}' "$work/events-product")
 dec=$(awk '$2=="bound"{b=1} b&&$2=="deconfig"{n++} END{print n+0}' "$work/events-product")
 echo "NOTE: renewals across the switch lost the lease $dec time(s) (no lease sync yet); address before: $first, after: $(awk '$2=="bound"||$2=="renew"{ip=$3} END{print ip}' "$work/events-product")"
+# control (no sync) numbers, then the same switch WITH the sync link: the client must keep its address and never lose the lease
+dec_nosync=$dec
+SYNC=1 run_case synced authoritative
+nbs=$(cat "$work/nb-synced")
+[[ $nbs -ge 1 ]] || fail "synced: the new owner answered no DHCP frame after the switch"
+dec_s=$(awk '$2=="bound"{b=1} b&&$2=="deconfig"{n++} END{print n+0}' "$work/events-synced")
+first_s=$(awk '$2=="bound"{print $3; exit}' "$work/events-synced")
+last_s=$(awk '$2=="bound"||$2=="renew"{ip=$3} END{print ip}' "$work/events-synced")
+echo "synced: lease lost $dec_s time(s) at the switch (without the sync link: $dec_nosync); address $first_s -> $last_s"
+[[ $dec_s -eq 0 ]] || { cat "$work/events-synced"; fail "synced: the client lost its lease $dec_s time(s) across the switch"; }
+[[ $first_s == "$last_s" ]] || fail "synced: the address changed across the switch ($first_s -> $last_s)"
+case $(last_event synced) in bound | renew) ok "with lease sync the client kept $first_s across the switch (0 lease losses; control without sync lost it $dec_nosync time(s))" ;; *) fail "synced: the client ended unbound" ;; esac
+[[ $dec_nosync -ge 1 ]] || fail "control: the no-sync run did not lose the lease, so the sync result proves nothing"
 echo "PASS lane-g-ha-identity"
