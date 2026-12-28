@@ -12,6 +12,8 @@
 # Usage: ci/netlab/run.sh [scenario ...]
 #   default: every lane-*.sh, journey-*.sh, failure-*.sh and upgrade-*.sh.
 #   Scenarios source ci/netlab/lib.sh (topology + traffic/kernel assertions).
+# NETLAB_DOCKER_ARGS: extra `docker create` options for the lab container (ci/netlab/repeat-under-load.sh pins it
+# with --cpuset-cpus). Unset in CI.
 # Env passed into the container: NETLAB_POWER_CUTS (rounds of
 # failure-power-cut.sh). PATRONUS_OLD_DIR=<dir with patronus +
 # patronus-web of the previous release> enables the previous-release half of
@@ -92,6 +94,8 @@ cp ci/firewall-rules-page-e2e.py "$OUT/"
 cp ci/revproxy-page-e2e.py "$OUT/"
 # lane J Kea DDNS UI scenario
 cp ci/kea-ddns-page-e2e.py "$OUT/"
+# shared helpers of every Playwright lane script (settle on the page's own requests instead of fixed waits)
+cp ci/e2e_kit.py "$OUT/"
 # lane N plugin settings UI scenario (lane-n-plugin-settings.sh) drives this Playwright script
 cp ci/plugin-settings-e2e.py "$OUT/"
 # lane J NTP UI scenario
@@ -182,7 +186,7 @@ create() {
     --cap-add NET_ADMIN --cap-add NET_RAW --cap-add SYS_ADMIN ${DEVS[@]+"${DEVS[@]}"} "$@" \
     --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
     --ulimit nofile=1073741816:1073741816 \
-    --memory 2g --memory-swap 2g --cpus 2 -w /t "$IMAGE" bash /t/inner.sh >/dev/null
+    --memory 2g --memory-swap 2g --cpus 2 ${NETLAB_DOCKER_ARGS:-} -w /t "$IMAGE" bash /t/inner.sh >/dev/null
 }
 run_container() {
   # a docker create that fails for a moment (daemon busy, a name still being released) used to drop

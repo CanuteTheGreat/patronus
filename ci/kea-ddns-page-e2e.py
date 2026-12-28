@@ -15,12 +15,13 @@ Runs against the shipped patronus-web (see ci/netlab/lane-j-kea-ddns-ui.sh). Che
 
 Usage: BASE_URL=https://192.0.2.1:8443 E2E_USER=admin E2E_PASSWORD=... [E2E_WRITE=1 E2E_LEASE_CMD=...] kea-ddns-page-e2e.py [firefox,chromium]
 """
-import json
 import os
 import subprocess
 import sys
 
 from playwright.sync_api import sync_playwright
+
+import e2e_kit as kit
 
 BASE = os.environ.get("BASE_URL", "https://localhost:8443").rstrip("/")
 USER = os.environ["E2E_USER"]
@@ -29,27 +30,9 @@ WRITE = os.environ.get("E2E_WRITE") == "1"
 LEASE_CMD = os.environ.get("E2E_LEASE_CMD", "")
 LEASE_NAME = os.environ.get("E2E_LEASE_NAME", "")
 
-failures = []
-
-
-def check(name, ok, detail: object = ""):
-    print(("PASS" if ok else "FAIL") + ": " + name + ("" if ok else "  " + str(detail)[:600]), flush=True)
-    if not ok:
-        failures.append(name)
-
-
-def api(page, path, method="GET", body=None):
-    r = page.evaluate(
-        """async ([p, m, b]) => { const r = await fetch(p, {method: m, credentials: 'same-origin',
-             headers: b ? {'content-type': 'application/json'} : {}, body: b ? JSON.stringify(b) : undefined});
-             return {status: r.status, body: await r.text()}; }""",
-        [path, method, body],
-    )
-    try:
-        r["json"] = json.loads(r["body"])
-    except ValueError:
-        r["json"] = None
-    return r
+failures = kit.failures
+check = kit.check
+api = kit.api
 
 
 def status_text(page):
@@ -61,26 +44,25 @@ def no_sideways_scroll(page):
 
 
 def wait_page(page):
-    page.wait_for_selector("#svc-settings-form [name=enabled]", timeout=20000)
-    page.wait_for_selector("#kea-ddns-table", timeout=20000)
+    """The page is ready when its data has arrived: the form, the names table, and no request of the page open."""
+    page.wait_for_selector("#svc-settings-form [name=enabled]")
+    page.wait_for_selector("#kea-ddns-table")
+    kit.settle(page, what="the Kea DDNS page")
 
 
 def run(p, kind):
     browser = getattr(p, kind).launch(headless=True)
-    ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 1000})
+    ctx = kit.new_context(browser, viewport={"width": 1280, "height": 1000})
     page = ctx.new_page()
+    PAGES.append(page)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("dialog", lambda d: d.accept())
     tag = f"[{kind}] "
 
-    page.goto(BASE + "/login")
-    page.fill("#username", USER)
-    page.fill("#password", PASSWORD)
-    page.click("button[type=submit]")
-    page.wait_for_url(lambda u: not u.endswith("/login"), timeout=30000)
+    kit.login(page, BASE, USER, PASSWORD)
 
-    page.goto(BASE + "/svc/kea-ddns")
+    kit.goto(page, BASE + "/svc/kea-ddns")
     wait_page(page)
     link = page.locator('.sidebar-nav a.nav-item[href="/svc/kea-ddns"]')
     check(tag + "the menu has a Kea DDNS entry", link.count() == 1 and link.is_visible(), link.count())
@@ -102,31 +84,34 @@ def run(p, kind):
     for scheme in ["light", "dark"]:
         page.emulate_media(color_scheme=scheme)
         page.set_viewport_size({"width": 390, "height": 844})
-        page.reload()
+        kit.reload(page)
         wait_page(page)
         check(tag + f"phone width, {scheme}: the page does not scroll sideways", no_sideways_scroll(page))
         check(tag + f"phone width, {scheme}: the table sits in a scrollable, labelled region",
               page.locator(".svc-scroll[role=region][aria-label]").count() >= 1, page.locator(".svc-scroll").count())
     page.emulate_media(color_scheme=None)
     page.set_viewport_size({"width": 1280, "height": 1000})
-    page.reload()
+    kit.reload(page)
     wait_page(page)
 
     # refusals are shown on the page, nothing is stored
     page.fill("#svc-settings-form [name=forward_zone]", "bad zone;x")
-    page.click("#svc-settings-form button[type=submit]")
-    page.wait_for_selector("#svc-error", state="visible", timeout=15000)
+    # wait for THE ANSWER of the save (not for a time), then for the page to show it
+    ans = kit.submit_and_answer(page, "#svc-settings-form button[type=submit]", "/api/svc/kea-ddns", "PUT")
+    check(tag + "a bad zone is refused by the router (4xx)", 400 <= ans.status < 500, ans.status)
+    page.wait_for_selector("#svc-error", state="visible")
     msg = page.locator("#svc-error").inner_text()
     check(tag + "a bad zone is refused on the page, with the reason", "Not applied" in msg and "zone" in msg, msg)
     check(tag + "the refused zone was not stored", api(page, "/api/svc/kea-ddns")["json"]["settings"]["forward_zone"] != "bad zone;x")
-    page.reload()
+    kit.reload(page)
     wait_page(page)
     page.fill("#svc-settings-form [name=secret]", "this is not base64!")
-    page.click("#svc-settings-form button[type=submit]")
-    page.wait_for_selector("#svc-error", state="visible", timeout=15000)
+    ans = kit.submit_and_answer(page, "#svc-settings-form button[type=submit]", "/api/svc/kea-ddns", "PUT")
+    check(tag + "a secret that is not base64 is refused by the router (4xx)", 400 <= ans.status < 500, ans.status)
+    page.wait_for_selector("#svc-error", state="visible")
     msg = page.locator("#svc-error").inner_text()
     check(tag + "a secret that is not base64 is refused on the page", "Not applied" in msg and "TSIG" in msg or "secret" in msg.lower() or "base64" in msg, msg)
-    page.reload()
+    kit.reload(page)
     wait_page(page)
 
     if WRITE:
@@ -137,7 +122,7 @@ def run(p, kind):
             "() => /daemon running\\s*yes/i.test(document.getElementById('svc-status').innerText) && /receiver running\\s*yes/i.test(document.getElementById('svc-status').innerText)",
             timeout=60000)
         check(tag + "switched on through the page: the status says D2 and the receiver run", True)
-        page.reload()
+        kit.reload(page)
         wait_page(page)
         sec = page.locator("#svc-settings-form [name=secret]")
         check(tag + "the generated secret is never shown: the field is empty with an 'unchanged' hint",
@@ -146,12 +131,11 @@ def run(p, kind):
         # a setting changes through the page and persists
         page.fill("#svc-settings-form [name=generated_prefix]", "e2ehost")
         page.click("#svc-settings-form button[type=submit]")
-        saved = False
-        for _ in range(40):
-            saved = api(page, "/api/svc/kea-ddns")["json"]["settings"]["generated_prefix"] == "e2ehost"
-            if saved:
-                break
-            page.wait_for_timeout(500)
+        try:
+            saved = kit.wait_until(lambda: api(page, "/api/svc/kea-ddns")["json"]["settings"]["generated_prefix"] == "e2ehost",
+                                   "the changed setting to be stored", timeout_s=30)
+        except AssertionError:
+            saved = False
         check(tag + "a changed setting is saved", saved)
         if LEASE_CMD:
             rc = subprocess.run(LEASE_CMD, shell=True, timeout=120).returncode
@@ -159,7 +143,7 @@ def run(p, kind):
             # the receiver publishes its list every few seconds: reload until the name shows
             seen = False
             for _ in range(30):
-                page.reload()
+                kit.reload(page)
                 wait_page(page)
                 if page.locator(f'#kea-ddns-table tr[data-name^="{LEASE_NAME}"]').count() > 0:
                     seen = True
@@ -179,14 +163,16 @@ def run(p, kind):
     browser.close()
 
 
+PAGES = []
+
+
 def main():
     kinds = (sys.argv[1] if len(sys.argv) > 1 else "firefox").split(",")
     with sync_playwright() as p:
         for k in kinds:
             run(p, k)
-    print(("FAILED: " + ", ".join(failures)) if failures else "PASS kea-ddns-page-e2e", flush=True)
-    sys.exit(1 if failures else 0)
+    kit.finish("PASS kea-ddns-page-e2e")
 
 
 if __name__ == "__main__":
-    main()
+    kit.run_main(main, lambda: PAGES)
