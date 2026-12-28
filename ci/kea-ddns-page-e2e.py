@@ -52,7 +52,7 @@ def wait_page(page):
 
 def run(p, kind):
     browser = getattr(p, kind).launch(headless=True)
-    ctx = kit.new_context(browser, viewport={"width": 1280, "height": 1000})
+    ctx = kit.new_context(browser, ignore=r"^GET /api/svc/kea-ddns$", viewport={"width": 1280, "height": 1000})
     page = ctx.new_page()
     PAGES.append(page)
     errors = []

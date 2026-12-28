@@ -328,6 +328,19 @@
         }
         st.appendChild(t);
     }
+    // Kea DDNS: the daemon and the receiver come up after the save has been answered (a small router needs
+    // seconds for it). The status card is read once per load(), so it kept saying "not running" until the
+    // owner reloaded. Refresh only the status card (not the form being edited) while the page is shown.
+    let statusBusy = false;
+    async function refreshStatus() {
+        if (statusBusy || document.hidden || !SCHEMA) return;
+        statusBusy = true;
+        try {
+            const r = await fetch('/api/svc/' + SLUG, {credentials: 'same-origin'});
+            if (r.ok) renderStatus((await r.json()).status);
+        } catch (_) { /* the next tick tries again */ } finally { statusBusy = false; }
+    }
+    if (SLUG === 'kea-ddns') setInterval(refreshStatus, 3000);
     document.addEventListener('DOMContentLoaded', load);
 </script>
 {% endblock %}
