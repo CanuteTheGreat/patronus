@@ -94,6 +94,10 @@ pub fn is_held(name: &str) -> bool {
 
 /// Is this node a passive HA standby?
 pub async fn passive(store: &ConfigStore) -> bool {
+    if v2_on(store).await {
+        // warm standby: nothing is "passive"; the owner-only publishers are checked per applier by `held_for`
+        return false;
+    }
     matches!(
         lan::get_setting(store, KEY).await,
         Ok(Some(v)) if v.trim() == PASSIVE
@@ -171,7 +175,39 @@ pub fn fence_owner_behind_gate() -> bool {
             .is_ok_and(|o| o.status.success())
 }
 
+/// HA v2 (design-v2.md 2.2.B): the standby is WARM. Every service runs with the real configuration, bound to the identity
+/// devices, which carry no address while this member is not the owner, so nothing answers; nothing is started at the switch.
+/// Only what PUBLISHES this router's WAN address or opens a port on it stays held until the member is the owner:
+/// dynamic DNS (it would publish the standby's empty/shared WAN state) and UPnP (it would map ports on a gate that is closed).
+pub const V2_OWNER_ONLY: &[&str] = &["ddns", "kea-ddns", "upnp"];
+
+/// Pure: is `name` held on an HA v2 member? `master` = the member's last role change was to MASTER.
+pub fn v2_held(name: &str, master: bool) -> bool {
+    !master && V2_OWNER_ONLY.contains(&name)
+}
+
+/// First word of the state file (`MASTER`, `BACKUP`, `FAULT`), upper-cased; the v2 notify script writes it atomically.
+pub fn v2_is_master(env: &LanEnv) -> bool {
+    std::fs::read_to_string(env.path(STATE_FILE))
+        .ok()
+        .and_then(|s| s.split_whitespace().next().map(|w| w.eq_ignore_ascii_case("master")))
+        .unwrap_or(false)
+}
+
+#[cfg(feature = "ha")]
+async fn v2_on(store: &ConfigStore) -> bool {
+    crate::ha_v2::enabled(store).await
+}
+#[cfg(not(feature = "ha"))]
+async fn v2_on(_store: &ConfigStore) -> bool {
+    false
+}
+
 pub async fn held_for(store: &ConfigStore, name: &str) -> bool {
+    if v2_on(store).await {
+        // the old modes (`passive`, `vrrp`) belong to the old controller; with v2 on they are ignored
+        return v2_held(name, v2_is_master(&LanEnv::system()));
+    }
     match lan::get_setting(store, KEY).await {
         Err(_) => true,
         Ok(Some(mode)) if mode.trim() == VRRP => {
@@ -941,5 +977,51 @@ mod tests {
             assert_eq!(r.applied[0], HELD_REPORT, "{name}");
             assert!(!sup.is_running(service, inst), "{name} still runs: {r:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod v2_warm_tests {
+    use super::*;
+
+    #[test]
+    fn v2_standby_holds_only_the_owner_only_publishers() {
+        for name in HELD {
+            let owner_only = V2_OWNER_ONLY.contains(name);
+            assert_eq!(v2_held(name, false), owner_only, "{name} on a v2 standby");
+            assert!(!v2_held(name, true), "{name} on a v2 owner");
+        }
+        for name in ["dhcp", "dns", "wireguard", "ipsec", "frr", "guest", "sysctl"] {
+            assert!(!v2_held(name, false), "{name} must run warm");
+        }
+    }
+
+    #[tokio::test]
+    async fn v2_ignores_the_old_modes_and_runs_the_real_config() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        lan::set_setting(&s, KEY, PASSIVE).await.unwrap();
+        assert!(held_for(&s, "dhcp").await, "old passive mode holds");
+        lan::set_setting(&s, "ha.v2", "true").await.unwrap();
+        for name in ["dhcp", "dns", "wireguard", "sysctl", "ha"] {
+            assert!(!held_for(&s, name).await, "{name}: warm under v2");
+        }
+        assert!(!passive(&s).await);
+        // no state file on this machine's /run/patronus/ha-state in a unit test run: not master, publishers held
+        if !v2_is_master(&LanEnv::system()) {
+            assert!(held_for(&s, "ddns").await);
+        }
+    }
+
+    #[test]
+    fn master_state_is_read_case_insensitively() {
+        let d = tempfile::tempdir().unwrap();
+        let mut env = LanEnv::system();
+        env.root = d.path().to_path_buf();
+        assert!(!v2_is_master(&env));
+        std::fs::create_dir_all(env.path("/run/patronus")).unwrap();
+        std::fs::write(env.path(STATE_FILE), "MASTER 5\n").unwrap();
+        assert!(v2_is_master(&env));
+        std::fs::write(env.path(STATE_FILE), "backup 6\n").unwrap();
+        assert!(!v2_is_master(&env));
     }
 }

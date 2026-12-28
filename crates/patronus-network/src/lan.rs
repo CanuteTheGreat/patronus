@@ -820,8 +820,11 @@ pub async fn render_dnsmasq(
     ifaces.sort();
     ifaces.dedup();
     #[cfg(feature = "ha")]
+    let mut no_dhcp: Vec<String> = Vec::new();
+    #[cfg(feature = "ha")]
     {
         let vips = crate::ha_v2::identity_vips(store).await;
+        no_dhcp = crate::ha_v2::no_dhcp_nics(&ifaces, &vips);
         ifaces = crate::ha_v2::with_identity_devices(&ifaces, &vips);
     }
     let dns = parts.iter().any(|(_, p)| p.dns);
@@ -832,6 +835,12 @@ pub async fn render_dnsmasq(
     s.push_str("bind-dynamic\n");
     for i in &ifaces {
         s.push_str(&format!("interface={i}\n"));
+    }
+    #[cfg(feature = "ha")]
+    for i in &no_dhcp {
+        // HA v2 warm standby: clients are served on the identity devices (the virtual address), never from the member's own
+        // address, or the standby would answer DHCP and router advertisements next to the owner
+        s.push_str(&format!("no-dhcp-interface={i}\n"));
     }
     if !dns {
         s.push_str("# DNS is served by the resolver (or disabled): DHCP/RA only\nport=0\n");

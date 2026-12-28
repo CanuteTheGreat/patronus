@@ -58,6 +58,19 @@ pub fn with_identity_devices(ifaces: &[String], vips: &[(String, i64)]) -> Vec<S
     out
 }
 
+/// Pure: the NICs of `ifaces` that carry an HA identity. dnsmasq must not serve DHCP or router advertisements on them from the
+/// member's own address (the warm standby would answer next to the owner); the identity devices serve the clients. Sorted.
+pub fn no_dhcp_nics(ifaces: &[String], vips: &[(String, i64)]) -> Vec<String> {
+    let mut out: Vec<String> = ifaces
+        .iter()
+        .filter(|i| vips.iter().any(|(nic, _)| nic == *i))
+        .cloned()
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// The (NIC, vrid) pairs of the enabled, non-alias HA VIPs when `ha.v2` is on; empty otherwise.
 pub async fn identity_vips(store: &ConfigStore) -> Vec<(String, i64)> {
     use sqlx::Row;
@@ -526,6 +539,14 @@ mod tests {
         assert_eq!(out, ["hav4_7", "hav6_7", "rtr-lan", "rtr-opt1"]);
         assert_eq!(with_identity_devices(&ifs, &[]), ["rtr-lan", "rtr-opt1"]);
         assert_eq!(with_identity_devices(&out, &vips), out, "idempotent");
+    }
+
+    #[test]
+    fn the_standby_never_serves_dhcp_from_the_members_own_address() {
+        let ifs = vec!["rtr-lan".to_string(), "rtr-opt1".to_string()];
+        let vips = vec![("rtr-lan".to_string(), 7), ("other".to_string(), 9)];
+        assert_eq!(no_dhcp_nics(&ifs, &vips), ["rtr-lan"]);
+        assert!(no_dhcp_nics(&ifs, &[]).is_empty(), "no identity, nothing changes");
     }
 
     fn vip(addr: &str, dev: &str, vrid: u8) -> ResolvedVip {
