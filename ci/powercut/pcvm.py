@@ -57,7 +57,7 @@ class Box:
         self.srv = subprocess.Popen(
             ["python3", f"{HERE}/lossy_nbd.py", "--base", self.base, "--delta", self.delta, "--sock", self.sock,
              "--ctl", self.ctl, "--seed", str(self.seed)] + [x for l in self.layers for x in ("--layer", l)], stdout=open(f"{self.work}/nbd.log", "w"), stderr=subprocess.STDOUT)
-        for _ in range(100):
+        for _ in range(1200):      # 2 minutes: reading the layers of a 20 GiB disk on a busy host takes its time
             if os.path.exists(self.sock) and os.path.exists(self.ctl):
                 try:       # the sockets of a dead earlier server are files too: only a connect proves this server is the one listening
                     t = socket.socket(socket.AF_UNIX); t.connect(self.sock); t.close()
