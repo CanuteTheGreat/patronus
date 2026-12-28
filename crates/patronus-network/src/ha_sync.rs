@@ -444,6 +444,26 @@ pub async fn state_set(store: &ConfigStore, key: &str, value: &str) -> Result<()
     Ok(())
 }
 
+/// A received configuration is being restored right now (between `begin_applying` and `end_applying`): the store holds a mix of the
+/// old and the new document, so a self-test would read it as "changed after it was applied" (flaky red under load, bench PM Dec 28).
+/// A marker older than `APPLYING_MAX_S` is a crashed apply and ignored.
+pub const APPLYING_MAX_S: i64 = 300;
+
+pub async fn begin_applying(store: &ConfigStore) -> Result<()> {
+    state_set(store, "applying", &now().to_string()).await
+}
+
+pub async fn end_applying(store: &ConfigStore) -> Result<()> {
+    state_clear(store, "applying").await
+}
+
+pub async fn applying(store: &ConfigStore) -> Result<bool> {
+    Ok(state_get(store, "applying")
+        .await?
+        .and_then(|v| v.parse::<i64>().ok())
+        .is_some_and(|t| now() - t < APPLYING_MAX_S))
+}
+
 pub async fn state_clear(store: &ConfigStore, key: &str) -> Result<()> {
     sqlx::query("DELETE FROM ha_sync_state WHERE key = ?")
         .bind(key)
@@ -749,12 +769,14 @@ pub async fn v2_status(store: &ConfigStore) -> Result<Value> {
     let source_hash = state_get(store, "source_hash").await?;
     let applied = applied(store).await?;
     let selftest = last_selftest(store).await?;
+    let applying = applying(store).await?;
     Ok(json!({
         "source_generation": gen,
         "source_hash": source_hash,
         "applied": applied,
         "selftest": selftest,
-        "selftest_state": selftest_state(applied.as_ref(), selftest.as_ref()),
+        "applying": applying,
+        "selftest_state": if applying { "pending" } else { selftest_state(applied.as_ref(), selftest.as_ref()) },
         "peer_selftest": peer,
         "peer_selftest_state": peer_selftest_state(peer.as_ref(), gen, source_hash.as_deref()),
         "paused": paused(store).await?,
@@ -1075,6 +1097,22 @@ mod tests {
             e.contains("older") && e.contains("nothing was changed"),
             "{e}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_restore_in_progress_is_pending_not_red_and_a_crashed_one_expires() {
+        let (_d, s) = store().await;
+        assert!(!applying(&s).await.unwrap());
+        begin_applying(&s).await.unwrap();
+        assert!(applying(&s).await.unwrap());
+        assert_eq!(v2_status(&s).await.unwrap()["selftest_state"], "pending");
+        end_applying(&s).await.unwrap();
+        assert!(!applying(&s).await.unwrap());
+        // a marker left by a crash does not hold the status forever
+        state_set(&s, "applying", &(now() - APPLYING_MAX_S - 1).to_string())
+            .await
+            .unwrap();
+        assert!(!applying(&s).await.unwrap());
     }
 
     #[tokio::test]

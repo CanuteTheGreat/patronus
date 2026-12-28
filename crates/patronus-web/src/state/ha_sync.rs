@@ -682,20 +682,23 @@ async fn receive_v2(
         if mine == want {
             return Ok("already up to date".to_string());
         }
-        let notes = state
+        let _ = ha_sync::begin_applying(store).await;
+        let restored = state
             .system
             .restore(
                 store,
                 &merged,
                 &format!("HA sync from {source} (generation {generation})"),
             )
-            .await?;
+            .await;
+        let notes = restored?;
         Ok(format!(
             "applied generation {generation} ({} step(s))",
             notes.len()
         ))
     }
     .await;
+    // the new generation is recorded below (or the apply failed): the marker goes in both cases, after `applied` is written
     match r {
         Ok(m) => {
             let hash = if claimed.is_empty() {
@@ -714,6 +717,7 @@ async fn receive_v2(
                 },
             )
             .await;
+            let _ = ha_sync::end_applying(store).await;
             log(true, m.clone(), hash).await;
             if let Ok(t) = selftest_now(store, "apply").await {
                 if !t.ok {
@@ -725,6 +729,7 @@ async fn receive_v2(
             Ok(m)
         }
         Err(e) => {
+            let _ = ha_sync::end_applying(store).await;
             log(false, e.to_string(), String::new()).await;
             Err(e)
         }
@@ -782,6 +787,13 @@ pub fn spawn_selftest(state: AppState) {
                 continue;
             }
             if s.accept {
+                // a configuration is being restored: the store is half old, half new; the apply runs its own self-test when it is done
+                if ha_sync::applying(&state.config_store)
+                    .await
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
                 if let Err(e) = selftest_now(&state.config_store, "timer").await {
                     tracing::warn!("HA self-test: {e}");
                 }
