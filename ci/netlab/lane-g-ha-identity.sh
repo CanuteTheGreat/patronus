@@ -209,8 +209,33 @@ if N c ping -c 3 -W 1 -q 10.99.0.9 >"$work/p-guard" 2>&1; then cat "$work/p-guar
 drops=$(N b nft list table inet patronus_ha_guard | grep -o 'packets [0-9]*' | head -1 | cut -d' ' -f2)
 [[ ${drops:-0} -ge 1 ]] || fail "the guard counted no drop (${drops:-none})"
 ok "with the guard the standby dropped $drops frame(s) for the virtual MAC and forwarded none"
+# ICMPv6 redirects at the house on Dec 26 ("fe80::1 to fe80::1"): the cause, reproduced here. A frame for the shared virtual MAC
+# that reaches the STANDBY (this very setup: the learning bridge sends it to b's port) carries a packet for the shared link-local
+# fe80::1, which the standby does not own. Its macvlan has forwarding on and fe80::/64 on-link on the same device, so the kernel
+# FORWARDS the packet back out of the interface it came in on and tells the sender "fe80::1 is on-link" = an ICMPv6 redirect.
+# The guard (prerouting drop of everything that enters a virtual device while the member is not MASTER) must stop that before
+# the redirect is generated (the kernel sends it before the forward hook). Count redirects with the guard, then without it.
+count_redirects() { # SECONDS: pings fe80::1 from the client and counts ICMPv6 type 137 it receives
+    : >"$work/redir-$1"
+    N c tcpdump -ni $BASE -l "icmp6 and ip6[40]==137" >"$work/redir-$1" 2>&1 &
+    local tp=$!
+    sleep 1
+    N c ping -6 -c 8 -i 0.25 -W 1 -q "fe80::1%$BASE" >/dev/null 2>&1 || true
+    sleep 1
+    kill "$tp" 2>/dev/null || true
+    wait "$tp" 2>/dev/null || true
+    grep -c "redirect" "$work/redir-$1" || true
+}
+bridge fdb replace $VMAC6 dev p-b master static
+N c ip -6 neigh replace fe80::1 lladdr $VMAC6 dev $BASE nud permanent
+r_guard=$(count_redirects guard)
+[[ ${r_guard:-0} -eq 0 ]] || { cat "$work/redir-guard"; fail "ICMPv6 redirects reached the client with the guard in place ($r_guard)"; }
+ok "with the guard: 0 ICMPv6 redirects while the standby receives frames for the shared link-local"
 # control: without the guard the standby forwards (it is a router with forwarding on)
 N b nft delete table inet patronus_ha_guard
+r_ctl=$(count_redirects control)
+[[ ${r_ctl:-0} -ge 1 ]] || { cat "$work/redir-control"; fail "control did not fire: the unguarded standby sent no ICMPv6 redirect, so the test proves nothing about the cause"; }
+ok "control: without the guard the standby sent $r_ctl ICMPv6 redirect(s) for fe80::1 (the Dec 26 redirects have this cause)"
 N c ping -c 3 -W 1 -q 10.99.0.9 >"$work/p-ctl" 2>&1 || { cat "$work/p-ctl"; fail "control did not fire: the unguarded standby did not forward either, so the test proves nothing"; }
 ok "control: without the guard the standby forwards (the bug is real)"
 stop_all
