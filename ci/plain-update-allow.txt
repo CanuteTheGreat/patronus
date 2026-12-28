@@ -1,0 +1,3 @@
+# Packages a plain update of a published Patronus image may still compile. Format: <cat/pkg> | <reason> | <date added YYYY-MM-DD>
+# An entry older than 90 days fails ci/plain-update-check.py until someone renews or removes it. Empty on purpose (2026-12-28): the update test
+# (ci/upgrade-path/update-guest.sh) feeds it the `emerge -pv --update --deep --newuse @world` plan of the installed image; add a line only with the reason.

@@ -181,6 +181,11 @@ if [[ -n $lag_note ]]; then
         echo '@world requires manual package resolution after masking unpublished versions' >&2; exit 1;
     }
 fi
+# the shared plain-update check (ci/plain-update-check.py, vendored from the binhost repo): this is the plan a user's `emerge -uUND @world` shows, so a compile of ::gentoo
+# that ci/plain-update-allow.txt does not name (with a reason and a date) is red here, whatever else the update does well (2026-12-28).
+python3 -I "$repo/ci/plain-update-check.py" "$work/plan.log" --allow "$repo/ci/plain-update-allow.txt" --ignore-repo patronus --ignore-repo patronus-image --ignore-bin >&2 || {
+    echo 'the plain update plans a source build the allow list does not name' >&2; exit 1;
+}
 planned_binpkg() {
     local atom=$1 previous=$2
     awk -v atom="$atom" -v previous="$previous" '
