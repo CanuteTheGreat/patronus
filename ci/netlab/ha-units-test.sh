@@ -77,7 +77,17 @@ status_of() { grep "^$2:" "/proc/$1/status" | awk '{print $2}'; }
 check_unit() { # NAME SUBCOMMAND-REGEX EXPECTED-CAPS
     local name=$1 sub=$2 want=$3 pid user
     svc_start "$name" >/dev/null 2>&1 || fail "$name did not start under $INIT"
-    wait_for "$name process" 20 pgrep -f "^/usr/bin/patronus $sub"
+    for _ in $(seq 1 40); do pgrep -f "^/usr/bin/patronus $sub" >/dev/null && break; sleep 0.5; done
+    pgrep -f "^/usr/bin/patronus $sub" >/dev/null || {
+        echo "--- $name did not stay up; init status, processes, log"
+        case "$INIT" in openrc) rc-service "$name" status 2>&1 || true ;; systemd) systemctl status "$name" --no-pager 2>&1 | head -20 || true ;; esac
+        ps -eo pid,user,args | grep -E 'patronus|supervise' | grep -v grep || true
+        cat "/var/log/patronus/ha-${name#patronus-ha-}.log" 2>&1 | tail -20 || true
+        ls -ld /var/log/patronus /run/patronus-ha /var/lib/patronus-ha /etc/patronus-ha 2>&1 || true
+        echo "--- by hand, as the account (setpriv, no capabilities):"
+        timeout 3 setpriv --reuid patronus-ha --regid patronus-ha --clear-groups /usr/bin/patronus ${sub%% run*} run 2>&1 | tail -5 || true
+        fail "$name process is gone"
+    }
     pid=$(svc_pid "$name" "$sub")
     user=$(ps -o user= -p "$pid" | tr -d ' ')
     [[ $user == patronus-ha ]] || fail "$name runs as '$user', not patronus-ha"

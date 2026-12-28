@@ -19,6 +19,8 @@ depend() {
 }
 
 start_pre() {
+    # supervise-daemon opens the log after dropping to the unit's account, which cannot create files in /var/log/patronus (the web UI's)
+    checkpath --file --owner patronus-ha:patronus-ha --mode 0640 /var/log/patronus/ha-gate.log || return 1
     checkpath --directory --owner patronus-ha:patronus-ha --mode 0755 /run/patronus-ha || return 1
     checkpath --directory --owner patronus-ha:patronus-ha --mode 0750 /var/lib/patronus-ha || return 1
     test -r /etc/patronus-ha/gate.args
