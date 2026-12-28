@@ -185,6 +185,37 @@ mode=$(stat -c %a "$gd/want" 2>/dev/null || echo missing)
 [[ $mode == 644 ]] || fail "the gate's want file has mode $mode under keepalived's umask 077 (want 644)"
 [[ $(cat "$gd/want") == 1 ]] || fail "the gate's want file does not say 1 for master"
 ok "the notify script writes the gate's want file world-readable even under umask 077"
+# the new owner restarts its WAN client once the gate is open and the WAN has no address (bench idx 23); not when it has one, not as BACKUP
+kb="$work/kickbin"; mkdir -p "$kb"
+cat >"$kb/rc-service" <<KSCR
+#!/bin/sh
+[ "\$1" = -e ] && exit 0
+echo "rc-service \$*" >> "$work/kick-calls"
+KSCR
+cat >"$kb/ip" <<KSCR
+#!/bin/sh
+[ -f "$work/kick-haveaddr" ] && echo "3: wan0 inet 192.0.2.5/24 scope global wan0"
+exit 0
+KSCR
+chmod 755 "$kb/rc-service" "$kb/ip"
+printf 'wan=wan0\nnode=a\n' >"$work/kick-args"
+echo 'mode=open open=1 epoch=1 opens=1 takeovers=0 conflicts=0 t=1' >"$gd/status"
+run_kick() { # STATE
+    rm -f "$work/kick-calls"
+    ip netns add hv2-kick-$$ 2>/dev/null || true
+    ( PATH="$kb:$PATH" PATRONUS_HA_GATE_CTL=$gd PATRONUS_HA_GATE_ARGS="$work/kick-args" ip netns exec hv2-kick-$$ sh "$work/notify-b" "$1" >/dev/null 2>&1 || true )
+    sleep 1
+    ip netns del hv2-kick-$$ 2>/dev/null || true
+}
+run_kick master
+grep -q "restart" "$work/kick-calls" 2>/dev/null || fail "the new owner did not restart its WAN client (no address, gate open)"
+ok "MASTER without a WAN address: the WAN client is restarted ($(cat "$work/kick-calls"))"
+touch "$work/kick-haveaddr"; run_kick master
+[[ ! -e $work/kick-calls ]] || fail "the WAN client was restarted although the WAN has an address"
+ok "MASTER with a WAN address: the client is left alone"
+rm -f "$work/kick-haveaddr"; run_kick backup
+[[ ! -e $work/kick-calls ]] || fail "a BACKUP member restarted its WAN client"
+ok "BACKUP: the client is left alone"
 sleep 3
 red=$(grep -c "redirect" "$work/redirects" || true)
 echo "ICMPv6 redirects seen by the client during the planned hand-off: $red"

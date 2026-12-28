@@ -329,6 +329,13 @@ pub fn render_notify(p: &Params) -> String {
     o.push_str(&format!(
         "GATE=${{PATRONUS_HA_GATE_CTL:-{GATE_CTL}}}\nif [ -d \"$GATE\" ]; then\n    case \"$STATE\" in master) W=1 ;; *) W=0 ;; esac\n    printf '%s\\n' \"$W\" > \"$GATE/want.tmp\" && chmod 0644 \"$GATE/want.tmp\" && mv \"$GATE/want.tmp\" \"$GATE/want\"\nfi\n"
     ));
+    // The new owner has no WAN lease (the standby's client could not talk while the gate was closed, and it backs off). Once the gate
+    // has opened, restart the WAN client so it asks the provider NOW instead of after its backoff (bench idx 23: 20 s of no WAN).
+    // In the background; only when the WAN has no global IPv4 address yet; the client is restarted through its init system.
+    o.push_str(&format!(
+        "if [ \"$STATE\" = master ]; then\n  (\n    ARGS=${{PATRONUS_HA_GATE_ARGS:-{}}}\n    WAN=$(sed -n 's/^wan=//p' \"$ARGS\" 2>/dev/null | head -1)\n    [ -n \"$WAN\" ] || exit 0\n    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50; do\n      case \"$(cat \"$GATE/status\" 2>/dev/null)\" in *open=1*) break ;; esac\n      sleep 0.1\n    done\n    HAVE=$(ip -4 -o addr show dev \"$WAN\" scope global 2>/dev/null)\n    [ -z \"$HAVE\" ] || exit 0\n    if command -v rc-service >/dev/null 2>&1 && rc-service -e \"patronus-dhcpc.$WAN\"; then\n      rc-service \"patronus-dhcpc.$WAN\" restart >/dev/null 2>&1\n    elif command -v systemctl >/dev/null 2>&1; then\n      systemctl restart --no-block \"patronus-dhcpc@$WAN.service\" >/dev/null 2>&1\n    fi\n    printf '%s wan-kick %s\\n' \"$(date +%s.%N)\" \"$WAN\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n  ) >/dev/null 2>&1 &\nfi\n",
+        crate::ha_v2::GATE_ARGS_FILE
+    ));
     o.push_str("case \"$STATE\" in\n  master)\n");
     for a in notify_actions(p, "master") {
         o.push_str(&format!(
@@ -883,6 +890,25 @@ mod tests {
         std::fs::write(a, "1").unwrap();
         assert_eq!(resolve_pid(a, &[b]), a, "the configured file wins");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_new_owner_kicks_its_wan_client_once_the_gate_is_open() {
+        let n = render_notify(&params());
+        let k = n.find("wan-kick").expect("kick present");
+        let c = n.find("case \"$STATE\" in\n  master)").unwrap();
+        assert!(k < c, "after the gate was told, before the identity moves");
+        assert!(n.contains("if [ \"$STATE\" = master ]"), "only on MASTER");
+        assert!(n.contains("*open=1*"), "waits for the gate to open");
+        assert!(
+            n.contains("ip -4 -o addr show dev \"$WAN\" scope global"),
+            "only without a WAN address"
+        );
+        assert!(
+            n.contains("patronus-dhcpc.$WAN") && n.contains("patronus-dhcpc@$WAN.service"),
+            "both inits"
+        );
+        assert!(n.contains(") >/dev/null 2>&1 &"), "never blocks keepalived");
     }
 
     #[test]
