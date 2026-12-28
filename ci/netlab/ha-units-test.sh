@@ -118,14 +118,17 @@ wait_for "the guard table" 10 nft list table inet patronus_ha_guard
 ok "the unprivileged identity unit installed the standby guard (nft table patronus_ha_guard)"
 wait_for "the member sysctls" 10 test "$(cat /proc/sys/net/ipv6/conf/lanx/accept_ra)" = 0
 ok "and wrote the member sysctls under /proc/sys/net (accept_ra=0 on the base NIC)"
-tc filter show dev lanx egress 2>/dev/null | grep -q . || tc filter show dev lanx 2>/dev/null | grep -q . || fail "no tc filter on lanx (the router-flag egress filter)"
+tcf=$(tc filter show dev lanx egress 2>/dev/null || true)
+[[ -n $tcf ]] || tcf=$(tc filter show dev lanx 2>/dev/null || true)
+[[ -n $tcf ]] || fail "no tc filter on lanx (the router-flag egress filter)"
 ok "and installed the router-flag egress filter (tc clsact)"
 
 echo "=== 2. the gate unit"
 check_unit patronus-ha-gate 'ha-gate' $((0x3000))
 wait_for "the gate status file" 20 test -s /run/patronus-ha/gate/status
 ok "the unprivileged gate wrote its status in /run/patronus-ha/gate"
-nft list tables 2>/dev/null | grep -q 'patronus' || fail "the gate installed no nft table"
+nfts=$(nft list tables 2>/dev/null || true)
+[[ $nfts == *patronus* ]] || fail "the gate installed no nft table"
 ok "and installed its nft tables"
 
 echo "=== 3. the web UI's account cannot read what only the HA account may"
