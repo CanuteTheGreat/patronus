@@ -6,6 +6,8 @@
 #      owner's port goes away) are dropped before routing. Control: without the guard the standby forwards them.
 #   3. R7, keepalived dying alone: kill -9 of the owner's keepalived leaves the virtual MAC and the addresses on it (two owners of one
 #      virtual MAC once the peer takes over). Control: without the supervisor they stay. With it they are gone within 2 s.
+#   4. the standby is warm (design-v2.md 2.2.B): dnsmasq with the real DHCP configuration runs on BOTH members, only the owner answers
+#      (the standby sends no DHCP frame), and a client that renews while the roles change keeps its address.
 # Real keepalived, real radvd, real kernel client, namespaces. The VM versions of 2 and 3 are in the bench (ci/habench).
 set -euo pipefail
 if [[ ${1:-} != inside ]]; then
@@ -233,4 +235,90 @@ sleep 1
 [[ $(owner_count) -eq 1 ]] || fail "owners of 10.77.0.1: $(owner_count)"
 ok "exactly one owner of the shared address after keepalived died alone"
 stop_all
+
+echo "=== 4. the standby is warm: DHCP runs on both members with the real configuration, only the owner answers, a renewal at the switch is answered"
+# What the product renders for a NIC with an identity (lan.rs render_dnsmasq): clients are served on the identity device, the NIC itself gets
+# no-dhcp-interface (the standby must not answer from its own address); DHCP options and dhcp-authoritative as dhcp.rs renders them.
+write_dnsmasq() { # MEMBER [authoritative|plain] [nic-serves|nic-silent]
+    local m=$1 auth=${2:-authoritative} nic=${3:-nic-silent}
+    {
+        echo "bind-dynamic"
+        echo "interface=hav4_$VRID"
+        echo "interface=$BASE"
+        [[ $nic == nic-silent ]] && echo "no-dhcp-interface=$BASE"
+        echo "port=0"
+        echo "user=root"
+        echo "group=root"
+        [[ $auth == authoritative ]] && echo "dhcp-authoritative"
+        echo "dhcp-range=set:p1,10.77.0.100,10.77.0.150,255.255.255.0,120"
+        echo "dhcp-option=tag:p1,option:router,10.77.0.1"
+        echo "dhcp-leasefile=$work/leases-$m"
+        echo "pid-file=$work/dm-$m.pid"
+    } >"$work/dm-$m.conf"
+}
+start_dnsmasq() {
+    rm -f "${work:?}/leases-$1"
+    N "$1" dnsmasq -k --conf-file="$work/dm-$1.conf" >"$work/dm-$1.log" 2>&1 &
+    echo $! >"$work/dm-$1.spid"
+}
+stop_dnsmasq() { for m in a b; do if [[ -s $work/dm-$m.spid ]]; then kill "$(cat "$work/dm-$m.spid")" 2>/dev/null || true; fi; rm -f "${work:?}/dm-$m.spid"; done; }
+cat >"$work/udhcpc.sh" <<'SCR'
+#!/bin/sh
+# busybox/udhcpc script: record every event, apply the address like a real client
+echo "$(date +%s.%N) $1 ${ip:-none} server=${serverid:-none}" >> "$EVENTS"
+case "$1" in
+  bound|renew) ip addr flush dev "$interface" scope global 2>/dev/null; ip addr add "$ip/${mask:-24}" dev "$interface" ;;
+  deconfig) ip addr flush dev "$interface" scope global 2>/dev/null ;;
+esac
+SCR
+chmod 755 "$work/udhcpc.sh"
+run_case() { # LABEL AUTH-MODE
+    local label=$1 auth=$2 ev="$work/events-$1"
+    : >"$ev"
+    write_dnsmasq a "$auth"
+    write_dnsmasq b "$auth"
+    up_pair
+    start_dnsmasq a
+    start_dnsmasq b
+    wait_for 10 has_addr a 'inet 10.77.0.1/24' || fail "$label: a lost the identity"
+    sleep 2
+    : >"$work/cap-a"
+    : >"$work/cap-b"
+    bg N a tcpdump -ni $BASE -l -Q out "udp and src port 67" >"$work/cap-a" 2>&1
+    bg N b tcpdump -ni $BASE -l -Q out "udp and src port 67" >"$work/cap-b" 2>&1
+    sleep 1
+    EVENTS=$ev bg N c udhcpc -i $BASE -f -s "$work/udhcpc.sh" -t 5 -T 2
+    wait_for 15 grep -q ' bound ' "$ev" || { cat "$work/dm-a.log"; fail "$label: the client got no lease from the owner"; }
+    got=$(awk '$2=="bound"{print $3; exit}' "$ev")
+    ok "$label: the client got $got from the owner"
+    sleep 1
+    local nb
+    nb=$(grep -c 'BOOTP' "$work/cap-b" || true)
+    [[ $nb -eq 0 ]] || { cat "$work/cap-b"; fail "$label: the standby answered DHCP ($nb frames)"; }
+    ok "$label: the standby sent no DHCP frame while the owner served the client"
+    # the switch, with the client forced to renew (SIGUSR1) every 150 ms across it
+    kill -TERM "$(cat "$work/ka-a.pid")"
+    cpid=$(pgrep -f 'udhcpc -i lan0' | head -1)
+    for _ in $(seq 1 40); do kill -USR1 "$cpid" 2>/dev/null || true; sleep 0.15; done
+    wait_for 5 has_addr b 'inet 10.77.0.1/24' || fail "$label: b did not take over"
+    nb=$(grep -c 'BOOTP' "$work/cap-b" || true)
+    echo "$label: events after the switch:"; cat "$ev"
+    echo "$label: standby-turned-owner answered $nb DHCP frame(s)"
+    stop_dnsmasq
+    stop_all
+    echo "$nb" >"$work/nb-$label"
+}
+case_ok() { # LABEL: no deconfig/discover, every bound/renew keeps the address
+    local ev="$work/events-$1" first
+    first=$(awk '$2=="bound"{print $3; exit}' "$ev")
+    if grep -q ' deconfig ' "$ev"; then return 1; fi
+    if awk -v ip="$first" '($2=="bound"||$2=="renew")&&$3!=ip{bad=1} END{exit !bad}' "$ev"; then return 1; fi
+    [[ $(cat "$work/nb-$1") -ge 1 ]]
+}
+run_case product authoritative
+if case_ok product; then
+    ok "a renewal across the switch was answered by the new owner and the client kept its address (product configuration)"
+else
+    fail "product configuration: a client renewing across the switch lost its address or got no answer (events above)"
+fi
 echo "PASS lane-g-ha-identity"
