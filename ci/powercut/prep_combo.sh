@@ -6,8 +6,9 @@ C=$1; O=/w/out/$C; P=/w/src/ci/powercut
 K="-i $O/test_key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -q"; G=root@10.77.0.1
 command -v git >/dev/null || { apt-get update -qq >/dev/null; apt-get install -y -qq git >/dev/null; }
 # the "mirrors" of the test: the overlay over git://, the binhost over http (guest: 10.0.2.2 = this container's loopback)
-pgrep -f '[g]it daemon' >/dev/null || git daemon --reuseaddr --base-path=/w --export-all --listen=127.0.0.1 --port=9418 /w >/dev/null 2>&1 &
-pgrep -f '[h]ttp.server 8000' >/dev/null || (cd /w && setsid python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 &)
+# (daemons detached with their own stdio: a pipe the caller reads, like `| tail`, must see the end of this script)
+pgrep -f '[g]it daemon' >/dev/null || (setsid git daemon --reuseaddr --base-path=/w --export-all --listen=127.0.0.1 --port=9418 /w >/dev/null 2>&1 < /dev/null &)
+pgrep -f '[h]ttp.server 8000' >/dev/null || (cd /w && setsid python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 < /dev/null &)
 mkdir -p /w/guest-scripts; cp $P/guest_*.sh /w/src/ci/upgrade-path/seed-settings.sh /w/src/ci/upgrade-path/settings-state.sh /w/guest-scripts/
 [ -f $O/base0.raw ] || qemu-img convert -f qcow2 -O raw -S 4096 $O/target.qcow2 $O/base0.raw
 rm -rf $O/run; mkdir -p $O/run
