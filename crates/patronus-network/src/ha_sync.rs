@@ -19,7 +19,9 @@ use std::collections::BTreeMap;
 
 pub const DEFAULT_CHECK_SECS: u32 = 20;
 pub const DEFAULT_RETRY_SECS: u32 = 60;
-pub const DEFAULT_TIMEOUT_SECS: u32 = 30;
+/// The target restores the whole configuration inside the push request (about 20 s on an idle lab router, longer on a busy one): a
+/// shorter limit makes the owner report "cannot reach the peer" while the peer is still applying.
+pub const DEFAULT_TIMEOUT_SECS: u32 = 120;
 pub const DEFAULT_HISTORY_KEEP: u32 = 200;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
