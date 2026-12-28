@@ -7,7 +7,7 @@ echo $$ >ns.pid
 for br in $BR_LAN $BR_WAN $BR_SYNC; do ip link add "$br" type bridge stp_state 0 mcast_snooping 0 ageing_time 30000; ip link set "$br" up; done
 ip link set $BR_LAN type bridge group_fwd_mask 0x0   # keep the default (LLDP/STP frames are not forwarded)
 for m in a b; do for l in lan wan sync; do t=TAP_${m}_$l; ip tuntap add dev ${!t} mode tap; ip link set ${!t} master $(eval echo \$BR_${l^^}) up; done; done
-ip addr add $WS_IP/24 dev $BR_LAN; ip -6 addr add fda7:54c1:2161::254/64 dev $BR_LAN nodad
+ip addr add $WS_IP/24 dev $BR_LAN; ip addr add $FIRST_CONTACT_WS/24 dev $BR_LAN; ip -6 addr add fda7:54c1:2161::254/64 dev $BR_LAN nodad
 ip link add $MODEM_DEV type veth peer name ${MODEM_DEV}b
 ip link set $MODEM_DEV address $MODEM_MAC; ip link set ${MODEM_DEV}b master $BR_WAN up; ip link set $MODEM_DEV up
 ip addr add $MODEM_V4/24 dev $MODEM_DEV; ip -6 addr add $MODEM_V6/64 dev $MODEM_DEV nodad

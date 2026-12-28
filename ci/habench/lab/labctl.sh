@@ -1,20 +1,23 @@
 #!/bin/bash
 # labctl.sh - the habench lab control. Runs on the KVM host (rw-man-06); bench.py calls it over ssh.  Op list: README.md
-#   up [--no-ha] [--no-clients] [--fresh] | down | reset | status | mkbase | ha enable|handoff|handback | update a|b
+#   up [--no-ha] [--no-clients] [--fresh] | down | reset | status | ha enable|handoff|handback | update a|b   (HA v2; the base image: mkbase.sh)
 #   vm start|kill|pause|resume|crash|powerdown|reboot|alive|state a|b      link down|up a|b lan|wan|sync      netem a|b lan|wan|sync loss=PCT delay=MS | clear      partition on|off
 #   guest a|b diskfull|rofs on|off | guest a|b clock +S|-S | guest a|b exec CMD...      modem silent on|off | nak | resetleases | delay4 S | delay6 S | ra A B
 #   owner start DIR | stop        client list|exec NAME CMD...|view NAME|up|down
-#   legacy ops used by the r16 kit (house-deploy.sh, lab-parity.sh): nsx CMD | sshto IP CMD | ssh a|b CMD | initfix a|b | cap start|stop DIR | vm stop|cont|linkdown|linkup a|b
+#   other: nsx CMD | sshto IP CMD | ssh a|b CMD | cap start|stop DIR | vm stop|cont|linkdown|linkup a|b
 set -uo pipefail
 H=$(cd "$(dirname "$0")" && pwd); L=$H; W=${W:-$(dirname "$H")}; export W; . "$L/lab.env"
+export GW_VIP4 SHARED_LL
 RUN=$W/run; IMG=$W/img; mkdir -p "$RUN" "$W/results"
+# HA_MODE v2 (default) = the new failover; v1 = the OLD failover (ha.v2 off), only for the controls. Fixed by `up` (HA_MODE=v1 labctl.sh up), remembered in $RUN/ha-mode.
+HA_MODE=${HA_MODE:-$(cat "$RUN/ha-mode" 2>/dev/null || echo v2)}; export HA_MODE; [[ $HA_MODE = v1 ]] && SHARED_LL=fe80::200:5eff:fe00:234
 nspid(){ cat "$L/ns.pid" 2>/dev/null; }
 ns_alive(){ local p; p=$(nspid) && [[ -n $p ]] && sudo kill -0 "$p" 2>/dev/null; }
 ns(){ sudo nsenter -t "$(nspid)" -n -m --wd="$L" -- "$@"; }
 say(){ printf '%s %s\n' "$(date +%T)" "$*" >&2; }
-sshopts=(-F /dev/null -i "$L/labkey" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o LogLevel=ERROR)
+sshopts=(-F /dev/null -i "$L/labkey" -p 22 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o LogLevel=ERROR)
 sshto(){ local ip=$1; shift; ns ssh "${sshopts[@]}" "root@$ip" "$@"; }
-mem_ips(){ if [[ $1 = a ]]; then echo "$ALPHA_LAN_IP $ALPHA_LAN_IP_PRE"; else echo "$BRAVO_LAN_IP"; fi; }
+mem_ips(){ if [[ $1 = a ]]; then echo "$ALPHA_LAN_IP"; else echo "$BRAVO_LAN_IP"; fi; }
 msh(){ local x=$1 ip rc; shift; for ip in $(mem_ips $x); do ns ssh "${sshopts[@]}" -o ConnectTimeout=4 "root@$ip" "$@"; rc=$?; [[ $rc != 255 ]] && return $rc; done; return 255; }
 tap_of(){ local v=TAP_${1}_$2; echo "${!v}"; }
 mac_of(){ local v; case $2 in lan) v=${1^^}; v=$([[ $1 = a ]] && echo $ALPHA_LAN_MAC || echo $BRAVO_LAN_MAC);; wan) v=$([[ $1 = a ]] && echo $ALPHA_WAN_MAC || echo $BRAVO_WAN_MAC);; sync) v=$([[ $1 = a ]] && echo $ALPHA_SYNC_MAC || echo $BRAVO_SYNC_MAC);; esac; echo "$v"; }
@@ -23,6 +26,11 @@ vm_pid(){ local p; p=$(sudo cat "$RUN/$1.pid" 2>/dev/null) || return 1; [[ -n $p
 vm_state(){ vm_pid "$1" >/dev/null || { echo stopped; return; }; local st; st=$(qmp "$1" query-status 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["status"])' 2>/dev/null)
   case $st in running) echo running;; paused|prelaunch|suspended) echo paused;; *) echo "${st:-stopped}";; esac; }
 
+# ---- host tools (nothing hand-made on the host: the tools image is built from Dockerfile.tools, `wg` is taken from it) -----------------------------
+ensure_tools(){ mkdir -p "$L/wg/peers" "$L/far" "$L/clients"   # made as the lab user: far.sh (root, in the namespace) would otherwise create wg/ as root
+  [[ -x $L/bin/wg ]] && return 0; mkdir -p "$L/bin"
+  docker image inspect habench-tools:1 >/dev/null 2>&1 || { say "building habench-tools:1"; docker build -q -t habench-tools:1 -f "$L/Dockerfile.tools" "$L" >/dev/null || return 1; }
+  docker rm -f hb-keep >/dev/null 2>&1; docker create --name hb-keep habench-tools:1 >/dev/null && docker cp hb-keep:/usr/bin/wg "$L/bin/wg" && chmod +x "$L/bin/wg"; }
 # ---- namespace, far side, modem ------------------------------------------------------------------------------------------------------
 ns_up(){ ns_alive && return 0; rm -f "$L/ns.pid"
   sudo bash -c "cd $L && W=$W setsid nohup unshare --net --mount $L/labns.sh $W >$RUN/ns.out 2>&1 </dev/null &"
@@ -52,7 +60,7 @@ N
   esac; }
 
 # ---- VMs -----------------------------------------------------------------------------------------------------------------------------
-mk_overlay(){ local m=$1 base; base=$IMG/base-$1.qcow2; [[ -s $IMG/prep-$m.qcow2 ]] && base=$IMG/prep-$m.qcow2
+mk_overlay(){ local m=$1 base; base=$IMG/base.qcow2
   rm -f "$RUN/$m.qcow2" "$RUN/$m.vars.fd"; sudo qemu-img create -q -f qcow2 -b "$base" -F qcow2 "$RUN/$m.qcow2" && sudo chown "$(id -un)" "$RUN/$m.qcow2"
   cp /usr/share/OVMF/OVMF_VARS_4M.fd "$RUN/$m.vars.fd"; }
 vm_start(){ local m=$1; [[ $(vm_state $m) = running ]] && return 0
@@ -60,12 +68,12 @@ vm_start(){ local m=$1; [[ $(vm_state $m) = running ]] && return 0
   [[ -s $RUN/$m.vars.fd ]] || cp /usr/share/OVMF/OVMF_VARS_4M.fd "$RUN/$m.vars.fd"
   sudo rm -f "$RUN/$m.pid" "$RUN/$m.qmp"
   # the host caps user.slice (everything started from an ssh session) at 2 GB: run the VM as a system.slice unit (as the E1 lane does), not daemonized
-  sudo systemd-run -q --unit=hb-vm-$m --collect --slice=system.slice nsenter -t "$(nspid)" -n -m --wd="$L" -- qemu-system-x86_64 -name hb-$m -machine q35,accel=kvm -cpu host -smp 2 -m 2048 -display none -pidfile "$RUN/$m.pid" \
+  sudo systemd-run -q --unit=hb-vm-$m --collect --slice=system.slice nsenter -t "$(nspid)" -n -m --wd="$L" -- qemu-system-x86_64 -name hb-$m -machine q35,accel=kvm -cpu qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+cx16 -smp 2 -m 2048 -display none -vga none -pidfile "$RUN/$m.pid" \
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file="$RUN/$m.vars.fd" \
     -drive file="$RUN/$m.qcow2",if=virtio,format=qcow2,cache=writeback \
-    -netdev tap,id=n0,ifname=$(tap_of $m lan),script=no,downscript=no -device virtio-net-pci,netdev=n0,mac=$(mac_of $m lan) \
-    -netdev tap,id=n1,ifname=$(tap_of $m wan),script=no,downscript=no -device virtio-net-pci,netdev=n1,mac=$(mac_of $m wan) \
-    -netdev tap,id=n2,ifname=$(tap_of $m sync),script=no,downscript=no -device virtio-net-pci,netdev=n2,mac=$(mac_of $m sync) \
+    -netdev tap,id=n0,ifname=$(tap_of $m wan),script=no,downscript=no -device virtio-net-pci,netdev=n0,mac=$(mac_of $m wan),bus=pcie.0,addr=0x1 \
+    -netdev tap,id=n1,ifname=$(tap_of $m lan),script=no,downscript=no -device virtio-net-pci,netdev=n1,mac=$(mac_of $m lan),bus=pcie.0,addr=0x2 \
+    -netdev tap,id=n2,ifname=$(tap_of $m sync),script=no,downscript=no -device virtio-net-pci,netdev=n2,mac=$(mac_of $m sync),bus=pcie.0,addr=0x3 \
     -device virtio-rng-pci -qmp unix:"$RUN/$m.qmp",server,nowait -serial file:"$RUN/$m.serial.log" -monitor none || return 1
   for i in $(seq 1 30); do [[ -S $RUN/$m.qmp ]] && break; sleep 0.3; done; true; }
 vm_kill(){ local p; p=$(vm_pid $1) && sudo kill -9 "$p"; for i in 1 2 3 4 5 6 7 8; do vm_pid $1 >/dev/null || break; sleep 0.3; done; true; }
@@ -113,89 +121,96 @@ guest_op(){ local m=$1 op=$2; shift 2
    *) echo "guest: unknown op $op"; return 2;;
   esac; }
 
-# ---- HA ------------------------------------------------------------------------------------------------------------------------------
-phase(){ local o i; [[ $(vm_state $1) = running ]] || { echo "?"; return; }; for i in 1 2 3; do o=$(msh $1 'patronus ha-fence status 2>/dev/null | head -1' 2>/dev/null | tr -d '\r' | awk '{print $1}'); [[ -n $o ]] && break; sleep 1; done; echo "${o:-?}"; }
+# ---- HA v2 ------------------------------------------------------------------------------------------------------------------------------
+# A member's role is what keepalived last told the notify script (/run/patronus/ha-v2-notify.log) AND the virtual IPv4 address being on it: `owner`.
+# (The old failover's `patronus ha-fence status` does not exist for ha.v2.)  Modem-side owner counts come from ownertap.py, not from here.
+V2LOG=/run/patronus/ha-v2-notify.log
+phase(){ local o i; [[ $(vm_state $1) = running ]] || { echo "?"; return; }
+  if [[ $HA_MODE = v1 ]]; then for i in 1 2 3; do o=$(msh $1 'patronus ha-fence status 2>/dev/null | head -1' 2>/dev/null | tr -d '\r' | awk '{print $1}'); [[ -n $o ]] && break; sleep 1; done; echo "${o:-?}"; return; fi
+  for i in 1 2 3; do o=$(msh $1 "s=\$(tail -n1 $V2LOG 2>/dev/null | awk '{print \$2}'); v=\$(ip -4 -o addr show 2>/dev/null | grep -c ' $GW_VIP4/'); case \"\$s:\$v\" in master:[1-9]*) echo owner;; :*) echo none;; master:0) echo master-novip;; *) echo \"\$s\";; esac" 2>/dev/null | tr -d '\r' | tail -1); [[ -n $o ]] && break; sleep 1; done; echo "${o:-?}"; }
 owner_now(){ local pa pb; pa=$(phase a); pb=$(phase b); if [[ $pa = owner && $pb = owner ]]; then echo both; elif [[ $pa = owner ]]; then echo a; elif [[ $pb = owner ]]; then echo b; else echo none; fi; }
 ha_op(){ case $1 in
    handoff) local o t out; o=$(owner_now); [[ $o = a || $o = b ]] || { echo "no single owner ($o)"; return 1; }
+     # the planned hand-off of the product: maintenance mode of the owner (docs/HA-MAINTENANCE.md)
      for t in $(seq 1 15); do out=$(msh $o 'patronus ha-sync maintenance on' 2>&1) && break; grep -q "maintenance refused" <<<"$out" || { echo "$out"; return 1; }; sleep 2; done
      for t in $(seq 1 60); do [[ $(owner_now) != "$o" && $(owner_now) != none ]] && break; sleep 1; done; echo "owner=$(owner_now) (was $o)";;
    handback) local x t out; for x in a b; do for t in $(seq 1 10); do out=$(msh $x 'patronus ha-sync maintenance off' 2>&1) && break; grep -q "maintenance refused" <<<"$out" || break; sleep 2; done; done; sleep 2; echo "owner=$(owner_now)";;
    enable) ha_enable;;
    *) echo "ha: handoff|handback|enable"; return 2;;
   esac; }
-status_json(){ python3 - "$(vm_state a)" "$(vm_state b)" "$(phase a)" "$(phase b)" "$(owner_now)" <<'PY'
-import sys, json, subprocess, os
-va, vb, pa, pb, owner = sys.argv[1:6]
-def kad(m, ph):
-    return ph
-print(json.dumps({"vms": {"a": va, "b": vb}, "ha_phase": {"a": pa, "b": pb}, "owner": owner}))
-PY
-}
-ha_enable(){ local K=$W/kit RES=$W/results/ha-enable-$(date +%m%d-%H%M%S); mkdir -p "$RES"
-  [[ -x $K/house-deploy.sh ]] || { echo "kit missing in $K (run sync.sh)"; return 2; }
-  ns bash "$L/guard.sh" del 2>/dev/null; ns bash "$L/guard.sh" add "$(tap_of b wan)"
-  ( cd "$K" && W=$W STOP_AFTER=${STOP_AFTER:-guard-off} DEADMAN_MIN=600 DEADMAN_RISK_MIN=600 SUBST=$K/lab-substitutions.env BINDINGS=$K/lab-bindings.env LOG=$RES/deploy.log ST=$RES/state ./house-deploy.sh run ) >"$RES/deploy.out" 2>&1; local rc=$?
-  echo "deploy rc=$rc log=$RES/deploy.log"; tail -3 "$RES/deploy.out"
-  # the kit's azkaban guard watcher (kx-guard-watch.sh, GUARD_WATCH_S=900) would put the bridge guard back on bravo's WAN 15 minutes after the enable step and cut the owner off: kill it, drop the guard
-  sudo pkill -f '[k]x-guard-watch' 2>/dev/null; ns pkill -f '[k]x-guard-watch' 2>/dev/null; ns bash "$L/guard.sh" del 2>/dev/null
-  # the dead-man rollback timers (house safety net) would roll the pair back during a long run: cancel them
-  for x in a b; do msh $x 'rm -f /run/ha-rollback.token; touch /run/ha-rollback.cancel; rm -f /root/ha-peer.key /root/ha-peer.addr /root/ha-peer.port; sed -i "/ha-rollback-peer/d" /root/.ssh/authorized_keys' >/dev/null 2>&1; done
-  return $rc; }
+pair_secrets(){ [[ -s $RUN/pair.secret ]] || { head -c 48 /dev/urandom | base64 | tr -d '/+=\n' | head -c 40 >"$RUN/pair.secret"; head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | head -c 8 >"$RUN/vrrp.pass"; }; }
+member_env(){ # the lab.env facts mkspec.py needs, exported
+  export LANP LAN_DEV WAN_DEV SYNC_DEV ALPHA_LAN_IP BRAVO_LAN_IP SYNC_ALPHA SYNC_BRAVO GW_VIP4 GW_VIP6 WAN_DUID WAN_IAID SHARED_WAN_MAC MEMBER_NAME_A MEMBER_NAME_B ADVERT_MS ALPHA_LAN_MAC BRAVO_LAN_MAC
+  PAIR_SECRET=$(cat "$RUN/pair.secret"); export PAIR_SECRET; }
+# prep_member a|b: a fresh member answers at the image's own LAN address; give it its lab name and configuration (typed store functions + the ha.v2 settings),
+# apply detached (the apply moves the LAN address), then follow it to its new address.
+prep_member(){ local x=$1 n; n=MEMBER_NAME_${x^^}; pair_secrets; member_env
+  local first=(ns ssh "${sshopts[@]}" -o ConnectTimeout=4 "root@$FIRST_CONTACT_IP")
+  if msh $x true 2>/dev/null; then say "member $x is already at its lab address"; return 0; fi
+  local e=$((SECONDS+240)); until "${first[@]}" true 2>/dev/null; do ((SECONDS<e)) || { echo "member $x: no answer at $FIRST_CONTACT_IP"; return 1; }; sleep 3; done
+  local have; have=$("${first[@]}" "for d in $LAN_DEV $WAN_DEV $SYNC_DEV; do [ -e /sys/class/net/\$d ] || echo missing \$d; done; cat /sys/class/net/$LAN_DEV/address" 2>&1 | tr '\n' ' ')
+  [[ $have = "$(mac_of $x lan) " ]] || { echo "member $x: NIC names are not what lab.env says ($have)"; return 1; }
+  python3 "$L/mkspec.py" spec $x | "${first[@]}" 'cat >/root/ha-spec.json && chmod 600 /root/ha-spec.json' || return 1
+  local sqlcmd=true
+  if [[ $HA_MODE = v1 ]]; then   # the old controller: site file and the WAN hooks
+    python3 "$L/mkspec.py" v1site $x | "${first[@]}" 'mkdir -p /etc/patronus && install -m 0600 /dev/stdin /etc/patronus/ha-fence.site' || return 1
+    python3 "$L/mkspec.py" v1wanup $x | "${first[@]}" 'install -m 0700 /dev/stdin /etc/patronus/ha-wan-up.sh' || return 1
+    python3 "$L/mkspec.py" v1wandown $x | "${first[@]}" 'install -m 0700 /dev/stdin /etc/patronus/ha-wan-down.sh' || return 1
+  else
+    python3 "$L/mkspec.py" sql $x | "${first[@]}" 'cat >/root/ha-v2.sql && chmod 600 /root/ha-v2.sql' || return 1; sqlcmd='sqlite3 /var/lib/patronus/config.db </root/ha-v2.sql'
+  fi
+  "${first[@]}" "echo ${!n} >/etc/hostname; hostname ${!n}; patronus ha-sync configure --spec /root/ha-spec.json --password-stdin && $sqlcmd" <"$RUN/vrrp.pass" || { echo "member $x: configure failed"; return 1; }
+  "${first[@]}" 'setsid nohup sh -c "timeout 300 patronus apply >/var/log/patronus-ha-enable.log 2>&1" >/dev/null 2>&1 </dev/null &' || true
+  wait_ssh $x 180 || { echo "member $x did not come back at its lab address"; return 1; }
+  say "member $x prepared: $(msh $x 'hostname; qlist -Iv net-firewall/patronus | head -1' | tr '\n' ' ')"; }
+# `ha enable`: both members are prepared and HA v2 runs from the first apply; here: wait for exactly one owner and a standby, and take down the lab-only safety nets
+ha_enable(){ local x e=$((SECONDS+240)); for x in a b; do prep_member $x || return 1; done
+  while ((SECONDS<e)); do [[ $(owner_now) = a && $(phase b) != owner ]] && break; sleep 3; done
+  echo "owner=$(owner_now)  a=$(phase a) b=$(phase b)"; [[ $(owner_now) = a || $(owner_now) = b ]]; }
 
-# ---- member prep (image) --------------------------------------------------------------------------------------------------------------
+# ---- member image -----------------------------------------------------------------------------------------------------------------------
 wait_ssh(){ local x=$1 t=${2:-180} e=$((SECONDS+${2:-180})); while ((SECONDS<e)); do msh $x true 2>/dev/null && return 0; sleep 3; done; return 1; }
-step0_guest(){ # the guest half of the house's step 0: the third card becomes ens20 and is pinned (the card is there from the first boot in this lab)
-  local x=$1 mac=$(mac_of $1 sync); msh $x "n=\$(for d in /sys/class/net/*; do [ \"\$(cat \$d/address)\" = $mac ] && basename \$d; done); [ -n \"\$n\" ] || exit 7
-    if [ \"\$n\" != ens20 ]; then ip link set \$n down; ip link set \$n name ens20; patronus nic-identity unpin \$n 2>/dev/null; fi
-    patronus nic-identity pin ens20; ip link set ens20 up; cat /sys/class/net/ens20/address"; }
-mkbase(){ ns_up || return 1; modem_start; far_up
-  for m in a b; do vm_kill $m; rm -f "$IMG/prep-$m.qcow2"; mk_overlay $m; vm_start $m || return 1; done
-  for m in a b; do wait_ssh $m 240 || { echo "member $m did not boot"; return 1; }; done
-  for m in a b; do say "parity $m"; K=$W/kit L=$L "$W/kit/lab-parity.sh" $m || return 1; step0_guest $m || return 1
-    msh $m 'rm -f /etc/resolv.conf; resolvconf -u; true'; done
-  msh b "echo name_servers=$LANP.1 >>/etc/resolvconf.conf; resolvconf -u; true"
-  for m in a b; do msh $m 'sync; poweroff' >/dev/null 2>&1; done
-  for i in $(seq 1 60); do [[ $(vm_state a) = stopped && $(vm_state b) = stopped ]] && break; sleep 2; done; vm_kill a; vm_kill b
-  for m in a b; do sudo qemu-img convert -O qcow2 "$RUN/$m.qcow2" "$IMG/prep-$m.qcow2" && sudo chown "$(id -un)" "$IMG/prep-$m.qcow2"; done; ls -la "$IMG"; }
-
-# ---- update (one member, the way the current product updates) ----------------------------------------------------------------------------
-update_op(){ local m=$1 v; v=$(msh $m 'qlist -Iv net-firewall/patronus | head -1' | tr -d '\r'); say "update $m: re-install the staged package (from ::kx-local) and restart the product daemons"
-  msh $m 'set -e; v=$(sed -n "s/^PKG_ATOM=.*patronus-\(.*\)::.*/\1/p" /dev/null); emerge --oneshot --nodeps --getbinpkg=n --usepkg=n --quiet-build=y $(ls -d /var/db/repos/kx-local/net-firewall/patronus/patronus-*.ebuild | sed "s#.*/\(patronus-.*\)\.ebuild#=net-firewall/\1::kx-local#" | tail -1) >/root/update.log 2>&1; for s in patronus-applyd patronus-web patronus-ha-fence; do rc-service $s restart >/dev/null 2>&1 || true; done; qlist -Iv net-firewall/patronus | head -1'; }
+# the base image ($IMG/base.qcow2) is made by mkbase.sh from the published image and the package of the commit under test; there is nothing to prepare per run
+update_op(){ local m=$1; msh $m 'qlist -Iv net-firewall/patronus | head -1; cat /usr/lib/patronus-release | grep -E "COMMIT|PACKAGE"'; }
 
 # ---- up / down -------------------------------------------------------------------------------------------------------------------------
 up(){ local noha=0 noclients=0 fresh=0 a
-  for a in "$@"; do case $a in --no-ha) noha=1;; --no-clients) noclients=1;; --fresh) fresh=1;; --pre-ha) ;; esac; done
+  for a in "$@"; do case $a in --no-ha) noha=1;; --no-clients) noclients=1;; --fresh) fresh=1;; esac; done
+  echo "${HA_MODE:-v2}" >"$RUN/ha-mode"
+  [[ -s $IMG/base.qcow2 ]] || { echo "no base image $IMG/base.qcow2: run mkbase.sh"; return 1; }
+  ensure_tools || return 1
   ns_up || return 1; modem_start; far_up
   if [[ $fresh = 1 || ! -s $RUN/a.qcow2 || ! -s $RUN/b.qcow2 ]]; then vm_kill a; vm_kill b; mk_overlay a; mk_overlay b; fi
-  vm_start b; vm_start a
-  for m in a b; do wait_ssh $m 240 || { echo "member $m did not boot"; return 1; }; done
-  for m in a b; do msh $m 'ip link show ens20 >/dev/null 2>&1' || step0_guest $m >/dev/null; done
-  sleep 20
-  ns bash "$L/guard.sh" add "$(tap_of b wan)" 2>/dev/null
-  ns sh -c "ip netns exec client sh -c 'ip route show default | grep . >/dev/null || ip route add default via $LANP.1'"
+  pair_secrets
+  if [[ $noha = 1 ]]; then vm_start a; vm_start b; for m in a b; do wait_ssh $m 240 || { echo "member $m did not boot"; return 1; }; done; return 0; fi
+  # one member at a time: a fresh member answers at the image's own LAN address until prep_member has moved it
+  vm_start a; prep_member a || return 1
+  vm_start b; prep_member b || return 1
+  # the modem binds the first identity it sees (the image's default DUID, from the first boot): forget it, the pair's shared identity is the one that counts
+  modem_op resetleases
   [[ $noclients = 0 ]] && { "$L/clients.sh" up || say "clients: some did not start"; sleep 20; }
-  say "waiting for v4 and v6 internet through the single router"; local e0=$((SECONDS+240)); while ((SECONDS<e0)); do ns ip netns exec client sh -c 'ping -c1 -W2 1.1.1.1 >/dev/null 2>&1 && ping -6 -c1 -W2 2606:4700:4700::1111 >/dev/null 2>&1' && break; sleep 3; done
-  [[ $noha = 1 ]] && return 0
-  ha_enable || return 1
-  say "waiting for one owner + standby"; local e=$((SECONDS+180)); while ((SECONDS<e)); do [[ $(owner_now) = a && $(phase b) != owner ]] && break; sleep 3; done
+  say "waiting for one owner + standby"; local e=$((SECONDS+240)); while ((SECONDS<e)); do [[ $(owner_now) = a && $(phase b) != owner ]] && break; sleep 3; done
+  say "waiting for v4 and v6 internet through the pair"; local e0=$((SECONDS+240)); while ((SECONDS<e0)); do ns ip netns exec client sh -c 'ping -c1 -W2 1.1.1.1 >/dev/null 2>&1 && ping -6 -c1 -W2 2606:4700:4700::1111 >/dev/null 2>&1' && break; sleep 3; done
   echo "owner=$(owner_now)"; }
 down(){ "$L/clients.sh" down 2>/dev/null; owner_stop 2>/dev/null; vm_kill a; vm_kill b; modem_stop; ns_alive && ns bash "$L/far.sh" "$W" down 2>/dev/null; ns_killall; echo down; }
-reset(){ vm_kill a; vm_kill b; mk_overlay a; mk_overlay b; echo "overlays reset (members stopped)"; }
+reset(){ vm_kill a; vm_kill b; mk_overlay a; mk_overlay b; rm -f "$RUN/pair.secret" "$RUN/vrrp.pass"; echo "overlays reset (members stopped)"; }
 
 # ---- owner tap, capture ------------------------------------------------------------------------------------------------------------------
 owner_start(){ local d=$1; mkdir -p "$d"; owner_stop
   ns bash -c "setsid nohup python3 -u $L/ownertap.py $d $SHARED_WAN_MAC $(tap_of a wan) $(tap_of b wan) >$d/ownertap.err 2>&1 </dev/null & echo \$! >$RUN/ownertap.pid"; sleep 1; echo "owner tap -> $d/owner.log"; }
 owner_stop(){ [[ -s $RUN/ownertap.pid ]] && { ns pkill -P "$(cat "$RUN/ownertap.pid")" tcpdump 2>/dev/null; ns kill "$(cat "$RUN/ownertap.pid")" 2>/dev/null; }; rm -f "$RUN/ownertap.pid"; true; }
-cap_op(){ case $1 in
-   start) mkdir -p "$2"; ns bash -c "tcpdump -U -nn -Q in -i $(tap_of a wan) -w $2/wa.pcap >/dev/null 2>&1 & echo \$! >$2/capa.pid; tcpdump -U -nn -Q in -i $(tap_of b wan) -w $2/wb.pcap >/dev/null 2>&1 & echo \$! >$2/capb.pid
-      tcpdump -U -nn -i $BR_LAN -w $2/lan.pcap 'ip proto 112 or port 3781 or (icmp6 and ip6[40] != 128 and ip6[40] != 129)' >/dev/null 2>&1 & echo \$! >$2/caplan.pid"; sleep .5;;
+cap_op(){ # router advertisements and the modem side: control traffic only (RA/ND, DHCP, ARP, VRRP, gate beacons), never the probe bulk. Rotating files (200 MB x 40 per capture).
+  local CTRL="arp or ether proto 0x88b5 or ip proto 112 or udp port 67 or udp port 68 or udp port 546 or udp port 547 or (icmp6 and ip6[40] != 128 and ip6[40] != 129)"
+  case $1 in
+   start) mkdir -p "$2"; ns bash -c "tcpdump -Z root -U -nn -e -Q in -i $(tap_of a wan) -C 200 -W 40 -w $2/wa.pcap '$CTRL' >/dev/null 2>&1 & echo \$! >$2/capa.pid; tcpdump -Z root -U -nn -e -Q in -i $(tap_of b wan) -C 200 -W 40 -w $2/wb.pcap '$CTRL' >/dev/null 2>&1 & echo \$! >$2/capb.pid
+      tcpdump -Z root -U -nn -e -i $BR_LAN -C 200 -W 40 -w $2/lan.pcap '$CTRL' >/dev/null 2>&1 & echo \$! >$2/caplan.pid
+      tcpdump -Z root -U -nn -e -i $MODEM_DEV -C 200 -W 40 -w $2/modem.pcap '$CTRL' >/dev/null 2>&1 & echo \$! >$2/capmdm.pid"; sleep .5;;
    stop) for f in "$2"/cap*.pid; do ns kill "$(cat "$f")" 2>/dev/null; done; sleep .5;;
   esac; }
 
 # ---- status ---------------------------------------------------------------------------------------------------------------------------
 status(){ python3 - "$L/labctl.sh" <<'PY'
-import subprocess, json, sys, re
+import subprocess, json, sys, re, os
 ctl = sys.argv[1]
 def run(*a):
     r = subprocess.run([ctl, *a], capture_output=True, text=True); return r.stdout.strip()
@@ -205,7 +220,10 @@ owner = None
 ph = {}
 for m in 'ab':
     if vms[m] != 'running': ph[m] = '?'; out["ha"][m] = '?'; out["own_ll"][m] = ''; continue
-    o = run('guest', m, 'exec', "patronus ha-fence status 2>/dev/null | head -1 | cut -d' ' -f1; echo ===; cat /run/patronus/ha-state 2>/dev/null; echo ===; ip -6 -o addr show dev ens18 scope link 2>/dev/null | awk '{print $4}'")
+    if os.environ.get('HA_MODE') == 'v1':     # the old controller: `ha-fence status` words and /run/patronus/ha-state
+        o = run('guest', m, 'exec', "patronus ha-fence status 2>/dev/null | head -1 | cut -d' ' -f1; echo ===; cat /run/patronus/ha-state 2>/dev/null; echo ===; ip -6 -o addr show scope link 2>/dev/null | awk '{print $4}'")
+    else:
+      o = run('guest', m, 'exec', "s=$(tail -n1 /run/patronus/ha-v2-notify.log 2>/dev/null | awk '{print $2}'); v=$(ip -4 -o addr show 2>/dev/null | grep -c ' $GW_VIP4/'); case \"$s:$v\" in master:[1-9]*) echo owner;; :*) echo none;; *) echo \"$s\";; esac; echo ===; echo $s; echo ===; ip -6 -o addr show scope link 2>/dev/null | awk '{print $4}'".replace('$GW_VIP4', os.environ['GW_VIP4']))
     parts = o.split('===')
     ph[m] = parts[0].strip() or '?'
     st = parts[1].upper() if len(parts) > 1 else ''
@@ -222,7 +240,7 @@ out["owner"] = 'both' if pa == pb == 'owner' else 'a' if pa == 'owner' else 'b' 
 shared = ''
 for m in 'ab':
     for x in out.get('_lls', {}).get(m, []):
-        if x != out["own_ll"][m]: shared = x
+        if x == os.environ.get('SHARED_LL', 'fe80::1'): shared = x
 out["shared_ll"] = shared
 out.pop('_lls', None)
 out["modem"] = {"silent": subprocess.run([ctl, 'modem-state'], capture_output=True, text=True).stdout.strip() == 'silent'}
@@ -236,7 +254,7 @@ case $op in
  up) up "$@";;
  down) down;;
  reset) reset;;
- mkbase) mkbase;;
+ mkbase) echo 'run ci/habench/lab/mkbase.sh (the base image is built from the published image)'; exit 2;;
  status) ns_alive || { echo '{"vms":{"a":"stopped","b":"stopped"},"ha":{"a":"?","b":"?"},"owner":"none","shared_ll":"","own_ll":{"a":"","b":""},"modem":{"silent":false}}'; exit 0; }; status;;
  modem-state) ns nft list table inet hb_modem_silent >/dev/null 2>&1 && echo silent || echo normal;;
  vm) vm_op "$@";;

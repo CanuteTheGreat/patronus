@@ -18,6 +18,8 @@ on:
     branches: [main, 'feat/vmtest*']
     paths:
       - 'tools/vmtest/**'
+      - 'ci/habench/lab/mkpkg.sh'
+      - 'ci/habench/lab/mkbase.sh'
       - '.forgejo/workflows/vmtest.yml'
   workflow_dispatch: {}
   # daily, after the systemd ISO of the day is published: the OpenWrt-migration lane needs that day's image
@@ -311,6 +313,55 @@ jobs:
         run: |
           curl -fsSL --retry 3 -o /tmp/patronus.iso "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-${{ matrix.init }}-daily-x86_64.iso"
           cd tools/vmtest && python3 -u -m vmtest run scenarios/installed_block_ping.py --arg iso=/tmp/patronus.iso --arg payload_dir=/tmp/payload --out $OUT/block-ping-${{ matrix.init }}
+
+      - name: Evidence (always)
+        if: always()
+        run: |
+          for d in $OUT/*/; do echo "== $d"; head -c 3000 $d/result.json 2>/dev/null; done
+          for f in $OUT/*/*/*-serial.log; do [ -f "$f" ] && { echo "== tail $f"; tail -c 1500 "$f" | tr -d '\r'; }; done 2>/dev/null | head -150 || true
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
+
+  habench-base:
+    # The HA bench lab (ci/habench/lab) used to start from a hand-made image that was lost on 2026-12-27. Its one base image is now made from the PUBLISHED image
+    # plus the package of the commit under test (ci/habench/lab/mkbase.sh, scenarios/habench_base.py); this job is its start test: install the published OpenRC image,
+    # add radvd from the binhost, merge THIS commit's package (binaries from the product job + this commit's files/) through the image's own ebuild template,
+    # boot the result and check what the bench needs (keepalived, radvd, conntrackd, sqlite3, tcpdump, the HA init scripts and sub-commands, the web login page).
+    name: HA bench base image (published image + package of this commit, start test, KVM)
+    needs: product
+    runs-on: kvm-x86_64
+    container: catthehacker/ubuntu:act-latest
+    timeout-minutes: 170
+    env:
+      VMTEST_CACHE: /tmp/vmtest-cache
+      OUT: /tmp/vmtest-out
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The product of this commit (from the product job)
+        uses: actions/download-artifact@v3
+        with:
+          name: product-payload
+          path: /tmp/payload
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+
+      - name: Host deps
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils ovmf python3 curl ca-certificates openssh-client e2fsprogs openssl netcat-openbsd git >/dev/null
+          ls -l /dev/kvm || echo "no /dev/kvm: guests run under TCG (x4 timeouts)"
+
+      - name: Package of this commit and the base image start test
+        run: |
+          ver=$(bash ci/habench/lab/mkpkg.sh /tmp/payload /tmp/habench-payload.tar HEAD)
+          curl -fsSL --retry 3 -o /tmp/patronus.iso "https://github.com/CanuteTheGreat/patronus/releases/download/daily/patronus-server-openrc-daily-x86_64.iso"
+          sha256sum /tmp/patronus.iso
+          cd tools/vmtest && python3 -u -m vmtest run scenarios/habench_base.py --arg iso=/tmp/patronus.iso --arg payload=/tmp/habench-payload.tar \
+            --arg template=$GITHUB_WORKSPACE/gentoo/live-iso/project/image/patronus-image.ebuild --arg version=$ver --arg keydir=/tmp/habench-key --out $OUT/habench-base
 
       - name: Evidence (always)
         if: always()
