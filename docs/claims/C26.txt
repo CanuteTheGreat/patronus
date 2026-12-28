@@ -1,0 +1,1 @@
+C26 | The NTP page serves time to the LAN with chrony; dynamic DNS publishes the WAN address and re-checks it every 5 minutes. | ci:ci/netlab/lan-services.sh ; test:patronus-network:serves_lan_subnets_and_leaves_foreign_config_alone ; test:patronus-network:validation_and_password_is_write_only

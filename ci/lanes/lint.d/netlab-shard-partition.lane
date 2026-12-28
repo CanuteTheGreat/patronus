@@ -1,0 +1,3 @@
+# lane: lint netlab shards are a partition of every scenario (none dropped, none twice)
+set -eu
+python3 ci/netlab/shard.py --check 6

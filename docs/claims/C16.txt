@@ -1,0 +1,1 @@
+C16 | IPv6 rules match IPv6 traffic only (ip6 matches), and IPv6 is routed, not NATed. | netlab:lane-b-firewall.sh:blocked by an IPv6 rule ; netlab:lane-b-firewall.sh:IPv4 to the same port unaffected ; netlab:lane-b-firewall.sh:routed, not NATed ; test:patronus-firewall:ipv6_addresses_use_ip6_and_mixed_families_are_refused

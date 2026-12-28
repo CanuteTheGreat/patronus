@@ -1,0 +1,4 @@
+# lane: lint every lane file is picked up by a workflow step, and the runner's own self-test
+set -eu
+python3 ci/lanes/run.py --check
+python3 -m unittest discover -s ci/lanes -p 'test_*.py'

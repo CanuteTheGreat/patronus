@@ -1,0 +1,3 @@
+# lane: lint check-overlay-resolves (repo lint)
+set -eu
+python3 -I ci/check-overlay-resolves.py

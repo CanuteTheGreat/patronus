@@ -1,0 +1,3 @@
+# lane: lint check-ui-kit-pin (repo lint)
+set -eu
+python3 ci/check-ui-kit-pin.py

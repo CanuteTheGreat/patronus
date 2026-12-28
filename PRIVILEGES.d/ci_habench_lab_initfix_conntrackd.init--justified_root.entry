@@ -1,0 +1,1 @@
+ci/habench/lab/initfix/conntrackd.init | justified[root] | OpenRC script installed INTO the HA bench router VMs to start conntrackd, which reads and writes kernel conntrack state and needs root with CAP_NET_ADMIN | lab-only guest fix, never shipped; same as the product's conntrackd service

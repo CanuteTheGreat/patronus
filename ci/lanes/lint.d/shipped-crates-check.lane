@@ -1,0 +1,3 @@
+# lane: lint shipped-crates-check (repo lint)
+set -eu
+ci/shipped-crates-check.sh

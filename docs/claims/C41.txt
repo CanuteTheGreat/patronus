@@ -1,0 +1,1 @@
+C41 | The System page checks for and applies updates through Portage as detached background jobs and reboots or powers off the box. | test:patronus-network:emerge_pretend_output_is_parsed ; test:patronus-network:a_job_runs_detached_and_reports_its_exit_code ; test:patronus-network:only_one_job_runs_at_a_time ; test:patronus-web:updates_report_honestly_and_power_needs_an_admin

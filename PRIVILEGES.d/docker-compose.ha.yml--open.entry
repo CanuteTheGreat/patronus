@@ -1,0 +1,1 @@
+docker-compose.ha.yml | open | compose service user is root (existing, not yet narrowed) | lane: least-privilege-20261222

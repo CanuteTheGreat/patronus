@@ -1,0 +1,3 @@
+# lane: lint lint-store-open (repo lint)
+set -eu
+ci/lint-store-open.sh

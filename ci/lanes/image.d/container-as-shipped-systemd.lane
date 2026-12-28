@@ -1,0 +1,5 @@
+# lane: image run the image as shipped under systemd as PID 1: units, applyd, web, UI service control
+# Init parity (docs/design/init-parity.md): the same emerge-built image booted with systemd, patronus-web started by `systemctl`, service
+# control from the UI going through the systemd backend of patronus_core::service::ServiceManager.
+set -eu
+ci/container-as-shipped-systemd.sh "$IMAGE"

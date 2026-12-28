@@ -1,0 +1,5 @@
+# lane: image installed image: world records the plain atom, an upgrade from another repository resolves without a slot conflict
+# The image hook once recorded `net-firewall/patronus::patronus-image` in @world: every later upgrade from another repository or
+# binhost was a slot conflict on a real install. Runs the real hook in the CI base image (Portage tree) with a dummy payload.
+set -eu
+ci/test-image-world-atom.sh git.canutethegreat.com/canutethegreat/patronus-ci-base:latest

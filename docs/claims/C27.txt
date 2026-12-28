@@ -1,0 +1,1 @@
+C27 | LAN service configuration survives a reboot via `patronus apply`, and daemon config files are never written from unvalidated input. | ci:ci/netlab/lan-services.sh ; test:patronus-network:validation_rejects_config_injection ; test:patronus-network:install_is_atomic_and_idempotent_and_reconcile_respects_ownership ; test:patronus-web:failed_apply_undoes_the_store_write

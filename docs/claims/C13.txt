@@ -1,0 +1,1 @@
+C13 | The installer partitions a real disk, installs, and the installed system cold-boots (x86_64 VM, nightly). | ci:ci/nightly-installer-test/run.sh ; ci:.forgejo/workflows/nightly-realistic-installer-test.yml

@@ -1,0 +1,1 @@
+gentoo/catalyst/fsscript-livecd.sh | open | script installs a passwordless sudo rule (existing, not yet narrowed) | lane: least-privilege-20261222

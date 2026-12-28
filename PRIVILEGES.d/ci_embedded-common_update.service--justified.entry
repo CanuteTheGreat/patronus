@@ -1,0 +1,1 @@
+ci/embedded-common/update.service | justified | same as update.initd: the systemd form of the updater needs root to write the next system image and restart the router | same limits as update.initd: owner's window, policy None = no request, signed index + signed image + size/sha256, board guard reverts a bad image

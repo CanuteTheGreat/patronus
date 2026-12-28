@@ -1,0 +1,1 @@
+C37 | Services can be started, stopped and restarted from the System page through the root apply broker. | ci:ci/netlab/vpn-services-test.sh ; test:patronus-network:only_installed_known_services_and_safe_actions_pass ; test:patronus-network:broker_runs_the_named_applier_against_its_store ; test:patronus-web:service_control_refuses_unknown_and_self_stopping_services

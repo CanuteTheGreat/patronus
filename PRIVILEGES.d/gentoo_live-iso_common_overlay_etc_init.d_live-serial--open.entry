@@ -1,0 +1,1 @@
+gentoo/live-iso/common/overlay/etc/init.d/live-serial | open | OpenRC service runs as root (no command_user) (existing, not yet narrowed) | lane: least-privilege-20261222

@@ -1,0 +1,5 @@
+# lane: image run the image as shipped (non-root, compose caps): gateways, WireGuard, IPsec refusal
+# netlab runs as root / with applyd; this is the docker-compose.yml setup (USER patronus, cap_add NET_ADMIN/NET_RAW, no applyd)
+# where gateway and WireGuard adds used to fail with EPERM.
+set -eu
+ci/container-as-shipped.sh "$IMAGE"

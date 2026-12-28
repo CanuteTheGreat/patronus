@@ -1,0 +1,1 @@
+gentoo/net-firewall/patronus/files/patronus-ha-link.initd | justified[caps] | OpenRC twin of the lease sync unit | command_user=patronus-ha:patronus-ha, no capabilities= line (a non-root account has none), no_new_privs under supervise-daemon

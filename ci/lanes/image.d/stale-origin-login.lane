@@ -1,0 +1,6 @@
+# lane: image browser sign-in with an older firmware's cookies for the address (real Firefox + Chromium over HTTP/2)
+# Each cookie is its own `cookie` header field over HTTP/2; reading only the first one bounced every page back to /login after a
+# successful sign-in whenever another cookie was stored for the address. Also: the login page/sign-in remove the old cookies,
+# refusals say why, and are in the web log.
+set -eu
+ci/stale-origin-login-e2e.sh "$IMAGE"

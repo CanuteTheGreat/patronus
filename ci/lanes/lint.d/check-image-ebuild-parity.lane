@@ -1,0 +1,3 @@
+# lane: lint check-image-ebuild-parity (repo lint)
+set -eu
+ci/check-image-ebuild-parity.sh

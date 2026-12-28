@@ -1,0 +1,3 @@
+# lane: lint check-init-parity (repo lint)
+set -eu
+ci/check-init-parity.sh

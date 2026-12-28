@@ -1,0 +1,1 @@
+gentoo/net-firewall/patronus-motd/files/motd.service | open | systemd service runs as root (no User=) (existing, not yet narrowed) | lane: least-privilege-20261222

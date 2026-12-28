@@ -1,0 +1,1 @@
+C83 | Every Rust dependency of the workspace must carry a license from an allowlist compatible with GPL-3.0-or-later (`cargo deny check licenses`), and the third-party license list can be generated with a text for every crate, with identical bytes twice. | ci:.forgejo/workflows/rust-ci.yml

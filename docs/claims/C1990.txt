@@ -1,0 +1,1 @@
+C1990 | The header Search box finds pages and settings sections (ntp, wireguard, dns, dhcp reservation, backup, ...), shows a result list that works with the keyboard (arrows, Enter, Escape, /), and Enter opens the page scrolled to the matching section; every search entry points at a real page that holds its section. | netlab:lane-u-search-ui.sh:header search driven in Firefox

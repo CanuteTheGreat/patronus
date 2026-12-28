@@ -1,0 +1,1 @@
+ci/ha-lab/e2-wan/Dockerfile | justified[root] | the E2 lab builds network namespaces, veth pairs and nftables/conntrackd/dhcpcd state inside the container, which needs root with CAP_NET_ADMIN/NET_RAW/SYS_ADMIN (run.sh adds them to the container) | lab-only image built and run by hand by ci/ha-lab/e2-wan/run.sh, not wired into any workflow, never shipped or deployed

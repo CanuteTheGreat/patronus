@@ -12,7 +12,19 @@ so a new scenario lands in some shard by itself; every shard computes the same p
 import glob, json, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FEATURE_LANES = ("lane-j-", "lane-k-", "lane-n-", "lane-s-", "lane-t-", "lane-y-")
+
+
+def feature_lanes():
+    """Feature lane letters: one file each in ci/netlab/feature-lanes.d/ (also read by run.sh). A file that is not a single letter is an error."""
+    d = os.path.join(HERE, "feature-lanes.d")
+    names = sorted(os.listdir(d)) if os.path.isdir(d) else []
+    bad = [n for n in names if len(n) != 1 or not n.islower()]
+    if bad:
+        raise SystemExit("ci/netlab/feature-lanes.d: file names must be one lowercase lane letter, got %s" % bad)
+    return tuple("lane-%s-" % n for n in names)
+
+
+FEATURE_LANES = feature_lanes()
 LAN_TESTS = ("lan-services-test.sh", "vpn-services-test.sh", "ha-services-test.sh", "ha-sync-test.sh", "ha-sync-v2-test.sh", "ha-update-test.sh", "ha-units-test.sh", "update-undo-test.sh",
              "segmentation-dns-services-test.sh")
 DEFAULT_WEIGHT = 60

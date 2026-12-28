@@ -1,0 +1,3 @@
+# lane: lint README claims ledger: every claim mapped to a CI-run test
+set -eu
+ci/claims-check.sh

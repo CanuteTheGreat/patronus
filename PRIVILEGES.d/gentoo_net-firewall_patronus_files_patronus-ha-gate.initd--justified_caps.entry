@@ -1,0 +1,1 @@
+gentoo/net-firewall/patronus/files/patronus-ha-gate.initd | justified[caps] | OpenRC twin of the gate unit | command_user=patronus-ha:patronus-ha, capabilities="^cap_net_admin,^cap_net_raw", no_new_privs under supervise-daemon (as above)

@@ -1,0 +1,1 @@
+ci/habench/lab/initfix/keepalived.init | justified[root] | OpenRC script installed INTO the HA bench router VMs to start keepalived, which moves VRRP addresses and sends gratuitous ARP/NA and needs root with CAP_NET_ADMIN/NET_RAW | lab-only guest fix, never shipped; same as the product's keepalived service

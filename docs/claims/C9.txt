@@ -1,0 +1,1 @@
+C9 | Upgrades keep the configuration: stores written by earlier releases are migrated in place and their rules stay enforced. | netlab:upgrade-store.sh:legacy block rule enforced ; netlab:upgrade-store.sh:after upgrade prev-block enforced ; ci:.forgejo/workflows/nightly-test-depth.yml

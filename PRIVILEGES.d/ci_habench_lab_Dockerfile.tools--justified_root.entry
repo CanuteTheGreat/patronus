@@ -1,0 +1,1 @@
+ci/habench/lab/Dockerfile.tools | justified[root] | the HA bench client container runs the real NetworkManager, which needs root with CAP_NET_ADMIN to own the interface and routes in its own network namespace | lab-only (KVM host, private namespace), never shipped; the image is built on demand by ci/habench/lab/clients.sh

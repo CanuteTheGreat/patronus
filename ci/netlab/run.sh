@@ -38,7 +38,12 @@ if [ $# -eq 0 ]; then
   set -- ci/netlab/lane-*.sh ci/netlab/journey-*.sh ci/netlab/failure-*.sh ci/netlab/upgrade-*.sh
   if [ -z "${NETLAB_ALL:-}" ]; then
     keep=()
-    for s in "$@"; do case "$s" in */lane-j-*|*/lane-k-*|*/lane-n-*|*/lane-s-*|*/lane-t-*|*/lane-y-*) ;; *) keep+=("$s") ;; esac; done
+    # the feature-lane letters are one file each in ci/netlab/feature-lanes.d/ (also read by shard.py)
+    fl=(); for f in ci/netlab/feature-lanes.d/?; do fl+=("$(basename "$f")"); done
+    for s in "$@"; do
+      isf=0; for l in "${fl[@]}"; do case "$s" in */lane-$l-*) isf=1 ;; esac; done
+      [ "$isf" = 1 ] || keep+=("$s")
+    done
     set -- "${keep[@]}"
   fi
 fi
@@ -59,7 +64,14 @@ cp -r gentoo/net-firewall/patronus-wan-fence "$OUT/gentoo/net-firewall/"
 bash ci/netlab/ha-leases-test.sh
 python3 ci/netlab/ha-observer-test.py
 cp ci/netlab/lib.sh ci/netlab/netlab-deps.sh "$OUT/"
-cp ci/netlab/ra-client-userspace.py "$OUT/"
+# files a scenario needs inside the container: one ci/netlab/needs.d/<name>.copy per file (its repo path, one line), so adding a
+# scenario that needs a helper touches no shared file. A listed file that is missing, or a *.copy with no path, fails the run (cp / test).
+for f in ci/netlab/needs.d/*; do
+  case "$f" in *.copy) ;; *) echo "netlab: $f is not a *.copy file, so nothing would copy it"; exit 1 ;; esac
+  src=$(head -n1 "$f")
+  [ -n "$src" ] && [ -f "$src" ] || { echo "netlab: $f names no existing file ('$src')"; exit 1; }
+  cp "$src" "$OUT/"
+done
 # lane Y (lane-y-acme.sh): the Pebble ACME test server and its challenge test server. Their binaries come out of the
 # official images (static Go programs, /app), or from NETLAB_PEBBLE_DIR (pebble, pebble-challtestsrv, pebble-config.json).
 case " $* " in
@@ -85,30 +97,6 @@ cp gentoo/net-firewall/patronus/files/patronus.toml gentoo/net-firewall/patronus
 mkdir -p "$OUT/src/crates/patronus-config/tests/fixtures"
 cp crates/patronus-config/tests/fixtures/patronus-shipped-before.toml crates/patronus-config/tests/fixtures/web-auth-shipped-before.toml "$OUT/src/crates/patronus-config/tests/fixtures/"
 cp gentoo/live-iso/project/image/patronus-image.ebuild "$OUT/src/gentoo/live-iso/project/image/"
-# lane T UI scenario drives this Playwright script
-cp ci/guest-page-e2e.py "$OUT/"
-# lane U UI scenario (dashboard widgets, activity page, port test) drives this Playwright script (+ the vendored axe-core)
-cp ci/dashboard-page-e2e.py ci/search-page-e2e.py ci/a11y/vendor/axe.min.js "$OUT/"
-cp ci/firewall-rules-page-e2e.py "$OUT/"
-# lane N reverse proxy UI scenario
-cp ci/revproxy-page-e2e.py "$OUT/"
-# lane J Kea DDNS UI scenario
-cp ci/kea-ddns-page-e2e.py "$OUT/"
-# shared helpers of every Playwright lane script (settle on the page's own requests instead of fixed waits)
-cp ci/e2e_kit.py "$OUT/"
-# lane N plugin settings UI scenario (lane-n-plugin-settings.sh) drives this Playwright script
-cp ci/plugin-settings-e2e.py "$OUT/"
-# lane J NTP UI scenario
-cp ci/ntp-page-e2e.py ci/setup-wizard-e2e.py "$OUT/"
-cp ci/dns-filter-e2e.py "$OUT/"
-cp ci/dns-groups-e2e.py "$OUT/"
-cp ci/ids-page-e2e.py "$OUT/"
-# lane W packages UI scenario (lane-w-packages-ui.sh)
-cp ci/packages-page-e2e.py "$OUT/"
-# lane H system log viewer UI scenario drives this Playwright script
-cp ci/syslog-page-e2e.py "$OUT/"
-# lane J XDP data plane: the shipped BPF program source
-cp crates/patronus-ebpf/src/xdp_firewall.bpf.c "$OUT/"
 OLD_ENV=
 if [ -n "${PATRONUS_OLD_DIR:-}" ]; then
   mkdir -p "$OUT/old"

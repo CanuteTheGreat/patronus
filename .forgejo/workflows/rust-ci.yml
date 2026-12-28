@@ -167,7 +167,7 @@ jobs:
                     ! grep -vqE '^(docs/|site/|ci/ux-qa/|branding/|\.forgejo/workflows/deploy-site\.yml$)|\.md$' <<<"$paths" && rust=false
                   fi
                   files=$(git diff --name-only "$base" HEAD 2>/dev/null) && {
-                    if grep -qE '^(gentoo/|Dockerfile|\.dockerignore|operator/|Cargo\.toml$|Cargo\.lock$|\.forgejo/workflows/rust-ci\.yml$)' <<<"$files"; then heavy=true; else heavy=false; fi
+                    if grep -qE '^(gentoo/|Dockerfile|\.dockerignore|operator/|Cargo\.toml$|Cargo\.lock$|\.forgejo/workflows/rust-ci\.yml$|ci/lanes/image\.d/)' <<<"$files"; then heavy=true; else heavy=false; fi
                     # docs-only change (every file under docs/ or a *.md): the netlab jobs build and run binaries no doc reaches,
                     # so they are skipped (2026-11-26: a 7-line doc commit waited 10 h for the two x86 netlab slots).
                     [ -n "$files" ] && ! grep -vqE '^docs/|\.md$' <<<"$files" && docs=true
@@ -295,14 +295,8 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-lint-test-${{ hashFiles('**/Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-cargo-lint-test-
-      - name: Netlab shards are a partition of every scenario (none dropped, none twice)
-        run: python3 ci/netlab/shard.py --check 6 && python3 ci/test-shard.py --check 3
-      - name: README claims ledger (every claim mapped to a CI-run test)
-        run: ci/claims-check.sh && ci/shipped-crates-check.sh && ci/check-no-native-cpu.sh && ci/check-init-parity.sh && ci/check-image-ebuild-parity.sh && python3 -I ci/check-overlay-resolves.py && ci/test-overlay-aliases.sh && python3 -I ci/test-plain-update-check.py && ci/check-web-listen-units.sh && python3 ci/gen-systemd-workflows.py --check && ci/lint-no-pipe-grep-q.sh && python3 -I ci/lint-workflow-yaml.py && ci/lint-store-open.sh && ci/test-lint-store-open.sh && ci/hwsim-policy-test.sh && python3 ci/check-web-theme.py && python3 ci/check-ui-kit-pin.py && python3 ci/check-threat-model.py
-      - name: Live installer - vendored common/ in sync, fs/encryption policy (ZFS default, XFS fallback, TPM-or-none)
-        run: gentoo/live-iso/sync-common.sh --check && (cd gentoo/live-iso/common && python3 -m unittest discover -s tests) && (cd gentoo/live-iso/project/tests && python3 -m unittest discover -p 'test_*.py')
-      - name: Headless-first image (no desktop/personal package in the image inputs, headless gates on every architecture)
-        run: ci/check-headless-image.sh
+      - name: "Lanes (ci/lanes/lint.d/*.lane, one file per lint lane: shard partitions, claims ledger, repo lints, live installer, headless image; red if none or malformed)"
+        run: python3 ci/lanes/run.py lint
       - name: Shared build cache (rw-build-cache)
         continue-on-error: true
         run: |
@@ -1068,47 +1062,10 @@ jobs:
           fi
           echo "patronus-web responded successfully"
 
-      - name: Installed image - world records the plain atom, an upgrade from another repository resolves without a slot conflict
-        # The image hook once recorded `net-firewall/patronus::patronus-image` in @world: every later upgrade from another repository or
-        # binhost was a slot conflict on a real install. Runs the real hook in the CI base image (Portage tree) with a dummy payload.
-        run: ci/test-image-world-atom.sh git.canutethegreat.com/canutethegreat/patronus-ci-base:latest
-
-      - name: Installed image - a plain update resolves on every track from every installed state (also after a rollback), never a downgrade
-        # Run 61729 (2026-12-26): stable/testing hid every published daily build and Portage took the plain release ebuild patronus-0.2.0 instead
-        # (REQUIRED_USE failure; silent source-build downgrade once that was fixed). The real patronus-cli of the image writes each track's Portage
-        # files, the real emerge plans `emerge -uUND` in the CI base image. Cheap (a few seconds of Portage per case).
-        run: |
-          set -eu
-          cid=$(docker create patronus/web:${{ github.sha }})
-          trap 'docker rm -fv "$cid" >/dev/null 2>&1 || true' EXIT
-          docker cp "$cid":/usr/bin/patronus-cli /tmp/patronus-cli-under-test 2>/dev/null || docker cp "$cid":/usr/local/bin/patronus-cli /tmp/patronus-cli-under-test
-          ci/test-overlay-resolves.sh /tmp/patronus-cli-under-test git.canutethegreat.com/canutethegreat/patronus-ci-base:latest
-
-      - name: Run the image as shipped (non-root, compose caps) - gateways, WireGuard, IPsec refusal
-        # netlab runs as root / with applyd; this is the docker-compose.yml
-        # setup (USER patronus, cap_add NET_ADMIN/NET_RAW, no applyd) where
-        # gateway and WireGuard adds used to fail with EPERM.
-        run: ci/container-as-shipped.sh patronus/web:${{ github.sha }}
-
-      - name: Run the image as shipped under systemd as PID 1 - units, applyd, web, UI service control
-        # Init parity (docs/design/init-parity.md): the same emerge-built image
-        # booted with systemd, patronus-web started by `systemctl`, service
-        # control from the UI going through the systemd backend of
-        # patronus_core::service::ServiceManager.
-        run: ci/container-as-shipped-systemd.sh patronus/web:${{ github.sha }}
-
-      - name: Browser sign-in with an older firmware's cookies for the address (real Firefox + Chromium over HTTP/2)
-        # Each cookie is its own `cookie` header field over HTTP/2; reading only the first one bounced every
-        # page back to /login after a successful sign-in whenever another cookie was stored for the address.
-        # Also: the login page/sign-in remove the old cookies, refusals say why, and are in the web log.
-        run: ci/stale-origin-login-e2e.sh patronus/web:${{ github.sha }}
-
-      - name: "Accessibility gate (axe-core on the ten most used pages, 1280 and 390 px, light and dark, real Firefox and Chromium)"
-        # ci/a11y/axe_gate.py with the vendored axe-core; pages, impact threshold and justified false positives are in
-        # ci/a11y/a11y-config.json and axe-allowlist.json. A serious or critical violation fails the job.
-        run: |
-          python3 -m unittest discover -s ci/a11y -p 'test_*.py'
-          ci/a11y/run-e2e.sh patronus/web:${{ github.sha }}
+      - name: "Image lanes (ci/lanes/image.d/*.lane, one file per test of the built image; red if none or malformed)"
+        env:
+          IMAGE: patronus/web:${{ github.sha }}
+        run: python3 ci/lanes/run.py image
 
       - name: Verify the ebuild install (binaries, USE flags, service files)
         run: |

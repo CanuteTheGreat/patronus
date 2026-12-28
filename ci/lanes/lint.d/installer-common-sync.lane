@@ -1,0 +1,5 @@
+# lane: lint live installer: vendored common/ in sync, fs/encryption policy (ZFS default, XFS fallback, TPM-or-none)
+set -eu
+gentoo/live-iso/sync-common.sh --check
+(cd gentoo/live-iso/common && python3 -m unittest discover -s tests)
+(cd gentoo/live-iso/project/tests && python3 -m unittest discover -p 'test_*.py')

@@ -1,0 +1,1 @@
+ci/embedded-aarch64/ax1800/overlay-openrc/etc/init.d/patronus-apply | open | OpenRC service runs as root (no command_user) (existing, not yet narrowed) | lane: least-privilege-20261222

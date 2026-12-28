@@ -1,0 +1,1 @@
+C53 | A host saved on the Wake-on-LAN page (or a MAC typed into the form) is woken with a real magic packet broadcast on the host's interface. | netlab:lane-j-wol.sh:magic packet received on the LAN ; netlab:lane-j-wol.sh:an unsaved MAC wakes as well ; test:patronus-network:magic_packet_is_ff_then_the_mac_sixteen_times

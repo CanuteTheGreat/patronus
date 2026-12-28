@@ -1,0 +1,1 @@
+C12 | Built for Gentoo: installed by the in-tree ebuild with an emerge in CI; every USE flag that maps to a cargo feature compiles on its own. | ci:ci/use-flag-feature-check.sh ; ci:.forgejo/workflows/rust-ci.yml

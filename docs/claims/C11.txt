@@ -1,0 +1,1 @@
+C11 | Rule fields are validated before they reach nftables; ruleset-injection attempts are rejected. | test:patronus-web:add_rule_rejects_injection_and_does_not_appear_in_list ; test:patronus-web:add_nat_rule_rejects_injection_and_unparseable_target ; netlab:lane-a-foundation.sh:injection rejected

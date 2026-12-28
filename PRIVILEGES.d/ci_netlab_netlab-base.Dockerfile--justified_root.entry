@@ -1,0 +1,1 @@
+ci/netlab/netlab-base.Dockerfile | justified[root] | netlab shards create network namespaces, veth pairs and nftables rules inside the container, which needs root/CAP_NET_ADMIN; the image only pre-installs what netlab-deps.sh installs | CI-only sibling container image, never shipped or deployed; runs on ephemeral runner hosts, tag is the hash of the Dockerfile + netlab-deps.sh

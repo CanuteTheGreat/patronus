@@ -11,7 +11,7 @@
 set -u
 cd "$(dirname "$0")/.."
 re='(?<!\|)\|[ \t]*(?:e|f)?grep(?:[ \t]+(?:-[A-Za-z0-9]+|--[a-z-]+))*?[ \t]+(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)(?=[ \t]|$)'
-hits=$(grep -rnP --include='*.sh' --include='*.yml' --include='*.yaml' --include='*.start' --include='*.bash' -e "$re" ci .forgejo/workflows 2>/dev/null \
+hits=$(grep -rnP --include='*.sh' --include='*.yml' --include='*.yaml' --include='*.start' --include='*.bash' --include='*.lane' -e "$re" ci .forgejo/workflows 2>/dev/null \
   | grep -vE '^[^:]+:[0-9]+:[ \t]*#' | grep -v 'lint-no-pipe-grep-q.sh:' || true)
 if [ -n "$hits" ]; then
   echo "::error::'| grep -q' is forbidden (SIGPIPE under pipefail): capture the output first, or use 'grep ... >/dev/null'"

@@ -1,0 +1,1 @@
+C4 | The configuration survives restarts and reboots: one SQLite store, loaded by `patronus apply` at boot. | netlab:journey-first-boot.sh:after reboot: LAN -> blocked.example.test ; netlab:lane-a-foundation.sh:reboot: fresh namespace ; test:patronus-config:file_store_is_created_migrated_and_persists_across_reopen

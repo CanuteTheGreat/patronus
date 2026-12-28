@@ -1,0 +1,1 @@
+C14 | The SD-WAN dashboard runs as a 3-node HA cluster: writes replicate to every node and survive a leader failover. | ci:ci/ha-e2e.sh

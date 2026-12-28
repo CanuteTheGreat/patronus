@@ -1,0 +1,3 @@
+# lane: lint hwsim-policy-test (repo lint)
+set -eu
+ci/hwsim-policy-test.sh

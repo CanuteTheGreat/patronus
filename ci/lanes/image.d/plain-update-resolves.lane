@@ -1,0 +1,9 @@
+# lane: image installed image: a plain update resolves on every track from every installed state (also after a rollback), never a downgrade
+# Run 61729 (2026-12-26): stable/testing hid every published daily build and Portage took the plain release ebuild patronus-0.2.0 instead
+# (REQUIRED_USE failure; silent source-build downgrade once that was fixed). The real patronus-cli of the image writes each track's Portage
+# files, the real emerge plans `emerge -uUND` in the CI base image. Cheap (a few seconds of Portage per case).
+set -eu
+cid=$(docker create "$IMAGE")
+trap 'docker rm -fv "$cid" >/dev/null 2>&1 || true' EXIT
+docker cp "$cid":/usr/bin/patronus-cli /tmp/patronus-cli-under-test 2>/dev/null || docker cp "$cid":/usr/local/bin/patronus-cli /tmp/patronus-cli-under-test
+ci/test-overlay-resolves.sh /tmp/patronus-cli-under-test git.canutethegreat.com/canutethegreat/patronus-ci-base:latest

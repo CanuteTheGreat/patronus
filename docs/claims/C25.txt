@@ -1,0 +1,1 @@
+C25 | The DNS page runs Unbound (or a dnsmasq forwarder) with host overrides, domain overrides and a block list; LAN clients resolve the overrides and blocked names are NXDOMAIN. | ci:ci/netlab/lan-services.sh ; test:patronus-network:resolver_mode_writes_unbound_conf_with_overrides_and_dnsbl ; test:patronus-network:forwarder_mode_moves_dns_to_dnsmasq_and_stops_unbound

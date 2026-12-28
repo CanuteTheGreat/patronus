@@ -1,0 +1,3 @@
+# lane: lint headless-first image: no desktop/personal package in the image inputs
+set -eu
+ci/check-headless-image.sh

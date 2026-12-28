@@ -1,0 +1,1 @@
+C1 | A fresh install routes: the first `patronus apply` turns on forwarding, NATs the LAN out of the WAN and gets a LAN client online (ping, DNS, HTTP). | netlab:journey-first-boot.sh:nl_expect_online ; netlab:lane-a-foundation.sh:LAN -> WAN host (masqueraded) ; test:patronus-firewall:default_ruleset_renders_safe_router_policy

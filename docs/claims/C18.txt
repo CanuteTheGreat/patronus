@@ -1,0 +1,1 @@
+C18 | Schedules limit a rule to days and hours; it switches on and off on time and after a reboot. | netlab:lane-b-firewall.sh:rule lifted by the schedule task ; netlab:lane-b-firewall.sh:the block is back ; netlab:lane-b-firewall.sh:scheduled block active ; test:patronus-firewall:scheduled_rules_follow_the_clock ; test:patronus-firewall:day_window_and_midnight_wrap

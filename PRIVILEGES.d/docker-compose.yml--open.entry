@@ -1,0 +1,1 @@
+docker-compose.yml | open | cap_add ALL; cap_add NET_ADMIN; cap_add NET_RAW (existing, not yet narrowed) | lane: least-privilege-20261222

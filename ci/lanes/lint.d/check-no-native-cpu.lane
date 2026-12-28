@@ -1,0 +1,3 @@
+# lane: lint check-no-native-cpu (repo lint)
+set -eu
+ci/check-no-native-cpu.sh

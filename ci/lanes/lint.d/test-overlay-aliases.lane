@@ -1,0 +1,3 @@
+# lane: lint test-overlay-aliases (repo lint)
+set -eu
+ci/test-overlay-aliases.sh

@@ -1,0 +1,1 @@
+ci/ui2-net-lab/Dockerfile | justified[root] | the Network e2e starts dnsmasq/unbound and applies nftables/iproute2 config inside the container (no init, binds ports 53/67, needs CAP_NET_ADMIN), which needs root | CI-only lab image for the web UI Network e2e, never shipped or deployed; runs on ephemeral runner hosts

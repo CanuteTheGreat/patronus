@@ -1,0 +1,1 @@
+C23 | Interface configuration survives a reboot (`patronus apply` rebuilds it) and re-applying is idempotent. | netlab:lane-c-interfaces.sh:boot apply rebuilt VLAN/QinQ/bond/bridge/PPPoE/DHCP/static config ; netlab:lane-c-interfaces.sh:a second 'patronus apply' changes nothing ; test:patronus-network:round_trips_through_the_store_and_keeps_roles
