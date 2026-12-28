@@ -955,7 +955,10 @@ mod tests {
         assert!(n.contains(
             "master) $CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B"
         ));
-        assert!(!n.contains("rc-service") && !n.contains("systemctl"));
+        // the identity move and the conntrackd part start no service; the ONE exception is the WAN client kick of a new owner
+        // whose WAN has no address (tested above), which sits before the identity move
+        let after_kick = &n[n.find("case \"$STATE\" in\n  master)").unwrap()..];
+        assert!(!after_kick.contains("rc-service") && !after_kick.contains("systemctl"));
     }
 
     #[test]
