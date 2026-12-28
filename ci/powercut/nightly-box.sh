@@ -29,7 +29,7 @@ pgrep -f '[g]it daemon' >/dev/null || (setsid git daemon --reuseaddr --base-path
 pgrep -f '[h]ttp.server 8000' >/dev/null || (cd /w && setsid python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 < /dev/null &)
 mkdir -p /w/guest-scripts; cp $P/guest_*.sh /w/src/ci/upgrade-path/seed-settings.sh /w/src/ci/upgrade-path/settings-state.sh /w/guest-scripts/
 # the packages: Y and the three bad versions (signed with the test key), built by the guest's own Portage
-export PC_BASE=base3.raw
+export PC_BASE=$O/base3.raw
 python3 -u $P/build_binpkg.py $C 0.2.0_p202612270200 /w/payload-Y overlay /w/binhost/amd64
 bash $P/mk_overlays.sh >/dev/null
 for sc in never-boots no-network selftest-fails; do
