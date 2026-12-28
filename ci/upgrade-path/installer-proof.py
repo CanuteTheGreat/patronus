@@ -40,6 +40,10 @@ def main():
             args = super().qemu_args(iso, installed, nvars)
             if installed:
                 args.remove("-no-reboot")
+                # The shared harness restricts the guest's user network by default (`,restrict=on`: no way out, and QEMU then sends no router option,
+                # so the WAN lease has no default route; run 11727/11870 'Network is unreachable' at first boot). The INSTALL stays offline (the baseline
+                # must be the published image, not one brought current by the installer), but the installed guest has to reach the binhost to update.
+                args = [a.replace(",restrict=on", "") for a in args]
             return args
 
         def health(self, label, *args, **kwargs):

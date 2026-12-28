@@ -82,6 +82,9 @@ else
     for u in patronus-firewall patronus-services patronus-applyd patronus-web dhcpcd; do printf '%s: ' "$u"; rc-service "$u" status 2>&1 | tail -n 1; done
 fi
 ip -br addr 2>&1; ip -4 route 2>&1; ip -6 route 2>&1 | head -n 20
+echo "--- dhcpcd state"; if [ "$init" = systemd ]; then systemctl status dhcpcd --no-pager -n 30 2>&1 | tail -n 40; fi
+dhcpcd -U "$(ip -4 route show proto dhcp | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)" 2>&1 | head -n 30
+echo "--- seed apply / track logs"; tail -n 30 /tmp/seed-apply.log /tmp/seed-track.log 2>&1
 printf 'login: '; curl -ksS --max-time 5 -o /dev/null -w '%{http_code}\n' https://127.0.0.1/login 2>&1
 if [ "$init" = systemd ]; then
     journalctl -b --no-pager -o short-monotonic -u dhcpcd -u patronus-firewall -u patronus-services -u patronus-applyd -n 80 2>&1
