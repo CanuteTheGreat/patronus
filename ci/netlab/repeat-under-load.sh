@@ -33,7 +33,7 @@ for i in $(seq "$n"); do
       done ) &
     limiter=$!
   fi
-  if ci/netlab/run.sh "$lane" >"$log" 2>&1 && grep -q "^PASS " "$log"; then r=ok; else r=FAIL; fails=$((fails+1)); fi
+  if ci/netlab/run.sh "$lane" ${LANE_EXTRA_FILES:-} >"$log" 2>&1 && grep -q "^PASS " "$log"; then r=ok; else r=FAIL; fails=$((fails+1)); fi
   [ -n "$limiter" ] && kill "$limiter" 2>/dev/null
   echo "run $i $r $(( $(date +%s) - start )) s ($log)"
   done_runs=$i

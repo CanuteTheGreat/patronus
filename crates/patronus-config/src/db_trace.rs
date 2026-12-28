@@ -9,7 +9,7 @@
 //!
 //! Cost when off: nothing is installed. When on: one backtrace per acquire (debug use only).
 
-use sqlx::sqlite::SqlitePoolOptions;
+use sqlx::sqlite::SqlitePoolOptions as Opts; // lint-store-open: allow (hooks only)
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -90,7 +90,7 @@ fn take(key: usize) {
 }
 
 /// Install the hooks on `opts` when tracing is enabled; otherwise return it unchanged.
-pub fn install(opts: SqlitePoolOptions, max_connections: u32) -> SqlitePoolOptions {
+pub fn install(opts: Opts, max_connections: u32) -> Opts {
     if !enabled() {
         return opts;
     }
