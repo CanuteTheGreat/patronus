@@ -10,9 +10,9 @@ Rivals compared: pfSense CE 2.9.2, pfSense Plus 26.10, OPNsense Community 26.7.1
 | Status | Functions |
 |---|---|
 | works | 202 |
-| partial | 248 |
+| partial | 249 |
 | broken | 26 |
-| missing | 209 |
+| missing | 208 |
 | unproven | 1 |
 | tested (one row, FW-061) | 1 |
 | not-applicable | 16 |
@@ -412,7 +412,7 @@ Weight: 5 = an administrator cannot switch without it, 4 = most need it, 3 = man
 | FW-014 | Schedule objects: weekdays + time window, wrap past midnight; specific dates / date ranges / month days | pfSense, OPNsense | partial | 3 | Schedules API accepts weekdays + HH:MM window (end<start wraps) and drove the rule on/off above; no specific-date or date-range entries, no multiple time windows per schedule |
 | FW-015 | Policy-based routing: rule selects gateway / gateway group | pfSense, OPNsense | partial | 5 | Rule gateway field is validated (POST gateway 'nonexistent' -> 400 'does not exist (Routing page)'); on the lab another worker's rule rendered chain pbr 'meta mark set 0x20001' plus 'ip rule fwmark 0x20001 lookup 131073'; actual traffic via second WAN needs a multi-uplink topology (not proven here) |
 | FW-016 | Reply-to / force replies out the arrival interface | pfSense, OPNsense | missing | 3 | grep reply-to/reply_to in patronus-firewall and web: no hits; PBR uses marks only |
-| FW-017 | Rule advanced: ICMP type match | pfSense, OPNsense | missing | 3 | Rule created with protocol icmp renders only 'meta l4proto icmp'; extra field icmp_type accepted by API and silently ignored (rule created broader than asked) |
+| FW-017 | Rule advanced: ICMP type match | pfSense, OPNsense | partial | 4 | rule icmp_type ping (echo request) / ping-reply (echo reply) maps to icmp type echo-request and icmpv6 type echo-request per family; any other ICMP type is refused by name (400), never widened to all ICMP; a blocking ICMP rule never touches neighbour discovery or the error messages (docs/FIREWALL-ICMP-FAMILY.md) |
 | FW-018 | Rule advanced: TCP flags match | pfSense, OPNsense | missing | 2 | POST with tcp_flags 'syn' -> 201 but nft rule has no flags match (field ignored silently); only the hardening SYN-flood rule uses flags |
 | FW-019 | Rule advanced: state type (keep/sloppy/synproxy), max states, max src nodes/conns, adaptive timeouts | pfSense, OPNsense | missing | 3 | POST with state 'new' accepted and ignored; rendered rules carry no ct state/ct count/synproxy; only global conntrack |
 | FW-020 | Rule advanced: DSCP / VLAN PCP match, TTL match | pfSense, OPNsense | missing | 2 | POST dscp '46' accepted and ignored in nft output |

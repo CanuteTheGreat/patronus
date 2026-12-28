@@ -20,7 +20,7 @@ try() { # NAME JSON-FRAGMENT
   nl_ok "$1 refused: $(head -c 150 "$NL_OUT")"
 }
 try tcp_flags '"tcp_flags":"syn"'
-try icmp_type '"icmp_type":"echo-request"'
+try icmp_code '"icmp_code":"3"'
 try dscp '"dscp":"cs1"'
 try max_states '"max_states":100'
 try state_type '"state_type":"synproxy"'

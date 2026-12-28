@@ -664,6 +664,11 @@ impl<'a> Ctx<'a> {
             // a known-absent field never matches, an unmodelled one is unknown
             return if self.unknown.iter().any(|u| lname_is(u, &lname)) {
                 Tri::Unknown
+            } else if lv.get("payload").is_some() {
+                // a header the packet does not have (`icmp type` on a tcp packet, `ip saddr` on
+                // IPv6): nft adds the protocol dependency itself, so the rule can never match,
+                // whichever operator it uses (`icmp type != {..}` must not match a tcp packet)
+                Tri::No
             } else {
                 match op {
                     "!=" => Tri::Yes,
@@ -1363,6 +1368,38 @@ mod tests {
             {"rule": {"family":"inet","table":"patronus","chain":"input","comment":"Default: ping answers unless a rule says otherwise",
                 "expr":[ty("icmpv6"), {"accept":null}]}},
         ]})
+    }
+
+    #[test]
+    fn a_negated_icmp_type_never_matches_a_packet_that_is_not_icmp() {
+        // what `render_filter_rule` writes for a blocking ICMP rule without a type; nft folds the
+        // `meta l4proto icmp` dependency into the `icmp type` match
+        let ty = json!({"match": {"op": "!=", "left": {"payload": {"protocol": "icmp", "field": "type"}},
+            "right": {"set": ["destination-unreachable", "time-exceeded", "parameter-problem"]}}});
+        let d = json!({"nftables": [
+            {"chain": {"family":"inet","table":"patronus","name":"input","type":"filter","hook":"input","prio":0,"policy":"drop"}},
+            {"rule": {"family":"inet","table":"patronus","chain":"input","comment":"icmp block #r8",
+                "expr":[iif("eth1"), ty, {"counter":{"packets":0,"bytes":0}}, {"drop":null}]}},
+            {"rule": {"family":"inet","table":"patronus","chain":"input","comment":"web",
+                "expr":[iif("eth1"), dport(8080), {"accept":null}]}},
+        ]});
+        let rs = Ruleset::parse(&d);
+        let t = trace(
+            &rs,
+            &FakeEnv,
+            &probe("192.168.1.50", "192.168.1.1", "tcp", 8080, "eth1"),
+        );
+        assert_eq!(t.verdict, Verdict::Accept, "{t:?}");
+        let t = trace(
+            &rs,
+            &FakeEnv,
+            &probe("192.168.1.50", "192.168.1.1", "icmp", 0, "eth1"),
+        );
+        assert_eq!(
+            t.verdict,
+            Verdict::Drop,
+            "an echo request is not one of the excluded types: {t:?}"
+        );
     }
 
     #[test]
