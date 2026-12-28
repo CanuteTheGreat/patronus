@@ -117,8 +117,12 @@ exit 0
 EOF
 chmod +x "$NL_T/nl-udhcpc-env.sh"
 rm -f /t/nl-lease.bound /t/nl-lease.renew "$NL_T/dora.pcap"
-R tcpdump -i $NL_LAN_IF -n -U -w "$NL_T/dora.pcap" 'udp port 67 or udp port 68' >/dev/null 2>&1 &
+# --immediate-mode: libpcap's TPACKET_V3 ring hands packets over in blocks on a ~1 s timeout and tcpdump drops the
+# last block on SIGTERM, so the ACK (sent ~1 s before the kill) was sometimes missing (run 11655: Request in the
+# capture, no ACK, although udhcpc had bound). Same fix as lane-c-interfaces.sh (run 970).
+R tcpdump -i $NL_LAN_IF -n -U --immediate-mode -w "$NL_T/dora.pcap" 'udp port 67 or udp port 68' >"$NL_T/dora.err" 2>&1 &
 TCPD=$!
+for _ in $(seq 1 20); do grep -q 'listening on' "$NL_T/dora.err" 2>/dev/null && break; sleep 0.25; done
 sleep 1
 ip netns exec nl-client $UDHCPC -i lan0 -f -q -n -t 6 -T 3 -s "$NL_T/nl-udhcpc-env.sh" >"$NL_T/udhcpc.out" 2>&1 \
   || { cat "$NL_T/udhcpc.out"; R nft list ruleset | head -60; nl_fail "the LAN client got no DHCP lease"; }
@@ -133,7 +137,7 @@ case "$ip" in $LAN_NET.1[0-9][0-9]) ;; *) nl_fail "lease $ip is outside the pool
 [ -z "$broadcast" ] || [ "$broadcast" = "$LAN_NET.255" ] || nl_fail "broadcast option '$broadcast'"
 nl_ok "options: address $ip, router $router, DNS $dns, server id $serverid, mask ${subnet:-$mask}, lease ${lease}s"
 C ping -c1 -W2 $LAN_NET.1 >/dev/null || nl_fail "client cannot reach the router at $LAN_NET.1"
-sleep 1; kill "$TCPD" 2>/dev/null || true; wait "$TCPD" 2>/dev/null || true
+sleep 2; kill "$TCPD" 2>/dev/null || true; wait "$TCPD" 2>/dev/null || true
 tcpdump -vvv -n -r "$NL_T/dora.pcap" >"$NL_T/dora.txt" 2>/dev/null
 for m in Discover Offer Request ACK; do grep -qE "DHCP-Message[^:]*: $m" "$NL_T/dora.txt" || { cat "$NL_T/dora.txt"; nl_fail "capture lacks the DHCP $m"; }; done
 grep -E "$LAN_NET\.1\.67 > .*\.68: .*BOOTP/DHCP, Reply" "$NL_T/dora.txt" >/dev/null || { cat "$NL_T/dora.txt"; nl_fail "no reply from $LAN_NET.1 port 67 to port 68"; }
