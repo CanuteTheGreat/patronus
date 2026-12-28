@@ -871,7 +871,7 @@ jobs:
 
   gentoo-docker-build:
     name: Gentoo Docker Build
-    runs-on: linux-cross-x86_64
+    runs-on: [linux-cross-x86_64, image-build-x86_64]   # image build: the short test jobs of this repo may run on opportunistic guests, this one stays on rw-man (a label is claimed per repo)
     container: catthehacker/ubuntu:act-latest  # pin multi-arch manifest-list image to avoid a known dual-runner platform-mismatch race (one registered x86_64-labeled runner enforces linux/arm64 for its default single-platform digest image, causing instant 'docker create' failures)
     needs: [lint, plan]
     if: needs.plan.outputs.heavy == 'true' && needs.plan.outputs.dup != 'true' && needs.plan.outputs.tier != 'light'
