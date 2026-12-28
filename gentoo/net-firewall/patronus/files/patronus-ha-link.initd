@@ -3,9 +3,8 @@ description="Patronus HA lease sync: the owner's DHCP leases reach the standby s
 command=/usr/bin/patronus
 command_args="ha-link @/etc/patronus-ha/link.args"
 supervisor=supervise-daemon
-# Least privilege (PRIVILEGES.md): own account, no capability at all, no new privileges (supervise-daemon --no-new-privs, OpenRC 0.52+).
+# Least privilege (PRIVILEGES.md): own account, no capability at all (a non-root account without ambient capabilities has none), no new privileges (supervise-daemon --no-new-privs, OpenRC 0.52+).
 command_user="patronus-ha:patronus-ha"
-capabilities=""
 no_new_privs="yes"
 respawn_delay=1
 output_log=/var/log/patronus/ha-link.log

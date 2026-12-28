@@ -89,7 +89,8 @@ svc_pid() { # the patronus process of a unit ($2 = subcommand)
 status_of() { grep "^$2:" "/proc/$1/status" | awk '{print $2}'; }
 check_unit() { # NAME SUBCOMMAND-REGEX EXPECTED-CAPS
     local name=$1 sub=$2 want=$3 pid user
-    svc_start "$name" >/dev/null 2>&1 || fail "$name did not start under $INIT"
+    local so
+    so=$(svc_start "$name" 2>&1) || { echo "$so"; fail "$name did not start under $INIT"; }
     for _ in $(seq 1 40); do pgrep -f "^/usr/bin/patronus $sub" >/dev/null && break; sleep 0.5; done
     pgrep -f "^/usr/bin/patronus $sub" >/dev/null || {
         echo "--- $name did not stay up; init status, processes, log"
