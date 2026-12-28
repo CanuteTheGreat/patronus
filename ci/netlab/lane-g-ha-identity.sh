@@ -209,13 +209,12 @@ if N c ping -c 3 -W 1 -q 10.99.0.9 >"$work/p-guard" 2>&1; then cat "$work/p-guar
 drops=$(N b nft list table inet patronus_ha_guard | grep -o 'packets [0-9]*' | head -1 | cut -d' ' -f2)
 [[ ${drops:-0} -ge 1 ]] || fail "the guard counted no drop (${drops:-none})"
 ok "with the guard the standby dropped $drops frame(s) for the virtual MAC and forwarded none"
-# ICMPv6 redirects at the house on Dec 26 ("fe80::1 to fe80::1"): the cause, reproduced here. A frame for the shared virtual MAC
-# that reaches the STANDBY (this very setup: the learning bridge sends it to b's port) carries a packet for the shared link-local
-# fe80::1, which the standby does not own. Its macvlan has forwarding on and fe80::/64 on-link on the same device, so the kernel
-# FORWARDS the packet back out of the interface it came in on and tells the sender "fe80::1 is on-link" = an ICMPv6 redirect.
-# The guard (prerouting drop of everything that enters a virtual device while the member is not MASTER) must stop that before
-# the redirect is generated (the kernel sends it before the forward hook). Count redirects with the guard, then without it.
-count_redirects() { # SECONDS: pings fe80::1 from the client and counts ICMPv6 type 137 it receives
+# ICMPv6 redirects at the house on Dec 26 ("fe80::1 to fe80::1"). Hypothesis tried first: a frame for the shared virtual MAC that
+# reaches the STANDBY carries a packet for fe80::1, the kernel forwards it back out of the same device and sends a redirect. The
+# lab REFUTED it: the standby's hav6 device has no link-local address and no fe80::/64 route, so a packet for fe80::1 is not
+# routable there and the kernel sends no redirect, with the guard or without it. What this lane therefore proves is that the
+# standby cannot be the source of such redirects; a redirect from the OWNER of fe80::1 is a different cause (not reproduced here).
+count_redirects() { # NAME: pings fe80::1 from the client and counts ICMPv6 type 137 it receives
     : >"$work/redir-$1"
     N c tcpdump -ni $BASE -l "icmp6 and ip6[40]==137" >"$work/redir-$1" 2>&1 &
     local tp=$!
@@ -231,19 +230,19 @@ N b sysctl -qw net.ipv6.conf.all.forwarding=1
 N b sysctl -qw net.ipv6.conf.default.forwarding=1
 bridge fdb replace $VMAC6 dev p-b master static
 N c ip -6 neigh replace fe80::1 lladdr $VMAC6 dev $BASE nud permanent
+[[ -z $(N b ip -6 addr show dev hav6_$VRID scope link) ]] || fail "the standby's hav6_$VRID has a link-local address"
+[[ -z $(N b ip -6 route show dev hav6_$VRID) ]] || fail "the standby's hav6_$VRID has an IPv6 route"
+ok "the standby's hav6_$VRID has no link-local address and no route: a packet for fe80::1 cannot be forwarded there"
 r_guard=$(count_redirects guard)
 [[ ${r_guard:-0} -eq 0 ]] || { cat "$work/redir-guard"; fail "ICMPv6 redirects reached the client with the guard in place ($r_guard)"; }
 ok "with the guard: 0 ICMPv6 redirects while the standby receives frames for the shared link-local"
-# control: without the guard the standby forwards (it is a router with forwarding on)
+# defense in depth: even without the guard table (what protects the v4 forwarding path above) the standby sends none
 N b nft delete table inet patronus_ha_guard
 r_ctl=$(count_redirects control)
-[[ ${r_ctl:-0} -ge 1 ]] || { cat "$work/redir-control"
-    echo "--- diagnostics on b"; N b ip -6 addr show dev hav6_${VRID:-51}; N b ip -6 route show; N b sysctl net.ipv6.conf.all.forwarding "net.ipv6.conf.hav6_${VRID:-51}.forwarding"
-    N b grep -E 'Ip6(InReceives|InAddrErrors|InNoRoutes|OutForwDatagrams|InDiscards|InHdrErrors) |Icmp6OutRedirects' /proc/net/snmp6 || true
-    N b ip -6 neigh show; N b nft list ruleset | head -20; fail "control did not fire: the unguarded standby sent no ICMPv6 redirect, so the test proves nothing about the cause"; }
-ok "control: without the guard the standby sent $r_ctl ICMPv6 redirect(s) for fe80::1 (the Dec 26 redirects have this cause)"
+[[ ${r_ctl:-0} -eq 0 ]] || { cat "$work/redir-control"; fail "the unguarded standby sent $r_ctl ICMPv6 redirect(s) for fe80::1"; }
+ok "without the guard: still 0 redirects (the standby cannot send them for fe80::1); the cause of the house redirects is NOT this path"
 N c ping -c 3 -W 1 -q 10.99.0.9 >"$work/p-ctl" 2>&1 || { cat "$work/p-ctl"; fail "control did not fire: the unguarded standby did not forward either, so the test proves nothing"; }
-ok "control: without the guard the standby forwards (the bug is real)"
+ok "control: without the guard the standby forwards IPv4 (the v4 half of the guard is real)"
 stop_all
 
 echo "=== 3. R7: keepalived dying alone"
