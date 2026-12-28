@@ -69,6 +69,7 @@ def define(args):
         fw_.wait_for_unit("patronus-applyd", 120)
         fw_.wait_for_unit("cronie", 120)
         payload.deploy(m, fw_, args)      # base_disk + payload_dir: the changed binaries on the installed daily image, as an update puts them
+        payload.needs(m, args, "a8c2b58c4", "cron jobs (store-backed scheduled commands)")
         fw_.wait_until_succeeds(f"timeout 3 bash -c ': </dev/tcp/127.0.0.1/{P['port']}'", 120, 3)
         m.note("init-system", True, fw_.init.name)
         m.check("cronie-is-the-cron-daemon", fw_.execute("test -x /usr/sbin/crond")[0] == 0, "/usr/sbin/crond")
