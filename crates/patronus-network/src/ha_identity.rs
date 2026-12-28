@@ -886,6 +886,16 @@ mod tests {
     }
 
     #[test]
+    fn notify_files_are_readable_by_the_unprivileged_units() {
+        // keepalived starts the script with umask 077; the gate (own account) must still be able to read `want`
+        let n = render_notify(&params());
+        let u = n.find("umask 022\n").expect("umask set");
+        assert!(u < n.find("mkdir -p /run/patronus").unwrap());
+        assert!(u < n.find("want.tmp").unwrap());
+        assert!(n.contains("chmod 0644 \"$GATE/want.tmp\" && mv"));
+    }
+
+    #[test]
     fn notify_tells_the_gate_what_vrrp_says_before_anything_else() {
         let n = render_notify(&params());
         let g = n
