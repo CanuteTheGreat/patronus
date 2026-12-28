@@ -613,7 +613,7 @@ jobs:
           # ci/netlab/run.sh: every scenario of the slice runs even when one fails
           if [ -n "$scn" ]; then
             # shellcheck disable=SC2086
-            ci/netlab/run.sh $scn || rc=1
+            ci/netlab/run.sh $scn || { echo "##### FAILED: ci/netlab/run.sh exited non-zero ($(wc -w <<<"$scn") scenarios of this shard; read its output above for the summary or the line it stopped at)"; rc=1; }
           fi
           # Lanes D, F/H, G, G sync, segmentation DNS in the Gentoo stage3 images (ci/netlab/lan-services.sh), once per init system
           # The eight tests (ci/netlab/shard.py LAN_TESTS), each once per init system:

@@ -26,10 +26,14 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 IMAGE=${NETLAB_IMAGE:-catthehacker/ubuntu:act-latest}
-C=netlab-${GITHUB_RUN_ID:-local}-$$
+CBASE=netlab-${GITHUB_RUN_ID:-local}-$$
+C=$CBASE
 OUT=$(mktemp -d)
-cleanup() { docker rm -fv "$C" "${C%-retry}" >/dev/null 2>&1 || true; rm -rf "$OUT"; }
+cleanup() { docker rm -fv "$C" "$CBASE" $(docker ps -aq --filter "name=^/${CBASE}-" 2>/dev/null) >/dev/null 2>&1 || true; rm -rf "$OUT"; }
 trap cleanup EXIT
+# never end without a word (2026-12-28, Netlab shard 6/6: a container name still taken after `docker rm` ended run.sh under set -e after
+# "all checks passed" of the previous test, with no summary and no FAILED line): name the line that stopped the script.
+trap 'echo "##### FAILED: ci/netlab/run.sh stopped at line $LINENO (exit $?) before its summary: $BASH_COMMAND"' ERR
 
 if [ $# -eq 0 ]; then
   # lanes J (feature pages) and K (SD-WAN edge) run as their own CI job
@@ -179,12 +183,18 @@ create() {
 run_container() {
   # a docker create that fails for a moment (daemon busy, a name still being released) used to drop
   # /dev/ppp silently and fail lane-c-interfaces much later with "Couldn't open the /dev/ppp device":
-  # retry, show docker's own error, and only then fall back to no devices
-  local try cerr=""
+  # retry, show docker's own error, and only then fall back to no devices. Every try has its OWN name: `docker rm -f` of the old one
+  # can return before the name is free ("Conflict. The container name ... is already in use", Netlab shard 6/6, 2026-12-28).
+  local try cerr="" base=$C
   for try in 1 2 3; do
+    C="$base-t$try"
     if cerr=$(create 2>&1); then break; fi
     docker rm -fv "$C" >/dev/null 2>&1 || true
-    [ "$try" = 3 ] && { echo "netlab: could not pass /dev/ppp and /dev/net/tun to the container after 3 tries: $cerr"; DEVS=(); create; }
+    if [ "$try" = 3 ]; then
+      echo "netlab: could not pass /dev/ppp and /dev/net/tun to the container after 3 tries: $cerr"
+      DEVS=(); C="$base-t4"
+      create || { echo "##### netlab summary: 0 passed, 1 failed (FAILED: the lab container could not be created at all: $(create 2>&1 | tail -n1))"; exit 1; }
+    fi
     sleep 5
   done
   docker cp "$OUT/." "$C:/t/"
@@ -206,7 +216,6 @@ if [ "$rc" = 137 ]; then
     # is often a cleanup of "orphans"), so the old name can stay taken for a
     # while: the second run gets a fresh name (cleanup removes both)
     docker rm -fv "$C" >/dev/null 2>&1 || true
-    C="$C-retry"
     run_container
   fi
 fi
