@@ -1121,6 +1121,10 @@ pub struct TimeTicker {
     /// minute does not count (the time's-up page, DNS and retries of a
     /// blocked device must not burn tomorrow's quota)
     blocked_minute: BTreeSet<i64>,
+    /// Nothing is configured (no policy, no table) and the store has not been committed to since: the
+    /// ticker has nothing to read or enforce, so it does not touch the store every second.
+    idle: bool,
+    store_watch: patronus_config::db::ChangeWatch,
     /// devices already warned in their current grace period
     warned: BTreeSet<i64>,
     pub last_error: Option<String>,
@@ -1243,6 +1247,11 @@ impl TimeTicker {
         conntrack: &str,
         apply_nft: bool,
     ) -> Result<TickReport> {
+        let store_changed = self.store_watch.changed(store.path()).await;
+        if apply_nft && self.idle && !store_changed {
+            return Ok(TickReport::default());
+        }
+        self.idle = false;
         let targets = load_targets(store).await?;
         // close the previous minute first: a poll in the new minute belongs to it
         let counted = self.close_minute(store, &targets, at).await?;
@@ -1276,6 +1285,7 @@ impl TimeTicker {
         let changed = self.loaded.as_ref() != Some(&want);
         if apply_nft && ds.is_empty() && self.loaded.is_none() && !table_exists() {
             // no policy in use and no table: nothing to enforce or clean up
+            self.idle = true;
             return Ok(TickReport {
                 counted,
                 ..TickReport::default()
