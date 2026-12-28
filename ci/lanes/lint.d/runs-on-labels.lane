@@ -1,0 +1,4 @@
+# lane: lint runs-on-labels (a runs-on label no runner carries waits forever; ci/runner-labels.txt)
+set -eu
+python3 -I ci/test-check-runs-on-labels.py
+python3 -I ci/check-runs-on-labels.py
