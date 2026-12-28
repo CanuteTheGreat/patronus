@@ -357,10 +357,16 @@ With `update.safe_swap = on` (store key, system settings):
   `/var/lib/patronus/autoupdate/` and `/etc`, outside the package, so a cut merge cannot damage what repairs it.
 - **A new version is on trial until the machine has started healthy once** (`trial.json`, at most 2 starts and 14 days).
   `patronus-update-confirm` measures after the Patronus services are up, with the measurements the update itself used: healthy
-  ends the trial; worse than before the update for 5 minutes takes the previous version back (and holds the new one back).
-  A start that hangs is restarted by the trial watchdog (a sysrq reboot after 15 minutes, no hardware watchdog needed); the
-  third start takes the version back before the services start. This is for faults the update's own check cannot see: a
-  boot-only hang, a boot that comes up without network.
+  ends the trial only when it stays healthy for 90 seconds (a port that goes down 20 seconds after the boot apply passes a
+  single measurement); worse than before the update for 5 minutes takes the previous version back (and holds the new one
+  back). A start that hangs is restarted by the trial watchdog (a sysrq reboot after 15 minutes, no hardware watchdog needed);
+  the third start takes the version back before the services start (and, under systemd, makes systemd read the restored unit
+  files again before it starts them). This is for faults the update's own check cannot see: a boot-only hang, a boot that
+  comes up without network.
+- **A rollback leaves the machine as it was**: the services that are enabled are started again (a new version whose service
+  would not start must not leave it down), the unit files are read again.
+- **A damaged overlay checkout** (a power cut in the middle of the `git` sync leaves `/var/db/repos/patronus` broken, rc 128)
+  is put aside and fetched again; the next update works.
 - **The other packages** (`@world`) are not covered by the kept files: a cut there leaves them for the next run, which now
   finishes the same `@world` update (`emerge --update ... @world` is idempotent) instead of answering "up to date" and
   leaving them half done. Only ZFS boot environments undo them.
