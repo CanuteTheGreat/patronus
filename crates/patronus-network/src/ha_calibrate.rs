@@ -183,7 +183,11 @@ mod tests {
         let c = choose(&stats(&[1, 2, 400, 3]));
         assert_eq!(c.advert_ms, 320);
         assert!(f64::from(c.advert_ms) * TOLERANCE >= 2.0 * 400.0);
-        assert!(!c.meets_budget, "master-down {} ms is over the budget", c.master_down_ms);
+        assert!(
+            !c.meets_budget,
+            "master-down {} ms is over the budget",
+            c.master_down_ms
+        );
         assert!(c.reason.contains("needless takeover"));
     }
 
