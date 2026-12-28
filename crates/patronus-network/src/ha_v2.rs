@@ -123,13 +123,63 @@ pub async fn identity_vips(store: &ConfigStore) -> Vec<(String, i64)> {
     out
 }
 
-async fn advert_ms(store: &ConfigStore) -> u32 {
-    lan::settings_with_prefix(store, "ha.")
-        .await
-        .ok()
-        .and_then(|m| m.get("ha.advert_ms").and_then(|v| v.trim().parse().ok()))
+/// Where the advert interval came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdvertSource {
+    /// `ha.advert_ms`, set by the operator: always wins
+    Operator,
+    /// measured on this machine at its first start ([`crate::ha_calibrate`], stored as [`MEASURED_KEY`])
+    Measured,
+    /// nothing set and nothing measured yet
+    Default,
+}
+
+/// The stored measurement of this member (`key=value` summary of [`crate::ha_calibrate::summary`]). Never synced: `ha.*` is
+/// member-specific, and each member's interval is about its own scheduler.
+pub const MEASURED_KEY: &str = "ha.advert_ms.measured";
+/// Length of the first-start measurement.
+pub const MEASURE_SECS: u64 = 15;
+
+/// Pure: the interval and its source from the `ha.*` settings.
+pub fn advert_from_settings(m: &std::collections::BTreeMap<String, String>) -> (u32, AdvertSource) {
+    if let Some(v) = m
+        .get("ha.advert_ms")
+        .and_then(|v| v.trim().parse::<u32>().ok())
         .filter(|v| (10..=40_950).contains(v))
-        .unwrap_or(DEFAULT_ADVERT_MS)
+    {
+        return (v, AdvertSource::Operator);
+    }
+    if let Some(v) = m.get(MEASURED_KEY).and_then(|s| crate::ha_calibrate::parse_advert(s)) {
+        return (v, AdvertSource::Measured);
+    }
+    (DEFAULT_ADVERT_MS, AdvertSource::Default)
+}
+
+async fn advert_ms(store: &ConfigStore) -> u32 {
+    let m = lan::settings_with_prefix(store, "ha.").await.unwrap_or_default();
+    advert_from_settings(&m).0
+}
+
+/// First start: when the operator set no interval and none was measured, sample this machine's scheduler for
+/// [`MEASURE_SECS`] seconds and store the interval it needs. Returns the report line, or `None` when nothing was to do.
+pub async fn ensure_measured(store: &ConfigStore) -> Option<String> {
+    let m = lan::settings_with_prefix(store, "ha.").await.unwrap_or_default();
+    if advert_from_settings(&m).1 != AdvertSource::Default {
+        return None;
+    }
+    let stats = tokio::task::spawn_blocking(|| {
+        crate::ha_calibrate::measure(
+            std::time::Duration::from_secs(MEASURE_SECS),
+            std::time::Duration::from_millis(10),
+            crate::ha_calibrate::tick_work,
+        )
+    })
+    .await
+    .ok()?;
+    let c = crate::ha_calibrate::choose(&stats);
+    let line = crate::ha_calibrate::summary(&stats, &c);
+    lan::set_setting(store, MEASURED_KEY, &line).await.ok()?;
+    Some(format!("HA v2: advert interval {} ms by measurement ({})", c.advert_ms, c.reason))
 }
 
 /// Pure: the identity of the pair from the resolved virtual IPs. All carp VIPs must sit on one device with one VRID.
@@ -391,6 +441,9 @@ impl Applier for HaV2Applier {
         }
         let dev = carp[0].dev.clone();
         let own = self.own_v4(&dev, &carp);
+        if let Some(line) = ensure_measured(store).await {
+            rep.applied(line);
+        }
         let p = derive_params(
             &s,
             &carp,
@@ -585,6 +638,30 @@ mod tests {
         // 3 x advert + skew (about 3.75 x) for master-down, plus the gate's listen 0.2 s and probe 0.75 s, stays under 2.0 s.
         let master_down = f64::from(DEFAULT_ADVERT_MS) * 3.75 / 1000.0;
         assert!(master_down + 0.2 + 0.75 < 2.0, "{master_down}");
+    }
+
+    #[test]
+    fn the_advert_comes_from_the_operator_then_the_measurement_then_the_default() {
+        let mut m = std::collections::BTreeMap::new();
+        assert_eq!(advert_from_settings(&m), (DEFAULT_ADVERT_MS, AdvertSource::Default));
+        m.insert(MEASURED_KEY.into(), "advert_ms=240 stall_ms=300".into());
+        assert_eq!(advert_from_settings(&m), (240, AdvertSource::Measured));
+        m.insert("ha.advert_ms".into(), "120".into());
+        assert_eq!(advert_from_settings(&m), (120, AdvertSource::Operator));
+        m.insert("ha.advert_ms".into(), "5".into());
+        assert_eq!(advert_from_settings(&m), (240, AdvertSource::Measured), "an invalid operator value is ignored");
+        m.insert(MEASURED_KEY.into(), "garbage".into());
+        assert_eq!(advert_from_settings(&m).1, AdvertSource::Default);
+    }
+
+    #[tokio::test]
+    async fn an_operator_value_or_a_stored_measurement_is_never_measured_again() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        lan::set_setting(&s, "ha.advert_ms", "150").await.unwrap();
+        assert!(ensure_measured(&s).await.is_none());
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        lan::set_setting(&s, MEASURED_KEY, "advert_ms=200").await.unwrap();
+        assert!(ensure_measured(&s).await.is_none());
     }
 
     #[test]

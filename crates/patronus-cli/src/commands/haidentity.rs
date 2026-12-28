@@ -53,6 +53,14 @@ pub enum HaIdentityCommands {
     },
     /// ask every running radvd to advertise now (SIGUSR1)
     RaNow,
+    /// measure this machine's scheduler stalls and print the advert interval it needs (design-v2.md section 3); stores nothing
+    Calibrate {
+        #[arg(long, default_value_t = 15)]
+        seconds: u64,
+        /// the tick of the sampler in ms
+        #[arg(long, default_value_t = 10)]
+        tick_ms: u64,
+    },
     /// the unit: prepare, then supervise (reads base= and vrid= from the file); never returns
     Run {
         #[arg(long, default_value = id::CONF_FILE)]
@@ -150,6 +158,18 @@ pub fn run(a: HaIdentityCommands) -> anyhow::Result<()> {
             repeat,
         } => patronus_network::ha_ndisc::announce_router(&dev, target, repeat)
             .map_err(|e| anyhow!("{dev}: {e}")),
+        HaIdentityCommands::Calibrate { seconds, tick_ms } => {
+            use patronus_network::ha_calibrate as cal;
+            let st = cal::measure(
+                std::time::Duration::from_secs(seconds),
+                std::time::Duration::from_millis(tick_ms),
+                cal::tick_work,
+            );
+            let c = cal::choose(&st);
+            println!("{}", cal::summary(&st, &c));
+            println!("{}", c.reason);
+            Ok(())
+        }
         HaIdentityCommands::RaNow => {
             let n = id::ra_now();
             eprintln!("ha-identity: signalled {n} radvd");
