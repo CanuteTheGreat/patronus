@@ -46,6 +46,19 @@ member_mac=$WANMAC
 ctl=/run/patronus-ha/gate
 state=/var/lib/patronus-ha/ha-gate.state
 E
+printf 'linksecret\n' >/etc/patronus-ha/link.secret
+cat >/etc/patronus-ha/link.args <<LINKEOF
+listen=127.0.0.1:7003
+secret_file=/etc/patronus-ha/link.secret
+leases=/var/lib/misc/dnsmasq.leases
+hosts_dir=/var/lib/patronus-ha/dhcp-hosts.d
+recv=/var/lib/patronus-ha/link-recv
+state=/run/patronus/ha-state
+LINKEOF
+mkdir -p /var/lib/misc /run/patronus
+printf '4102444800 aa:bb:cc:dd:ee:01 10.77.0.100 laptop *\n' >/var/lib/misc/dnsmasq.leases
+chown root:patronus-ha /etc/patronus-ha/link.args /etc/patronus-ha/link.secret
+chmod 0640 /etc/patronus-ha/link.args /etc/patronus-ha/link.secret
 chown root:patronus-ha /etc/patronus-ha/identity.conf /etc/patronus-ha/gate.secret /etc/patronus-ha/gate.args
 chmod 0640 /etc/patronus-ha/identity.conf /etc/patronus-ha/gate.secret /etc/patronus-ha/gate.args
 case "$INIT" in
@@ -53,13 +66,13 @@ openrc)
     sed -i 's/^#\?rc_sys=.*/rc_sys="docker"/' /etc/rc.conf
     printf 'rc_provide="loopback net"\nrc_depend_strict="NO"\n' >>/etc/rc.conf
     mkdir -p /run/openrc && touch /run/openrc/softlevel
-    for s in identity gate; do install -m755 "/t/patronus-ha-$s.initd" "/etc/init.d/patronus-ha-$s"; done
+    for s in identity gate link; do install -m755 "/t/patronus-ha-$s.initd" "/etc/init.d/patronus-ha-$s"; done
     echo "OpenRC: $(openrc --version 2>&1 | head -1)"
     # the units order themselves after the firewall and before keepalived; neither is needed to test the unit itself
-    sed -i 's/^\(    after \).*/\1/; s/^\(    before \).*/\1/; s/^    need localmount//' /etc/init.d/patronus-ha-identity /etc/init.d/patronus-ha-gate
+    sed -i 's/^\(    after \).*/\1/; s/^\(    before \).*/\1/; s/^    need localmount.*//' /etc/init.d/patronus-ha-identity /etc/init.d/patronus-ha-gate /etc/init.d/patronus-ha-link
     ;;
 systemd)
-    for s in identity gate; do
+    for s in identity gate link; do
         install -m644 "/t/patronus-ha-$s.service" /etc/systemd/system/
         # the real files order themselves after the firewall unit, which this test does not install
         sed -i 's/^After=.*/After=network.target/; s/^Before=.*//' "/etc/systemd/system/patronus-ha-$s.service"
@@ -131,8 +144,15 @@ nfts=$(nft list tables 2>/dev/null || true)
 [[ $nfts == *patronus* ]] || fail "the gate installed no nft table"
 ok "and installed its nft tables"
 
+echo "=== 2b. the lease sync unit (no capability at all)"
+check_unit patronus-ha-link 'ha-link' 0
+wait_for "the link port" 10 bash -c "ss -ltn | grep -q ':7003 '"
+ok "the unprivileged sync unit listens on 7003"
+wait_for "the reservations file" 10 test -e /var/lib/patronus-ha/dhcp-hosts.d/synced
+ok "and keeps the dnsmasq reservations file (empty: this member holds the lease itself)"
+
 echo "=== 3. the web UI's account cannot read what only the HA account may"
-for f in /etc/patronus-ha/gate.secret /etc/patronus-ha/identity.conf; do
+for f in /etc/patronus-ha/gate.secret /etc/patronus-ha/identity.conf /etc/patronus-ha/link.secret; do
     if su -s /bin/sh patronus -c "cat $f" >/dev/null 2>&1; then fail "the web UI account (patronus) can read $f"; fi
 done
 ok "patronus (the web UI) cannot read the gate secret or the identity conf"
@@ -140,8 +160,9 @@ su -s /bin/sh patronus-ha -c 'cat /etc/patronus-ha/gate.secret' >/dev/null 2>&1 
 ok "patronus-ha can"
 
 echo "=== 4. stop under $INIT"
+svc_stop patronus-ha-link >/dev/null 2>&1 || fail "the sync unit did not stop under $INIT"
 svc_stop patronus-ha-gate >/dev/null 2>&1 || fail "the gate did not stop under $INIT"
 svc_stop patronus-ha-identity >/dev/null 2>&1 || fail "the identity unit did not stop under $INIT"
-wait_for "the processes to be gone" 10 bash -c '! pgrep -f "^/usr/bin/patronus ha-(identity run|gate)"'
+wait_for "the processes to be gone" 10 bash -c '! pgrep -f "^/usr/bin/patronus ha-(identity run|gate|link)"'
 ok "both units stopped cleanly"
 echo "PASS ha-units-test ($INIT)"

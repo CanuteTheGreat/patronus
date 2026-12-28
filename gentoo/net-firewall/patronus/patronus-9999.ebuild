@@ -504,6 +504,7 @@ src_install() {
 		use ha && systemd_dounit "${FILESDIR}/patronus-ha-fence.service"
 		use ha && systemd_dounit "${FILESDIR}/patronus-ha-identity.service"
 		use ha && systemd_dounit "${FILESDIR}/patronus-ha-gate.service"
+		use ha && systemd_dounit "${FILESDIR}/patronus-ha-link.service"
 		# second boot pass: interfaces, routes and daemons once the network is up
 		systemd_dounit "${FILESDIR}/patronus-services.service"
 		use gitops && systemd_dounit "${FILESDIR}/patronus-gitops.service"
@@ -530,6 +531,7 @@ src_install() {
 		use ha && newinitd "${FILESDIR}/patronus-ha-fence.initd" patronus-ha-fence
 		use ha && newinitd "${FILESDIR}/patronus-ha-identity.initd" patronus-ha-identity
 		use ha && newinitd "${FILESDIR}/patronus-ha-gate.initd" patronus-ha-gate
+		use ha && newinitd "${FILESDIR}/patronus-ha-link.initd" patronus-ha-link
 		newinitd "${FILESDIR}/patronus-services.initd" patronus-services
 		use gitops && newinitd "${FILESDIR}/patronus-gitops.initd" patronus-gitops
 		newinitd "${FILESDIR}/patronus-ztp.initd" patronus-ztp

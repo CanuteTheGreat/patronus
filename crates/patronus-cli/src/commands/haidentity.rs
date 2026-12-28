@@ -217,3 +217,12 @@ pub fn run_gate(args: Vec<String>) -> anyhow::Result<()> {
         c => Err(anyhow!("ha-gate exited {c}")),
     }
 }
+
+/// `patronus ha-link @FILE`: the DHCP/WAN lease sync service (own account, no capability).
+pub fn run_link(args: Vec<String>) -> anyhow::Result<()> {
+    let file = args
+        .first()
+        .and_then(|a| a.strip_prefix('@'))
+        .ok_or_else(|| anyhow!("usage: patronus ha-link @FILE"))?;
+    patronus_network::ha_link_run::main_file(file).map_err(|e| anyhow!("ha-link: {e}"))
+}

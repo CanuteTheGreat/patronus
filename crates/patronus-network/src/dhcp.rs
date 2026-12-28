@@ -1045,6 +1045,12 @@ pub async fn dnsmasq_part(
     if dnsmasq_serves {
         lines.push("dhcp-authoritative".to_string());
         lines.push(format!("dhcp-leasefile={}", lan::DNSMASQ_LEASES));
+        // HA v2: the owner's leases arrive on the standby as reservations in this directory (dnsmasq re-reads it by itself), so a
+        // client that renews during a switch keeps its address
+        #[cfg(feature = "ha")]
+        if !crate::ha_v2::identity_vips(store).await.is_empty() {
+            lines.push(format!("dhcp-hostsdir={}", crate::ha_link_run::HOSTS_DIR));
+        }
         for r in &p.v4 {
             part.interfaces.push(r.dev.clone());
             lines.extend(dnsmasq_v4_lines(

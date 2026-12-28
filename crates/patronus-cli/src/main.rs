@@ -395,6 +395,13 @@ enum Commands {
         args: Vec<String>,
     },
 
+    /// HA v2 lease sync service (USE=ha, off unless ha.v2)
+    #[cfg(feature = "ha")]
+    HaLink {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
     /// HA v2 shared LAN identity pieces (USE=ha, off unless ha.v2)
     #[cfg(feature = "ha")]
     HaIdentity {
@@ -1372,6 +1379,11 @@ async fn main() -> anyhow::Result<()> {
         #[cfg(feature = "ha")]
         Commands::HaGate { args } => {
             commands::haidentity::run_gate(args)?;
+        }
+
+        #[cfg(feature = "ha")]
+        Commands::HaLink { args } => {
+            commands::haidentity::run_link(args)?;
         }
 
         #[cfg(feature = "ha")]

@@ -20,6 +20,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 const IDENTITY_UNIT: &str = "patronus-ha-identity";
 const GATE_UNIT: &str = "patronus-ha-gate";
+const LINK_UNIT: &str = "patronus-ha-link";
 /// One `key=value` per line, read by `patronus ha-gate @FILE` (see `haidentity::run_gate`).
 pub const GATE_ARGS_FILE: &str = "/etc/patronus-ha/gate.args";
 /// The pair's shared secret for beacon authentication (`ha.gate.secret`, the same on both members), mode 0600.
@@ -336,6 +337,24 @@ pub fn gate_settings(
     }))
 }
 
+/// Pure: what the lease sync link (`ha_link_run`) needs: `(own, peer, secret)`. On by default under v2 as soon as both members' LAN
+/// addresses and a shared secret (`ha.link.secret`, else the gate's `ha.gate.secret`) are known; `ha.link=false` turns it off.
+pub fn link_settings(
+    kv: &std::collections::BTreeMap<String, String>,
+    own: Option<Ipv4Addr>,
+    peer: Option<Ipv4Addr>,
+) -> Option<(Ipv4Addr, Ipv4Addr, String)> {
+    if kv.get("ha.link").is_some_and(|v| !lan::flag(v)) {
+        return None;
+    }
+    let secret = ["ha.link.secret", "ha.gate.secret"].iter().find_map(|k| {
+        kv.get(*k)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    })?;
+    Some((own?, peer?, secret))
+}
+
 /// Pure: the `key=value` lines of [`GATE_ARGS_FILE`] (the `wan=` line is the first; `install` runs for it before the gate starts).
 pub fn gate_args(g: &GateSettings) -> String {
     let mut o = vec![
@@ -552,6 +571,56 @@ impl Applier for HaV2Applier {
                 }
             }
             Err(e) => rep.warn(format!("{e}")),
+        }
+        // 1c. the lease sync link: the owner's DHCP leases reach the standby, which turns them into reservations for its own dnsmasq
+        match link_settings(&kv, own, peer_lan) {
+            Some((o, pe, secret)) => {
+                lan::ensure_dir(
+                    &self.env,
+                    "/var/lib/patronus-ha",
+                    0o750,
+                    Some(("patronus-ha", "patronus-ha")),
+                );
+                // dnsmasq (root) reads this directory; the unit's account fills it
+                lan::ensure_dir(
+                    &self.env,
+                    crate::ha_link_run::HOSTS_DIR,
+                    0o755,
+                    Some(("patronus-ha", "patronus-ha")),
+                );
+                let sec = lan::install(
+                    &self.env,
+                    &Self::file(
+                        crate::ha_link_run::SECRET_FILE,
+                        format!("{secret}\n"),
+                        0o640,
+                    ),
+                )?;
+                let args = lan::install(
+                    &self.env,
+                    &Self::file(
+                        crate::ha_link_run::ARGS_FILE,
+                        crate::ha_link_run::args_text(o.into(), pe.into(), None),
+                        0o640,
+                    ),
+                )?;
+                self.env.services.enable(LINK_UNIT)?;
+                if sec || args || !self.env.services.is_running(LINK_UNIT) {
+                    self.env.services.restart(LINK_UNIT)?;
+                    rep.applied("started the HA lease sync unit");
+                }
+            }
+            None => {
+                if lan::is_managed(&self.env, crate::ha_link_run::ARGS_FILE) {
+                    self.env.services.disable(LINK_UNIT)?;
+                    if self.env.services.is_running(LINK_UNIT) {
+                        self.env.services.stop(LINK_UNIT)?;
+                    }
+                    let _ = std::fs::remove_file(self.env.path(crate::ha_link_run::ARGS_FILE));
+                    let _ = std::fs::remove_file(self.env.path(crate::ha_link_run::SECRET_FILE));
+                    rep.applied("HA lease sync off: unit stopped");
+                }
+            }
         }
         // keepalived 2.3.4 stays in FAULT for good when it starts while the link-local is tentative: wait for DAD
         if !id::wait_link_local(&p.base_dev, 10_000).await {
@@ -831,6 +900,23 @@ mod tests {
         let e = go(kvs("10.9.0.1", "10.9.0.2:7002")).unwrap_err();
         assert!(format!("{e}").contains("ha.gate.sync_local"), "{e}");
         assert!(go(kvs("10.9.0.1:7002", "nope")).is_err());
+    }
+
+    #[test]
+    fn the_link_needs_both_addresses_and_a_secret_and_can_be_switched_off() {
+        let (o, p) = (
+            Some("10.0.0.2".parse().unwrap()),
+            Some("10.0.0.3".parse().unwrap()),
+        );
+        assert!(link_settings(&kv(&[]), o, p).is_none(), "no secret");
+        let k = kv(&[("ha.gate.secret", "g")]);
+        assert_eq!(link_settings(&k, o, p).unwrap().2, "g");
+        let k = kv(&[("ha.gate.secret", "g"), ("ha.link.secret", "l")]);
+        assert_eq!(link_settings(&k, o, p).unwrap().2, "l");
+        assert!(link_settings(&k, None, p).is_none());
+        assert!(link_settings(&k, o, None).is_none());
+        let off = kv(&[("ha.link.secret", "l"), ("ha.link", "false")]);
+        assert!(link_settings(&off, o, p).is_none());
     }
 
     #[test]

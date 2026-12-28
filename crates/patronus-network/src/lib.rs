@@ -120,6 +120,8 @@ pub mod ha;
 #[cfg(feature = "ha")]
 pub mod ha_calibrate;
 #[cfg(feature = "ha")]
+pub mod ha_dhcp_sync;
+#[cfg(feature = "ha")]
 pub mod ha_fence;
 #[cfg(feature = "ha")]
 pub mod ha_fence_ctl;
@@ -133,6 +135,10 @@ pub mod ha_gate_run;
 mod ha_gate_sim;
 #[cfg(feature = "ha")]
 pub mod ha_identity;
+#[cfg(feature = "ha")]
+pub mod ha_link;
+#[cfg(feature = "ha")]
+pub mod ha_link_run;
 #[cfg(feature = "ha")]
 pub mod ha_maint;
 #[cfg(feature = "ha")]

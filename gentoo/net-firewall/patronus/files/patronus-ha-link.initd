@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+description="Patronus HA lease sync: the owner's DHCP leases reach the standby so a client keeps its address across a switch"
+command=/usr/bin/patronus
+command_args="ha-link @/etc/patronus-ha/link.args"
+supervisor=supervise-daemon
+# Least privilege (PRIVILEGES.md): own account, no capability at all, no new privileges (supervise-daemon --no-new-privs, OpenRC 0.52+).
+command_user="patronus-ha:patronus-ha"
+capabilities=""
+no_new_privs="yes"
+respawn_delay=1
+output_log=/var/log/patronus/ha-link.log
+error_log=/var/log/patronus/ha-link.log
+
+depend() {
+    need localmount net
+    before dnsmasq
+}
+
+start_pre() {
+    # supervise-daemon opens the log after dropping to the unit's account, which cannot create files in /var/log/patronus (the web UI's)
+    checkpath --file --owner patronus-ha:patronus-ha --mode 0640 /var/log/patronus/ha-link.log || return 1
+    checkpath --directory --owner patronus-ha:patronus-ha --mode 0750 /var/lib/patronus-ha || return 1
+    test -r /etc/patronus-ha/link.args
+}

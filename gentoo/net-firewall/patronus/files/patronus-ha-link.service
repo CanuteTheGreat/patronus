@@ -1,0 +1,34 @@
+[Unit]
+Description=Patronus HA lease sync (the owner's DHCP leases reach the standby so a client keeps its address across a switch)
+After=network.target
+ConditionPathExists=/etc/patronus-ha/link.args
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/patronus ha-link @/etc/patronus-ha/link.args
+Restart=on-failure
+RestartSec=1
+# Least privilege (PRIVILEGES.md): own account and NO capability at all (files and a TCP port above 1023 only).
+User=patronus-ha
+Group=patronus-ha
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/var/lib/patronus-ha
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@mount @debug @module @reboot @swap @obsolete @raw-io @cpu-emulation @privileged
