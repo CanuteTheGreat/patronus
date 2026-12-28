@@ -220,7 +220,7 @@ echo 'mode=open open=1 epoch=1 opens=1 takeovers=0 conflicts=0 t=1' >"$gd/status
 kwpid="$work/kick-watch.pid"
 run_kick() { # STATE
     ip netns add hv2-kick-$$ 2>/dev/null || true
-    ( PATRONUS_HA_GATE_CTL=$gd PATRONUS_HA_GATE_ARGS="$work/kick-args" PATRONUS_HA_WAN_PID="$kwpid" \
+    ( PATRONUS_HA_GATE_CTL=$gd PATRONUS_HA_GATE_ARGS="$work/kick-args" PATRONUS_HA_WAN_PID="$kwpid" PATRONUS_HA_WAN_SCALE_PCT=30 \
         ip netns exec hv2-kick-$$ env "PATH=$kb:$PATH" sh "$work/notify-b" "$1" >/dev/null 2>&1 || true )
     ip netns del hv2-kick-$$ 2>/dev/null || true
 }
@@ -285,6 +285,10 @@ if lease; then fail "the modem gave a lease to a MAC it is not bound to (stand-i
 ok "control: restarting the client alone gets no lease with the member's own MAC (the modem binds one MAC)"
 [[ $(wm master) == changed ]] || fail "MASTER did not take the shared MAC"
 [[ $(mac_now) == $SH_MAC ]] || fail "the WAN port has $(mac_now), want the shared $SH_MAC"
+ll=$(ip netns exec hv2-mem-$$ ip -6 addr show dev hv2mwan scope link)
+grep -qF "fe80::aa:bbff:fecc:dd01" <<<"$ll" || fail "the link-local address did not follow the MAC change (want fe80::aa:bbff:fecc:dd01): $ll"
+grep -qF "fe80::aa:bbff:fecc:dd02" <<<"$ll" && fail "the old link-local address of the own MAC is still there: $ll"
+ok "the link-local address follows the MAC (the v6 client sources from the shared MAC's address)"
 lease || { cat "$work/udhcpc-mac.log"; fail "the new owner got no lease from the one-MAC modem with the shared MAC"; }
 ok "MASTER takes the shared MAC and the one-MAC modem gives it the lease"
 [[ $(wm master) == unchanged ]] || fail "a MASTER that has the shared MAC changed it again"

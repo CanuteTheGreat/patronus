@@ -443,7 +443,22 @@ pub fn serve(run: Run) -> Result<(), String> {
         (&run.lan_local, &run.lan_peer),
     ] {
         if let (Some(l), Some(p)) = (local, peer) {
-            let s = UdpSocket::bind(l).map_err(|e| format!("bind {l}: {e}"))?;
+            // the sync / LAN address may come up a moment after the gate starts (start order against the interface applier, bench s12):
+            // wait for it instead of exiting and being restarted
+            let mut waited = 0;
+            let s = loop {
+                match UdpSocket::bind(l) {
+                    Ok(s) => break s,
+                    Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable && waited < 120 => {
+                        if waited == 0 {
+                            log(&format!("bind {l}: address not there yet, waiting for it"));
+                        }
+                        waited += 1;
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
+                    Err(e) => return Err(format!("bind {l}: {e}")),
+                }
+            };
             let rs = s.try_clone().map_err(|e| e.to_string())?;
             let (secret, t) = (run.cfg.secret.clone(), tx.clone());
             std::thread::spawn(move || udp_listener(rs, secret, t));

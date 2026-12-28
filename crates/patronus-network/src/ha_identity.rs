@@ -597,6 +597,18 @@ pub fn wan_mac_target(
     (cur == sh && own != sh).then_some(own)
 }
 
+/// The IPv6 link-local address is derived from the MAC when the interface comes up and does NOT follow a later MAC change (bench s12:
+/// the new owner's DHCPv6 client kept sourcing from the link-local of its own MAC while the provider knew the shared one). Turning IPv6
+/// off and on on the port makes the kernel build it again from the new MAC (this also drops the port's other IPv6 addresses and
+/// routes: the member that just got the MAC has none worth keeping, and its client is restarted next).
+pub fn regenerate_link_local(wan: &str) {
+    let p = format!("/proc/sys/net/ipv6/conf/{wan}/disable_ipv6");
+    if std::path::Path::new(&p).exists() {
+        let _ = std::fs::write(&p, "1");
+        let _ = std::fs::write(&p, "0");
+    }
+}
+
 /// Move the WAN port's MAC for `master`/not (see [`wan_mac_target`]). `Ok(true)` when it was changed.
 pub fn apply_wan_mac(
     wan: &str,
@@ -618,6 +630,7 @@ pub fn apply_wan_mac(
         "address".into(),
         t.clone(),
     ]) {
+        regenerate_link_local(wan);
         Ok(true)
     } else {
         Err(format!("ip link set dev {wan} address {t} failed"))

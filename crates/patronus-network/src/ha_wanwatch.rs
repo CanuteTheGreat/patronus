@@ -9,11 +9,13 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Waits between client restarts while there is no WAN: 0 (at once), then 3, 3, 6, 12, 24 and 30 s from there on.
-pub const BACKOFF_S: [u64; 6] = [0, 3, 3, 6, 12, 24];
+/// Waits between client restarts while there is no WAN: 0 (at once), then 10, 10, 15, 20, 30 and 30 s from there on. A provider
+/// can take 4 s and more per answer on a loaded box (bench s12: restarts every 3 s cut the DHCP exchange off before its ACK), so the
+/// client gets a full DISCOVER-OFFER-REQUEST-ACK round (and a v6 solicit) before it is restarted.
+pub const BACKOFF_S: [u64; 6] = [0, 10, 10, 15, 20, 30];
 pub const BACKOFF_MAX_S: u64 = 30;
 /// no WAN for this long while MASTER: give the role back
-pub const HANDBACK_AFTER_MS: u64 = 30_000;
+pub const HANDBACK_AFTER_MS: u64 = 60_000;
 pub const HANDBACK_COOLDOWN_S: u64 = 600;
 pub const STATUS_FILE: &str = "/run/patronus/ha-wan-status";
 pub const PID_FILE: &str = "/run/patronus/ha-wan-watch.pid";
@@ -38,6 +40,8 @@ pub struct Watch {
     handed_back: bool,
     /// a hand-back is allowed (cooldown over)
     pub may_hand_back: bool,
+    /// time scale in percent (tests of the real thing shorten it with PATRONUS_HA_WAN_SCALE_PCT; 100 = as written above)
+    scale_pct: u64,
 }
 
 impl Watch {
@@ -48,14 +52,26 @@ impl Watch {
             attempts: 0,
             handed_back: false,
             may_hand_back,
+            scale_pct: 100,
         }
     }
 
-    fn delay_ms(attempts_done: u32) -> u64 {
-        1000 * BACKOFF_S
-            .get(attempts_done as usize)
-            .copied()
-            .unwrap_or(BACKOFF_MAX_S)
+    pub fn with_scale(mut self, pct: u64) -> Self {
+        self.scale_pct = pct.clamp(1, 10_000);
+        self
+    }
+
+    fn delay_ms(&self, attempts_done: u32) -> u64 {
+        self.scale_pct
+            * 10
+            * BACKOFF_S
+                .get(attempts_done as usize)
+                .copied()
+                .unwrap_or(BACKOFF_MAX_S)
+    }
+
+    fn handback_after_ms(&self) -> u64 {
+        HANDBACK_AFTER_MS * self.scale_pct / 100
     }
 
     /// One look at the WAN. `have_wan` = global IPv4 address AND default route on the WAN device.
@@ -65,15 +81,15 @@ impl Watch {
         }
         if self.may_hand_back
             && !self.handed_back
-            && now_ms.saturating_sub(self.start_ms) >= HANDBACK_AFTER_MS
+            && now_ms.saturating_sub(self.start_ms) >= self.handback_after_ms()
         {
             self.handed_back = true;
             return Act::HandBack;
         }
         if now_ms >= self.next_ms {
             self.attempts += 1;
-            // the wait after attempt n is BACKOFF_S[n] (attempt 1 follows at once, the next after 3 s, ...)
-            self.next_ms = now_ms + Self::delay_ms(self.attempts);
+            // the wait after attempt n is BACKOFF_S[n] (attempt 1 at once, the next after 10 s, ...)
+            self.next_ms = now_ms + self.delay_ms(self.attempts);
             return Act::Restart;
         }
         Act::Nothing
@@ -171,7 +187,11 @@ pub fn run(wan: &str, gate_status: &str, restart_first: bool) {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    let mut w = Watch::new(ms(), cooldown_ok);
+    let scale = std::env::var("PATRONUS_HA_WAN_SCALE_PCT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100);
+    let mut w = Watch::new(ms(), cooldown_ok).with_scale(scale);
     log(&format!(
         "MASTER on {wan}: watching for an IPv4 address and a default route"
     ));
@@ -204,7 +224,7 @@ pub fn run(wan: &str, gate_status: &str, restart_first: bool) {
             Act::HandBack => {
                 log(&format!(
                     "no WAN lease on {wan} for {} s while MASTER: handing the role back to the peer (keepalived restart)",
-                    HANDBACK_AFTER_MS / 1000
+                    w.handback_after_ms() / 1000
                 ));
                 let _ = std::fs::write(HANDBACK_STAMP, format!("{}\n", wall()));
                 restart_keepalived();
@@ -269,14 +289,16 @@ mod tests {
 
     #[test]
     fn a_failed_first_attempt_is_retried_and_the_internet_is_back_without_outside_help() {
-        // attempt 1 fails, attempt 2 works: back within the limit of 8 s (bench limit)
-        let (done, restarts, handed) = simulate(2, 60_000, true);
+        // attempt 1 fails, attempt 2 works: one full provider round (10 s) later, no hand-back
+        let (done, restarts, handed) = simulate(2, 120_000, true);
         assert_eq!(restarts, 2);
-        assert!(done.unwrap() <= 4000, "back after {done:?} ms");
+        assert!(done.unwrap() <= 11_000, "back after {done:?} ms");
         assert!(!handed);
-        // three failures in a row: still back within 8 s
-        let (done, _, _) = simulate(3, 60_000, true);
-        assert!(done.unwrap() <= 8000, "{done:?}");
+        // three failures in a row: back after 20 s, still before the hand-back (60 s)
+        let (done, restarts, handed) = simulate(3, 120_000, true);
+        assert_eq!(restarts, 3);
+        assert!(done.unwrap() <= 21_000, "{done:?}");
+        assert!(!handed);
     }
 
     #[test]
@@ -290,15 +312,15 @@ mod tests {
             }
             t += 500;
         }
-        // 0, 3, 6, 12, 24, 48(=24+24), then every 30 s
-        assert_eq!(&at[..5], &[0, 3, 6, 12, 24], "{at:?}");
+        // 0, 10, 20, 35, 55, 85, then every 30 s
+        assert_eq!(&at[..6], &[0, 10, 20, 35, 55, 85], "{at:?}");
         let gaps: Vec<u64> = at.windows(2).map(|p| p[1] - p[0]).collect();
         assert!(gaps.iter().all(|g| *g <= BACKOFF_MAX_S), "{gaps:?}");
-        assert!(at.len() >= 9, "keeps trying for the whole 200 s: {at:?}");
+        assert!(at.len() >= 7, "keeps trying for the whole 200 s: {at:?}");
     }
 
     #[test]
-    fn no_wan_for_30_s_hands_back_once_and_only_when_allowed() {
+    fn no_wan_for_60_s_hands_back_once_and_only_when_allowed() {
         let (_, _, handed) = simulate(1000, 120_000, true);
         assert!(handed);
         let (_, _, handed) = simulate(1000, 120_000, false);
@@ -316,12 +338,30 @@ mod tests {
     }
 
     #[test]
+    fn a_shortened_time_scale_keeps_the_proportions() {
+        let mut w = Watch::new(0, true).with_scale(10);
+        let mut at = vec![];
+        let mut t = 0;
+        let mut handed = None;
+        while t <= 20_000 {
+            match w.tick(t, false) {
+                Act::Restart => at.push(t),
+                Act::HandBack => handed = Some(t),
+                _ => {}
+            }
+            t += 100;
+        }
+        assert_eq!(&at[..3], &[0, 1000, 2000], "{at:?}");
+        assert_eq!(handed, Some(6000));
+    }
+
+    #[test]
     fn the_status_says_what_is_missing_and_when_the_next_try_is() {
         let mut w = Watch::new(0, true);
         assert_eq!(w.tick(0, false), Act::Restart);
         let s = w.status_line(1000, 1_800_000_000, false);
         assert!(
-            s.starts_with("none wan=down attempts=1 no_wan_for_s=1 next_attempt_in_s=2"),
+            s.starts_with("none wan=down attempts=1 no_wan_for_s=1 next_attempt_in_s=9"),
             "{s}"
         );
         let s = w.status_line(5000, 1_800_000_000, true);
