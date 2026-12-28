@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       fs:
-        description: zfs or xfs (default: by the day of the year)
+        description: 'zfs or xfs (default by the day of the year)'
         default: ''
 
 concurrency:

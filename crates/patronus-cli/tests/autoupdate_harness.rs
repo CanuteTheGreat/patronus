@@ -20,7 +20,8 @@ die() { if [ "$FAKE_DIE_AT" = "$1" ] && [ ! -e "$F/died" ]; then touch "$F/died"
 ver() { cat "$R/usr/bin/patronus-version" 2>/dev/null; }
 cur() { ls "$V" 2>/dev/null | sed -n 's/^patronus-\([0-9][0-9.]*\)$/\1/p' | head -1; }
 # a package database entry with the CONTENTS Portage writes (the program file, and for an "extra" one a file only that version has)
-contents() { printf 'obj /usr/bin/patronus-version d41d8cd98f00b204e9800998ecf8427e 1\n' > "$1/CONTENTS"; [ -n "$2" ] && printf 'obj /usr/bin/patronus-extra-%s d41d8cd98f00b204e9800998ecf8427e 1\n' "$2" >> "$1/CONTENTS"; return 0; }
+sum() { md5sum "$R$1" 2>/dev/null | cut -d' ' -f1; }
+contents() { printf 'obj /usr/bin/patronus-version %s 1\n' "$(sum /usr/bin/patronus-version)" > "$1/CONTENTS"; [ -n "$2" ] && printf 'obj /usr/bin/patronus-extra-%s %s 1\n' "$2" "$(sum /usr/bin/patronus-extra-$2)" >> "$1/CONTENTS"; return 0; }
 "#;
 
 const FAKES: &[(&str, &str)] = &[
@@ -75,7 +76,7 @@ case "$*" in
     to="${last#*patronus-}"
     # like the real Portage: a -MERGING- directory of ANOTHER version is not its business
     for d in "$V"/patronus-[0-9]*; do rm -rf "$d"; done
-    mkdir -p "$V/patronus-$to"; contents "$V/patronus-$to"; echo "$to" > "$R/usr/bin/patronus-version"
+    mkdir -p "$V/patronus-$to"; echo "$to" > "$R/usr/bin/patronus-version"; contents "$V/patronus-$to"
     echo "1: ::: completed emerge (1 of 1) net-firewall/patronus-$to to /" >> "$R/var/log/emerge.log"
     echo "restored $to from the binary package"
     ;;
@@ -88,8 +89,8 @@ case "$*" in
     # half way: the program file is overwritten, a file only the new version has is there
     echo partial > "$R/usr/bin/patronus-version"; echo new > "$R/usr/bin/patronus-extra-$to"
     die emerge_mid
-    rm -rf "$V/patronus-$from"; mkdir -p "$V/patronus-$to"; contents "$V/patronus-$to" "$to"
-    mv "$R/usr/bin/patronus-version.new" "$R/usr/bin/patronus-version"; rm -rf "$V"/-MERGING-*
+    rm -rf "$V/patronus-$from"; mkdir -p "$V/patronus-$to"
+    mv "$R/usr/bin/patronus-version.new" "$R/usr/bin/patronus-version"; contents "$V/patronus-$to" "$to"; rm -rf "$V"/-MERGING-*
     die emerge_done
     echo "2: ::: completed emerge (1 of 1) net-firewall/patronus-$to to /" >> "$R/var/log/emerge.log"
     echo ">>> Installing net-firewall/patronus-$to"
@@ -178,9 +179,19 @@ impl H {
         std::fs::write(root.join("proc/mounts"), "rpool/ROOT/gentoo / zfs rw 0 0\n").unwrap();
         std::fs::write(root.join("proc/sys/kernel/osrelease"), "6.12.0\n").unwrap();
         std::fs::write(root.join("usr/bin/patronus-version"), "0.3.1\n").unwrap();
+        // the sums Portage records (the engine checks the files against them after a merge)
+        let sum = Command::new("md5sum")
+            .arg(root.join("usr/bin/patronus-version"))
+            .output()
+            .unwrap();
+        let sum = String::from_utf8_lossy(&sum.stdout)
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_string();
         std::fs::write(
             root.join("var/db/pkg/net-firewall/patronus-0.3.1/CONTENTS"),
-            "obj /usr/bin/patronus-version d41d8cd98f00b204e9800998ecf8427e 1\n",
+            format!("obj /usr/bin/patronus-version {sum} 1\n"),
         )
         .unwrap();
         let ov = dir.path().join("overlay/net-firewall/patronus");
