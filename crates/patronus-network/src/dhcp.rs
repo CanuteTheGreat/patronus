@@ -871,7 +871,23 @@ pub async fn ddns_subnets(store: &ConfigStore, env: &LanEnv) -> Result<(bool, Ve
 async fn plan(store: &ConfigStore, env: &LanEnv, rep: &mut ApplyReport) -> Result<Plan> {
     let addrs = env.addrs()?;
     let backend = backend(store, env).await?;
-    let ra_backend = ra_backend(store, env, backend).await?;
+    #[allow(unused_mut)]
+    let mut ra_backend = ra_backend(store, env, backend).await?;
+    #[cfg(feature = "ha")]
+    let ha_vips = crate::ha_v2::identity_vips(store).await;
+    #[cfg(feature = "ha")]
+    if !ha_vips.is_empty() && ra_backend != RaBackend::Radvd {
+        // dnsmasq cannot choose the source of its RAs, so under v2 it would advertise from the member's own address
+        if env.has_binary(ra::RADVD_BIN) {
+            ra_backend = RaBackend::Radvd;
+        } else {
+            rep.warn(
+                "HA v2: radvd is not installed; router advertisements come from each member's own address, \
+                 so clients see the standby as a second default router"
+                    .to_string(),
+            );
+        }
+    }
     let v4 = resolve_pools(store, &addrs, rep).await?;
     let mut v6 = dhcp6::resolve(store, &addrs, rep).await?;
     if backend == Backend::Kea {
@@ -886,7 +902,25 @@ async fn plan(store: &ConfigStore, env: &LanEnv, rep: &mut ApplyReport) -> Resul
             !r.pool.is_prefix_relative()
         });
     }
-    let ras = ra::resolve(store, &addrs, rep).await?;
+    #[allow(unused_mut)]
+    let mut ras = ra::resolve(store, &addrs, rep).await?;
+    #[cfg(feature = "ha")]
+    if ra_backend == RaBackend::Radvd && !ha_vips.is_empty() {
+        let v6_vips: Vec<(String, std::net::Ipv6Addr)> = crate::ha::resolve_vips(store)
+            .await
+            .map(|r| {
+                r.0.iter()
+                    .filter_map(|v| match v.net.ip() {
+                        std::net::IpAddr::V6(a) if (a.segments()[0] & 0xffc0) != 0xfe80 => {
+                            Some((v.dev.clone(), a))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        ras = crate::ha_v2::remap_ras(ras, &ha_vips, &v6_vips);
+    }
     if ra_backend == RaBackend::Dnsmasq {
         // dnsmasq only sets the M flag (and clears A) for a DHCPv6 range it
         // serves itself; without one it can only send `ra-only`, i.e. plain

@@ -42,6 +42,27 @@ pub async fn enabled(store: &ConfigStore) -> bool {
         .is_some_and(|v| lan::flag(&v))
 }
 
+/// Pure: under v2 the router advertisements of an identity NIC go out on its `hav6_<vrid>` device from the shared link-local
+/// `fe80::1` only (radvd `AdvRASrcAddress`; the standby has no `fe80::1`, so it sends none). Otherwise both members advertise
+/// from their own link-local next to the shared one and clients hold a 3-way ECMP default (`own_address_router`). `router` (the
+/// RDNSS address) becomes the first global v6 virtual IP of the NIC, never a member's own address.
+pub fn remap_ras(
+    ras: Vec<crate::ra::ResolvedRa>,
+    vips: &[(String, i64)],
+    v6_vips: &[(String, std::net::Ipv6Addr)],
+) -> Vec<crate::ra::ResolvedRa> {
+    ras.into_iter()
+        .map(|mut r| {
+            if let Some((_, vrid)) = vips.iter().find(|(nic, _)| *nic == r.dev) {
+                let nic = std::mem::replace(&mut r.dev, id::vmac_ifname(*vrid as u8, true));
+                r.src = Some(std::net::Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1));
+                r.router = v6_vips.iter().find(|(d, _)| *d == nic).map(|(_, a)| *a);
+            }
+            r
+        })
+        .collect()
+}
+
 /// Pure: add the identity devices of every NIC in `ifaces` that has HA VIPs (`vips` = (NIC, vrid)). With the shared
 /// identity on macvlan children, a client that uses the virtual IP talks to `hav4_<vrid>`/`hav6_<vrid>`, so a daemon that
 /// binds per interface (dnsmasq `bind-dynamic`) must list them or it never sees those clients. Sorted, no duplicates.
@@ -522,6 +543,33 @@ impl Applier for HaV2Applier {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ra_moves_to_the_identity_device_from_the_shared_link_local() {
+        let ra = |dev: &str| crate::ra::ResolvedRa {
+            ra: crate::ra::RaInput {
+                interface: "@lan".into(),
+                ..Default::default()
+            }
+            .validate()
+            .unwrap(),
+            dev: dev.into(),
+            router: Some("2001:db8::77".parse().unwrap()),
+            prefixes: Vec::new(),
+            src: None,
+        };
+        let vips = vec![("lan0".to_string(), 51)];
+        let v6 = vec![("lan0".to_string(), "2001:db8::1".parse().unwrap())];
+        let out = remap_ras(vec![ra("lan0"), ra("wan0")], &vips, &v6);
+        assert_eq!(out[0].dev, "hav6_51");
+        assert_eq!(out[0].src, Some("fe80::1".parse().unwrap()));
+        assert_eq!(out[0].router, Some("2001:db8::1".parse().unwrap()));
+        // a NIC without an identity is left alone
+        assert_eq!(out[1].dev, "wan0");
+        assert!(out[1].src.is_none() && out[1].router.is_some());
+        let none = remap_ras(vec![ra("lan0")], &vips, &[]);
+        assert!(none[0].router.is_none(), "never a member's own address");
+    }
+
     use super::*;
 
     #[test]

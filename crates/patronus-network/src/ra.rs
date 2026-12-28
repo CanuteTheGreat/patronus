@@ -211,6 +211,9 @@ pub struct ResolvedRa {
     /// Explicit prefixes with lifetimes for a LAN whose prefix follows the active uplink
     /// ([`crate::v6follow`]); empty = the usual `::/64` (every /64 on the interface).
     pub prefixes: Vec<crate::v6follow::RaPrefix>,
+    /// HA v2: the advertisement is sent from this (shared) link-local address only (`AdvRASrcAddress`), never from the member's own
+    /// address, or clients keep the member as a second default router (the `own_address_router` state)
+    pub src: Option<Ipv6Addr>,
 }
 
 pub async fn resolve(
@@ -250,6 +253,7 @@ pub async fn resolve(
                 dev,
                 router,
                 prefixes,
+                src: None,
             });
         }
     }
@@ -297,6 +301,11 @@ pub fn render_radvd(ras: &[ResolvedRa], dns_on: bool) -> String {
             on(m),
             on(o)
         ));
+        if let Some(src) = r.src {
+            s.push_str(&format!(
+                "    AdvRASrcAddress {{\n        {src};\n    }};\n"
+            ));
+        }
         if r.prefixes.is_empty() {
             // `::/64` = every /64 configured on the interface
             let prefix = r.ra.prefix.clone().unwrap_or_else(|| "::/64".into());
@@ -386,8 +395,17 @@ mod tests {
             dev: "rtr-lan".into(),
             router: Some("fd00:50::1".parse().unwrap()),
             prefixes: Vec::new(),
+            src: None,
         };
         let s = render_radvd(&[ra("managed")], true);
+        assert!(!s.contains("AdvRASrcAddress"), "{s}");
+        let mut pinned = ra("managed");
+        pinned.src = Some("fe80::1".parse().unwrap());
+        let p = render_radvd(&[pinned], false);
+        assert!(
+            p.contains("AdvRASrcAddress {\n        fe80::1;\n    };"),
+            "{p}"
+        );
         assert!(s.contains("interface rtr-lan {"));
         assert!(s.contains("AdvManagedFlag on;") && s.contains("AdvAutonomous off;"));
         assert!(s.contains("RDNSS fd00:50::1"));
@@ -426,6 +444,7 @@ mod tests {
                     valid: 1800,
                 },
             ],
+            src: None,
         };
         let s = render_radvd(&[ra], false);
         assert!(!s.contains("prefix ::/64"), "{s}");
