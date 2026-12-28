@@ -89,6 +89,13 @@ HASH_PW=hapass12
 wait_for() { # DESC SECONDS cmd...: poll until the command succeeds
   local d=$1 s=$2; shift 2
   for i in $(seq 1 $((s * 2))); do "$@" >/dev/null 2>&1 && return 0; sleep 0.5; done
+  { echo "--- diagnostics at the timeout"
+    echo "A state: $(cat /run/patronus/ha-state 2>&1)  B state: $(cat /t/hb/state 2>&1)"
+    echo "flow client: $(cat /t/flow.out 2>&1) (alive: $(kill -0 "${FLOW:-0}" 2>/dev/null && echo yes || echo no))"
+    echo "B kernel flows to 203.0.113.9: $(ip netns exec hb conntrack -L 2>&1 | grep -c 'dst=203.0.113.9')"
+    echo "B external cache: $(conntrackd -C /t/hb/ct.conf -e 2>&1 | grep -c 'dst=203.0.113.9')"
+    echo "A kernel flows: $(conntrack -L 2>&1 | grep -c 'dst=203.0.113.9')"
+    echo "load: $(cat /proc/loadavg)"; } 2>&1 | head -20
   fail "timed out waiting for: $d"
 }
 a_has_vip() { ip -4 -br addr show dev rtr-lan | grep ' 192.168.50.254/24' >/dev/null; }
@@ -345,8 +352,11 @@ wait_for "A is MASTER (B is down)" 15 state_is MASTER
 b_start 50
 sleep 3
 state_is MASTER || fail "A lost MASTER to a lower-priority B"
-# a long-lived flow through A
-N lan python3 /t/hold.py client 203.0.113.9 9000 40 >/t/flow.out 2>&1 &
+# a long-lived flow through A. It has to outlive the whole sync -> maintenance ->
+# commit sequence below, whose waits add up to over 100 s on a loaded runner
+# (it was 40 s: the flow ended first and "B's kernel table has the flow" could
+# never come true). It is killed after step 9.
+N lan python3 /t/hold.py client 203.0.113.9 9000 180 >/t/flow.out 2>&1 &
 FLOW=$!
 wait_for "the flow is in A's conntrack table" 10 sh -c "conntrack -L 2>/dev/null | grep 'dst=203.0.113.9.*dport=9000' >/dev/null"
 wait_for "B's external cache has the flow (state sync over UDP 3780)" 20 sh -c "conntrackd -C /t/hb/ct.conf -e 2>/dev/null | grep 'dst=203.0.113.9' >/dev/null"

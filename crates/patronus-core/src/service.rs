@@ -302,6 +302,9 @@ impl OpenRcBackend {
     }
 }
 
+/// How many seconds to keep asking after `rc-service stop` said "refused to stop".
+const STOP_SETTLE_POLLS: u32 = 10;
+
 impl InitBackend for OpenRcBackend {
     fn kind(&self) -> InitSystem {
         InitSystem::OpenRC
@@ -319,10 +322,29 @@ impl InitBackend for OpenRcBackend {
             .run("rc-service", args)
             .map_err(|e| fail("service", a, e))?;
         if o.success {
-            Ok(())
-        } else {
-            Err(fail("service", a, detail(&o)))
+            return Ok(());
         }
+        let why = detail(&o);
+        // start-stop-daemon gives up after its own wait ("1 process refused to
+        // stop") although SIGTERM was delivered: a daemon that tears down
+        // addresses and runs notify scripts (keepalived) can take longer than
+        // that wait on a loaded box and is gone a moment later. What the caller
+        // asked for is "stopped", so look again for a few seconds before
+        // reporting a failure; a daemon that really refuses still fails.
+        if matches!(action, ServiceAction::Stop | ServiceAction::StopAlone)
+            && why.contains("refused to stop")
+        {
+            for _ in 0..STOP_SETTLE_POLLS {
+                if matches!(
+                    self.status(name),
+                    Ok(ServiceState::Stopped | ServiceState::Failed)
+                ) {
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+        Err(fail("service", a, why))
     }
 
     fn restart_queued(&self, name: &str) -> Result<()> {
@@ -918,6 +940,33 @@ mod tests {
                 "detached systemctl --no-block restart kea-dhcp4",
             ]
         );
+    }
+
+    #[test]
+    fn openrc_stop_refused_but_daemon_gone_is_a_stop() {
+        let (m, f) = mgr(InitSystem::OpenRC);
+        f.reply(
+            "rc-service keepalived stop",
+            false,
+            "",
+            "start-stop-daemon: 1 process refused to stop",
+        );
+        // the look-again: not running any more
+        f.reply("rc-service keepalived status", false, " * status: stopped", "");
+        m.stop("keepalived").unwrap();
+        assert_eq!(
+            f.calls(),
+            ["rc-service keepalived stop", "rc-service keepalived status"]
+        );
+    }
+
+    #[test]
+    fn openrc_stop_failing_for_another_reason_is_still_an_error() {
+        let (m, f) = mgr(InitSystem::OpenRC);
+        f.reply("rc-service keepalived stop", false, "", "permission denied");
+        let e = m.stop("keepalived").unwrap_err().to_string();
+        assert!(e.contains("permission denied"), "{e}");
+        assert_eq!(f.calls(), ["rc-service keepalived stop"]);
     }
 
     #[test]
