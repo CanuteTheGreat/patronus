@@ -18,7 +18,8 @@ package_state() {
     local bad
     bad=$(qcheck net-firewall/patronus 2>&1 | grep -E 'MD5-DIGEST|MTIME|AFK|MISSING|obj|sym' | grep -v ' /etc/' | head -n 5)
     echo "qcheck_bad=${bad:-none}"
-    echo "unmerged_cfg=$(find /etc /var/lib/patronus -name '._cfg*' 2>/dev/null | wc -l)"
+    # (only the package's own files: the update of other packages leaves its protected /etc files for etc-update, by design)
+    echo "unmerged_cfg=$({ find /etc/patronus /var/lib/patronus -name '._cfg*'; find /etc -maxdepth 3 -name '._cfg*patronus*'; } 2>/dev/null | sort -u | wc -l)"
     # the binary starts
     patronus --version >/dev/null 2>&1 && echo "cli_runs=yes" || echo "cli_runs=no"
 }

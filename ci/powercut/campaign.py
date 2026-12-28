@@ -213,7 +213,7 @@ class Run:
                                   services=self.services_ok(fpb), traffic=self.traffic(), web=self.web_login(),
                                   config_diff=bool(self.compare(fpb)))
             if not okb or not self.package_complete(fpb):
-                rc, o = box.ssh("find /usr /etc /var/lib/patronus -xdev \\( -path '*patronus*' \\) -type f -size 0 2>/dev/null | head -20; echo ---; (patronus --version 2>&1 || true) | head -3; echo ---; (rc-status -a 2>/dev/null | grep -v started | head -20) || true; systemctl --failed --no-legend 2>/dev/null | head; ls -d /var/db/pkg/net-firewall/*MERGING* /var/db/pkg/net-firewall/patronus-* 2>/dev/null", timeout=60)
+                rc, o = box.ssh("find /etc /var/lib/patronus -name '._cfg*' 2>/dev/null | head -5; qcheck net-firewall/patronus 2>&1 | grep -v ' /etc/' | grep -E 'MD5|MTIME|AFK|MISSING' | head -5; find /usr /etc /var/lib/patronus -xdev \\( -path '*patronus*' \\) -type f -size 0 2>/dev/null | head -20; echo ---; (patronus --version 2>&1 || true) | head -3; echo ---; (rc-status -a 2>/dev/null | grep -v started | head -20) || true; systemctl --failed --no-legend 2>/dev/null | head; ls -d /var/db/pkg/net-firewall/*MERGING* /var/db/pkg/net-firewall/patronus-* 2>/dev/null", timeout=60)
                 res["boot_diag"] = o.strip()[:1500]
             rc, o = box.ssh("tail -qn 12 /var/log/patronus-autoupdate/run-*.log 2>/dev/null | cut -c1-260; ls /var/lib/patronus/autoupdate/ 2>&1 | tr '\\n' ' '", timeout=60)
             res["engine_log_at_boot"] = o.strip()[-1800:]
