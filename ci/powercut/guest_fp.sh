@@ -13,7 +13,7 @@ package_state() {
     n=$(ls -d /var/db/pkg/net-firewall/patronus-[0-9]* 2>/dev/null | wc -l)
     echo "version=${v}"
     echo "vdb_entries=${n}"
-    echo "merging_dirs=$(ls -d /var/db/pkg/*/-MERGING-* /var/db/pkg/-MERGING-* 2>/dev/null | wc -l)"
+    echo "merging_dirs=$(ls -d /var/db/pkg/net-firewall/-MERGING-patronus* /var/db/pkg/*/-MERGING-patronus* 2>/dev/null | sort -u | wc -l)"
     # every file the package database lists is present with the recorded md5 (a half merge fails this)
     local bad
     bad=$(qcheck net-firewall/patronus 2>&1 | grep -E 'MD5-DIGEST|MTIME|AFK|MISSING|obj|sym' | grep -v ' /etc/' | head -n 5)

@@ -219,7 +219,13 @@ class Run:
             res["engine_log_at_boot"] = o.strip()[-1800:]
             rc, o = box.ssh("cat /var/lib/patronus/autoupdate/run.json 2>/dev/null | head -c 600; ls /var/lib/patronus/autoupdate/rollback 2>/dev/null | head", timeout=30)
             res["journal_at_boot"] = o.strip()[:700]
-            # ---- the hourly trigger (what cron / the timer does, no --now): finds the interrupted run
+            # ---- the hourly trigger (what cron / the timer does, no --now): finds the interrupted run. It comes after the start-up
+            # confirmation of a new version (which holds the update lock for its measuring time): the timer would simply try again an hour later
+            for _ in range(80):
+                rc, o = box.ssh("[ -e /var/lib/patronus/autoupdate/trial.json ] && echo TRIAL; pgrep -f '[a]utoupdate confirm' > /dev/null && echo CONFIRMING; true", timeout=30)
+                if rc == 0 and o.strip() == "":
+                    break
+                time.sleep(15)
             o = self.run_long(box, "patronus autoupdate run", "recover")
             res["recover_run"] = o.strip()[-700:]
             time.sleep(10)
