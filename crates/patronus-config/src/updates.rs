@@ -254,19 +254,11 @@ fn bootstrap_toml() -> String {
 
 /// The raw stored `update.*` values (empty = unset).
 pub async fn stored(store: &ConfigStore) -> Vec<(&'static str, String)> {
-    let mut out = Vec::new();
-    for k in KEYS {
-        out.push((
-            *k,
-            store
-                .load_system_config(k)
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or_default(),
-        ));
-    }
-    out
+    let got = store.load_system_configs(KEYS).await.unwrap_or_default();
+    KEYS.iter()
+        .enumerate()
+        .map(|(i, k)| (*k, got.get(i).cloned().flatten().unwrap_or_default()))
+        .collect()
 }
 
 /// The effective settings from every layer.

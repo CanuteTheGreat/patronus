@@ -313,6 +313,27 @@ impl ConfigStore {
         Ok(())
     }
 
+    /// Several system configuration values in ONE statement (one pool connection instead of one per key):
+    /// the answer is in the order of `keys`, `None` for a key that is not stored.
+    pub async fn load_system_configs(&self, keys: &[&str]) -> Result<Vec<Option<String>>> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let marks = vec!["?"; keys.len()].join(",");
+        let sql = format!("SELECT key, value FROM system_config WHERE key IN ({marks})");
+        let mut q = sqlx::query(&sql);
+        for k in keys {
+            q = q.bind(*k);
+        }
+        let rows = q
+            .fetch_all(self.pool()?)
+            .await
+            .map_err(db_err("Failed to load system config"))?;
+        let found: std::collections::HashMap<String, String> =
+            rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+        Ok(keys.iter().map(|k| found.get(*k).cloned()).collect())
+    }
+
     /// Load a system configuration value
     pub async fn load_system_config(&self, key: &str) -> Result<Option<String>> {
         let row = sqlx::query("SELECT value FROM system_config WHERE key = ?")
@@ -2220,6 +2241,22 @@ mod tests {
         assert!(is_valid_role("wan") && is_valid_role("lan") && is_valid_role("opt2"));
         assert!(!is_valid_role("opt") && !is_valid_role("dmz"));
         assert!(is_valid_role("mgmt"));
+    }
+
+    #[tokio::test]
+    async fn load_system_configs_answers_in_key_order_with_none_for_missing() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        s.save_system_config("a.one", "1").await.unwrap();
+        s.save_system_config("a.three", "3").await.unwrap();
+        let got = s
+            .load_system_configs(&["a.three", "a.two", "a.one"])
+            .await
+            .unwrap();
+        assert_eq!(
+            got,
+            vec![Some("3".to_string()), None, Some("1".to_string())]
+        );
+        assert!(s.load_system_configs(&[]).await.unwrap().is_empty());
     }
 
     #[tokio::test]

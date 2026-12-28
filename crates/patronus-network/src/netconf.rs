@@ -826,7 +826,10 @@ impl NetConfig {
 
     /// Read the whole lane C configuration from the store.
     pub async fn load(store: &ConfigStore) -> Result<Self> {
-        let pool = store.pool()?;
+        // one connection and one snapshot for all the tables (not a pool round trip per table)
+        let mut rx = patronus_config::db::begin_read(store.pool()?)
+            .await
+            .map_err(db("begin"))?;
         let mut cfg = NetConfig::default();
         let rows = sqlx::query(
             "SELECT name, role, enabled, ipv4_mode, ipv6_mode, gateway4, gateway6, mtu, mac,
@@ -834,7 +837,7 @@ impl NetConfig {
                     reply_to
              FROM interfaces ORDER BY name",
         )
-        .fetch_all(pool)
+        .fetch_all(&mut *rx)
         .await
         .map_err(db("load interfaces"))?;
         for r in rows {
@@ -872,7 +875,7 @@ impl NetConfig {
             "SELECT interface_name, address, prefix_len, family FROM interface_addresses
              ORDER BY id",
         )
-        .fetch_all(pool)
+        .fetch_all(&mut *rx)
         .await
         .map_err(db("load interface addresses"))?;
         for r in addrs {
@@ -893,7 +896,7 @@ impl NetConfig {
             "SELECT name, parent_interface, vlan_id, protocol, enabled, description
              FROM vlans ORDER BY name",
         )
-        .fetch_all(pool)
+        .fetch_all(&mut *rx)
         .await
         .map_err(db("load vlans"))?
         {
@@ -910,7 +913,7 @@ impl NetConfig {
             "SELECT name, kind, local_addr, remote_addr, key, port, ttl, enabled, description
              FROM overlay_links ORDER BY name",
         )
-        .fetch_all(pool)
+        .fetch_all(&mut *rx)
         .await
         .map_err(db("load overlay links"))?
         {
@@ -926,27 +929,28 @@ impl NetConfig {
                 description: r.get(8),
             });
         }
-        let members = |table: &'static str, col: &'static str| {
-            let pool = pool.clone();
-            async move {
-                let q = format!("SELECT member, {col} FROM {table} ORDER BY rowid");
-                sqlx::query(&q)
-                    .fetch_all(&pool)
-                    .await
-                    .map(|rows| {
-                        rows.iter()
-                            .map(|r| (r.get::<String, _>(0), r.get::<String, _>(1)))
-                            .collect::<Vec<_>>()
-                    })
-                    .map_err(db("load members"))
-            }
-        };
-        let bm = members("l2_bond_members", "bond").await?;
+        async fn members(
+            rx: &mut sqlx::SqliteConnection,
+            table: &'static str,
+            col: &'static str,
+        ) -> Result<Vec<(String, String)>> {
+            let q = format!("SELECT member, {col} FROM {table} ORDER BY rowid");
+            sqlx::query(&q)
+                .fetch_all(rx)
+                .await
+                .map(|rows| {
+                    rows.iter()
+                        .map(|r| (r.get::<String, _>(0), r.get::<String, _>(1)))
+                        .collect::<Vec<_>>()
+                })
+                .map_err(db("load members"))
+        }
+        let bm = members(&mut rx, "l2_bond_members", "bond").await?;
         for r in sqlx::query(
             "SELECT name, mode, miimon, lacp_rate, xmit_hash_policy, primary_member, enabled,
                     description FROM l2_bonds ORDER BY name",
         )
-        .fetch_all(pool)
+        .fetch_all(&mut *rx)
         .await
         .map_err(db("load bonds"))?
         {
@@ -967,9 +971,9 @@ impl NetConfig {
                 description: r.get(7),
             });
         }
-        let brm = members("l2_bridge_members", "bridge").await?;
+        let brm = members(&mut rx, "l2_bridge_members", "bridge").await?;
         for r in sqlx::query("SELECT name, stp, enabled, description FROM l2_bridges ORDER BY name")
-            .fetch_all(pool)
+            .fetch_all(&mut *rx)
             .await
             .map_err(db("load bridges"))?
         {
@@ -991,7 +995,7 @@ impl NetConfig {
                     default_route, use_peer_dns, ipv6, enabled, description
              FROM pppoe_links ORDER BY name",
         )
-        .fetch_all(pool)
+        .fetch_all(&mut *rx)
         .await
         .map_err(db("load pppoe links"))?
         {
@@ -1011,7 +1015,7 @@ impl NetConfig {
         }
         // lane G: HA virtual IPs and aliases belong to the HA applier
         let vips = sqlx::query("SELECT interface, address FROM ha_vips WHERE enabled = 1")
-            .fetch_all(pool)
+            .fetch_all(&mut *rx)
             .await
             .map_err(db("load virtual IPs"))?;
         for r in vips {

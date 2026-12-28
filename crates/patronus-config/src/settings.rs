@@ -525,8 +525,10 @@ impl ConfigStore {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
         let mut m = BTreeMap::new();
-        for d in DEFS {
-            if let Some(v) = self.load_system_config(d.key).await? {
+        let keys: Vec<&str> = DEFS.iter().map(|d| d.key).collect();
+        let vals = self.load_system_configs(&keys).await?;
+        for (d, v) in DEFS.iter().zip(vals) {
+            if let Some(v) = v {
                 if !v.trim().is_empty() {
                     m.insert(d.key.to_string(), v.trim().to_string());
                 }
@@ -749,6 +751,19 @@ pub fn warn_unused(file: &str, sections: &[String]) -> Option<String> {
     Some(msg)
 }
 
+/// How old the last-good snapshot may get before a request that only resolves settings refreshes it.
+const SNAPSHOT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn snapshot_due(nothing_imported: bool, path: &Path) -> bool {
+    if !nothing_imported {
+        return true;
+    }
+    match std::fs::metadata(path).and_then(|m| m.modified()) {
+        Ok(t) => t.elapsed().map_or(true, |age| age >= SNAPSHOT_MAX_AGE),
+        Err(_) => true,
+    }
+}
+
 /// Import the old patronus.toml `[web]` and `[update]` values once, warn about what the file still carries,
 /// and refresh the last-good snapshot. Idempotent; the marker per group makes a second start do nothing.
 pub async fn ensure_imported(store: &ConfigStore) -> Result<(Vec<ImportReport>, Option<String>)> {
@@ -779,8 +794,12 @@ pub async fn import_from(
         });
     }
     if let Some(p) = last_good_path_for(store) {
-        if let Err(e) = store.write_last_good(&p).await {
-            tracing::warn!("{e}");
+        // Every page that shows a web or update setting resolves them through here: when nothing was
+        // imported and the snapshot is fresh, do not read every key and rewrite the file again.
+        if snapshot_due(reps.iter().all(|r| r.already_done), &p) {
+            if let Err(e) = store.write_last_good(&p).await {
+                tracing::warn!("{e}");
+            }
         }
     }
     Ok((reps, warn))

@@ -202,18 +202,16 @@ impl Layer {
 
     /// Layer 4: the `web.*` keys of the store (an absent or empty key = not set).
     pub async fn from_store(store: &ConfigStore) -> Self {
-        async fn get(store: &ConfigStore, k: &str) -> Option<String> {
-            store
-                .load_system_config(k)
-                .await
-                .ok()
+        let got = store.load_system_configs(KEYS).await.unwrap_or_default();
+        let mut v = Vec::new();
+        for (i, k) in KEYS.iter().enumerate() {
+            let val = got
+                .get(i)
+                .cloned()
                 .flatten()
                 .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty())
-        }
-        let mut v = Vec::new();
-        for k in KEYS {
-            v.push((*k, get(store, k).await.unwrap_or_default()));
+                .filter(|v| !v.is_empty());
+            v.push((*k, val.unwrap_or_default()));
         }
         layer_from_pairs(&v)
     }
@@ -336,19 +334,11 @@ pub async fn resolve(store: Option<&ConfigStore>) -> WebSettings {
 
 /// Settings stored for the UI form: the raw `web.*` values (empty = unset).
 pub async fn stored(store: &ConfigStore) -> Vec<(&'static str, String)> {
-    let mut out = Vec::new();
-    for k in KEYS {
-        out.push((
-            *k,
-            store
-                .load_system_config(k)
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or_default(),
-        ));
-    }
-    out
+    let got = store.load_system_configs(KEYS).await.unwrap_or_default();
+    KEYS.iter()
+        .enumerate()
+        .map(|(i, k)| (*k, got.get(i).cloned().flatten().unwrap_or_default()))
+        .collect()
 }
 
 /// Fields of `PUT /api/system/web`: absent = unchanged, empty string = back

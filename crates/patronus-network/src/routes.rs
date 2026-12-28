@@ -338,7 +338,10 @@ fn parse_ip_list(what: &str, v: Option<String>) -> Result<Vec<IpAddr>> {
 
 /// Load every lane-E row.
 pub async fn load(store: &ConfigStore) -> Result<RoutingConfig> {
-    let pool = store.pool()?;
+    // one connection and one snapshot for the tables read here
+    let mut rx = patronus_config::db::begin_read(store.pool()?)
+        .await
+        .map_err(db_err("begin"))?;
     let mut c = RoutingConfig::default();
     for r in sqlx::query(
         "SELECT name, interface, family, address, monitor_ip, monitor_enabled,
@@ -346,7 +349,7 @@ pub async fn load(store: &ConfigStore) -> Result<RoutingConfig> {
                 monitor_ips, monitor_reliability, monitor_interval, monitor_down, monitor_up
          FROM route_gateways ORDER BY name",
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *rx)
     .await
     .map_err(db_err("read gateways"))?
     {
@@ -373,7 +376,7 @@ pub async fn load(store: &ConfigStore) -> Result<RoutingConfig> {
     }
     for r in
         sqlx::query("SELECT name, trigger, description FROM route_gateway_groups ORDER BY name")
-            .fetch_all(pool)
+            .fetch_all(&mut *rx)
             .await
             .map_err(db_err("read gateway groups"))?
     {
@@ -383,7 +386,7 @@ pub async fn load(store: &ConfigStore) -> Result<RoutingConfig> {
              WHERE group_name = ? ORDER BY tier, gateway",
         )
         .bind(&name)
-        .fetch_all(pool)
+        .fetch_all(&mut *rx)
         .await
         .map_err(db_err("read gateway group members"))?
         .iter()
@@ -405,7 +408,7 @@ pub async fn load(store: &ConfigStore) -> Result<RoutingConfig> {
         "SELECT id, destination, prefix_len, gateway, interface, metric, description, enabled
          FROM routes ORDER BY id",
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *rx)
     .await
     .map_err(db_err("read static routes"))?
     {
@@ -442,6 +445,8 @@ pub async fn load(store: &ConfigStore) -> Result<RoutingConfig> {
             enabled: r.get::<i64, _>(7) != 0,
         });
     }
+    // the helpers below take their own connection: never wait for a second one while holding this
+    drop(rx);
     c.probe_targets = load_probes(store)
         .await
         .into_iter()
@@ -3148,6 +3153,10 @@ pub struct Monitor {
     renewer: Arc<dyn DhcpRenewer>,
     /// Per device: when its DHCP client was last asked for a renew.
     renewed: BTreeMap<String, i64>,
+    /// The routing rows as of the last read, kept while the store file is not committed to
+    /// (a round every second must not read a dozen tables to learn nothing changed).
+    cfg_cache: Option<RoutingConfig>,
+    cfg_watch: patronus_config::db::ChangeWatch,
 }
 
 impl Monitor {
@@ -3167,6 +3176,8 @@ impl Monitor {
             ticks: 0,
             renewer: Arc::new(NoRenewer),
             renewed: BTreeMap::new(),
+            cfg_cache: None,
+            cfg_watch: patronus_config::db::ChangeWatch::new(),
         }
     }
 
@@ -3292,7 +3303,10 @@ impl Monitor {
     /// whether the routes phase was applied.
     pub async fn tick(&mut self, store: &ConfigStore) -> Result<bool> {
         self.ticks += 1;
-        let cfg = load(store).await?;
+        if self.cfg_cache.is_none() || self.cfg_watch.changed(store.path()).await {
+            self.cfg_cache = Some(load(store).await?);
+        }
+        let cfg = self.cfg_cache.clone().unwrap_or_default();
         if cfg.gateways.is_empty() {
             if !self.states.is_empty() || self.ticks == 1 {
                 self.states.clear();

@@ -480,9 +480,14 @@ fn skey(spec: &Spec, f: &Field) -> String {
 
 /// Raw stored strings (secrets included): what the applier reads.
 pub async fn raw_settings(store: &ConfigStore, spec: &Spec) -> Result<Map<String, Value>> {
+    // one statement for all fields (one pool connection), not one per field
+    let keys: Vec<String> = spec.fields.iter().map(|f| skey(spec, f)).collect();
+    let stored = lan::get_settings_many(store, &keys).await?;
     let mut m = Map::new();
-    for f in spec.fields {
-        let v = lan::setting_or(store, &skey(spec, f), f.default).await?;
+    for (f, v) in spec.fields.iter().zip(stored) {
+        let v = v
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| f.default.to_string());
         m.insert(f.key.into(), Value::String(v));
     }
     Ok(m)
