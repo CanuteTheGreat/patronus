@@ -86,32 +86,53 @@
             ul.appendChild(li);
         });
     }
+    // The list is updated IN PLACE, keyed by service name: a Restart button the pointer or the keyboard focus is on must
+    // not be destroyed and rebuilt by every poll (a click that fell between two builds was lost, focus was dropped, and
+    // on a slow router the redraw lands right when the user presses).
     function drawServices(j) {
-        var ul = card.querySelector('#live-services'); ul.innerHTML = '';
-        if (!j.services.length) { ul.appendChild(el('li', 'No managed services found.', 'text-muted')); return; }
-        j.services.forEach(function (s) {
-            var li = el('li'); li.dataset.service = s.name;
-            li.appendChild(el('span', '', 'live-dot' + (s.running ? ' on' : '')));
-            var n = el('span', s.name, 'live-grow'); n.title = s.description || ''; li.appendChild(n);
-            li.appendChild(el('span', s.running ? (s.uptime || 'running') : String(s.status || 'stopped').toLowerCase(), 'text-muted'));
-            if (s.running) {
-                var b = el('button', busy[s.name] ? 'Restarting…' : 'Restart'); b.type = 'button'; b.dataset.restart = s.name; b.disabled = !!busy[s.name];
-                b.setAttribute('aria-label', 'Restart ' + s.name); li.appendChild(b);
+        var ul = card.querySelector('#live-services');
+        Array.prototype.slice.call(ul.children).forEach(function (c) { if (!c.dataset.service) ul.removeChild(c); });
+        if (!j.services.length) { ul.textContent = ''; ul.appendChild(el('li', 'No managed services found.', 'text-muted')); return; }
+        var have = {}, keep = {};
+        Array.prototype.forEach.call(ul.children, function (c) { have[c.dataset.service] = c; });
+        j.services.forEach(function (s, idx) {
+            var li = have[s.name];
+            if (!li) {
+                li = el('li'); li.dataset.service = s.name;
+                li.appendChild(el('span', '', 'live-dot'));
+                var n = el('span', s.name, 'live-grow'); li.appendChild(n);
+                li.appendChild(el('span', '', 'text-muted'));
             }
-            ul.appendChild(li);
+            keep[s.name] = true;
+            li.children[0].className = 'live-dot' + (s.running ? ' on' : '');
+            li.children[1].title = s.description || '';
+            var st = s.running ? (s.uptime || 'running') : String(s.status || 'stopped').toLowerCase();
+            if (li.children[2].textContent !== st) li.children[2].textContent = st;
+            var b = li.querySelector('button');
+            if (s.running) {
+                if (!b) { b = el('button', ''); b.type = 'button'; b.dataset.restart = s.name; b.setAttribute('aria-label', 'Restart ' + s.name); li.appendChild(b); }
+                var label = busy[s.name] ? 'Restarting\u2026' : 'Restart';
+                if (b.textContent !== label) b.textContent = label;
+                b.disabled = !!busy[s.name];
+            } else if (b) { li.removeChild(b); }
+            if (ul.children[idx] !== li) ul.insertBefore(li, ul.children[idx] || null);
         });
+        Array.prototype.slice.call(ul.children).forEach(function (c) { if (!keep[c.dataset.service]) ul.removeChild(c); });
     }
     function say(m, bad) { var e = card.querySelector('#live-msg'); e.textContent = m; e.className = 'text-sm' + (bad ? ' bad' : ''); }
     var lastT = 0;
+    var polling = false;
     function poll() {
-        if (document.hidden) return;
+        if (document.hidden || polling) return;   // one request at a time: a slow router must not get a queue of them
+        polling = true;
         fetch('/api/v1/dashboard/live', { credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
             .then(function (j) {
                 var dt = lastT ? (j.t_ms - lastT) / 1000 : 0; lastT = j.t_ms;
                 drawIfaces(j, dt); drawGateways(j); drawServices(j);
                 card.querySelector('#live-stamp').textContent = 'updated ' + new Date().toLocaleTimeString() + ' · every ' + (POLL / 1000) + ' s';
                 card.dataset.samples = String((parseInt(card.dataset.samples || '0', 10)) + 1);
-            }).catch(function (e) { card.querySelector('#live-stamp').textContent = 'not updating (' + e.message + ')'; });
+            }).catch(function (e) { card.querySelector('#live-stamp').textContent = 'not updating (' + e.message + ')'; })
+            .then(function () { polling = false; });
     }
     card.addEventListener('click', function (ev) {
         var b = ev.target.closest('[data-restart]'); if (!b) return;

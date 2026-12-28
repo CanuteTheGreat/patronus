@@ -109,7 +109,12 @@
     <p class="text-sm"><a href="/svc/ids/alerts">Alerts</a> &middot; <a href="/svc/ids">Rule sets and policy</a></p>
 </div>
 <script>
-// Intrusion detection status card (only when this build has it)
+// Intrusion detection status card (only when this build has it). It is a summary below the fold, so it asks the router
+// for its numbers only after the page and its first widgets have loaded: on a small router the page load made these two
+// requests (about a dozen database queries) at the same moment as the page render, the live widget and the banner,
+// and they all waited for the same few database connections (a dashboard request sat 16 s in the lab under load).
+window.addEventListener('load', () => setTimeout(idsCard, 1500));
+function idsCard() {
 fetch('/api/features', {credentials: 'same-origin'}).then(r => r.ok ? r.json() : null).then(async f => {
     if (!f || !(f.features || []).includes('intrusion-detection')) return;
     const d = await fetch('/api/svc/ids', {credentials: 'same-origin'}).then(r => r.ok ? r.json() : null);
@@ -130,6 +135,7 @@ fetch('/api/features', {credentials: 'same-origin'}).then(r => r.ok ? r.json() :
     document.getElementById('ids-card-top').textContent = (st.alerts_24h || 0) + ' alert(s) in the last 24 hours' + (st.blocked_24h ? ', ' + st.blocked_24h + ' blocked' : '') + '.';
     document.getElementById('ids-card').style.display = '';
 }).catch(() => {});
+}
 </script>
 {% endblock %}
 
@@ -155,10 +161,15 @@ fetch('/api/features', {credentials: 'same-origin'}).then(r => r.ok ? r.json() :
         var k = 0;
         layout = layout.map(function (e) { return seen[e.id] ? { id: ids[k++], on: e.on } : e; });
     }
+    // One save at a time, in the order the user acted: two PUTs in flight can reach a slow router in the other order
+    // and the older layout would be the one that stays stored.
+    var saving = Promise.resolve();
     function save() {
-        return fetch('/api/v1/dashboard/layout', {
-            method: 'PUT', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ widgets: layout })
+        var body = JSON.stringify({ widgets: layout });
+        var p = saving.then(function () {
+            return fetch('/api/v1/dashboard/layout', {
+                method: 'PUT', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: body
+            });
         }).then(function (r) {
             return r.json().catch(function () { return {}; }).then(function (j) {
                 if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
@@ -166,6 +177,8 @@ fetch('/api/features', {credentials: 'same-origin'}).then(r => r.ok ? r.json() :
                 return j;
             });
         }).catch(function (e) { say('Could not save the layout: ' + e.message, true); throw e; });
+        saving = p.catch(function () {});
+        return p;
     }
     function updateButtons() {
         var ws = grid.querySelectorAll(':scope > .widget');
@@ -205,7 +218,8 @@ fetch('/api/features', {credentials: 'same-origin'}).then(r => r.ok ? r.json() :
     function add(id) {
         layout.forEach(function (e) { if (e.id === id) e.on = true; });
         // the page is drawn again on the server; stay in edit mode so several widgets can be added
-        save().then(function () { try { sessionStorage.setItem('dash-edit', '1'); } catch (e) {} location.reload(); }).catch(function () {});
+        // (only when the user is still editing when the save is done: a Done pressed meanwhile must not be undone by the reload)
+        save().then(function () { try { if (editing) sessionStorage.setItem('dash-edit', '1'); } catch (e) {} location.reload(); }).catch(function () {});
     }
     function setEditing(on) {
         editing = on;
@@ -269,8 +283,12 @@ fetch('/api/features', {credentials: 'same-origin'}).then(r => r.ok ? r.json() :
     // keep the numbers fresh without moving anything
     var secs = parseInt(grid.dataset.refresh, 10) || 0;
     if (secs > 0) {
+        var refreshing = false;
         setInterval(function () {
-            if (editing || document.hidden) return;
+            // never start a refresh while the last one is still on its way: on a slow router they piled up and each one
+            // made the next slower
+            if (editing || document.hidden || refreshing) return;
+            refreshing = true;
             fetch(location.pathname, { credentials: 'same-origin' })
                 .then(function (r) { return r.ok ? r.text() : Promise.reject(); })
                 .then(function (t) {
@@ -280,7 +298,7 @@ fetch('/api/features', {credentials: 'same-origin'}).then(r => r.ok ? r.json() :
                         var n = doc.querySelector('.widget[data-widget-id="' + w.dataset.widgetId + '"] .widget-body');
                         if (n) w.querySelector('.widget-body').innerHTML = n.innerHTML;
                     });
-                }).catch(function () {});
+                }).catch(function () {}).then(function () { refreshing = false; });
         }, secs * 1000);
     }
 
@@ -289,7 +307,10 @@ fetch('/api/features', {credentials: 'same-origin'}).then(r => r.ok ? r.json() :
     if (act) {
         var fmt = function (b) { return b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GiB' : b >= 1048576 ? (b / 1048576).toFixed(1) + ' MiB' : Math.round(b / 1024) + ' KiB'; };
         var cell = function (tr, text, cls) { var td = document.createElement('td'); td.textContent = text; if (cls) td.className = cls; tr.appendChild(td); };
+        var actBusy = false;
         var loadAct = function () {
+            if (actBusy) return;
+            actBusy = true;
             fetch('/api/v1/system/activity?limit=5', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) {
                 var tb = act.querySelector('tbody'), sum = document.getElementById('activity-widget-summary');
                 tb.innerHTML = '';
@@ -300,7 +321,7 @@ fetch('/api/features', {credentials: 'same-origin'}).then(r => r.ok ? r.json() :
                     cell(tr, String(p.pid)); cell(tr, p.name, 'mono'); cell(tr, p.cpu_percent.toFixed(1) + '%'); cell(tr, fmt(p.rss_bytes));
                     tb.appendChild(tr);
                 });
-            }).catch(function () { document.getElementById('activity-widget-summary').textContent = 'Could not read the activity.'; });
+            }).catch(function () { document.getElementById('activity-widget-summary').textContent = 'Could not read the activity.'; }).then(function () { actBusy = false; });
         };
         loadAct(); setInterval(function () { if (!editing && !document.hidden) loadAct(); }, 5000);
     }

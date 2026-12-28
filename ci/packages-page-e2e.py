@@ -10,6 +10,8 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
+import e2e_kit as kit
+
 BASE = os.environ["BASE_URL"].rstrip("/")
 MODE = os.environ["FAKE_MODE_FILE"]
 SHOTS = os.environ.get("SHOT_DIR")
@@ -28,7 +30,7 @@ def mode(m):
 
 with sync_playwright() as p:
     b = getattr(p, sys.argv[1] if len(sys.argv) > 1 else "chromium").launch(headless=True)
-    page = b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900}).new_page()
+    page = kit.new_context(b, viewport={"width": 1440, "height": 900}).new_page()
     page.set_default_timeout(30000)
     errs = []
     page.on("pageerror", lambda e: errs.append(str(e)))
@@ -39,7 +41,7 @@ with sync_playwright() as p:
         if SHOTS:
             page.screenshot(path=f"{SHOTS}/after-gap5-{n}.png")
 
-    page.goto(BASE + "/login")
+    kit.goto(page, BASE + "/login")
     page.fill("#username", os.environ["E2E_USER"])
     page.fill("#password", os.environ["E2E_PASSWORD"])
     page.click("button[type=submit]")
@@ -47,13 +49,13 @@ with sync_playwright() as p:
 
     # 1. Portage is broken: the page says exactly what and offers the repair
     mode("ok")
-    page.goto(BASE + "/packages")
+    kit.goto(page, BASE + "/packages")
     page.wait_for_selector("#pk-repair", state="visible")
     t = page.inner_text("#pk-repair")
     check("broken Portage is named", "make.profile" in t and "does not exist" in t, t)
     check("repair button offered", page.is_visible("#pk-repair-btn"))
     shot("repair-banner")
-    page.goto(BASE + "/vpn")
+    kit.goto(page, BASE + "/vpn")
     has_hint = True
     try:
         page.wait_for_selector("#ipsec-pkg .pkg-hint", timeout=8000)
@@ -66,10 +68,13 @@ with sync_playwright() as p:
         shot("vpn-needs-repair")
 
     # 2. an install is refused while Portage is broken, in plain words
-    page.goto(BASE + "/packages")
+    kit.goto(page, BASE + "/packages")
     page.wait_for_selector("tr[data-component=squid]")
     page.click("tr[data-component=squid] button")
-    page.wait_for_timeout(1500)
+    try:
+        kit.wait_until(lambda: any("Portage is not ready" in m for m in dlg), "the refusal dialog of the install", timeout_s=30, page=page)
+    except AssertionError:
+        pass  # the check below reports what the dialogs said instead
     check("install refused with the reason", any("Portage is not ready" in m for m in dlg), dlg)
 
     # 3. one-click repair (fake `emerge --sync` builds the tree)
@@ -91,7 +96,7 @@ with sync_playwright() as p:
 
     # 5. VPN page shows the same for strongSwan
     if has_hint:
-        page.goto(BASE + "/vpn")
+        kit.goto(page, BASE + "/vpn")
         page.click("#ipsec-pkg button")
         page.wait_for_selector("#ipsec-pkg [data-state=failed]", timeout=30000)
         check("VPN page shows the failed install", "install failed" in page.inner_text("#ipsec-pkg"), page.inner_text("#ipsec-pkg"))
@@ -99,7 +104,7 @@ with sync_playwright() as p:
 
     # 6. retry succeeds
     mode("ok")
-    page.goto(BASE + "/packages")
+    kit.goto(page, BASE + "/packages")
     page.wait_for_selector("tr[data-component=squid][data-status=failed]")
     page.click("tr[data-component=squid] button")
     page.wait_for_selector("tr[data-component=squid][data-status=ok]", timeout=30000)

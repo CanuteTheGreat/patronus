@@ -21,6 +21,8 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
+import e2e_kit as kit
+
 BASE = os.environ["BASE_URL"].rstrip("/")
 USER = os.environ["E2E_USER"]
 PASSWORD = os.environ["E2E_PASSWORD"]
@@ -54,7 +56,7 @@ def rules(page):
 
 
 def login(page):
-    page.goto(BASE + "/login")
+    kit.goto(page, BASE + "/login")
     page.fill("#username", USER)
     page.fill("#password", PASSWORD)
     page.click("button[type=submit]")
@@ -89,13 +91,13 @@ def main():
     errors = []
     with sync_playwright() as p:
         b = p.firefox.launch(headless=True)
-        ctx = b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900})
+        ctx = kit.new_context(b, viewport={"width": 1440, "height": 900})
         page = ctx.new_page()
         page.on("pageerror", lambda e: errors.append(str(e)))
         login(page)
         if not seed(page):
             b.close(); sys.exit(1)
-        page.goto(BASE + "/firewall")
+        kit.goto(page, BASE + "/firewall")
         page.wait_for_selector("#rules-table tbody tr")
         total = visible_rows(page)
         check("60 seeded rules plus the system rule are listed", total >= 61, str(total))
@@ -140,7 +142,7 @@ def main():
         i = names.index("e2e-17") if "e2e-17" in names else -1
         check("clone sits right below the original", i >= 0 and names[i + 1] == "e2e-17-copy", str(names[i:i + 3]))
         # 5. toggle
-        page.goto(BASE + "/firewall"); page.wait_for_selector("#rules-table tbody tr")
+        kit.goto(page, BASE + "/firewall"); page.wait_for_selector("#rules-table tbody tr")
         t = page.locator("#rules-table tr[data-search*='e2e-30'] .rule-toggle").first
         # the switch PUTs the rule (which applies the ruleset), then the page reloads itself: how long the
         # apply takes depends on the host, so wait for the PUT's answer instead of a fixed pause
@@ -152,12 +154,12 @@ def main():
         page.wait_for_selector("#rules-table tbody tr")
         r30 = [r for r in rules(page) if r["name"] == "e2e-30"][0]
         check("switch disables the rule (API)", r30["enabled"] is False, str(r30))
-        page.goto(BASE + "/firewall"); page.wait_for_selector("#rules-table tbody tr")
+        kit.goto(page, BASE + "/firewall"); page.wait_for_selector("#rules-table tbody tr")
         check("reload shows it off", not page.locator("#rules-table tr[data-search*='e2e-30'] .rule-toggle").first.is_checked())
         print("SEED_PORT_OFF=20030")
         print("SEED_PORT_CLONE=20017")
         # 6. phone
-        m = b.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844})
+        m = kit.new_context(b, viewport={"width": 390, "height": 844})
         pp = m.new_page(); login(pp); pp.goto(BASE + "/firewall"); pp.wait_for_selector("#rules-table tbody tr")
         ov = pp.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
         check("no page overflow at 390 px", ov <= 1, str(ov))

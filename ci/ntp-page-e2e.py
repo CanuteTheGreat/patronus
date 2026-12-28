@@ -18,6 +18,8 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
+import e2e_kit as kit
+
 BASE = os.environ.get("BASE_URL", "https://localhost:8443").rstrip("/")
 USER = os.environ["E2E_USER"]
 PASSWORD = os.environ["E2E_PASSWORD"]
@@ -45,13 +47,21 @@ def api(page, path, method="GET", body=None):
     return r
 
 
+def wait_dialog(page, dialogs):
+    """The page reports a refusal in an alert() once the save has been answered: wait for it, not for a time."""
+    try:
+        kit.wait_until(lambda: bool(dialogs), "the page's refusal dialog", timeout_s=30, page=page)
+    except AssertionError:
+        pass  # the check that follows reports the missing text
+
+
 def no_sideways_scroll(page):
     return page.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
 
 
 def run(p, kind):
     browser = getattr(p, kind).launch(headless=True)
-    ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 1000})
+    ctx = kit.new_context(browser, viewport={"width": 1280, "height": 1000})
     page = ctx.new_page()
     errors = []
     dialogs = []
@@ -59,13 +69,13 @@ def run(p, kind):
     page.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
     tag = f"[{kind}] "
 
-    page.goto(BASE + "/login")
+    kit.goto(page, BASE + "/login")
     page.fill("#username", USER)
     page.fill("#password", PASSWORD)
     page.click("button[type=submit]")
     page.wait_for_url(lambda u: not u.endswith("/login"), timeout=30000)
 
-    page.goto(BASE + "/ntp")
+    kit.goto(page, BASE + "/ntp")
     page.wait_for_selector("#ntp-gps-form", timeout=15000)
     link = page.locator('.sidebar-nav a.nav-item[href="/ntp"]')
     check(tag + "the menu has an NTP entry", link.count() == 1, link.count())
@@ -97,14 +107,14 @@ def run(p, kind):
     dialogs.clear()
     page.fill("#ntp-acl-form [name=acl_allow]", "0.0.0.0/0")
     page.click("#ntp-acl-form button[type=submit]")
-    page.wait_for_timeout(1500)
+    wait_dialog(page, dialogs)
     check(tag + "a /0 block is refused on the page with the reason",
           any("Not applied" in d and "/0" in d for d in dialogs), dialogs)
     s = api(page, "/api/ntp")["json"]["settings"]
     check(tag + "the refused block was not stored", s["acl_allow"] == ["10.9.0.0/24", "198.51.100.5"], s["acl_allow"])
 
     # GPS form (stays off)
-    page.goto(BASE + "/ntp")
+    kit.goto(page, BASE + "/ntp")
     page.wait_for_selector("#ntp-gps-form")
     page.fill("#ntp-gps-form [name=gps_device]", "/dev/ttyAMA0")
     page.select_option("#ntp-gps-form [name=gps_baud]", "115200")
@@ -123,7 +133,7 @@ def run(p, kind):
     dialogs.clear()
     page.fill("#ntp-gps-form [name=gps_device]", "/dev/sda")
     page.click("#ntp-gps-form button[type=submit]")
-    page.wait_for_timeout(1500)
+    wait_dialog(page, dialogs)
     check(tag + "a device that is not a serial port is refused on the page",
           any("Not applied" in d for d in dialogs), dialogs)
 
@@ -131,7 +141,7 @@ def run(p, kind):
     for scheme in ["light", "dark"]:
         page.emulate_media(color_scheme=scheme)
         page.set_viewport_size({"width": 390, "height": 844})
-        page.goto(BASE + "/ntp")
+        kit.goto(page, BASE + "/ntp")
         page.wait_for_selector("#ntp-gps-form")
         check(tag + f"phone width, {scheme}: the page does not scroll sideways", no_sideways_scroll(page))
     page.emulate_media(color_scheme=None)
@@ -153,4 +163,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    kit.run_main(main)

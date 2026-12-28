@@ -18,6 +18,8 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
+import e2e_kit as kit
+
 BASE = os.environ.get("BASE_URL", "https://localhost:8443").rstrip("/")
 USER = os.environ["E2E_USER"]
 PASSWORD = os.environ["E2E_PASSWORD"]
@@ -32,7 +34,7 @@ def check(name, ok, detail=""):
 
 
 def login(page):
-    page.goto(BASE + "/login")
+    kit.goto(page, BASE + "/login")
     page.fill("#username", USER)
     page.fill("#password", PASSWORD)
     page.click("button[type=submit]")
@@ -52,12 +54,12 @@ def results(page):
 def run_view(p, kind, scheme, vp, size):
     tag = f"{kind}/{scheme}/{vp}"
     browser = getattr(p, kind).launch(headless=True)
-    ctx = browser.new_context(ignore_https_errors=True, color_scheme=scheme, viewport={"width": size[0], "height": size[1]})
+    ctx = kit.new_context(browser, color_scheme=scheme, viewport={"width": size[0], "height": size[1]})
     page = ctx.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     login(page)
-    page.goto(BASE + "/")
+    kit.goto(page, BASE + "/")
     box = ".search-input"
     primary = scheme == "light" and vp == "desktop"
 
@@ -68,7 +70,7 @@ def run_view(p, kind, scheme, vp, size):
         ("dhcp reservation", "DHCP leases and static reservations", "/dhcp", "Leases"),
         ("backup", "Configuration backups", "/system", "Configuration backups"),
     ]:
-        page.goto(BASE + "/")
+        kit.goto(page, BASE + "/")
         page.fill(box, query)
         got = results(page)
         check(f"[{tag}] '{query}' lists results", len(got) > 0, got)
@@ -77,7 +79,7 @@ def run_view(p, kind, scheme, vp, size):
             shot(page, f"after-gap3-search-{query}.png")
         page.keyboard.press("Enter")
         page.wait_for_url(lambda u: want_path in u and "#find=" in u, timeout=15000)
-        page.wait_for_timeout(900)
+        page.wait_for_selector(".search-flash", state="attached")  # the page highlights the section a moment after it landed
         flashed = page.evaluate(
             "() => { const e = document.querySelector('.search-flash'); if (!e) return null; const r = e.getBoundingClientRect(); return {top: r.top, text: e.textContent.trim().slice(0, 60), inview: r.top < window.innerHeight && r.bottom > 0}; }"
         )
@@ -86,7 +88,7 @@ def run_view(p, kind, scheme, vp, size):
             shot(page, f"after-gap3-landed-{query}.png")
 
     # keyboard: arrows, Escape, '/'
-    page.goto(BASE + "/")
+    kit.goto(page, BASE + "/")
     page.focus(box)
     page.keyboard.press("Escape")
     page.keyboard.press("/")

@@ -28,6 +28,8 @@ import urllib.request
 
 from playwright.sync_api import sync_playwright
 
+import e2e_kit as kit
+
 BASE = os.environ.get("BASE_URL", "https://localhost").rstrip("/")
 USER = os.environ["E2E_USER"]
 PASSWORD = os.environ["E2E_PASSWORD"]
@@ -64,7 +66,7 @@ def on_dialog(d):
 
 
 def login(page):
-    page.goto(BASE + "/login")
+    kit.goto(page, BASE + "/login")
     page.fill("#username", USER)
     page.fill("#password", PASSWORD)
     page.click("button[type=submit]")
@@ -115,7 +117,7 @@ def luminance_of_background(page):
 def responsive(browser, kind):
     tag = f"[{kind}] "
     for scheme in ("light", "dark"):
-        ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844}, color_scheme=scheme)
+        ctx = kit.new_context(browser, viewport={"width": 390, "height": 844}, color_scheme=scheme)
         page = ctx.new_page()
         errs = []
         page.on("pageerror", lambda e: errs.append(str(e)))
@@ -124,7 +126,7 @@ def responsive(browser, kind):
             ("/svc/ids", "#svc-settings-form [name=mode]", "() => !/Loading/.test(document.getElementById('svc-status').innerText)"),
             ("/svc/ids/alerts", "#ids-filter", "() => !/Loading/.test(document.getElementById('ids-rows').innerText)"),
         ):
-            page.goto(BASE + path)
+            kit.goto(page, BASE + path)
             page.wait_for_selector(sel, timeout=15000)
             page.wait_for_function(ready, timeout=15000)
             over = sideways(page)
@@ -137,7 +139,7 @@ def responsive(browser, kind):
 
 def run(p, kind):
     browser = getattr(p, kind).launch(headless=True)
-    ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 1000})
+    ctx = kit.new_context(browser, viewport={"width": 1280, "height": 1000})
     page = ctx.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -151,7 +153,7 @@ def run(p, kind):
     login(page)
 
     # 1. menu
-    page.goto(BASE + "/svc/ids")
+    kit.goto(page, BASE + "/svc/ids")
     page.wait_for_selector("#svc-settings-form [name=mode]", timeout=15000)
     link = page.locator('.sidebar-nav a.nav-item[href="/svc/ids"]')
     check(tag + "the menu has an Intrusion detection entry", link.count() == 1 and link.is_visible(), link.count())
@@ -159,14 +161,14 @@ def run(p, kind):
     check(tag + "the entry is not marked unavailable", "nav-unavailable" not in cls, cls)
 
     # the dashboard card
-    page.goto(BASE + "/")
+    kit.goto(page, BASE + "/")
     page.wait_for_selector("#ids-card", state="visible", timeout=15000)
     card = page.locator("#ids-card").inner_text()
     check(tag + "the dashboard has an Intrusion detection card with the state and the 24 hour alert count",
           "alert(s) in the last 24 hours" in card and ("Running" in card if WRITE else True), card)
     check(tag + "the card links to the alerts and the rule sets",
           page.locator('#ids-card a[href="/svc/ids/alerts"]').count() == 1 and page.locator('#ids-card a[href="/svc/ids"]').count() == 1)
-    page.goto(BASE + "/svc/ids")
+    kit.goto(page, BASE + "/svc/ids")
     page.wait_for_selector("#svc-settings-form [name=mode]", timeout=15000)
 
     # 2. the page
@@ -197,7 +199,7 @@ def run(p, kind):
     check(tag + "the refused entry stored nothing", before == after, (before, after))
 
     # 4. the alert browser
-    page.goto(BASE + "/svc/ids/alerts")
+    kit.goto(page, BASE + "/svc/ids/alerts")
     page.wait_for_selector("#ids-filter", timeout=15000)
     page.wait_for_function("() => !/Loading/.test(document.getElementById('ids-rows').innerText)", timeout=15000)
     check(tag + "the alert browser has its filters", all(page.locator(f"#ids-filter [name={k}]").count() == 1 for k in ["window", "src", "dst", "sid", "q", "action"]))
@@ -206,7 +208,7 @@ def run(p, kind):
 
     if WRITE:
         # 5. a rule set through the page
-        page.goto(BASE + "/svc/ids")
+        kit.goto(page, BASE + "/svc/ids")
         page.wait_for_selector("#svc-form-sources")
         fill_form(page, "#svc-form-sources", {"key": "netlab-ui", "name": "Netlab UI rules", "url": SOURCE_URL, "format": "tar.gz",
                                               "licence": "test", "enabled": True, "max_mb": 8})
@@ -251,7 +253,7 @@ def run(p, kind):
             time.sleep(3)
             if api(page, f"/api/svc/ids/alerts?sid={SID}")["json"]["total"] >= 1:
                 break
-        page.goto(BASE + "/svc/ids/alerts")
+        kit.goto(page, BASE + "/svc/ids/alerts")
         page.wait_for_selector("#ids-filter")
         page.locator("#ids-filter [name=sid]").fill(SID)
         page.locator("#ids-filter button[type=submit]").click()
@@ -277,7 +279,7 @@ def run(p, kind):
             return
         sup = api(page, "/api/svc/ids")["json"]["collections"]["suppress"]
         check(tag + "one click on the alert made a suppress entry for its rule", any(str(r["sid"]) == SID and r["kind"] == "suppress" for r in sup), sup)
-        page.goto(BASE + "/svc/ids")
+        kit.goto(page, BASE + "/svc/ids")
         page.wait_for_selector("[data-coll=suppress] tr[data-id]", timeout=15000)
         page.locator("[data-coll=suppress] tr[data-id]").first.locator("button", has_text="Delete").click()
         page.wait_for_function("() => document.querySelectorAll('[data-coll=suppress] tr[data-id]').length === 0", timeout=60000)
@@ -299,4 +301,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    kit.run_main(main)

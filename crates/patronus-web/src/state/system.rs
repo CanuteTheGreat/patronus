@@ -14,6 +14,12 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// The last service list and when it was probed (see `list_services`).
+static SERVICES_CACHE: tokio::sync::Mutex<
+    Option<(std::time::Instant, Vec<crate::templates::Service>)>,
+> = tokio::sync::Mutex::const_new(None);
+const SERVICES_TTL: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub use patronus_network::services::KNOWN_SERVICES;
 
 /// Whether restoring export document `doc` replaces the web accounts:
@@ -542,14 +548,25 @@ impl SystemManager {
 
     /// The installed [`KNOWN_SERVICES`] with their real init-system state.
     pub async fn list_services(&self) -> anyhow::Result<Vec<crate::templates::Service>> {
-        Ok(tokio::task::spawn_blocking(|| {
+        // One probe at a time and at most one per SERVICES_TTL: every probe starts a process per installed service, and
+        // each open dashboard asks every few seconds (live widget, page refresh) - on a small router that alone kept a
+        // core busy and made every other page slower. `control_service` drops the cache, so a restart shows at once.
+        let mut cache = SERVICES_CACHE.lock().await;
+        if let Some((at, list)) = cache.as_ref() {
+            if at.elapsed() < SERVICES_TTL {
+                return Ok(list.clone());
+            }
+        }
+        let list: Vec<crate::templates::Service> = tokio::task::spawn_blocking(|| {
             let mgr = ServiceManager::new();
             installed_services(mgr.init_system())
                 .into_iter()
                 .map(|(name, description)| probe_service(&mgr, name, description))
                 .collect()
         })
-        .await?)
+        .await?;
+        *cache = Some((std::time::Instant::now(), list.clone()));
+        Ok(list)
     }
 
     /// start / stop / restart through systemd or OpenRC. Only installed
@@ -557,6 +574,12 @@ impl SystemManager {
     /// so the request goes to `patronus applyd` (root) whenever its socket
     /// exists; as root (containers) it runs here.
     pub async fn control_service(&self, name: &str, action: &str) -> Result<(), ServiceError> {
+        let r = self.control_service_now(name, action).await;
+        *SERVICES_CACHE.lock().await = None;
+        r
+    }
+
+    async fn control_service_now(&self, name: &str, action: &str) -> Result<(), ServiceError> {
         let mgr = ServiceManager::new();
         let installed = installed_services(mgr.init_system());
         if !installed.iter().any(|(n, _)| *n == name) {

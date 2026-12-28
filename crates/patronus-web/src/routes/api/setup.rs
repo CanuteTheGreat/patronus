@@ -17,7 +17,7 @@ use crate::state::interfaces::InterfaceUpdate;
 use crate::state::AppState;
 use askama::Template;
 use axum::{
-    extract::{ConnectInfo, State},
+    extract::{ConnectInfo, Query, State},
     http::StatusCode,
     response::{Html, IntoResponse, Response},
     Json,
@@ -248,7 +248,20 @@ pub fn suggest_lan(ifs: &[serde_json::Value]) -> Option<serde_json::Value> {
 }
 
 /// GET /api/setup/status -> {completed, interfaces: [{name, role, up, addresses}]}
-pub async fn status(State(state): State<AppState>) -> Response {
+pub async fn status(
+    State(state): State<AppState>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    // `?brief=1`: what the setup banner on every page needs (done? does this device have a wizard?). The full answer
+    // reads every interface and the update policy, which a small router paid for on every page it showed.
+    if q.contains_key("brief") {
+        let role = DeviceRole::from_env();
+        let done = completed(&state).await || !role.wizard_applies();
+        return Json(
+            json!({"completed": done, "role": role.as_str(), "wizard": role.wizard_applies()}),
+        )
+        .into_response();
+    }
     let ov = match state.interfaces.overview(None).await {
         Ok(v) => v,
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),

@@ -20,6 +20,8 @@ from collections import Counter
 from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]   # e2e_kit.py lives in ci/ (run-e2e.sh copies it next to this file)
+import e2e_kit as kit  # noqa: E402
 
 
 def log(msg):
@@ -71,7 +73,7 @@ def main():
             browser = getattr(p, kind).launch(headless=True)
             for scheme in cfg["schemes"]:
                 for vp, (w, h) in cfg["viewports"].items():
-                    ctx = browser.new_context(ignore_https_errors=True, viewport={"width": w, "height": h}, color_scheme=scheme)
+                    ctx = kit.new_context(browser, viewport={"width": w, "height": h}, color_scheme=scheme)
                     ctx.add_init_script(axe_src)
                     page = ctx.new_page()
                     errors = []
@@ -79,7 +81,7 @@ def main():
                     logged_in = False
                     for pg in pages:
                         if pg.get("auth", True) and not logged_in:
-                            page.goto(base + lg["path"], wait_until="load")
+                            kit.goto(page, base + lg["path"], wait_until="load")
                             page.fill(lg["user_sel"], user)
                             page.fill(lg["pass_sel"], password)
                             page.click(lg["submit_sel"])
@@ -89,6 +91,8 @@ def main():
                             ctx.clear_cookies()
                             logged_in = False
                         resp = page.goto(base + pg["path"], wait_until="load")
+                        if resp is None or resp.status < 400:
+                            kit.settle(page, what="the page " + pg["path"])  # its own data requests are done before axe looks
                         label = f"{kind}/{vp}/{scheme}/{pg['id']}"
                         if pg.get("skip_if_not_built") and resp is not None and resp.status == 404:
                             # a feature page whose USE flag cannot be built into the CI image (intrusion-detection needs Suricata/Snort,
@@ -108,7 +112,7 @@ def main():
                                 continue
                         for sel in pg.get("click", []):
                             page.click(sel)
-                        page.wait_for_timeout(lg.get("settle_ms", 700))
+                        kit.settle(page, what="the page after its clicks")
                         if "/login" in page.url and pg.get("auth", True):
                             failures.append({"where": label, "rule": "page-not-reached", "impact": "critical", "detail": f"redirected to {page.url}"})
                             continue

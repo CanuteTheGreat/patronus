@@ -1170,7 +1170,7 @@
         var v = document.querySelector('.sidebar-version[data-build]');
         if (v) { var n = Number(v.getAttribute('data-epoch')); v.title = 'About this Patronus: ' + v.getAttribute('data-build') + (n > 0 ? ', built ' + fmt(n) : ', build time unknown'); }
     })();</script>
-    <script>if (location.pathname !== '/setup') fetch('/api/setup/status', {credentials: 'same-origin'}).then(r => r.ok ? r.json() : null).then(d => { if (d && !d.completed && d.wizard !== false) document.getElementById('setup-banner').style.display = ''; }).catch(() => {});</script>
+    <script>if (location.pathname !== '/setup') fetch('/api/setup/status?brief=1', {credentials: 'same-origin'}).then(r => r.ok ? r.json() : null).then(d => { if (d && !d.completed && d.wizard !== false) document.getElementById('setup-banner').style.display = ''; }).catch(() => {});</script>
     <script>
     // Install state of an optional component, shared by the VPN, IDS and HA pages: <div data-pkg="strongswan"></div>
     (function () {

@@ -33,6 +33,8 @@ import urllib.request
 
 from playwright.sync_api import sync_playwright
 
+import e2e_kit as kit
+
 BASE = os.environ.get("BASE_URL", "https://localhost").rstrip("/")
 USER = os.environ["E2E_USER"]
 PASSWORD = os.environ["E2E_PASSWORD"]
@@ -105,7 +107,7 @@ CONTRAST_JS = """(() => {
 
 
 def login(page):
-    page.goto(BASE + "/login")
+    kit.goto(page, BASE + "/login")
     page.fill("#username", USER)
     page.fill("#password", PASSWORD)
     page.click("button[type=submit]")
@@ -113,7 +115,7 @@ def login(page):
 
 
 def open_settings(page):
-    page.goto(BASE + "/packages")
+    kit.goto(page, BASE + "/packages")
     row = page.locator(f'#pk-plugins tr[data-plugin="{PLUGIN}"]')
     row.wait_for(timeout=15000)
     row.locator("button", has_text="settings").click()
@@ -158,7 +160,7 @@ def plugin_serves(expect_interval, expect_token):
 def run_combo(p, kind, width, scheme, mode):
     tag = f"[{kind} {width}px {scheme}] "
     browser = getattr(p, kind).launch(headless=True)
-    ctx = browser.new_context(ignore_https_errors=True, viewport={"width": width, "height": 900 if width > 600 else 780},
+    ctx = kit.new_context(browser, viewport={"width": width, "height": 900 if width > 600 else 780},
                               color_scheme=scheme)
     page = ctx.new_page()
     errors = []
@@ -266,7 +268,7 @@ def run_combo(p, kind, width, scheme, mode):
         page.click("#pk-settings-form button[type=submit]")
         page.wait_for_selector("#pk-set-ok.on", timeout=15000)
         check(tag + "a valid save is accepted and the page says so", "Saved" in page.locator("#pk-set-ok").inner_text())
-        page.reload()
+        kit.reload(page)
         open_settings(page)
         check(tag + "a reload shows the saved values",
               field(page, "interval").input_value() == "90" and field(page, "mode").input_value() == "fast"
@@ -330,4 +332,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    kit.run_main(main)

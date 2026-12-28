@@ -23,6 +23,8 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
+import e2e_kit as kit
+
 BASE = os.environ.get("BASE_URL", "https://localhost:8443").rstrip("/")
 USER = os.environ["E2E_USER"]
 PASSWORD = os.environ["E2E_PASSWORD"]
@@ -82,20 +84,20 @@ def no_sideways_scroll(page):
 
 def run(p, kind):
     browser = getattr(p, kind).launch(headless=True)
-    ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 1000})
+    ctx = kit.new_context(browser, viewport={"width": 1280, "height": 1000})
     page = ctx.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("dialog", on_dialog)
     tag = f"[{kind}] "
 
-    page.goto(BASE + "/login")
+    kit.goto(page, BASE + "/login")
     page.fill("#username", USER)
     page.fill("#password", PASSWORD)
     page.click("button[type=submit]")
     page.wait_for_url(lambda u: not u.endswith("/login"), timeout=30000)
 
-    page.goto(BASE + "/svc/revproxy")
+    kit.goto(page, BASE + "/svc/revproxy")
     page.wait_for_selector("#svc-settings-form [name=enabled]", timeout=15000)
     link = page.locator('.sidebar-nav a.nav-item[href="/svc/revproxy"]')
     check(tag + "the menu has a Reverse proxy entry", link.count() == 1 and link.is_visible(), link.count())
@@ -115,20 +117,20 @@ def run(p, kind):
     for scheme in ["light", "dark"]:
         page.emulate_media(color_scheme=scheme)
         page.set_viewport_size({"width": 390, "height": 844})
-        page.reload()
+        kit.reload(page)
         page.wait_for_selector("#svc-settings-form [name=enabled]", timeout=15000)
         check(tag + f"phone width, {scheme}: the page does not scroll sideways", no_sideways_scroll(page))
         check(tag + f"phone width, {scheme}: every table sits in a scrollable, labelled region",
               page.locator(".svc-scroll[role=region][aria-label]").count() == 4, page.locator(".svc-scroll").count())
     page.emulate_media(color_scheme=None)
     page.set_viewport_size({"width": 1280, "height": 1000})
-    page.reload()
+    kit.reload(page)
     page.wait_for_selector("#svc-settings-form [name=enabled]", timeout=15000)
 
     # a clash with the web UI port is refused on the page (the backend must exist first for the row to be complete)
     api(page, "/api/svc/revproxy/backends", "POST", {"name": "e2e-clash-be"})
     api(page, "/api/svc/revproxy/servers", "POST", {"backend": "e2e-clash-be", "name": "s", "address": "192.0.2.9", "port": 80})
-    page.reload()
+    kit.reload(page)
     page.wait_for_selector("#svc-form-frontends [name=name]")
     page.fill("#svc-form-frontends [name=name]", "e2e-clash")
     page.fill("#svc-form-frontends [name=port]", WEB_PORT)
@@ -146,7 +148,7 @@ def run(p, kind):
         api(page, f"/api/svc/revproxy/backends/{r['id']}", "DELETE")
 
     if WRITE:
-        page.reload()
+        kit.reload(page)
         page.wait_for_selector("#svc-settings-form [name=enabled]")
         page.locator("#svc-action-buttons button", has_text="Publish").click()
         try:
@@ -192,4 +194,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    kit.run_main(main)

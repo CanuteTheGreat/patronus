@@ -19,6 +19,8 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
+import e2e_kit as kit
+
 BASE = os.environ["BASE_URL"].rstrip("/")
 USER = os.environ.get("E2E_USER", "admin")
 PASSWORD = os.environ["E2E_PASSWORD"]
@@ -58,9 +60,9 @@ def api(page, method, path, body=None):
 
 
 def login(browser, w, h, scheme="light"):
-    ctx = browser.new_context(ignore_https_errors=True, viewport={"width": w, "height": h}, color_scheme=scheme)
+    ctx = kit.new_context(browser, viewport={"width": w, "height": h}, color_scheme=scheme)
     page = ctx.new_page()
-    page.goto(BASE + "/login")
+    kit.goto(page, BASE + "/login")
     page.fill("#username", USER)
     page.fill("#password", PASSWORD)
     page.click("button[type=submit]")
@@ -86,9 +88,9 @@ def main():
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("dialog", lambda d: d.accept())
-        page.goto(BASE + "/dns")
+        kit.goto(page, BASE + "/dns")
         api(page, "POST", "/api/dns-filter/lists", {"name": LIST, "url": os.environ["E2E_LIST_URL"], "format": "hosts"})
-        page.goto(BASE + "/dns")
+        kit.goto(page, BASE + "/dns")
         page.wait_for_selector("#dnsp-policies tbody tr")
         check(not errors, "the DNS page loads without script errors %s" % errors)
         names = [t.strip() for t in page.locator("#dnsp-policies tbody tr td:first-child b").all_inner_texts()]
@@ -129,7 +131,7 @@ def main():
         page.click("#dnsp-save")
         page.wait_for_function("() => document.querySelector('#dnsp-msg').textContent.startsWith('Not applied')", timeout=30000)
         check(True, "a bad policy name is refused and shown as an error")
-        page.reload()
+        kit.reload(page)
         page.wait_for_selector("#dnsp-policies tbody tr")
 
         # one select per group / device
@@ -173,26 +175,26 @@ def main():
         done(page, "default policy")
 
         # the same control on the Segmentation page
-        page.goto(BASE + "/segmentation")
+        kit.goto(page, BASE + "/segmentation")
         page.click(".seg-tab[data-tab=groups]")
         page.wait_for_selector("select[aria-label='DNS filtering policy of group %s']" % GROUP)
         seg = page.locator("select[aria-label='DNS filtering policy of group %s']" % GROUP)
         check(seg.input_value() == str(pid), "the Segmentation page shows the group's policy in one select")
         seg.select_option(value="")
-        page.wait_for_timeout(1500)
+        kit.settle(page, what="the save of the changed select")
         r = api(page, "GET", "/api/dns-policy/overview")["json"]
         check([g for g in r["groups"] if g["name"] == GROUP][0]["policy"] is None, "changing it there detaches the policy (default applies)")
         page.click(".seg-tab[data-tab=devices]")
         page.wait_for_selector("select[aria-label='DNS filtering policy of device %s']" % DEVICE)
         page.select_option("select[aria-label='DNS filtering policy of device %s']" % DEVICE, label="standard")
-        page.wait_for_timeout(1500)
+        kit.settle(page, what="the save of the changed select")
         r = api(page, "GET", "/api/dns-policy/overview")["json"]
         check([d for d in r["devices"] if d["name"] == DEVICE][0]["effective_name"] == "standard", "the device row's select assigns standard")
         page.select_option("select[aria-label='DNS filtering policy of device %s']" % DEVICE, value="")
-        page.wait_for_timeout(1000)
+        kit.settle(page, what="the save of the changed select")
 
         # delete the policy from its row
-        page.goto(BASE + "/dns")
+        kit.goto(page, BASE + "/dns")
         page.wait_for_selector("#dnsp-policies tbody tr")
         page.locator("#dnsp-policies tbody tr", has_text="e2e-kids").get_by_role("button", name="Delete").click()
         done(page, "deleting e2e-kids")
@@ -204,9 +206,9 @@ def main():
         for scheme in ("light", "dark"):
             for (w, h, tag) in ((1280, 900, "1280"), (390, 844, "390")):
                 c2, p2 = login(browser, w, h, scheme)
-                p2.goto(BASE + "/dns")
+                kit.goto(p2, BASE + "/dns")
                 p2.wait_for_selector("#dnsp-policies tbody tr")
-                p2.wait_for_timeout(500)
+                kit.settle(p2)
                 over = p2.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
                 check(over <= 1, "%s %s: the DNS page does not scroll sideways (overflow %dpx)" % (tag, scheme, over))
                 regions = p2.evaluate(
@@ -222,7 +224,7 @@ def main():
                     p2.screenshot(path="%s/dns-policies-%s-%s.png" % (SHOTS, tag, scheme))
                     p2.locator("#dnsp-test-card").scroll_into_view_if_needed()
                     p2.screenshot(path="%s/dns-policies-test-%s-%s.png" % (SHOTS, tag, scheme))
-                    p2.goto(BASE + "/segmentation")
+                    kit.goto(p2, BASE + "/segmentation")
                     p2.wait_for_selector("#tab-devices select[aria-label^='DNS filtering policy of']")
                     p2.screenshot(path="%s/segmentation-dns-%s-%s.png" % (SHOTS, tag, scheme))
                 c2.close()
@@ -233,4 +235,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    kit.run_main(main)

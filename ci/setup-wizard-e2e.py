@@ -21,6 +21,8 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
+import e2e_kit as kit
+
 BASE = os.environ.get("BASE_URL", "https://localhost:8443").rstrip("/")
 USER = os.environ["E2E_USER"]
 PASSWORD = os.environ["E2E_PASSWORD"]
@@ -52,7 +54,7 @@ def api(page, path, method="GET", body=None):
 
 
 def banner_visible(page):
-    page.wait_for_timeout(1500)
+    kit.settle(page, what="the setup banner")
     return page.locator("#setup-banner").is_visible()
 
 
@@ -64,20 +66,20 @@ def shot(page, name):
 
 def run(p, kind):
     browser = getattr(p, kind).launch(headless=True)
-    ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900})
+    ctx = kit.new_context(browser, viewport={"width": 1440, "height": 900})
     page = ctx.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)) if not any(k in str(e).lower() for k in ("aborted", "networkerror")) else None)  # a fetch cut by navigation is not a bug
     tag = f"[{kind}] "
 
-    page.goto(BASE + "/login")
+    kit.goto(page, BASE + "/login")
     page.fill("#username", USER)
     page.fill("#password", PASSWORD)
     page.click("button[type=submit]")
     page.wait_for_url(lambda u: not u.endswith("/login"), timeout=30000)
 
     # 1. banner before, and it survives an unrelated change
-    page.goto(BASE + "/")
+    kit.goto(page, BASE + "/")
     check(tag + "first run: the dashboard shows the not-set-up banner", banner_visible(page))
     shot(page, "after-gap4-banner-1440")
     st = api(page, "/api/setup/status")["json"]
@@ -87,11 +89,11 @@ def run(p, kind):
         "ip_version": "any", "protocol": "tcp", "source": "", "destination": "", "port": "8443", "schedule": None,
         "description": "", "gateway": None, "log": False, "enabled": True})
     check(tag + "a user firewall rule can be added", r["status"] in (200, 201), r["body"][:200])
-    page.goto(BASE + "/")
+    kit.goto(page, BASE + "/")
     check(tag + "the banner stays after a firewall rule was added (only the wizard ends it)", banner_visible(page))
 
     # 2. walk the wizard
-    page.goto(BASE + "/setup")
+    kit.goto(page, BASE + "/setup")
     page.wait_for_selector("#setup-form")
     page.wait_for_selector("#wan-static", state="attached")
     page.wait_for_function("document.querySelector('[name=wan_interface]').options.length > 0")
@@ -157,14 +159,14 @@ def run(p, kind):
     check(tag + "the NTP server is stored as the NTP page reads it", "198.51.100.77" in n["servers"], n["servers"])
     st = api(page, "/api/setup/status")["json"]
     check(tag + "status now says completed", st["completed"] is True, st)
-    page.goto(BASE + "/")
+    kit.goto(page, BASE + "/")
     check(tag + "the banner is gone", not banner_visible(page))
-    page.goto(BASE + "/system")
+    kit.goto(page, BASE + "/system")
     check(tag + "the System page form shows the new host name",
           page.input_value("#general-form [name=hostname]") == "fw1")
 
     # 4. refused input
-    page.goto(BASE + "/setup")
+    kit.goto(page, BASE + "/setup")
     page.wait_for_function("document.querySelector('[name=wan_interface]').options.length > 0")
     for _ in range(6):
         page.click("#wz-next")
@@ -178,9 +180,9 @@ def run(p, kind):
 
     # 5. phone width
     page.set_viewport_size({"width": 390, "height": 844})
-    page.goto(BASE + "/setup")
+    kit.goto(page, BASE + "/setup")
     page.wait_for_selector("#setup-form")
-    page.wait_for_timeout(800)
+    kit.settle(page, what="the wizard")
     check(tag + "at phone width the wizard does not scroll sideways",
           page.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"))
     shot(page, "after-gap4-wizard-390")

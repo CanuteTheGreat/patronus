@@ -24,6 +24,8 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
+import e2e_kit as kit
+
 BASE = os.environ.get("BASE_URL", "https://localhost:8443").rstrip("/")
 USER = os.environ["E2E_USER"]
 PASSWORD = os.environ["E2E_PASSWORD"]
@@ -85,21 +87,21 @@ def status_text(page):
 
 def run(p, kind):
     browser = getattr(p, kind).launch(headless=True)
-    ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 1000})
+    ctx = kit.new_context(browser, viewport={"width": 1280, "height": 1000})
     page = ctx.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("dialog", on_dialog)
     tag = f"[{kind}] "
 
-    page.goto(BASE + "/login")
+    kit.goto(page, BASE + "/login")
     page.fill("#username", USER)
     page.fill("#password", PASSWORD)
     page.click("button[type=submit]")
     page.wait_for_url(lambda u: not u.endswith("/login"), timeout=30000)
 
     # 1. the menu
-    page.goto(BASE + "/svc/guest")
+    kit.goto(page, BASE + "/svc/guest")
     page.wait_for_selector("#svc-settings-form [name=enabled]", timeout=15000)
     link = page.locator('.sidebar-nav a.nav-item[href="/svc/guest"]')
     check(tag + "the menu has a Guest network entry", link.count() == 1 and link.is_visible(), link.count())
@@ -132,7 +134,7 @@ def run(p, kind):
     check(tag + "the refused change stored nothing", before == after, (before, after))
 
     if WRITE:
-        page.reload()
+        kit.reload(page)
         page.wait_for_selector("#svc-settings-form [name=enabled]")
         # 4. switch on
         set_field(page, "enabled", True)
@@ -184,7 +186,7 @@ def run(p, kind):
         check(tag + "Close now: the status card says closed", True)
 
         # 6. off again
-        page.reload()
+        kit.reload(page)
         page.wait_for_selector("#svc-settings-form [name=enabled]")
         set_field(page, "enabled", False)
         set_field(page, "access", "always")
@@ -192,7 +194,7 @@ def run(p, kind):
         page.wait_for_function("() => document.querySelector('#svc-status') && /bridge up\\s*no/i.test(document.querySelector('#svc-status').innerText)", timeout=30000)
         check(tag + "switched off through the page: the status says the bridge is gone", True)
 
-    page.goto(BASE + "/svc/guest")
+    kit.goto(page, BASE + "/svc/guest")
     page.wait_for_selector("#svc-settings-form [name=enabled]")
     body = page.content()
     check(tag + "no password or voucher code anywhere in the page source", "hunter2" not in body)
@@ -210,4 +212,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    kit.run_main(main)

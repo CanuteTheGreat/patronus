@@ -20,13 +20,14 @@ phone 390x844) it signs in as an administrator and requires that:
 Usage: BASE_URL=https://192.0.2.10 E2E_USER=admin E2E_PASSWORD=... dashboard-page-e2e.py [firefox,chromium]
 Exit 0 = every check passed. Needs the `playwright` package and its browsers.
 """
-import json
 import os
 import socket
 import sys
 import threading
 
 from playwright.sync_api import sync_playwright
+
+import e2e_kit as kit
 
 BASE = os.environ.get("BASE_URL", "https://localhost:8443").rstrip("/")
 USER = os.environ["E2E_USER"]
@@ -43,35 +44,16 @@ AXE = os.environ.get("AXE_JS") or next(
 # Widgets that exist on every router build with data (dhcp/traffic only appear with data).
 CORE = ["live", "internet", "interfaces", "firewall-rules", "system"]
 
-failures = []
-
-
-def check(name, ok, detail: object = ""):
-    print(("PASS" if ok else "FAIL") + ": " + name + ("" if ok else "  " + str(detail)[:600]), flush=True)
-    if not ok:
-        failures.append(name)
-
-
-def api(page, path, method="GET", body=None):
-    r = page.evaluate(
-        """async ([p, m, b]) => { const r = await fetch(p, {method: m, credentials: 'same-origin',
-             headers: b ? {'content-type': 'application/json'} : {}, body: b ? JSON.stringify(b) : undefined});
-             return {status: r.status, body: await r.text()}; }""",
-        [path, method, body],
-    )
-    try:
-        r["json"] = json.loads(r["body"])
-    except ValueError:
-        r["json"] = None
-    return r
+failures = kit.failures
+check = kit.check
+api = kit.api
+# requests the page makes on its own schedule (live widget, activity widget, the refresh of the numbers): they are never "done"
+POLLERS = r"^GET /$|/api/v1/system/activity|/api/v1/dashboard/live"
+PAGES = []
 
 
 def login(page, user, pw):
-    page.goto(BASE + "/login")
-    page.fill("#username", user)
-    page.fill("#password", pw)
-    page.click("button[type=submit]")
-    page.wait_for_url(lambda u: "/login" not in u, timeout=30000)
+    kit.login(page, BASE, user, pw)
 
 
 def drawn(page):
@@ -136,13 +118,14 @@ def live_checks(page, tag):
 def run_view(p, kind, scheme, vp_name, size, listener_port):
     tag = f"{kind}/{scheme}/{vp_name}"
     browser = getattr(p, kind).launch(headless=True)
-    ctx = browser.new_context(ignore_https_errors=True, color_scheme=scheme, viewport={"width": size[0], "height": size[1]})
+    ctx = kit.new_context(browser, ignore=POLLERS, color_scheme=scheme, viewport={"width": size[0], "height": size[1]})
     page = ctx.new_page()
+    PAGES.append(page)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     login(page, USER, PASSWORD)
     api(page, "/api/v1/dashboard/layout", "DELETE")
-    page.goto(BASE + "/")
+    kit.goto(page, BASE + "/")
     page.wait_for_selector("#dash-grid .widget")
 
     ids = drawn(page)
@@ -178,14 +161,15 @@ def run_view(p, kind, scheme, vp_name, size, listener_port):
     page.keyboard.press("Enter")
     page.wait_for_selector("[data-widget-id=activity]")
     page.wait_for_selector("#activity-widget-table")
+    kit.settle(page, what="the dashboard after Add (page reloaded)")
     check(f"[{tag}] keyboard: Add puts the widget on the dashboard (page reloaded)", "activity" in drawn(page))
     check(f"[{tag}] after adding, the page is still in edit mode", page.is_visible("#dash-done") and not page.is_visible("#dash-customize"))
-    page.click("#dash-done")
+    kit.click(page, "#dash-done")
     page.wait_for_function("document.querySelector('#activity-widget-summary').textContent.indexOf('CPU') >= 0", timeout=20000)
     check(f"[{tag}] the System activity widget shows live CPU/load/memory", True)
 
     # ---- mouse
-    page.click("#dash-customize")
+    kit.click(page, "#dash-customize")
     before = only_core(drawn(page))
     # two neighbours that are both on screen, also on the phone where the widgets are stacked
     # the Live status widget is tall now: centre the row that holds both neighbours so the drag stays on screen
@@ -211,24 +195,24 @@ def run_view(p, kind, scheme, vp_name, size, listener_port):
     page.wait_for_selector("[data-widget-id=interfaces]")
     page.wait_for_selector("#dash-done:visible")
     check(f"[{tag}] mouse: Add click brings it back", "interfaces" in drawn(page))
-    page.click("#dash-done")
+    kit.click(page, "#dash-done")
     check(f"[{tag}] Done hides the edit tools again", not page.is_visible("#dash-edit-tools") and not page.is_visible(".widget-tools"))
 
     # ---- persistence and a second user
     order = drawn(page)
-    page.reload()
+    kit.reload(page)
     page.wait_for_selector("#dash-grid .widget")
     check(f"[{tag}] reload draws the saved layout", drawn(page) == order, (drawn(page), order))
-    vctx = browser.new_context(ignore_https_errors=True, color_scheme=scheme, viewport={"width": size[0], "height": size[1]})
+    vctx = kit.new_context(browser, ignore=POLLERS, color_scheme=scheme, viewport={"width": size[0], "height": size[1]})
     vpage = vctx.new_page()
     login(vpage, VIEWER, VIEWER_PW)
     api(vpage, "/api/v1/dashboard/layout", "DELETE")  # the account is shared by the views of this run
-    vpage.goto(BASE + "/")
+    kit.goto(vpage, BASE + "/")
     vpage.wait_for_selector("#dash-grid .widget")
     check(f"[{tag}] a second user still sees the default layout", only_core(drawn(vpage)) == CORE and "activity" not in drawn(vpage), drawn(vpage))
     vj = api(vpage, "/api/v1/dashboard/layout")["json"]
     check(f"[{tag}] the second user's API says not customized", vj["customized"] is False and vj["user"] == VIEWER, vj)
-    vpage.click("#dash-customize")
+    kit.click(vpage, "#dash-customize")
     vpage.focus("[data-widget-id=internet] [data-act=down]")
     vpage.keyboard.press("Enter")
     vpage.wait_for_function("document.querySelector('#dash-status').textContent.indexOf('moved') >= 0")
@@ -239,21 +223,21 @@ def run_view(p, kind, scheme, vp_name, size, listener_port):
     vctx.close()
 
     # ---- accessibility in edit mode
-    page.click("#dash-customize")
+    kit.click(page, "#dash-customize")
     v = axe_violations(page)
     if v is not None:
         check(f"[{tag}] axe (edit mode): no serious/critical violation", not v, v)
-    page.click("#dash-done")
+    kit.click(page, "#dash-done")
 
     # ---- reset
-    page.click("#dash-customize")
+    kit.click(page, "#dash-customize")
     page.click("#dash-reset")
     page.wait_for_function("document.querySelector('#dash-grid') && !document.body.classList.contains('dash-edit')")
     page.wait_for_selector("#dash-grid .widget")
     check(f"[{tag}] Reset to default restores the default order", only_core(drawn(page)) == CORE and "activity" not in drawn(page), drawn(page))
 
     # ---- the activity page
-    page.goto(BASE + "/activity")
+    kit.goto(page, BASE + "/activity")
     page.wait_for_function("document.querySelector('#act-procs tbody tr td') && !/Collecting/.test(document.querySelector('#act-procs tbody').textContent)", timeout=30000)
     rows = page.locator("#act-procs tbody tr").count()
     check(f"[{tag}] activity page lists processes", rows >= 3, rows)
@@ -284,7 +268,7 @@ def run_view(p, kind, scheme, vp_name, size, listener_port):
 
     # ---- the port test (once per run, desktop light)
     if listener_port and vp_name == "desktop" and scheme == "light":
-        page.goto(BASE + "/diagnostics")
+        kit.goto(page, BASE + "/diagnostics")
         page.wait_for_selector("#tcp-card")
         def run_tcp(port):
             page.fill("#tcp-card input[name=host]", TCP_HOST)
@@ -311,8 +295,9 @@ def main():
     with sync_playwright() as p:
         # a read-only account for the isolation checks (removed at the end)
         b = p.firefox.launch(headless=True)
-        ctx = b.new_context(ignore_https_errors=True)
+        ctx = kit.new_context(b)
         page = ctx.new_page()
+        PAGES.append(page)
         login(page, USER, PASSWORD)
         r = api(page, "/api/system/users", "POST", {"username": VIEWER, "password": VIEWER_PW, "role": "readonly"})
         check("created the read-only test account", r["status"] in (200, 201, 409), r["body"][:200])
@@ -329,9 +314,8 @@ def main():
                     api(page, f"/api/system/users/{u['id']}", "DELETE")
             api(page, "/api/v1/dashboard/layout", "DELETE")
             b.close()
-    print(f"\n{len(failures)} failure(s)" if failures else "\nall checks passed")
-    sys.exit(1 if failures else 0)
+    kit.finish("\nall checks passed")
 
 
 if __name__ == "__main__":
-    main()
+    kit.run_main(main, lambda: PAGES)

@@ -50,6 +50,7 @@ docker create --name "$B" --network "container:$C" --memory 3g --memory-swap 3g 
   -w /e2e --entrypoint sh "$PW_IMAGE" -c \
   "pip install -q --root-user-action=ignore --break-system-packages playwright==$PWV && python3 /e2e/axe_gate.py --report /e2e/report.json $*" >/dev/null
 docker cp "$HERE/." "$B:/e2e/"
+docker cp "$HERE/../e2e_kit.py" "$B:/e2e/e2e_kit.py"
 rc=0
 docker start -a "$B" || rc=$?
 docker cp "$B:/e2e/report.json" "${A11Y_REPORT:-/tmp/a11y-report.json}" >/dev/null 2>&1 || true

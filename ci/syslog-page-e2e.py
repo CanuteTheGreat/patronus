@@ -26,6 +26,8 @@ import urllib.parse
 
 from playwright.sync_api import sync_playwright
 
+import e2e_kit as kit
+
 BASE = os.environ.get("BASE_URL", "https://localhost").rstrip("/")
 USER = os.environ["E2E_USER"]
 PASSWORD = os.environ["E2E_PASSWORD"]
@@ -58,17 +60,17 @@ def run(p, kind):
     seen_colors = {}
     for (w, h) in ((1280, 900), (390, 844)):
         for scheme in ("light", "dark"):
-            ctx = browser.new_context(ignore_https_errors=True, viewport={"width": w, "height": h}, color_scheme=scheme)
+            ctx = kit.new_context(browser, viewport={"width": w, "height": h}, color_scheme=scheme)
             page = ctx.new_page()
             page.on("pageerror", lambda e: errors.append(str(e)))
-            page.goto(BASE + "/login")
+            kit.goto(page, BASE + "/login")
             page.fill("#username", USER)
             page.fill("#password", PASSWORD)
             page.click("button[type=submit]")
             page.wait_for_url(lambda u: not u.endswith("/login"), timeout=30000)
             t = f"{tag}{w}px {scheme}: "
 
-            page.goto(BASE + "/logs?mode=span&since=" + urllib.parse.quote("2000-01-01T00:00:00Z"))
+            kit.goto(page, BASE + "/logs?mode=span&since=" + urllib.parse.quote("2000-01-01T00:00:00Z"))
             page.wait_for_selector("#sl-pane .ll", timeout=20000)
             check(page.locator("a.nav-item[href='/logs']").count() == 1, t + "menu has a System log entry")
             for pr in range(8):
@@ -117,7 +119,7 @@ def count_lines(page):
 
 def functional(page, t):
     # filters: minimum priority
-    page.goto(BASE + "/logs?mode=span&since=" + urllib.parse.quote("2000-01-01T00:00:00Z"))
+    kit.goto(page, BASE + "/logs?mode=span&since=" + urllib.parse.quote("2000-01-01T00:00:00Z"))
     page.wait_for_selector("#sl-pane .ll", timeout=20000)
     full = count_lines(page)
     page.select_option("#sl-prio", "err")
@@ -126,7 +128,7 @@ def functional(page, t):
     worst = page.evaluate("() => [...document.querySelectorAll('#sl-pane .ll')].every(e => /lv[0-3]/.test(e.className))")
     check(worst, t + "minimum priority err keeps only err and worse")
     check("min_priority=err" in page.url, t + "the filter is in the address")
-    page.reload()
+    kit.reload(page)
     page.wait_for_selector("#sl-pane .ll", timeout=20000)
     check(page.input_value("#sl-prio") == "err" and not page.locator("#sl-pane .ll.lv6").count(), t + "a reload gives the same view")
     # reset
@@ -134,16 +136,16 @@ def functional(page, t):
     page.wait_for_function(f"() => document.querySelectorAll('#sl-pane .ll').length >= {full}", timeout=15000)
     check("min_priority" not in page.url, t + "Reset clears the filters from the address")
     # identifier wildcard
-    page.goto(BASE + "/logs?mode=span&identifier=web-*&since=" + urllib.parse.quote("2000-01-01T00:00:00Z"))
+    kit.goto(page, BASE + "/logs?mode=span&identifier=web-*&since=" + urllib.parse.quote("2000-01-01T00:00:00Z"))
     page.wait_for_selector("#sl-pane .ll", timeout=20000)
     ids = page.evaluate("() => [...new Set([...document.querySelectorAll('#sl-pane .ll .id')].map(e => e.textContent.replace(/\\[\\d+\\]$/, '')))]")
     check(sorted(ids) == ["web-a", "web-b"], t + f"identifier web-* matches web-a and web-b only ({ids})")
     # kernel only
-    page.goto(BASE + "/logs?mode=span&kernel=1&since=" + urllib.parse.quote("2000-01-01T00:00:00Z"))
+    kit.goto(page, BASE + "/logs?mode=span&kernel=1&since=" + urllib.parse.quote("2000-01-01T00:00:00Z"))
     page.wait_for_selector("#sl-pane .ll", timeout=20000)
     check(page.locator("#sl-pane .ll").count() >= 1 and page.evaluate("() => [...document.querySelectorAll('#sl-pane .ll .id')].every(e => e.textContent.startsWith('kernel'))"), t + "kernel only")
     # free text
-    page.goto(BASE + "/logs?mode=span&q=needle-in-haystack&since=" + urllib.parse.quote("2000-01-01T00:00:00Z"))
+    kit.goto(page, BASE + "/logs?mode=span&q=needle-in-haystack&since=" + urllib.parse.quote("2000-01-01T00:00:00Z"))
     page.wait_for_selector("#sl-pane .ll", timeout=20000)
     check(count_lines(page) == 1, t + "free text finds the one matching line")
     # download link carries the filters
@@ -151,12 +153,12 @@ def functional(page, t):
     check("q=needle-in-haystack" in href, t + "Download carries the filters")
 
     # timespan: a span in the future holds nothing, an open span holds lines
-    page.goto(BASE + "/logs?mode=span&since=" + urllib.parse.quote("2099-01-01T00:00:00Z"))
+    kit.goto(page, BASE + "/logs?mode=span&since=" + urllib.parse.quote("2099-01-01T00:00:00Z"))
     page.wait_for_function("() => document.querySelector('#sl-pane .sl-empty')", timeout=15000)
     check(count_lines(page) == 0, t + "an empty timespan shows the empty note")
 
     # live: new lines arrive; pause holds them back; resume releases
-    page.goto(BASE + "/logs?identifier=e2e-live")
+    kit.goto(page, BASE + "/logs?identifier=e2e-live")
     page.wait_for_selector("#sl-pane .ll", timeout=20000)
     check(page.locator("#sl-live").get_attribute("aria-pressed") == "true", t + "Live mode is the default")
     page.wait_for_function("() => document.getElementById('sl-live-st').textContent.indexOf('Live') === 0", timeout=15000)
@@ -165,7 +167,7 @@ def functional(page, t):
     check(True, t + "a line written while the page is open appeared")
     page.click("#sl-pause")
     n1 = count_lines(page)
-    time.sleep(3.5)
+    time.sleep(3.5)  # a negative check: nothing may arrive while paused, so it needs a stretch of time (live batches come every ~1-2 s)
     check(count_lines(page) == n1, t + "paused: the list does not grow")
     check("new" in page.inner_text("#sl-pause"), t + f"paused: the button counts held lines ({page.inner_text('#sl-pause')!r})")
     page.click("#sl-pause")
@@ -176,7 +178,7 @@ def functional(page, t):
 
 
 def monitoring(page, t):
-    page.goto(BASE + "/monitoring")
+    kit.goto(page, BASE + "/monitoring")
     page.wait_for_selector("#log-preview", timeout=20000)
     check(page.locator("#log-preview-lines .ll").count() >= 1, t + "Monitoring shows the preview lines")
     check(page.locator("#log-preview a[href='/logs']").count() >= 1, t + "the preview links to the log page")
@@ -192,4 +194,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    kit.run_main(main)

@@ -18,6 +18,8 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
+import e2e_kit as kit
+
 BASE = os.environ["BASE_URL"].rstrip("/")
 USER = os.environ.get("E2E_USER", "admin")
 PASSWORD = os.environ["E2E_PASSWORD"]
@@ -57,17 +59,17 @@ def main():
     browser_name = sys.argv[1] if len(sys.argv) > 1 else "firefox"
     with sync_playwright() as pw:
         browser = getattr(pw, browser_name).launch()
-        ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 900})
+        ctx = kit.new_context(browser, viewport={"width": 1280, "height": 900})
         page = ctx.new_page()
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("dialog", lambda d: d.accept())
-        page.goto(BASE + "/login")
+        kit.goto(page, BASE + "/login")
         page.fill("#username", USER)
         page.fill("#password", PASSWORD)
         page.click("button[type=submit]")
         page.wait_for_url(lambda u: not u.endswith("/login"), timeout=30000)
-        page.goto(BASE + "/dns")
+        kit.goto(page, BASE + "/dns")
         page.wait_for_selector("#dnsf-catalog tbody tr")
         check(not errors, "the DNS page loads without script errors %s" % errors)
 
@@ -118,7 +120,7 @@ def main():
         # query log -> block this domain
         page.fill("#dnsf-log-form [name=q]", BLOCK_HOST)
         page.click("#dnsf-log-form button[type=submit]")
-        page.wait_for_timeout(1500)
+        kit.settle(page, what="the query log after Search")
         btn = page.locator("#dnsf-log tbody tr", has_text=BLOCK_HOST).get_by_role("button", name="Block this domain")
         if btn.count():
             btn.first.click()
@@ -132,16 +134,16 @@ def main():
         # layout: both widths, both colour schemes
         for scheme in ("light", "dark"):
             for (w, h, tag) in ((1280, 900, "1280"), (390, 844, "390")):
-                ctx2 = browser.new_context(ignore_https_errors=True, viewport={"width": w, "height": h}, color_scheme=scheme)
+                ctx2 = kit.new_context(browser, viewport={"width": w, "height": h}, color_scheme=scheme)
                 p2 = ctx2.new_page()
-                p2.goto(BASE + "/login")
+                kit.goto(p2, BASE + "/login")
                 p2.fill("#username", USER)
                 p2.fill("#password", PASSWORD)
                 p2.click("button[type=submit]")
                 p2.wait_for_url(lambda u: not u.endswith("/login"), timeout=30000)
-                p2.goto(BASE + "/dns")
+                kit.goto(p2, BASE + "/dns")
                 p2.wait_for_selector("#dnsf-catalog tbody tr")
-                p2.wait_for_timeout(500)
+                kit.settle(p2)
                 over = p2.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
                 check(over <= 1, "%s %s: the page does not scroll sideways (overflow %dpx)" % (tag, scheme, over))
                 tables = p2.evaluate(
@@ -166,4 +168,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    kit.run_main(main)
