@@ -952,7 +952,12 @@ mod tests {
             "start-stop-daemon: 1 process refused to stop",
         );
         // the look-again: not running any more
-        f.reply("rc-service keepalived status", false, " * status: stopped", "");
+        f.reply(
+            "rc-service keepalived status",
+            false,
+            " * status: stopped",
+            "",
+        );
         m.stop("keepalived").unwrap();
         assert_eq!(
             f.calls(),
