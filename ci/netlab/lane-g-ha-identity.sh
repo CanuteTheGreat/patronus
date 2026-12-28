@@ -237,7 +237,10 @@ ok "with the guard: 0 ICMPv6 redirects while the standby receives frames for the
 # control: without the guard the standby forwards (it is a router with forwarding on)
 N b nft delete table inet patronus_ha_guard
 r_ctl=$(count_redirects control)
-[[ ${r_ctl:-0} -ge 1 ]] || { cat "$work/redir-control"; fail "control did not fire: the unguarded standby sent no ICMPv6 redirect, so the test proves nothing about the cause"; }
+[[ ${r_ctl:-0} -ge 1 ]] || { cat "$work/redir-control"
+    echo "--- diagnostics on b"; N b ip -6 addr show dev hav6_${VRID:-51}; N b ip -6 route show; N b sysctl net.ipv6.conf.all.forwarding "net.ipv6.conf.hav6_${VRID:-51}.forwarding"
+    N b grep -E 'Ip6(InReceives|InAddrErrors|InNoRoutes|OutForwDatagrams|InDiscards|InHdrErrors) |Icmp6OutRedirects' /proc/net/snmp6 || true
+    N b ip -6 neigh show; N b nft list ruleset | head -20; fail "control did not fire: the unguarded standby sent no ICMPv6 redirect, so the test proves nothing about the cause"; }
 ok "control: without the guard the standby sent $r_ctl ICMPv6 redirect(s) for fe80::1 (the Dec 26 redirects have this cause)"
 N c ping -c 3 -W 1 -q 10.99.0.9 >"$work/p-ctl" 2>&1 || { cat "$work/p-ctl"; fail "control did not fire: the unguarded standby did not forward either, so the test proves nothing"; }
 ok "control: without the guard the standby forwards (the bug is real)"
