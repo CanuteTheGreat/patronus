@@ -820,13 +820,12 @@ pub async fn render_dnsmasq(
     ifaces.sort();
     ifaces.dedup();
     #[cfg(feature = "ha")]
-    let mut no_dhcp: Vec<String> = Vec::new();
-    #[cfg(feature = "ha")]
-    {
+    let no_dhcp: Vec<String> = {
         let vips = crate::ha_v2::identity_vips(store).await;
-        no_dhcp = crate::ha_v2::no_dhcp_nics(&ifaces, &vips);
+        let nd = crate::ha_v2::no_dhcp_nics(&ifaces, &vips);
         ifaces = crate::ha_v2::with_identity_devices(&ifaces, &vips);
-    }
+        nd
+    };
     let dns = parts.iter().any(|(_, p)| p.dns);
     let mut s = header(
         "#",
