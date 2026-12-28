@@ -200,14 +200,24 @@ fn attach_filter(fd: RawFd, shared: &[u8; 6]) -> std::io::Result<()> {
     let h = |b: &[u8]| u16::from_be_bytes(b.try_into().unwrap()) as u32;
     let ins = |code: u16, jt: u8, jf: u8, k: u32| libc::sock_filter { code, jt, jf, k };
     let prog = [
+        // 0-1: how did the frame reach us?
         ins(LD_W, 0, 0, PKTTYPE),
-        ins(JEQ, 11, 0, 4), // outgoing: drop
+        ins(JEQ, 0, 6, 4), // outgoing -> 2, else -> 8
+        // 2-7: OUTGOING: only our own frames with the shared MAC as source (the user-space echo table needs them; see `Echo`)
+        ins(LD_W, 0, 0, 6),
+        ins(JEQ, 0, 3, w(&shared[0..4])),
+        ins(LD_H, 0, 0, 10),
+        ins(JEQ, 0, 1, h(&shared[4..6])),
+        ins(RET, 0, 0, 0xffff),
+        ins(RET, 0, 0, 0),
+        // 8-13: INCOMING signed beacons to the beacon address
         ins(LD_H, 0, 0, 12),
         ins(JEQ, 0, 4, BEACON_ETHERTYPE as u32),
         ins(LD_W, 0, 0, 0),
         ins(JEQ, 0, 7, w(&BEACON_DST[0..4])),
         ins(LD_H, 0, 0, 4),
         ins(JEQ, 4, 5, h(&BEACON_DST[4..6])),
+        // 14-19: INCOMING frames with the shared MAC as source
         ins(LD_W, 0, 0, 6),
         ins(JEQ, 0, 3, w(&shared[0..4])),
         ins(LD_H, 0, 0, 10),
@@ -215,6 +225,7 @@ fn attach_filter(fd: RawFd, shared: &[u8; 6]) -> std::io::Result<()> {
         ins(RET, 0, 0, 0xffff),
         ins(RET, 0, 0, 0),
     ];
+
     let fp = libc::sock_fprog {
         len: prog.len() as u16,
         filter: prog.as_ptr() as *mut libc::sock_filter,
@@ -244,7 +255,12 @@ fn set_nonblock(fd: RawFd) {
 }
 
 /// Everything queued on the socket right now, in order. Returns Err on a dead socket.
-fn drain_frames(fd: RawFd, secret: &str, out: &mut Vec<Seen>) -> Result<(), String> {
+fn drain_frames(
+    fd: RawFd,
+    secret: &str,
+    echo: &mut Echo,
+    out: &mut Vec<Seen>,
+) -> Result<(), String> {
     let mut buf = vec![0u8; 2048];
     for _ in 0..10_000 {
         // SAFETY: recv into our own buffer
@@ -272,11 +288,19 @@ fn drain_frames(fd: RawFd, secret: &str, out: &mut Vec<Seen>) -> Result<(), Stri
         if f.len() < 14 {
             continue;
         }
+        if sll.sll_pkttype == PACKET_OUTGOING {
+            // our own send (shared MAC as source): remember it, a reflected copy is not a second speaker
+            echo.sent(f, mono_ms());
+            continue;
+        }
         if f[12..14] == BEACON_ETHERTYPE.to_be_bytes() {
             // unsigned noise on our ethertype proves nothing
             if let Some(b) = Beacon::parse(f, secret) {
                 out.push(Seen::Beacon(b));
             }
+        } else if echo.reflected(f, mono_ms()) {
+            // a copy of a frame this member sent a moment ago, handed back by a bridge, tap or hypervisor: not a foreign speaker
+            continue;
         } else {
             // what exactly counted as "the shared MAC speaks"? (bench s13 idx 28: a double owner nobody could attribute)
             // At most one line per second.
@@ -293,6 +317,56 @@ fn drain_frames(fd: RawFd, secret: &str, out: &mut Vec<Seen>) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+const PACKET_OUTGOING: u8 = 4;
+
+/// Frames this member sent with the shared MAC as source, as the kernel handed them to the NIC (an AF_PACKET socket sees them with
+/// pkttype OUTGOING). Some lab bridges, taps and hypervisors reflect multicast and broadcast back to the sender: such a copy has the
+/// shared MAC as source too and used to count as "somebody else is on the line" (bench s14, a DAD neighbour solicitation of our own).
+/// A frame that arrives from outside and equals one of ours sent within `ECHO_MS` uses up one credit instead. A real second speaker
+/// sends frames we did not send; the one case that stays hidden is a byte-identical frame of the peer inside the window (once).
+#[derive(Default)]
+pub struct Echo {
+    credits: std::collections::HashMap<u64, (u32, u64)>,
+    last_prune: u64,
+}
+
+pub const ECHO_MS: u64 = 2000;
+
+fn frame_key(f: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    f.hash(&mut h);
+    h.finish()
+}
+
+impl Echo {
+    pub fn sent(&mut self, f: &[u8], now: u64) {
+        if now.saturating_sub(self.last_prune) > 1000 || self.credits.len() > 8192 {
+            self.last_prune = now;
+            self.credits
+                .retain(|_, (_, t)| now.saturating_sub(*t) <= ECHO_MS);
+        }
+        let e = self.credits.entry(frame_key(f)).or_insert((0, now));
+        e.0 += 1;
+        e.1 = now;
+    }
+
+    /// true: `f` is the reflected copy of a frame we sent (and the credit is used up)
+    pub fn reflected(&mut self, f: &[u8], now: u64) -> bool {
+        let k = frame_key(f);
+        match self.credits.get_mut(&k) {
+            Some((n, t)) if now.saturating_sub(*t) <= ECHO_MS && *n > 0 => {
+                *n -= 1;
+                if *n == 0 {
+                    self.credits.remove(&k);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// One line about a frame: src, dst, ethertype, how it reached us (`pkttype`: 0 host, 1 broadcast, 2 multicast, 3 other host, 4 outgoing).
@@ -521,6 +595,7 @@ pub fn serve(run: Run) -> Result<(), String> {
         }
     }
 
+    let mut echo = Echo::default();
     let mut beacon_seq = 0u64;
     let mut next_tick = mono_ms();
     let mut last_status = String::new();
@@ -601,7 +676,7 @@ pub fn serve(run: Run) -> Result<(), String> {
         // below. A stall (a slow nft, a starved process) therefore never lets a decision overtake the
         // beacons that arrived meanwhile.
         seen.clear();
-        if let Err(e) = drain_frames(rx_fd, &run.cfg.secret, &mut seen) {
+        if let Err(e) = drain_frames(rx_fd, &run.cfg.secret, &mut echo, &mut seen) {
             log(&format!("ERROR {e}: gate closed, exiting"));
             let _ = flush_gate(&mut nl);
             return Err(e);
@@ -687,6 +762,23 @@ fn send_beacon(fd: RawFd, run: &Run, kind: Kind, epoch: u64, seq: &mut u64) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reflected_copy_of_our_own_frame_is_not_a_second_speaker() {
+        let mut e = Echo::default();
+        let own = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0x86, 0xdd, 1, 2];
+        let other = [9u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0x86, 0xdd, 1, 2];
+        assert!(!e.reflected(&own, 0), "never sent");
+        e.sent(&own, 100);
+        assert!(
+            !e.reflected(&other, 150),
+            "a different frame is a foreign one"
+        );
+        assert!(e.reflected(&own, 150), "the copy of ours");
+        assert!(!e.reflected(&own, 160), "one credit per send");
+        e.sent(&own, 200);
+        assert!(!e.reflected(&own, 200 + ECHO_MS + 1), "too old");
+    }
 
     #[test]
     fn a_frame_is_described_with_how_it_reached_us() {
