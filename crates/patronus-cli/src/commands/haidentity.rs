@@ -32,6 +32,13 @@ pub enum HaIdentityCommands {
         #[arg(long, default_value = "/usr/libexec/patronus/ha-v2-notify")]
         notify_script: String,
     },
+    /// Keep restarting the WAN client until the WAN has an IPv4 address and a default route (started by the notify script on MASTER)
+    WanWatch {
+        #[arg(long)]
+        wan: String,
+        #[arg(long, default_value = "/run/patronus/ha-gate/status")]
+        gate_status: String,
+    },
     /// The notify script of a member to stdout
     NotifyScript {
         #[arg(long)]
@@ -117,6 +124,10 @@ pub fn run(a: HaIdentityCommands) -> anyhow::Result<()> {
                 notify_script,
             };
             print!("{}", id::render_keepalived(&p).map_err(|e| anyhow!(e))?);
+            Ok(())
+        }
+        HaIdentityCommands::WanWatch { wan, gate_status } => {
+            patronus_network::ha_wanwatch::run(&wan, &gate_status);
             Ok(())
         }
         HaIdentityCommands::NotifyScript { vrid } => {

@@ -53,6 +53,21 @@ input that is deliberately never read; takeovers are damped (one per 60 s, doubl
 after 10 min), a member resuming its own ownership after a blink is not damped; an owner marker found at
 boot is a previous life (`ha_fence::State::after_boot`).
 
+## The WAN MAC (what the provider sees)
+
+The provider binds its lease to ONE client MAC. Both members must therefore present the same MAC on the WAN port: set the WAN
+interface's **MAC** field to `ha.gate.shared_mac` on BOTH members (the applier warns when a member's NIC MAC differs). The standby
+sends nothing while its gate is closed, so the shared MAC is only ever transmitted by the owner. The gate's own beacons never use
+it as source: when the NIC carries the shared MAC the gate sends them from a stable per-node address `02:48:47:xx:xx:xx`
+(derived from the node name; `ha_v2::beacon_mac`). A beacon is foreign by its signed node name, not by its MAC.
+Nothing moves a MAC at takeover. Different NIC MACs with a provider that binds one of them is a configuration the product cannot
+repair: the new owner's client would use a MAC the provider ignores (bench series 69, modem log "modem bound to another MAC").
+
+A restarted member never inherits ownership: `ha-identity prepare` (identity unit start) and the supervisor's "keepalived died
+alone" path write `want=0` for the gate (a `want=1` left in `/run` by a killed previous life opened the gate next to the peer
+that had taken over: the "double owner" events of the bench). On MASTER a watcher (`ha-identity wan-watch`, `ha_wanwatch.rs`)
+restarts the WAN client until the WAN has an IPv4 address and a default route.
+
 ## Stale decisions (the one that bit)
 
 A process can be stopped (SIGSTOP, a paused VM, a starved scheduler) after it decided to renew and before the

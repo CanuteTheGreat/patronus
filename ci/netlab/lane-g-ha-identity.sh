@@ -185,37 +185,74 @@ mode=$(stat -c %a "$gd/want" 2>/dev/null || echo missing)
 [[ $mode == 644 ]] || fail "the gate's want file has mode $mode under keepalived's umask 077 (want 644)"
 [[ $(cat "$gd/want") == 1 ]] || fail "the gate's want file does not say 1 for master"
 ok "the notify script writes the gate's want file world-readable even under umask 077"
-# the new owner restarts its WAN client once the gate is open and the WAN has no address (bench idx 23); not when it has one, not as BACKUP
-kb="$work/kickbin"; mkdir -p "$kb"
+# a restarted identity unit starts as BACKUP: a stale want=1 from the previous life is cleared by `prepare` (bench idx 28 double owner)
+ip netns add hv2-prep-$$ 2>/dev/null || true
+ip netns exec hv2-prep-$$ ip link add pw0 type dummy 2>/dev/null || true
+echo 1 >"$gd/want"
+( PATRONUS_HA_GATE_CTL=$gd ip netns exec hv2-prep-$$ "$PAT" ha-identity prepare --base pw0 --vrid 77 >/dev/null 2>&1 || true )
+ip netns del hv2-prep-$$ 2>/dev/null || true
+[[ $(cat "$gd/want") == 0 ]] || fail "a restarted identity unit left want=$(cat "$gd/want") for the gate"
+ok "prepare (identity unit start) closes the gate's want: no stale ownership from the previous life"
+# the new owner WATCHES its WAN: it restarts the WAN client until the WAN has an address and a default route (bench idx 23, 28),
+# also when the first restart does not help; it leaves a WAN that has an address alone; BACKUP stops the watcher
+kb="$work/kickbin"; mkdir -p "$kb" /run/patronus
 cat >"$kb/rc-service" <<KSCR
 #!/bin/sh
 [ "\$1" = -e ] && exit 0
 echo "rc-service \$*" >> "$work/kick-calls"
+# a fake client that gets the lease only on its Nth start (kick-works-on; 0 = never)
+n=\$(grep -c dhcpc "$work/kick-calls")
+w=\$(cat "$work/kick-works-on" 2>/dev/null || echo 0)
+[ "\$w" -gt 0 ] && [ "\$n" -ge "\$w" ] && touch "$work/kick-haveaddr"
+exit 0
 KSCR
 cat >"$kb/ip" <<KSCR
 #!/bin/sh
-[ -f "$work/kick-haveaddr" ] && echo "3: wan0 inet 192.0.2.5/24 scope global wan0"
+[ -f "$work/kick-haveaddr" ] && echo "3: wan0 inet 192.0.2.5/24 scope global wan0 default via 192.0.2.1"
 exit 0
 KSCR
-chmod 755 "$kb/rc-service" "$kb/ip"
+printf '#!/bin/sh\nexec %s "$@"\n' "$(readlink -f "$PAT")" >"$kb/patronus"
+chmod 755 "$kb/rc-service" "$kb/ip" "$kb/patronus"
 printf 'wan=wan0\nnode=a\n' >"$work/kick-args"
 echo 'mode=open open=1 epoch=1 opens=1 takeovers=0 conflicts=0 t=1' >"$gd/status"
+kwpid="$work/kick-watch.pid"
 run_kick() { # STATE
-    rm -f "$work/kick-calls"
     ip netns add hv2-kick-$$ 2>/dev/null || true
-    ( PATRONUS_HA_GATE_CTL=$gd PATRONUS_HA_GATE_ARGS="$work/kick-args" ip netns exec hv2-kick-$$ env "PATH=$kb:$PATH" sh "$work/notify-b" "$1" >/dev/null 2>&1 || true )
-    sleep 1
+    ( PATRONUS_HA_GATE_CTL=$gd PATRONUS_HA_GATE_ARGS="$work/kick-args" PATRONUS_HA_WAN_PID="$kwpid" \
+        ip netns exec hv2-kick-$$ env "PATH=$kb:$PATH" sh "$work/notify-b" "$1" >/dev/null 2>&1 || true )
     ip netns del hv2-kick-$$ 2>/dev/null || true
 }
+alive() { [[ -s $kwpid ]] && kill -0 "$(cat "$kwpid")" 2>/dev/null; }
+rm -f "$work/kick-calls" "$work/kick-haveaddr" /run/patronus/ha-wan-handback
+# 1. the first restart does not bring the lease, the second does: internet is back without outside help, within the limit
+echo 2 >"$work/kick-works-on"
 run_kick master
-grep -q "restart" "$work/kick-calls" 2>/dev/null || fail "the new owner did not restart its WAN client (no address, gate open)"
-ok "MASTER without a WAN address: the WAN client is restarted ($(cat "$work/kick-calls"))"
-touch "$work/kick-haveaddr"; run_kick master
+for _ in $(seq 1 120); do [[ -f $work/kick-haveaddr ]] && break; sleep 0.1; done
+[[ -f $work/kick-haveaddr ]] || fail "the first WAN restart did not help and the watcher never tried again"
+ncalls=$(grep -c dhcpc "$work/kick-calls")
+[[ $ncalls -eq 2 ]] || fail "expected exactly 2 WAN client restarts, saw $ncalls: $(cat "$work/kick-calls")"
+sleep 2
+alive && fail "the WAN watcher is still running although the WAN is up"
+grep -q "^wan=up" /run/patronus/ha-wan-status 2>/dev/null || grep -q "up" /run/patronus/ha-wan-status 2>/dev/null || fail "no 'up' status in /run/patronus/ha-wan-status: $(cat /run/patronus/ha-wan-status 2>&1)"
+ok "MASTER, first WAN restart fails: it tries again by itself and the WAN is back (2 restarts, then the watcher ends)"
+# 2. a WAN that has an address is left alone
+rm -f "$work/kick-calls"; touch "$work/kick-haveaddr"
+run_kick master; sleep 2
 [[ ! -e $work/kick-calls ]] || fail "the WAN client was restarted although the WAN has an address"
 ok "MASTER with a WAN address: the client is left alone"
-rm -f "$work/kick-haveaddr"; run_kick backup
+# 3. no lease at all: it keeps trying (bounded back-off), says so in its status, and BACKUP stops it
+rm -f "$work/kick-haveaddr" "$work/kick-calls"; echo 0 >"$work/kick-works-on"
+run_kick master; sleep 8
+n1=$(grep -c dhcpc "$work/kick-calls" || true)
+[[ $n1 -ge 3 ]] || fail "without a lease the watcher stopped trying (only $n1 restarts in 8 s)"
+alive || fail "the watcher is gone although the WAN has no lease"
+grep -q "no-wan\|none\|down" /run/patronus/ha-wan-status 2>/dev/null || fail "no visible 'no WAN' status: $(cat /run/patronus/ha-wan-status 2>&1)"
+ok "MASTER, no lease: it keeps restarting the client ($n1 in 8 s) and the status file says so ($(cat /run/patronus/ha-wan-status))"
+run_kick backup; sleep 1
+alive && fail "BACKUP did not stop the WAN watcher"
+rm -f "$work/kick-calls"; sleep 4
 [[ ! -e $work/kick-calls ]] || fail "a BACKUP member restarted its WAN client"
-ok "BACKUP: the client is left alone"
+ok "BACKUP: the watcher is stopped and the client is left alone"
 sleep 3
 red=$(grep -c "redirect" "$work/redirects" || true)
 echo "ICMPv6 redirects seen by the client during the planned hand-off: $red"

@@ -146,6 +146,8 @@ pub mod ha_v2;
 pub mod ha_wan;
 #[cfg(feature = "ha")]
 pub mod ha_wan_quiet;
+#[cfg(feature = "ha")]
+pub mod ha_wanwatch;
 
 pub mod cron;
 pub mod svc;
