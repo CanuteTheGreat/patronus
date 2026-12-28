@@ -175,6 +175,13 @@ ok "b's guard chain unchanged; only the master set's elements moved"
 log=$(cat /run/patronus/ha-v2-notify.log)
 grep -q ' master ' <<<"$log" || fail "no master notify recorded"
 ok "the notify script ran for MASTER"
+# keepalived starts the script with umask 077; the unprivileged gate must still be able to read what it writes
+gd=$(mktemp -d "$work/gatectl.XXXXXX"); chmod 755 "$gd"
+( umask 077; PATRONUS_HA_GATE_CTL=$gd sh "$work/notify-b" master >/dev/null 2>&1 || true )
+mode=$(stat -c %a "$gd/want" 2>/dev/null || echo missing)
+[[ $mode == 644 ]] || fail "the gate's want file has mode $mode under keepalived's umask 077 (want 644)"
+[[ $(cat "$gd/want") == 1 ]] || fail "the gate's want file does not say 1 for master"
+ok "the notify script writes the gate's want file world-readable even under umask 077"
 sleep 3
 red=$(grep -c "redirect" "$work/redirects" || true)
 echo "ICMPv6 redirects seen by the client during the planned hand-off: $red"
