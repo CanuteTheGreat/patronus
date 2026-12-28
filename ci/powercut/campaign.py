@@ -73,8 +73,10 @@ class Run:
         If the VM dies by itself meanwhile (the host killed QEMU: that is one more power cut, at a moment nobody chose), the disk is cut,
         the VM is started again, nobody touches it and the command is issued once more."""
         for attempt in range(4):
+            rc, bid = box.ssh("cat /proc/sys/kernel/random/boot_id", timeout=30)
+            bid = bid.strip()
             box.ssh(f"rm -f /root/{tag}.out /root/{tag}.rc; setsid nohup bash -c '{cmd} > /root/{tag}.out 2>&1; echo $? > /root/{tag}.rc' > /dev/null 2>&1 < /dev/null &", timeout=30)
-            died = False
+            died = rebooted = False
             while True:
                 time.sleep(15)
                 rc, o = box.ssh(f"cat /root/{tag}.rc 2>/dev/null; echo END", timeout=60)
@@ -83,17 +85,25 @@ class Run:
                 if not box.vm_alive():
                     died = True
                     break
-            if not died:
+                if rc == 0 and bid:
+                    rc2, now = box.ssh("cat /proc/sys/kernel/random/boot_id", timeout=30)
+                    if rc2 == 0 and now.strip() and now.strip() != bid:       # the guest restarted by itself (the busy host starved its CPUs: soft lockup, panic=30)
+                        rebooted = True
+                        break
+            if not died and not rebooted:
                 rc, o = box.ssh(f"tail -n 8 /root/{tag}.out", timeout=60)
                 return o
-            log(f"VM died during '{tag}' (qemu exit {box.qemu.returncode}): an extra power cut, starting it again")
             self.extra_cuts = getattr(self, "extra_cuts", 0) + 1
-            try:
-                box.cut()
-            except Exception:
-                pass
-            time.sleep(1)
-            box.start_vm()
+            if died:
+                log(f"VM died during '{tag}' (qemu exit {box.qemu.returncode}): an extra power cut, starting it again")
+                try:
+                    box.cut()
+                except Exception:
+                    pass
+                time.sleep(1)
+                box.start_vm()
+            else:
+                log(f"the guest restarted by itself during '{tag}': one more unplanned restart, left alone")
             if not box.wait_ssh():
                 return "VM died"
             time.sleep(40)
