@@ -368,6 +368,28 @@ case "$1" in
 esac
 SCR
 chmod 755 "$work/udhcpc.sh"
+probe_second_client() {
+    # What the lease database is FOR: a SECOND client (other MAC) asks the new owner for the first client's address. A new owner that
+    # does not know the lease hands it out again (two clients, one address); one that got the lease copy keeps it reserved.
+    # (An authoritative dnsmasq ACKs the first client's own renewal either way, so that is not what tells the two apart.)
+    N c sysctl -qw net.ipv4.icmp_echo_ignore_all=1   # dnsmasq pings an address before it offers it
+    ip netns add d 2>/dev/null || true
+    ip -n d link set lo up
+    ip link add p-d type veth peer name $BASE netns d
+    ip link set p-d master lanbr up
+    ip -n d link set $BASE up
+    cat >"$work/udhcpc-d.sh" <<'SCR'
+#!/bin/sh
+case "$1" in bound|renew) echo "$ip" > "$PROBE" ;; esac
+SCR
+    chmod 755 "$work/udhcpc-d.sh"
+    rm -f "$work/probe-$label"
+    PROBE="$work/probe-$label" N d udhcpc -i $BASE -n -q -t 3 -T 2 -r "$got" -s "$work/udhcpc-d.sh" >"$work/probe-d-$label.log" 2>&1 || true
+    echo "$label: a second client asking the new owner for $got ended with: $(cat "$work/probe-$label" 2>/dev/null || echo nothing)"
+    ip link del p-d 2>/dev/null || true
+    ip netns del d 2>/dev/null || true
+    N c sysctl -qw net.ipv4.icmp_echo_ignore_all=0
+}
 run_case() { # LABEL AUTH-MODE
     local label=$1 auth=$2 ev="$work/events-$1"
     : >"$ev"
@@ -400,13 +422,21 @@ run_case() { # LABEL AUTH-MODE
         ok "$label: the owner's lease reached the standby as a reservation ($mac,$got)"
     fi
     # the switch, with the client forced to renew (SIGUSR1) every 150 ms across it
-    kill -TERM "$(cat "$work/ka-a.pid")"
     cpid=$(pgrep -f 'udhcpc -i lan0' | head -1)
-    for _ in $(seq 1 40); do kill -USR1 "$cpid" 2>/dev/null || true; sleep 0.15; done
-    wait_for 5 has_addr b 'inet 10.77.0.1/24' || fail "$label: b did not take over"
+    if [[ ${QUIET:-0} == 1 ]]; then
+        # a client that holds a valid lease and says nothing during the switch (it renews at half the lease time, not now): SIGKILL, no release
+        kill -KILL "$cpid" 2>/dev/null || true
+        kill -TERM "$(cat "$work/ka-a.pid")"
+        wait_for 5 has_addr b 'inet 10.77.0.1/24' || fail "$label: b did not take over"
+    else
+        kill -TERM "$(cat "$work/ka-a.pid")"
+        for _ in $(seq 1 40); do kill -USR1 "$cpid" 2>/dev/null || true; sleep 0.15; done
+        wait_for 5 has_addr b 'inet 10.77.0.1/24' || fail "$label: b did not take over"
+    fi
     nb=$(grep -c 'BOOTP' "$work/cap-b" || true)
     echo "$label: events after the switch:"; cat "$ev"
     echo "$label: standby-turned-owner answered $nb DHCP frame(s)"
+    [[ ${QUIET:-0} == 1 ]] && probe_second_client
     stop_dnsmasq
     stop_all
     echo "$nb" >"$work/nb-$label"
@@ -421,18 +451,27 @@ nb=$(cat "$work/nb-product")
 case $(last_event product) in bound | renew) ok "after the switch the new owner answered the client ($nb frames) and the client ended bound" ;; *) fail "the client ended unbound after the switch: $(last_event product)" ;; esac
 first=$(awk '$2=="bound"{print $3; exit}' "$work/events-product")
 dec=$(awk '$2=="bound"{b=1} b&&$2=="deconfig"{n++} END{print n+0}' "$work/events-product")
-echo "NOTE: renewals across the switch lost the lease $dec time(s) (no lease sync yet); address before: $first, after: $(awk '$2=="bound"||$2=="renew"{ip=$3} END{print ip}' "$work/events-product")"
-# control (no sync) numbers, then the same switch WITH the sync link: the client must keep its address and never lose the lease
-dec_nosync=$dec
+echo "NOTE: renewals across the switch lost the lease $dec time(s) (no lease sync in this run); address before: $first, after: $(awk '$2=="bound"||$2=="renew"{ip=$3} END{print ip}' "$work/events-product")"
+# the same switch WITH the sync link: the first client keeps its address and the new owner does not give it to a second client
 SYNC=1 run_case synced authoritative
 nbs=$(cat "$work/nb-synced")
 [[ $nbs -ge 1 ]] || fail "synced: the new owner answered no DHCP frame after the switch"
 dec_s=$(awk '$2=="bound"{b=1} b&&$2=="deconfig"{n++} END{print n+0}' "$work/events-synced")
 first_s=$(awk '$2=="bound"{print $3; exit}' "$work/events-synced")
 last_s=$(awk '$2=="bound"||$2=="renew"{ip=$3} END{print ip}' "$work/events-synced")
-echo "synced: lease lost $dec_s time(s) at the switch (without the sync link: $dec_nosync); address $first_s -> $last_s"
+echo "synced: lease lost $dec_s time(s) at the switch; address $first_s -> $last_s"
 [[ $dec_s -eq 0 ]] || { cat "$work/events-synced"; fail "synced: the client lost its lease $dec_s time(s) across the switch"; }
 [[ $first_s == "$last_s" ]] || fail "synced: the address changed across the switch ($first_s -> $last_s)"
-case $(last_event synced) in bound | renew) ok "with lease sync the client kept $first_s across the switch (0 lease losses; control without sync lost it $dec_nosync time(s))" ;; *) fail "synced: the client ended unbound" ;; esac
-[[ $dec_nosync -ge 1 ]] || fail "control: the no-sync run did not lose the lease, so the sync result proves nothing"
+case $(last_event synced) in bound | renew) ok "with lease sync the client kept $first_s across the switch (0 lease losses)" ;; *) fail "synced: the client ended unbound" ;; esac
+# the second client's question, with the first client silent across the switch (what a lease copy is for)
+QUIET=1 run_case product-quiet authoritative
+SYNC=1 QUIET=1 run_case synced-quiet authoritative
+firstq=$(awk '$2=="bound"{print $3; exit}' "$work/events-product-quiet")
+firstsq=$(awk '$2=="bound"{print $3; exit}' "$work/events-synced-quiet")
+probe_p=$(cat "$work/probe-product-quiet" 2>/dev/null || true)
+probe_s=$(cat "$work/probe-synced-quiet" 2>/dev/null || true)
+[[ $probe_p == "$firstq" ]] || fail "control: without lease sync the new owner did not hand $firstq to a second client (got '${probe_p:-nothing}'), so the sync result proves nothing"
+ok "control: without lease sync the new owner gave $firstq to a SECOND client while the first still holds it (two clients, one address)"
+[[ $probe_s != "$firstsq" ]] || fail "synced: the new owner gave $firstsq to a second client although the lease was copied"
+ok "with lease sync the new owner kept $firstsq reserved for its client (a second client got '${probe_s:-nothing}')"
 echo "PASS lane-g-ha-identity"
