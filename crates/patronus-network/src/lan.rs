@@ -140,6 +140,29 @@ pub async fn get_setting(store: &ConfigStore, key: &str) -> Result<Option<String
     Ok(row.map(|r| r.get::<String, _>(0)))
 }
 
+/// Several settings in one statement; the answer is in the order of `keys`.
+pub async fn get_settings_many(
+    store: &ConfigStore,
+    keys: &[String],
+) -> Result<Vec<Option<String>>> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = vec!["?"; keys.len()].join(",");
+    let sql = format!("SELECT key, value FROM lan_settings WHERE key IN ({marks})");
+    let mut q = sqlx::query(&sql);
+    for k in keys {
+        q = q.bind(k);
+    }
+    let rows = q
+        .fetch_all(store.pool()?)
+        .await
+        .map_err(db_err("read lan settings"))?;
+    let found: std::collections::HashMap<String, String> =
+        rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+    Ok(keys.iter().map(|k| found.get(k).cloned()).collect())
+}
+
 pub async fn setting_or(store: &ConfigStore, key: &str, default: &str) -> Result<String> {
     Ok(get_setting(store, key)
         .await?

@@ -4,6 +4,9 @@
 # are pinned to the SAME CPUs, so the test runs on a slow, busy box and nothing else on the host is loaded.
 # Prints one line per run and a final "RESULT lane=... runs=N fails=F". Needs NETLAB_BIN_DIR (and NETLAB_IMAGE).
 # STOP_AFTER_FAILS (default 0 = never): end the series at that many failures (the result then says runs=<done> of N).
+# LAB_DOCKER_ARGS: more docker args for the lab container (e.g. "--cpus 0.2" for a router-class share of one core).
+# LIMIT_CPUS_AFTER_BOOT (e.g. 0.2): the lab installs its packages at full speed, and once the lane prints
+# "ok - booted" the lab container is cut to that many CPUs (docker update), so the test itself runs on a router-class share.
 # Load: LOAD_SPINNERS busy loops (default 4) under `taskset -c CPUS`; they are killed by pid on exit.
 set -uo pipefail
 lane=${1:?lane script, e.g. ci/netlab/lane-u-dashboard-ui.sh}; n=${2:?runs}; cpus=${3:-6,7}
@@ -13,12 +16,25 @@ pids=()
 stop_load() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; pids=(); }
 trap stop_load EXIT
 for _ in $(seq "$spin"); do taskset -c "$cpus" sh -c 'while :; do :; done' & pids+=("$!"); done
-export NETLAB_DOCKER_ARGS="--cpuset-cpus $cpus"
+export NETLAB_DOCKER_ARGS="--cpuset-cpus $cpus ${LAB_DOCKER_ARGS:-}"
 fails=0
 for i in $(seq "$n"); do
   log=${REPEAT_LOGDIR:-/tmp}/$(basename "$lane" .sh)-$i.log
   start=$(date +%s)
+  limiter=
+  if [ -n "${LIMIT_CPUS_AFTER_BOOT:-}" ]; then
+    ( for _ in $(seq 1800); do
+        if grep -q "^ok - booted" "$log" 2>/dev/null; then
+          c=$(docker ps -q --filter name=netlab-local | head -1)
+          [ -n "$c" ] && docker update --cpus "$LIMIT_CPUS_AFTER_BOOT" "$c" >/dev/null && echo "lab cut to $LIMIT_CPUS_AFTER_BOOT CPUs after boot" >>"$log"
+          exit 0
+        fi
+        sleep 1
+      done ) &
+    limiter=$!
+  fi
   if ci/netlab/run.sh "$lane" >"$log" 2>&1 && grep -q "^PASS " "$log"; then r=ok; else r=FAIL; fails=$((fails+1)); fi
+  [ -n "$limiter" ] && kill "$limiter" 2>/dev/null
   echo "run $i $r $(( $(date +%s) - start )) s ($log)"
   done_runs=$i
   if [ "${STOP_AFTER_FAILS:-0}" -gt 0 ] && [ "$fails" -ge "${STOP_AFTER_FAILS:-0}" ]; then echo "stopping: $fails failures"; break; fi

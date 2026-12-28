@@ -81,10 +81,12 @@ pub async fn open_pool(path: &Path, max_connections: u32) -> Result<SqlitePool> 
     let opts = connect_options(path);
     let mut last = None;
     for attempt in 0..RETRY_ATTEMPTS {
-        match SqlitePoolOptions::new()
-            .max_connections(max_connections)
-            .connect_with(opts.clone())
-            .await
+        match crate::db_trace::install(
+            SqlitePoolOptions::new().max_connections(max_connections),
+            max_connections,
+        )
+        .connect_with(opts.clone())
+        .await
         {
             Ok(pool) => {
                 warn_unless_wal(&pool, path).await;
@@ -113,6 +115,52 @@ pub async fn open_pool(path: &Path, max_connections: u32) -> Result<SqlitePool> 
 pub async fn connect_one(path: &Path) -> std::result::Result<sqlx::SqliteConnection, sqlx::Error> {
     use sqlx::Connection;
     sqlx::SqliteConnection::connect_with(&connect_options(path)).await
+}
+
+/// Notices that the store file was committed to by anyone (another process, or another connection of
+/// this one), through `PRAGMA data_version` on ONE connection of its own that is not part of the pool.
+/// A poller that re-reads its configuration every second asks this first and keeps its copy while
+/// nothing changed: no pool connection is taken, and nothing is read, on a quiet box.
+#[derive(Default)]
+pub struct ChangeWatch {
+    conn: Option<sqlx::SqliteConnection>,
+    last: Option<i64>,
+}
+
+impl ChangeWatch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// True when the store may have changed since the last call (also the first call, an in-memory
+    /// store and any error: when in doubt, read again).
+    pub async fn changed(&mut self, path: &Path) -> bool {
+        if path.as_os_str() == ":memory:" {
+            return true;
+        }
+        if self.conn.is_none() {
+            self.conn = connect_one(path).await.ok();
+            self.last = None;
+        }
+        let Some(c) = self.conn.as_mut() else {
+            return true;
+        };
+        match sqlx::query_scalar::<_, i64>("PRAGMA data_version")
+            .fetch_one(c)
+            .await
+        {
+            Ok(v) => {
+                let same = self.last == Some(v);
+                self.last = Some(v);
+                !same
+            }
+            Err(_) => {
+                self.conn = None;
+                self.last = None;
+                true
+            }
+        }
+    }
 }
 
 /// A private in-memory store (tests, dry runs): one connection, every connection to `:memory:`
@@ -304,6 +352,28 @@ pub fn describe_text(what: &str, e: &dyn std::fmt::Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn change_watch_sees_a_commit_of_another_connection_and_is_quiet_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("w.db");
+        let pool = open_pool(&path, 2).await.unwrap();
+        sqlx::query("CREATE TABLE t(v INTEGER)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut w = ChangeWatch::new();
+        assert!(w.changed(&path).await, "the first call always reads");
+        assert!(!w.changed(&path).await, "nothing was committed");
+        assert!(!w.changed(&path).await);
+        sqlx::query("INSERT INTO t VALUES (1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(w.changed(&path).await, "a commit through the pool is seen");
+        assert!(!w.changed(&path).await);
+        assert!(ChangeWatch::new().changed(Path::new(":memory:")).await);
+    }
 
     #[tokio::test]
     async fn memory_pool_and_begin_write_work() {
