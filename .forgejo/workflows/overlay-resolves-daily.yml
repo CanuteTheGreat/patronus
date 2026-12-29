@@ -45,7 +45,7 @@ jobs:
           print(sorted(a,key=lambda x:x["name"])[-1]["browser_download_url"])')
           curl -fsSL -o /tmp/pl/p.tar.zst "$url"
           sudo apt-get install -y -qq zstd >/dev/null 2>&1 || true
-          zstd -dc /tmp/pl/p.tar.zst | tar -xf - -C /tmp/pl/x --no-same-owner bin/patronus-cli
+          zstd -dc /tmp/pl/p.tar.zst | tar -xf - -C /tmp/pl/x --no-same-owner --wildcards "*bin/patronus-cli"
           chmod 755 /tmp/pl/x/bin/patronus-cli; ls -l /tmp/pl/x/bin/patronus-cli
       - name: The overlay under test
         run: |
