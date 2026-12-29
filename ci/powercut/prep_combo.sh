@@ -2,6 +2,7 @@
 # prep_combo.sh COMBO: runs in the combo's box container. From the installed disk (out/COMBO/target.qcow2) to base1.raw (the published ISO's system with a
 # synced Portage tree and version X installed by real Portage), then base2.raw (settings, mirrors, key; mkbase.py) and base3.raw (@world done; mkbase3.py).
 set -euo pipefail
+PS4='+ prep_combo: '; set -x
 C=$1; O=/w/out/$C; P=/w/src/ci/powercut
 K="-i $O/test_key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -q"; G=root@10.77.0.1
 command -v git >/dev/null || { apt-get update -qq >/dev/null; apt-get install -y -qq git >/dev/null; }
@@ -30,7 +31,7 @@ qemu-img convert -f raw -O raw -S 4096 "nbd+unix:///?socket=$O/run/nbd.sock" $O/
 python3 $P/pcvm.py down $O/run
 pkill -f '[l]ossy_nbd' || true
 rm -rf $O/run $O/base0.raw
-python3 $P/mkbase.py $C > $O/mkbase.log 2>&1
-python3 $P/mkbase3.py $C > $O/mkbase3.log 2>&1
+python3 -u $P/mkbase.py $C 2>&1 | tee $O/mkbase.log
+python3 -u $P/mkbase3.py $C 2>&1 | tee $O/mkbase3.log
 rm -f $O/base1.raw
 echo PREP-DONE

@@ -13,10 +13,13 @@ box.start_disk(); box.start_vm()
 assert box.wait_ssh(), "no ssh"
 time.sleep(45)
 box.ssh("setsid nohup emerge --ask=n --color=n --nospinner --quiet-build=y --getbinpkg --usepkg --update --changed-use --newuse --deep --with-bdeps=y --keep-going --exclude net-firewall/patronus @world > /root/world.out 2>&1 < /dev/null &", timeout=30)
-t0 = time.time()
+t0 = time.time(); n = 0
 while True:
     rc, o = box.ssh("pgrep -x emerge >/dev/null && echo busy || echo done", timeout=60)
     if "done" in o: break
+    n += 1
+    if n % 15 == 1:   # every 5 minutes: where the guest's emerge is (a real signal from the guest, not a timer)
+        print("world running", round(time.time() - t0), "s:", box.ssh("tail -n 1 /root/world.out | cut -c1-160", timeout=60)[1].strip(), flush=True)
     time.sleep(20)
 print("world done after", round(time.time() - t0), flush=True)
 rc, o = box.ssh("tail -n 5 /root/world.out", timeout=30); print(o)

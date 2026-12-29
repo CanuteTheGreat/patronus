@@ -12,6 +12,11 @@ fs=${POWERCUT_FS:-$([ $(( 10#$(date +%j) % 2 )) = 0 ] && echo xfs || echo zfs)}
 tag=pc-${GITHUB_RUN_ID:-$$}-$$
 vol=$tag-w; stage=$tag-stage; box=$tag-box
 cleanup() {
+  trap - EXIT
+  # the evidence first (the box may still be there after a stall kill)
+  ev=${POWERCUT_EVIDENCE:-$PWD/powercut-evidence}; mkdir -p "$ev"
+  docker cp "$box:/w/out/." "$ev/" >/dev/null 2>&1 || true
+  find "$ev" -type f \( -name '*.raw' -o -name '*.qcow2' -o -name '*.img' -o -name '*.fd' -o -size +20M \) -delete 2>/dev/null || true
   docker rm -f -v "$box" "$stage" >/dev/null 2>&1 || true
   docker volume rm -f "$vol" >/dev/null 2>&1 || true
   rm -rf "$work" 2>/dev/null || true
@@ -22,7 +27,7 @@ cleanup() {
   done
   docker image prune -f >/dev/null 2>&1 || true
 }
-[ -n "${POWERCUT_KEEP:-}" ] || trap cleanup EXIT
+[ -n "${POWERCUT_KEEP:-}" ] || { trap cleanup EXIT; trap 'exit 143' TERM INT; }
 mkdir -p "$work/iso" "$work/payload-pub"
 bash "$repo/ci/upgrade-path/fetch-baseline.sh" previous "$work/iso/baseline.iso"
 . "$work/iso/baseline.iso.env"
@@ -48,8 +53,4 @@ docker rm -f "$stage" >/dev/null
 rc=0
 docker run --name "$box" --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN --cpus 4 --memory 8g --memory-swap 8g \
   -v "$vol":/w pc-qemu:ci bash /w/src/ci/powercut/nightly-box.sh "$INIT_MODE" "$fs" || rc=$?
-# the evidence (small files only) back to the job, for the log and the artifact
-mkdir -p "${POWERCUT_EVIDENCE:-$PWD/powercut-evidence}"
-docker cp "$box:/w/out/." "${POWERCUT_EVIDENCE:-$PWD/powercut-evidence}/" >/dev/null 2>&1 || true
-find "${POWERCUT_EVIDENCE:-$PWD/powercut-evidence}" -type f \( -name '*.raw' -o -name '*.qcow2' -o -name '*.img' -o -size +20M \) -delete 2>/dev/null || true
 exit $rc
