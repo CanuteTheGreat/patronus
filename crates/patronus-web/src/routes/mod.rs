@@ -850,6 +850,9 @@ mod store_busy_tests;
 mod dashboard_tests;
 
 #[cfg(test)]
+mod db_budget_tests;
+
+#[cfg(test)]
 mod lane_fh_tests;
 
 #[cfg(test)]

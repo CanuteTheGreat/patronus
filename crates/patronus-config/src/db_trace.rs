@@ -89,21 +89,53 @@ fn take(key: usize) {
     );
 }
 
-/// Install the hooks on `opts` when tracing is enabled; otherwise return it unchanged.
+tokio::task_local! {
+    static COUNTER: std::sync::Arc<std::sync::atomic::AtomicU32>;
+}
+
+/// Runs `fut` and returns its output with the number of pool connections it took (each acquire,
+/// including a new connection). Only acquisitions made on the same task count, which is what a
+/// request through the router is. Used by tests that pin a page's budget.
+pub async fn count_acquisitions<F: std::future::Future>(fut: F) -> (F::Output, u32) {
+    let c = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let out = COUNTER.scope(c.clone(), fut).await;
+    (out, c.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+fn count_one() {
+    let _ = COUNTER.try_with(|c| c.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+}
+
+/// Install the hooks on `opts`: always the per-task acquisition counter (one atomic add), and the
+/// holder trace when `PATRONUS_DB_TRACE` is set.
 pub fn install(opts: Opts, max_connections: u32) -> Opts {
     if !enabled() {
-        return opts;
+        return opts
+            .after_connect(|_, _| {
+                Box::pin(async move {
+                    count_one();
+                    Ok(())
+                })
+            })
+            .before_acquire(|_, _| {
+                Box::pin(async move {
+                    count_one();
+                    Ok(true)
+                })
+            });
     }
     spawn_watchdog(max_connections as usize);
     opts.acquire_slow_threshold(Duration::from_millis(250))
         .after_connect(|c, _| {
             Box::pin(async move {
+                count_one();
                 take(key_of(c).await);
                 Ok(())
             })
         })
         .before_acquire(|c, _| {
             Box::pin(async move {
+                count_one();
                 take(key_of(c).await);
                 Ok(true)
             })

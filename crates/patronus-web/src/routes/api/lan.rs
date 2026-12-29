@@ -243,14 +243,13 @@ mod dhcp_routes {
                     .join(", ")
             })
             .unwrap_or_default();
+        let (backend, ra_backend) = patronus_network::dhcp::backend_settings(s)
+            .await
+            .unwrap_or_default();
         let t = DhcpTemplate {
             page: "dhcp",
-            backend: patronus_network::lan::setting_or(s, "dhcp.backend", "auto")
-                .await
-                .unwrap_or_default(),
-            ra_backend: patronus_network::lan::setting_or(s, "dhcp.ra_backend", "auto")
-                .await
-                .unwrap_or_default(),
+            backend,
+            ra_backend,
             backend_effective: status["backend"].as_str().unwrap_or("?").into(),
             ra_effective: status["ra_backend"].as_str().unwrap_or("?").into(),
             available,

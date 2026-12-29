@@ -415,10 +415,11 @@ mod dhcp_impl {
     impl LanManager {
         pub async fn dhcp_overview(&self) -> anyhow::Result<Value> {
             let s = &*self.store;
+            let (backend, ra_backend) = dhcp::backend_settings(s).await.map_err(e)?;
             Ok(serde_json::json!({
                 "settings": {
-                    "backend": lan::setting_or(s, "dhcp.backend", "auto").await.map_err(e)?,
-                    "ra_backend": lan::setting_or(s, "dhcp.ra_backend", "auto").await.map_err(e)?,
+                    "backend": backend,
+                    "ra_backend": ra_backend,
                 },
                 "pools": dhcp::list_pools(s).await.map_err(e)?,
                 "dhcp6": dhcp6::list(s).await.map_err(e)?,

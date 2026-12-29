@@ -94,14 +94,20 @@ pub fn is_held(name: &str) -> bool {
 
 /// Is this node a passive HA standby?
 pub async fn passive(store: &ConfigStore) -> bool {
-    if v2_on(store).await {
+    // one statement for both keys (it was two pool connections)
+    match mode_and_v2(store).await {
         // warm standby: nothing is "passive"; the owner-only publishers are checked per applier by `held_for`
-        return false;
+        Ok((_, true)) => false,
+        Ok((Some(v), false)) => v.trim() == PASSIVE,
+        _ => false,
     }
-    matches!(
-        lan::get_setting(store, KEY).await,
-        Ok(Some(v)) if v.trim() == PASSIVE
-    )
+}
+
+/// `ha.standby` and whether `ha.v2` is on, read in one statement.
+async fn mode_and_v2(store: &ConfigStore) -> Result<(Option<String>, bool)> {
+    let v = lan::get_settings_many(store, &[KEY.to_string(), "ha.v2".to_string()]).await?;
+    let v2 = cfg!(feature = "ha") && v[1].as_deref().is_some_and(lan::flag);
+    Ok((v[0].clone(), v2))
 }
 
 #[cfg(not(feature = "ha"))]
@@ -198,21 +204,14 @@ pub fn v2_is_master(env: &LanEnv) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(feature = "ha")]
-async fn v2_on(store: &ConfigStore) -> bool {
-    crate::ha_v2::enabled(store).await
-}
-#[cfg(not(feature = "ha"))]
-async fn v2_on(_store: &ConfigStore) -> bool {
-    false
-}
-
 pub async fn held_for(store: &ConfigStore, name: &str) -> bool {
-    if v2_on(store).await {
+    let mode = match mode_and_v2(store).await {
         // the old modes (`passive`, `vrrp`) belong to the old controller; with v2 on they are ignored
-        return v2_held(name, v2_is_master(&LanEnv::system()));
-    }
-    match lan::get_setting(store, KEY).await {
+        Ok((_, true)) => return v2_held(name, v2_is_master(&LanEnv::system())),
+        Ok((m, false)) => Ok(m),
+        Err(e) => Err(e),
+    };
+    match mode {
         Err(_) => true,
         Ok(Some(mode)) if mode.trim() == VRRP => {
             name != "ha" && !owns_vips(store, &LanEnv::system()).await

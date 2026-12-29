@@ -432,6 +432,23 @@ pub async fn state_get(store: &ConfigStore, key: &str) -> Result<Option<String>>
     Ok(r.map(|r| r.get(0)))
 }
 
+/// Several state values in ONE statement (one pool connection instead of one per key), in the order of `keys`.
+pub async fn state_get_many(store: &ConfigStore, keys: &[&str]) -> Result<Vec<Option<String>>> {
+    let marks = vec!["?"; keys.len()].join(",");
+    let sql = format!("SELECT key, value FROM ha_sync_state WHERE key IN ({marks})");
+    let mut q = sqlx::query(&sql);
+    for k in keys {
+        q = q.bind(*k);
+    }
+    let rows = q
+        .fetch_all(store.pool()?)
+        .await
+        .map_err(db_err("read sync state"))?;
+    let found: std::collections::HashMap<String, String> =
+        rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+    Ok(keys.iter().map(|k| found.get(*k).cloned()).collect())
+}
+
 pub async fn state_set(store: &ConfigStore, key: &str, value: &str) -> Result<()> {
     sqlx::query(
         "INSERT INTO ha_sync_state (key, value, updated_at) VALUES (?,?,?)
@@ -460,10 +477,16 @@ pub async fn end_applying(store: &ConfigStore) -> Result<()> {
 }
 
 pub async fn applying(store: &ConfigStore) -> Result<bool> {
-    Ok(state_get(store, "applying")
-        .await?
-        .and_then(|v| v.parse::<i64>().ok())
-        .is_some_and(|t| now() - t < APPLYING_MAX_S))
+    Ok(applying_in(state_get(store, "applying").await?.as_deref()))
+}
+
+fn applying_in(v: Option<&str>) -> bool {
+    v.and_then(|v| v.parse::<i64>().ok())
+        .is_some_and(|t| now() - t < APPLYING_MAX_S)
+}
+
+fn parsed<T: serde::de::DeserializeOwned>(v: &Option<String>) -> Option<T> {
+    v.as_deref().and_then(|v| serde_json::from_str(v).ok())
 }
 
 pub async fn state_clear(store: &ConfigStore, key: &str) -> Result<()> {
@@ -761,17 +784,27 @@ pub async fn last_selftest(store: &ConfigStore) -> Result<Option<SelfTest>> {
 
 /// What the HA page of either node shows about v2 sync.
 pub async fn v2_status(store: &ConfigStore) -> Result<Value> {
-    let gen: i64 = state_get(store, "generation")
-        .await?
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let peer: Option<Value> = state_get(store, "peer_selftest")
-        .await?
-        .and_then(|v| serde_json::from_str(&v).ok());
-    let source_hash = state_get(store, "source_hash").await?;
-    let applied = applied(store).await?;
-    let selftest = last_selftest(store).await?;
-    let applying = applying(store).await?;
+    // one statement for all seven state keys (it was one pool connection each)
+    let v = state_get_many(
+        store,
+        &[
+            "generation",
+            "peer_selftest",
+            "source_hash",
+            "applied",
+            "selftest",
+            "applying",
+            "paused",
+        ],
+    )
+    .await?;
+    let gen: i64 = v[0].as_deref().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let peer: Option<Value> = parsed(&v[1]);
+    let source_hash = v[2].clone();
+    let applied: Option<Applied> = parsed(&v[3]);
+    let selftest: Option<SelfTest> = parsed(&v[4]);
+    let applying = applying_in(v[5].as_deref());
+    let paused: Option<Paused> = parsed(&v[6]);
     Ok(json!({
         "source_generation": gen,
         "source_hash": source_hash,
@@ -781,7 +814,7 @@ pub async fn v2_status(store: &ConfigStore) -> Result<Value> {
         "selftest_state": if applying { "pending" } else { selftest_state(applied.as_ref(), selftest.as_ref()) },
         "peer_selftest": peer,
         "peer_selftest_state": peer_selftest_state(peer.as_ref(), gen, source_hash.as_deref()),
-        "paused": paused(store).await?,
+        "paused": paused,
     }))
 }
 

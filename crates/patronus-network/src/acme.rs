@@ -119,9 +119,12 @@ const SK: &[(&str, &str)] = &[
 ];
 
 pub async fn settings(store: &ConfigStore) -> Result<AcmeSettings> {
+    // one statement for all keys (a statement per key took one pool connection each)
+    let keys: Vec<&str> = SK.iter().map(|(_, k)| *k).collect();
+    let vals = store.load_system_configs(&keys).await?;
     let mut m = std::collections::HashMap::new();
-    for (n, k) in SK {
-        if let Some(v) = store.load_system_config(k).await? {
+    for ((n, _), v) in SK.iter().zip(vals) {
+        if let Some(v) = v {
             m.insert(*n, v);
         }
     }

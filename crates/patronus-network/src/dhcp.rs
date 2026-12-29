@@ -520,25 +520,47 @@ pub fn available(env: &LanEnv) -> BTreeMap<&'static str, bool> {
     ])
 }
 
-pub async fn backend(store: &ConfigStore, env: &LanEnv) -> Result<Backend> {
-    let want = lan::setting_or(store, "dhcp.backend", "auto").await?;
-    Ok(match want.as_str() {
+/// `dhcp.backend` and `dhcp.ra_backend` (each `auto` when unset or blank) in one statement.
+pub async fn backend_settings(store: &ConfigStore) -> Result<(String, String)> {
+    let v = lan::get_settings_many(
+        store,
+        &["dhcp.backend".to_string(), "dhcp.ra_backend".to_string()],
+    )
+    .await?;
+    let pick = |x: &Option<String>| match x {
+        Some(x) if !x.trim().is_empty() => x.clone(),
+        _ => "auto".to_string(),
+    };
+    Ok((pick(&v[0]), pick(&v[1])))
+}
+
+fn backend_for(want: &str, env: &LanEnv) -> Backend {
+    match want {
         "kea" => Backend::Kea,
         "dnsmasq" => Backend::Dnsmasq,
         _ if env.has_binary(KEA4_BIN) => Backend::Kea,
         _ => Backend::Dnsmasq,
-    })
+    }
 }
 
-pub async fn ra_backend(store: &ConfigStore, env: &LanEnv, b: Backend) -> Result<RaBackend> {
-    let want = lan::setting_or(store, "dhcp.ra_backend", "auto").await?;
-    Ok(match want.as_str() {
+fn ra_backend_for(want: &str, env: &LanEnv, b: Backend) -> RaBackend {
+    match want {
         "radvd" => RaBackend::Radvd,
         "dnsmasq" => RaBackend::Dnsmasq,
         _ if b == Backend::Dnsmasq && env.has_binary(lan::DNSMASQ_BIN) => RaBackend::Dnsmasq,
         _ if env.has_binary(ra::RADVD_BIN) => RaBackend::Radvd,
         _ => RaBackend::Dnsmasq,
-    })
+    }
+}
+
+pub async fn backend(store: &ConfigStore, env: &LanEnv) -> Result<Backend> {
+    let want = lan::setting_or(store, "dhcp.backend", "auto").await?;
+    Ok(backend_for(&want, env))
+}
+
+pub async fn ra_backend(store: &ConfigStore, env: &LanEnv, b: Backend) -> Result<RaBackend> {
+    let want = lan::setting_or(store, "dhcp.ra_backend", "auto").await?;
+    Ok(ra_backend_for(&want, env, b))
 }
 
 pub fn check_backend_setting(v: &str, allowed: &[&str]) -> Result<String> {
@@ -1337,8 +1359,9 @@ impl DhcpApplier {
 
     /// Status for the UI: backend, daemons, leases.
     pub async fn status_value(&self, store: &ConfigStore) -> Result<Value> {
-        let b = backend(store, &self.env).await?;
-        let rb = ra_backend(store, &self.env, b).await?;
+        let (want_b, want_rb) = backend_settings(store).await?;
+        let b = backend_for(&want_b, &self.env);
+        let rb = ra_backend_for(&want_rb, &self.env, b);
         let svcs: BTreeMap<&str, bool> = ["kea-dhcp4", "kea-dhcp6", "radvd", "dnsmasq"]
             .into_iter()
             .map(|s| (s, self.env.services.is_running(s)))
