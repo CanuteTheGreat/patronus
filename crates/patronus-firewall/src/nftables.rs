@@ -842,7 +842,13 @@ pub fn render_nat_rule(rule: &NatRule, aliases: &AliasMap, ctx: &NatContext) -> 
         } => {
             let fam = fam_of(to_address);
             families(&[&src, &dst], Some(fam), what)?;
-            if to_port.is_some() && !matches!(rule.dport, None | Some(PortSpec::Single(_))) {
+            // 1-65535 is "any port": every tcp/udp port goes to the one target port
+            if to_port.is_some()
+                && !matches!(
+                    rule.dport,
+                    None | Some(PortSpec::Single(_)) | Some(PortSpec::Range(1, 65535))
+                )
+            {
                 return Err(Error::Firewall(
                     "Invalid port forward: a target port needs a single external port (a range or \
                      list is forwarded to the same ports)"
@@ -1398,6 +1404,29 @@ mod render_contract_tests {
             npt_prefix("2001:db8:1::/64").unwrap(),
             ("2001:db8:1::".parse().unwrap(), 64)
         );
+    }
+
+    /// An "any external port -> local port N" forward (OPNsense export) is the range 1-65535 with a target port.
+    #[test]
+    fn any_port_forward_with_a_target_port_renders_and_other_ranges_stay_refused() {
+        let mut r = NatRule::new(
+            "web".into(),
+            NatType::Dnat {
+                to_address: "10.20.0.10".parse().unwrap(),
+                to_port: Some(80),
+            },
+        );
+        r.protocol = Some(Protocol::Tcp);
+        r.interface_in = Some("eth0".into());
+        r.dport = Some(PortSpec::Range(1, 65535));
+        let l = render_nat_rule(&r, &none(), &NatContext::default()).unwrap();
+        assert!(
+            l.prerouting[0].contains("tcp dport 1-65535 dnat to 10.20.0.10:80"),
+            "{:?}",
+            l.prerouting
+        );
+        r.dport = Some(PortSpec::Range(8000, 8010));
+        assert!(render_nat_rule(&r, &none(), &NatContext::default()).is_err());
     }
 
     #[test]

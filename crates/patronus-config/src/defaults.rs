@@ -85,6 +85,22 @@ pub fn parse_mgmt_only(v: Option<&str>) -> bool {
     )
 }
 
+/// `system_config` key of the IPv6 allow setting (pfSense "Allow IPv6", SY-038): on (the default)
+/// leaves IPv6 to the rules, off drops every IPv6 packet except on loopback.
+pub const IPV6_ALLOW_KEY: &str = "firewall.ipv6_allow";
+
+/// [`IPV6_ALLOW_KEY`]: on unless it is set to `0` / `false` / `off` / `no`.
+pub async fn ipv6_allow(store: &ConfigStore) -> bool {
+    parse_mgmt_only(
+        store
+            .load_system_config(IPV6_ALLOW_KEY)
+            .await
+            .ok()
+            .flatten()
+            .as_deref(),
+    )
+}
+
 /// `system_config` key of the managed SSH server's port (lane H/L3).
 pub const SSH_PORT_KEY: &str = "ssh.port";
 

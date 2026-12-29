@@ -728,6 +728,35 @@ pub async fn set_mgmt_only(State(state): State<AppState>, Json(b): Json<MgmtOnly
     }
 }
 
+/// GET /api/firewall/ipv6  {"enabled": bool}
+pub async fn get_ipv6(State(state): State<AppState>) -> Response {
+    Json(serde_json::json!({ "enabled": state.firewall.ipv6_allow().await })).into_response()
+}
+
+/// PUT /api/firewall/ipv6  {"enabled": true|false}: off = no IPv6 traffic passes. An admin who is
+/// connected over IPv6 cannot switch it off (the answer would never arrive): use IPv4 or the console.
+pub async fn set_ipv6(
+    State(state): State<AppState>,
+    connect_info: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
+    Json(b): Json<MgmtOnlyBody>,
+) -> Response {
+    let peer = connect_info.map(|axum::extract::ConnectInfo(a)| a.ip());
+    if !b.enabled && patronus_firewall::ipv6::cuts_this_admin(peer) {
+        return (
+            axum::http::StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": "you are connected over IPv6: switching IPv6 off would cut this session; \
+                          connect over IPv4 (or the console) to switch it off"
+            })),
+        )
+            .into_response();
+    }
+    match state.firewall.set_ipv6_allow(b.enabled).await {
+        Ok(_) => ok("IPv6 setting updated"),
+        Err(e) => err("Failed to change the IPv6 setting", e),
+    }
+}
+
 /// GET /api/firewall/aliases
 pub async fn list_aliases(State(state): State<AppState>) -> Response {
     match state.firewall.list_alias_objects().await {
@@ -1251,6 +1280,7 @@ pub fn router() -> axum::Router<AppState> {
             get(get_outbound).put(set_outbound),
         )
         .route("/firewall/mgmt-only", get(get_mgmt_only).put(set_mgmt_only))
+        .route("/firewall/ipv6", get(get_ipv6).put(set_ipv6))
         .route(
             "/firewall/nat/:id",
             get(get_nat_rule)

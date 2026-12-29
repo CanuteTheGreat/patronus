@@ -1085,6 +1085,30 @@ impl FirewallManager {
         Ok(())
     }
 
+    /// `firewall.ipv6_allow` (SY-038): off = no IPv6 packet passes (loopback excepted). Default on.
+    pub async fn ipv6_allow(&self) -> bool {
+        patronus_config::defaults::ipv6_allow(&self.store).await
+    }
+
+    pub async fn set_ipv6_allow(&self, on: bool) -> anyhow::Result<()> {
+        use patronus_config::defaults::IPV6_ALLOW_KEY;
+        let _g = self.edit.lock().await;
+        let old = self.ipv6_allow().await;
+        let txt = |b: bool| if b { "true" } else { "false" };
+        self.snapshot(format!("set allow IPv6 {}", txt(on))).await?;
+        self.store
+            .save_system_config(IPV6_ALLOW_KEY, txt(on))
+            .await
+            .map_err(Self::e)?;
+        if let Err(e) = self.push().await {
+            let _ = self.store.save_system_config(IPV6_ALLOW_KEY, txt(old)).await;
+            return Err(e);
+        }
+        self.audit("update", "ipv6_allow", txt(on), serde_json::Value::Null)
+            .await;
+        Ok(())
+    }
+
     pub async fn set_outbound_mode(&self, mode: &str) -> anyhow::Result<()> {
         let mode = OutboundNatMode::parse(mode).map_err(Self::e)?;
         let _g = self.edit.lock().await;

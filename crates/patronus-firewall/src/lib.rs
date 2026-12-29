@@ -14,6 +14,7 @@ pub mod ha_rules;
 pub mod hardening;
 pub mod hits;
 pub mod ifgroups;
+pub mod ipv6;
 pub mod nftables;
 pub mod rules;
 pub mod schedule;

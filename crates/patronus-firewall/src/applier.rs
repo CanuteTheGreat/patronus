@@ -745,6 +745,12 @@ impl FirewallApplier {
                 ));
             }
         }
+        // IPv6 allow setting: own table in the same transaction (IPv4 is never touched)
+        let v6 = patronus_config::defaults::ipv6_allow(store).await;
+        script.push_str(&crate::ipv6::script(v6));
+        if !v6 {
+            report.applied("IPv6 not allowed: every IPv6 packet but loopback is dropped".to_string());
+        }
         Ok(Rendered { script, report })
     }
 }
@@ -986,6 +992,9 @@ impl FirewallApplier {
             }
         }
         script.push_str(&echo_default_script());
+        script.push_str(&crate::ipv6::script(
+            patronus_config::defaults::ipv6_allow(store).await,
+        ));
         script
     }
 }
@@ -2533,6 +2542,30 @@ mod tests {
             !l.contains("forward iifname") && !l.contains("masquerade"),
             "{l}"
         );
+    }
+
+    /// SY-038: the IPv6 allow setting reaches the normal and the lockdown ruleset; on removes the table again.
+    #[tokio::test]
+    async fn ipv6_allow_setting_renders_its_own_table_in_both_rulesets() {
+        let s = seeded(&["eth0"], &["eth1"]).await;
+        let on = FirewallApplier.render_script(&s, false).await.unwrap();
+        assert!(!on.script.contains("hook input priority -30"));
+        assert!(on.script.contains("delete table inet patronus_v6"));
+        s.save_system_config(patronus_config::defaults::IPV6_ALLOW_KEY, "false")
+            .await
+            .unwrap();
+        let off = FirewallApplier.render_script(&s, false).await.unwrap();
+        assert!(off.script.contains("meta nfproto ipv6 counter drop"), "{}", off.script);
+        assert!(off.report.applied.iter().any(|l| l.contains("IPv6 not allowed")));
+        assert!(FirewallApplier
+            .render_lockdown(&s)
+            .await
+            .contains("meta nfproto ipv6 counter drop"));
+        s.save_system_config(patronus_config::defaults::IPV6_ALLOW_KEY, "true")
+            .await
+            .unwrap();
+        let back = FirewallApplier.render_script(&s, false).await.unwrap();
+        assert!(!back.script.contains("meta nfproto ipv6 counter drop"));
     }
 
     async fn put_setting(s: &ConfigStore, k: &str, v: &str) {

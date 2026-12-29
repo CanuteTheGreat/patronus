@@ -1432,6 +1432,25 @@ fn nat(cx: &mut Cx) {
             continue;
         }
         let refl = matches!(r.t("natreflection"), Some("enable") | Some("purenat"));
+        // A forward with NO external port ("any port" -> local port N, what OPNsense exports for a
+        // web forward) means every tcp/udp port goes to N: the same as the explicit range 1-65535.
+        // Without tcp/udp (protocol any, icmp) a port cannot be rendered at all: the rule is kept
+        // switched off, with the reason, instead of being dropped or widened.
+        let any_port = dport.is_none() && to_port.is_some();
+        let l4_only = protos
+            .iter()
+            .all(|p| matches!(p, Some(Protocol::Tcp | Protocol::Udp)));
+        let dport = if any_port && l4_only {
+            Some(PortSpec::Range(1, 65535))
+        } else {
+            dport
+        };
+        let park = any_port && !l4_only;
+        if park {
+            cx.x.base.notes.push(format!(
+                "port forward '{name}': it has no external port and its protocol is not tcp or udp, so a local port cannot be applied to it; imported SWITCHED OFF, set the protocol and the external port, then enable it"
+            ));
+        }
         for p in &protos {
             let label = p.as_ref().map(|p| format!(" ({p})")).unwrap_or_default();
             let mut n = NatRule::new(
@@ -1445,14 +1464,26 @@ fn nat(cx: &mut Cx) {
                     to_port,
                 },
             );
-            n.enabled = !r.on("disabled");
+            n.enabled = !r.on("disabled") && !park;
             n.protocol = p.clone();
             n.dport = dport.clone();
             n.interface_in = Some(ifn.spec.clone());
             n.source = source.clone();
             n.destination = destination.clone();
             n.reflection = refl;
-            n.comment = Some(format!("imported from {} config.xml", cx.flavor.name()));
+            n.comment = Some(if park {
+                format!(
+                    "imported from {} config.xml, switched off: no external port and not tcp/udp",
+                    cx.flavor.name()
+                )
+            } else if any_port {
+                format!(
+                    "imported from {} config.xml (any external port -> local port)",
+                    cx.flavor.name()
+                )
+            } else {
+                format!("imported from {} config.xml", cx.flavor.name())
+            });
             cx.x.base.nat_rules.push(n);
         }
         cx.imported("port forwards", 1);
@@ -2134,6 +2165,49 @@ mod tests {
                 && text.contains("skipped (")
                 && text.contains("firewall rules")
         );
+    }
+
+    /// The OPNsense sample forward has no external port ("any" -> local port 80): imported with the same meaning.
+    #[test]
+    fn opnsense_forward_without_an_external_port_is_every_port_to_the_local_port() {
+        let p = opn_plan();
+        let f: Vec<&NatRule> = p
+            .base
+            .nat_rules
+            .iter()
+            .filter(|n| matches!(n.nat_type, NatType::Dnat { .. }))
+            .collect();
+        assert_eq!(f.len(), 1, "{:?}", p.skipped);
+        assert!(f[0].enabled);
+        assert_eq!(f[0].dport, Some(PortSpec::Range(1, 65535)));
+        assert!(matches!(
+            f[0].nat_type,
+            NatType::Dnat { to_port: Some(80), .. }
+        ));
+        assert!(p.skipped.iter().all(|s| s.0 != "port forwards"));
+    }
+
+    /// Without tcp/udp the local port cannot be applied: kept, switched off, with a note.
+    #[test]
+    fn forward_without_port_and_without_tcp_udp_is_imported_switched_off_with_a_note() {
+        let xml = OPN.replacen("<protocol>tcp</protocol>", "<protocol>any</protocol>", 1);
+        assert_ne!(xml, OPN);
+        let root = parse_xml(&xml).unwrap();
+        let p = build_plan(
+            &root,
+            Flavor::Opnsense,
+            &maps(&[("wan", "eth0"), ("lan", "eth1")]),
+        )
+        .unwrap();
+        let f: Vec<&NatRule> = p
+            .base
+            .nat_rules
+            .iter()
+            .filter(|n| matches!(n.nat_type, NatType::Dnat { .. }))
+            .collect();
+        assert_eq!(f.len(), 1, "{:?}", p.skipped);
+        assert!(!f[0].enabled);
+        assert!(p.base.notes.iter().any(|n| n.contains("SWITCHED OFF")));
     }
 
     #[test]
