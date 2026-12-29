@@ -380,6 +380,13 @@ that are not finished are listed separately under
   the card's fixed features and unknown names are refused, one failing feature
   does not stop the others, and the setting is applied at boot and again after
   a driver reset. [C2850]
+- IPv6 allow: a setting (`/api/firewall/ipv6`) that, when off, drops every IPv6
+  packet except loopback in a table of its own inside the same transaction as the
+  rules, so IPv4 and the admin's session are not touched; an admin connected
+  over IPv6 cannot switch it off. [C2860]
+- config.xml import of an OPNsense port forward without an external port: every
+  tcp/udp port goes to the local port, or the rule is imported switched off
+  with a note when the protocol is not tcp/udp. [C2861]
 - Updates and power: the System page checks and applies updates through
   Portage as background jobs, and reboots or powers off the box. [C41]
 - Syslog (USE=syslog): forward the system log to remote collectors (UDP or

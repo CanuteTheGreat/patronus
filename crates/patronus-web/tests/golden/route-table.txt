@@ -92,6 +92,7 @@
 /api/firewall/interface-groups	GET,POST
 /api/firewall/interface-groups/:name	GET,DELETE,PUT
 /api/firewall/interfaces	GET
+/api/firewall/ipv6	GET,PUT
 /api/firewall/logs	GET,DELETE
 /api/firewall/logs/default-deny	GET,PUT
 /api/firewall/logs/stats	GET

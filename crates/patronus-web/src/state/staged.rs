@@ -74,6 +74,7 @@ pub fn label(method: &str, path: &str, body: &str) -> String {
         "aliases" => "alias",
         "schedules" => "schedule",
         "mgmt-only" => "management-network-only setting",
+        "ipv6" => "IPv6 allow setting",
         "wan-guard" => "WAN guard setting",
         "hardening" => "hardening setting",
         "geoip" => "country blocking",
