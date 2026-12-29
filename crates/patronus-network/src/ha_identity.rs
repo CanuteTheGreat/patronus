@@ -535,9 +535,53 @@ pub fn guard_nft_keeping(vrid: u8, keep: &[String]) -> String {
     t
 }
 
-/// Is keepalived (main and VRRP child) running now? Then a restart of this unit must not change who the master is.
+/// Pure: `(comm, state, ppid)` out of the text of `/proc/PID/stat` (`pid (comm) S ppid ...`; the name may hold spaces and brackets,
+/// so it is cut at the LAST `)`).
+pub fn parse_stat(stat: &str) -> Option<(String, char, i32)> {
+    let (l, r) = (stat.find('(')?, stat.rfind(')')?);
+    if r < l {
+        return None;
+    }
+    let mut rest = stat[r + 1..].split_whitespace();
+    let state = rest.next()?.chars().next()?;
+    let ppid = rest.next()?.parse().ok()?;
+    Some((stat[l + 1..r].to_string(), state, ppid))
+}
+
+/// Is keepalived (main process and its VRRP child) running, judged by what the processes ARE and not by what a pid file says?
+/// A pid file survives `kill -9`, a crash and a reboot of the service, and its number can belong to another program by now. A
+/// member whose keepalived is gone must start as BACKUP with the gate closed (a kept `want=1` could let it own the WAN next to its
+/// partner), so "running" needs all of: both pid files name live (not zombie) processes whose program is `keepalived`, and the
+/// VRRP process is a child of the main one. `proc` is `/proc` (a directory of the same shape in the tests).
+pub fn keepalived_running_in(
+    proc: &std::path::Path,
+    main_pid_file: &str,
+    vrrp_pid_file: &str,
+) -> bool {
+    let pid_of = |f: &str| {
+        std::fs::read_to_string(f)
+            .ok()
+            .and_then(|t| t.trim().parse::<i32>().ok())
+            .filter(|p| *p > 1)
+    };
+    let stat_of = |pid: i32| {
+        std::fs::read_to_string(proc.join(pid.to_string()).join("stat"))
+            .ok()
+            .and_then(|t| parse_stat(&t))
+            .filter(|(comm, st, _)| comm == "keepalived" && !matches!(st, 'Z' | 'X'))
+    };
+    let (Some(main), Some(vrrp)) = (pid_of(main_pid_file), pid_of(vrrp_pid_file)) else {
+        return false;
+    };
+    matches!((stat_of(main), stat_of(vrrp)), (Some(_), Some((_, _, ppid))) if ppid == main)
+}
+
 fn keepalived_running() -> bool {
-    pid_alive(KEEPALIVED_PID) && pid_alive(resolve_pid(KEEPALIVED_VRRP_PID, &VRRP_PID_FALLBACKS))
+    keepalived_running_in(
+        std::path::Path::new("/proc"),
+        KEEPALIVED_PID,
+        resolve_pid(KEEPALIVED_VRRP_PID, &VRRP_PID_FALLBACKS),
+    )
 }
 
 /// Install the pre-keepalived parts: sysctls, the egress filter, the guard (closed). Run before keepalived starts.
@@ -920,6 +964,62 @@ mod tests {
             n.contains("--restart-first"),
             "a changed MAC restarts the client"
         );
+    }
+
+    #[test]
+    fn keepalived_is_running_only_when_both_processes_are_keepalived_and_related() {
+        assert_eq!(
+            parse_stat("1234 (keepalived) S 1 1234 1234 0 -1 4194560"),
+            Some(("keepalived".into(), 'S', 1))
+        );
+        assert_eq!(
+            parse_stat("77 (a) b) Z 5 77"),
+            Some(("a) b".into(), 'Z', 5)),
+            "the name is cut at the last bracket"
+        );
+        assert_eq!(parse_stat("garbage"), None);
+        let d = std::env::temp_dir().join(format!("pha-proc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let proc = d.join("proc");
+        std::fs::create_dir_all(&proc).unwrap();
+        let put = |pid: i32, comm: &str, st: char, ppid: i32| {
+            let p = proc.join(pid.to_string());
+            std::fs::create_dir_all(&p).unwrap();
+            std::fs::write(
+                p.join("stat"),
+                format!("{pid} ({comm}) {st} {ppid} 1 1 0 -1 0"),
+            )
+            .unwrap();
+        };
+        let (mf, vf) = (d.join("ka.pid"), d.join("vrrp.pid"));
+        let (m, v) = (mf.to_str().unwrap(), vf.to_str().unwrap());
+        let up = || keepalived_running_in(&proc, m, v);
+        std::fs::write(&mf, "100\n").unwrap();
+        std::fs::write(&vf, "101\n").unwrap();
+        assert!(!up(), "pid files without processes");
+        put(100, "keepalived", 'S', 1);
+        assert!(!up(), "the child is gone (kill -9 of the child only)");
+        put(101, "keepalived", 'S', 100);
+        assert!(up(), "parent and its child");
+        std::fs::remove_dir_all(proc.join("100")).unwrap();
+        assert!(
+            !up(),
+            "the parent is gone (kill -9 of the parent only): the child is an orphan"
+        );
+        put(100, "keepalived", 'S', 1);
+        put(101, "keepalived", 'S', 1);
+        assert!(!up(), "a keepalived that is not the main one's child");
+        put(101, "keepalived", 'Z', 100);
+        assert!(!up(), "a zombie child");
+        put(101, "keepalived", 'S', 100);
+        put(100, "sleep", 'S', 1);
+        assert!(!up(), "the number now belongs to another program");
+        put(100, "keepalived", 'S', 1);
+        put(101, "nginx", 'S', 100);
+        assert!(!up(), "so does the child's");
+        std::fs::write(&vf, "garbage").unwrap();
+        assert!(!up(), "an unreadable pid file");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

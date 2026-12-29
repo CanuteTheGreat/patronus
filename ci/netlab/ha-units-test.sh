@@ -162,37 +162,85 @@ ok "patronus (the web UI) cannot read the gate secret or the identity conf"
 su -s /bin/sh patronus-ha -c 'cat /etc/patronus-ha/gate.secret' >/dev/null 2>&1 || fail "patronus-ha cannot read its own secret"
 ok "patronus-ha can"
 
-echo "=== 3b. an update restarts the identity unit on the ACTIVE router: it must stay the master"
-# keepalived is not part of this test: two sleeping processes with its pid files stand in for "keepalived is running"
-sleep 600 & KA_MAIN=$!
-sleep 600 & KA_VRRP=$!
-echo "$KA_MAIN" >/run/keepalived.pid
-echo "$KA_VRRP" >/run/keepalived_vrrp.pid
-nft add element inet patronus_ha_guard master '{ "hav4_51", "hav6_51" }'
-printf '1\n' >/run/patronus-ha/gate/want
-svc_stop patronus-ha-identity >/dev/null 2>&1 || fail "the identity unit did not stop for the restart"
-wait_for "the old identity process to be gone" 10 bash -c '! pgrep -f "^/usr/bin/patronus ha-identity run"'
-svc_start patronus-ha-identity >/dev/null 2>&1 || fail "the identity unit did not start again"
-wait_for "the identity unit to be back" 20 pgrep -f "^/usr/bin/patronus ha-identity run"
-# the guard is rebuilt by the new life of the unit: wait until the table was replaced and has its rules again
-wait_for "the guard table" 10 nft list chain inet patronus_ha_guard pre
-sleep 1
-sets=$(nft list set inet patronus_ha_guard master)
-[[ $sets == *hav4_51* && $sets == *hav6_51* ]] || { echo "$sets"; fail "the restart emptied the guard set of the active router"; }
-[[ $(cat /run/patronus-ha/gate/want) == 1 ]] || fail "the restart took the gate's want away from the active router"
-ok "restarted while keepalived runs: the guard set and the gate's want=1 are kept"
-# and a unit that starts WITHOUT keepalived (boot, crash, kill -9 of everything) starts as BACKUP, closed
-svc_stop patronus-ha-identity >/dev/null 2>&1 || fail "the identity unit did not stop"
-wait_for "the old identity process to be gone" 10 bash -c '! pgrep -f "^/usr/bin/patronus ha-identity run"'
-kill "$KA_MAIN" "$KA_VRRP" 2>/dev/null || true
-wait "$KA_MAIN" "$KA_VRRP" 2>/dev/null || true
-svc_start patronus-ha-identity >/dev/null 2>&1 || fail "the identity unit did not start"
-wait_for "the identity unit to be back" 20 pgrep -f "^/usr/bin/patronus ha-identity run"
-wait_for "the want file to be closed" 10 test "$(cat /run/patronus-ha/gate/want)" = 0
-sets=$(nft list set inet patronus_ha_guard master)
-[[ $sets != *hav4_51* ]] || { echo "$sets"; fail "a unit that starts without keepalived kept the master set"; }
-ok "started without keepalived: BACKUP, set empty, want=0"
-rm -f /run/keepalived.pid /run/keepalived_vrrp.pid
+echo "=== 3b. an update restarts the identity unit on the ACTIVE router: it must stay the master; without keepalived it must not"
+# keepalived itself is not part of this test. A stand-in has its shape: a main process and a VRRP child that is its child, both
+# running the program `keepalived` (a script named so, and a copy of sleep named so), with the two pid files. The unit judges by
+# the processes, not by the pid files.
+KA=/tmp/ka
+rm -rf $KA && mkdir -p $KA/c
+cp "$(command -v sleep)" $KA/c/keepalived
+cat >$KA/keepalived <<'KAEND'
+#!/bin/bash
+/tmp/ka/c/keepalived 600 &
+echo $! >/run/keepalived_vrrp.pid
+echo $$ >/run/keepalived.pid
+while :; do sleep 1; done
+KAEND
+chmod 755 $KA/keepalived
+ka_start() {
+    rm -f /run/keepalived.pid /run/keepalived_vrrp.pid
+    setsid $KA/keepalived >/dev/null 2>&1 &
+    wait_for "the stand-in keepalived pid files" 10 bash -c 'test -s /run/keepalived.pid && test -s /run/keepalived_vrrp.pid'
+    KA_MAIN=$(cat /run/keepalived.pid)
+    KA_VRRP=$(cat /run/keepalived_vrrp.pid)
+    [[ $(cat /proc/$KA_MAIN/comm) == keepalived && $(cat /proc/$KA_VRRP/comm) == keepalived ]] || fail "the stand-in is not named keepalived"
+}
+ka_kill() { kill -9 "$@" 2>/dev/null || true; for p in "$@"; do wait_for "process $p to be gone" 10 bash -c "! test -d /proc/$p || grep -q ') Z' /proc/$p/stat"; done; }
+ka_stop_all() { pkill -9 -x keepalived 2>/dev/null || true; pkill -9 -f "$KA/keepalived" 2>/dev/null || true; sleep 0.3; }
+unit_down() {
+    svc_stop patronus-ha-identity >/dev/null 2>&1 || fail "the identity unit did not stop"
+    wait_for "the identity process to be gone" 10 bash -c '! pgrep -f "^/usr/bin/patronus ha-identity run"'
+}
+unit_up() {
+    svc_start patronus-ha-identity >/dev/null 2>&1 || fail "the identity unit did not start"
+    wait_for "the identity unit to be back" 20 pgrep -f "^/usr/bin/patronus ha-identity run"
+    wait_for "the guard rules" 10 nft list chain inet patronus_ha_guard pre
+}
+# the member as the master left it: both interfaces in the guard's master set, want=1
+as_master() {
+    nft add element inet patronus_ha_guard master '{ "hav4_51", "hav6_51" }' 2>/dev/null || true
+    printf '1\n' >/run/patronus-ha/gate/want
+}
+want_is() { bash -c "[ \"\$(cat /run/patronus-ha/gate/want)\" = $1 ]"; }
+set_has_master() { local o; o=$(nft list set inet patronus_ha_guard master); [[ $o == *hav4_51* && $o == *hav6_51* ]]; }
+expect_kept() {
+    sleep 1
+    set_has_master || { nft list set inet patronus_ha_guard master; fail "$1: the restart emptied the guard set of the active router"; }
+    want_is 1 || fail "$1: the restart took the gate's want away from the active router"
+    ok "$1: restarted while keepalived runs: the guard set and want=1 are kept"
+}
+expect_closed() {
+    wait_for "$1: want=0" 10 want_is 0
+    local o; o=$(nft list set inet patronus_ha_guard master)
+    [[ $o != *hav4_51* ]] || { echo "$o"; fail "$1: a unit that starts without a running keepalived kept the master set"; }
+    ok "$1: started without a running keepalived: BACKUP, set empty, want=0"
+}
+
+# a) keepalived runs (main + its child): the restart keeps the master
+ka_start; as_master; unit_down; unit_up; expect_kept "running keepalived"
+# b) pid files left over, both processes gone (kill -9 of everything): BACKUP
+unit_down; ka_kill "$KA_MAIN" "$KA_VRRP"; as_master; ls /run/keepalived.pid /run/keepalived_vrrp.pid >/dev/null
+unit_up; expect_closed "pid files left over, processes gone"
+# c) kill -9 of the parent only (the child lives on as an orphan, the main pid file is stale)
+ka_stop_all; unit_down; ka_start; ka_kill "$KA_MAIN"; as_master
+[[ -d /proc/$KA_VRRP ]] || fail "test setup: the child died with the parent"
+unit_up; expect_closed "parent killed, child left"
+# d) kill -9 of the child only (the parent lives on)
+ka_stop_all; unit_down; ka_start; ka_kill "$KA_VRRP"; as_master
+[[ -d /proc/$KA_MAIN ]] || fail "test setup: the parent died with the child"
+unit_up; expect_closed "child killed, parent left"
+# e) the pid files name live processes of OTHER programs (a recycled pid)
+ka_stop_all; unit_down
+sleep 600 & O1=$!
+sleep 600 & O2=$!
+echo $O1 >/run/keepalived.pid; echo $O2 >/run/keepalived_vrrp.pid
+as_master; unit_up; expect_closed "pid files point at other programs"
+kill $O1 $O2 2>/dev/null || true; wait $O1 $O2 2>/dev/null || true
+# f) and the running one again: the case that must keep working
+ka_stop_all; unit_down; ka_start; as_master; unit_up; expect_kept "running keepalived (again)"
+unit_down; ka_stop_all
+rm -rf $KA /run/keepalived.pid /run/keepalived_vrrp.pid
+svc_start patronus-ha-identity >/dev/null 2>&1 || fail "the identity unit did not start for the rest of the test"
 
 echo "=== 4. stop under $INIT"
 svc_stop patronus-ha-link >/dev/null 2>&1 || fail "the sync unit did not stop under $INIT"
