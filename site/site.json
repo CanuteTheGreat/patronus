@@ -21,9 +21,9 @@
   "Hands-on audit of 2026-12-22 against pfSense and OPNsense functions: 697 compared, 179 work, 239 partial, 215 missing, 19 broken, 29 unproven, 16 not applicable. Details: what works today and what does not.",
   "Not in the published image: IPsec (strongSwan), OpenVPN and Suricata IDS/IPS. Their pages show errors until the packages are installed by hand.",
   "High availability: address failover works once keepalived is installed from the Packages page; established connections do not survive a WAN failover, and DNS did not answer on the shared address after a failover.",
-  "No certificate manager and no ACME client; remote syslog forwarding fails.",
+  "The audited image had no certificate manager and no ACME client, and remote syslog forwarding failed. The certificate manager and ACME client are in the code since (not re-tried by the audit); remote syslog forwarding is not re-tried either.",
   "No stable release yet (0.x versions only), and no release-to-release upgrade and rollback test of an installed appliance.",
-  "In progress, not merged: a security suite (managed IDS rule sets, DNS filtering catalog, brute-force bans, a LAN scan, CVE exposure of the router's own packages), captive portal, reverse proxy with ACME certificates.",
+  "In the code but not re-tried by the audit: IDS rule sets, DNS filtering catalog, reverse proxy, ACME certificates, reply routing for a second WAN. Not merged: brute-force bans, a LAN scan, CVE exposure of the router's own packages; the captive portal has no page.",
   "Secure Boot works on x86_64 and aarch64 after a one-time key enrollment, but it has only been tested in virtual machines, not on real hardware.",
   "aarch64 ISOs are tested under QEMU emulation; Wi-Fi is proven on simulated radios, and real radios depend on their drivers.",
   "The automated security audit in the repo is not an independent review."
