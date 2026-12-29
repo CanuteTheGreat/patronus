@@ -74,7 +74,9 @@ if [ "$HAVE_RSYSLOG" = 1 ]; then
   logger -p daemon.warning -t test-ident "flap one"
   logger -p user.err -t other-ident "boom two"
   logger -p daemon.info -t test-ident "just info three"
-  nl_wait 15 test -s "$MANAGED" || nl_fail "rsyslog wrote nothing to $MANAGED"
+  # wait for the LAST line of the three, not for a non-empty file: rsyslogd's own start-up messages make the file non-empty
+  # before it has read /dev/log (run 67472: the file held only rsyslogd's lines when the grep ran)
+  nl_wait 20 grep -E ' daemon\.info test-ident(\[[0-9]+\])?: just info three' "$MANAGED" || { cat "$MANAGED"; nl_fail "rsyslog did not write the logged lines to $MANAGED"; }
   grep -E ' daemon\.warning test-ident(\[[0-9]+\])?: flap one' "$MANAGED" >/dev/null || { cat "$MANAGED"; nl_fail "managed file has no facility.severity"; }
   nl_ok "managed file carries daemon.warning in the line"
 fi
@@ -131,7 +133,7 @@ PY
   kill "$SSE_PID" 2>/dev/null || true; wait "$SSE_PID" 2>/dev/null || true
   logger -p daemon.err -t test-live "missed while away A"
   logger -p daemon.err -t test-live "missed while away B"
-  sleep 1
+  nl_wait 15 grep -F 'missed while away B' "$MANAGED" || nl_fail "rsyslog did not write the lines logged while the stream was away"
   : > "$W/sse2"
   C curl -sk -N -m 8 -b "$NL_T/nl-jar" -H "Last-Event-ID: $LASTID" "$NL_UI/api/logs/system/stream?identifier=test-live" >"$W/sse2" 2>&1 || true
   grep -F 'missed while away A' "$W/sse2" >/dev/null && grep -F 'missed while away B' "$W/sse2" >/dev/null || { cat "$W/sse2"; nl_fail "resume lost lines"; }
@@ -144,7 +146,7 @@ PY
   logger -p daemon.notice -t patronus-boot "boot 11111111-2222-4333-8444-555555555555"   # a logger restart: same boot
   logger -p daemon.notice -t patronus-boot "boot 99999999-2222-4333-8444-555555555555"   # a new boot
   logger -p daemon.info -t sep-test "second boot line"
-  sleep 1
+  nl_wait 15 grep -F 'second boot line' "$MANAGED" || nl_fail "rsyslog did not write the boot-separator lines"
   nl_api GET "/logs/system?limit=50"
   [ "$(j 'len([e for e in d["entries"] if e["type"]=="boot" and (e["boot_id"] or "").startswith(("11111111","99999999"))])')" = 2 ] || nl_fail "boot separators: $(cat "$NL_OUT")"
   [ "$(j '[e["type"] for e in d["entries"]][-6:]')" = "['line', 'line', 'line', 'boot', 'line', 'line']" ] || nl_fail "separator placement / repeated id drew a separator: $(j '[e["type"] for e in d["entries"]]')"
