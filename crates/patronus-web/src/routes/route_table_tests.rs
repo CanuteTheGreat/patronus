@@ -24,9 +24,9 @@ fn table(router: &Router) -> String {
     let mut paths: Vec<(u32, String)> = Vec::new();
     let mut i = 0;
     let flush = |section: &str,
-                     endpoints: &mut std::collections::HashMap<u32, String>,
-                     paths: &mut Vec<(u32, String)>,
-                     sections: &mut Vec<(&'static str, Vec<String>)>| {
+                 endpoints: &mut std::collections::HashMap<u32, String>,
+                 paths: &mut Vec<(u32, String)>,
+                 sections: &mut Vec<(&'static str, Vec<String>)>| {
         let name: &'static str = match section {
             "path_router: PathRouter {" => "routes",
             "fallback_router: PathRouter {" => "fallback routes",
@@ -79,9 +79,10 @@ fn table(router: &Router) -> String {
             out.push('\n');
         }
     }
-    for l in lines.iter().filter(|l| {
-        l.starts_with("default_fallback:") || l.starts_with("catch_all_fallback:")
-    }) {
+    for l in lines
+        .iter()
+        .filter(|l| l.starts_with("default_fallback:") || l.starts_with("catch_all_fallback:"))
+    {
         out.push_str(&format!("{l}\n"));
     }
     out
@@ -125,7 +126,10 @@ async fn route_table_is_unchanged() {
     .unwrap();
     let ws = std::sync::Arc::new(crate::WsBroadcaster::new());
     let got = table(&super::build_router(state, ws));
-    assert!(got.lines().count() > 100, "route listing parse broke:\n{got}");
+    assert!(
+        got.lines().count() > 100,
+        "route listing parse broke:\n{got}"
+    );
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/route-table.txt");
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
         std::fs::write(path, &got).unwrap();
