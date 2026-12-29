@@ -2340,8 +2340,8 @@ over the read-only base. `/etc` is not in a layer (it is the overlay on `/data` 
 
 ### 14.3 Where it fetches, and what it trusts
 
-`PKG_SOURCES` in `/etc/patronus/pkg/pkg.conf`: `https://binhost.errant.solutions/<board>/<init>` first (answers on IPv6-only lines), the public mirror
-`https://github.com/CanuteTheGreat/ctg-binhost-mirror/releases/download/<board>-<init>` second. The device uses the first source that answers with an
+`PKG_SOURCES` in `/etc/patronus/pkg/pkg.conf`: `https://binhost.errant.solutions/<arch>/<board>` first (answers on IPv6-only lines), the public mirror
+`https://github.com/CanuteTheGreat/ctg-binhost-mirror/releases/download/<arch>-<board>` second. The device uses the first source that answers with an
 index that has a valid signature, is not older than the one it stored (`TIMESTAMP`), and is for this CHOST/ELIBC; otherwise the next one. It trusts the
 signature, never the host. Requests are bare `GET`s of published files: no login, no query string, no unit identity. A package is checked against the
 signed index (size, SHA1), then the signed `Manifest` (`gpgv`, every member's SHA512; an unlisted member is refused), then every path (only `/usr /bin

@@ -1,11 +1,11 @@
 #!/bin/sh
 # install-pkg ROOT BOARD CHOST LANE_TAG: the package updater (patronus-pkg) into an image root, with the binhost's public key and the
-# lane's two sources: https://binhost.errant.solutions/<board>/<init> first, the public GitHub mirror release <board>-<init> second.
+# lane's two sources: https://binhost.errant.solutions/<arch>/<board> first, the public GitHub mirror release <arch>-<board> second.
 # The world list and the list of what the base contains (`base-installed`, `contents/`) come from the lane's own packages at image
 # build (ci/embedded-common/pkg-world.sh); without them the updater refuses ("no world list") and changes nothing.
 set -eu
 common=$(dirname "$0")
-root=${1:?image root}; board=${2:?board}; chost=${3:?chost}; lane=${4:?lane tag such as ax1800-openrc}
+root=${1:?image root}; board=${2:?board}; chost=${3:?chost}; lane=${4:?lane tag such as arm64-ax1800}
 repo=$(cd "$common/../.." && pwd)
 install -d "$root/usr/libexec/patronus" "$root/usr/sbin" "$root/etc/patronus/pkg" "$root/usr/share/openpgp-keys" "$root/usr/share/patronus/pkg" "$root/var/lib/patronus/pkg"
 install -m755 "$common/patronus-pkg" "$root/usr/libexec/patronus/patronus-pkg"
@@ -13,11 +13,11 @@ install -m644 "$common/pkg-index.awk" "$root/usr/libexec/patronus/pkg-index.awk"
 ln -sf ../libexec/patronus/patronus-pkg "$root/usr/sbin/patronus-pkg"
 install -m644 "$repo/keys/ctg-binhost.asc" "$root/usr/share/openpgp-keys/ctg-binhost.asc"
 gpg --batch --quiet --dearmor < "$repo/keys/ctg-binhost.asc" > "$root/usr/share/openpgp-keys/ctg-binhost.gpg"; chmod 644 "$root/usr/share/openpgp-keys/ctg-binhost.gpg"
-dir=${lane%%-*}; init=${lane#*-}
+arch=${lane%%-*}; brd=${lane#*-}
 cat > "$root/etc/patronus/pkg/pkg.conf" <<CONF
 # patronus-pkg (docs/embedded-routers.md section 14). The device trusts the signature, never the host: the first source that answers
 # with a valid, not older index is used, otherwise the next. Plain GET, no login, nothing that identifies the unit.
-PKG_SOURCES="https://binhost.errant.solutions/$dir/$init https://github.com/CanuteTheGreat/ctg-binhost-mirror/releases/download/$lane"
+PKG_SOURCES="https://binhost.errant.solutions/$arch/$brd https://github.com/CanuteTheGreat/ctg-binhost-mirror/releases/download/$lane"
 PKG_CHOST=$chost
 PKG_ELIBC=musl
 CONF
