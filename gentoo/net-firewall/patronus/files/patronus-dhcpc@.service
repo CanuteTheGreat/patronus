@@ -5,7 +5,9 @@
 # and its generated config come from the Patronus config store; do not
 # enable this unit by hand (boot-time `patronus apply` starts it).
 Description=Patronus DHCP client on %i
-After=patronus-firewall.service
+# On an HA member the WAN gate (its closed egress table) must exist before the client can put a frame on the line: a provider binds
+# its lease to the first MAC it hears (a standby that speaks first at boot takes the binding). A gate that is not installed is ignored.
+After=patronus-firewall.service patronus-ha-gate.service
 
 [Service]
 Type=simple

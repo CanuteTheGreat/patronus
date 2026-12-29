@@ -23,6 +23,8 @@ const GATE_UNIT: &str = "patronus-ha-gate";
 const LINK_UNIT: &str = "patronus-ha-link";
 /// One `key=value` per line, read by `patronus ha-gate @FILE` (see `haidentity::run_gate`).
 pub const GATE_ARGS_FILE: &str = "/etc/patronus-ha/gate.args";
+/// this member's own (non-shared) WAN MAC, remembered while it carries the shared one as owner
+pub const OWN_MAC_FILE: &str = "/var/lib/patronus-ha/wan-own-mac";
 /// The pair's shared secret for beacon authentication (`ha.gate.secret`, the same on both members), mode 0600.
 pub const GATE_SECRET_FILE: &str = "/etc/patronus-ha/gate.secret";
 const GATE_CTL: &str = "/run/patronus-ha/gate";
@@ -260,12 +262,27 @@ pub struct GateSettings {
     pub wan: String,
     pub shared_mac: String,
     pub member_mac: String,
+    /// this member's own (non-shared) WAN MAC, restored when it is not the owner; `None` when the NIC only ever had the shared one
+    pub own_mac: Option<String>,
     pub own_lan: Option<Ipv4Addr>,
     pub peer_lan: Option<Ipv4Addr>,
     pub sync_local: Option<String>,
     pub sync_peer: Option<String>,
     pub collision_stagger: bool,
     pub secret: String,
+}
+
+/// Pure: this member's own WAN MAC (the one it has when it is NOT the owner): the NIC's current address unless that is the shared
+/// MAC (this member is the owner right now, or both NICs were given it), then the one remembered from before.
+pub fn own_wan_mac(current: &str, shared: &str, remembered: Option<&str>) -> Option<String> {
+    let cur = current.trim().to_ascii_lowercase();
+    let sh = shared.trim().to_ascii_lowercase();
+    if cur != sh {
+        return Some(cur);
+    }
+    remembered
+        .map(|r| r.trim().to_ascii_lowercase())
+        .filter(|r| !r.is_empty() && *r != sh)
 }
 
 /// Pure: the MAC the gate sends its beacons from. The NIC's own address, unless that is the shared MAC (then a locally administered
@@ -349,6 +366,7 @@ pub fn gate_settings(
         wan,
         shared_mac,
         member_mac,
+        own_mac: None,
         own_lan,
         peer_lan,
         sync_local,
@@ -393,6 +411,9 @@ pub fn gate_args(g: &GateSettings) -> String {
         format!("ctl={GATE_CTL}"),
         format!("state={GATE_STATE}"),
     ];
+    if let Some(m) = &g.own_mac {
+        o.push(format!("own_mac={m}"));
+    }
     if let (Some(l), Some(p)) = (&g.sync_local, &g.sync_peer) {
         o.push(format!("sync_local={l}"));
         o.push(format!("sync_peer={p}"));
@@ -566,21 +587,26 @@ impl Applier for HaV2Applier {
             own,
             peer_lan,
         ) {
-            Ok(Some(g)) => {
-                if let Some(nic) = member_mac.as_deref() {
-                    if !nic.eq_ignore_ascii_case(&g.shared_mac) {
-                        rep.warn(format!(
-                            "HA gate: the WAN port {} has the MAC {nic} but ha.gate.shared_mac is {}: the provider binds its lease to one MAC, so after a takeover the new owner's client uses a MAC the provider may ignore. Set the WAN interface's MAC field to {} on BOTH members.",
-                            g.wan, g.shared_mac, g.shared_mac
-                        ));
-                    }
-                }
+            Ok(Some(mut g)) => {
                 lan::ensure_dir(
                     &self.env,
                     "/var/lib/patronus-ha",
                     0o750,
                     Some(("patronus-ha", "patronus-ha")),
                 );
+                // This member's own WAN MAC: the owner carries the shared one (the provider binds its lease to ONE MAC), the standby its
+                // own. The notify script moves it at a role change (`ha-identity wan-mac`); the gate's beacons always come from the own one.
+                if let Some(nic) = member_mac.as_deref() {
+                    let remembered = std::fs::read_to_string(self.env.path(OWN_MAC_FILE)).ok();
+                    g.own_mac = own_wan_mac(nic, &g.shared_mac, remembered.as_deref());
+                    if let Some(m) = &g.own_mac {
+                        if remembered.as_deref().map(str::trim) != Some(m.as_str()) {
+                            let _ = std::fs::write(self.env.path(OWN_MAC_FILE), format!("{m}\n"));
+                        }
+                    }
+                    g.member_mac =
+                        beacon_mac(g.own_mac.as_deref().unwrap_or(nic), &g.shared_mac, &g.node);
+                }
                 let sec = lan::install(
                     &self.env,
                     &Self::file(GATE_SECRET_FILE, format!("{}\n", g.secret), 0o640),
@@ -911,6 +937,23 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn the_own_wan_mac_survives_being_the_owner() {
+        let sh = "aa:01:99:8b:4c:6f";
+        assert_eq!(
+            own_wan_mac("F2:35:F0:CE:99:83", sh, None).as_deref(),
+            Some("f2:35:f0:ce:99:83")
+        );
+        // carrying the shared MAC as owner: the remembered own one
+        assert_eq!(
+            own_wan_mac(sh, sh, Some("f2:35:f0:ce:99:83\n")).as_deref(),
+            Some("f2:35:f0:ce:99:83")
+        );
+        // a NIC that only ever had the shared MAC has no other
+        assert_eq!(own_wan_mac(sh, sh, None), None);
+        assert_eq!(own_wan_mac(sh, sh, Some(sh)), None);
     }
 
     #[test]

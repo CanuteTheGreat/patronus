@@ -49,6 +49,150 @@ impl WanLease {
     }
 }
 
+/// Where the member keeps what the owner last published (written by the gate, read by the new owner's WAN watcher).
+pub const PEER_LEASE_FILE: &str = "/run/patronus-ha/gate/peer-wan-lease";
+
+/// What the receiver keeps: the owner's record with `recorded_at` set to the RECEIVER's clock. The two members' wall clocks differ
+/// (measured: tens of seconds), and `lease4_secs` is the time left at the moment of capture, so the age of a record must be counted
+/// on one clock only: the one of the member that reads it.
+pub fn stamp_received(mut l: WanLease, now: u64) -> WanLease {
+    l.recorded_at = now;
+    l
+}
+
+pub fn now_s() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// One signed line for the sync link: `HGW1 <json> tag=<12 bytes of sha256(secret, body)>`.
+pub fn lease_line(l: &WanLease, secret: &str) -> String {
+    let body = format!("HGW1 {}", serde_json::to_string(l).unwrap_or_default());
+    let t: String = crate::ha_gate::tag12(secret, body.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("{body} tag={t}")
+}
+
+pub fn parse_lease_line(line: &str, secret: &str) -> Option<WanLease> {
+    let (body, t) = line.trim().rsplit_once(" tag=")?;
+    let want: String = crate::ha_gate::tag12(secret, body.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if t != want {
+        return None;
+    }
+    serde_json::from_str(body.strip_prefix("HGW1 ")?).ok()
+}
+
+/// What the WAN device holds right now (global IPv4 address with its remaining lifetime, default route), as the standby needs it.
+/// None while there is no address or no route.
+pub fn capture(wan: &str) -> Option<WanLease> {
+    let run = |a: &[&str]| {
+        std::process::Command::new("ip")
+            .args(a)
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default()
+    };
+    parse_capture(
+        wan,
+        &run(&["-4", "-o", "addr", "show", "dev", wan, "scope", "global"]),
+        &run(&["-4", "route", "show", "default", "dev", wan]),
+        now_s(),
+    )
+}
+
+pub fn parse_capture(wan: &str, addr: &str, route: &str, now: u64) -> Option<WanLease> {
+    let line = addr.lines().find(|l| l.contains(" inet "))?;
+    let mut it = line.split_whitespace();
+    let mut cidr = None;
+    let mut valid = None;
+    while let Some(w) = it.next() {
+        match w {
+            "inet" => cidr = it.next(),
+            "valid_lft" => valid = it.next(),
+            _ => {}
+        }
+    }
+    let (a, p) = cidr?.split_once('/')?;
+    let rline = route.lines().find(|l| l.starts_with("default"))?;
+    let via = rline
+        .split_whitespace()
+        .skip_while(|w| *w != "via")
+        .nth(1)?;
+    // a static address has "valid_lft forever": one hour is as long as a record is trusted
+    let secs = valid
+        .and_then(|v| v.trim_end_matches("sec").parse::<u32>().ok())
+        .unwrap_or(3600);
+    Some(WanLease {
+        wan: wan.to_string(),
+        lan: String::new(),
+        ip4: a.parse().ok()?,
+        plen4: p.parse().ok()?,
+        router4: via.parse().ok()?,
+        server4: None,
+        lease4_secs: secs.max(1),
+        recorded_at: now,
+        na6: None,
+        pd6: None,
+        lan_gua: None,
+        ra_prefix: None,
+        ra_src: None,
+        duid: None,
+        iaid_na: None,
+        iaid_pd: None,
+    })
+}
+
+/// The record the peer published, if there is one that is still valid; `None` otherwise.
+pub fn read_peer_lease(path: &str, now: u64) -> Option<WanLease> {
+    let l: WanLease = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    l.v4_valid_at(now).then_some(l)
+}
+
+/// Why [`read_peer_lease`] gave nothing, in words for the log.
+pub fn peer_lease_state(path: &str, now: u64) -> String {
+    match std::fs::read_to_string(path) {
+        Err(e) => format!("no record ({e})"),
+        Ok(t) => match serde_json::from_str::<WanLease>(&t) {
+            Err(e) => format!("record unreadable ({e})"),
+            Ok(l) => format!(
+                "record is {} s old, the lease had {} s left when it was taken",
+                now.saturating_sub(l.recorded_at),
+                l.lease4_secs
+            ),
+        },
+    }
+}
+
+/// Apply the adoption's address and route in ONE `ip -batch` call.
+pub fn apply_batch(l: &WanLease) -> Result<(), String> {
+    use std::io::Write;
+    let mut c = std::process::Command::new("ip")
+        .args(["-batch", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("ip: {e}"))?;
+    let text = adopt_batch(l).join("\n") + "\n";
+    c.stdin
+        .take()
+        .ok_or("ip: no stdin")?
+        .write_all(text.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let o = c.wait_with_output().map_err(|e| e.to_string())?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
+    }
+}
+
 /// Sysctls a standby sets on the WAN NIC so the adoption has nothing to wait for (no DHCP client runs there).
 pub fn standby_sysctls(wan: &str) -> Vec<(String, &'static str)> {
     vec![
@@ -62,12 +206,14 @@ pub fn standby_sysctls(wan: &str) -> Vec<(String, &'static str)> {
 
 /// The `ip -batch` lines of the adoption, in order. One call, so the kernel state changes together.
 pub fn adopt_batch(l: &WanLease) -> Vec<String> {
-    let mut b = vec![
-        format!("link set {} up", l.wan),
-        format!("link set {} up", l.lan),
+    let mut b = vec![format!("link set {} up", l.wan)];
+    if !l.lan.is_empty() {
+        b.push(format!("link set {} up", l.lan));
+    }
+    b.extend([
         format!("addr replace {}/{} dev {}", l.ip4, l.plen4, l.wan),
         format!("route replace default via {} dev {}", l.router4, l.wan),
-    ];
+    ]);
     if let Some(a) = l.na6 {
         b.push(format!("addr replace {a}/128 dev {} nodad", l.wan));
     }
@@ -178,6 +324,46 @@ mod tests {
             iaid_na: Some(1),
             iaid_pd: Some(1),
         }
+    }
+
+    #[test]
+    fn a_record_ages_on_the_receivers_clock_not_the_senders() {
+        // the sender's clock runs 100 s behind the receiver: read as written the record looks expired at once
+        let l = WanLease {
+            lease4_secs: 30,
+            recorded_at: 1_000,
+            ..lease()
+        };
+        assert!(!l.v4_valid_at(1_100), "sender far behind: wrongly expired");
+        let kept = stamp_received(l, 1_100);
+        assert!(kept.v4_valid_at(1_100 + 29));
+        assert!(!kept.v4_valid_at(1_100 + 30));
+    }
+
+    #[test]
+    fn a_captured_lease_survives_the_signed_line_and_a_wrong_secret_or_a_cut_line_does_not() {
+        let addr = "2: enp0s1    inet 198.51.100.10/24 brd 198.51.100.255 scope global dynamic enp0s1\\       valid_lft 3000sec preferred_lft 3000sec\n";
+        let route = "default via 198.51.100.1 proto dhcp src 198.51.100.10 metric 10\n";
+        let l = parse_capture("enp0s1", addr, route, 5000).unwrap();
+        assert_eq!(
+            (l.ip4.to_string(), l.plen4, l.lease4_secs),
+            ("198.51.100.10".into(), 24, 3000)
+        );
+        assert_eq!(l.router4.to_string(), "198.51.100.1");
+        let line = lease_line(&l, "s3cret");
+        assert_eq!(parse_lease_line(&line, "s3cret"), Some(l.clone()));
+        assert_eq!(parse_lease_line(&line, "other"), None);
+        assert_eq!(parse_lease_line(&line[..line.len() - 3], "s3cret"), None);
+        assert!(
+            parse_capture("enp0s1", addr, "", 5000).is_none(),
+            "no default route: nothing to adopt"
+        );
+        assert!(l.v4_valid_at(5000 + 2999) && !l.v4_valid_at(5000 + 3000));
+        let b = adopt_batch(&l);
+        assert!(
+            b[0].starts_with("link set enp0s1 up") && b.len() == 3,
+            "{b:?}"
+        );
     }
 
     #[test]

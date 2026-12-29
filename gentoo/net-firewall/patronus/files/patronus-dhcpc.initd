@@ -17,6 +17,8 @@ pidfile="/run/${RC_SVCNAME}.pid"
 
 depend() {
 	need localmount
+	# on an HA member the WAN gate (closed egress table) is up before the client may speak (a provider binds the first MAC it hears)
+	after patronus-ha-gate
 }
 
 start_pre() {

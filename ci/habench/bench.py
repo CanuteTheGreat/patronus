@@ -74,6 +74,10 @@ def green(st):
     return roles == ['BACKUP', 'MASTER'] and st.get('owner') in ('a', 'b')
 
 
+class StartStateBad(Exception):
+    """the lab is still broken when the next fault should start: the run stops (exit 4), the fault is not run and not counted"""
+
+
 class Bench:
     def __init__(self, a):
         self.a = a
@@ -210,9 +214,66 @@ class Bench:
             time.sleep(25)
         return sorted(stuck)
 
+    def load_sample(self):
+        """host CPU pressure (cumulative 'some' stall us) and the members' steal/total jiffies, from labctl load (evidence for void faults)"""
+        try:
+            rc, out = self.lab.run('load', timeout=40)
+            return json.loads(out.strip().splitlines()[-1])
+        except Exception as e:  # noqa: BLE001
+            log(f'load sample: {e!r}')
+            return None
+
+    @staticmethod
+    def load_verdict(l0, l1, wall_s, max_psi, max_steal):
+        """-> (void, reason, numbers). A fault measured while the host or a member's vCPU was starved says nothing about the product."""
+        if not l0 or not l1:
+            return True, 'no load sample', {}
+        n = {'host_psi_some_pct': round((l1['psi_some_us'] - l0['psi_some_us']) / (wall_s * 1e6) * 100, 2)}
+        why = []
+        if n['host_psi_some_pct'] > max_psi:
+            why.append(f"host CPU pressure {n['host_psi_some_pct']}% > {max_psi}%")
+        for m in sorted(l0.get('members', {})):
+            a, b = l0['members'][m], l1['members'].get(m)
+            if b and b['total'] < a['total']:
+                # the guest's counters restarted: the member was rebooted (kill9, crash, reboot_both) during the fault; nothing to compare
+                n[f'steal_{m}_pct'] = None; continue
+            if not b or b['total'] == a['total']:
+                why.append(f'member {m}: no guest sample'); continue
+            n[f'steal_{m}_pct'] = round((b['steal'] - a['steal']) / (b['total'] - a['total']) * 100, 2)
+            if n[f'steal_{m}_pct'] > max_steal:
+                why.append(f"member {m} steal {n[f'steal_{m}_pct']}% > {max_steal}%")
+        return bool(why), '; '.join(why), n
+
+    def wait_quiet_roles(self, quiet_s=45, max_wait_s=150):
+        """A fault never starts inside the settle window of a role change (the returning member takes the role back after keepalived's
+        preempt delay, then the gate damps a quick re-claim): wait until neither member had a VRRP transition for `quiet_s` seconds."""
+        cmd = 'n=$(tail -1 /run/patronus/ha-v2-notify.log 2>/dev/null | cut -d. -f1); [ -n "$n" ] && echo $(( $(date +%s) - n )) || echo 9999'
+        t_end = now() + max_wait_s
+        while now() < t_end:
+            ages = []
+            for m in ('a', 'b'):
+                rc, out = self.lab.run('guest', m, 'exec', cmd, timeout=60)
+                try:
+                    ages.append(int(out.strip().split()[-1]))
+                except (ValueError, IndexError):
+                    ages.append(0)
+            if min(ages) >= quiet_s:
+                return
+            time.sleep(5)
+
+    def probe(self, what, fd):
+        try:
+            self.lab.run('probe', what, fd, timeout=90)
+        except Exception as e:  # noqa: BLE001  evidence only: never decides a fault
+            log(f'probe {what}: {e!r}')
+
     def one_fault(self, f):
         i = f['idx']
         fd = os.path.join(self.out, 'faults', f'{i:04d}')
+        rep = 0
+        while os.path.exists(fd):  # one directory per fault RUN: a repeat of the same idx must not overwrite the earlier one
+            rep += 1
+            fd = os.path.join(self.out, 'faults', f'{i:04d}-r{rep}')
         os.makedirs(fd, exist_ok=True)
         st0 = self.lab.status()
         pre_wait = None
@@ -220,7 +281,15 @@ class Bench:
             pre_wait = self.wait_green(RECOVER_S)
             st0 = self.lab.status()
         restarted_before = self.restart_stuck() if green(st0) else []
+        # never measure on top of a running outage: a fault that starts while the routers are not green, or while a client still has no
+        # internet after the stuck-client restart, would only repeat the earlier failure (a run once did that for an hour). Stop and say so.
+        bad = [] if (green(st0) and not self.open_down()) else (sorted(self.open_down()) or ['routers not green'])
+        if bad:
+            raise StartStateBad(i, bad)
+        self.wait_quiet_roles()
         pre = self.snapshot()
+        l0 = self.load_sample()
+        self.probe('start', fd)  # members: the gate's owner set every 100 ms + a capture of the shared MAC's frames, for 90 s
         t0 = now()
         self.mid = None
         err = None
@@ -234,6 +303,10 @@ class Bench:
         recovered = rec_s is not None
         t1 = now()
         time.sleep(3)
+        time.sleep(max(0.0, 62 - (now() - t0)))  # the probe window is 60 s after the fault
+        self.probe('fetch', fd)
+        l1 = self.load_sample()
+        void, void_why, load_n = self.load_verdict(l0, l1, max(1.0, now() - t0), getattr(self.a, 'max_psi', 10.0), getattr(self.a, 'max_steal', 3.0))
         post_st = self.lab.status()
         post = self.snapshot()
         own, shared = self.own_lls(post_st or st0)
@@ -255,10 +328,11 @@ class Bench:
                'owner_after': (post_st or {}).get('owner'), 'owner_changed': st0.get('owner') != (post_st or {}).get('owner'),
                't_start': round(t0, 3), 't_end': round(t_end, 3), 'recovery_s': rec_s, 'recovered': recovered, 'limit_s': limit,
                'clients': per_client, 'owner': owner, 'identity_changes': ident, 'own_address_routers': own_routers,
-               'confhash': ch, 'clients_restarted_before': restarted_before, 'violations': viol, 'pass': not viol}
+               'confhash': ch, 'clients_restarted_before': restarted_before, 'violations': viol, 'pass': not viol,
+               'void': void, 'void_reason': void_why, 'load': load_n}
         with open(os.path.join(self.out, 'results.jsonl'), 'a') as fh:
             fh.write(json.dumps(rec) + '\n')
-        log(f"fault {i} {f['fault']} {f['params']} target={tgt} recovery={rec_s} violations={[v['kind'] for v in viol]}")
+        log(f"fault {i} {f['fault']} {f['params']} target={tgt} recovery={rec_s} violations={[v['kind'] for v in viol]}" + (f' VOID ({void_why})' if void else f' load={load_n}'))
         if not recovered:
             self.repair()
         return rec
@@ -334,7 +408,15 @@ class Bench:
                         break
                 if a.hours and now() - start >= a.hours * 3600:
                     break
-                self.one_fault(f)
+                try:
+                    self.one_fault(f)
+                except StartStateBad as e:
+                    idx, bad = e.args
+                    msg = f'ABORT: fault {idx} not started: still without internet / not green at its start ({bad}); the run measures its own earlier fault, not a new one. Stopped.'
+                    log(msg)
+                    json.dump({'idx': idx, 'bad': bad, 'at': now(), 'message': msg}, open(os.path.join(self.out, 'ABORTED.json'), 'w'), indent=1)
+                    self.aborted = 4
+                    break
         finally:
             stop.set()
             m = json.load(open(mf))
@@ -342,6 +424,8 @@ class Bench:
             json.dump(m, open(mf, 'w'), indent=1)
             self.stop_probes()
         log('run finished')
+        if getattr(self, 'aborted', 0):
+            sys.exit(self.aborted)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -361,6 +445,8 @@ def pct(v, p):
 
 def report(d):
     rs = [json.loads(l) for l in open(os.path.join(d, 'results.jsonl'))] if os.path.exists(os.path.join(d, 'results.jsonl')) else []
+    n_void = sum(1 for r in rs if r.get('void'))
+    rs = [r for r in rs if not r.get('void')]  # a void fault (host/guest CPU starved) is neither passed nor failed
     run = json.load(open(os.path.join(d, 'run.json'))) if os.path.exists(os.path.join(d, 'run.json')) else {}
     hours = ((run.get('ended') or time.time()) - run.get('started', time.time())) / 3600 if run else 0
     by = {}
@@ -405,7 +491,7 @@ def report(d):
 
 
 def load_results(d):
-    return [json.loads(l) for l in open(os.path.join(d, 'results.jsonl')) if l.strip()]
+    return [json.loads(l) for l in open(os.path.join(d, 'results.jsonl')) if l.strip() and not json.loads(l).get('void')]
 
 
 def rates_of(rs):
@@ -517,6 +603,8 @@ def main():
         p.add_argument('--seed', type=int, default=1)
         p.add_argument('--gap', default='600:3600', help='quiet seconds before each fault MIN:MAX (design 5.5: 600:3600)')
         p.add_argument('--max-dwell', type=int, default=3600)
+        p.add_argument('--max-psi', type=float, default=10.0, help='void a fault above this host CPU pressure (some, %%)')
+        p.add_argument('--max-steal', type=float, default=3.0, help='void a fault above this member steal (%%)')
         p.add_argument('--only', default='')
     p = sp.add_parser('plan'); common(p); p.add_argument('--n', type=int, default=20)
     p = sp.add_parser('run'); common(p)

@@ -21,7 +21,7 @@ ssh $HOST "set -e; cd $W/dl
   [ -s patronus.iso ] && [ \"\$(sha256sum patronus.iso | cut -d' ' -f1)\" = \"\$want\" ] || { curl -fsSL --retry 3 -o patronus.iso $URL; [ \"\$(sha256sum patronus.iso | cut -d' ' -f1)\" = \"\$want\" ]; }
   echo \"published image sha256 \$want\"
   rm -rf $W/vmout-base $W/keydir
-  sudo systemd-run -q --wait --unit=hb-mkbase --collect --slice=system.slice --uid=\$(id -u) --gid=\$(id -g) -p SupplementaryGroups=kvm -p WorkingDirectory=$W/vmtest \
+  sudo systemd-run -q --wait --unit=hb-mkbase --collect --slice=system.slice --uid=\$(id -u) --gid=\$(id -g) -p SupplementaryGroups=\$(stat -c %G /dev/kvm) -p WorkingDirectory=$W/vmtest \
     -E VMTEST_CACHE=$W/vmcache -E HOME=\$HOME python3 -u -m vmtest run scenarios/habench_base.py --keep-disks --out $W/vmout-base \
     --arg iso=$W/dl/patronus.iso --arg payload=$W/dl/payload.tar --arg template=$W/dl/patronus-image.ebuild --arg version=$ver --arg keydir=$W/keydir > $W/mkbase.log 2>&1 || { tail -30 $W/mkbase.log; exit 1; }
   tail -3 $W/mkbase.log

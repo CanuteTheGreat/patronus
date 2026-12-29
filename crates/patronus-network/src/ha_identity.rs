@@ -54,6 +54,9 @@ pub fn vmac_ifname(vrid: u8, v6: bool) -> String {
     format!("hav{}_{}", if v6 { 6 } else { 4 }, vrid)
 }
 
+/// keepalived `preempt_delay`: seconds after its start before a preempting member takes the master role back.
+pub const PREEMPT_DELAY_S: u32 = 30;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Params {
     /// the real LAN NIC (adverts leave from it with the member's own MAC)
@@ -136,6 +139,10 @@ pub fn render_keepalived(p: &Params) -> Result<String, String> {
         ));
         if !p.preempt {
             o.push_str("    nopreempt\n");
+        } else {
+            // a member that comes back (restart, respawn after a kill) waits before it takes the role back from a master that
+            // took over meanwhile: no second hand-over in the middle of the first one (bench s13 idx 28)
+            o.push_str(&format!("    preempt_delay {PREEMPT_DELAY_S}\n"));
         }
         if v6 {
             o.push_str("    native_ipv6\n");
@@ -322,19 +329,38 @@ pub fn render_notify(p: &Params) -> String {
     // keepalived runs this with its own umask (077 in practice): everything written here is read by the unprivileged gate and
     // identity units, so the mode is set explicitly (a gate that cannot read `want` stays closed forever)
     o.push_str("umask 022\nSTATE=\"$1\"\nmkdir -p /run/patronus\n");
+    // keepalived forks one notify per instance of the sync group, within milliseconds of each other (master, then backup): the slower
+    // one (master moves the MAC first) used to finish LAST and leave `want=1` on a member that is BACKUP (bench, a returning member
+    // opened its gate next to the owner: a 24 s hole). One at a time, and a run that started before the last applied one does nothing.
+    o.push_str("TS=$(date +%s%N)\nexec 9>/run/patronus/ha-notify.lock\nflock 9 2>/dev/null\nLASTTS=$(cat /run/patronus/ha-notify.ts 2>/dev/null)\nif [ -n \"$LASTTS\" ] && [ \"$TS\" -lt \"$LASTTS\" ] 2>/dev/null; then\n  printf '%s %s %s superseded\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n  exit 0\nfi\necho \"$TS\" > /run/patronus/ha-notify.ts\n");
+    // The two runs can start in either order, so the argument is not the last word: under the lock the member asks what keepalived
+    // actually did (the v4 gateway address sits on the vmac device while MASTER only) and follows that.
+    if let Some((a, plen)) = p.v4.first() {
+        o.push_str(&format!(
+            "if [ \"$STATE\" = master ] || [ \"$STATE\" = backup ]; then\n  if ip link show dev {dev} >/dev/null 2>&1; then\n    if ip -o -4 addr show dev {dev} 2>/dev/null | grep -q ' {a}/{plen} '; then REAL=master; else REAL=backup; fi\n  else REAL=$STATE; fi\n  if [ \"$REAL\" != \"$STATE\" ]; then printf '%s %s %s now-%s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" \"$REAL\" >> /run/patronus/ha-v2-notify.log 2>/dev/null; STATE=$REAL; fi\nfi\n",
+            dev = vmac_ifname(p.vrid, false)
+        ));
+    }
     o.push_str("printf '%s %s %s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n");
     // the state file the warm standby reads (ha_standby::v2_is_master): owner-only publishers (DDNS, UPnP) follow it
     o.push_str("U=$(printf '%s' \"$STATE\" | tr a-z A-Z)\nHS=${PATRONUS_HA_STATE:-/run/patronus/ha-state}\nprintf '%s %s\\n' \"$U\" \"$(date +%s)\" > \"$HS.tmp\" 2>/dev/null && mv \"$HS.tmp\" \"$HS\" 2>/dev/null\n");
+    // The WAN MAC: the provider binds its lease to ONE MAC, so only the owner carries the shared one. MASTER takes it BEFORE the gate
+    // may open (the gate needs a listen and a probe window first); every other state gives it back AFTER the gate was told to close.
+    o.push_str(&format!(
+        "ARGS=${{PATRONUS_HA_GATE_ARGS:-{}}}\nwanmac() {{\n  W_DEV=$(sed -n 's/^wan=//p' \"$ARGS\" 2>/dev/null | head -1)\n  W_SH=$(sed -n 's/^shared_mac=//p' \"$ARGS\" 2>/dev/null | head -1)\n  W_OWN=$(sed -n 's/^own_mac=//p' \"$ARGS\" 2>/dev/null | head -1)\n  if [ -n \"$W_DEV\" ] && [ -n \"$W_SH\" ]; then\n    patronus ha-identity wan-mac --wan \"$W_DEV\" --shared \"$W_SH\" ${{W_OWN:+--own \"$W_OWN\"}} --state \"$STATE\" 2>>/run/patronus/ha-v2-notify.log\n  fi\n}}\nMACCH=\nif [ \"$STATE\" = master ]; then MACCH=$(wanmac); fi\n",
+        crate::ha_v2::GATE_ARGS_FILE
+    ));
     // the WAN gate (ha_gate_run) is told what VRRP says; it alone decides whether the WAN may open (design-v2.md 2.2.E)
     o.push_str(&format!(
         "GATE=${{PATRONUS_HA_GATE_CTL:-{GATE_CTL}}}\nif [ -d \"$GATE\" ]; then\n    case \"$STATE\" in master) W=1 ;; *) W=0 ;; esac\n    printf '%s\\n' \"$W\" > \"$GATE/want.tmp\" && chmod 0644 \"$GATE/want.tmp\" && mv \"$GATE/want.tmp\" \"$GATE/want\"\nfi\n"
     ));
+    o.push_str("if [ \"$STATE\" != master ]; then wanmac >/dev/null; fi\n");
     // The new owner may have no WAN lease (the standby's client could not talk while the gate was closed and sits in its back-off;
     // bench idx 23 and 28). On MASTER a watcher runs in the background until the WAN has an IPv4 address and a default route: it
     // restarts the WAN client with a bounded back-off, writes /run/patronus/ha-wan-status and hands the role back after 30 s
     // without a WAN. Any other state stops it. (`patronus ha-identity wan-watch`, see ha_wanwatch.rs.)
     o.push_str(&format!(
-        "WW=${{PATRONUS_HA_WAN_PID:-{}}}\nif [ -s \"$WW\" ]; then kill \"$(cat \"$WW\")\" 2>/dev/null; rm -f \"$WW\"; fi\nif [ \"$STATE\" = master ]; then\n  ARGS=${{PATRONUS_HA_GATE_ARGS:-{}}}\n  WAN=$(sed -n 's/^wan=//p' \"$ARGS\" 2>/dev/null | head -1)\n  if [ -n \"$WAN\" ]; then\n    mkdir -p /run/patronus\n    patronus ha-identity wan-watch --wan \"$WAN\" --gate-status \"$GATE/status\" >> /run/patronus/ha-wan-watch.log 2>&1 &\n    echo $! > \"$WW\"\n  fi\nfi\n",
+        "WW=${{PATRONUS_HA_WAN_PID:-{}}}\nif [ -s \"$WW\" ]; then kill \"$(cat \"$WW\")\" 2>/dev/null; rm -f \"$WW\"; fi\nif [ \"$STATE\" = master ]; then\n  ARGS=${{PATRONUS_HA_GATE_ARGS:-{}}}\n  WAN=$(sed -n 's/^wan=//p' \"$ARGS\" 2>/dev/null | head -1)\n  if [ -n \"$WAN\" ]; then\n    mkdir -p /run/patronus\n    RF=; [ \"$MACCH\" = changed ] && RF=--restart-first\n    patronus ha-identity wan-watch --wan \"$WAN\" $RF --gate-status \"$GATE/status\" >> /run/patronus/ha-wan-watch.log 2>&1 9>&- &\n    echo $! > \"$WW\"\n  fi\nfi\n",
         crate::ha_wanwatch::PID_FILE,
         crate::ha_v2::GATE_ARGS_FILE
     ));
@@ -572,6 +598,78 @@ pub fn resolve_pid<'a>(configured: &'a str, fallbacks: &[&'a str]) -> &'a str {
         .unwrap_or(configured)
 }
 
+/// Pure: the MAC the WAN port must have for this role, `None` when it is right already. The owner (MASTER) presents the SHARED
+/// MAC, because the provider binds its lease to one MAC; every other state presents the member's OWN MAC, so the shared one is
+/// only ever on one port. Without an own MAC (the NIC only ever had the shared one) a non-owner is left alone.
+pub fn wan_mac_target(
+    current: &str,
+    own: Option<&str>,
+    shared: &str,
+    master: bool,
+) -> Option<String> {
+    let cur = current.trim().to_ascii_lowercase();
+    let sh = shared.trim().to_ascii_lowercase();
+    if master {
+        return (cur != sh).then_some(sh);
+    }
+    let own = own?.trim().to_ascii_lowercase();
+    (cur == sh && own != sh).then_some(own)
+}
+
+/// No duplicate address detection on the WAN port of an HA member. The link-local address is derived from the shared MAC, which only the
+/// owner carries (the gate keeps the pair apart), so there is nothing to detect; and the NS from `::` it sends is the frame a returning
+/// member must never put on the wire, and a bridge that reflects multicast back to the sender makes the kernel declare the address
+/// `dadfailed` (no IPv6 on the WAN at all, bench lab Dec 28).
+pub fn quiet_wan_dad(wan: &str) {
+    for k in ["accept_dad", "dad_transmits"] {
+        let p = format!("/proc/sys/net/ipv6/conf/{wan}/{k}");
+        if std::path::Path::new(&p).exists() {
+            let _ = std::fs::write(&p, "0");
+        }
+    }
+}
+
+/// The IPv6 link-local address is derived from the MAC when the interface comes up and does NOT follow a later MAC change (bench s12:
+/// the new owner's DHCPv6 client kept sourcing from the link-local of its own MAC while the provider knew the shared one). Turning IPv6
+/// off and on on the port makes the kernel build it again from the new MAC (this also drops the port's other IPv6 addresses and
+/// routes: the member that just got the MAC has none worth keeping, and its client is restarted next).
+pub fn regenerate_link_local(wan: &str) {
+    quiet_wan_dad(wan);
+    let p = format!("/proc/sys/net/ipv6/conf/{wan}/disable_ipv6");
+    if std::path::Path::new(&p).exists() {
+        let _ = std::fs::write(&p, "1");
+        let _ = std::fs::write(&p, "0");
+    }
+}
+
+/// Move the WAN port's MAC for `master`/not (see [`wan_mac_target`]). `Ok(true)` when it was changed.
+pub fn apply_wan_mac(
+    wan: &str,
+    own: Option<&str>,
+    shared: &str,
+    master: bool,
+) -> Result<bool, String> {
+    let cur = std::fs::read_to_string(format!("/sys/class/net/{wan}/address"))
+        .map_err(|e| format!("{wan}: {e}"))?;
+    let Some(t) = wan_mac_target(&cur, own, shared, master) else {
+        return Ok(false);
+    };
+    if run(&[
+        "ip".into(),
+        "link".into(),
+        "set".into(),
+        "dev".into(),
+        wan.into(),
+        "address".into(),
+        t.clone(),
+    ]) {
+        regenerate_link_local(wan);
+        Ok(true)
+    } else {
+        Err(format!("ip link set dev {wan} address {t} failed"))
+    }
+}
+
 /// Write `0` to the gate's `want` file (same atomic write as the notify script).
 pub fn close_gate() {
     close_gate_in(&std::env::var("PATRONUS_HA_GATE_CTL").unwrap_or_else(|_| GATE_CTL.to_string()));
@@ -633,6 +731,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_owner_carries_the_shared_wan_mac() {
+        let (sh, own) = ("aa:01:99:8b:4c:6f", Some("f2:35:f0:ce:99:83"));
+        // a new owner takes the shared MAC, an owner that has it already does nothing
+        assert_eq!(
+            wan_mac_target("f2:35:f0:ce:99:83", own, sh, true).as_deref(),
+            Some(sh)
+        );
+        assert_eq!(wan_mac_target("AA:01:99:8B:4C:6F", own, sh, true), None);
+        // everybody else gives it back (also a member that was never master and has its own already: nothing)
+        assert_eq!(wan_mac_target(sh, own, sh, false).as_deref(), own);
+        assert_eq!(wan_mac_target("f2:35:f0:ce:99:83", own, sh, false), None);
+        // a NIC that only ever had the shared MAC keeps it
+        assert_eq!(wan_mac_target(sh, None, sh, false), None);
+    }
+
+    #[test]
+    fn the_notify_script_moves_the_wan_mac_around_the_gate() {
+        let n = render_notify(&params());
+        let take = n
+            .find("MACCH=$(wanmac)")
+            .expect("MASTER takes the shared MAC");
+        let gate = n.find("want.tmp").expect("gate told");
+        let give = n.find("wanmac >/dev/null").expect("others give it back");
+        assert!(
+            take < gate,
+            "the owner has the MAC before the gate may open"
+        );
+        assert!(
+            gate < give,
+            "the MAC goes back only after the gate was told to close"
+        );
+        assert!(
+            n.contains("--restart-first"),
+            "a changed MAC restarts the client"
+        );
+    }
+
+    #[test]
     fn a_dead_or_restarted_unit_leaves_the_gate_wanting_nothing() {
         use std::os::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("pha-gate-{}", std::process::id()));
@@ -675,6 +811,23 @@ mod tests {
             router_id: "rtr-a".into(),
             notify_script: "/usr/libexec/patronus/ha-v2-notify".into(),
         }
+    }
+
+    #[test]
+    fn a_preempting_member_waits_before_it_takes_the_role_back() {
+        let mut p = params();
+        p.preempt = true;
+        let c = render_keepalived(&p).unwrap();
+        assert_eq!(
+            c.matches(&format!("preempt_delay {PREEMPT_DELAY_S}"))
+                .count(),
+            2,
+            "{c}"
+        );
+        assert!(!c.contains("nopreempt"));
+        p.preempt = false;
+        let c = render_keepalived(&p).unwrap();
+        assert!(c.contains("nopreempt") && !c.contains("preempt_delay"));
     }
 
     #[test]
@@ -948,7 +1101,27 @@ mod tests {
             n.contains("kill \"$(cat \"$WW\")\""),
             "every role change stops the previous watcher"
         );
-        assert!(n.contains("2>&1 &"), "never blocks keepalived");
+        assert!(n.contains("2>&1 9>&- &"), "never blocks keepalived");
+    }
+
+    #[test]
+    fn two_notifies_of_one_transition_run_one_at_a_time_and_the_older_one_loses() {
+        let n = render_notify(&params());
+        let lock = n.find("flock 9").expect("the notify takes a lock");
+        let want = n.find("want.tmp").expect("writes want");
+        let mac = n.find("wanmac()").expect("moves the MAC");
+        assert!(
+            lock < want && lock < mac,
+            "everything happens under the lock"
+        );
+        assert!(
+            n.contains("superseded"),
+            "a run that started before the last applied one does nothing"
+        );
+        assert!(
+            n.contains("9>&- &"),
+            "the background watcher must not inherit (and hold) the lock"
+        );
     }
 
     #[test]

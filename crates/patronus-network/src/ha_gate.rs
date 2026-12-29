@@ -197,7 +197,7 @@ pub struct Beacon {
     pub seq: u64,
 }
 
-fn tag12(secret: &str, body: &[u8]) -> [u8; 12] {
+pub(crate) fn tag12(secret: &str, body: &[u8]) -> [u8; 12] {
     let mut h = Sha256::new();
     h.update(secret.as_bytes());
     h.update(b"\n");
@@ -502,6 +502,13 @@ impl Gate {
         self.peer.record(now, &n, m)
     }
 
+    /// The peer's gate spoke within 500 ms (`peer_fresh_ms` at most) and said it does not own the WAN.
+    pub fn peer_proven_closed(&self, now: u64) -> bool {
+        self.peer
+            .fresh(now, self.cfg.peer_fresh_ms.min(500))
+            .is_some_and(|m| !m.owner)
+    }
+
     /// The peer could take the WAN over right now, as far as its last fresh message says.
     pub fn peer_eligible(&self, now: u64) -> bool {
         self.peer
@@ -564,7 +571,19 @@ impl Gate {
                     &mut acts,
                 );
             }
-            Seen::SharedData => self.foreign(now, false, true, 0, &mut acts),
+            Seen::SharedData => {
+                // A frame with the shared MAC as source that no beacon explains. While we are open and the peer's gate says, fresh
+                // over the sync link, that it is NOT open (its egress table is closed: it cannot be forwarding), the frame is
+                // noise of the peer's kernel (a member that came back: DAD, MLD) and must not take the WAN away from the owner.
+                // No fresh peer message, or a peer that says it owns: the old rule, both close.
+                if self.mode == Mode::Open && self.peer_proven_closed(now) {
+                    acts.push(Act::Log(
+                        "shared-MAC frame ignored: the peer's gate reports itself closed".into(),
+                    ));
+                } else {
+                    self.foreign(now, false, true, 0, &mut acts);
+                }
+            }
         }
         acts
     }
@@ -701,7 +720,19 @@ impl Gate {
                 }
             }
             _ => {
-                let may_try = inp.want && fault_ok && (inp.force || self.damp.allows(now));
+                // Flap damping stops two LIVE members from trading the line: it holds a TAKEOVER FROM AN OWNER. A peer that has been silent
+                // on the sync link for longer than `peer_fresh_ms` (paused, crashed, powered off), or that says it does not own the line
+                // (it yielded to VRRP), is not being robbed: waiting for the damper's hold would leave the line dead for minutes (bench
+                // idx 17: 209 s without an owner after a 90 s pause, the returning member was damped while the peer had stepped down).
+                // The listen and probe window still guards the WAN.
+                let may_try = inp.want
+                    && fault_ok
+                    && (inp.force
+                        || self.damp.allows(now)
+                        || self
+                            .peer
+                            .fresh(now, self.cfg.peer_fresh_ms)
+                            .is_none_or(|m| !m.owner));
                 if !may_try {
                     if self.mode != Mode::Closed {
                         acts.push(Act::Log(
@@ -1055,6 +1086,42 @@ mod tests {
     }
 
     #[test]
+    fn an_unattributed_frame_does_not_close_an_open_gate_while_the_peer_says_it_is_closed() {
+        let mut g = Gate::new(cfg(0), State::default(), 0);
+        run_alone(&mut g, 0, 3000, &inputs(true));
+        assert!(g.is_open());
+        let msg = |owner: bool, seq: u64| PeerMsg {
+            node: "bravo".into(),
+            boot: 1,
+            seq,
+            epoch: 1,
+            owner,
+            healthy: true,
+            carrier: true,
+        };
+        // a peer that is silent: the old rule
+        let mut quiet = Gate::new(cfg(0), State::default(), 0);
+        run_alone(&mut quiet, 0, 3000, &inputs(true));
+        let acts = quiet.frame(3000, Seen::SharedData);
+        assert!(acts.contains(&Act::Flush));
+        // a fresh "I am closed": ignored
+        assert!(g.peer_msg(2990, msg(false, 1)));
+        let acts = g.frame(3000, Seen::SharedData);
+        assert!(!acts.contains(&Act::Flush) && g.is_open());
+        assert_eq!(g.conflicts, 0);
+        // the same peer says it owns: both close
+        assert!(g.peer_msg(3001, msg(true, 2)));
+        let acts = g.frame(3002, Seen::SharedData);
+        assert!(acts.contains(&Act::Flush) && !g.is_open());
+        // an old "closed" no longer proves anything
+        let mut old = Gate::new(cfg(0), State::default(), 0);
+        run_alone(&mut old, 0, 3000, &inputs(true));
+        assert!(old.peer_msg(1000, msg(false, 1)));
+        let acts = old.frame(3000, Seen::SharedData);
+        assert!(acts.contains(&Act::Flush));
+    }
+
+    #[test]
     fn resume_flushes_and_requalifies() {
         let c = cfg(0);
         let mut g = Gate::new(c.clone(), State::default(), 0);
@@ -1309,6 +1376,67 @@ mod tests {
             acts.iter().all(|(_, a)| !matches!(a, Act::Flush)),
             "the owner keeps the line during an outage"
         );
+    }
+
+    #[test]
+    fn a_damped_member_still_takes_over_from_a_peer_that_went_silent_or_stepped_down() {
+        let mut g = Gate::new(cfg(0), State::default(), 0);
+        g.damp.record_takeover(0, 60_000, 900_000, 600_000);
+        g.damp.record_takeover(1, 60_000, 900_000, 600_000);
+        assert!(!g.damp.allows(5_000));
+        // no sync-link message from a peer at all: the damper does not hold the line dead
+        run_alone(&mut g, 5_000, 9_000, &inputs(true));
+        assert!(g.is_open(), "silent peer: not a flap");
+        // a live peer that keeps saying it is the owner: still damped
+        let mut g = Gate::new(cfg(0), State::default(), 0);
+        g.damp.record_takeover(0, 60_000, 900_000, 600_000);
+        g.damp.record_takeover(1, 60_000, 900_000, 600_000);
+        let mut t = 5_000;
+        while t < 9_000 {
+            if t % 500 == 0 {
+                g.peer_msg(
+                    t,
+                    PeerMsg {
+                        node: "other".into(),
+                        boot: 1,
+                        seq: t,
+                        epoch: 1,
+                        owner: true,
+                        healthy: true,
+                        carrier: true,
+                    },
+                );
+            }
+            g.frame(t, Seen::Modem);
+            g.tick(t, t, &inputs(true));
+            t += 10;
+        }
+        assert!(!g.is_open(), "live OWNER inside the hold: damped");
+        // the same live peer says it does not own the line (it stepped down for us): nobody is robbed, the hold does not apply
+        let mut g = Gate::new(cfg(0), State::default(), 0);
+        g.damp.record_takeover(0, 60_000, 900_000, 600_000);
+        g.damp.record_takeover(1, 60_000, 900_000, 600_000);
+        let mut t = 5_000;
+        while t < 9_000 {
+            if t % 500 == 0 {
+                g.peer_msg(
+                    t,
+                    PeerMsg {
+                        node: "other".into(),
+                        boot: 1,
+                        seq: t,
+                        epoch: 1,
+                        owner: false,
+                        healthy: true,
+                        carrier: true,
+                    },
+                );
+            }
+            g.frame(t, Seen::Modem);
+            g.tick(t, t, &inputs(true));
+            t += 10;
+        }
+        assert!(g.is_open(), "live peer that stepped down: not damped");
     }
 
     #[test]

@@ -40,6 +40,8 @@ fix_store_perms() {
 
 start_pre() {
 	fix_store_perms
+	# HA member: the closed WAN egress gate table goes in before the apply brings the WAN link up (no gate file: nothing happens)
+	/usr/bin/patronus ha-gate early >/dev/null 2>&1 || true
 }
 
 # Everything `patronus apply` prints at boot goes to ${PATRONUS_BOOT_LOG} (OpenRC shows only "failed to start" on the console and keeps no log of

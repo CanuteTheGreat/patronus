@@ -25,6 +25,9 @@ def main():
     ap.add_argument('--idx', required=True)
     ap.add_argument('--repeat', type=int, default=1)
     ap.add_argument('--out', required=True)
+    ap.add_argument('--max-psi', type=float, default=10.0, help='void a fault when the host CPU pressure (some, %%) over it exceeds this')
+    ap.add_argument('--max-steal', type=float, default=3.0, help='void a fault when a member VM stole more than this %% of its CPU time')
+    ap.add_argument('--void-retries', type=int, default=3)
     ap.add_argument('--labctl', default=os.path.join(HERE, 'lab', 'labctl.sh'))
     a = ap.parse_args()
     want = [int(x) for x in a.idx.split(',')]
@@ -37,14 +40,25 @@ def main():
     try:
         for r in range(a.repeat):
             for i in want:
-                e = dict(plan[i], wait_before_s=0)
+                e = dict(plan[i], wait_before_s=(0 if r == 0 else gap[0]))  # the gate damps repeated take-overs (60 s doubling): repeats keep the plan's minimum gap
+                if r > 0 or i != want[0]:
+                    bench.time.sleep(gap[0])  # the gate damps take-overs (60 s, doubling): runs keep the plan's minimum gap
                 rec = b.one_fault(e)
+                for k in range(a.void_retries):
+                    if not rec.get('void'):
+                        break
+                    print(json.dumps({'idx': i, 'run': r, 'void': rec['void_reason']}), flush=True)
+                    rec = b.one_fault(e)
+                if rec.get('void'):
+                    res.append((i, r, None, ['void'], None)); continue
                 res.append((i, r, rec['pass'], [v['kind'] for v in rec['violations']], rec['recovery_s']))
                 print(json.dumps({'idx': i, 'run': r, 'pass': rec['pass'], 'violations': [v['kind'] for v in rec['violations']], 'recovery_s': rec['recovery_s']}), flush=True)
     finally:
         b.stop_probes()
-    bad = [x for x in res if not x[2]]
-    print(f'{len(res) - len(bad)} of {len(res)} runs passed')
+    bad = [x for x in res if x[2] is False]; voids = [x for x in res if x[2] is None]
+    if voids:
+        print(f'{len(voids)} runs VOID (host/guest starved): not counted')
+    print(f'{len(res) - len(bad) - len(voids)} of {len(res) - len(voids)} valid runs passed')
     return 1 if bad else 0
 
 

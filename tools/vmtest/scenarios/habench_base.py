@@ -68,6 +68,10 @@ def define(args):
                   "mkdir -p /var/tmp/hb-payload", "tar -C /var/tmp/hb-payload -xf /mnt/hbpkg/payload.tar && test -x /var/tmp/hb-payload/bin/patronus-cli && ls /var/tmp/hb-payload/files | wc -l", "umount /mnt/hbpkg")
         # patronus-install is the installer, not part of what is tested: take the image's own copy when the payload has none
         n.succeed("test -x /var/tmp/hb-payload/bin/patronus-install || cp /usr/bin/patronus-install /var/tmp/hb-payload/bin/", "chmod -R a+rX /var/tmp/hb-payload")
+        # the accounts of the package (acct-user/acct-group patronus, patronus-ha): the published image may predate the newest one; same commit's ebuilds, local repo
+        n.succeed("cp -r /var/tmp/hb-payload/acct/acct-user /var/tmp/hb-payload/acct/acct-group /var/db/repos/habench-local/ && chmod -R a+rX /var/db/repos/habench-local",
+                  "emerge --noreplace --oneshot --usepkg=n --getbinpkg=n --nodeps acct-group/patronus acct-user/patronus acct-group/patronus-ha acct-user/patronus-ha "
+                  ">/root/acct.log 2>&1 || (tail -30 /root/acct.log; exit 1)", timeout=600)
         n.succeed("mkdir -p /etc/portage/package.use && echo 'net-firewall/patronus ha' > /etc/portage/package.use/patronus-ha",
                   "emerge --deselect net-firewall/patronus >/dev/null 2>&1; true")
         n.succeed(f"PATRONUS_IMAGE_PAYLOAD=/var/tmp/hb-payload emerge --oneshot --usepkg=n --getbinpkg=n --nodeps =net-firewall/patronus-{ver}::habench-local "

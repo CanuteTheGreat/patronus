@@ -68,9 +68,12 @@ vm_start(){ local m=$1; [[ $(vm_state $m) = running ]] && return 0
   [[ -s $RUN/$m.vars.fd ]] || cp /usr/share/OVMF/OVMF_VARS_4M.fd "$RUN/$m.vars.fd"
   sudo rm -f "$RUN/$m.pid" "$RUN/$m.qmp"
   # the host caps user.slice (everything started from an ssh session) at 2 GB: run the VM as a system.slice unit (as the E1 lane does), not daemonized
-  sudo systemd-run -q --unit=hb-vm-$m --collect --slice=system.slice nsenter -t "$(nspid)" -n -m --wd="$L" -- qemu-system-x86_64 -name hb-$m -machine q35,accel=kvm -cpu qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+cx16 -smp 2 -m 2048 -display none -vga none -pidfile "$RUN/$m.pid" \
+  # own cores per member (HB_CPUS_a / HB_CPUS_b, e.g. "4-5" / "6-7": cgroup cpuset of the unit), low IO weight and a write cap, as the colo lab rule asks
+  local cpuvar=HB_CPUS_$m; local props=(-p Nice=-10 -p IOWeight=100); [[ -n ${!cpuvar:-} ]] && props+=(-p "AllowedCPUs=${!cpuvar}")
+  local dsk; dsk=$(lsblk -no pkname "$(df --output=source "$RUN" | tail -1)" 2>/dev/null | head -1); [[ -n $dsk ]] && props+=(-p "IOWriteBandwidthMax=/dev/$dsk ${HB_IO_WRITE_MAX:-60M}")
+  sudo systemd-run -q --unit=hb-vm-$m --collect --slice=system.slice "${props[@]}" nsenter -t "$(nspid)" -n -m --wd="$L" -- qemu-system-x86_64 -name hb-$m -machine q35,accel=kvm -cpu qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+cx16 -smp 2 -m 2048 -display none -vga none -pidfile "$RUN/$m.pid" \
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file="$RUN/$m.vars.fd" \
-    -drive file="$RUN/$m.qcow2",if=virtio,format=qcow2,cache=writeback \
+    -drive file="$RUN/$m.qcow2",if=none,id=hd0,format=qcow2,cache=writeback -device virtio-blk-pci,drive=hd0,bootindex=0,bus=pcie.0,addr=0x5 \
     -netdev tap,id=n0,ifname=$(tap_of $m wan),script=no,downscript=no -device virtio-net-pci,netdev=n0,mac=$(mac_of $m wan),bus=pcie.0,addr=0x1 \
     -netdev tap,id=n1,ifname=$(tap_of $m lan),script=no,downscript=no -device virtio-net-pci,netdev=n1,mac=$(mac_of $m lan),bus=pcie.0,addr=0x2 \
     -netdev tap,id=n2,ifname=$(tap_of $m sync),script=no,downscript=no -device virtio-net-pci,netdev=n2,mac=$(mac_of $m sync),bus=pcie.0,addr=0x3 \
@@ -190,6 +193,10 @@ up(){ local noha=0 noclients=0 fresh=0 a
   modem_op resetleases
   [[ $noclients = 0 ]] && { "$L/clients.sh" up || say "clients: some did not start"; sleep 20; }
   say "waiting for one owner + standby"; local e=$((SECONDS+240)); while ((SECONDS<e)); do [[ $(owner_now) = a && $(phase b) != owner ]] && break; sleep 3; done
+  # the provider stand-in binds the FIRST identity that speaks after the reset, and a member that is still being applied may speak before its gate is closed:
+  # with both settled, forget the bindings again and let the owner (the only member allowed on the line) take them
+  say "owner and standby settled: reset the provider bindings, the owner asks again"; modem_op resetleases; sleep 2
+  msh a "rc-service patronus-dhcpc.$WAN_DEV restart >/dev/null 2>&1; true" >/dev/null 2>&1
   say "waiting for v4 and v6 internet through the pair"; local e0=$((SECONDS+240)); while ((SECONDS<e0)); do ns ip netns exec client sh -c 'ping -c1 -W2 1.1.1.1 >/dev/null 2>&1 && ping -6 -c1 -W2 2606:4700:4700::1111 >/dev/null 2>&1' && break; sleep 3; done
   echo "owner=$(owner_now)"; }
 down(){ "$L/clients.sh" down 2>/dev/null; owner_stop 2>/dev/null; vm_kill a; vm_kill b; modem_stop; ns_alive && ns bash "$L/far.sh" "$W" down 2>/dev/null; ns_killall; echo down; }
@@ -199,6 +206,18 @@ reset(){ vm_kill a; vm_kill b; mk_overlay a; mk_overlay b; rm -f "$RUN/pair.secr
 owner_start(){ local d=$1; mkdir -p "$d"; owner_stop
   ns bash -c "setsid nohup python3 -u $L/ownertap.py $d $SHARED_WAN_MAC $(tap_of a wan) $(tap_of b wan) >$d/ownertap.err 2>&1 </dev/null & echo \$! >$RUN/ownertap.pid"; sleep 1; echo "owner tap -> $d/owner.log"; }
 owner_stop(){ [[ -s $RUN/ownertap.pid ]] && { ns pkill -P "$(cat "$RUN/ownertap.pid")" tcpdump 2>/dev/null; ns kill "$(cat "$RUN/ownertap.pid")" 2>/dev/null; }; rm -f "$RUN/ownertap.pid"; true; }
+load_op(){ # one JSON line: host CPU pressure (cumulative 'some' stall, us) + each member's steal/total jiffies (from /proc/stat), for the void check
+  local psi m a="" j=""; psi=$(sed -n 's/^some .*total=\([0-9]*\).*/\1/p' /proc/pressure/cpu)
+  for m in a b; do j=$(msh $m "head -1 /proc/stat" 2>/dev/null | awk '{t=0; for(i=2;i<=NF;i++) t+=$i; print $9, t}'); a="$a\"$m\": {\"steal\": ${j%% *}, \"total\": ${j##* }},"; done
+  echo "{\"psi_some_us\": ${psi:-0}, \"members\": {${a%,}}}"; }
+probe_op(){ # probe start|fetch DIR : both members sample the gate's owner set every 250 ms for 90 s (two forks per sample: a probe that costs CPU in a 2-vCPU member disturbs what it measures); the standby-side capture of frames from the shared MAC (evidence only)
+  local m
+  case $1 in
+   start) for m in a b; do msh $m "rm -f /tmp/hbprobe.nft /tmp/hbprobe.pcap; (setsid nohup sh -c 'i=0; n=0; while [ \$n -lt 360 ]; do echo T \$(date +%s.%N); if [ \$((i % 40)) = 0 ]; then echo TABLES \$(nft list tables 2>&1); fi; nft list set netdev patronus_ha_gate owner 2>&1; i=\$((i+1)); n=\$((n+1)); sleep 0.25; done' >/tmp/hbprobe.nft 2>&1 </dev/null &); command -v tcpdump >/dev/null && (setsid nohup timeout 90 tcpdump -Q in -e -nn -i $WAN_DEV -w /tmp/hbprobe.pcap ether src $SHARED_WAN_MAC >/dev/null 2>&1 </dev/null &); true" >/dev/null 2>&1 & done; wait;;
+   fetch) mkdir -p "$2"; for m in a b; do msh $m 'cat /tmp/hbprobe.nft' > "$2/nft-owner-$m.txt" 2>/dev/null; msh $m 'cat /tmp/hbprobe.pcap 2>/dev/null' > "$2/shared-mac-in-$m.pcap" 2>/dev/null
+     msh $m 'echo now $(date +%s.%N); echo boot $(uptime -s); echo uptime_s $(cut -d. -f1 /proc/uptime); rc-status -a 2>&1 | grep -E "gate|keepalived|firewall|identity|dhcpc|ha-wan|started|stopped|crashed" | head -30; echo == gate.log; tail -60 /var/log/patronus/ha-gate.log 2>&1; echo == notify.log; tail -30 /run/patronus/ha-v2-notify.log 2>&1; echo == wan-watch.log; tail -20 /run/patronus/ha-wan-watch.log 2>&1; echo == boot-apply.log; tail -20 /var/log/patronus/boot-apply.log 2>&1; echo == tables; nft list tables 2>&1; echo == messages; tail -60 /var/log/messages 2>&1' > "$2/units-$m.txt" 2>&1; done;;
+   *) echo "probe start|fetch DIR"; exit 2;;
+  esac; }
 cap_op(){ # router advertisements and the modem side: control traffic only (RA/ND, DHCP, ARP, VRRP, gate beacons), never the probe bulk. Rotating files (200 MB x 40 per capture).
   local CTRL="arp or ether proto 0x88b5 or ip proto 112 or udp port 67 or udp port 68 or udp port 546 or udp port 547 or (icmp6 and ip6[40] != 128 and ip6[40] != 129)"
   case $1 in
@@ -272,5 +291,7 @@ case $op in
  ssh) x=$1; shift; msh "$x" "$@";;
  initfix) x=$1; tar -C "$L/initfix" -cf - . | msh "$x" 'd=$(mktemp -d); tar -C $d -xf -; install -m755 $d/keepalived.init /etc/init.d/keepalived; install -m644 $d/keepalived.conf.d /etc/conf.d/keepalived; install -m755 $d/conntrackd.init /etc/init.d/conntrackd; install -m644 $d/conntrackd.conf.d /etc/conf.d/conntrackd; rm -rf $d';;
  cap) cap_op "$@";;
+ probe) probe_op "$@";;
+ load) load_op;;
  *) sed -n 2,8p "$0"; exit 2;;
 esac

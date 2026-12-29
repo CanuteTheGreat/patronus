@@ -23,6 +23,9 @@ RemainAfterExit=yes
 # Hand a store that root recreated or recovered after a crash back to the
 # unprivileged patronus-web user (the leading '-' keeps a missing file fatal-free).
 ExecStartPre=-/usr/bin/chown patronus:patronus /var/lib/patronus/config.db /var/lib/patronus/config.db-wal /var/lib/patronus/config.db-shm /var/lib/patronus/config.db-journal
+# HA member: the WAN egress gate table (closed) goes in BEFORE the apply brings the WAN link up; the shared MAC must not speak until the
+# gate unit has decided (no file: nothing happens).
+ExecStartPre=-/usr/bin/patronus ha-gate early
 ExecStart=/usr/bin/patronus apply
 # Retry a failed apply (NIC not renamed yet, store still recovering, ...).
 Restart=on-failure

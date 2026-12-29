@@ -38,6 +38,21 @@ pub enum HaIdentityCommands {
         wan: String,
         #[arg(long, default_value = "/run/patronus/ha-gate/status")]
         gate_status: String,
+        /// the WAN port's MAC was just changed: the client must start again whatever the WAN looks like
+        #[arg(long)]
+        restart_first: bool,
+    },
+    /// Give the WAN port the MAC its role needs: MASTER the shared one, every other state its own (prints `changed` or `unchanged`)
+    WanMac {
+        #[arg(long)]
+        wan: String,
+        #[arg(long)]
+        shared: String,
+        #[arg(long)]
+        own: Option<String>,
+        /// the keepalived state: master, backup, fault, stop
+        #[arg(long)]
+        state: String,
     },
     /// The notify script of a member to stdout
     NotifyScript {
@@ -126,8 +141,23 @@ pub fn run(a: HaIdentityCommands) -> anyhow::Result<()> {
             print!("{}", id::render_keepalived(&p).map_err(|e| anyhow!(e))?);
             Ok(())
         }
-        HaIdentityCommands::WanWatch { wan, gate_status } => {
-            patronus_network::ha_wanwatch::run(&wan, &gate_status);
+        HaIdentityCommands::WanWatch {
+            wan,
+            gate_status,
+            restart_first,
+        } => {
+            patronus_network::ha_wanwatch::run(&wan, &gate_status, restart_first);
+            Ok(())
+        }
+        HaIdentityCommands::WanMac {
+            wan,
+            shared,
+            own,
+            state,
+        } => {
+            let changed = id::apply_wan_mac(&wan, own.as_deref(), &shared, state == "master")
+                .map_err(|e| anyhow!(e))?;
+            println!("{}", if changed { "changed" } else { "unchanged" });
             Ok(())
         }
         HaIdentityCommands::NotifyScript { vrid } => {
@@ -197,8 +227,40 @@ pub fn run(a: HaIdentityCommands) -> anyhow::Result<()> {
     }
 }
 
+/// The `wan=` line of a gate arguments file.
+fn gate_wan(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find_map(|l| l.strip_prefix("wan="))
+        .map(str::to_string)
+        .filter(|w| !w.is_empty())
+}
+
 /// `patronus ha-gate ARGS...`: the WAN gate runtime (`ha_gate_run::main_args`): `ruleset|install|nl-renew|nl-flush` or `key=value...`.
 pub fn run_gate(args: Vec<String>) -> anyhow::Result<()> {
+    // `early [FILE]`: only the closed egress table, before anything brings the WAN link up (boot apply, bench s14: a member that came
+    // back after a kill sent frames with the shared MAC until its gate unit had started). Nothing to do without a gate file.
+    if args.first().map(String::as_str) == Some("early") {
+        let file = args
+            .get(1)
+            .map(String::as_str)
+            .unwrap_or("/etc/patronus-ha/gate.args");
+        return match std::fs::read_to_string(file) {
+            Ok(text) => {
+                let Some(wan) = gate_wan(&text) else {
+                    return Ok(());
+                };
+                patronus_network::ha_identity::quiet_wan_dad(&wan);
+                match patronus_network::ha_gate_run::main_args(
+                    ["install-if-missing".to_string(), wan].into_iter(),
+                ) {
+                    0 => Ok(()),
+                    c => Err(anyhow!("ha-gate install exited {c}")),
+                }
+            }
+            Err(_) => Ok(()),
+        };
+    }
     // `@FILE`: one key=value per line (the unit's arguments, written by the HA v2 applier); the ruleset is installed for its wan= first
     let args = match args.first().and_then(|a| a.strip_prefix('@')) {
         Some(file) => {
@@ -236,4 +298,17 @@ pub fn run_link(args: Vec<String>) -> anyhow::Result<()> {
         .and_then(|a| a.strip_prefix('@'))
         .ok_or_else(|| anyhow!("usage: patronus ha-link @FILE"))?;
     patronus_network::ha_link_run::main_file(file).map_err(|e| anyhow!("ha-link: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_early_gate_reads_the_wan_line() {
+        assert_eq!(
+            super::gate_wan("# x\nnode=a\nwan=enp0s1\n").as_deref(),
+            Some("enp0s1")
+        );
+        assert_eq!(super::gate_wan("node=a\n"), None);
+        assert_eq!(super::gate_wan("wan=\n"), None);
+    }
 }

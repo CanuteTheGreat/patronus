@@ -27,6 +27,7 @@ if kind == "spec":
             {"name": wan, "role": "wan", "enabled": True, "ipv4_mode": "dhcp", "ipv6_mode": "dhcp6", "pd_downstream": [lan],
              "dhcp6_duid": E["WAN_DUID"], "dhcp6_iaid": int(E["WAN_IAID"]), "metric": 10},
         ],
+        # v2: the members keep their own NIC MACs; the product puts the provider-bound shared MAC (ha.gate.shared_mac) on the owner's port (s11)
         "vips": [
             {"name": "gateway4", "interface": "@lan", "address": E["GW_VIP4"] + "/24", "vrid": 51, "mode": "carp", "enabled": True},
             {"name": "gateway6", "interface": "@lan", "address": E["GW_VIP6"] + "/64", "vrid": 52 if V1 else 51, "mode": "carp", "enabled": True},
@@ -39,7 +40,7 @@ if kind == "spec":
                "sync_interface": syn, "sync_peer": sync_ip[other].split("/")[0]},
     }
     if V1:
-        spec["interfaces"][2]["mac"] = E["SHARED_WAN_MAC"] if m == "a" else E["SHARED_WAN_MAC"]
+        spec["interfaces"][2]["mac"] = E["SHARED_WAN_MAC"]   # the old failover clones it by hook; v2 (>= s11) puts it on the owner's port itself
         spec["ha"]["standby"] = "vrrp"
     print(json.dumps(spec))
 elif kind == "v1site":      # /etc/patronus/ha-fence.site of the old controller (service hooks, MACs, quiet probe)
@@ -84,3 +85,7 @@ else:
         kv["ha.advert_ms"] = E["ADVERT_MS"]
     for k, v in kv.items():
         print("INSERT OR REPLACE INTO lan_settings (key, value, updated_at) VALUES ('%s', '%s', strftime('%%s','now'));" % (k, v.replace("'", "''")))
+    # DHCPv4 for the clients that ask for it (cl_nd, cl_nm): a pool on the LAN, router and DNS = the shared virtual address (no CLI/API field for a member spec)
+    lp = E["GW_VIP4"].rsplit(".", 1)[0]
+    print("INSERT OR REPLACE INTO dhcp_pools (interface, enabled, range_start, range_end, lease_time, gateway, dns_servers, description, updated_at) "
+          "VALUES ('%s', 1, '%s.120', '%s.199', 3600, '%s', '%s', 'habench lab', strftime('%%s','now'));" % (E["LAN_DEV"], lp, lp, E["GW_VIP4"], E["GW_VIP4"]))

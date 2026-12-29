@@ -220,7 +220,7 @@ echo 'mode=open open=1 epoch=1 opens=1 takeovers=0 conflicts=0 t=1' >"$gd/status
 kwpid="$work/kick-watch.pid"
 run_kick() { # STATE
     ip netns add hv2-kick-$$ 2>/dev/null || true
-    ( PATRONUS_HA_GATE_CTL=$gd PATRONUS_HA_GATE_ARGS="$work/kick-args" PATRONUS_HA_WAN_PID="$kwpid" \
+    ( PATRONUS_HA_GATE_CTL=$gd PATRONUS_HA_GATE_ARGS="$work/kick-args" PATRONUS_HA_WAN_PID="$kwpid" PATRONUS_HA_WAN_SCALE_PCT=30 \
         ip netns exec hv2-kick-$$ env "PATH=$kb:$PATH" sh "$work/notify-b" "$1" >/dev/null 2>&1 || true )
     ip netns del hv2-kick-$$ 2>/dev/null || true
 }
@@ -255,6 +255,60 @@ alive && fail "BACKUP did not stop the WAN watcher"
 rm -f "$work/kick-calls"; sleep 4
 [[ ! -e $work/kick-calls ]] || fail "a BACKUP member restarted its WAN client"
 ok "BACKUP: the watcher is stopped and the client is left alone"
+# the provider's modem binds ONE client MAC (bench series 69): a member only gets a lease with the shared MAC, so only the owner may
+# carry it. Stand-in modem = dnsmasq that answers a single MAC; the member's client is busybox udhcpc.
+SH_MAC=02:aa:bb:cc:dd:01; OWN_MAC=02:aa:bb:cc:dd:02
+ip netns add hv2-mod-$$; ip netns add hv2-mem-$$
+ip link add hv2mwan type veth peer name hv2mmod
+ip link set hv2mwan netns hv2-mem-$$; ip link set hv2mmod netns hv2-mod-$$
+ip netns exec hv2-mem-$$ ip link set dev hv2mwan address $OWN_MAC
+ip netns exec hv2-mem-$$ ip link set hv2mwan up
+ip netns exec hv2-mod-$$ ip addr add 192.0.2.1/24 dev hv2mmod; ip netns exec hv2-mod-$$ ip link set hv2mmod up
+cat >"$work/modem.conf" <<MCONF
+port=0
+interface=hv2mmod
+bind-interfaces
+dhcp-range=192.0.2.50,192.0.2.60,1m
+dhcp-host=$SH_MAC,192.0.2.50
+dhcp-ignore=tag:!known
+dhcp-leasefile=$work/modem.leases
+pid-file=$work/modem.pid
+MCONF
+ip netns exec hv2-mod-$$ dnsmasq -k --conf-file="$work/modem.conf" >"$work/modem.log" 2>&1 &
+modem_pid=$!
+sleep 1
+printf 'wan=hv2mwan\nshared_mac=%s\nown_mac=%s\n' $SH_MAC $OWN_MAC >"$work/mac-args"
+lease() { ip netns exec hv2-mem-$$ udhcpc -i hv2mwan -n -q -t 3 -T 1 -s /bin/true >"$work/udhcpc-mac.log" 2>&1; }
+wm() { ip netns exec hv2-mem-$$ "$PAT" ha-identity wan-mac --wan hv2mwan --shared $SH_MAC --own $OWN_MAC --state "$1"; }
+mac_now() { ip netns exec hv2-mem-$$ cat /sys/class/net/hv2mwan/address; }
+if lease; then fail "the modem gave a lease to a MAC it is not bound to (stand-in broken)"; fi
+ok "control: restarting the client alone gets no lease with the member's own MAC (the modem binds one MAC)"
+[[ $(wm master) == changed ]] || fail "MASTER did not take the shared MAC"
+[[ $(mac_now) == $SH_MAC ]] || fail "the WAN port has $(mac_now), want the shared $SH_MAC"
+ll=$(ip netns exec hv2-mem-$$ ip -6 addr show dev hv2mwan scope link)
+grep -qF "fe80::aa:bbff:fecc:dd01" <<<"$ll" || fail "the link-local address did not follow the MAC change (want fe80::aa:bbff:fecc:dd01): $ll"
+grep -qF "fe80::aa:bbff:fecc:dd02" <<<"$ll" && fail "the old link-local address of the own MAC is still there: $ll"
+ok "the link-local address follows the MAC (the v6 client sources from the shared MAC's address)"
+lease || { cat "$work/udhcpc-mac.log"; fail "the new owner got no lease from the one-MAC modem with the shared MAC"; }
+ok "MASTER takes the shared MAC and the one-MAC modem gives it the lease"
+[[ $(wm master) == unchanged ]] || fail "a MASTER that has the shared MAC changed it again"
+[[ $(wm backup) == changed ]] || fail "BACKUP did not give the shared MAC back"
+[[ $(mac_now) == $OWN_MAC ]] || fail "after BACKUP the port has $(mac_now), want its own $OWN_MAC"
+[[ $(wm backup) == unchanged ]] || fail "BACKUP changed an own MAC"
+if lease; then fail "the standby (own MAC) got a lease from the one-MAC modem"; fi
+ok "BACKUP gives the shared MAC back: the shared MAC is only ever on the owner's port"
+mb="$work/macbin"; mkdir -p "$mb"; cp "$kb/patronus" "$mb/patronus"
+# the notify script drives it: MASTER = shared MAC, BACKUP = own MAC, and the client is started again after the change
+ip netns exec hv2-mem-$$ ip link set dev hv2mwan address $OWN_MAC
+( PATRONUS_HA_GATE_CTL=$gd PATRONUS_HA_GATE_ARGS="$work/mac-args" PATRONUS_HA_WAN_PID="$work/mac-watch.pid" \
+    ip netns exec hv2-mem-$$ env "PATH=$mb:$PATH" sh "$work/notify-b" master >/dev/null 2>&1 || true )
+[[ $(mac_now) == $SH_MAC ]] || fail "the notify script (MASTER) left the port with $(mac_now), want $SH_MAC"
+( PATRONUS_HA_GATE_CTL=$gd PATRONUS_HA_GATE_ARGS="$work/mac-args" PATRONUS_HA_WAN_PID="$work/mac-watch.pid" \
+    ip netns exec hv2-mem-$$ env "PATH=$mb:$PATH" sh "$work/notify-b" backup >/dev/null 2>&1 || true )
+[[ $(mac_now) == $OWN_MAC ]] || fail "the notify script (BACKUP) left the port with $(mac_now), want $OWN_MAC"
+ok "the notify script moves the WAN MAC with the role"
+kill "$modem_pid" 2>/dev/null || true
+ip netns del hv2-mem-$$ 2>/dev/null || true; ip netns del hv2-mod-$$ 2>/dev/null || true
 sleep 3
 red=$(grep -c "redirect" "$work/redirects" || true)
 echo "ICMPv6 redirects seen by the client during the planned hand-off: $red"
