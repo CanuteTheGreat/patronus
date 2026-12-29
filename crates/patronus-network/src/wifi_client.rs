@@ -209,10 +209,12 @@ fn row(r: &sqlx::sqlite::SqliteRow) -> Result<WifiClient> {
 const COLS: &str = "id, device, enabled, ssid, security, psk, bssid, description";
 
 pub async fn list(store: &ConfigStore) -> Result<Vec<WifiClient>> {
-    let rows = sqlx::query(&format!("SELECT {COLS} FROM wifi_clients ORDER BY device"))
-        .fetch_all(store.pool()?)
-        .await
-        .map_err(|e| Error::Config(format!("wifi_clients: {e}")))?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM wifi_clients ORDER BY device"
+    )))
+    .fetch_all(store.pool()?)
+    .await
+    .map_err(|e| Error::Config(format!("wifi_clients: {e}")))?;
     rows.iter().map(row).collect()
 }
 

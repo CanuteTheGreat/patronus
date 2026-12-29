@@ -431,7 +431,10 @@ mod tests {
     }
 
     async fn put(s: &ConfigStore, sql: &str) {
-        sqlx::query(sql).execute(s.pool().unwrap()).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(s.pool().unwrap())
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

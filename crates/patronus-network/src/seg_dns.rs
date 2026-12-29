@@ -204,9 +204,9 @@ async fn policy_lists(store: &ConfigStore, id: i64) -> Result<Vec<String>> {
 }
 
 pub async fn list_policies(store: &ConfigStore) -> Result<Vec<Policy>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {POLICY_COLS} FROM seg_dns_policies ORDER BY name"
-    ))
+    )))
     .fetch_all(store.pool()?)
     .await
     .map_err(lan::db_err("list DNS policies"))?;
@@ -218,9 +218,9 @@ pub async fn list_policies(store: &ConfigStore) -> Result<Vec<Policy>> {
 }
 
 pub async fn get_policy(store: &ConfigStore, id: i64) -> Result<Option<Policy>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {POLICY_COLS} FROM seg_dns_policies WHERE id = ?"
-    ))
+    )))
     .bind(id)
     .fetch_optional(store.pool()?)
     .await
@@ -543,9 +543,9 @@ pub async fn assign(
             return Err(Error::Config(format!("DNS policy {p} not found")));
         }
     }
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {table} SET dns_policy_id = ? WHERE id = ?"
-    ))
+    )))
     .bind(policy_id)
     .bind(id)
     .execute(store.pool()?)
@@ -568,12 +568,14 @@ pub async fn assignment(store: &ConfigStore, kind: &str, id: i64) -> Result<Opti
             )))
         }
     };
-    sqlx::query_scalar(&format!("SELECT dns_policy_id FROM {table} WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(store.pool()?)
-        .await
-        .map_err(lan::db_err("read DNS assignment"))
-        .map(Option::flatten)
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT dns_policy_id FROM {table} WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(store.pool()?)
+    .await
+    .map_err(lan::db_err("read DNS assignment"))
+    .map(Option::flatten)
 }
 
 /// The devices the resolver must answer with a policy of their own: every active device with an
@@ -1349,7 +1351,7 @@ pub async fn search_log(store: &ConfigStore, q: &LogQuery) -> Result<Vec<LogRow>
         sql.push_str(" AND l.id < ?");
     }
     sql.push_str(" ORDER BY l.id DESC LIMIT ?");
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()));
     if let Some(d) = q.device {
         query = query.bind(d);
     }

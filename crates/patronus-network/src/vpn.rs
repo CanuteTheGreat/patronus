@@ -141,7 +141,7 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
         .await
         .map_err(db_err("defer fks"))?;
     for name in VPN_TABLES.iter().rev() {
-        sqlx::query(&format!("DELETE FROM \"{name}\""))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM \"{name}\"")))
             .execute(&mut *tx)
             .await
             .map_err(db_err("restore"))?;
@@ -170,7 +170,7 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
                     .join(", "),
                 vec!["?"; cols.len()].join(", ")
             );
-            let mut q = sqlx::query(&sql);
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()));
             for c in &cols {
                 q = match &obj[*c] {
                     Value::Null => q.bind(None::<String>),

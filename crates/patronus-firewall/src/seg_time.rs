@@ -724,9 +724,9 @@ pub async fn assign(
             return Err(Error::Config(format!("time policy {p} not found")));
         }
     }
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {table} SET time_policy_id = ? WHERE id = ?"
-    ))
+    )))
     .bind(policy_id)
     .bind(id)
     .execute(store.pool()?)
@@ -1047,7 +1047,7 @@ async fn write_state(
     // drop rows of devices that are no longer evaluated
     let keep = vec!["?"; ds.len()].join(",");
     let sql = format!("DELETE FROM seg_time_state WHERE device_id NOT IN ({keep})");
-    let mut prune = sqlx::query(&sql);
+    let mut prune = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()));
     for (t, _, _) in ds {
         prune = prune.bind(t.device_id);
     }

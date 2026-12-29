@@ -431,9 +431,9 @@ pub async fn set_decision(
 /// rollback that re-creates network rows keeps them; the applier prunes after a delete has stuck).
 pub async fn prune_orphans(store: &ConfigStore) -> Result<()> {
     for t in ["seg_wifi_chan_state", "seg_wifi_chan_history"] {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {t} WHERE network_id NOT IN (SELECT id FROM seg_wifi_networks)"
-        ))
+        )))
         .execute(store.pool()?)
         .await
         .map_err(db("prune channel state"))?;

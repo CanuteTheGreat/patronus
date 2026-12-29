@@ -575,7 +575,7 @@ pub async fn raw_rows(store: &ConfigStore, c: &Coll) -> Result<Vec<Map<String, V
             .join(", "),
         c.table
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
         .fetch_all(store.pool()?)
         .await
         .map_err(db_err("read rows"))?;
@@ -692,7 +692,7 @@ pub async fn save_row(store: &ConfigStore, c: &Coll, id: Option<i64>, body: &Val
             vec!["?"; cols.len()].join(", ")
         )
     };
-    let mut q = sqlx::query(&sql);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()));
     for (f, s) in &vals {
         q = match col_sql(f) {
             "INTEGER" => q.bind(if s.is_empty() {
@@ -715,11 +715,14 @@ pub async fn save_row(store: &ConfigStore, c: &Coll, id: Option<i64>, body: &Val
 }
 
 pub async fn delete_row(store: &ConfigStore, c: &Coll, id: i64) -> Result<()> {
-    let r = sqlx::query(&format!("DELETE FROM {} WHERE id = ?", c.table))
-        .bind(id)
-        .execute(store.pool()?)
-        .await
-        .map_err(db_err("delete row"))?;
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM {} WHERE id = ?",
+        c.table
+    )))
+    .bind(id)
+    .execute(store.pool()?)
+    .await
+    .map_err(db_err("delete row"))?;
     if r.rows_affected() == 0 {
         return Err(Error::Config(format!("no {} {id}", c.key)));
     }

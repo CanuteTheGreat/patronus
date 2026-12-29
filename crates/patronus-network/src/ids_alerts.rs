@@ -166,8 +166,8 @@ enum Bind {
 fn with_binds<'q>(
     sql: &'q str,
     binds: &'q [Bind],
-) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>> {
-    let mut q = sqlx::query(sql);
+) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
     for b in binds {
         q = match b {
             Bind::I(v) => q.bind(*v),
@@ -346,7 +346,7 @@ pub async fn top(
         "SELECT {extra}, COUNT(*) AS n, SUM(action = 'blocked') AS blocked, MAX(ts) AS last \
          FROM ids_alerts WHERE ts >= ? AND ts <= ? GROUP BY {key} ORDER BY n DESC, last DESC LIMIT ?"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
         .bind(from.unwrap_or(0))
         .bind(to.unwrap_or(i64::MAX))
         .bind(limit.clamp(1, 100))

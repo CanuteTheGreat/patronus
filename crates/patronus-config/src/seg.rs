@@ -327,28 +327,34 @@ pub async fn ensure_builtin(store: &ConfigStore) -> Result<()> {
 
 pub async fn list_groups(store: &ConfigStore) -> Result<Vec<Group>> {
     ensure_builtin(store).await?;
-    let rows = sqlx::query(&format!("{GROUP_SELECT} ORDER BY g.builtin DESC, g.name"))
-        .fetch_all(store.pool()?)
-        .await
-        .map_err(db("list groups"))?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "{GROUP_SELECT} ORDER BY g.builtin DESC, g.name"
+    )))
+    .fetch_all(store.pool()?)
+    .await
+    .map_err(db("list groups"))?;
     Ok(rows.iter().map(group_row).collect())
 }
 
 pub async fn get_group(store: &ConfigStore, id: i64) -> Result<Option<Group>> {
-    let r = sqlx::query(&format!("{GROUP_SELECT} WHERE g.id = ?"))
-        .bind(id)
-        .fetch_optional(store.pool()?)
-        .await
-        .map_err(db("read group"))?;
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "{GROUP_SELECT} WHERE g.id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(store.pool()?)
+    .await
+    .map_err(db("read group"))?;
     Ok(r.as_ref().map(group_row))
 }
 
 pub async fn group_by_name(store: &ConfigStore, name: &str) -> Result<Option<Group>> {
-    let r = sqlx::query(&format!("{GROUP_SELECT} WHERE g.name = ?"))
-        .bind(name)
-        .fetch_optional(store.pool()?)
-        .await
-        .map_err(db("read group"))?;
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "{GROUP_SELECT} WHERE g.name = ?"
+    )))
+    .bind(name)
+    .fetch_optional(store.pool()?)
+    .await
+    .map_err(db("read group"))?;
     Ok(r.as_ref().map(group_row))
 }
 
@@ -603,28 +609,34 @@ fn device_row(r: &sqlx::sqlite::SqliteRow) -> Device {
 }
 
 pub async fn list_devices(store: &ConfigStore) -> Result<Vec<Device>> {
-    let rows = sqlx::query(&format!("{DEVICE_SELECT} ORDER BY d.name"))
-        .fetch_all(store.pool()?)
-        .await
-        .map_err(db("list devices"))?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "{DEVICE_SELECT} ORDER BY d.name"
+    )))
+    .fetch_all(store.pool()?)
+    .await
+    .map_err(db("list devices"))?;
     Ok(rows.iter().map(device_row).collect())
 }
 
 pub async fn get_device(store: &ConfigStore, id: i64) -> Result<Option<Device>> {
-    let r = sqlx::query(&format!("{DEVICE_SELECT} WHERE d.id = ?"))
-        .bind(id)
-        .fetch_optional(store.pool()?)
-        .await
-        .map_err(db("read device"))?;
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "{DEVICE_SELECT} WHERE d.id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(store.pool()?)
+    .await
+    .map_err(db("read device"))?;
     Ok(r.as_ref().map(device_row))
 }
 
 pub async fn device_by_mac(store: &ConfigStore, mac: &str) -> Result<Option<Device>> {
-    let r = sqlx::query(&format!("{DEVICE_SELECT} WHERE d.mac = ?"))
-        .bind(mac.to_ascii_lowercase())
-        .fetch_optional(store.pool()?)
-        .await
-        .map_err(db("read device"))?;
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "{DEVICE_SELECT} WHERE d.mac = ?"
+    )))
+    .bind(mac.to_ascii_lowercase())
+    .fetch_optional(store.pool()?)
+    .await
+    .map_err(db("read device"))?;
     Ok(r.as_ref().map(device_row))
 }
 

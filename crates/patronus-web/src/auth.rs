@@ -395,7 +395,7 @@ impl UserStore {
     /// Get a user by username
     pub async fn get_user(&self, username: &str) -> Option<User> {
         let q = format!("SELECT {USER_COLS} FROM web_users WHERE username = ?");
-        sqlx::query(&q)
+        sqlx::query(sqlx::AssertSqlSafe(q.to_string()))
             .bind(username)
             .fetch_optional(self.pool().ok()?)
             .await
@@ -406,7 +406,7 @@ impl UserStore {
 
     pub async fn get_by_id(&self, id: u32) -> Option<User> {
         let q = format!("SELECT {USER_COLS} FROM web_users WHERE id = ?");
-        sqlx::query(&q)
+        sqlx::query(sqlx::AssertSqlSafe(q.to_string()))
             .bind(id as i64)
             .fetch_optional(self.pool().ok()?)
             .await
@@ -693,7 +693,7 @@ impl UserStore {
         let Ok(pool) = self.pool() else {
             return Vec::new();
         };
-        sqlx::query(&q)
+        sqlx::query(sqlx::AssertSqlSafe(q.to_string()))
             .fetch_all(pool)
             .await
             .unwrap_or_default()

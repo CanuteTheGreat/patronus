@@ -36,7 +36,7 @@ pub async fn policy_marks(store: &ConfigStore) -> Result<BTreeMap<String, u32>> 
         ("route_gateways", gateway_mark as fn(i64) -> Option<u32>),
         ("route_gateway_groups", group_mark),
     ] {
-        let rows = sqlx::query(&format!("SELECT id, name FROM {table}"))
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!("SELECT id, name FROM {table}")))
             .fetch_all(store.pool()?)
             .await
             .map_err(|e| Error::Config(format!("read {table}: {e}")))?;

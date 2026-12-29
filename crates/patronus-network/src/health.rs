@@ -47,7 +47,7 @@ impl HealthCfg {
     }
 }
 
-async fn count(store: &ConfigStore, sql: &str) -> i64 {
+async fn count(store: &ConfigStore, sql: &'static str) -> i64 {
     let Ok(pool) = store.pool() else { return 0 };
     sqlx::query_scalar::<_, i64>(sql)
         .fetch_one(pool)
@@ -55,7 +55,7 @@ async fn count(store: &ConfigStore, sql: &str) -> i64 {
         .unwrap_or(0)
 }
 
-async fn names(store: &ConfigStore, sql: &str) -> Vec<String> {
+async fn names(store: &ConfigStore, sql: &'static str) -> Vec<String> {
     let Ok(pool) = store.pool() else {
         return vec![];
     };

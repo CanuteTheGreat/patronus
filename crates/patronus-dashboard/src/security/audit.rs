@@ -466,7 +466,7 @@ impl AuditLogger {
                 i32,
                 String,
             ),
-        >(&query);
+        >(sqlx::AssertSqlSafe(query.to_string()));
 
         for param in &params {
             sqlx_query = sqlx_query.bind(param);
@@ -560,7 +560,7 @@ impl AuditLogger {
                 i32,
                 String,
             ),
-        >(&query);
+        >(sqlx::AssertSqlSafe(query.to_string()));
 
         for event in &mutation_events {
             sqlx_query = sqlx_query.bind(event);

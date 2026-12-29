@@ -437,7 +437,7 @@ pub async fn sla(
         sql += " AND gateway = ?";
     }
     sql += " GROUP BY gateway ORDER BY gateway";
-    let mut q = sqlx::query(&sql).bind(from);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string())).bind(from);
     if let Some(g) = gateway {
         q = q.bind(g);
     }
@@ -530,7 +530,9 @@ pub async fn health(
         sql += " AND gateway = ?";
     }
     sql += " ORDER BY gateway, ts";
-    let mut q = sqlx::query(&sql).bind(since).bind(now);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
+        .bind(since)
+        .bind(now);
     if let Some(g) = gateway {
         q = q.bind(g);
     }
@@ -591,7 +593,7 @@ pub async fn outages(
         sql += " AND gateway = ?";
     }
     sql += " ORDER BY gateway, ts";
-    let mut q = sqlx::query(&sql).bind(since);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string())).bind(since);
     if let Some(g) = gateway {
         q = q.bind(g);
     }

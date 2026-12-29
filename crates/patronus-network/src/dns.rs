@@ -551,11 +551,13 @@ pub async fn delete_row(store: &ConfigStore, table: &str, id: i64) -> Result<()>
         "blocklist" => "dns_blocklist",
         other => return Err(invalid(format!("DNS table {other:?}"))),
     };
-    let r = sqlx::query(&format!("DELETE FROM {table} WHERE id = ?"))
-        .bind(id)
-        .execute(store.pool()?)
-        .await
-        .map_err(db_err("delete DNS entry"))?;
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM {table} WHERE id = ?"
+    )))
+    .bind(id)
+    .execute(store.pool()?)
+    .await
+    .map_err(db_err("delete DNS entry"))?;
     if r.rows_affected() == 0 {
         return Err(Error::Config(format!("DNS entry {id} not found")));
     }

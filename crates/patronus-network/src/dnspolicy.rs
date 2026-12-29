@@ -1093,9 +1093,9 @@ pub async fn gitops_upsert(store: &ConfigStore, name: &str, spec: &Value) -> Res
             continue;
         };
         // not listed any more: back to "none assigned"
-        let cur: Vec<(i64, String)> = sqlx::query(&format!(
+        let cur: Vec<(i64, String)> = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT id, name FROM {table} WHERE dns_policy_id = ?"
-        ))
+        )))
         .bind(id)
         .fetch_all(pool)
         .await
@@ -1109,12 +1109,13 @@ pub async fn gitops_upsert(store: &ConfigStore, name: &str, spec: &Value) -> Res
             }
         }
         for n in &names {
-            let uid: Option<i64> =
-                sqlx::query_scalar(&format!("SELECT id FROM {table} WHERE name = ?"))
-                    .bind(n)
-                    .fetch_optional(pool)
-                    .await
-                    .map_err(lan::db_err("find the group or device"))?;
+            let uid: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT id FROM {table} WHERE name = ?"
+            )))
+            .bind(n)
+            .fetch_optional(pool)
+            .await
+            .map_err(lan::db_err("find the group or device"))?;
             let uid = uid.ok_or_else(|| {
                 lan::invalid(format!(
                     "DnsPolicy {name}: no {kind} named {n:?} (declare or enrol it first)"

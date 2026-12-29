@@ -331,7 +331,10 @@ mod tests {
     }
 
     async fn put(s: &ConfigStore, sql: &str) {
-        sqlx::query(sql).execute(s.pool().unwrap()).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(s.pool().unwrap())
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -379,9 +382,9 @@ mod tests {
         )
         .await;
         let ins = "INSERT INTO nat_rules (name, nat_type, protocol, interface_in, interface_out, enabled, created_at, updated_at) VALUES ";
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "{ins}('a','dnat','tcp','enp4s0',NULL,1,1,1), ('b','masquerade','tcp',NULL,'@wan',1,1,1)"
-        ))
+        )))
         .execute(s.pool().unwrap())
         .await
         .unwrap();

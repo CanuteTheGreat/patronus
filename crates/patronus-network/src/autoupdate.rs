@@ -2271,10 +2271,10 @@ impl<'a> Engine<'a> {
         let path = dir.join("config.db.bak");
         let _ = std::fs::remove_file(&path);
         let pool = self.store.pool().map_err(|e| e.to_string())?;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "VACUUM INTO '{}'",
             path.to_string_lossy().replace('\'', "''")
-        ))
+        )))
         .execute(pool)
         .await
         .map_err(|e| e.to_string())?;

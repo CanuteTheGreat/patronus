@@ -547,7 +547,7 @@ pub async fn search(store: &ConfigStore, q: &LogQuery) -> anyhow::Result<(Vec<Lo
     }
     sql.push_str(" ORDER BY id DESC LIMIT ?");
     binds.push(Bind::I(q.limit.unwrap_or(200).clamp(1, 2000)));
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()));
     for b in binds {
         query = match b {
             Bind::S(s) => query.bind(s),

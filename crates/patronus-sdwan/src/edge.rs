@@ -249,18 +249,18 @@ const COLS: &str =
     "site_id, token_digest, overlay_ip, subnets, listen_port, enrolled_at, last_heartbeat";
 
 pub async fn list_edges(pool: &SqlitePool) -> Result<Vec<EdgeRecord>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM sdwan_edges ORDER BY enrolled_at, site_id"
-    ))
+    )))
     .fetch_all(pool)
     .await?;
     Ok(rows.iter().map(row).collect())
 }
 
 pub async fn edge_by_digest(pool: &SqlitePool, digest: &str) -> Result<Option<EdgeRecord>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM sdwan_edges WHERE token_digest = ?"
-    ))
+    )))
     .bind(digest)
     .fetch_optional(pool)
     .await?;
@@ -268,10 +268,12 @@ pub async fn edge_by_digest(pool: &SqlitePool, digest: &str) -> Result<Option<Ed
 }
 
 pub async fn get_edge(pool: &SqlitePool, site_id: &str) -> Result<Option<EdgeRecord>> {
-    let r = sqlx::query(&format!("SELECT {COLS} FROM sdwan_edges WHERE site_id = ?"))
-        .bind(site_id)
-        .fetch_optional(pool)
-        .await?;
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM sdwan_edges WHERE site_id = ?"
+    )))
+    .bind(site_id)
+    .fetch_optional(pool)
+    .await?;
     Ok(r.as_ref().map(row))
 }
 

@@ -296,11 +296,11 @@ impl ConfigStore {
             .chain(std::iter::once("-1".to_string()))
             .collect::<Vec<_>>()
             .join(",");
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM config_generations
              WHERE pinned = 0 AND id NOT IN ({list})
                AND id NOT IN (SELECT id FROM config_generations ORDER BY id DESC LIMIT ?)"
-        ))
+        )))
         .bind(MAX_GENERATIONS)
         .execute(tx)
         .await
@@ -811,7 +811,7 @@ impl ConfigStore {
     pub async fn table_keys(&self) -> Result<crate::gendiff::KeyMap> {
         let mut out = crate::gendiff::KeyMap::new();
         for t in self.config_tables().await? {
-            let rows = sqlx::query(&format!("PRAGMA table_info(\"{t}\")"))
+            let rows = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_info(\"{t}\")")))
                 .fetch_all(self.pool()?)
                 .await
                 .map_err(db_err("table info"))?;

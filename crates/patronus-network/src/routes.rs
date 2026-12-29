@@ -637,12 +637,14 @@ impl GatewayInput {
 }
 
 async fn name_taken(store: &ConfigStore, table: &str, name: &str) -> Result<bool> {
-    let n: i64 = sqlx::query(&format!("SELECT COUNT(*) FROM {table} WHERE name = ?"))
-        .bind(name)
-        .fetch_one(store.pool()?)
-        .await
-        .map_err(db_err("check name"))?
-        .get(0);
+    let n: i64 = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM {table} WHERE name = ?"
+    )))
+    .bind(name)
+    .fetch_one(store.pool()?)
+    .await
+    .map_err(db_err("check name"))?
+    .get(0);
     Ok(n > 0)
 }
 
@@ -1257,7 +1259,7 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
         .map_err(db_err("defer fks"))?;
     // children first, so ON DELETE CASCADE has nothing left to do
     for name in ROUTING_TABLES.iter().rev() {
-        sqlx::query(&format!("DELETE FROM \"{name}\""))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM \"{name}\"")))
             .execute(&mut *tx)
             .await
             .map_err(db_err("restore"))?;
@@ -1279,7 +1281,7 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
                     .join(", "),
                 vec!["?"; cols.len()].join(", ")
             );
-            let mut q = sqlx::query(&sql);
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()));
             for c in &cols {
                 q = match &obj[*c] {
                     Value::Null => q.bind(None::<String>),

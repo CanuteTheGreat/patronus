@@ -935,7 +935,7 @@ impl NetConfig {
             col: &'static str,
         ) -> Result<Vec<(String, String)>> {
             let q = format!("SELECT member, {col} FROM {table} ORDER BY rowid");
-            sqlx::query(&q)
+            sqlx::query(sqlx::AssertSqlSafe(q.to_string()))
                 .fetch_all(rx)
                 .await
                 .map(|rows| {
@@ -1054,7 +1054,7 @@ impl NetConfig {
             "pppoe_links",
             "overlay_links",
         ] {
-            sqlx::query(&format!("DELETE FROM {t}"))
+            sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {t}")))
                 .execute(&mut *tx)
                 .await
                 .map_err(db("clear table"))?;
@@ -1281,7 +1281,7 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
         .await
         .map_err(db("defer fks"))?;
     for t in TABLES.iter().rev() {
-        sqlx::query(&format!("DELETE FROM \"{t}\""))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM \"{t}\"")))
             .execute(&mut *tx)
             .await
             .map_err(db("clear table"))?;
@@ -1310,7 +1310,7 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
                     .join(", "),
                 vec!["?"; cols.len()].join(", ")
             );
-            let mut q = sqlx::query(&sql);
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()));
             for c in &cols {
                 q = match &obj[*c] {
                     Value::Null => q.bind(None::<String>),

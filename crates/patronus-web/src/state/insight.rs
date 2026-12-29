@@ -542,7 +542,7 @@ pub async fn forget_ip(store: &ConfigStore, ip: &str) -> anyhow::Result<u64> {
 // ---------------------------------------------------------------------------
 
 async fn table_columns(p: &SqlitePool, table: &str) -> Vec<String> {
-    sqlx::query(&format!("PRAGMA table_info({table})"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_info({table})")))
         .fetch_all(p)
         .await
         .map(|r| r.into_iter().map(|x| x.get::<String, _>(1)).collect())
@@ -581,7 +581,10 @@ pub async fn devices(store: &ConfigStore) -> Vec<DeviceRef> {
             ""
         },
     );
-    let rows = sqlx::query(&sel).fetch_all(p).await.unwrap_or_default();
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sel.to_string()))
+        .fetch_all(p)
+        .await
+        .unwrap_or_default();
     rows.into_iter()
         .map(|r| {
             let mut ips: Vec<String> =
@@ -794,7 +797,7 @@ pub async fn top(
         sql += &format!(" AND ip IN {}", in_clause(i.len()));
     }
     sql += &format!(" GROUP BY {grp} ORDER BY SUM(bytes) DESC, {grp} LIMIT ?");
-    let mut q = sqlx::query(&sql)
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
         .bind(bucket_of(now - window_secs))
         .bind(bucket_of(now));
     for i in ips.unwrap_or(&[]) {
@@ -839,7 +842,9 @@ pub async fn timeline(
             sql += &format!(" AND ip IN {}", in_clause(i.len()));
         }
         sql += " GROUP BY bucket";
-        let mut q = sqlx::query(&sql).bind(from).bind(to);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
+            .bind(from)
+            .bind(to);
         for i in ips.unwrap_or(&[]) {
             q = q.bind(i);
         }

@@ -150,7 +150,7 @@ pub async fn get_settings_many(
     }
     let marks = vec!["?"; keys.len()].join(",");
     let sql = format!("SELECT key, value FROM lan_settings WHERE key IN ({marks})");
-    let mut q = sqlx::query(&sql);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()));
     for k in keys {
         q = q.bind(k);
     }
@@ -971,7 +971,7 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
         let Some(rows) = tables.get(*name).and_then(Value::as_array) else {
             continue;
         };
-        sqlx::query(&format!("DELETE FROM \"{name}\""))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM \"{name}\"")))
             .execute(&mut *tx)
             .await
             .map_err(db_err("clear table"))?;
@@ -993,7 +993,7 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
                     .join(", "),
                 vec!["?"; cols.len()].join(", ")
             );
-            let mut q = sqlx::query(&sql);
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()));
             for c in &cols {
                 q = match &obj[*c] {
                     Value::Null => q.bind(None::<String>),

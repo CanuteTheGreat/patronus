@@ -2253,12 +2253,14 @@ pub async fn apply_ext(
             ] {
                 if let Some(v) = v {
                     let v = wgm::check_key("peer key", v).map_err(e)?;
-                    sqlx::query(&format!("UPDATE wg_peers SET {col} = ? WHERE id = ?"))
-                        .bind(v)
-                        .bind(id)
-                        .execute(store.pool().map_err(e)?)
-                        .await
-                        .map_err(|x| anyhow::anyhow!("wg_peers: {x}"))?;
+                    sqlx::query(sqlx::AssertSqlSafe(format!(
+                        "UPDATE wg_peers SET {col} = ? WHERE id = ?"
+                    )))
+                    .bind(v)
+                    .bind(id)
+                    .execute(store.pool().map_err(e)?)
+                    .await
+                    .map_err(|x| anyhow::anyhow!("wg_peers: {x}"))?;
                 }
             }
             n += 1;

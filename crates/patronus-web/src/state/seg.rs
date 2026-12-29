@@ -184,12 +184,13 @@ mod dns_impl {
         };
         let mut v = Vec::new();
         for (kind, table) in [("group", "seg_groups"), ("device", "seg_devices")] {
-            let ids: Vec<i64> =
-                sqlx::query_scalar(&format!("SELECT id FROM {table} WHERE dns_policy_id = ?"))
-                    .bind(id)
-                    .fetch_all(pool)
-                    .await
-                    .unwrap_or_default();
+            let ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT id FROM {table} WHERE dns_policy_id = ?"
+            )))
+            .bind(id)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
             v.extend(ids.into_iter().map(|i| (kind, i)));
         }
         v

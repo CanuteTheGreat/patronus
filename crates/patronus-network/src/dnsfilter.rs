@@ -2152,7 +2152,7 @@ pub async fn search_log(store: &ConfigStore, q: &LogQuery) -> Result<Vec<Value>>
         None => {}
     }
     sql.push_str(" ORDER BY id DESC LIMIT ?");
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()));
     if let Some(s) = q.q.as_deref().filter(|s| !s.is_empty()) {
         let esc = s.replace(['%', '_'], "");
         query = query.bind(format!("%{}%", esc.to_ascii_lowercase()));

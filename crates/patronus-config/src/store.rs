@@ -321,7 +321,7 @@ impl ConfigStore {
         }
         let marks = vec!["?"; keys.len()].join(",");
         let sql = format!("SELECT key, value FROM system_config WHERE key IN ({marks})");
-        let mut q = sqlx::query(&sql);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()));
         for k in keys {
             q = q.bind(*k);
         }
@@ -850,9 +850,9 @@ impl ConfigStore {
     /// GitOps engine's "replace resource" primitive).
     pub async fn delete_rules_by_name(&self, origin: RuleOrigin, name: &str) -> Result<()> {
         for table in ["firewall_rules", "nat_rules"] {
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "DELETE FROM {table} WHERE origin = ? AND name = ?"
-            ))
+            )))
             .bind(origin.as_str())
             .bind(name)
             .execute(self.pool()?)
@@ -1059,7 +1059,7 @@ impl ConfigStore {
             .await
             .map_err(db_err("Failed to start reading the configuration"))?;
         for t in known.into_iter().filter(|t| only.contains(&t.as_str())) {
-            let rows = sqlx::query(&format!("SELECT * FROM \"{t}\""))
+            let rows = sqlx::query(sqlx::AssertSqlSafe(format!("SELECT * FROM \"{t}\"")))
                 .fetch_all(&mut *snap)
                 .await
                 .map_err(db_err("Failed to export table"))?;
@@ -1161,7 +1161,7 @@ impl ConfigStore {
             if KEEP_WHEN_ABSENT.contains(&t.as_str()) && !tables.contains_key(t) {
                 continue;
             }
-            sqlx::query(&format!("DELETE FROM \"{t}\""))
+            sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM \"{t}\"")))
                 .execute(&mut *tx)
                 .await
                 .map_err(db_err("clear table"))?;
@@ -1189,7 +1189,7 @@ impl ConfigStore {
                         .join(", "),
                     vec!["?"; cols.len()].join(", ")
                 );
-                let mut q = sqlx::query(&sql);
+                let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()));
                 for c in &cols {
                     q = match &obj[*c] {
                         Value::Null => q.bind(None::<String>),
@@ -1563,12 +1563,14 @@ mod tests {
         ] {
             let s = ConfigStore::open_in_memory().await.unwrap();
             let id = s.save_firewall_rule(&rule("damaged")).await.unwrap();
-            sqlx::query(&format!("UPDATE firewall_rules SET {col} = ? WHERE id = ?"))
-                .bind(val)
-                .bind(id)
-                .execute(s.pool().unwrap())
-                .await
-                .unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE firewall_rules SET {col} = ? WHERE id = ?"
+            )))
+            .bind(val)
+            .bind(id)
+            .execute(s.pool().unwrap())
+            .await
+            .unwrap();
             let e = s.load_firewall_rules_with_origin().await.unwrap_err();
             assert!(e.to_string().contains(want), "{col}={val}: {e}");
         }

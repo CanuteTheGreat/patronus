@@ -1039,11 +1039,13 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
 
 async fn name_free(store: &ConfigStore, table: &str, name: &str) -> Result<()> {
     check_name(name)?;
-    let n: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE name = ?"))
-        .bind(name)
-        .fetch_one(store.pool()?)
-        .await
-        .map_err(|e| db("check name", e))?;
+    let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM {table} WHERE name = ?"
+    )))
+    .bind(name)
+    .fetch_one(store.pool()?)
+    .await
+    .map_err(|e| db("check name", e))?;
     if n > 0 {
         return Err(invalid(format!("name: {name:?} already exists")));
     }
@@ -2526,12 +2528,13 @@ pub async fn check_expiry(store: &ConfigStore) -> Result<Vec<(String, String, St
         }
     }
     for (table, id, name, status, left) in items {
-        let prev: String =
-            sqlx::query_scalar(&format!("SELECT warn_state FROM {table} WHERE id = ?"))
-                .bind(id)
-                .fetch_one(pool)
-                .await
-                .unwrap_or_default();
+        let prev: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT warn_state FROM {table} WHERE id = ?"
+        )))
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap_or_default();
         let st = if matches!(status.as_str(), "warning" | "critical" | "expired") {
             status.clone()
         } else {
@@ -2564,11 +2567,13 @@ pub async fn check_expiry(store: &ConfigStore) -> Result<Vec<(String, String, St
             out.push((kind.into(), name.clone(), sev.into(), detail));
         }
         if st != prev {
-            let _ = sqlx::query(&format!("UPDATE {table} SET warn_state = ? WHERE id = ?"))
-                .bind(&st)
-                .bind(id)
-                .execute(pool)
-                .await;
+            let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE {table} SET warn_state = ? WHERE id = ?"
+            )))
+            .bind(&st)
+            .bind(id)
+            .execute(pool)
+            .await;
         }
     }
     Ok(out)

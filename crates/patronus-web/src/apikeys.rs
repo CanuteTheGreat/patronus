@@ -109,9 +109,11 @@ impl ApiKeyStore {
     }
 
     pub async fn list(&self) -> anyhow::Result<Vec<ApiKey>> {
-        let rows = sqlx::query(&format!("SELECT {COLS} FROM api_keys ORDER BY name"))
-            .fetch_all(self.pool()?)
-            .await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLS} FROM api_keys ORDER BY name"
+        )))
+        .fetch_all(self.pool()?)
+        .await?;
         Ok(rows.iter().map(row).collect())
     }
 
@@ -182,11 +184,13 @@ impl ApiKeyStore {
             return None;
         }
         let pool = self.pool().ok()?;
-        let r = sqlx::query(&format!("SELECT {COLS} FROM api_keys WHERE token_hash=?"))
-            .bind(digest(token))
-            .fetch_optional(pool)
-            .await
-            .ok()??;
+        let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLS} FROM api_keys WHERE token_hash=?"
+        )))
+        .bind(digest(token))
+        .fetch_optional(pool)
+        .await
+        .ok()??;
         let key = row(&r);
         let t = now();
         if key.expires_at.is_some_and(|e| e <= t) {

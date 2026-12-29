@@ -1,70 +1,45 @@
 # cargo-audit configuration
 #
-# Ignored advisories below are deep transitive dependencies (reqwest 0.11,
-# tonic/rustls 0.101 chain, protobuf via opentelemetry-prometheus, rsa via
-# ssh dependencies) that require major version bumps across many crates in
-# this workspace to resolve. They are tracked for a follow-up dependency
-# modernization pass rather than blocking this CI fix. Update this list as
-# each is addressed.
+# CI runs `cargo audit` on a freshly generated Cargo.lock (it is gitignored), so what is hit changes
+# without any commit here. Every ignore below was re-checked against the newest resolvable lock on
+# 2026-12-29 (`cargo audit` with NO ignore list prints exactly these six advisories and nothing
+# else); each says what pulls the crate in, why it is not reachable or why no fix is available yet,
+# and carries a "re-check by" date. A line whose advisory the audit no longer reports is removed,
+# not renewed (2026-12-29: idna 0421, rsa 0071, rustls-webpki 0098/0099/0104 and zbus 0724 no longer
+# appear in the lock; RUSTSEC-2026-0459 is fixed by sqlx 0.9 / libsqlite3-sys 0.40).
 [advisories]
 ignore = [
-    "RUSTSEC-2026-0187", # lopdf 0.31.0 - transitive via printpdf 0.7 in patronus-bench
-                         # (PDF *write*-only export path; patronus-bench never parses
-                         # untrusted PDFs via lopdf, so the "deeply nested PDF objects"
-                         # stack-overflow-on-parse advisory has no reachable attack
-                         # surface here. Fixed upstream in lopdf >=0.42, which requires
-                         # printpdf >=0.11 - a breaking API rewrite (layers/use_text API
-                         # replaced entirely by an Op-based model) deferred to a
-                         # dedicated follow-up rather than done blind in a CI-fix pass.
-    "RUSTSEC-2026-0258", # h2 0.3.27 - transitive via reqwest 0.11 (many crates)
-    "RUSTSEC-2024-0421", # idna 0.2.3/0.4.0 - transitive via url/reqwest/redis chains
-    "RUSTSEC-2024-0437", # protobuf 2.28.0 - transitive via opentelemetry-prometheus/prometheus
-    "RUSTSEC-2025-0009", # ring 0.16.20 - transitive via old rustls/tonic chain
-    "RUSTSEC-2023-0071", # rsa 0.9.10 - no fixed upgrade available upstream
-    "RUSTSEC-2026-0098", # rustls-webpki 0.101.7 - transitive via old rustls/tonic chain
-    "RUSTSEC-2026-0104", # rustls-webpki 0.101.7 - transitive via old rustls/tonic chain
-    "RUSTSEC-2026-0099", # rustls-webpki 0.101.7 - transitive via old rustls/tonic chain
-    "RUSTSEC-2026-0459", # libsqlite3-sys 0.30.1 (bundled C SQLite CVE-2026-119375, published
-                         # 2026-10-30) - pulled in by sqlx 0.8 (sqlite feature) across the
-                         # workspace. The fixed libsqlite3-sys >=0.39 is only reachable via
-                         # sqlx 0.9, a breaking upgrade deferred to a dedicated pass (cannot
-                         # be build-verified in a CI-fix commit). Databases are local files
-                         # written by patronus itself, not attacker-supplied SQLite files.
-    "RUSTSEC-2026-0600", # kube-client 0.87.2 (published 2026-11-24) - `openssl-tls` also trusts the
-                         # system CA store in addition to the cluster CA. Used by operator/,
-                         # patronus-cni and patronus-servicemesh, which only talk to the in-cluster
-                         # API server; exploiting it needs a network-position MITM plus a
-                         # publicly-trusted cert for the API server name. Fix is kube >=4.2.1 / >=5.2
-                         # (several majors, k8s-openapi + admission/derive API changes across three
-                         # crates) - deferred to a dedicated upgrade that CI can build-verify;
-                         # remove this entry when kube is bumped.
-    "RUSTSEC-2026-0620", # curve25519-dalek 4.1.3 AVX-512 backend arithmetic bug (published
-                         # 2026-11-29). The backend is opt-in via RUSTFLAGS
-                         # --cfg curve25519_dalek_backend="simd"; no Patronus build sets it
-                         # (x86-64-v2 baseline, see .cargo/config.toml), so the serial backend
-                         # is used. The fix is dalek >=5.1, which ed25519-dalek 2 / x25519-dalek 2
-                         # do not accept; remove when those move to the 5.x line.
-    "RUSTSEC-2026-0620", # curve25519-dalek 4.1.3 (published 2026-11-29) - AVX-512 backend
-                         # scalar-mult bug. On 4.0-4.1.3 that backend exists only when the crate
-                         # is compiled with a NIGHTLY rustc (runtime avx512ifma selection); every
-                         # Patronus build (CI dtolnay/rust-toolchain@stable, Gentoo dev-lang/rust)
-                         # uses stable, so the serial/AVX2 backends are compiled and unaffected.
-                         # x25519-dalek's x-only multiplication (WireGuard keys) is unaffected on
-                         # any backend. Real fix: x25519-dalek 3 / ed25519-dalek 3 (curve25519-dalek
-                         # >=5.1) in patronus-network + patronus-sdwan; remove this entry then.
-    "RUSTSEC-2026-0620", # curve25519-dalek 4.1.3 (published 2026-11-29) - scalar multiplication bug in
-                         # the AVX-512 backend only. That backend is an explicit opt-in
-                         # (cfg curve25519_dalek_backend=\"avx512\" on nightly); patronus builds use
-                         # the default serial/simd-less selection, so it is not reachable. Fix is
-                         # curve25519-dalek >=5.1.0 (breaking, pulled via ed25519/x25519-dalek and
-                         # ssh/rustls chains) - deferred to a CI-verifiable dependency pass; remove
-                         # this entry when bumped.
-    "RUSTSEC-2026-0724", # zbus 3.15.2 (published 2026-12-26) - an unknown D-Bus header field stops the
-                         # connection reader (local DoS). Only reachable via patronus-secrets' OPTIONAL
-                         # `system-keyring` feature (keyring 2.3 -> secret-service 3 -> zbus 3); no crate
-                         # enables it (default = memory-store), so no shipped binary links zbus. Fix is
-                         # zbus >=6.9, i.e. a keyring major bump with a new secret-service backend that
-                         # cannot be build-verified in a CI-fix commit; remove with that bump.
+    "RUSTSEC-2026-0187", # lopdf 0.31.0 - transitive via printpdf 0.7 in patronus-bench (the benchmark report writer; no
+                         # service binary). PDF *write*-only export path; it never parses untrusted PDFs via
+                         # lopdf, so the "deeply nested PDF objects" stack overflow on parse is unreachable.
+                         # Fix: lopdf >= 0.42 needs printpdf >= 0.11 (Op-based API rewrite).
+                         # Re-checked 2026-12-29; re-check by 2027-03-31.
+    "RUSTSEC-2026-0258", # h2 0.3.27 (unbounded empty DATA frames, DoS) - via hyper 0.14 <- reqwest 0.11 and
+                         # kube-client 0.87 (operator, patronus-cni, patronus-servicemesh). The 0.3 line has no
+                         # fix (patched >= 0.4.16); it goes away with reqwest 0.12+ and kube 5 (see 0600).
+                         # Re-checked 2026-12-29; re-check by 2027-03-31.
+    "RUSTSEC-2024-0437", # protobuf 2.28.0 (uncontrolled recursion on crafted input) - via the prometheus 0.13 /
+                         # opentelemetry-prometheus crates (metrics ENCODING only: we never parse a protobuf
+                         # from the network with it) and raft 0.7 (tikv, patronus-control-plane). Fix: protobuf
+                         # >= 3.7.2, which prometheus 0.13 and raft 0.7 do not accept.
+                         # Re-checked 2026-12-29; re-check by 2027-03-31.
+    "RUSTSEC-2025-0009", # ring 0.16.20 (AES functions may panic when overflow checking is on) - via rcgen 0.11
+                         # (self-signed certificate generation, which never calls ring's AES). Fix: ring >= 0.17.12,
+                         # i.e. rcgen >= 0.13 in patronus-web and patronus-security (certificate API rewrite).
+                         # Re-checked 2026-12-29; re-check by 2027-03-31.
+    "RUSTSEC-2026-0600", # kube-client 0.87.2 (published 2026-11-24) - `openssl-tls` also trusts the system CA
+                         # store in addition to the cluster CA. Used by operator/, patronus-cni and
+                         # patronus-servicemesh, which only talk to the in-cluster API server; exploiting it
+                         # needs a network-position MITM plus a publicly-trusted cert for the API server name.
+                         # Fix is kube >= 4.2.1 / >= 5.2 (k8s-openapi + admission/derive API changes across
+                         # three crates). Re-checked 2026-12-29; re-check by 2027-03-31.
+    "RUSTSEC-2026-0620", # curve25519-dalek 4.1.4 (published 2026-11-29) - scalar multiplication bug in the
+                         # AVX-512 backend ONLY. That backend exists only with a nightly rustc and an explicit
+                         # cfg; every Patronus build uses stable (rust-toolchain.toml pins 1.100.0, x86-64-v2
+                         # baseline), so the serial/AVX2 backends are compiled and unaffected. x25519-dalek's
+                         # x-only multiplication (WireGuard keys) is unaffected on any backend. Fix is
+                         # curve25519-dalek >= 5.1.0 (x25519-dalek 3 / ed25519-dalek 3 in patronus-network and
+                         # patronus-sdwan). Re-checked 2026-12-29; re-check by 2027-03-31.
 ]
 
 # Unmaintained-crate warnings (not vulnerabilities) for transitive deps we
