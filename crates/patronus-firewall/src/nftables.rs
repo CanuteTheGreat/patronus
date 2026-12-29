@@ -1421,7 +1421,7 @@ mod render_contract_tests {
         r.dport = Some(PortSpec::Range(1, 65535));
         let l = render_nat_rule(&r, &none(), &NatContext::default()).unwrap();
         assert!(
-            l.prerouting[0].contains("tcp dport 1-65535 dnat to 10.20.0.10:80"),
+            l.prerouting[0].contains("tcp dport 1-65535 dnat ip to 10.20.0.10:80"),
             "{:?}",
             l.prerouting
         );

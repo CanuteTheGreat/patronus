@@ -749,7 +749,8 @@ impl FirewallApplier {
         let v6 = patronus_config::defaults::ipv6_allow(store).await;
         script.push_str(&crate::ipv6::script(v6));
         if !v6 {
-            report.applied("IPv6 not allowed: every IPv6 packet but loopback is dropped".to_string());
+            report
+                .applied("IPv6 not allowed: every IPv6 packet but loopback is dropped".to_string());
         }
         Ok(Rendered { script, report })
     }
@@ -2555,8 +2556,16 @@ mod tests {
             .await
             .unwrap();
         let off = FirewallApplier.render_script(&s, false).await.unwrap();
-        assert!(off.script.contains("meta nfproto ipv6 counter drop"), "{}", off.script);
-        assert!(off.report.applied.iter().any(|l| l.contains("IPv6 not allowed")));
+        assert!(
+            off.script.contains("meta nfproto ipv6 counter drop"),
+            "{}",
+            off.script
+        );
+        assert!(off
+            .report
+            .applied
+            .iter()
+            .any(|l| l.contains("IPv6 not allowed")));
         assert!(FirewallApplier
             .render_lockdown(&s)
             .await

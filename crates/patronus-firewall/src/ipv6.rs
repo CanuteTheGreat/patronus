@@ -65,17 +65,16 @@ mod tests {
     fn off_drops_ipv6_in_all_three_hooks_and_never_matches_ipv4() {
         let s = script(false);
         for h in ["input", "forward", "output"] {
-            assert!(
-                s.contains(&format!("hook {h} priority -30")),
-                "{h}: {s}"
-            );
+            assert!(s.contains(&format!("hook {h} priority -30")), "{h}: {s}");
         }
         assert_eq!(s.matches("meta nfproto ipv6 counter drop").count(), 3);
         assert!(!s.contains("ipv4") && !s.contains("ip saddr") && !s.contains("flush"));
         assert!(s.contains("input meta nfproto ipv6 iifname \"lo\" accept"));
         assert!(s.contains("output meta nfproto ipv6 oifname \"lo\" accept"));
         // the drop comes after the loopback accept
-        assert!(s.find("iifname \"lo\"").unwrap() < s.find("input meta nfproto ipv6 counter").unwrap());
+        assert!(
+            s.find("iifname \"lo\"").unwrap() < s.find("input meta nfproto ipv6 counter").unwrap()
+        );
     }
 
     #[test]
@@ -83,7 +82,9 @@ mod tests {
         assert!(cuts_this_admin(Some("2001:db8::5".parse().unwrap())));
         assert!(cuts_this_admin(Some("fe80::1".parse().unwrap())));
         assert!(!cuts_this_admin(Some("192.168.1.5".parse().unwrap())));
-        assert!(!cuts_this_admin(Some("::ffff:192.168.1.5".parse().unwrap())));
+        assert!(!cuts_this_admin(Some(
+            "::ffff:192.168.1.5".parse().unwrap()
+        )));
         assert!(!cuts_this_admin(Some("::1".parse().unwrap())));
         assert!(!cuts_this_admin(None));
     }

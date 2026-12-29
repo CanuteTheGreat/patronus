@@ -1101,7 +1101,10 @@ impl FirewallManager {
             .await
             .map_err(Self::e)?;
         if let Err(e) = self.push().await {
-            let _ = self.store.save_system_config(IPV6_ALLOW_KEY, txt(old)).await;
+            let _ = self
+                .store
+                .save_system_config(IPV6_ALLOW_KEY, txt(old))
+                .await;
             return Err(e);
         }
         self.audit("update", "ipv6_allow", txt(on), serde_json::Value::Null)

@@ -118,7 +118,7 @@ def define(args):
             else:
                 # the OPNsense export of this forward has NO destination port (any port -> local 80): imported with the same meaning,
                 # every tcp port of the WAN goes to 10.20.0.10:80
-                dn = [l for l in rs.splitlines() if "dnat to 10.20.0.10:80" in l]
+                dn = [l for l in rs.splitlines() if "dnat ip to 10.20.0.10:80" in l]
                 m.check(f"{tag}:port-forward-without-external-port-is-rendered", any("tcp dport 1-65535" in l for l in dn), dn[0].strip() if dn else "no dnat line")
                 m.check(f"{tag}:apply-report-has-no-skipped-port-forward", "skipped (cannot render" not in rep, "")
             # static route in the kernel

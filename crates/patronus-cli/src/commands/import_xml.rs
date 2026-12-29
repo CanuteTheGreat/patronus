@@ -2182,7 +2182,10 @@ mod tests {
         assert_eq!(f[0].dport, Some(PortSpec::Range(1, 65535)));
         assert!(matches!(
             f[0].nat_type,
-            NatType::Dnat { to_port: Some(80), .. }
+            NatType::Dnat {
+                to_port: Some(80),
+                ..
+            }
         ));
         assert!(p.skipped.iter().all(|s| s.0 != "port forwards"));
     }
