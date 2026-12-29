@@ -36,6 +36,9 @@ add_client() { # HOST
   sqlite3 "$DB" "INSERT INTO ddns_clients (enabled, provider, hostname, interface, server, updated_at, family)
     VALUES (1,'custom','$1','@wan','http://198.51.100.20:8080/update?host=%h&ip=%i',strftime('%s','now'),'ipv4')"
 }
+# packets the ISP dropped towards the DDNS endpoint so far: how many requests the router really sent (load-independent,
+# unlike the wall-clock time of a whole apply pass, which also runs the interfaces and routes phases)
+dropped() { local n; n=$(ISP nft list chain ip dropddns dropchain | sed -n 's/.*counter packets \([0-9]*\) .*/\1/p'); echo "${n:-0}"; }
 status_get() { python3 -c 'import json,sys; d=json.load(open("/var/lib/patronus/ddns-status.json")); print(eval(sys.argv[1]))' "$1"; }
 
 nl_up
@@ -44,7 +47,7 @@ nl_boot "$DB"
 # the ISP silently drops everything towards the DDNS endpoint
 ISP nft add table ip dropddns
 ISP nft 'add chain ip dropddns dropchain { type filter hook forward priority 0; policy accept; }'
-ISP nft add rule ip dropddns dropchain ip daddr 198.51.100.20 drop
+ISP nft add rule ip dropddns dropchain ip daddr 198.51.100.20 counter drop
 add_client home.example.test
 
 echo "=== 1. unreachable provider: the boot pass succeeds with a warning"
@@ -58,8 +61,12 @@ nl_ok "boot pass exit 0 in ${ELAPSED}s, DDNS reported as a warning"
 nl_ok "failure kept with its backoff in the status file"
 
 echo "=== 2. backoff: the next pass does not ask again"
+SENT=$(dropped)
+[ "$SENT" -ge 1 ] || nl_fail "the first pass sent no request to the DDNS endpoint (counter $SENT)"
 timed boot_pass
-[ "$RC" = 0 ] && [ "$ELAPSED" -le 3 ] || { cat "$NL_OUT"; nl_fail "second pass rc=$RC in ${ELAPSED}s (backoff should skip the request)"; }
+[ "$RC" = 0 ] || { cat "$NL_OUT"; nl_fail "second pass exited $RC"; }
+[ "$(dropped)" = "$SENT" ] || { cat "$NL_OUT"; nl_fail "second pass asked the DDNS endpoint again ($SENT -> $(dropped) packets): the backoff did not skip the request"; }
+[ "$ELAPSED" -le 60 ] || nl_fail "second pass took ${ELAPSED}s"
 grep -q 'next try in' "$NL_OUT" || { cat "$NL_OUT"; nl_fail "no backoff note"; }
 nl_ok "second pass: exit 0 in ${ELAPSED}s, backoff honoured"
 
@@ -69,9 +76,18 @@ sqlite3 "$DB" "INSERT INTO lan_settings (key,value,updated_at) VALUES ('ddns.con
 for i in 1 2 3 4 5 6; do add_client "h$i.example.test"; done
 timed boot_pass
 [ "$RC" = 0 ] || { cat "$NL_OUT"; nl_fail "pass with six unreachable clients exited $RC"; }
-[ "$ELAPSED" -le 12 ] || nl_fail "six clients took ${ELAPSED}s with a 5 s budget"
-grep -q 'budget is used up' "$NL_OUT" || { cat "$NL_OUT"; nl_fail "no budget note"; }
-nl_ok "six unreachable clients: exit 0 in ${ELAPSED}s (budget 5 s, connect timeout 3 s)"
+# The bound is the product's own decision, so it is read from what the product did, not from the wall-clock time of the whole apply pass
+# (that pass also runs the interfaces and routes phases, and a loaded runner stalls it for seconds: "six clients took 13s", run 64836):
+# budget 5 s with connect timeout 3 s lets two requests start (3 s + the 2 s left), every later client is skipped with the budget note.
+# each warning is printed twice (the log line, and the summary at the end): count the log lines only
+TRIED=$(grep -c 'WARN.*DDNS h.*update failed' "$NL_OUT" || true)
+SKIPPED=$(grep -c 'WARN.*DDNS h.*budget is used up' "$NL_OUT" || true)
+[ "$SKIPPED" -ge 1 ] || { cat "$NL_OUT"; nl_fail "no budget note: six unreachable clients were all tried"; }
+[ "$TRIED" -ge 1 ] && [ "$TRIED" -le 2 ] || { cat "$NL_OUT"; nl_fail "$TRIED of six clients were tried with a 5 s budget and a 3 s connect timeout (1 or 2 may start)"; }
+[ "$((TRIED + SKIPPED))" = 6 ] || { cat "$NL_OUT"; nl_fail "six clients, but $TRIED tried + $SKIPPED skipped"; }
+# a hang detector only, not a performance claim
+[ "$ELAPSED" -le 120 ] || nl_fail "six clients: the pass took ${ELAPSED}s"
+nl_ok "six unreachable clients: exit 0, $TRIED tried and $SKIPPED skipped by the 5 s budget (pass ${ELAPSED}s)"
 
 echo "=== 4. the web UI answers right after the pass"
 S=$(date +%s)
