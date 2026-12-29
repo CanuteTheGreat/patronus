@@ -299,6 +299,23 @@ if command -v patronus-cli >/dev/null 2>&1; then \
 patronus-cli config merge || echo 'patronus-update: the configuration merge left a file unchanged (see above); run patronus-cli config merge --dry-run'; \
 fi; ";
 
+/// A kernel package whose install hook failed (dracut: no zfs module for the new kernel yet, because Portage merges the kernel
+/// before the zfs build for it) stays in the package database with NO image or initramfs in /boot, and the rest of the plan
+/// (virtual/dist-kernel, zfs) is not merged. A plain update never runs the hook again. `kx_kernel_todo` prints the atom of the
+/// NEWEST installed gentoo-kernel-bin when /boot lacks its image or initramfs (or /lib/modules lacks it); empty when it is complete.
+/// Paths can be redirected for tests (PATRONUS_VDB, PATRONUS_BOOT, PATRONUS_MODULES).
+const KERNEL_TODO_FN: &str = r#"kx_kernel_todo() { vdb=${PATRONUS_VDB:-/var/db/pkg}; bt=${PATRONUS_BOOT:-/boot}; md=${PATRONUS_MODULES:-/lib/modules}; best=; for d in "$vdb"/sys-kernel/gentoo-kernel-bin-*; do [ -d "$d" ] || continue; r=$(sed -n 's#^dir /lib/modules/\([^/ ]*\)$#\1#p' "$d/CONTENTS" | head -1); [ -n "$r" ] && echo "$r ${d##*/gentoo-kernel-bin-} $(cat "$d/SLOT")"; done | sort -V | tail -1 | { read -r r pv sl; [ -n "$r" ] || exit 0; if [ -d "$md/$r" ] && [ -f "$bt/vmlinuz-$r" ] && [ -f "$bt/initramfs-$r.img" ]; then exit 0; fi; echo "=sys-kernel/gentoo-kernel-bin-$pv:$sl"; }; }; "#;
+
+/// After a world emerge: when the kernel install hook failed, merge the rest of the plan again (`$1` = the emerge command again),
+/// then create the missing image and initramfs with `emerge --config`. Needs `rc` set by the caller.
+fn kernel_hook_repair(emerge: &str) -> String {
+    format!(
+        "{KERNEL_TODO_FN}if [ $rc -ne 0 ] && [ -n \"$(kx_kernel_todo)\" ]; then echo 'patronus-update: the kernel install hook failed; merging the rest of the plan again'; {emerge}; rc=$?; fi; \
+kt=$(kx_kernel_todo); if [ -n \"$kt\" ]; then echo \"patronus-update: $kt has no kernel image or initramfs in /boot: running emerge --config\"; \
+if emerge --config \"$kt\"; then [ -z \"$(kx_kernel_todo)\" ] && echo 'patronus-update: kernel image and initramfs created'; else echo \"patronus-update: emerge --config $kt failed: the kernel is NOT bootable yet, the machine keeps the old kernel\"; [ $rc -eq 0 ] && rc=1; fi; fi; "
+    )
+}
+
 fn apply_script(scope: &str) -> String {
     let emerge = match scope {
         "patronus" => format!("{BOOT_GUARD}emerge --oneshot --update --quiet-build {PATRONUS_ATOM}"),
@@ -306,7 +323,8 @@ fn apply_script(scope: &str) -> String {
             "{BOOT_GUARD}{ZFS24_MIGRATE}emerge --update --changed-use --newuse --deep --with-bdeps=y --quiet-build @world"
         ),
     };
-    format!("{emerge}; rc=$?; {CONFIG_MERGE_STEP}exit $rc")
+    let repair = if scope == "patronus" { String::new() } else { kernel_hook_repair(&emerge) };
+    format!("{emerge}; rc=$?; {repair}{CONFIG_MERGE_STEP}exit $rc")
 }
 
 /// The result of the last finished check job (what is pending).
@@ -1120,6 +1138,51 @@ Total: 4 packages (1 upgrade, 1 new, 1 reinstall), Size of downloads: 120 KiB\n"
         assert!(mask.exists() && !out.contains("--deselect"), "{out}");
         // the Patronus-only update never touches the world file
         assert!(!apply_script("patronus").contains("--deselect"));
+    }
+
+    #[test]
+    fn kernel_hook_failure_is_repaired() {
+        // fake emerge: the first @world run fails like the dracut hook did, the second succeeds; --config creates the files
+        let d = tempfile::tempdir().unwrap();
+        let (vdb, boot, mods, bin) = (d.path().join("vdb"), d.path().join("boot"), d.path().join("mods"), d.path().join("bin"));
+        let pk = vdb.join("sys-kernel/gentoo-kernel-bin-6.18.71_p1");
+        std::fs::create_dir_all(&pk).unwrap();
+        std::fs::create_dir_all(&boot).unwrap();
+        std::fs::create_dir_all(mods.join("6.18.71-p1-gentoo-dist-bin")).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(pk.join("CONTENTS"), "dir /lib/modules\ndir /lib/modules/6.18.71-p1-gentoo-dist-bin\n").unwrap();
+        std::fs::write(pk.join("SLOT"), "6.18.71_p1\n").unwrap();
+        let w = |n: &str, body: &str| {
+            let f = bin.join(n);
+            std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let cnt = d.path().join("count");
+        w("emerge", &format!(
+            "case \"$1\" in --config) echo EMERGE-CONFIG:$2; touch {b}/vmlinuz-6.18.71-p1-gentoo-dist-bin {b}/initramfs-6.18.71-p1-gentoo-dist-bin.img; exit 0;; esac; n=$(cat {c} 2>/dev/null || echo 0); n=$((n+1)); echo $n >{c}; echo EMERGE-RUN:$n; [ $n -ge 2 ]",
+            b = boot.display(), c = cnt.display()));
+        w("portageq", "echo sys-fs/zfs-2.3.9");
+        w("blkid", "exit 2");
+        let o = std::process::Command::new("sh").arg("-c").arg(apply_script("world"))
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
+            .env("PATRONUS_VDB", &vdb).env("PATRONUS_BOOT", &boot).env("PATRONUS_MODULES", &mods)
+            .env("PATRONUS_PORTAGE_ETC", d.path().join("etc")).env("PATRONUS_WORLD", d.path().join("world"))
+            .env("PATRONUS_MIGRATED", d.path().join("migrated")).output().unwrap();
+        let out = String::from_utf8_lossy(&o.stdout).into_owned();
+        assert!(o.status.success(), "{out}");
+        assert!(out.contains("EMERGE-RUN:2"), "{out}");
+        assert!(out.contains("EMERGE-CONFIG:=sys-kernel/gentoo-kernel-bin-6.18.71_p1:6.18.71_p1"), "{out}");
+        assert!(out.contains("kernel image and initramfs created"), "{out}");
+        // a complete kernel: nothing is run again
+        std::fs::write(&cnt, "5").unwrap();
+        let o = std::process::Command::new("sh").arg("-c").arg(apply_script("world"))
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
+            .env("PATRONUS_VDB", &vdb).env("PATRONUS_BOOT", &boot).env("PATRONUS_MODULES", &mods)
+            .env("PATRONUS_PORTAGE_ETC", d.path().join("etc")).env("PATRONUS_WORLD", d.path().join("world"))
+            .env("PATRONUS_MIGRATED", d.path().join("migrated")).output().unwrap();
+        let out = String::from_utf8_lossy(&o.stdout).into_owned();
+        assert!(o.status.success() && !out.contains("EMERGE-CONFIG") && !out.contains("again"), "{out}");
     }
 
     #[test]
