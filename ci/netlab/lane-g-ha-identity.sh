@@ -430,8 +430,13 @@ start_dnsmasq() {
         : >"$work/leases-$1"
         chmod 644 "$work/leases-$1"
         chown -R $SVC_UID:$SVC_UID "$work/hosts-$1" "$work/recv-$1"
-        printf 'lanlinksecret\n' >"$work/link.secret"
-        chmod 644 "$work/link.secret"
+        # Both members share this one file. start_dnsmasq a launches its ha-link, which reads the file at once; start_dnsmasq b then
+        # rewrote it with ">", which empties it for a moment, and ha-link a could read it in that moment: "ha-link: secret_file is
+        # empty", and the lease never reached the standby (run 66222). Write a complete file and rename it into place (atomic), so a
+        # reader sees either the old or the new content, never an empty file.
+        printf 'lanlinksecret\n' >"$work/link.secret.new"
+        chmod 644 "$work/link.secret.new"
+        mv -f "$work/link.secret.new" "$work/link.secret"
         local own peer
         if [[ $1 == a ]]; then own=10.77.0.2 peer=10.77.0.3; else own=10.77.0.3 peer=10.77.0.2; fi
         cat >"$work/link-$1.args" <<ARGS
