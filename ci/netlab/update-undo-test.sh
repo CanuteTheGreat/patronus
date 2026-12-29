@@ -63,7 +63,8 @@ F="$FAKE"; R="$AU_ROOT"; V="$R/var/db/pkg/net-firewall"
 echo "$(basename "$0") $*" >> "$F/calls.log"
 ver() { cat "$R/usr/bin/patronus-version" 2>/dev/null; }
 cur() { ls "$V" 2>/dev/null | sed -n 's/^patronus-\([0-9][0-9.]*\)$/\1/p' | head -1; }
-contents() { printf 'obj /usr/bin/patronus-version d41d8cd98f00b204e9800998ecf8427e 1\n' > "$1/CONTENTS"; [ -n "$2" ] && printf 'obj /usr/bin/patronus-extra-%s d41d8cd98f00b204e9800998ecf8427e 1\n' "$2" >> "$1/CONTENTS"; return 0; }
+sum() { md5sum "$R$1" 2>/dev/null | cut -d' ' -f1; }
+contents() { printf 'obj /usr/bin/patronus-version %s 1\n' "$(sum /usr/bin/patronus-version)" > "$1/CONTENTS"; [ -n "$2" ] && printf 'obj /usr/bin/patronus-extra-%s %s 1\n' "$2" "$(sum /usr/bin/patronus-extra-$2)" >> "$1/CONTENTS"; return 0; }
 LIB_EOF
   fake patronus-be <<'E'
 [ "$1" = "--help" ] && exit 0
@@ -94,7 +95,7 @@ case "$*" in
     [ -n "$FAKE_REINSTALL_FAIL" ] && { echo "!!! masked by: use flag configuration mismatch"; exit 1; }
     to="${last#*patronus-}"
     for d in "$V"/patronus-[0-9]*; do rm -rf "$d"; done
-    mkdir -p "$V/patronus-$to"; contents "$V/patronus-$to"; echo "$to" > "$R/usr/bin/patronus-version"
+    mkdir -p "$V/patronus-$to"; echo "$to" > "$R/usr/bin/patronus-version"; contents "$V/patronus-$to"
     echo "restored $to from the binary package" ;;
   *"=net-firewall/patronus-"*)
     to="${last#*patronus-}"; from=$(cur)
@@ -103,8 +104,8 @@ case "$*" in
     echo partial > "$R/usr/bin/patronus-version"; echo new > "$R/usr/bin/patronus-extra-$to"
     # the power is cut HERE (the launcher kills the whole process group / unit while this sleeps)
     [ -n "$FAKE_HANG_MID" ] && { touch "$F/mid"; sleep 600; }
-    rm -rf "$V/patronus-$from"; mkdir -p "$V/patronus-$to"; contents "$V/patronus-$to" "$to"
-    mv "$R/usr/bin/patronus-version.new" "$R/usr/bin/patronus-version"; rm -rf "$V"/-MERGING-*
+    rm -rf "$V/patronus-$from"; mkdir -p "$V/patronus-$to"
+    mv "$R/usr/bin/patronus-version.new" "$R/usr/bin/patronus-version"; contents "$V/patronus-$to" "$to"; rm -rf "$V"/-MERGING-*
     echo ">>> Installing net-firewall/patronus-$to" ;;
   *@world*) echo "world is up to date" ;;
   *) echo "emerge: unexpected $*"; exit 2 ;;
@@ -151,7 +152,7 @@ fresh() { # [zfs|plain]: a new machine at 0.3.1, a new store
   fi
   echo 6.12.0 > "$ROOT/proc/sys/kernel/osrelease"
   echo 0.3.1 > "$ROOT/usr/bin/patronus-version"
-  printf 'obj /usr/bin/patronus-version d41d8cd98f00b204e9800998ecf8427e 1\n' > "$V/patronus-0.3.1/CONTENTS"
+  printf 'obj /usr/bin/patronus-version %s 1\n' "$(md5sum "$ROOT/usr/bin/patronus-version" | cut -d' ' -f1)" > "$V/patronus-0.3.1/CONTENTS"
   for v in 0.3.1 0.3.2 0.4.0; do : > "$AU/overlay/net-firewall/patronus/patronus-$v.ebuild"; done
   install_fakes
   : > "$AU/env"
