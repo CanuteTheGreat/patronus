@@ -597,6 +597,11 @@ pub async fn save_settings(store: &ConfigStore, i: &SettingsInput) -> Result<Set
     if let Some(v) = i.sync {
         s.sync = v;
     }
+    // a pair set up with a sync link keeps its connections across a failover: state sync is ON unless it is switched off
+    // explicitly (the web form and the CLI send `sync` themselves; a caller that sets the link and says nothing gets it on)
+    if i.sync.is_none() && i.sync_interface.is_some() && i.sync_peer.is_some() {
+        s.sync = true;
+    }
     if let Some(v) = &i.sync_interface {
         s.sync_interface = if v.trim().is_empty() {
             None
@@ -1896,6 +1901,35 @@ mod tests {
             address: Some(addr.into()),
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn a_pair_with_a_sync_link_has_connection_sync_on_unless_it_is_switched_off() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        let st = save_settings(
+            &s,
+            &SettingsInput {
+                enabled: Some(true),
+                sync_interface: Some("eth2".into()),
+                sync_peer: Some("10.9.9.2".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(st.sync, "setting up the link turns the connection sync on");
+        let st = save_settings(
+            &s,
+            &SettingsInput {
+                sync: Some(false),
+                sync_interface: Some("eth2".into()),
+                sync_peer: Some("10.9.9.2".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!st.sync, "an explicit off stays off");
     }
 
     #[tokio::test]

@@ -36,7 +36,7 @@ if kind == "spec":
         "sysctls": {"net.ipv4.ip_forward": "1", "net.ipv6.conf.all.forwarding": "1"},
         "ra": [{"interface": "@lan", "enabled": True, "mode": "assisted", "dns_servers": E["GW_VIP6"], "min_interval": 200, "max_interval": 600,
                 "description": "HA member"}],
-        "ha": {"enabled": True, "priority": 150 if m == "a" else 100, "preempt": False, "peer": own[other], "sync": V1,
+        "ha": {"enabled": True, "priority": 150 if m == "a" else 100, "preempt": False, "peer": own[other], "sync": True,
                "sync_interface": syn, "sync_peer": sync_ip[other].split("/")[0]},
     }
     if V1:

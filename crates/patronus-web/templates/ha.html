@@ -128,7 +128,7 @@
             f['auto_maintenance'].checked = s.auto_maintenance; f['handoff_timeout'].value = s.handoff_timeout;
             f['peer_check_secs'].value = s.peer_check_secs; f['rejoin_timeout'].value = s.rejoin_timeout;
         }
-        f['sync'].checked = s.sync; f['sync_interface'].value = s.sync_interface || ''; f['sync_peer'].value = s.sync_peer || '';
+        f['sync'].checked = s.sync || !s.sync_interface; f['sync_interface'].value = s.sync_interface || ''; f['sync_peer'].value = s.sync_peer || '';
         f['standby'].value = ["passive", "vrrp"].includes(s.standby) ? s.standby : "off";
         const sb = document.getElementById('ha-standby-banner');
         sb.style.display = s.standby === 'passive' ? '' : 'none';

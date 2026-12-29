@@ -633,7 +633,21 @@ impl Applier for HaV2Applier {
             Err(e) => rep.warn(format!("{e}")),
         }
         // 1c. the lease sync link: the owner's DHCP leases reach the standby, which turns them into reservations for its own dnsmasq
-        match link_settings(&kv, own, peer_lan) {
+        // the lease sync runs on the sync link when the pair has one (the firewall opens 7003 there, from the peer only)
+        let sync_ip = |k: &str| {
+            kv.get(k)
+                .and_then(|v| v.trim().parse::<std::net::SocketAddr>().ok())
+                .and_then(|a| match a.ip() {
+                    IpAddr::V4(x) => Some(x),
+                    _ => None,
+                })
+        };
+        let (link_own, link_peer) =
+            match (sync_ip("ha.gate.sync_local"), sync_ip("ha.gate.sync_peer")) {
+                (Some(o), Some(p)) => (Some(o), Some(p)),
+                _ => (own, peer_lan),
+            };
+        match link_settings(&kv, link_own, link_peer) {
             Some((o, pe, secret)) => {
                 lan::ensure_dir(
                     &self.env,
@@ -680,6 +694,61 @@ impl Applier for HaV2Applier {
                     let _ = std::fs::remove_file(self.env.path(crate::ha_link_run::SECRET_FILE));
                     rep.applied("HA lease sync off: unit stopped");
                 }
+            }
+        }
+        // 1d. connection-state sync (conntrackd, FTFW over UDP on the sync link): the new owner commits the table the old one sent
+        // (the notify script does the commit/flush/resync; it touches conntrackd only when the conf has a Sync stanza)
+        let ct = if s.sync {
+            let spec = s.sync_interface.clone().unwrap_or_default();
+            let devs = lan::resolve_iface(store, &spec).await.unwrap_or_default();
+            match (devs.first(), s.sync_peer.as_deref()) {
+                (Some(d), Some(peer)) => match self.own_v4(d, &[]) {
+                    Some(local) => Some(ha::render_conntrackd(IpAddr::V4(local), peer, d)),
+                    None => {
+                        rep.warn(format!("HA state sync: {d} has no IPv4 address"));
+                        None
+                    }
+                },
+                _ => {
+                    rep.warn(
+                        "HA state sync: needs the sync interface and the peer's address on it",
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        lan::ensure_dir(&self.env, "/etc/conntrackd", 0o755, None);
+        match &ct {
+            Some(c) => {
+                if !self.env.has_binary(ha::CONNTRACKD_BIN) {
+                    rep.warn("HA state sync needs conntrackd but it is not installed");
+                } else {
+                    let changed = lan::install(
+                        &self.env,
+                        &Self::file(ha::CONNTRACKD_CONF, c.clone(), 0o644),
+                    )?;
+                    if changed {
+                        rep.applied(format!("wrote {}", ha::CONNTRACKD_CONF));
+                    }
+                    lan::reconcile(
+                        &self.env,
+                        "conntrackd",
+                        true,
+                        changed,
+                        ha::CONNTRACKD_CONF,
+                        &mut rep,
+                    )?;
+                }
+            }
+            None => {
+                lan::retire(
+                    &self.env,
+                    "conntrackd",
+                    Self::file(ha::CONNTRACKD_CONF, ha::idle_conntrackd(), 0o644),
+                    &mut rep,
+                )?;
             }
         }
         // keepalived 2.3.4 stays in FAULT for good when it starts while the link-local is tentative: wait for DAD

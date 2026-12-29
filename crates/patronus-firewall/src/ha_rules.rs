@@ -14,6 +14,9 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 pub const SYNC_PORT: u16 = 3780;
+/// `ha_link::PORT` (lease sync, TCP) and the gate's message port (UDP): kept as numbers here, the firewall crate does not depend on the network crate
+pub const LINK_PORT: u16 = 7003;
+pub const GATE_PORT: u16 = 7001;
 
 async fn setting(store: &ConfigStore, key: &str) -> Result<Option<String>> {
     let row = sqlx::query("SELECT value FROM lan_settings WHERE key = ?")
@@ -64,6 +67,23 @@ pub async fn ha_rules(store: &ConfigStore) -> Result<Vec<String>> {
         out.push(format!(
             "add rule {TABLE} input iifname \"{d}\" meta l4proto 112 accept comment \"HA VRRP\""
         ));
+    }
+    // the members' own channels on the sync link, from the peer only: lease sync (TCP 7003, `ha_link`) and the gate's
+    // beacon/message channel (UDP 7001). Opened by itself as soon as a pair has a sync link.
+    if let (Some(spec), Some(peer)) = (
+        setting(store, "ha.sync_interface").await?,
+        setting(store, "ha.sync_peer").await?,
+    ) {
+        if let Ok(IpAddr::V4(p)) = peer.trim().parse::<IpAddr>() {
+            for d in devices(store, &spec).await.iter().filter(|d| safe_dev(d)) {
+                out.push(format!(
+                    "add rule {TABLE} input iifname \"{d}\" ip saddr {p} tcp dport {LINK_PORT} accept comment \"HA lease sync\""
+                ));
+                out.push(format!(
+                    "add rule {TABLE} input iifname \"{d}\" ip saddr {p} udp dport {GATE_PORT} accept comment \"HA gate\""
+                ));
+            }
+        }
     }
     let sync = setting(store, "ha.sync")
         .await?
@@ -123,6 +143,16 @@ mod tests {
                 .any(|l| l.contains("iifname \"eth2\" ip saddr 10.9.9.2 udp dport 3780 accept")),
             "{r:?}"
         );
+        for want in [
+            "iifname \"eth2\" ip saddr 10.9.9.2 tcp dport 7003 accept",
+            "iifname \"eth2\" ip saddr 10.9.9.2 udp dport 7001 accept",
+        ] {
+            assert!(r.iter().any(|l| l.contains(want)), "{want}: {r:?}");
+        }
+        // nothing is opened to anyone else or on another device
+        assert!(r
+            .iter()
+            .all(|l| !l.contains("dport 7003") || l.contains("ip saddr 10.9.9.2")));
         // a hostile device name never reaches nft
         sqlx::query(
             "UPDATE lan_settings SET value='eth2\" accept #' WHERE key='ha.sync_interface'",
