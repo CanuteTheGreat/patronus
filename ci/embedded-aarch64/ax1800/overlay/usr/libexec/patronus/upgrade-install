@@ -134,5 +134,14 @@ stage2)
   log "install $r, restarting"; restart_now ;;
 
 ubi-write) ubi_write "$2" "$3" ;;
+# the kernel volume alone, in the RUNNING system (nothing mounts it): used for a kernel package after the trial was armed
+kernel-write)
+  [ "$(ubinfo "$U" -n 0 | sed -n 's/^Name: *//p')" = kernel ] || { log "UBI volume 0 is not kernel: refusing to write"; exit 1; }
+  write_vol 0 "$2" ;;
+kernel-restore)
+  # the copy made a moment ago by `patronus-guard save-prev`
+  id=$(ubinfo "$U" -N kernel_prev | sed -n 's/^Volume ID: *\([0-9]*\).*/\1/p'); [ -n "$id" ] || exit 1
+  ksz=$(od -An -tu1 -j 4 -N 4 "$(node "$id")" | awk '{print $1*16777216+$2*65536+$3*256+$4}')
+  head -c "$ksz" "$(node "$id")" > /tmp/kernel-restore.$$ && write_vol 0 /tmp/kernel-restore.$$; r=$?; rm -f /tmp/kernel-restore.$$; exit $r ;;
 *) sed -n '2,20p' "$0"; exit 2 ;;
 esac

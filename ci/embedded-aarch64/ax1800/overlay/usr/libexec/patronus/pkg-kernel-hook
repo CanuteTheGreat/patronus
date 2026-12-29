@@ -1,0 +1,7 @@
+#!/bin/sh
+# patronus-pkg's kernel hook on the GL-AX1800: `pkg-kernel-hook install <fit>` stages the kernel of a signed kernel package with a way back
+# (patronus-flash kernel-pkg: rollback copy, bootloader trial armed, only the kernel volume written). Anything else is refused.
+case "${1:-}" in
+  install) exec /usr/sbin/patronus-flash kernel-pkg "$2" ;;
+  *) echo "usage: pkg-kernel-hook install <fit>" >&2; exit 2 ;;
+esac

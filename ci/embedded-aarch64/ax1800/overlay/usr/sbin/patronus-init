@@ -6,6 +6,9 @@
 # docs/embedded-routers.md 12.16). A box whose flash is beyond that is recovered with U-Boot's web recovery (reset held at
 # power-on, http://192.168.1.1) and GL.iNet's .img, then OpenWrt's factory.ubi over SSH (docs 12.3).
 /usr/libexec/patronus/early
+# package updates (docs 14): stack the current generation of package layers over the read-only base, before any service starts;
+# a trial generation that did not confirm (or a kernel the bootloader put back) is dropped here
+[ -x /usr/sbin/patronus-pkg ] && /usr/sbin/patronus-pkg mount >>/tmp/pkg-mount.log 2>&1
 # a verified staged upgrade: PID 1 goes to the installer (RAM root, writes kernel + root, restarts)
 [ -f /tmp/upgrade-pending ] && exec /usr/libexec/patronus/upgrade-install install
 # boot rollback (patronus-guard): keep the bootloader script current, record a revert the bootloader did, and on a trial

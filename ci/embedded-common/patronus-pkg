@@ -381,14 +381,21 @@ left=$PKG_TRIES"
     return 2
 }
 
-cmd_confirm() {
-    [ -f "$D/trial" ] || { log "no trial running"; return 0; }
+cmd_verify() { # is the running system what the trial generation says it is? (the guard asks before it confirms anything)
+    [ -f "$D/trial" ] || return 0
     . "$D/trial"
+    [ "$(cat "$RUN/mounted" 2>/dev/null)" = "$new" ] || { echo "generation $new is not the mounted one"; return 1; }
     # a kernel package is only confirmed by the kernel it names: new layers on the old kernel are not a finished update
     if [ -f "$D/gen/$new/kernel" ]; then
         want=$(cat "$D/gen/$new/kver" 2>/dev/null); run=$(${PKG_UNAME:-uname -r})
-        [ -z "$want" ] || [ "$want" = "$run" ] || { log "not confirmed: the running kernel is $run, the package has $want"; event "confirm refused: running kernel $run, package kernel $want"; return 1; }
+        [ -z "$want" ] || [ "$want" = "$run" ] || { echo "the running kernel is $run, the package has $want"; return 1; }
     fi
+    return 0
+}
+cmd_confirm() {
+    [ -f "$D/trial" ] || { log "no trial running"; return 0; }
+    . "$D/trial"
+    msg=$(cmd_verify) || { log "not confirmed: $msg"; event "confirm refused: $msg"; return 1; }
     put "$D/current" "$new"; rm -f "$D/trial"; put "$OUT/last-boot" "kept"
     event "generation $new confirmed"; gc; status_write ok "Update confirmed"
 }
@@ -490,6 +497,7 @@ case "${1:-}" in
     list) cmd_list ;;
     mount) cmd_mount ;;
     confirm) cmd_confirm ;;
+    verify) cmd_verify ;;
     rollback) cmd_rollback ;;
     events) tail -n "${2:-30}" "$D/events.log" 2>/dev/null ;;
     *) sed -n '2,16p' "$0"; exit 2 ;;
