@@ -78,7 +78,8 @@ expect_refused() { # DESC NS HOST PORT: rejected with a TCP reset, not silently 
   if conn "$@"; then nl_fail "$d: expected rejected, got $(cat "$NL_OUT")"; fi
   grep -q 'refused' "$NL_OUT" || nl_fail "$d: expected 'connection refused' (reject), got $(cat "$NL_OUT")"
   local ms=$(( ($(date +%s%N) - t0) / 1000000 ))
-  [ "$ms" -lt 1500 ] || nl_fail "$d: reject took ${ms} ms"
+  # No wall-clock bound: a REJECT and a DROP differ by the answer ("refused" now, "timed out" after nl-conn's own connect timeout), which the
+  # grep above already checks. A loaded host took 3073 ms for a correct reject; the time is only printed.
   nl_ok "$d (refused in ${ms} ms: rejected)"
 }
 expect_timeout() { # DESC NS HOST PORT: silently dropped
