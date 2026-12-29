@@ -51,6 +51,7 @@
         <label>Seconds to wait for the other node to take over (5-3600) <input name="handoff_timeout" type="number" min="5" max="3600" value="60"></label>
         <label>Seconds the other node is watched before maintenance starts (2-60) <input name="peer_check_secs" type="number" min="2" max="60" value="4"></label>
         <label>Seconds to wait for the node to rejoin after a restart (10-3600) <input name="rejoin_timeout" type="number" min="10" max="3600" value="300"></label>
+        <label>Gate beat in milliseconds (20-100): how often the active router renews its right to use the internet connection and tells the other one. Shorter = a frozen virtual router is stopped sooner after it wakes; a pair only <input name="gate_beat_ms" type="number" min="20" max="100" value="50"></label>
         {% if can_modify %}<button class="btn btn-primary btn-sm" type="submit">Save and apply</button>{% endif %}
     </form>
 </div>
@@ -127,6 +128,7 @@
         if (document.activeElement && document.activeElement.form !== document.getElementById('ha-form')) {
             f['auto_maintenance'].checked = s.auto_maintenance; f['handoff_timeout'].value = s.handoff_timeout;
             f['peer_check_secs'].value = s.peer_check_secs; f['rejoin_timeout'].value = s.rejoin_timeout;
+            f['gate_beat_ms'].value = s.gate_beat_ms;
         }
         f['sync'].checked = s.sync || !s.sync_interface; f['sync_interface'].value = s.sync_interface || ''; f['sync_peer'].value = s.sync_peer || '';
         f['standby'].value = ["passive", "vrrp"].includes(s.standby) ? s.standby : "off";
@@ -164,6 +166,7 @@
             peer: f['peer'].value, sync: f['sync'].checked, sync_interface: f['sync_interface'].value, sync_peer: f['sync_peer'].value,
             auto_maintenance: f['auto_maintenance'].checked, handoff_timeout: Number(f['handoff_timeout'].value),
             peer_check_secs: Number(f['peer_check_secs'].value), rejoin_timeout: Number(f['rejoin_timeout'].value),
+            gate_beat_ms: Number(f['gate_beat_ms'].value),
             standby: f['standby'].value};
         if (f['password'].value) body.password = f['password'].value;
         if (await api('PUT', '/api/ha/settings', body)) loadHa();

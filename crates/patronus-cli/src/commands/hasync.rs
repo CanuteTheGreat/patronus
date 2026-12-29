@@ -40,6 +40,13 @@ pub enum HaSyncCommands {
         #[arg(long)]
         force: bool,
     },
+    /// Show or set the beat of the WAN gate in milliseconds (20-100, default 50; a pair only, a single router runs no gate).
+    /// The active router renews its right to use the internet connection and tells the other one at every beat: a shorter beat
+    /// stops a frozen virtual router sooner after it wakes, and costs a little more processor time. Same setting as the HA page.
+    GateBeat {
+        /// milliseconds; without it the current value is printed
+        ms: Option<u32>,
+    },
     /// Member service policy: passive, vrrp or off
     Standby {
         /// passive, vrrp or off
@@ -450,6 +457,27 @@ pub async fn run(action: HaSyncCommands, db: Option<PathBuf>) -> anyhow::Result<
             }
             println!("HA maintenance: {state}");
         }
+        HaSyncCommands::GateBeat { ms } => match ms {
+            None => println!(
+                "gate beat: {} ms",
+                ha::settings(&store).await.map_err(e)?.gate_beat_ms
+            ),
+            Some(v) => {
+                let st = ha::save_settings(
+                    &store,
+                    &ha::SettingsInput {
+                        gate_beat_ms: Some(v),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .map_err(e)?;
+                if let Some(a) = registry().by_name("ha") {
+                    a.apply(&store).await.map_err(|x| anyhow!("ha: {x}"))?;
+                }
+                println!("gate beat: {} ms", st.gate_beat_ms);
+            }
+        },
         HaSyncCommands::Standby { mode } => {
             let m = standby_mode(&mode)?;
             ha::save_settings(

@@ -415,6 +415,8 @@ pub struct Settings {
     /// `off` (default) or `passive`: a passive member receives and stores the synchronised
     /// configuration but serves nothing and never takes over (see `ha_standby`)
     pub standby: String,
+    /// beat of the WAN gate in milliseconds (20-100): how often the owner renews its permission and sends a beacon (a pair only)
+    pub gate_beat_ms: u32,
 }
 
 impl Default for Settings {
@@ -435,6 +437,7 @@ impl Default for Settings {
             peer_check_secs: DEFAULT_PEER_CHECK_SECS,
             rejoin_timeout: DEFAULT_REJOIN_TIMEOUT,
             standby: crate::ha_standby::OFF.to_string(),
+            gate_beat_ms: crate::ha_gate::BEAT_DEFAULT_MS as u32,
         }
     }
 }
@@ -479,6 +482,8 @@ pub struct SettingsInput {
     /// `off` or `passive`
     #[serde(default)]
     pub standby: Option<String>,
+    #[serde(default)]
+    pub gate_beat_ms: Option<u32>,
 }
 
 fn opt(s: Option<String>) -> Option<String> {
@@ -523,7 +528,16 @@ pub async fn settings(store: &ConfigStore) -> Result<Settings> {
             Some(crate::ha_standby::PASSIVE) => crate::ha_standby::PASSIVE.to_string(),
             _ => d.standby,
         },
+        gate_beat_ms: g("gate_beat_ms")
+            .and_then(|v| v.trim().parse().ok())
+            .filter(|v| gate_beat_ok(*v))
+            .unwrap_or(d.gate_beat_ms),
     })
+}
+
+/// Is `ms` a usable gate beat? (the range the gate's timing rules allow: see `ha_gate::Config::validate`)
+pub fn gate_beat_ok(ms: u32) -> bool {
+    (crate::ha_gate::BEAT_MIN_MS..=crate::ha_gate::BEAT_MAX_MS).contains(&(ms as u64))
 }
 
 /// VRRP authentication strings: 1-8 letters, digits or `- _ . + =`.
@@ -644,6 +658,12 @@ pub async fn save_settings(store: &ConfigStore, i: &SettingsInput) -> Result<Set
         }
         s.rejoin_timeout = v;
     }
+    if let Some(v) = i.gate_beat_ms {
+        if !gate_beat_ok(v) {
+            return Err(invalid("gate beat: 20-100 milliseconds"));
+        }
+        s.gate_beat_ms = v;
+    }
     if let Some(v) = &i.standby {
         s.standby = match v.trim() {
             crate::ha_standby::OFF | "" => crate::ha_standby::OFF.to_string(),
@@ -694,6 +714,7 @@ pub async fn save_settings(store: &ConfigStore, i: &SettingsInput) -> Result<Set
         ("ha.peer_check_secs", s.peer_check_secs.to_string()),
         ("ha.rejoin_timeout", s.rejoin_timeout.to_string()),
         (crate::ha_standby::KEY, s.standby.clone()),
+        ("ha.gate_beat_ms", s.gate_beat_ms.to_string()),
     ] {
         lan::set_setting(store, k, &v).await?;
     }
@@ -1930,6 +1951,37 @@ mod tests {
         .await
         .unwrap();
         assert!(!st.sync, "an explicit off stays off");
+    }
+
+    #[tokio::test]
+    async fn the_gate_beat_is_a_setting_from_20_to_100_ms() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        assert_eq!(settings(&s).await.unwrap().gate_beat_ms, 50, "the default");
+        for bad in [0u32, 19, 101, 1000] {
+            let e = save_settings(
+                &s,
+                &SettingsInput {
+                    gate_beat_ms: Some(bad),
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert!(e.is_err(), "{bad} ms is refused");
+        }
+        let st = save_settings(
+            &s,
+            &SettingsInput {
+                gate_beat_ms: Some(25),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(st.gate_beat_ms, 25);
+        assert_eq!(settings(&s).await.unwrap().gate_beat_ms, 25, "stored");
+        // a save that says nothing about it keeps it
+        save_settings(&s, &SettingsInput::default()).await.unwrap();
+        assert_eq!(settings(&s).await.unwrap().gate_beat_ms, 25);
     }
 
     #[tokio::test]

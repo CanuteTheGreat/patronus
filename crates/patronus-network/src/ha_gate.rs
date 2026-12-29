@@ -51,6 +51,13 @@ pub const GATE_TABLE: &str = "patronus_ha_gate";
 pub const STATE_FILE: &str = "/var/lib/patronus-ha/ha-gate";
 pub const STATUS_FILE: &str = "/run/patronus-ha/ha-gate.status";
 
+/// The gate's beat: how often the owner renews its permission and sends a beacon (`refresh_ms`, and `probe_period_ms` with it).
+/// A frozen member that wakes up (host pause) stops sending when it hears the first beacon of the new owner, so the shorter the
+/// beat the shorter the moment of two owners. Set per pair (`ha.gate_beat_ms`, web page and `patronus ha-sync gate-beat`).
+pub const BEAT_DEFAULT_MS: u64 = 50;
+pub const BEAT_MIN_MS: u64 = 20;
+pub const BEAT_MAX_MS: u64 = 100;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub node: String,
@@ -87,9 +94,9 @@ impl Config {
             secret: secret.into(),
             rank,
             window_ms: 400,
-            refresh_ms: 100,
+            refresh_ms: BEAT_DEFAULT_MS,
             probe_ms: 750,
-            probe_period_ms: 100,
+            probe_period_ms: BEAT_DEFAULT_MS,
             tau_ms: 50,
             stagger_ms: 1000,
             collision_stagger: false,

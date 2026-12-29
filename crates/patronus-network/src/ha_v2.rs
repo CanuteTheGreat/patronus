@@ -269,6 +269,8 @@ pub struct GateSettings {
     pub sync_local: Option<String>,
     pub sync_peer: Option<String>,
     pub collision_stagger: bool,
+    /// the gate's beat in ms (`ha.gate_beat_ms`, 20-100): `refresh_ms` and `probe_period_ms`
+    pub beat_ms: u64,
     pub secret: String,
 }
 
@@ -377,6 +379,12 @@ pub fn gate_settings(
             .get("ha.gate.collision_stagger")
             .map(|v| lan::flag(v))
             .unwrap_or(true),
+        beat_ms: kv
+            .get("ha.gate_beat_ms")
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|v| crate::ha::gate_beat_ok(*v))
+            .map(u64::from)
+            .unwrap_or(crate::ha_gate::BEAT_DEFAULT_MS),
         secret: need("ha.gate.secret")?,
     }))
 }
@@ -425,6 +433,8 @@ pub fn gate_args(g: &GateSettings) -> String {
     if g.collision_stagger {
         o.push("collision_stagger=1".into());
     }
+    o.push(format!("refresh_ms={}", g.beat_ms));
+    o.push(format!("probe_period_ms={}", g.beat_ms));
     o.join("\n") + "\n"
 }
 
@@ -1084,6 +1094,7 @@ mod tests {
 
     #[test]
     fn the_gate_is_off_unless_asked_and_says_what_is_missing() {
+        // a single router (no partner, no `ha.gate`) has no gate settings at all, so no gate unit and no refresh runs on it
         let own = Some("10.0.0.2".parse().unwrap());
         let peer = Some("10.0.0.3".parse().unwrap());
         assert_eq!(
@@ -1153,8 +1164,31 @@ mod tests {
             "lan_local=10.0.0.2:7001",
             "lan_peer=10.0.0.3:7001",
             "collision_stagger=1",
+            "refresh_ms=50",
+            "probe_period_ms=50",
         ] {
             assert!(args.lines().any(|l| l == want), "{want} in {args}");
+        }
+        // the beat is a setting (web page, `patronus ha-sync gate-beat`); a value outside 20-100 ms is ignored, not trusted
+        for (v, want) in [
+            ("25", 25u64),
+            ("100", 100),
+            ("19", 50),
+            ("101", 50),
+            ("fast", 50),
+        ] {
+            let mut k = full.clone();
+            k.insert("ha.gate_beat_ms".into(), v.into());
+            let g = gate_settings(&k, "a", Some("wan0"), Some("02:00:00:00:00:01"), own, peer)
+                .unwrap()
+                .unwrap();
+            assert_eq!(g.beat_ms, want, "ha.gate_beat_ms={v}");
+            let a = gate_args(&g);
+            assert!(a.lines().any(|l| l == format!("refresh_ms={want}")), "{a}");
+            assert!(
+                a.lines().any(|l| l == format!("probe_period_ms={want}")),
+                "{a}"
+            );
         }
         assert!(
             !args.contains("s3cret"),
