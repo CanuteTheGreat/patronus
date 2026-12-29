@@ -1,3 +1,4 @@
 # Packages a plain update of a published Patronus image may still compile. Format: <cat/pkg> | <reason> | <date added YYYY-MM-DD>
-# An entry older than 90 days fails ci/plain-update-check.py until someone renews or removes it. Empty on purpose (2026-12-28): the update test
+# An entry older than 90 days fails ci/plain-update-check.py until someone renews or removes it. Only policy entries (2026-12-29): the update test
 # (ci/upgrade-path/update-guest.sh) feeds it the `emerge -pv --update --deep --newuse @world` plan of the installed image; add a line only with the reason.
+sys-fs/zfs | image make.conf --usepkg-exclude=sys-fs/zfs (shared common/portage/make.conf): zfs is always built on the machine against its own kernel, policy after the 2026-12-18 kernel-bin/source-kernel mismatch; the lane publishes a zfs with the image USE, the exclude is why it is not used. Dropping the exclude is the owner's decision (the mismatch cause found 2026-12-28 was a tree snapshot older than the binhost, fixed by the rsync tree) | 2026-12-29
