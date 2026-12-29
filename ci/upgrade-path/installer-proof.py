@@ -63,6 +63,16 @@ def main():
                 # back. The update proof is complete here.
                 raise SystemExit(0)
 
+    # The harness's answer file picks the Minimal USE preset (an installer test). That rewrites */* -introspection etc. into the guest's package.use, so
+    # the guest's plain `emerge -uUND @world` wants glib/harfbuzz/... with USE the binhost never published and plans source builds (run 12197 'previous':
+    # glib, harfbuzz, zfs) that say nothing about the published image. The update proof starts from the image's own defaults: no [use_flags] section.
+    plain_answer_toml = suite.answer_toml
+
+    def answer_toml(*args, **kwargs):
+        text = plain_answer_toml(*args, **kwargs)
+        return text.replace('[use_flags]\npreset = "minimal"\n\n', "").replace('[use_flags]\npreset = "minimal"\n', "")
+
+    suite.answer_toml = answer_toml
     suite.Runner = UpdateProof
     # how the baseline image boots: the v0.2.0 ISO does not start from a USB stick under UEFI, it does from the optical drive
     media = os.environ.get("UPGRADE_MEDIA", "usb")
