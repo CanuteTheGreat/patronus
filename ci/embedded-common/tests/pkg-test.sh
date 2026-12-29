@@ -109,6 +109,7 @@ eq "one package: the base file is untouched (read-only base)" "$(cat "$R/usr/sbi
 [ -f "$R/data/pkg/layers/net-wireless/hostapd-2.11-1/usr/sbin/hostapd" ] && ok "one package: new file is in its own layer" || no "layer missing"
 [ -c "$R/data/pkg/layers/net-wireless/hostapd-2.11-1/usr/sbin/hostapd_old_helper" ] 2>/dev/null && ok "one package: a file the new version dropped gets a whiteout" || { [ "$(id -u)" != 0 ] && ok "one package: whiteout needs root to mknod (skipped as non-root: $(ls "$R/data/pkg/layers/net-wireless/hostapd-2.11-1/usr/sbin/" | tr '\n' ' '))" || no "no whiteout"; }
 has "one package: the overlay was stacked on the system dirs" "$(cat "$W/mounts")" "-t overlay overlay -o lowerdir=$R/data/pkg/layers/net-wireless/hostapd-2.11-1/usr:"
+tbl=$($PK table); has "table: package, installed and available" "$tbl" "installed 2.10, available 2.11"; has "table: changes shown" "$tbl" "changes: hostapd_2.11_fixes"; has "table: service restart only" "$tbl" "only a restart of its service, no reboot"
 has "status in words" "$($PK status)" "ok: Updated, only the service was restarted"
 has "plan.json has the page's columns" "$(cat "$R/var/lib/patronus/pkg/plan.json")" '"package":"net-wireless/hostapd","installed":"2.10","available":"2.11","action":"update","changes":"hostapd_2.11_fixes","needs":"service"'
 # no identifier on the wire: bare GETs of published files, no query string
