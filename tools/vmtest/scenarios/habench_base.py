@@ -72,10 +72,12 @@ def define(args):
         n.succeed("cp -r /var/tmp/hb-payload/acct/acct-user /var/tmp/hb-payload/acct/acct-group /var/db/repos/habench-local/ && chmod -R a+rX /var/db/repos/habench-local",
                   "emerge --noreplace --oneshot --usepkg=n --getbinpkg=n --nodeps acct-group/patronus acct-user/patronus acct-group/patronus-ha acct-user/patronus-ha "
                   ">/root/acct.log 2>&1 || (tail -30 /root/acct.log; exit 1)", timeout=600)
+        # the package's fowners need these names: say which one is missing here, not later as a bare "fowners failed"
+        n.succeed("getent passwd patronus patronus-ha && getent group patronus patronus-ha || (cat /root/acct.log | tail -30; exit 1)")
         n.succeed("mkdir -p /etc/portage/package.use && echo 'net-firewall/patronus ha' > /etc/portage/package.use/patronus-ha",
                   "emerge --deselect net-firewall/patronus >/dev/null 2>&1; true")
         n.succeed(f"PATRONUS_IMAGE_PAYLOAD=/var/tmp/hb-payload emerge --oneshot --usepkg=n --getbinpkg=n --nodeps =net-firewall/patronus-{ver}::habench-local "
-                  ">/root/pkg.log 2>&1 || (tail -30 /root/pkg.log; exit 1)", timeout=900)
+                  ">/root/pkg.log 2>&1 || (tail -30 /root/pkg.log; grep -iE 'chown|fowners|invalid|unknown|No such' /var/tmp/portage/net-firewall/patronus-*/temp/build.log | tail -15; getent passwd patronus patronus-ha; getent group patronus patronus-ha; exit 1)", timeout=900)
         n.succeed("emerge --noreplace --nodeps net-firewall/patronus >/dev/null 2>&1; true")
         m.check("package-merged", f"patronus-{ver}" in n.succeed("qlist -Iv net-firewall/patronus"), ver)
         n.succeed("qlist net-firewall/patronus | grep -q patronus-ha-identity", "qlist net-firewall/patronus | grep -q patronus-ha-gate")
