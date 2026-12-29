@@ -38,10 +38,23 @@ chmod -R a+rX "$P"   # the files arrive with the owner's umask: Portage's ebuild
 # Every package of the overlay, not only the ones a plan touches: Portage PRINTS "Invalid ebuild name" (exit status 0) only for a package it looks at,
 # so a name like patronus-0.2.0-dev_p...ebuild never showed in the plans below (Horcrux 2026-12-28: it reached every machine). Any such line, or any
 # ebuild file Portage does not list, fails.
+# The repository must be known to Portage first (cp_list(mytree=) raises KeyError for a location without a repos.conf entry: run 66577), the same
+# entry the plans below write.
+printf '[patronus]\nlocation = %s\npriority = 50\n' "$P" > /etc/portage/repos.conf/patronus.conf
 SCAN_OUT=$(python3 - "$P" 2>&1 <<'PY'
 import os, sys, portage
 tree = sys.argv[1]
-db = portage.db[portage.root]["porttree"].dbapi
+try:
+    # the location comes from Portage's own configuration, not from a path the test assumes
+    known = [r.location for r in portage.settings.repositories]
+    if os.path.realpath(tree) not in [os.path.realpath(k) for k in known]:
+        print("SCAN-ERROR the check itself: %s is not a repository of this Portage (known: %s)" % (tree, ", ".join(known)))
+        sys.exit(2)
+    tree = [k for k in known if os.path.realpath(k) == os.path.realpath(tree)][0]
+    db = portage.db[portage.root]["porttree"].dbapi
+except Exception as e:
+    print("SCAN-ERROR the check itself: %r" % (e,))
+    sys.exit(2)
 n = 0
 for cat in sorted(os.listdir(tree)):
     if cat in ("profiles", "metadata", "eclass", ".git") or not os.path.isdir(os.path.join(tree, cat)):
@@ -59,8 +72,10 @@ for cat in sorted(os.listdir(tree)):
 print("SCANNED %d ebuilds" % n)
 PY
 )
-if grep -E -q 'Invalid ebuild|^UNLISTED ' <<<"$SCAN_OUT" || ! grep -E -q 'SCANNED [1-9][0-9]* ebuilds' <<<"$SCAN_OUT"; then
-  fail "the overlay has an ebuild that Portage refuses: $(grep -E -m3 'Invalid ebuild|^UNLISTED |Traceback|Error' <<<"$SCAN_OUT" | tr '\n' ' ')"
+if grep -q '^SCAN-ERROR\|Traceback' <<<"$SCAN_OUT"; then
+  fail "ERROR OF THE CHECK ITSELF, not a refused ebuild: $(grep -E -m3 '^SCAN-ERROR|Error' <<<"$SCAN_OUT" | tr '\n' ' ')"
+elif grep -E -q 'Invalid ebuild|^UNLISTED ' <<<"$SCAN_OUT" || ! grep -E -q 'SCANNED [1-9][0-9]* ebuilds' <<<"$SCAN_OUT"; then
+  fail "the overlay has an ebuild that Portage refuses: $(grep -E -m3 'Invalid ebuild|^UNLISTED ' <<<"$SCAN_OUT" | tr '\n' ' ')"
 else echo "ok   every ebuild of the overlay is listed by Portage ($(grep -o 'SCANNED.*' <<<"$SCAN_OUT"))"; fi
 # a stub of the product is what "installed" means here: the image template's IUSE ("ha"), an empty install, in a repository that is gone afterwards
 newest=$(ls "$P/net-firewall/patronus" | sed -nE 's/^patronus-(.*_p[0-9]{12})\.ebuild$/\1/p' | sort -V | tail -1)   # the newest published build of the overlay under test
