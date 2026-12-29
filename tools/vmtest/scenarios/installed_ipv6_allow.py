@@ -24,8 +24,8 @@ from vmtest.recipes import PROJECTS, PW, make_answers, unattended_install  # noq
 
 NS = "v6t"
 LAB = (f"ip netns add {NS}; ip link add v6a type veth peer name v6b; ip link set v6b netns {NS}; "
-       "ip addr add 10.77.0.2/24 dev v6a; ip addr add fd01::2/64 dev v6a nodad; ip link set v6a up; "
-       f"ip -n {NS} addr add 10.77.0.1/24 dev v6b; ip -n {NS} addr add fd01::1/64 dev v6b nodad; ip -n {NS} link set v6b up; "
+       "ip addr add 10.88.0.2/24 dev v6a; ip addr add fd01::2/64 dev v6a nodad; ip link set v6a up; "
+       f"ip -n {NS} addr add 10.88.0.1/24 dev v6b; ip -n {NS} addr add fd01::1/64 dev v6b nodad; ip -n {NS} link set v6b up; "
        f"ip -n {NS} link set lo up")
 
 
@@ -59,7 +59,7 @@ def define(args):
 
         def ping(fam):
             """a neighbour in the namespace pings the firewall over the veth: True when answered"""
-            dst = "fd01::2" if fam == 6 else "10.77.0.2"
+            dst = "fd01::2" if fam == 6 else "10.88.0.2"
             rc, out = fw.execute(f"ip netns exec {NS} ping -{fam} -c 3 -W 1 -i 0.3 {dst} 2>&1", 60)
             last["ping"] = out.strip().replace("\n", " | ")[-300:]
             return rc == 0
@@ -67,12 +67,7 @@ def define(args):
         def lab():
             fw.execute(f"ip netns del {NS} 2>/dev/null; ip link del v6a 2>/dev/null; true")
             fw.succeed(LAB)
-            # static neighbours: the veth test needs no ARP (the namespace's ARP requests were not answered on the installed image)
-            ma = fw.succeed("cat /sys/class/net/v6a/address").strip()
-            mb = fw.succeed(f"ip netns exec {NS} cat /sys/class/net/v6b/address").strip()
-            fw.succeed(f"ip neigh replace 10.77.0.1 lladdr {mb} dev v6a nud permanent; ip -n {NS} neigh replace 10.77.0.2 lladdr {ma} dev v6b nud permanent")
-            # the connected route of the veth is not always there on the installed image (the host side answered nothing, `ip route get` was refused): put it, and loose rp_filter
-            fw.succeed("ip route replace 10.77.0.0/24 dev v6a src 10.77.0.2; sysctl -qw net.ipv4.conf.v6a.rp_filter=0")
+
 
         def table():
             rc, out = fw.execute("nft list table inet patronus_v6 2>&1")
@@ -95,12 +90,12 @@ def define(args):
         m.phase("1. default: IPv6 is allowed and passes")
         code, v = api("GET", "/firewall/ipv6")
         m.check("setting-answers-and-is-on", code == 200 and isinstance(v, dict) and v.get("enabled") is True, f"{code} {str(v)[:120]}")
-        m.check("ipv4-ping-passes", ping(4), last["ping"] + " routes: " + fw.succeed("ip route show; ip -4 addr show v6a").replace("\n", " | "))
+        m.check("ipv4-ping-passes", ping(4), last["ping"])
         m.check("ipv6-ping-passes-by-default", ping(6), "fd01::1 -> fd01::2")
         m.check("no-v6-table-by-default", not table(), "")
 
         m.phase("2. off: no IPv6 passes, IPv4 and the admin are untouched")
-        fw.succeed(f"ip netns exec {NS} sh -c 'nohup ping -4 -i 0.2 -D 10.77.0.2 >/tmp/stream4.log 2>&1 &'")
+        fw.succeed(f"ip netns exec {NS} sh -c 'nohup ping -4 -i 0.2 -D 10.88.0.2 >/tmp/stream4.log 2>&1 &'")
         fw.succeed("sleep 3")
         seen_before = int(fw.succeed(f"ip netns exec {NS} sh -c 'grep -c \"bytes from\" /tmp/stream4.log || true'").strip().splitlines()[-1])
         m.check("ipv4-stream-running", seen_before >= 5, str(seen_before))
@@ -108,7 +103,7 @@ def define(args):
         m.check("off-accepted", code == 200, f"{code} {str(r)[:160]}")
         m.check("kernel-has-the-v6-drop-table", table(), "nft list table inet patronus_v6")
         m.check("ipv6-ping-fails-when-off", not ping(6), "fd01::1 -> fd01::2")
-        m.check("ipv4-ping-passes-when-off", ping(4), "10.77.0.1 -> 10.77.0.2")
+        m.check("ipv4-ping-passes-when-off", ping(4), "10.88.0.1 -> 10.88.0.2")
         code, v = api("GET", "/firewall/ipv6")      # same session cookie: no re-login needed
         m.check("admin-session-survives-off", code == 200 and v.get("enabled") is False, f"{code} {str(v)[:100]}")
         m.check("shell-session-survives-off", fw.succeed("echo alive").strip() == "alive", "")
