@@ -288,10 +288,13 @@ apply` is the firewall phase only.
   become HTTP 400). See `state/firewall.rs`. Add your manager as one field
   in `state/mod.rs::AppState`. Delete your subsystem's fixture data and
   show honest empty states.
-- API: `src/routes/api/<subsystem>.rs` exposes `pub fn router()`; register
-  it with ONE `.merge(api::<subsystem>::router())` line in
-  `routes/mod.rs::api_routes()`. Pages: your template in
-  `templates/<subsystem>.html`.
+- API: `src/routes/api/<subsystem>.rs` exposes `pub fn router()` (and `pages()`); register
+  it with ONE file `src/routes/areas/<subsystem>.rs` that has `pub fn api()` and/or
+  `pub fn pages()` (build.rs globs the directory; `routes/mod.rs` is not edited). A brand-new
+  area can hold its handlers in that same file. `// area-cfg: <cfg predicate>` as a first-line
+  comment compiles the area only under that predicate. Pages: your template in
+  `templates/<subsystem>.html`. `tests/golden/route-table.txt` pins every path and method:
+  a new route shows up there (`UPDATE_GOLDEN=1 cargo test -p patronus-web --lib route_table`).
 
 ### Proving it
 

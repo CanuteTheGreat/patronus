@@ -9,6 +9,12 @@ pub mod first_run;
 pub mod legal;
 pub mod pages;
 
+// One file per area in `routes/areas/`; build.rs generates `areas::pages()` and `areas::api()`
+// (a new area is a new file there, with no edit to this file).
+mod areas {
+    include!(concat!(env!("OUT_DIR"), "/route_areas.rs"));
+}
+
 use axum::{
     response::Redirect,
     routing::{get, post},
@@ -48,25 +54,8 @@ pub fn build_router(
         .route("/system", get(pages::system))
         .route("/diagnostics", get(pages::diagnostics))
         .route("/activity", get(api::activity::page))
-        .merge(api::lan::pages())
-        .merge(api::certs::pages())
-        .merge(api::generations::pages())
-        .merge(api::ha::pages())
-        .merge(api::qos::pages())
-        .merge(api::insights::pages())
-        .merge(api::logs::pages())
-        .merge(api::packages::pages())
-        .merge(ids_pages())
-        .merge(api::svc::pages())
-        .merge(api::segmentation::pages())
-        .merge(seg_time_pages())
-        .merge(seg_dns_pages())
-        .merge(api::setup::pages())
-        .merge(api::wifi::pages())
-        .merge(api::device::pages())
-        .merge(legal::pages())
-        // The redesigned UI: assets, its own API and the lane pages (empty when `ui-v2` is not built).
-        .merge(crate::ui2::routes())
+        // One `.merge` per file in `routes/areas/` (see build.rs): pages of every area, the redesigned UI included.
+        .merge(areas::pages())
         // The old "simple" pages claimed services were operational and
         // listed invented "recent activity"; keep the URLs as redirects.
         .route("/simple", get(|| async { Redirect::to("/") }))
@@ -567,44 +556,6 @@ async fn require_session(
     }
 }
 
-#[cfg(feature = "segmentation")]
-fn seg_time_pages() -> Router<AppState> {
-    api::seg_time::pages()
-}
-#[cfg(not(feature = "segmentation"))]
-fn seg_time_pages() -> Router<AppState> {
-    Router::new()
-}
-#[cfg(feature = "segmentation")]
-fn seg_time_router() -> Router<AppState> {
-    api::seg_time::router()
-}
-#[cfg(not(feature = "segmentation"))]
-fn seg_time_router() -> Router<AppState> {
-    Router::new()
-}
-#[cfg(all(feature = "dns", feature = "segmentation"))]
-fn seg_dns_pages() -> Router<AppState> {
-    api::seg_dns::pages()
-}
-#[cfg(all(feature = "dns", feature = "segmentation"))]
-fn seg_dns_router() -> Router<AppState> {
-    api::seg_dns::router()
-}
-#[cfg(not(all(feature = "dns", feature = "segmentation")))]
-fn seg_dns_pages() -> Router<AppState> {
-    Router::new()
-}
-#[cfg(not(all(feature = "dns", feature = "segmentation")))]
-fn seg_dns_router() -> Router<AppState> {
-    Router::new()
-}
-
-/// Build API routes.
-///
-/// Convention: each subsystem's endpoints live in `routes/api/<subsystem>.rs`
-/// and are registered there in its own `router()`; this function only
-/// merges them, one line per lane, so lanes never edit each other's routes.
 /// `(release file text, PATRONUS_TIER, BOARD)` of `/etc/patronus-release` (or `PATRONUS_RELEASE_FILE`);
 /// the tier is `standard` when the file says nothing.
 pub(crate) fn release_info() -> (String, String, Option<String>) {
@@ -868,23 +819,8 @@ pub fn absent_features(
     out
 }
 
-#[cfg(feature = "intrusion-detection")]
-fn ids_router() -> Router<AppState> {
-    api::ids::router()
-}
-#[cfg(not(feature = "intrusion-detection"))]
-fn ids_router() -> Router<AppState> {
-    Router::new()
-}
-#[cfg(feature = "intrusion-detection")]
-fn ids_pages() -> Router<AppState> {
-    api::ids::pages()
-}
-#[cfg(not(feature = "intrusion-detection"))]
-fn ids_pages() -> Router<AppState> {
-    Router::new()
-}
-
+/// Build API routes: the core ones here, every subsystem's through `areas::api()`
+/// (one file per area in `routes/areas/`, so lanes never edit each other's registration).
 fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/features", get(features))
@@ -895,51 +831,18 @@ fn api_routes() -> Router<AppState> {
         .route("/auth/2fa/setup", post(crate::auth::totp_setup))
         .route("/auth/2fa/enable", post(crate::auth::totp_enable))
         .route("/auth/2fa/disable", post(crate::auth::totp_disable))
-        .merge(api::status::router())
-        .merge(api::firewall::router())
-        .merge(api::staged::router())
-        .merge(api::states::router())
-        .merge(api::lan::router())
-        .merge(api::ha::router())
-        .merge(api::qos::router())
-        .merge(api::insights::router())
-        .merge(api::insight_history::router())
-        .merge(api::logs::router())
-        .merge(api::packages::router())
-        .merge(ids_router())
-        .merge(api::svc::router())
-        .merge(api::segmentation::router())
-        .merge(seg_time_router())
-        .merge(seg_dns_router())
-        .merge(api::vpn::router())
-        .merge(api::network::router())
-        .merge(api::routing::router())
-        .merge(api::interfaces::router())
-        .merge(api::system::router())
-        .merge(api::update_policy::router())
-        .merge(api::generations::router())
-        .merge(api::apikeys::router())
-        .merge(api::groups::router())
-        .merge(api::backup_targets::router())
-        .merge(api::certs::router())
-        .merge(api::setup::router())
-        .merge(api::authservers::router())
-        .merge(api::telemetry::router())
-        .merge(api::wifi::router())
-        .merge(api::wifi_uplink::router())
-        .merge(api::device::router())
-        .merge(api::activity::router())
-        .merge(api::dashboard::router())
+        // The API of every area in `routes/areas/` (one file per area, registered by build.rs).
+        .merge(areas::api())
 }
 
-#[cfg(test)]
-mod route_table_tests;
 #[cfg(test)]
 mod honesty_tests;
 #[cfg(test)]
 mod insight_api_tests;
 #[cfg(test)]
 mod missing_program_tests;
+#[cfg(test)]
+mod route_table_tests;
 #[cfg(test)]
 mod store_busy_tests;
 
