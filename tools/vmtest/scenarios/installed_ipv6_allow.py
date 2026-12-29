@@ -77,7 +77,7 @@ def define(args):
         fw.wait_for_unit(P["svc"], 300)
         fw.wait_for_unit("patronus-applyd", 120)
         payload.deploy(m, fw, args)
-        payload.needs(m, args, "__V6SHA__", "IPv6 allow setting")
+        payload.needs(m, args, "338b0726d", "IPv6 allow setting")
         fw.wait_until_succeeds(f"timeout 3 bash -c ': </dev/tcp/127.0.0.1/{P['port']}'", 120, 3)
         m.check("applyd-active", True, fw.init.name)
         login()
