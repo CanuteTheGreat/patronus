@@ -87,6 +87,22 @@ the `send`: a stop landing exactly there is not excluded (the old design's notes
 can occur after the last software check and before submission"); the exposure is then the flush that follows
 the second check, tens of microseconds, and never more than one lease.
 
+## A frozen virtual router wakes up (open limit, measured)
+
+What it means for a user: a virtual router that was frozen by its host (a paused or snapshotted virtual machine) may send the
+packets that were queued in it for some hundredths of a second (10 to 40 ms measured) after it wakes, before its gate has heard
+that the other router took over. The standby is already the owner by then, so for that moment both routers send on the WAN.
+
+Why it cannot be closed from inside the guest: the gate's permission is a set element with a 400 ms timeout that runs on the
+guest's clock, and no clock inside a paused guest sees the pause (measured: a 10.7 s host pause moved the guest's uptime and wall
+clock by 0.64 s; the guest has no `/dev/ptp*`). The frames queued during the freeze are forwarded by the kernel before any
+user-space gate code runs. Only a signal from outside, the peer's beacons, closes the gate, and it does within 10 to 40 ms.
+Measured effect: a burst of 140 to 190 forwarded client frames (mostly UDP, a few TCP segments, one DHCPv6 renewal, a few
+neighbour advertisements); the provider's switch learns the shared MAC on the old owner's port for the length of the burst. A
+bare-metal router does not freeze like this (a stalled process is a different case: the gate refuses stale renewals, see "Stale
+decisions"). The bench (`ci/habench/judge.py`) still reports every episode in the results; it counts as a pass only for the
+pause fault, one episode per thaw, at most 50 ms. Anywhere else a double owner is a violation.
+
 ## Assumptions the proof needs (state them to whoever wires it in)
 
 * The two WAN ports and the modem are one L2 segment: no port isolation or MAC-limit that hides the
