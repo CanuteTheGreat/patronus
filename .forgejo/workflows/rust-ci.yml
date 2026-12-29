@@ -53,6 +53,9 @@ jobs:
           # contents, and a full-history clone is ~90 MB from the git host on every push
           filter: blob:none
       - run: python3 ci/check-public-leaks.py
+      # the least-privilege gate (workflow privgate runs only on main and pull requests, never on a landing train: run 67096
+      # was red on main for a Dockerfile the landing run had not looked at). Seconds, stdlib only.
+      - run: python3 ci/privgate.py
       - name: No fixed CI time cap that can cut a healthy job (ci/check-job-caps.py) and the job stall guard self-test
         run: |
           python3 ci/check-job-caps.py
