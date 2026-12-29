@@ -96,7 +96,7 @@ for pair in 'a b' 'b a' 'a b'; do
     blocked "$other"
     probe "$owner"
     rm -f "$work/address"
-    # A host AppArmor profile for /sbin/dhclient (Ubuntu's usr.sbin.dhclient, present on the HOGSMEADE guest) confines the exec by PATH even inside a
+    # A host AppArmor profile for /sbin/dhclient (Ubuntu's usr.sbin.dhclient, present on some CI guests) confines the exec by PATH even inside a
     # container (apparmor=unconfined only sets the initial profile): "can't create /tmp/.../a.leases: Permission denied", "execve (.../lease): Permission
     # denied" (runs 67884, 67907). Run a copy at a path no profile names, so the result does not depend on the host's profile.
     [[ -x /usr/local/sbin/nl-dhclient ]] || cp -p "$(command -v dhclient)" /usr/local/sbin/nl-dhclient
