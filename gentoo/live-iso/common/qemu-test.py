@@ -1192,6 +1192,14 @@ def serial_tail(vm, n=12):
         lines = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", l).strip() for l in raw.decode(errors="replace").splitlines()]
         tail = [l for l in lines if l][-n:]
         print("--- last serial lines of the hung install ---\n" + "\n".join(tail) + "\n---", flush=True)
+        try:        # a guest kernel that panicked: the line that says WHY is far above the stack dump (run 67011 shard 1: tail was only the trace)
+            with open(vm.log.name, "rb") as f:
+                whole = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", l).strip() for l in f.read().decode(errors="replace").splitlines()]
+            why = [l for l in whole if re.search(r"Kernel panic|Oops|BUG:|Out of memory|oom-kill|hung_task|blocked for more than|soft lockup|rcu.*stall|Call trace|Internal error", l, re.I)]
+            if why:
+                print("--- kernel complaints in the serial log (first 12 of %d) ---\n" % len(why) + "\n".join(why[:12]) + "\n---", flush=True)
+        except Exception:
+            pass
         return " | last serial: " + " // ".join(tail)[-700:]
     except Exception as e:  # diagnostics must never mask the failure
         return f" (no serial tail: {e})"
@@ -3033,7 +3041,10 @@ sync
     def restrict(self):
         """`,restrict=on` on the guest's outside network unless --packages online: the guest can not reach the internet (hostfwd still works), so the
         installer's package update runs its OFFLINE path in every present flow (duration and results as before, plus the offline message on the last screen)"""
-        return "" if getattr(self.a, "packages", "offline") == "online" else ",restrict=on"
+        a = self.a
+        if getattr(a, "packages", "online") == "online" or getattr(a, "headless_gates", False):
+            return ""       # headless gates need the late network (chrony step, first-boot tree sync); the offline install is proven by the flows without them
+        return ",restrict=on"
 
     def packages_checks(self):
         """--packages online: what a user gets. The installed system must have today's packages: the installer's own update (package-update.json) or, for an
@@ -3057,14 +3068,19 @@ sync
             # baselayout merge of the update then deletes the file horcrux-release owns (run 65285): do what the fixed package does, before the update
             un = "for c in /var/db/pkg/sys-apps/baselayout-*/CONTENTS; do [ -f $c ] && grep -q \"^obj /usr/lib/os-release \" /var/db/pkg/sys-apps/horcrux-release-*/CONTENTS 2>/dev/null && sed -i \"\\\\#^obj /usr/lib/os-release #d\" $c; done; "   # no single quote: it is sent inside sh -c '...'
             cfg = un + "for p in sys-apps/horcrux-repo-config sys-apps/horcrux-core sys-apps/horcrux-autoupdate; do portageq has_version / $p && emerge --oneshot --update --usepkgonly --getbinpkg --quiet-build=y --ask=n --color=n $p; done; "
-            G("rm -f /var/tmp/pf-fallback.done; nohup sh -c '(emerge-webrsync -q || true); " + cfg + " ".join(upd) + " > /var/tmp/pf-fallback.log 2>&1; echo $? > /var/tmp/pf-fallback.done' >/dev/null 2>&1 &", 60)
+            G("rm -f /var/tmp/pf-fallback.done; nohup sh -c '(emerge --sync -q gentoo || emerge-webrsync -q || true); " + cfg + " ".join(upd) + " > /var/tmp/pf-fallback.log 2>&1; rc=$?; (eix-update -q >/dev/null 2>&1 || true); echo $rc > /var/tmp/pf-fallback.done' >/dev/null 2>&1 &", 60)
             out = ""; rc = 255
             for _ in range(int(T(3600)) // 20):         # an updated openssh restarts sshd: poll with fresh sessions, tolerate a dropped one
                 time.sleep(20)
                 r, o = G("cat /var/tmp/pf-fallback.done 2>/dev/null && tail -15 /var/tmp/pf-fallback.log", 60)
                 if r == 0 and o.strip():
                     rc = int(o.split()[0]) if o.split()[0].isdigit() else 1; out = o; break
-            self.step("update-binary-only-ok", rc == 0 and "!!!" not in out, out.strip()[-160:].replace("\n", " | "))
+            detail = out.strip()[-160:].replace("\n", " | ")
+            if not (rc == 0 and "!!!" not in out):
+                # run 65329: the step ran into its time limit with NO detail. Say which package and why: the lines of the log that name it, else its tail
+                _, lg = G("grep -E 'no ebuilds built with USE|All binary packages that could satisfy|there are no binary packages|masked by|Change USE|is blocking|circular|ERROR:|^>>> Emerging \\(|^>>> Installing' /var/tmp/pf-fallback.log 2>/dev/null | tail -6; echo ---; tail -3 /var/tmp/pf-fallback.log 2>/dev/null", 60)
+                detail = ("no result in %d s" % int(T(3600)) if rc == 255 and not out else f"rc={rc}") + " | " + re.sub(r"\s+", " ", lg.replace("\n", " | "))[-330:]
+            self.step("update-binary-only-ok", rc == 0 and "!!!" not in out, detail)
         rc, out = G("emerge -p --update --newuse --changed-use --deep --with-bdeps=n --usepkgonly --rebuilt-binaries=n --getbinpkg --binpkg-respect-use=y --color=n @world 2>&1 | grep -E '^\\[(binary|ebuild)' | head -5; echo END", 900)
         pend_all = [l for l in out.splitlines() if l.startswith("[")]
         # a NEW SLOT of a package whose newer slot is installed (python 3.13 beside 3.14, pulled only by a binary built for both targets) is no old software:
