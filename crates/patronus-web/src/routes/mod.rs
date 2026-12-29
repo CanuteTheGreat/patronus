@@ -933,6 +933,8 @@ fn api_routes() -> Router<AppState> {
 }
 
 #[cfg(test)]
+mod route_table_tests;
+#[cfg(test)]
 mod honesty_tests;
 #[cfg(test)]
 mod insight_api_tests;
