@@ -67,6 +67,10 @@ def define(args):
         def lab():
             fw.execute(f"ip netns del {NS} 2>/dev/null; ip link del v6a 2>/dev/null; true")
             fw.succeed(LAB)
+            # static neighbours: the veth test needs no ARP (the namespace's ARP requests were not answered on the installed image)
+            ma = fw.succeed("cat /sys/class/net/v6a/address").strip()
+            mb = fw.succeed(f"ip netns exec {NS} cat /sys/class/net/v6b/address").strip()
+            fw.succeed(f"ip neigh replace 10.77.0.1 lladdr {mb} dev v6a nud permanent; ip -n {NS} neigh replace 10.77.0.2 lladdr {ma} dev v6b nud permanent")
 
         def table():
             rc, out = fw.execute("nft list table inet patronus_v6 2>&1")
@@ -86,14 +90,6 @@ def define(args):
         login()
         lab()
 
-        _, dbg = fw.execute(f"ip -br addr show v6a; ip -n {NS} -br addr; ip neigh show dev v6a; ip -n {NS} neigh; sysctl net.ipv4.conf.all.rp_filter net.ipv4.conf.v6a.rp_filter net.ipv4.icmp_echo_ignore_all; "
-                            "nft list chain inet patronus input 2>&1 | head -40; nft list tables", 60)
-        print("--- lab state:\n" + dbg, flush=True)
-        fw.execute(f"ip netns exec {NS} ping -4 -c 2 -W 1 10.77.0.2 >/dev/null 2>&1", 30)
-        _, dbg = fw.execute(f"ip neigh show dev v6a; ip -n {NS} neigh; ip -s link show v6a; ip -n {NS} -s link show v6b; grep -A1 '^Icmp:' /proc/net/snmp; "
-                            "sysctl net.ipv4.conf.all.arp_ignore net.ipv4.conf.v6a.arp_ignore net.ipv4.conf.v6a.arp_filter net.ipv4.conf.v6a.accept_local; "
-                            "ip route get 10.77.0.1 from 10.77.0.2 iif v6a 2>&1; ip rule; nft list ruleset | grep -c .; nft list chain inet patronus input | grep -n counter", 60)
-        print("--- after a ping:\n" + dbg, flush=True)
         m.phase("1. default: IPv6 is allowed and passes")
         code, v = api("GET", "/firewall/ipv6")
         m.check("setting-answers-and-is-on", code == 200 and isinstance(v, dict) and v.get("enabled") is True, f"{code} {str(v)[:120]}")
