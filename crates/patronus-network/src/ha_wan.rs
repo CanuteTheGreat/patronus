@@ -99,12 +99,61 @@ pub fn capture(wan: &str) -> Option<WanLease> {
             .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
             .unwrap_or_default()
     };
-    parse_capture(
+    let mut l = parse_capture(
         wan,
         &run(&["-4", "-o", "addr", "show", "dev", wan, "scope", "global"]),
         &run(&["-4", "route", "show", "default", "dev", wan]),
         now_s(),
-    )
+    )?;
+    parse_capture_v6(
+        &mut l,
+        &run(&["-6", "-o", "addr", "show", "scope", "global"]),
+        &run(&["-6", "route", "show", "default", "dev", wan]),
+    );
+    Some(l)
+}
+
+fn is_ula(a: &Ipv6Addr) -> bool {
+    a.segments()[0] & 0xfe00 == 0xfc00
+}
+
+/// The IPv6 half of a capture (`ip -6 -o addr show scope global` for every device, `ip -6 route show default dev WAN`): the
+/// provider-assigned address on the WAN (a /128 from DHCPv6 IA_NA), the delegated /64 address the router holds on its LAN
+/// (a dynamic address on another device; ULA and the virtual-router devices are not it) and the provider's router (RA default
+/// route). Without these the new owner has no route back to the clients' prefix until its own DHCPv6 client is done (3 to 7 s).
+pub fn parse_capture_v6(l: &mut WanLease, addr: &str, route: &str) {
+    for line in addr.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let Some(i) = f.iter().position(|w| *w == "inet6") else {
+            continue;
+        };
+        let (Some(dev), Some(cidr)) = (f.get(1), f.get(i + 1)) else {
+            continue;
+        };
+        let dev = dev.trim_end_matches(':');
+        let Some((a, p)) = cidr.split_once('/') else {
+            continue;
+        };
+        let (Ok(a), Ok(p)) = (a.parse::<Ipv6Addr>(), p.parse::<u8>()) else {
+            continue;
+        };
+        if is_ula(&a) || dev.starts_with("hav") || dev == "lo" {
+            continue;
+        }
+        if dev == l.wan {
+            if p == 128 && l.na6.is_none() {
+                l.na6 = Some(a);
+            }
+        } else if f.contains(&"dynamic") && l.lan_gua.is_none() {
+            l.lan = dev.to_string();
+            l.lan_gua = Some((a, p));
+        }
+    }
+    l.ra_src = route
+        .lines()
+        .find(|r| r.starts_with("default"))
+        .and_then(|r| r.split_whitespace().skip_while(|w| *w != "via").nth(1))
+        .and_then(|v| v.parse().ok());
 }
 
 pub fn parse_capture(wan: &str, addr: &str, route: &str, now: u64) -> Option<WanLease> {
@@ -215,7 +264,10 @@ pub fn adopt_batch(l: &WanLease) -> Vec<String> {
         format!("route replace default via {} dev {}", l.router4, l.wan),
     ]);
     if let Some(a) = l.na6 {
-        b.push(format!("addr replace {a}/128 dev {} nodad", l.wan));
+        b.push(format!(
+            "addr replace {a}/128 dev {} nodad valid_lft 900 preferred_lft 450",
+            l.wan
+        ));
     }
     if let Some(p) = &l.ra_prefix {
         b.push(format!("route replace {p} dev {}", l.wan));
@@ -224,7 +276,12 @@ pub fn adopt_batch(l: &WanLease) -> Vec<String> {
         b.push(format!("route replace ::/0 via {s} dev {}", l.wan));
     }
     if let Some((a, plen)) = l.lan_gua {
-        b.push(format!("addr replace {a}/{plen} dev {} nodad", l.lan));
+        if !l.lan.is_empty() {
+            b.push(format!(
+                "addr replace {a}/{plen} dev {} nodad valid_lft 900 preferred_lft 450",
+                l.lan
+            ));
+        }
     }
     b
 }
@@ -327,6 +384,45 @@ mod tests {
     }
 
     #[test]
+    fn the_v6_half_of_a_capture_takes_the_wan_address_the_lan_address_and_the_providers_router() {
+        let mut l = WanLease {
+            na6: None,
+            pd6: None,
+            lan_gua: None,
+            ra_src: None,
+            lan: String::new(),
+            wan: "enp0s1".into(),
+            ..lease()
+        };
+        let addr = "2: enp0s1    inet6 2001:db8:ffff::10/128 scope global dynamic noprefixroute \\       valid_lft 3541sec preferred_lft 1741sec\n\
+3: enp0s2    inet6 2001:db8:5500::1/64 scope global dynamic noprefixroute \\       valid_lft 3541sec preferred_lft 1741sec\n\
+3: enp0s2    inet6 fda7:54c1:2161::8/64 scope global \\       valid_lft forever preferred_lft forever\n\
+6: hav6_51    inet6 fda7:54c1:2161::1/64 scope global nodad proto keepalived \\       valid_lft forever preferred_lft forever\n";
+        let route =
+            "default via fe80::21c:73ff:fe00:99 proto ra metric 10 expires 1799sec pref medium\n";
+        parse_capture_v6(&mut l, addr, route);
+        assert_eq!(l.na6, Some("2001:db8:ffff::10".parse().unwrap()));
+        assert_eq!(l.lan, "enp0s2");
+        assert_eq!(l.lan_gua, Some(("2001:db8:5500::1".parse().unwrap(), 64)));
+        assert_eq!(l.ra_src, Some("fe80::21c:73ff:fe00:99".parse().unwrap()));
+        let b = adopt_batch(&l).join("\n");
+        assert!(
+            b.contains("addr replace 2001:db8:ffff::10/128 dev enp0s1 nodad"),
+            "{b}"
+        );
+        assert!(
+            b.contains("addr replace 2001:db8:5500::1/64 dev enp0s2 nodad"),
+            "{b}"
+        );
+        assert!(
+            b.contains("route replace ::/0 via fe80::21c:73ff:fe00:99 dev enp0s1"),
+            "{b}"
+        );
+        // the unique-local and virtual-router addresses are never taken for the provider's
+        assert!(!b.contains("fda7"), "{b}");
+    }
+
+    #[test]
     fn a_record_ages_on_the_receivers_clock_not_the_senders() {
         // the sender's clock runs 100 s behind the receiver: read as written the record looks expired at once
         let l = WanLease {
@@ -394,10 +490,10 @@ mod tests {
             "link set wan0 up",
             "addr replace 198.51.100.20/22 dev wan0",
             "route replace default via 198.51.100.1 dev wan0",
-            "addr replace 2001:db8:1::20/128 dev wan0 nodad",
+            "addr replace 2001:db8:1::20/128 dev wan0 nodad valid_lft 900 preferred_lft 450",
             "route replace 2001:db8:1::/64 dev wan0",
             "route replace ::/0 via fe80::1:1 dev wan0",
-            "addr replace 2001:db8:aa00::1/64 dev lan0 nodad",
+            "addr replace 2001:db8:aa00::1/64 dev lan0 nodad valid_lft 900 preferred_lft 450",
         ] {
             assert!(b.iter().any(|l| l == want), "{want} in {b:?}");
         }
