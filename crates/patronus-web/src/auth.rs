@@ -425,9 +425,15 @@ impl UserStore {
     /// accounts only.
     pub async fn verify_credentials(&self, username: &str, password: &str) -> Option<User> {
         let user = self.get_user(&username.trim().to_ascii_lowercase()).await;
+        // argon2 is tens of milliseconds of CPU (seconds on a starved router): never on an async worker,
+        // where it stalls every other request the worker would have run (pool wake-ups included)
+        let (pw, hash) = (
+            password.to_string(),
+            hash_to_check(user.as_ref()).to_string(),
+        );
         let ok = matches!(
-            verify_password(password, hash_to_check(user.as_ref())),
-            Ok(true)
+            tokio::task::spawn_blocking(move || verify_password(&pw, &hash)).await,
+            Ok(Ok(true))
         );
         user.filter(|u| u.enabled && ok)
     }
