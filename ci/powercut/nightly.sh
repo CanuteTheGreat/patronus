@@ -52,5 +52,6 @@ rm -rf "$work"/* "$work"/.[!.]* 2>/dev/null || true       # the job's own disk: 
 docker rm -f "$stage" >/dev/null
 rc=0
 docker run --name "$box" --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN --cpus 4 --memory 8g --memory-swap 8g \
-  -v "$vol":/w pc-qemu:ci bash /w/src/ci/powercut/nightly-box.sh "$INIT_MODE" "$fs" || rc=$?
+  -v "$vol":/w pc-qemu:ci bash /w/src/ci/powercut/nightly-box.sh "$INIT_MODE" "$fs" &
+wait $! || rc=$?          # (in the background and waited for: a TERM of the stall guard reaches the trap at once and the evidence is saved)
 exit $rc

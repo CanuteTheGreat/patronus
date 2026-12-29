@@ -9,6 +9,8 @@
 set -euo pipefail
 init=$1; fs=$2; C=$init-$fs; O=/w/out/$C; P=/w/src/ci/powercut
 mkdir -p $O /w/out/$C/campaign
+# what the guests' consoles say, when it changes: a stall must show which guest stopped where (the last line of each serial log, every 30 s)
+( declare -A seen; while sleep 30; do for f in /w/out/$C/*/serial.log; do [ -f "$f" ] || continue; sz=$(stat -c %s "$f"); [ "${seen[$f]:-}" = "$sz" ] && continue; seen[$f]=$sz; echo "$(date +%T) console ${f#/w/out/$C/}: $(tail -n 1 "$f" | tr -d '\r' | cut -c1-200)"; done; done ) &
 # (a hand run that kept its work directory resumes: each step is skipped when its result is there)
 if [ ! -s $O/target.qcow2 ]; then
 echo "::group::install the published image ($init, $fs)"
@@ -30,7 +32,7 @@ pgrep -f '[h]ttp.server 8000' >/dev/null || (cd /w && setsid python3 -m http.ser
 mkdir -p /w/guest-scripts; cp $P/guest_*.sh /w/src/ci/upgrade-path/seed-settings.sh /w/src/ci/upgrade-path/settings-state.sh /w/guest-scripts/
 # the packages: Y and the three bad versions (signed with the test key), built by the guest's own Portage
 export PC_BASE=$O/base3.raw
-python3 -u $P/build_binpkg.py $C 0.2.0_p202612270200 /w/payload-Y overlay /w/binhost/amd64
+echo "$(date +%T) building the packages"; python3 -u $P/build_binpkg.py $C 0.2.0_p202612270200 /w/payload-Y overlay /w/binhost/amd64
 bash $P/mk_overlays.sh >/dev/null
 for sc in never-boots no-network selftest-fails; do
   bash $P/make_bad_payload.sh /w/payload-X /w/payloads/bad-$sc $sc >/dev/null
