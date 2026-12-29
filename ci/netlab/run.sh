@@ -26,7 +26,12 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 IMAGE=${NETLAB_IMAGE:-catthehacker/ubuntu:act-latest}
-CBASE=netlab-${GITHUB_RUN_ID:-local}-$$
+# The name must be unique on the DOCKER HOST, not in this job: $$ is a PID inside the job container (a few hundred, the same number in two jobs), and the
+# shards of one run run side by side on one host. Two shards named netlab-<run>-238 killed each other (2026-12-29, rw-man-03, runs 67884 and 67907): the
+# second job's `docker create` hit the name of the first job's running lab, its `docker rm -fv "$C"` after that failed create removed the running lab
+# (exit 137, "killed from outside"), and its own cleanup (`docker rm` of every container named ^/$CBASE-) removed the rerun the same way.
+# lan-services.sh has had its random suffix for the same reason.
+CBASE=netlab-${GITHUB_RUN_ID:-local}-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 C=$CBASE
 OUT=$(mktemp -d)
 LOG=$(mktemp)   # what the lab container printed, to name the reason of a non-zero exit when no scenario failed (run-exit-reason.sh)
@@ -225,7 +230,8 @@ fi
 # the LAST line says why when the exit is not zero and no scenario failed (before: "FAILED: none" in a summary, run 67312)
 if [ "$rc" != 0 ]; then
   oom=$(docker inspect -f '{{.State.OOMKilled}}' "$C" 2>/dev/null || echo false)
+  gone=no; docker inspect "$C" >/dev/null 2>&1 || gone=yes   # the cleanup of this script has not run yet: a missing container was removed by someone else
   trap - ERR
-  netlab_exit_reason "$rc" "$LOG" "$oom"
+  netlab_exit_reason "$rc" "$LOG" "$oom" "$C" "$gone"
 fi
 exit "$rc"

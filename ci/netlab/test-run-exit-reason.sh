@@ -12,4 +12,9 @@ printf '##### a.sh\n##### a.sh FAILED (exit 1) after 4 s\n##### netlab summary: 
 [ -z "$(netlab_exit_reason 1 "$T/real")" ] || fail "a real scenario failure must not get a second reason"
 [ -z "$(netlab_exit_reason 0 "$T/killed")" ] || fail "rc 0 prints nothing"
 : >"$T/empty"; out=$(netlab_exit_reason 137 "$T/empty"); grep -F '0 scenarios passed' <<<"$out" >/dev/null || fail "empty log: $out"
+out=$(netlab_exit_reason 137 "$T/killed" false netlab-1-2-ab12 yes); grep -F 'container netlab-1-2-ab12, already REMOVED by another process' <<<"$out" >/dev/null || fail "gone: $out"
+out=$(netlab_exit_reason 137 "$T/killed" false netlab-1-2-ab12 no); grep -F 'container netlab-1-2-ab12)' <<<"$out" >/dev/null || fail "named: $out"
+grep -F 'REMOVED' <<<"$out" >/dev/null && fail "a present container must not be called removed"
+# the container name is unique per job on the docker host ($$ alone is not: two jobs of one run killed each other's lab)
+grep -E '^CBASE=.*\$\$-\$\(od -An -N4 -tx1 /dev/urandom' run.sh >/dev/null || fail "run.sh: CBASE lost its random suffix"
 echo "PASS test-run-exit-reason"

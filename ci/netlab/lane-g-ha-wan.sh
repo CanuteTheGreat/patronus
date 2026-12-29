@@ -96,7 +96,11 @@ for pair in 'a b' 'b a' 'a b'; do
     blocked "$other"
     probe "$owner"
     rm -f "$work/address"
-    ip netns exec "$owner" timeout 18 dhclient -4 -1 -d -sf "$work/lease" \
+    # A host AppArmor profile for /sbin/dhclient (Ubuntu's usr.sbin.dhclient, present on the HOGSMEADE guest) confines the exec by PATH even inside a
+    # container (apparmor=unconfined only sets the initial profile): "can't create /tmp/.../a.leases: Permission denied", "execve (.../lease): Permission
+    # denied" (runs 67884, 67907). Run a copy at a path no profile names, so the result does not depend on the host's profile.
+    [[ -x /usr/local/sbin/nl-dhclient ]] || cp -p "$(command -v dhclient)" /usr/local/sbin/nl-dhclient
+    ip netns exec "$owner" timeout 18 /usr/local/sbin/nl-dhclient -4 -1 -d -sf "$work/lease" \
         -e "result=$work/address" -pf "$work/client.pid" -lf "$work/$owner.leases" wan >"$work/client.log" 2>&1 &
     client=$!
     for ((i=0;i<160;i++)); do [[ -s $work/address ]] && break; sleep .1; done
