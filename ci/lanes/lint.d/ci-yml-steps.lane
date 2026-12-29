@@ -1,0 +1,4 @@
+# lane: lint a new step or job in rust-ci.yml is red (a check is a file in ci/lanes/<target>.d/), so the landing train stops deferring branches behind it
+set -eu
+python3 -I ci/test-check-ci-yml-steps.py
+python3 -I ci/check-ci-yml-steps.py
