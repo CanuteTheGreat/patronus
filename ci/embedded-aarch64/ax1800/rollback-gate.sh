@@ -91,7 +91,7 @@ GUARD_ATTEMPTS=$ATT
 GUARD_WINDOW=$WIN
 EOF
 mkroot() { # name build-suffix [modification]: a squashfs test root
-  n=$1; b=$2; rm -rf "$W/m"; cp -a "$W/r" "$W/m"
+  n=$1; b=$2; rm -rf "$W/m"; cp -a "${MROOT:-$W/r}" "$W/m"
   sed -i "s/^BUILD=.*/BUILD=rbgate-$b-$INIT/" "$W/m/etc/patronus-release"
   case "${3:-}" in
     panic)  printf '#!/bin/sh\necho "rbgate: init exits on purpose"\nexit 1\n' > "$W/m/usr/sbin/patronus-init" ;;
@@ -103,6 +103,15 @@ mkroot() { # name build-suffix [modification]: a squashfs test root
   mksquashfs "$W/m" "$W/$n.sq" -comp xz -b 256K -noappend -no-xattrs -all-root -quiet >/dev/null; rm -rf "$W/m"
   bs=$(stat -c %s "$W/$n.sq"); pad=$(( (bs + 4095) / 4096 * 4096 )); truncate -s $pad "$W/$n.sq"
 }
+# MIGRATE_FROM=<image dir of an OLDER image>: the device starts on that image (no package layout) and the updater installs this image as an
+# ordinary signed update (docs 14.7). The older root gets the same gate facts as the new one (kmods, release key, update.env, board file).
+if [ -n "${MIGRATE_FROM:-}" ]; then
+  unsquashfs -q -d "$W/rb" "$(ls "$(readlink -f "$MIGRATE_FROM")"/root.squashfs)" >/dev/null || { echo "unsquashfs (MIGRATE_FROM) failed"; exit 1; }
+  rm -rf "$W/rb/lib/modules" "$W/rb/etc/modules.d"; cp -a "$W/r/lib/modules" "$W/rb/lib/"; cp -a "$W/r/etc/modules.d" "$W/rb/etc/"
+  for f in etc/patronus/qemu-kmods usr/share/openpgp-keys/errantsolutions.gpg etc/patronus/update.env etc/patronus/boot-guard.board; do cp -a "$W/r/$f" "$W/rb/$f"; done
+  [ ! -e "$W/rb/usr/sbin/patronus-pkg" ] || { echo "MIGRATE_FROM image already has patronus-pkg"; exit 1; }
+  MROOT=$W/rb
+fi
 mkroot good1 good1; mkroot good2 good2
 for s in $SCEN; do case $s in badkernel) cp "$W/good2.sq" "$W/$s.sq";; *) mkroot "$s" "$s" "$s";; esac; done
 # watchdog scenario roots (OpenRC only): the same root plus the stand-in watchdog and faster health timings
@@ -168,7 +177,7 @@ PY
   userve udf; python3 "$W/useropen.py" "$W/uw" "$W/uhttp.log" "$UPORT" 2>/dev/null & USRV=$!
   trap 'kill $QP $USRV 2>/dev/null; rm -rf "$W"' EXIT
 fi
-rm -rf "$W/r" "$W/rw"
+rm -rf "$W/r" "$W/rw" "$W/rb"
 # a kernel nobody can boot: same size, no ARM64 Image magic
 head -c "$(stat -c %s "$K")" /dev/zero > "$W/badkernel.k"
 
@@ -354,6 +363,10 @@ chmod +x /tmp/fk/guard'
     RT 'ls /usr/libexec/patronus/patronus-update /usr/libexec/patronus/update-pick.awk >/dev/null && patronus update-settings | sed -n "1,3p"' > "$W/us.txt" 2>&1 && grep -q '^UPDATE_POLICY=none' "$W/us.txt" && pass "updater: shipped in the image; patronus update-settings answers, default policy none" || { fail "updater files/settings: $(cat "$W/us.txt")"; }
     t1=$(date +%s); until case "$(R 'rc-service patronus-update status 2>&1 || systemctl is-active patronus-update 2>&1')" in *started*|*active*) true;; *) false;; esac; do [ $(( $(date +%s) - t1 )) -gt 180 ] && break; sleep 5; done
     case "$(R 'rc-service patronus-update status 2>&1 || systemctl is-active patronus-update 2>&1')" in *started*|*active*) pass "updater: the service is running";; *) fail "updater: service not running";; esac
+    if [ -n "${MIGRATE_FROM:-}" ]; then
+      R 'echo keepme-migration > /data/migrate-marker; sync'
+      R 'test ! -e /usr/sbin/patronus-pkg' && pass "migration: the starting image has no package updater" || fail "migration: starting image already has patronus-pkg"
+    fi
     : > "$W/uhttp.log"
     o=$(RTL "$UENV patronus-update install --all-series" 2>&1); rc=$?
     [ $rc != 0 ] && case "$o" in *"not the release key"*) true;; *) false;; esac && pass "updater in QEMU: an index signed by a foreign key is refused" || fail "foreign-signed index: rc=$rc $o"
@@ -375,6 +388,11 @@ chmod +x /tmp/fk/guard'
     boot
     if wait_ssh && s=$(wait_guard '"state":"ok"'); then
       R 'grep -q "^BUILD=rbgate-updgood-" /etc/patronus-release' && pass "updater: the new release (98.0.0) booted once and its health checks passed" || fail "not running updgood"
+      if [ -n "${MIGRATE_FROM:-}" ]; then
+        [ "$(R 'cat /data/migrate-marker 2>/dev/null')" = keepme-migration ] && pass "migration: settings on /data kept across the update" || fail "migration: the marker on /data is gone"
+        R 'test -x /usr/sbin/patronus-pkg && patronus-pkg list >/dev/null' && pass "migration: the package updater is there after the one last ordinary update" || fail "migration: no patronus-pkg after the update"
+        R 'test -d /data/pkg' && pass "migration: package state directory created at first start (/data/pkg)" || fail "migration: /data/pkg missing"
+      fi
       R "$UENV patronus-update boot-report" >/dev/null 2>&1
       [ "$(ustat last_result)" = updated ] && case "$(umsg)" in *"passed its start-up checks; it is kept"*) true;; *) false;; esac && pass "updater: boot-report says kept" || fail "boot-report after the good release: $(R cat /var/lib/patronus/update/status.json)"
       web_ok && pass "updater: updgood web UI up" || fail "updgood web"
