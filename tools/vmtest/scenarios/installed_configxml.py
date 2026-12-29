@@ -121,7 +121,7 @@ def define(args):
                 # every tcp port of the WAN goes to 10.20.0.10:80
                 dn = [l for l in rs.splitlines() if "dnat ip to 10.20.0.10:80" in l]
                 m.check(f"{tag}:port-forward-without-external-port-is-rendered", any("tcp dport 1-65535" in l for l in dn), dn[0].strip() if dn else "no dnat line")
-                m.check(f"{tag}:apply-report-has-no-skipped-port-forward", "skipped (cannot render" not in rep, "")
+                m.check(f"{tag}:apply-report-has-no-skipped-port-forward", not any("NAT rule" in l and "skipped" in l for l in rep.splitlines()), "")
             # static route in the kernel
             rt = m.fw.wait_until_succeeds("ip route show 172.16.50.0/24 | grep 'via 10.0.2.2'", 120, 3)
             m.check(f"{tag}:static-route", "via 10.0.2.2" in rt, rt.strip())

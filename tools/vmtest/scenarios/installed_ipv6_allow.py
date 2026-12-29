@@ -55,10 +55,13 @@ def define(args):
         def login():
             fw.wait_until(lambda: api("POST", "/auth/login", {"username": P["web_user"], "password": PW})[0] == 200, 300, 5, "web login")
 
+        last = {}
+
         def ping(fam):
             """a neighbour in the namespace pings the firewall over the veth: True when answered"""
             dst = "fd01::2" if fam == 6 else "10.77.0.2"
-            rc, _ = fw.execute(f"ip netns exec {NS} ping -{fam} -c 3 -W 1 -i 0.3 {dst}", 60)
+            rc, out = fw.execute(f"ip netns exec {NS} ping -{fam} -c 3 -W 1 -i 0.3 {dst} 2>&1", 60)
+            last["ping"] = out.strip().replace("\n", " | ")[-300:]
             return rc == 0
 
         def lab():
@@ -86,7 +89,7 @@ def define(args):
         m.phase("1. default: IPv6 is allowed and passes")
         code, v = api("GET", "/firewall/ipv6")
         m.check("setting-answers-and-is-on", code == 200 and isinstance(v, dict) and v.get("enabled") is True, f"{code} {str(v)[:120]}")
-        m.check("ipv4-ping-passes", ping(4), "10.77.0.1 -> 10.77.0.2")
+        m.check("ipv4-ping-passes", ping(4), last["ping"])
         m.check("ipv6-ping-passes-by-default", ping(6), "fd01::1 -> fd01::2")
         m.check("no-v6-table-by-default", not table(), "")
 
