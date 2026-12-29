@@ -687,10 +687,64 @@ fn close_gate_in(dir: &str) {
     }
 }
 
+/// Pure: `(open, opens)` out of the gate's status file (`mode=open open=1 epoch=.. opens=N ...`).
+pub fn gate_opens(status: &str) -> Option<(bool, u64)> {
+    let f = |k: &str| {
+        status
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix(k))
+            .map(str::to_string)
+    };
+    Some((f("open=")? == "1", f("opens=")?.parse().ok()?))
+}
+
+/// Pure: has the gate opened since `prev` was read?
+pub fn gate_opened_since(prev: Option<u64>, now: Option<(bool, u64)>) -> bool {
+    matches!((prev, now), (Some(p), Some((true, n))) if n > p)
+}
+
+/// What a member that opens its gate does for the connection table: take over what the peer sent (commit the external cache into
+/// the kernel table), flush, resync from the kernel, send the table to the peer. The notify script does this at a VRRP transition; a
+/// member that stayed VRRP master through a host pause gets no transition (keepalived saw nothing) but its table is older than what
+/// the peer carried while it was frozen: without this its first packets of those connections are INVALID and they stall (lab: a
+/// 31 s stall of a download after the hand-back).
+pub const CT_AT_OPEN: [&str; 4] = ["-c", "-f", "-R", "-B"];
+
+fn commit_connections() {
+    let (bin, conf) = ("/usr/sbin/conntrackd", "/etc/conntrackd/conntrackd.conf");
+    let has_sync = std::fs::read_to_string(conf)
+        .map(|t| t.lines().any(|l| l.starts_with("Sync")))
+        .unwrap_or(false);
+    if !has_sync || !std::path::Path::new("/var/run/conntrackd.ctl").exists() {
+        return;
+    }
+    for a in CT_AT_OPEN {
+        let _ = std::process::Command::new(bin)
+            .args(["-C", conf, a])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
 /// The supervisor loop: 50 ms ticks, never returns.
 pub fn supervise(vrid: u8, main_pid: &str, vrrp_pid_cfg: &str) -> ! {
     let mut s = Supervisor::default();
+    let mut tick = 0u64;
+    let mut prev_opens: Option<u64> = None;
     loop {
+        tick += 1;
+        if tick.is_multiple_of(4) {
+            let now = std::fs::read_to_string("/run/patronus-ha/gate/status")
+                .ok()
+                .and_then(|t| gate_opens(&t));
+            if gate_opened_since(prev_opens, now) {
+                std::thread::spawn(commit_connections);
+            }
+            if let Some((_, n)) = now {
+                prev_opens = Some(n);
+            }
+        }
         let vrrp_pid = resolve_pid(vrrp_pid_cfg, &VRRP_PID_FALLBACKS);
         let seen = Seen {
             main_alive: pid_alive(main_pid),
@@ -729,6 +783,32 @@ pub fn is_router_address(a: &IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gate_that_opens_makes_the_member_take_over_the_connection_table() {
+        let st = "mode=open open=1 epoch=5 opens=7 takeovers=2 conflicts=0 t=123\n";
+        assert_eq!(gate_opens(st), Some((true, 7)));
+        assert_eq!(
+            gate_opens("mode=closed open=0 epoch=5 opens=7 takeovers=2 conflicts=0 t=1\n"),
+            Some((false, 7))
+        );
+        assert_eq!(gate_opens("garbage"), None);
+        assert!(gate_opened_since(Some(6), Some((true, 7))));
+        assert!(!gate_opened_since(Some(7), Some((true, 7))), "no new open");
+        assert!(
+            !gate_opened_since(None, Some((true, 7))),
+            "the first reading only sets the baseline"
+        );
+        assert!(
+            !gate_opened_since(Some(6), Some((false, 7))),
+            "closed again already"
+        );
+        assert_eq!(
+            CT_AT_OPEN,
+            ["-c", "-f", "-R", "-B"],
+            "the order of the notify script's master branch"
+        );
+    }
 
     #[test]
     fn only_the_owner_carries_the_shared_wan_mac() {
