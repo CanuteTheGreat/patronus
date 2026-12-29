@@ -40,7 +40,7 @@ newdev() {
     mkdir -p "$R/usr/share/patronus/pkg/contents/net-misc"; printf 'usr/sbin/sshd\n' > "$R/usr/share/patronus/pkg/contents/net-misc/openssh"
     echo hostapd-2.10 > "$R/usr/sbin/hostapd"; echo helper > "$R/usr/sbin/hostapd_old_helper"; echo sshd-10.0 > "$R/usr/sbin/sshd"
     cat > "$R/etc/patronus/pkg/pkg.conf" <<CONF
-PKG_SOURCES="http://main.test/ax1800-openrc http://mirror.test/ax1800-openrc"
+PKG_SOURCES="http://main.test/arm64-ax1800 http://mirror.test/arm64-ax1800"
 PKG_KEYRING=$R/usr/share/openpgp-keys/ctg-binhost.gpg
 PKG_CHOST=$CHOST
 PKG_ELIBC=musl
@@ -113,7 +113,7 @@ has "status in words" "$($PK status)" "ok: Updated, only the service was restart
 has "plan.json has the page's columns" "$(cat "$R/var/lib/patronus/pkg/plan.json")" '"package":"net-wireless/hostapd","installed":"2.10","available":"2.11","action":"update","changes":"hostapd_2.11_fixes","needs":"service"'
 # no identifier on the wire: bare GETs of published files, no query string
 hasnt "requests: no query string" "$(cat "$W/reqs.bad" 2>/dev/null)" "QUERY"
-case "$(cat "$W/reqs")" in *main.test/ax1800-openrc/Packages*) ok "requests: index from the first source";; *) no "requests";; esac
+case "$(cat "$W/reqs")" in *main.test/arm64-ax1800/Packages*) ok "requests: index from the first source";; *) no "requests";; esac
 # second run: nothing to do, no download
 : > "$W/reqs"; $PK update > "$W/o" 2>&1; has "second run: up to date" "$(cat "$W/o")" "up to date"
 eq "second run: fetched only the index (2 requests)" "$(wc -l < "$W/reqs" | tr -d ' ')" 2
@@ -220,7 +220,7 @@ $PK update > "$W/o" 2>&1; rc=$?; eq "index older than the stored one: refused" "
 # ---------------------------------------------------------------- 8. sources: first one down, mirror stale, mirror with a wrong signature
 newdev; repo "$W/mirror" 1800000100 $HOST; rm -rf "$W/main"
 $PK update > "$W/o" 2>&1; rc=$?; eq "first source down: the mirror is used" "$rc" 0; eq "first source down: installed" "$(inst net-wireless/hostapd)" 2.11
-has "first source down: the package came from the mirror" "$(cat "$W/reqs")" "http://mirror.test/ax1800-openrc/net-wireless/hostapd/hostapd-2.11-1.gpkg.tar"
+has "first source down: the package came from the mirror" "$(cat "$W/reqs")" "http://mirror.test/arm64-ax1800/net-wireless/hostapd/hostapd-2.11-1.gpkg.tar"
 newdev; repo "$W/main" 1800000300 $HOST; $PK update >/dev/null 2>&1   # device has seen index 300
 repo "$W/mirror" 1800000100 --pkg net-wireless/hostapd:2.12:1 --file usr/sbin/hostapd=hostapd-2.12; rm -rf "$W/main"
 $PK update > "$W/o" 2>&1; rc=$?; eq "mirror stale: refused" "$rc" 3; has "mirror stale: reason" "$(cat "$W/o")" "index is older"; eq "mirror stale: still 2.11" "$(inst net-wireless/hostapd)" 2.11
