@@ -29,7 +29,8 @@ IMAGE=${NETLAB_IMAGE:-catthehacker/ubuntu:act-latest}
 CBASE=netlab-${GITHUB_RUN_ID:-local}-$$
 C=$CBASE
 OUT=$(mktemp -d)
-cleanup() { docker rm -fv "$C" "$CBASE" $(docker ps -aq --filter "name=^/${CBASE}-" 2>/dev/null) >/dev/null 2>&1 || true; rm -rf "$OUT"; }
+LOG=$(mktemp)   # what the lab container printed, to name the reason of a non-zero exit when no scenario failed (run-exit-reason.sh)
+cleanup() { docker rm -fv "$C" "$CBASE" $(docker ps -aq --filter "name=^/${CBASE}-" 2>/dev/null) >/dev/null 2>&1 || true; rm -rf "$OUT" "$LOG"; }
 trap cleanup EXIT
 # never end without a word (2026-12-28, Netlab shard 6/6: a container name still taken after `docker rm` ended run.sh under set -e after
 # "all checks passed" of the previous test, with no summary and no FAILED line): name the line that stopped the script.
@@ -198,9 +199,10 @@ run_container() {
     sleep 5
   done
   docker cp "$OUT/." "$C:/t/"
-  docker start -a "$C" || true
+  docker start -a "$C" 2>&1 | tee -a "$LOG" || true
   rc=$(docker inspect -f '{{.State.ExitCode}}' "$C")
 }
+. ci/netlab/run-exit-reason.sh
 ensure_devices
 run_container
 # Exit 137 = SIGKILL. When it was the kernel's OOM killer (the 2g cap) that is
@@ -216,7 +218,14 @@ if [ "$rc" = 137 ]; then
     # is often a cleanup of "orphans"), so the old name can stay taken for a
     # while: the second run gets a fresh name (cleanup removes both)
     docker rm -fv "$C" >/dev/null 2>&1 || true
+    : >"$LOG"   # the reason below is about the second run only
     run_container
   fi
+fi
+# the LAST line says why when the exit is not zero and no scenario failed (before: "FAILED: none" in a summary, run 67312)
+if [ "$rc" != 0 ]; then
+  oom=$(docker inspect -f '{{.State.OOMKilled}}' "$C" 2>/dev/null || echo false)
+  trap - ERR
+  netlab_exit_reason "$rc" "$LOG" "$oom"
 fi
 exit "$rc"
