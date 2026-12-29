@@ -1,6 +1,6 @@
 //! Metrics command handlers
 
-use crate::MetricsCommands;
+use crate::areas::metrics::MetricsCommands;
 use colored::Colorize;
 use comfy_table::{presets::UTF8_FULL, Table};
 use std::path::PathBuf;

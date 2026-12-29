@@ -4,7 +4,7 @@
 //! `patronus-daemon@kea-ddns-sink` from a generated JSON file); `show` prints
 //! the configuration the stored settings resolve to, secret hidden.
 
-use crate::KeaDdnsCommands;
+use crate::areas::kea_ddns::KeaDdnsCommands;
 use std::path::PathBuf;
 
 #[cfg(not(feature = "kea-ddns"))]

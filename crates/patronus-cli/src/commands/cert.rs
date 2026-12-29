@@ -2,7 +2,7 @@
 //! web page and `/api/certs`). Private keys are only ever written to a file
 //! the caller names, mode 0600; they are never printed.
 
-use crate::CertCommands;
+use crate::areas::cert::CertCommands;
 use patronus_network::certmgr;
 use std::path::PathBuf;
 

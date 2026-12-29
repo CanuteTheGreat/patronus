@@ -1,6 +1,6 @@
 //! Site management command handlers
 
-use crate::SiteCommands;
+use crate::areas::site::SiteCommands;
 use colored::Colorize;
 use comfy_table::{presets::UTF8_FULL, Table};
 use std::fs;

@@ -1,6 +1,6 @@
 //! Tunnel management command handlers
 
-use crate::TunnelCommands;
+use crate::areas::tunnel::TunnelCommands;
 use colored::Colorize;
 use comfy_table::{presets::UTF8_FULL, Table};
 use std::fs;

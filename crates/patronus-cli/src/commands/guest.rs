@@ -4,7 +4,7 @@
 //! firewall) and undone if the apply fails.
 
 use super::apply;
-use crate::GuestCommands;
+use crate::areas::guest::GuestCommands;
 use patronus_config::{Applier, ConfigStore};
 use patronus_network::guest::{self, GuestSvc};
 use patronus_network::lan;

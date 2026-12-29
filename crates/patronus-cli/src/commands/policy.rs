@@ -1,6 +1,6 @@
 //! Policy management
 
-use crate::PolicyCommands;
+use crate::areas::policy::PolicyCommands;
 use colored::Colorize;
 use std::path::PathBuf;
 

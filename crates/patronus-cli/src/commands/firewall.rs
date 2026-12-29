@@ -6,7 +6,7 @@
 //! boot unit always applied a ruleset with no user rules at all).
 //! `flush` removes the Patronus table.
 
-use crate::FirewallCommands;
+use crate::areas::firewall::FirewallCommands;
 use colored::Colorize;
 use patronus_config::applier::Phase;
 use std::path::PathBuf;

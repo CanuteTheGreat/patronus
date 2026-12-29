@@ -4,7 +4,7 @@
 //! `patronus-daemon@udp-relay` from a generated JSON file); `show` prints the
 //! configuration the stored rules resolve to.
 
-use crate::UdpRelayCommands;
+use crate::areas::udp_relay::UdpRelayCommands;
 use std::path::PathBuf;
 
 #[cfg(not(feature = "udp-relay"))]

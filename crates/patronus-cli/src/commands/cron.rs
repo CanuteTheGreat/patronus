@@ -4,7 +4,7 @@
 //! apply fails.
 
 use super::apply;
-use crate::CronCommands;
+use crate::areas::cron::CronCommands;
 use patronus_config::{Applier, ConfigStore};
 use patronus_network::cron::{self, CronApplier, CronSvc};
 use patronus_network::lan;

@@ -1,0 +1,61 @@
+// area-order: 40
+//! `patronus nic-identity`: command definitions and dispatch (registered by build.rs).
+
+use clap::Subcommand;
+use crate::Ctx;
+use crate::commands::{self};
+
+#[derive(Subcommand)]
+pub enum Cmd {
+    /// Device names pinned to the NICs' permanent MACs: the boot-time restore that gives a
+    /// NIC on another PCI slot its name back, status, manual pin / unpin
+    #[command(name = "nic-identity")]
+    NicIdentity {
+        #[command(subcommand)]
+        action: NicIdentityCommands,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum NicIdentityCommands {
+    /// Give every pinned NIC its pinned name back and record new NICs. `--boot` (the boot
+    /// unit, before the network is configured) may take links down to rename them
+    Restore {
+        #[arg(long)]
+        boot: bool,
+    },
+    /// Pins, NICs present, the live check and the last boot report
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pin NAME to the NIC that carries it now
+    Pin {
+        name: String,
+        /// Adopt a different NIC for a name that is already pinned (a replaced card)
+        #[arg(long)]
+        replace: bool,
+    },
+    /// Drop the pin of NAME
+    Unpin { name: String },
+}
+
+pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
+    match cmd {
+        Cmd::NicIdentity { action } => match action {
+            NicIdentityCommands::Restore { boot } => {
+                commands::nic_identity::restore(ctx.db, boot).await?
+            }
+            NicIdentityCommands::Status { json } => {
+                commands::nic_identity::status(ctx.db, json).await?
+            }
+            NicIdentityCommands::Pin { name, replace } => {
+                commands::nic_identity::pin(ctx.db, name, replace).await?
+            }
+            NicIdentityCommands::Unpin { name } => {
+                commands::nic_identity::unpin(ctx.db, name).await?
+            }
+        },
+    }
+    Ok(())
+}

@@ -268,6 +268,18 @@ WAN inbound dropped by policy, outbound masquerade on WAN, IPv4/IPv6
 forwarding), then run every applier in phase order. `patronus firewall
 apply` is the firewall phase only.
 
+### CLI (`crates/patronus-cli`)
+
+- A command is registered by its area file, not in `main.rs`: `src/areas/<area>.rs` defines
+  `pub enum Cmd` (a clap `Subcommand`; its variants are top-level subcommands) and
+  `pub async fn run(cmd: Cmd, ctx: Ctx)`. `build.rs` globs `src/areas/*.rs` and generates the
+  module list, the `Commands` enum and the dispatch, so a new area is ONE new file and nothing
+  else is edited; a new subcommand of an existing area touches only that area's file.
+  Marker comments at the top of the file: `// area-order: N` (position in `--help`; unmarked
+  areas come last, by name) and `// area-cfg: <cfg predicate>` (e.g. `feature = "ha"`).
+- `tests/golden/cli-surface.txt` pins every command's `--help`; a new or changed command shows
+  up there: regenerate with `UPDATE_GOLDEN=1 cargo test -p patronus-cli --bin patronus-cli surface`.
+
 ### Web UI (`crates/patronus-web`)
 
 - State: `src/state/<subsystem>.rs`, a thin manager over the store + your

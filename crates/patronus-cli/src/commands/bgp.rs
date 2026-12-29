@@ -4,7 +4,7 @@
 //! of the `frr` service); the old in-tree BGP implementation is gone.
 //! Needs root (writes /etc/frr, restarts FRR) and USE=dynamic-routing.
 
-use crate::BgpCommands;
+use crate::areas::bgp::BgpCommands;
 use std::path::PathBuf;
 
 #[cfg(not(feature = "dynamic-routing"))]

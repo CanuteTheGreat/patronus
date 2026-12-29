@@ -17,7 +17,7 @@
 //!    to its next endpoint; after a while the preferred endpoint is retried;
 //! 5. report the measurements (`POST /api/v1/edge/heartbeat`).
 
-use crate::EdgeCommands;
+use crate::areas::edge::EdgeCommands;
 use std::path::PathBuf;
 
 #[cfg(not(feature = "sdwan-edge"))]
