@@ -29,7 +29,7 @@
 		<flag name="plugins">Signed plugins and optional components (Packages page, patronus plugin)</flag>
 		<flag name="syslog">Forward the system log to remote collectors from the web UI (rsyslog)</flag>
 		<flag name="igmp">IGMP proxy for multicast forwarding (igmpproxy)</flag>
-		<flag name="uci-import">patronus import-uci: one-step migration from an OpenWrt router configuration (sysupgrade backup or the running router over ssh)</flag>
+		<flag name="uci-import">patronus import uci: one-step migration from an OpenWrt router configuration (sysupgrade backup or the running router over ssh)</flag>
 		<flag name="wifi-client">Wi-Fi client (station) uplink: use a wireless network as WAN or backup WAN through wpa_supplicant</flag>
 		<flag name="kea-ddns">Kea DDNS: register DHCP clients in DNS (Kea D2 plus a built-in RFC 2136 receiver for the local Unbound, or any external RFC 2136 server; needs the Kea DHCP backend)</flag>
 		<flag name="udp-relay">UDP broadcast relay: repeat NetBIOS/SSDP/game-discovery broadcasts between LAN segments (built in, no extra package)</flag>

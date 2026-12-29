@@ -38,3 +38,9 @@ pub async fn run(cmd: Cmd, _ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("captive-portal", crate::help::WIFI, "Run the sign-in page for guest Wi-Fi", "patronus captive-portal serve --addr 0.0.0.0:8081"),
+    crate::help::H("captive-portal serve", "", "Start the sign-in page server", "patronus captive-portal serve --interface br-guest"),
+];

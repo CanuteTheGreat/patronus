@@ -93,3 +93,10 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("gitops", crate::help::AUTO, "Apply settings that are kept in a git repository", "patronus gitops sync --dry-run"),
+    crate::help::H("gitops sync", "", "Fetch the repository once and apply what changed", "patronus gitops sync --dry-run\npatronus gitops sync --apply"),
+    crate::help::H("gitops watch", "", "Apply every new commit of the repository", "patronus gitops watch"),
+];

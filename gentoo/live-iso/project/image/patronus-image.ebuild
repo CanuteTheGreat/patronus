@@ -95,6 +95,10 @@ src_install() {
 	dobin bin/patronus-cli bin/patronus-web bin/patronus-install
 	dobin files/patronus-ha-leases
 	dosym patronus-cli /usr/bin/patronus
+	insinto /usr/share/bash-completion/completions
+	newins files/patronus.bash-completion patronus
+	insinto /usr/share/fish/vendor_completions.d
+	newins files/patronus.fish-completion patronus.fish
 
 	# the release file: version, channel, commit and build time of THIS payload (written by the application stage; a
 	# payload without one says unknown). Real file under /usr/lib, linked from /etc (CONFIG_PROTECT never freezes it).

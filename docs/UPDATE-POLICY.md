@@ -151,7 +151,7 @@ other than **None**; with **None** the hourly trigger returns at once, locks not
 `update.window_start` / `update.window_end`), only after this device's start (window start plus the random offset
 `update.offset_min`, drawn once per device so a fleet does not all start at 03:00), at most **one attempt per local night**
 (`last_attempt_day`), never while a hold file exists (`/run/patronus-autoupdate.hold`, `/etc/patronus/autoupdate.hold`; a number inside
-is "until that epoch") and never while another `emerge` runs. `patronus autoupdate plan` shows what it would do now and changes nothing.
+is "until that epoch") and never while another `emerge` runs. `patronus update auto plan` shows what it would do now and changes nothing.
 
 **What, in this order.**
 

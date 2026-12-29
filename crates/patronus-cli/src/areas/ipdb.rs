@@ -36,3 +36,10 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("ipdb", crate::help::FW, "Keep the country and ASN databases up to date", "patronus ipdb status"),
+    crate::help::H("ipdb update", "", "Download the databases when they are due", "patronus ipdb update --force"),
+    crate::help::H("ipdb status", "", "Show the database files, their age and the last result", "patronus ipdb status"),
+];

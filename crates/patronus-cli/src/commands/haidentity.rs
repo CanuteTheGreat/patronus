@@ -8,12 +8,16 @@ use patronus_network::ha_identity as id;
 pub enum HaIdentityCommands {
     /// Render keepalived.conf of a member to stdout
     Render {
+        /// Base address of the pair (shared LAN address)
         #[arg(long)]
         base: String,
+        /// VRRP router id (1-255)
         #[arg(long)]
         vrid: u8,
+        /// VRRP priority of this member
         #[arg(long, default_value_t = 100)]
         priority: u8,
+        /// Advertisement interval in milliseconds
         #[arg(long, default_value_t = 150)]
         advert_ms: u32,
         /// gateway address with prefix, repeatable (v4 and v6 mixed; fe80::1 is always added)
@@ -22,10 +26,13 @@ pub enum HaIdentityCommands {
         /// this member's own v4 address and the peer's (unicast VRRP)
         #[arg(long)]
         unicast_src: Option<std::net::Ipv4Addr>,
+        /// Address of the peer (unicast VRRP)
         #[arg(long)]
         unicast_peer: Option<std::net::Ipv4Addr>,
+        /// Router id for keepalived
         #[arg(long, default_value = "member")]
         router_id: String,
+        /// Do not take the master role back
         #[arg(long)]
         no_preempt: bool,
         /// path of the notify script keepalived runs (see `notify-script`)
@@ -34,8 +41,10 @@ pub enum HaIdentityCommands {
     },
     /// Keep restarting the WAN client until the WAN has an IPv4 address and a default route (started by the notify script on MASTER)
     WanWatch {
+        /// WAN port to watch
         #[arg(long)]
         wan: String,
+        /// Status file of the WAN gate
         #[arg(long, default_value = "/run/patronus/ha-gate/status")]
         gate_status: String,
         /// the WAN port's MAC was just changed: the client must start again whatever the WAN looks like
@@ -44,10 +53,13 @@ pub enum HaIdentityCommands {
     },
     /// Give the WAN port the MAC its role needs: MASTER the shared one, every other state its own (prints `changed` or `unchanged`)
     WanMac {
+        /// WAN port
         #[arg(long)]
         wan: String,
+        /// MAC address the master uses
         #[arg(long)]
         shared: String,
+        /// This member's own MAC address
         #[arg(long)]
         own: Option<String>,
         /// the keepalived state: master, backup, fault, stop
@@ -56,20 +68,26 @@ pub enum HaIdentityCommands {
     },
     /// The notify script of a member to stdout
     NotifyScript {
+        /// VRRP router id (1-255)
         #[arg(long)]
         vrid: u8,
     },
     /// sysctls, egress filter and the (closed) guard; run before keepalived starts
     Prepare {
+        /// Base address of the pair (shared LAN address)
         #[arg(long)]
         base: String,
+        /// VRRP router id (1-255)
         #[arg(long)]
         vrid: u8,
     },
     /// unsolicited neighbour advertisement with the router flag set for the shared address
     Announce {
+        /// Network device to announce on
         dev: String,
+        /// Address to announce
         target: std::net::Ipv6Addr,
+        /// How many times to send it
         #[arg(long, default_value_t = 2)]
         repeat: u32,
     },
@@ -77,6 +95,7 @@ pub enum HaIdentityCommands {
     RaNow,
     /// measure this machine's scheduler stalls and print the advert interval it needs (design-v2.md section 3); stores nothing
     Calibrate {
+        /// How long to measure
         #[arg(long, default_value_t = 15)]
         seconds: u64,
         /// the tick of the sampler in ms
@@ -85,16 +104,19 @@ pub enum HaIdentityCommands {
     },
     /// the unit: prepare, then supervise (reads base= and vrid= from the file); never returns
     Run {
+        /// Configuration file of the unit
         #[arg(long, default_value = id::CONF_FILE)]
         conf: String,
     },
     /// remove the virtual interfaces when keepalived dies alone; never returns
     Supervise {
+        /// VRRP router id (1-255)
         #[arg(long)]
         vrid: u8,
         /// keepalived's main and VRRP child pid files
         #[arg(long, default_value = id::KEEPALIVED_PID)]
         pid: String,
+        /// Process id of keepalived to watch
         #[arg(long, default_value = id::KEEPALIVED_VRRP_PID)]
         vrrp_pid: String,
     },

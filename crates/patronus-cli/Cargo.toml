@@ -114,7 +114,7 @@ patronus-saas = { path = "../patronus-saas" }
 patronus-captiveportal = { path = "../patronus-captiveportal" }
 
 tokio.workspace = true
-clap = { workspace = true, features = ["derive"] }
+clap = { workspace = true, features = ["derive", "wrap_help"] }
 axum = { workspace = true, optional = true }
 prometheus = { workspace = true, optional = true }
 anyhow.workspace = true

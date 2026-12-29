@@ -25,3 +25,8 @@ pub async fn run(cmd: Cmd, _ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("logs", crate::help::ROUTER, "Show the log of the previous boot", "patronus logs --previous-boot"),
+];

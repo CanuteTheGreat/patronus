@@ -18,3 +18,8 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("update-settings", crate::help::SERVICES, "Print the update settings as KEY=VALUE lines", "patronus update-settings"),
+];

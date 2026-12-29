@@ -76,3 +76,12 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("relay", crate::help::VPN, "Reach this router through a relay host (no public IP)", "patronus relay status"),
+    crate::help::H("relay show", "", "Show the relay settings", "patronus relay show"),
+    crate::help::H("relay set", "", "Change relay settings", "patronus relay set --mode wireguard --interface wg-relay"),
+    crate::help::H("relay host-config", "", "Print the configuration for the relay host", "patronus relay host-config"),
+    crate::help::H("relay status", "", "Show the tunnel, the WAN addresses and dynamic DNS", "patronus relay status"),
+];

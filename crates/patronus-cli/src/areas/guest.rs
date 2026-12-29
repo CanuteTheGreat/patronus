@@ -33,6 +33,7 @@ pub enum GuestCommands {
     Disable,
     /// Timed access: open for N minutes (the network closes by itself)
     Open {
+        /// Minutes until the network closes by itself
         #[arg(default_value_t = 240)]
         minutes: i64,
     },
@@ -42,6 +43,7 @@ pub enum GuestCommands {
     NewPassword,
     /// Make a voucher (its own Wi-Fi password that expires) and print the password once
     Voucher {
+        /// Label of the voucher, for the list
         #[arg(long)]
         name: Option<String>,
         /// valid for this many minutes (0 = never expires)
@@ -51,7 +53,10 @@ pub enum GuestCommands {
     /// List the vouchers
     Vouchers,
     /// Delete a voucher by id
-    VoucherDelete { id: i64 },
+    VoucherDelete {
+        /// Voucher id (see `patronus guest vouchers`)
+        id: i64,
+    },
 }
 
 pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
@@ -62,3 +67,19 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("guest", crate::help::WIFI, "Run a separate network for visitors", "patronus guest status\npatronus guest voucher --minutes 120"),
+    crate::help::H("guest show", "", "Show every setting and the vouchers", "patronus guest show"),
+    crate::help::H("guest status", "", "Show the live state: clients, DHCP, firewall, Wi-Fi", "patronus guest status"),
+    crate::help::H("guest set", "", "Change guest network settings", "patronus guest set vlan_id=40 enabled=true"),
+    crate::help::H("guest enable", "", "Switch the guest network on", "patronus guest enable"),
+    crate::help::H("guest disable", "", "Switch the guest network off", "patronus guest disable"),
+    crate::help::H("guest open", "", "Open the guest network for some minutes", "patronus guest open 60"),
+    crate::help::H("guest close", "", "Close the timed access now", "patronus guest close"),
+    crate::help::H("guest new-password", "", "Make a new shared guest Wi-Fi password", "patronus guest new-password"),
+    crate::help::H("guest voucher", "", "Make a Wi-Fi password that expires", "patronus guest voucher --name lunch --minutes 120"),
+    crate::help::H("guest vouchers", "", "List the vouchers", "patronus guest vouchers"),
+    crate::help::H("guest voucher-delete", "", "Delete a voucher", "patronus guest voucher-delete 3"),
+];

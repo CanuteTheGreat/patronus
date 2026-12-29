@@ -2,6 +2,40 @@
 
 Unified command-line interface for managing Patronus SD-WAN deployments.
 
+## The commands, in groups
+
+`patronus --help` lists the commands under these headings, most used first (the
+list there is made from the program and checked by CI):
+
+| Group | Commands |
+|---|---|
+| Internet and network | `bgp`, `ha`, `kea-ddns`, `nic-identity`, `offload`, `udp-relay` |
+| Firewall | `firewall`, `ipdb` |
+| VPN | `edge`, `relay` |
+| Wi-Fi | `wifi`, `guest`, `captive-portal` |
+| Users and security | `users`, `cert` |
+| Updates and backup | `update`, `config`, `import` |
+| This router | `status`, `doctor`, `logs`, `apply`, `services`, `completions` |
+| Automation | `cron`, `gitops`, `plugin`, `ztp` |
+
+`patronus services` lists what is not in that list: the commands the init system
+and hostapd run, the old names of commands that moved (they still work with the same
+output and exit code) and the sample commands below. Every command shows an example
+under `patronus COMMAND --help`; `-h` is short, `--help` is long.
+
+New names: `import xml|pfsense|opnsense|uci` (was `import-*`), `update auto ...`
+(was `autoupdate`), `wifi ap ...` (was `ap-wifi`), `wifi channel ...` (was
+`wifi-chan`), `ha sync|fence|gate|link|identity ...` (was `ha-*`),
+`config deploy|validate` (was `deploy`, `validate`).
+
+> **Samples.** `init`, `site`, `tunnel`, `policy`, `metrics` and `daemon` come from
+> the first SD-WAN prototype. They read and write a sample YAML file
+> (`--config`) or print example figures; they do not configure the router. The
+> quick start below uses them, so read it as a sample session.
+
+Shell completion: `patronus completions bash|zsh|fish` (the Gentoo package installs
+the bash and fish scripts).
+
 ## Installation
 
 ```bash
@@ -177,10 +211,10 @@ patronus metrics bandwidth
 
 ```bash
 # Put a configuration export (patronus config export) into force: replaces the configuration and applies it, undone if it does not apply
-patronus deploy backup.json
+patronus config deploy backup.json
 
 # Check that a file is a Patronus configuration export that would import
-patronus validate backup.json
+patronus config validate backup.json
 ```
 
 ## Configuration File Format
@@ -336,7 +370,7 @@ patronus tunnel show hq-branch1
 patronus -v status
 
 # Check configuration
-patronus validate backup.json
+patronus config validate backup.json
 ```
 
 ## API Access
@@ -484,7 +518,7 @@ patronus metrics bandwidth
 **Configuration errors:**
 ```bash
 # Check that a file is a Patronus configuration export that would import
-patronus validate backup.json
+patronus config validate backup.json
 
 # Check syntax
 cat /etc/patronus/config.yaml | yaml-lint

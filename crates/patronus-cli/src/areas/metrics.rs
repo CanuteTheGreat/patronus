@@ -34,3 +34,11 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("metrics", crate::help::SAMPLES, "Show sample traffic figures (not live data)", "patronus metrics traffic"),
+    crate::help::H("metrics traffic", "", "Show sample traffic figures (not live data)", "patronus metrics traffic"),
+    crate::help::H("metrics health", "", "Show sample link health (not live data)", "patronus metrics health"),
+    crate::help::H("metrics bandwidth", "", "Show sample bandwidth figures (not live data)", "patronus metrics bandwidth"),
+];

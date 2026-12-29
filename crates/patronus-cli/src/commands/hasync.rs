@@ -21,6 +21,7 @@ use std::sync::Arc;
 pub enum HaSyncCommands {
     /// Settings (without the key), this node's TLS pin, last push/receive and the standby mode
     Status {
+        /// Print the result as JSON
         #[arg(long)]
         json: bool,
     },
@@ -46,13 +47,16 @@ pub enum HaSyncCommands {
     },
     /// Create an OPERATOR API key for the peer; the token is printed once, alone, on stdout
     MakeKey {
+        /// Name of the key, for the list of keys
         #[arg(long, default_value = "ha-sync")]
         name: String,
     },
     /// Source side: the peer's URL, TLS pin and (from stdin, never argv) API key
     Peer {
+        /// Web address of the peer (https://HOST)
         #[arg(long)]
         url: String,
+        /// Certificate pin of the peer (sha256 fingerprint)
         #[arg(long)]
         pin: String,
         /// read the API key from stdin
@@ -67,9 +71,11 @@ pub enum HaSyncCommands {
     /// Apply a member's interface, virtual-IP and HA settings from a JSON file, through the typed store functions
     /// (no web login). Writes the store only; run `patronus apply` afterwards. Idempotent: unknown keys are refused.
     Configure {
-        /// JSON: {"interfaces":[{"name":"ens18","ipv4":["192.0.2.8/24"]}],"vips":[{"name":"gw","interface":"@lan",
-        /// "address":"192.0.2.1/24","vrid":51,"mode":"carp"}],"ha":{"enabled":false,"priority":150}}. Interface
-        /// objects overlay the stored row (only the keys given change).
+        /// JSON file with the keys interfaces, vips and ha, for example
+        /// {"interfaces": [{"name": "ens18", "ipv4": ["192.0.2.8/24"]}],
+        /// "vips": [{"name": "gw", "interface": "@lan", "address": "192.0.2.1/24",
+        /// "vrid": 51, "mode": "carp"}], "ha": {"enabled": false, "priority": 150}}.
+        /// Interface objects overlay the stored row (only the keys given change).
         #[arg(long)]
         spec: PathBuf,
         /// the VRRP password (1-8 chars) comes from stdin, never from the file or argv

@@ -101,7 +101,7 @@ pub async fn own_pin(state: &AppState) -> Option<String> {
     own_pin_store(&state.config_store).await
 }
 
-/// [`own_pin`] from the store alone (`patronus ha-sync status`).
+/// [`own_pin`] from the store alone (`patronus ha sync status`).
 pub async fn own_pin_store(store: &ConfigStore) -> Option<String> {
     let w = patronus_config::webui::resolve(Some(store)).await;
     let path = if w.tls_cert.is_empty() {
@@ -266,7 +266,7 @@ pub async fn push(state: &AppState, force: bool) -> anyhow::Result<Pushed> {
     push_store(&state.config_store, force).await
 }
 
-/// What a push would send now: the section list and the hash of the document (`patronus ha-sync
+/// What a push would send now: the section list and the hash of the document (`patronus ha sync
 /// push-now --dry-run`), and whether the peer already has it.
 #[derive(Debug)]
 pub struct Plan {

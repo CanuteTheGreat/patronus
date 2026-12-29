@@ -50,3 +50,11 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("bgp", crate::help::NET, "Set up BGP peers and show their routes", "patronus bgp status"),
+    crate::help::H("bgp peer", "", "Add or change a BGP peer", "patronus bgp peer --address 192.0.2.1 --asn 65001"),
+    crate::help::H("bgp status", "", "Show the state of the BGP sessions", "patronus bgp status"),
+    crate::help::H("bgp routes", "", "Show the routes learned by BGP", "patronus bgp routes"),
+];

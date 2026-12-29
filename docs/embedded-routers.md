@@ -666,7 +666,7 @@ The real QCA9563 board (speed of TLS/argon2 on the 24Kc, ath79 kernel boot, UBIF
 
 ## 7. OpenWrt config importer (carry over the Slate's setup)
 
-`patronus import-uci <tarball|dir>` reads a `sysupgrade -b` tarball (`etc/config/*`) offline and writes Patronus store resources (so it is also the gitops source):
+`patronus import uci <tarball|dir>` reads a `sysupgrade -b` tarball (`etc/config/*`) offline and writes Patronus store resources (so it is also the gitops source):
 
 | UCI file | Patronus |
 |---|---|
@@ -677,7 +677,7 @@ The real QCA9563 board (speed of TLS/argon2 on the 24Kc, ath79 kernel boot, UBIF
 | `network` `proto wireguard` + `wireguard_*` | WireGuard tunnels/peers |
 | `system` | hostname, timezone, ntp |
 
-Rules: unknown sections are listed in an `unmapped` report (never dropped silently); secrets are copied into the store's secret table, not into logs; `--dry-run` prints the `patronus apply` diff. Proof order: (1) run it on `router-slate.tar.gz` offline, (2) apply in the malta QEMU twin, (3) only then on the device. Status: **written** for `network` interfaces (static/dhcp/dhcpv6), `dhcp` pools + static hosts, `firewall` zones/ACCEPT rules/redirects (stock OpenWrt rules are reported as covered by default) and `wireless` (AP -> Wi-Fi network with `wifi-ap`; STA entries parked in order with their `disabled` flag). Usage: `patronus import-uci <tarball|dir> [--dry-run] --map lan=br-lan --map wwan=wl24-sta` (UCI device names differ from Patronus ones, hence `--map`). Since the x86 router migration work it also imports (`crates/patronus-cli/src/commands/import_uci_ext.rs`): the `network.globals` ULA prefix (static `::1/64` per interface in OpenWrt's `ip6assign` slot order), the DHCPv6 client DUID, the DHCPv6 IAID (`interfaces.dhcp6_iaid`, see below) and prefix delegation to the `ip6assign` interfaces, packet steering, WireGuard interfaces and peers with their keys, port, addresses, MTU, PSKs, endpoints and keepalive (old client configs keep working), static routes, the dnsmasq section (local domain, rebind protection + exceptions, cache size, query log, `localservice 0` -> DNS on every lan-zone interface, per-domain and reverse-zone forwarding), `domain` host records, DHCP option 6 and IPv6 `dns`, RA/DHCPv6 modes with a prefix-relative DHCPv6 pool, static lease `leasetime`/`dns`, firewall defaults (REJECT, SYN flood), zone `mtu_fix` (MSS clamp), `masq` on non-WAN zones, zone policies for tunnel members, ACCEPT/DROP/REJECT rules, IPv4/IPv6 port forwards (`family`), a redirect to the router itself (input allow), the IPv4-options drop include, mwan3 (gateways, monitor IPs, failover group as the default gateway), DDNS (IPv4+IPv6 pair -> one client), Wi-Fi STA uplinks (first enabled network per radio), host name, time zone, NTP server, and `etc/ssh/sshd_config` (port, listen, root/password policy, user CA, principals). `--ssh root@router[:port]` reads the configuration straight from the running router into a 0700 scratch file. Still listed in `unmapped`: bridges/switch/VLANs, pppoe, dnsmasq ipsets, a second (dropbear) SSH daemon, per-user authorized keys, the old host certificate, LuCI/uhttpd/rpcd/acme/vnstat/socat/wgserver files. Netlab proof: `ci/netlab/lane-d-uci-import.sh`.
+Rules: unknown sections are listed in an `unmapped` report (never dropped silently); secrets are copied into the store's secret table, not into logs; `--dry-run` prints the `patronus apply` diff. Proof order: (1) run it on `router-slate.tar.gz` offline, (2) apply in the malta QEMU twin, (3) only then on the device. Status: **written** for `network` interfaces (static/dhcp/dhcpv6), `dhcp` pools + static hosts, `firewall` zones/ACCEPT rules/redirects (stock OpenWrt rules are reported as covered by default) and `wireless` (AP -> Wi-Fi network with `wifi-ap`; STA entries parked in order with their `disabled` flag). Usage: `patronus import uci <tarball|dir> [--dry-run] --map lan=br-lan --map wwan=wl24-sta` (UCI device names differ from Patronus ones, hence `--map`). Since the x86 router migration work it also imports (`crates/patronus-cli/src/commands/import_uci_ext.rs`): the `network.globals` ULA prefix (static `::1/64` per interface in OpenWrt's `ip6assign` slot order), the DHCPv6 client DUID, the DHCPv6 IAID (`interfaces.dhcp6_iaid`, see below) and prefix delegation to the `ip6assign` interfaces, packet steering, WireGuard interfaces and peers with their keys, port, addresses, MTU, PSKs, endpoints and keepalive (old client configs keep working), static routes, the dnsmasq section (local domain, rebind protection + exceptions, cache size, query log, `localservice 0` -> DNS on every lan-zone interface, per-domain and reverse-zone forwarding), `domain` host records, DHCP option 6 and IPv6 `dns`, RA/DHCPv6 modes with a prefix-relative DHCPv6 pool, static lease `leasetime`/`dns`, firewall defaults (REJECT, SYN flood), zone `mtu_fix` (MSS clamp), `masq` on non-WAN zones, zone policies for tunnel members, ACCEPT/DROP/REJECT rules, IPv4/IPv6 port forwards (`family`), a redirect to the router itself (input allow), the IPv4-options drop include, mwan3 (gateways, monitor IPs, failover group as the default gateway), DDNS (IPv4+IPv6 pair -> one client), Wi-Fi STA uplinks (first enabled network per radio), host name, time zone, NTP server, and `etc/ssh/sshd_config` (port, listen, root/password policy, user CA, principals). `--ssh root@router[:port]` reads the configuration straight from the running router into a 0700 scratch file. Still listed in `unmapped`: bridges/switch/VLANs, pppoe, dnsmasq ipsets, a second (dropbear) SSH daemon, per-user authorized keys, the old host certificate, LuCI/uhttpd/rpcd/acme/vnstat/socat/wgserver files. Netlab proof: `ci/netlab/lane-d-uci-import.sh`.
 
 **DHCPv6 IAID.** The ISP binds the address and the delegated prefix to DUID + IAID (RFC 8415), so a replacement router that keeps only the old DUID is answered with `NoPrefixAvail` until the old binding expires. The importer carries the old router's IAID into `interfaces.dhcp6_iaid` (one value serves IA_NA and IA_PD). OpenWrt's odhcp6c derives it as follows (odhcp6c `src/dhcpv6.c` and `src/odhcp6c.c`, netifd `dhcpv6.sh` and `network_generate_iface_iaid`):
 - OpenWrt 24.10 and older: IA_NA IAID is the constant 1 and the IA_PD IAID is the first prefix index, 1: both 1.
@@ -708,7 +708,7 @@ Setup: one capped container each (`--cpus 3 --memory 6-8g`), Gentoo stage3 amd64
 2. CI job `embedded-mips` (kvm-less, QEMU TCG): crossdev (cached binhost), cross build, boot malta, `patronus-cli apply`, assert the ruleset and an RSS ceiling (applyd <= 10 MB, idle used <= 16 MB).
 3. Cross-emerge OpenRC and wpa_supplicant; produce the real sysupgrade-tar with fwtool metadata.
 4. Measure the signed Rustinion `mips` agent and ETPhoneHome RSS together with Patronus on the malta twin.
-5. Write `patronus import-uci`; replay `router-slate.tar.gz` offline.
+5. Write `patronus import uci`; replay `router-slate.tar.gz` offline.
 6. ~~`patronus-web` mips build + memory cap, or a deliberate CLI-only decision~~ **Done 2026-11-06: the web UI ships on the router tier** (section 6a, measured: +4.05 MiB squashfs, 16.4 MB idle / 25.0 MB peak RSS, e2e green in QEMU). Remaining web items:
 7. Firmware update + rollback page: upload the sysupgrade-tar, verify (fwtool metadata + signature), write the inactive slot, flip `bootcount`, arm the on-device 5-minute rollback; honest 501 until then.
 8. Wi-Fi in the router UI: cross-build `wifi-ap` (+ `segmentation`) and `wpa_supplicant` (repeater mode), add the radios to the QEMU twin or test on the real board in step B.
@@ -937,7 +937,7 @@ assert lines, no unit restart. Roams from this unit to the unit without FT (plai
 the lab laptop (no frame reached that unit; not an 802.11r path, still open). Tooling: `ft-on.sh`/`ft-off.sh` (bind
 mount + flag + crash tripwire that drops FT at the first firmware crash) in the job's scratch dir.
 
-`patronus import-uci` still does not carry an OpenWrt `ieee80211r '1'` over (it reports it as not imported): fast
+`patronus import uci` still does not carry an OpenWrt `ieee80211r '1'` over (it reports it as not imported): fast
 roaming is turned on per network, not by an old config.
 
 ### 12.6c Wi-Fi: 802.11ax (HE) settings
@@ -1329,7 +1329,7 @@ busy, and 2.4 GHz roams into that unit failed (no association within 20 s, or 11
 on automatic channel 11 and every 5 GHz path were fine.
 
 The plan is a set of settings, per band, in `/etc/patronus/ap.env` (defaults in `board.sh`), `GET/PUT /api/wifi`, the
-Wi-Fi page and `patronus ap-wifi export|plan|apply` (a declarative YAML/JSON document of the same settings, passphrases
+Wi-Fi page and `patronus wifi ap export|plan|apply` (a declarative YAML/JSON document of the same settings, passphrases
 never exported):
 
 | Setting | ap.env | API | Default |
@@ -1357,7 +1357,7 @@ never exported):
   direction and the VHT/HE centre channel for the channel it picks (proven in hwsim, below). A fixed channel
   still gets both from the renderer (12.6a).
 - The radio cards on the Wi-Fi page show what the radio really runs (`hostapd_cli status`: channel, frequency, width,
-  centre) and "picked automatically" or "fixed"; while ACS measures they say so. `patronus ap-wifi show` prints the same.
+  centre) and "picked automatically" or "fixed"; while ACS measures they say so. `patronus wifi ap show` prints the same.
 - ACS does not coordinate between access points: after both house units restarted on the defaults they picked the same
   5 GHz block (36-48) and the busier unit's 5 GHz went from 7-9 % to 38 % busy. Units of one network now coordinate
   (12.17); disjoint channel lists on the Wi-Fi page remain the manual alternative.
@@ -1520,7 +1520,7 @@ without a controller, from what each unit can hear. Default ON, per band.
   check after a start. Loop guard: after a move or restart attempt, no further attempt happens while the radio still sits on
   the same primary channel. A failed move is covered too; the guard clears when the overlap disappears or the channel
   changes. State is kept in `/run/patronus-ap-coord-restart-BAND` and clears at boot; the log says "not moving again".
-- **Settings** (all typed, default in `board.sh`, `ap.env`, `/api/wifi`, the Wi-Fi page, `patronus ap-wifi export|plan|apply`):
+- **Settings** (all typed, default in `board.sh`, `ap.env`, `/api/wifi`, the Wi-Fi page, `patronus wifi ap export|plan|apply`):
   `AP_COORD5` / `AP_COORD24` (`coord5`, `coord24`, true), `AP_COORD_PEERS` (`coord_peers`, empty),
   `AP_COORD_MIN_SIGNAL` (`coord_min_signal`, -90 dBm, -100..-30), `AP_COORD_DELAY` (`coord_delay`, 120 s, 0..3600),
   `AP_COORD_INTERVAL` (`coord_interval`, 3600 s, 0 or 60..86400), `AP_COORD_QUIET` (`coord_quiet`, "1-5"),
@@ -1598,7 +1598,7 @@ units for 11,000 s and checks it. The units do not exchange signal readings over
 channel between units, and the per-unit record already bounds the cost to one round trip of an idle station.
 
 Settings (typed, like the channel coordination of 12.17): every key above is in `/api/wifi`, the Wi-Fi page (groups
-"Steering" and "Misbehaving devices") and the declarative document (`patronus ap-wifi export|plan|apply`), with these
+"Steering" and "Misbehaving devices") and the declarative document (`patronus wifi ap export|plan|apply`), with these
 ranges: `steer` auto|on|off, `steer_signal` -90..-40 dBm, `steer_after` 30..86400 s, `steer_idle` 0..1000000 kbit/s,
 `steer_block` 0..3600 s, `steer_retry` 0..604800 s, `steer_max` 0..64, `steer_interval` 10..3600 s, `steer_exempt` up to
 256 MACs; `authfail_*` and `xbss_*` 0..86400 (and `authfail_hold_max` >= `authfail_hold`). Steering settings are live (no
@@ -1913,7 +1913,7 @@ Steering (12.18) changes:
   (12.6d). The per-unit record plus the back-off bounds a bad move to one round trip per hold.
 
 Settings: all typed, live (ap-chan and ap-steer re-read ap.env, no radio restart), in `/api/wifi`, the Wi-Fi page (group
-"Channel choice" and the steering hold maximum) and the declarative document (`patronus ap-wifi export|plan|apply`):
+"Channel choice" and the steering hold maximum) and the declarative document (`patronus wifi ap export|plan|apply`):
 `chan_smart5/24`, `chan_recheck5/24` (bool), `chan_time` (HH:MM or empty), `chan_csa` (auto|off), `chan_hyst` 0..90 %,
 `chan_min_gain` 0..100, `chan_confirm` 1..10, `chan_confirm_gap` 0..3600 s, `chan_rounds` 1..20, `chan_dwell` 20..500 ms,
 `chan_sample_secs` 0..600 s, `chan_bss_cost` 0..20, `chan_min_signal` -100..-30 dBm, `chan_csa_count` 1..50 beacons,

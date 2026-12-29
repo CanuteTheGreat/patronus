@@ -96,7 +96,7 @@ takes effect at once (a restart only if the channel differs).
 (`auto`, live `channel`, `width`, `reason`, `candidates` with score / busy / neighbours, `csa_capable`, how it moves,
 `last_check`, `recheck_time`); `channels.<network id>` = `{state, history}`. `PUT /api/segmentation/wifi/networks/<id>`
 takes the settings (absent keys keep their values; an update with no `channel` keeps the old one).
-CLI: `patronus wifi-chan status` (channel + reason + history per network), `patronus wifi-chan recheck <network>` (one
+CLI: `patronus wifi channel status` (channel + reason + history per network), `patronus wifi channel recheck <network>` (one
 re-check now), `patronus wifi-chan run <network>` (the service). `PATRONUS_WIFI_CHAN_POLL` (seconds, default 15) is how
 often the service looks for a due or requested re-check.
 

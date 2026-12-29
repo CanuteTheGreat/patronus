@@ -71,7 +71,7 @@ Typed settings: `ha.cfgsync.{push,accept,peer_url,peer_pin,api_key,check_secs (5
 ## Passive standby (`ha.standby`)
 
 `ha.standby` is a typed setting of the HA member (`off`, the default, or `passive`; `PUT /api/ha/settings`, the
-HA page, `patronus ha-sync standby passive|off`). A **passive** node is an HA member that *receives* the synchronised
+HA page, `patronus ha sync standby passive|off`). A **passive** node is an HA member that *receives* the synchronised
 configuration (the normal receive path: stored atomically, revision kept, every applier run) but serves nothing to
 clients and can never take over by accident. It is the mode the second router of a pair runs first; VRRP-driven
 takeover later leaves the mode and lets the same appliers run.
@@ -93,7 +93,7 @@ takeover later leaves the mode and lets the same appliers run.
   applier that the daemon is stopped and nothing is started (`ha_standby::tests`). The periodic DDNS refresh of
   `patronus applyd` and the Wi-Fi channel service do nothing while passive. A report line starting
   `held (HA passive standby)` shows it in `patronus apply`; `render` says the same.
-- **Leaving.** `PUT /api/ha/settings {"standby":"off"}` (or the HA page, or `patronus ha-sync standby off`): forwarding
+- **Leaving.** `PUT /api/ha/settings {"standby":"off"}` (or the HA page, or `patronus ha sync standby off`): forwarding
   and every held subsystem are applied at once from the stored configuration. Entering is the same call with `passive`;
   both are undone and refused with the reason when an applier rejects them.
 - **Rules.** `passive` is refused together with `ha.cfgsync.push` (a passive member is never a sync source: switch the
@@ -104,7 +104,7 @@ takeover later leaves the mode and lets the same appliers run.
   (`hasync` unit tests).
 
 
-### Headless setup: `patronus ha-sync`
+### Headless setup: `patronus ha sync`
 
 Root CLI over the same typed functions as the API (same validation and refusals, store revisions):
 
@@ -117,9 +117,9 @@ Root CLI over the same typed functions as the API (same validation and refusals,
 | `push on\|off` | source role |
 | `push-now [--dry-run]` | one push through the web pusher's code (`state::ha_sync::push_store`); `--dry-run` prints peer, sections and hash |
 
-Example: on the target `KEY=$(patronus ha-sync make-key); patronus ha-sync accept on; patronus ha-sync standby passive;
-patronus ha-sync status --json` (read `own_pin`); on the source `echo "$KEY" | patronus ha-sync peer --url https://B
---pin sha256//... --key-stdin; patronus ha-sync push on`.
+Example: on the target `KEY=$(patronus ha sync make-key); patronus ha sync accept on; patronus ha sync standby passive;
+patronus ha sync status --json` (read `own_pin`); on the source `echo "$KEY" | patronus ha sync peer --url https://B
+--pin sha256//... --key-stdin; patronus ha sync push on`.
 
 ### Sync v2: the whole configuration, a generation, a self-test of the standby (off by default)
 

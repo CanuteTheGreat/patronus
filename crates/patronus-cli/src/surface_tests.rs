@@ -4,8 +4,7 @@
 //! Registering a command must not change this file unless the command itself is new or
 //! changed; regenerate with `UPDATE_GOLDEN=1 cargo test -p patronus-cli --bin patronus-cli surface`.
 
-use super::Cli;
-use clap::{Command, CommandFactory};
+use clap::Command;
 
 fn walk(cmd: &mut Command, out: &mut String) {
     let name = cmd.get_bin_name().unwrap_or(cmd.get_name()).to_string();
@@ -22,7 +21,7 @@ fn walk(cmd: &mut Command, out: &mut String) {
 }
 
 pub(crate) fn surface() -> String {
-    let mut root = Cli::command().term_width(100);
+    let mut root = crate::help::command();
     root.build();
     let mut out = String::new();
     walk(&mut root, &mut out);

@@ -42,3 +42,10 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("firewall", crate::help::FW, "Load or clear the firewall rules", "patronus firewall apply --dry-run"),
+    crate::help::H("firewall apply", "", "Load every stored filter and NAT rule", "patronus firewall apply --dry-run"),
+    crate::help::H("firewall flush", "", "Remove all rules Patronus loaded", "patronus firewall flush"),
+];

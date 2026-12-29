@@ -24,3 +24,8 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("web", crate::help::SERVICES, "Run the web UI server", "patronus web --addr 0.0.0.0:8443"),
+];

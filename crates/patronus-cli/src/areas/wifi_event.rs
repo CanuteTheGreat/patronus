@@ -29,3 +29,8 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("wifi-event", crate::help::SERVICES, "Handle a station that joined (hostapd calls this)", "patronus wifi-event wlan0 aa:bb:cc:dd:ee:ff KEYID"),
+];

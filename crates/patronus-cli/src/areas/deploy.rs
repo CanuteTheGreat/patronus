@@ -23,3 +23,8 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("deploy", crate::help::OLD, "Old name of `patronus config deploy`", "patronus deploy export.json"),
+];

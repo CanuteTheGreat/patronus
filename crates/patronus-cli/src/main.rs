@@ -1,16 +1,32 @@
 //! Patronus CLI - Unified SD-WAN Management Interface
 
-use clap::Parser;
+use clap::{FromArgMatches, Parser};
 use std::path::PathBuf;
 
 mod commands;
+mod help;
 #[cfg(test)]
 mod surface_tests;
+// the help standard checks (they need the features whose commands the HELP tables describe)
+#[cfg(all(
+    test,
+    feature = "web",
+    feature = "ha",
+    feature = "guest",
+    feature = "gitops",
+    feature = "certs",
+    feature = "plugins",
+    feature = "uci-import",
+    feature = "wifi-ap"
+))]
+mod help_tests;
 
 // One file per command area in `src/areas/`; build.rs generates the module list, the
 // `Commands` enum (flattened from each area's `Cmd`) and `dispatch`. A new area is one new
 // file there, with no edit to this file (see the header of build.rs for the conventions).
 mod areas {
+    // the generated list of help tables is built with `push` calls under different cfgs
+    #![allow(clippy::vec_init_then_push)]
     include!(concat!(env!("OUT_DIR"), "/areas.rs"));
 }
 use areas::Commands;
@@ -23,23 +39,34 @@ pub(crate) struct Ctx {
 
 #[derive(Parser)]
 #[command(name = "patronus")]
-#[command(about = "Patronus - firewall and router (full, embedded and container tiers)", long_about = None)]
+#[command(about = "Patronus - firewall and router", long_about = None)]
 #[command(disable_version_flag = true)]
+#[command(next_help_heading = "Common options")]
 struct Cli {
-    /// Configuration file path
-    #[arg(short, long, default_value = "/etc/patronus/config.yaml")]
+    /// Settings file of the older sample commands and of `web` [default: /etc/patronus/config.yaml]
+    #[arg(
+        short,
+        long,
+        default_value = "/etc/patronus/config.yaml",
+        hide_default_value = true,
+        value_name = "FILE"
+    )]
     config: PathBuf,
 
-    /// Enable verbose output
+    /// Print more detail while a command runs
     #[arg(short, long)]
     verbose: bool,
 
-    /// Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
-    #[arg(long, global = true)]
+    /// Config store (SQLite) file [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+    #[arg(long, global = true, value_name = "FILE")]
     db: Option<PathBuf>,
 
+    /// Show the version of this build
+    #[arg(short = 'V', long)]
+    version: bool,
+
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 /// `patronus ... | head` or `| grep -q`: when the reader goes away, end quietly like other Unix
@@ -95,7 +122,23 @@ async fn main() -> anyhow::Result<()> {
         println!("{}", patronus_core::buildinfo::current().line("patronus"));
         return Ok(());
     }
-    let cli = Cli::parse();
+    let matches = match help::command().try_get_matches() {
+        Ok(m) => m,
+        Err(e) => help::exit_with(e),
+    };
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(c) => c,
+        Err(e) => help::exit_with(e),
+    };
+    if cli.version {
+        println!("{}", patronus_core::buildinfo::current().line("patronus"));
+        return Ok(());
+    }
+    // `patronus` alone: the help (on stderr, like a missing argument) and exit 2, no parser error
+    let Some(command) = cli.command else {
+        eprint!("{}", help::plain_help(&mut help::command(), false));
+        std::process::exit(2);
+    };
 
     // Initialize logging. Logs go to stderr: stdout is the command's output
     // (`config export`, `config generations --json`, ... are piped and parsed).
@@ -112,7 +155,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     areas::dispatch(
-        cli.command,
+        command,
         Ctx {
             config: cli.config,
             db: cli.db,

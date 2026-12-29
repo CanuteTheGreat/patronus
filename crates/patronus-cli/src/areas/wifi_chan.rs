@@ -45,3 +45,11 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("wifi-chan", crate::help::OLD, "Old name of `patronus wifi channel`", "patronus wifi-chan status"),
+    crate::help::H("wifi-chan run", "", "Run the channel service of one network", "patronus wifi-chan run home"),
+    crate::help::H("wifi-chan recheck", "", "Check the channel of one network now", "patronus wifi-chan recheck home"),
+    crate::help::H("wifi-chan status", "", "Show the channel of every network", "patronus wifi-chan status"),
+];

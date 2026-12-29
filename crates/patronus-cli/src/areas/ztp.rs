@@ -30,3 +30,8 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("ztp", crate::help::AUTO, "Fetch and apply the first configuration from a server", "patronus ztp\npatronus ztp --force"),
+];

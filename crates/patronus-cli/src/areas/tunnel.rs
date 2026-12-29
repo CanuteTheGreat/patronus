@@ -70,3 +70,14 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("tunnel", crate::help::SAMPLES, "Edit tunnels in the sample settings file", "patronus tunnel list"),
+    crate::help::H("tunnel create", "", "Add a tunnel to the sample settings file", "patronus tunnel create t1 --source hq --destination branch"),
+    crate::help::H("tunnel list", "", "List the tunnels of the sample settings file", "patronus tunnel list"),
+    crate::help::H("tunnel show", "", "Show one tunnel (sample output)", "patronus tunnel show t1"),
+    crate::help::H("tunnel start", "", "Start a tunnel (sample output)", "patronus tunnel start t1"),
+    crate::help::H("tunnel stop", "", "Stop a tunnel (sample output)", "patronus tunnel stop t1"),
+    crate::help::H("tunnel delete", "", "Delete a tunnel (sample output)", "patronus tunnel delete t1"),
+];

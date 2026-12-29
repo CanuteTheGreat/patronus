@@ -80,3 +80,15 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("autoupdate", crate::help::OLD, "Old name of `patronus update auto`", "patronus autoupdate status"),
+    crate::help::H("autoupdate run", "", "Run the automatic update if it is time", "patronus autoupdate run --now"),
+    crate::help::H("autoupdate status", "", "Show the last result and any interrupted run", "patronus autoupdate status"),
+    crate::help::H("autoupdate plan", "", "Show what an automatic update would do now", "patronus autoupdate plan"),
+    crate::help::H("autoupdate health", "", "Measure WAN, DNS, DHCP, firewall, VPN and web UI", "patronus autoupdate health"),
+    crate::help::H("autoupdate recover", "", "Finish or undo an update that a power cut stopped", "patronus autoupdate recover --boot"),
+    crate::help::H("autoupdate confirm", "", "Keep a new version if it is healthy, else go back", "patronus autoupdate confirm"),
+    crate::help::H("autoupdate ha", "", "Set how a pair of routers updates one after the other", "patronus autoupdate ha --soak-min 30"),
+];

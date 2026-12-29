@@ -17,6 +17,18 @@ pub enum Cmd {
 
 #[derive(Subcommand)]
 pub enum ConfigCommands {
+    /// Put a configuration export into force: replaces and applies, undone if it does not apply
+    /// (the same as `patronus deploy`)
+    Deploy {
+        /// Configuration file
+        file: PathBuf,
+    },
+    /// Check that a file is a configuration export that would import (writes nothing)
+    /// (the same as `patronus validate`)
+    Validate {
+        /// Configuration file
+        file: PathBuf,
+    },
     /// List configuration generations (newest first): every applied change
     /// set, with time, actor, message and the live / boot / pinned markers
     #[command(alias = "revisions")]
@@ -40,8 +52,11 @@ pub enum ConfigCommands {
     /// unified text diff. One argument compares it with live; none compares
     /// live with the generation before it. Secrets show as (changed).
     Diff {
+        /// Generation id or `live` (default: live, or the one before it)
         from: Option<String>,
+        /// Generation id or `live` (default: live)
         to: Option<String>,
+        /// Print the result as JSON
         #[arg(long)]
         json: bool,
     },
@@ -56,7 +71,9 @@ pub enum ConfigCommands {
     },
     /// Pin a generation: retention never removes it
     Pin {
+        /// Generation id (see `patronus config generations`)
         id: i64,
+        /// Remove the pin again
         #[arg(long)]
         unpin: bool,
     },
@@ -205,6 +222,13 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
                         apply::export(ctx.db.as_deref(), output.as_deref()).await?
                     }
                 }
+                ConfigCommands::Deploy { file } => {
+                    crate::areas::deploy::run(crate::areas::deploy::Cmd::Deploy { file }, ctx).await?
+                }
+                ConfigCommands::Validate { file } => {
+                    crate::areas::validate::run(crate::areas::validate::Cmd::Validate { file }, ctx)
+                        .await?
+                }
                 ConfigCommands::Import {
                     file,
                     no_apply,
@@ -216,3 +240,21 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("config", crate::help::UPD, "Back up, compare and roll back the configuration", "patronus config generations\npatronus config export -o backup.json"),
+    crate::help::H("config generations", "", "List every saved version of the configuration", "patronus config generations"),
+    crate::help::H("config show", "", "Show one saved version", "patronus config show 12"),
+    crate::help::H("config diff", "", "Compare two saved versions (or one with the live one)", "patronus config diff 11 12"),
+    crate::help::H("config rollback", "", "Go back to a saved version", "patronus config rollback 11 --confirm-in 5"),
+    crate::help::H("config pin", "", "Keep a saved version from being cleaned up", "patronus config pin 11"),
+    crate::help::H("config confirm", "", "Keep a change that waits for confirmation", "patronus config confirm"),
+    crate::help::H("config revert-now", "", "Undo a change that waits for confirmation", "patronus config revert-now"),
+    crate::help::H("config pending", "", "Show the change that waits for confirmation", "patronus config pending"),
+    crate::help::H("config export", "", "Write the configuration to a file (a backup)", "patronus config export -o backup.json"),
+    crate::help::H("config import", "", "Replace the configuration with a backup file", "patronus config import backup.json --dry-run"),
+    crate::help::H("config merge", "", "Add new defaults of a package to /etc/patronus/*.toml", "patronus config merge --dry-run"),
+    crate::help::H("config deploy", "", "Put an exported configuration into force", "patronus config deploy export.json"),
+    crate::help::H("config validate", "", "Check that a file would import (writes nothing)", "patronus config validate export.json"),
+];

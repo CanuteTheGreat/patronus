@@ -38,3 +38,10 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("udp-relay", crate::help::NET, "Relay UDP broadcasts between networks", "patronus udp-relay show"),
+    crate::help::H("udp-relay run", "", "Run the relay (the service does this)", "patronus udp-relay run --conf /etc/patronus/udp-relay.json"),
+    crate::help::H("udp-relay show", "", "Show the settings the relay would use", "patronus udp-relay show"),
+];

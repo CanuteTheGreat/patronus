@@ -58,3 +58,12 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("users", crate::help::SEC, "Recover web UI accounts on this router", "patronus users list"),
+    crate::help::H("users list", "", "List the web UI accounts", "patronus users list"),
+    crate::help::H("users reset-2fa", "", "Turn off the second factor of an account", "patronus users reset-2fa admin"),
+    crate::help::H("users hash-password", "", "Print the hash of a password (read from stdin)", "echo 'secret' | patronus users hash-password"),
+    crate::help::H("users add-local-account", "", "Add a login account in a container image", "patronus users add-local-account admin --groups wheel"),
+];

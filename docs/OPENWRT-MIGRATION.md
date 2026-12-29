@@ -1,6 +1,6 @@
 # Migrating an x86 OpenWrt router to Patronus
 
-`patronus import-uci` reads an OpenWrt router's configuration and writes the
+`patronus import uci` reads an OpenWrt router's configuration and writes the
 equivalent Patronus configuration. It targets full routers (WAN, LAN, DHCP/DNS,
 firewall, WireGuard, multi-WAN, DDNS, SSH), not only access points.
 
@@ -9,7 +9,7 @@ firewall, WireGuard, multi-WAN, DDNS, SSH), not only access points.
 1. Install Patronus on the new box (or VM) and finish the first-run setup.
 2. Dry run, straight from the live router (nothing is written, keys are masked):
 
-       patronus import-uci --ssh root@OLD-ROUTER[:PORT] --dry-run \
+       patronus import uci --ssh root@OLD-ROUTER[:PORT] --dry-run \
            --map lan=eth0 --map wan=eth1
 
    The report lists every WireGuard tunnel and peer by description, and a final
@@ -19,7 +19,7 @@ firewall, WireGuard, multi-WAN, DDNS, SSH), not only access points.
 4. Give the new box the old WAN address/MAC (or move the cable) and the same LAN
    address. Clients keep their leases, DNS names and tunnel settings.
 
-Offline alternative: `patronus import-uci backup.tar.gz` (from `sysupgrade -b`)
+Offline alternative: `patronus import uci backup.tar.gz` (from `sysupgrade -b`)
 or a directory with `etc/config/*`. Keys travel only over the ssh session (or
 the backup you made) into the config store; they are never printed, logged,
 or written outside a 0700 scratch directory.

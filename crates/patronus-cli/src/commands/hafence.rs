@@ -8,6 +8,7 @@ use patronus_network::{ha_fence, ha_fence_ctl};
 pub enum HaFenceCommands {
     /// Run the controller (service): egress gates, resume watchdog, peer sync, WAN/service control
     Run {
+        /// Configuration file of the controller
         #[arg(long, default_value = ha_fence_ctl::CONF_FILE)]
         conf: String,
     },

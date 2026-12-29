@@ -21,13 +21,16 @@ pub enum Cmd {
         /// the station's IPv4 address, when known
         #[arg(long)]
         station_ip: Option<std::net::Ipv4Addr>,
+        /// IPv4 address of the gateway
         #[arg(long)]
         gw_ip: Option<std::net::Ipv4Addr>,
+        /// MAC address of the gateway
         #[arg(long)]
         gw_mac: Option<String>,
         /// the router's link-local IPv6 address
         #[arg(long)]
         router6: Option<std::net::Ipv6Addr>,
+        /// MAC address of the IPv6 router
         #[arg(long)]
         router6_mac: Option<String>,
     },
@@ -51,3 +54,8 @@ pub async fn run(cmd: Cmd, _ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("l2-nudge", crate::help::SERVICES, "Tell a new station where the gateway is (hostapd)", "patronus l2-nudge --iface wlan0 --station aa:bb:cc:dd:ee:ff"),
+];

@@ -1,6 +1,6 @@
 # Importing a pfSense or OPNsense config.xml
 
-`patronus import-pfsense FILE`, `patronus import-opnsense FILE` and `patronus import-xml FILE [--flavor auto|pfsense|opnsense]`
+`patronus import pfsense FILE`, `patronus import opnsense FILE` and `patronus import xml FILE [--flavor auto|pfsense|opnsense]`
 read the configuration export of a pfSense CE/Plus or OPNsense box (Diagnostics > Backup, `config.xml`) and turn it into Patronus
 configuration. It works offline on the file; nothing has to be reachable.
 
@@ -20,7 +20,7 @@ configuration. It works offline on the file; nothing has to be reachable.
 pfSense and OPNsense name their ports `em0`, `igb1`, `vtnet0`. Pass the Patronus device with `--map`, by logical name or by
 the physical device:
 
-    patronus import-opnsense config.xml --map wan=enp0s2 --map lan=enp0s3 --apply
+    patronus import opnsense config.xml --map wan=enp0s2 --map lan=enp0s3 --apply
 
 A VLAN follows the mapping of its parent (`vtnet0.20` becomes `enp0s3.20`). Without `--map` the source names are kept and the
 dry run still lists them, so a wrong name is visible before anything is written.

@@ -389,6 +389,12 @@ src_install() {
 	# patronus-firewall (and the old patronus-web unit) could not start.
 	dosym patronus-cli /usr/bin/patronus
 
+	# shell completion (made by `patronus completions`, kept current by a test of patronus-cli)
+	insinto /usr/share/bash-completion/completions
+	newins "${FILESDIR}/patronus.bash-completion" patronus
+	insinto /usr/share/fish/vendor_completions.d
+	newins "${FILESDIR}/patronus.fish-completion" patronus.fish
+
 	# patronus-web is a SEPARATE member crate with its own [[bin]] (not a
 	# patronus-cli feature) -- the above cargo_src_install call only ever
 	# installs patronus-cli, so /usr/bin/patronus-web was never produced at

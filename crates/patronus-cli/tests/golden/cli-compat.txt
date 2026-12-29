@@ -1,0 +1,189 @@
+# Every command and option of the last published build (the daily build of main at 2026-12-29,
+# cf239a26), crawled from that binary's --help by ci tooling: `path|option ... arg:name ...`.
+# help_standard_old_commands_still_parse fails when one of them is gone. Append, never remove.
+ap-wifi|
+ap-wifi apply|arg:file
+ap-wifi export|--json
+ap-wifi plan|arg:file
+ap-wifi show|
+apply|--bootstrap --dry-run --phase
+applyd|--group --socket
+autoupdate|
+autoupdate confirm|
+autoupdate ha|--peer-key --soak-min
+autoupdate health|
+autoupdate plan|
+autoupdate recover|--boot
+autoupdate run|--now
+autoupdate status|
+bgp|
+bgp peer|--address --asn --local-asn --router-id -a -s
+bgp routes|
+bgp status|
+captive-portal|
+captive-portal serve|--addr --interface -a -i
+cert|
+cert ca-create|--days --key-type --kind --parent arg:name
+cert check|
+cert crl|arg:ca
+cert export|--ca --format --out --password-env -o arg:id
+cert issue|--ca --cn --days --key-type --san --usage arg:name
+cert list|
+cert revoke|--reason arg:id
+config|
+config confirm|
+config diff|--json arg:from arg:to
+config export|--declarative --include-secrets --output -o
+config generations|--json
+config import|--confirm-in --dry-run --no-apply arg:file
+config merge|--dry-run --json --quiet --revert --root --snapshot-base --status --version
+config pending|
+config pin|--unpin arg:id
+config revert-now|
+config rollback|--confirm-in arg:id
+config show|--include-secrets --json arg:id
+cron|
+cron add|--description --disabled --user arg:name arg:schedule arg:command
+cron disable|arg:name
+cron enable|arg:name
+cron list|
+cron remove|arg:name
+cron show|
+cron status|
+daemon|--bind -b
+deploy|arg:file
+doctor|--bundle --json --repair
+edge|
+edge run|
+edge status|
+edge sync|
+firewall|
+firewall apply|--bootstrap --dry-run
+firewall flush|
+gitops|
+gitops sync|--apply --bootstrap --dry-run --repo --state-dir
+gitops watch|--bootstrap --state-dir
+guest|
+guest close|
+guest disable|
+guest enable|
+guest new-password|
+guest open|arg:minutes
+guest set|arg:pairs
+guest show|
+guest status|
+guest voucher|--minutes --name
+guest voucher-delete|arg:id
+guest vouchers|
+ha-fence|
+ha-fence notify-script|
+ha-fence run|--conf
+ha-fence status|
+ha-fence wan-quiet|--dev --mac --window-ms
+ha-fence withdraw-ra|--dev --once --shared
+ha-gate|arg:args
+ha-identity|
+ha-identity announce|--repeat arg:dev arg:target
+ha-identity calibrate|--seconds --tick-ms
+ha-identity notify-script|--vrid
+ha-identity prepare|--base --vrid
+ha-identity ra-now|
+ha-identity render|--advert-ms --base --no-preempt --notify-script --priority --router-id --unicast-peer --unicast-src --vip --vrid
+ha-identity run|--conf
+ha-identity supervise|--pid --vrid --vrrp-pid
+ha-identity wan-mac|--own --shared --state --wan
+ha-identity wan-watch|--gate-status --restart-first --wan
+ha-link|arg:args
+ha-sync|
+ha-sync accept|arg:state
+ha-sync configure|--dry-run --password-stdin --spec
+ha-sync maintenance|--force arg:state
+ha-sync make-key|--name
+ha-sync peer|--key-stdin --pin --url
+ha-sync push|arg:state
+ha-sync push-now|--dry-run
+ha-sync standby|arg:mode
+ha-sync status|--json
+import-opnsense|--apply --confirm-in --map --stage arg:input
+import-pfsense|--apply --confirm-in --map --stage arg:input
+import-uci|--ddns-disabled --dry-run --map --ssh arg:input
+import-xml|--apply --confirm-in --flavor --map --stage arg:input
+init|--name --org -n -o
+ipdb|
+ipdb status|
+ipdb update|--force
+kea-ddns|
+kea-ddns run|--conf --stats
+kea-ddns show|
+logs|--previous-boot
+metrics|
+metrics bandwidth|
+metrics health|
+metrics traffic|
+nic-identity|
+nic-identity pin|--replace arg:name
+nic-identity restore|--boot
+nic-identity status|--json
+nic-identity unpin|arg:name
+offload|
+offload apply|
+offload set|arg:interface arg:feature arg:state
+offload show|--json arg:device
+offload unset|arg:interface arg:feature
+plugin|
+plugin keygen|--out
+plugin pack|--key --out arg:dir
+plugin verify|--pub arg:bundle
+policy|
+policy create|--action --destination --priority --source -a -d -p -s arg:name
+policy delete|arg:policy
+policy list|
+policy show|arg:policy
+relay|
+relay host-config|
+relay set|--forwards --host-tunnel-interface --host-wan-interface --interface --mode --public-address
+relay show|
+relay status|
+site|
+site create|--address --location -a -l arg:name
+site delete|arg:site
+site list|
+site show|arg:site
+status|--detailed -d
+tunnel|
+tunnel create|--destination --protocol --source -d -p -s arg:name
+tunnel delete|arg:tunnel
+tunnel list|
+tunnel show|arg:tunnel
+tunnel start|arg:tunnel
+tunnel stop|arg:tunnel
+udp-relay|
+udp-relay run|--conf --stats
+udp-relay show|
+update|
+update apply|--scope
+update channel|--binhost --mirror --set
+update check|--no-sync
+update configure|
+update set|--restart-in-window --track --updates --window
+update settings|
+update status|
+update tracks|
+users|
+users add-local-account|--dir --groups arg:name
+users hash-password|
+users list|
+users reset-2fa|arg:name
+validate|arg:file
+web|--addr -a
+wifi-chan|
+wifi-chan recheck|arg:network
+wifi-chan run|arg:network
+wifi-chan status|
+ztp|--bootstrap --force
+# hidden commands of that build (the crawl of --help does not list them), a command alias and their options
+l2-nudge|--iface --station --station-ip --gw-ip --gw-mac --router6 --router6-mac
+update-settings|
+wifi-event|arg:iface arg:mac arg:keyid
+config revisions|--json
+update set|--policy

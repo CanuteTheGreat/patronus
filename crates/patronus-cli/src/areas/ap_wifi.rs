@@ -23,6 +23,7 @@ pub enum ApWifiCommands {
     Show,
     /// The settings as a declarative YAML document (no passphrases; --json for JSON)
     Export {
+        /// Print JSON instead of YAML
         #[arg(long)]
         json: bool,
     },
@@ -49,3 +50,12 @@ pub async fn run(cmd: Cmd, _ctx: Ctx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("ap-wifi", crate::help::OLD, "Old name of `patronus wifi ap`", "patronus ap-wifi show"),
+    crate::help::H("ap-wifi show", "", "Show the settings and the state of the radios", "patronus ap-wifi show"),
+    crate::help::H("ap-wifi export", "", "Write the settings as a YAML document", "patronus ap-wifi export > ap.yaml"),
+    crate::help::H("ap-wifi plan", "", "Show what a document would change (writes nothing)", "patronus ap-wifi plan ap.yaml"),
+    crate::help::H("ap-wifi apply", "", "Apply a document and check every network", "patronus ap-wifi apply ap.yaml"),
+];

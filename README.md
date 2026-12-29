@@ -362,7 +362,7 @@ that are not finished are listed separately under
   reports the reason back to the source. [C88]
   A second router can run as a passive standby: it receives and stores the synchronised configuration
   (DHCP, DNS, VPN) but serves nothing and forwards nothing until the mode is switched off; set up headless
-  with `patronus ha-sync`. [C1611]
+  with `patronus ha sync`. [C1611]
 - Traffic shaping (USE=qos): CAKE, fq_codel or a rate limit per interface from
   the Traffic shaping page, applied with `tc` and re-applied at boot. [C45]
 - External login: people on a RADIUS server (PAP, answers verified with the
@@ -459,7 +459,7 @@ that are not finished are listed separately under
 - Packet capture (admin API `POST /api/system/capture`): captures packets on one
   interface with tcpdump, filtered by protocol, host and port (at most 500
   packets or 30 seconds), and returns the decoded lines. [C72]
-- Migration from OpenWrt (`patronus import-uci`, from a `sysupgrade -b` backup or
+- Migration from OpenWrt (`patronus import uci`, from a `sysupgrade -b` backup or
   straight from the running router with `--ssh root@router`): interfaces, DHCP
   pools and static leases (lease time, DNS record), the dnsmasq local domain,
   host records and per-domain forwarding, firewall defaults, zones, rules and
@@ -467,7 +467,7 @@ that are not finished are listed separately under
   client configs keep working), static routes, mwan3 failover, DDNS, the ULA
   prefix and DHCPv6/RA, NTP, host name and the OpenSSH server settings; keys
   are never printed and everything it cannot translate is listed. [C75]
-- Migration from pfSense and OPNsense (`patronus import-pfsense|import-opnsense|import-xml
+- Migration from pfSense and OPNsense (`patronus import pfsense|opnsense|xml
   config.xml`): a dry run by default that prints a coverage table (found, imported, skipped per
   area), every skipped item with its reason and a diff of what the configuration would become;
   `--apply` takes a configuration generation and applies it (with `--confirm-in` on trial). It
