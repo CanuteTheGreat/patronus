@@ -71,6 +71,8 @@ def define(args):
             ma = fw.succeed("cat /sys/class/net/v6a/address").strip()
             mb = fw.succeed(f"ip netns exec {NS} cat /sys/class/net/v6b/address").strip()
             fw.succeed(f"ip neigh replace 10.77.0.1 lladdr {mb} dev v6a nud permanent; ip -n {NS} neigh replace 10.77.0.2 lladdr {ma} dev v6b nud permanent")
+            # the connected route of the veth is not always there on the installed image (the host side answered nothing, `ip route get` was refused): put it, and loose rp_filter
+            fw.succeed("ip route replace 10.77.0.0/24 dev v6a src 10.77.0.2; sysctl -qw net.ipv4.conf.v6a.rp_filter=0")
 
         def table():
             rc, out = fw.execute("nft list table inet patronus_v6 2>&1")
@@ -93,7 +95,7 @@ def define(args):
         m.phase("1. default: IPv6 is allowed and passes")
         code, v = api("GET", "/firewall/ipv6")
         m.check("setting-answers-and-is-on", code == 200 and isinstance(v, dict) and v.get("enabled") is True, f"{code} {str(v)[:120]}")
-        m.check("ipv4-ping-passes", ping(4), last["ping"])
+        m.check("ipv4-ping-passes", ping(4), last["ping"] + " routes: " + fw.succeed("ip route show; ip -4 addr show v6a").replace("\n", " | "))
         m.check("ipv6-ping-passes-by-default", ping(6), "fd01::1 -> fd01::2")
         m.check("no-v6-table-by-default", not table(), "")
 
