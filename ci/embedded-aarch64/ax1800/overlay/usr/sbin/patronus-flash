@@ -9,6 +9,9 @@
 #                                           unless it passes its health checks in time, the bootloader puts the old
 #                                           one back (patronus-guard). --no-rollback installs without that when there is
 #                                           no room or no usable bootloader environment (refused otherwise).
+#   patronus-flash kernel-pkg <fit>         the kernel of a signed kernel PACKAGE (patronus-pkg, docs 14): the running kernel and root are kept
+#                                           as kernel_prev/rootfs_prev, the trial is armed, then only the kernel volume is written
+#                                           (the root is unchanged). The bootloader puts the old kernel back unless the trial confirms.
 #   patronus-flash rollback [--now]         put the previous image back at the next restart
 #   patronus-flash confirm                  confirm a running trial now (patronus-guard ok)
 #   patronus-flash cancel                   drop a staged upgrade
@@ -24,7 +27,7 @@ DATA=${PATRONUS_DATA:-/data}
 LIB=${PATRONUS_LIB:-/usr/libexec/patronus}
 . "$LIB/fwcheck.sh"
 log() { echo "patronus-flash: $*"; logger -t patronus-flash "$*" 2>/dev/null || true; }
-usage() { sed -n '2,23p' "$0"; exit 2; }
+usage() { sed -n '2,26p' "$0"; exit 2; }
 case "${1:-}" in
 check)
   [ $# -ge 2 ] || usage
@@ -52,6 +55,22 @@ sysupgrade)
   log "staged $(sed -n 's/^BUILD=//p' "$DATA/.upgrade/patronus-release"): it is installed at the next boot (settings kept)"
   case " $* " in *" --now "*) log "restarting to install"; exec reboot;; esac
   exit 0 ;;
+kernel-pkg)
+  [ $# -ge 2 ] && [ -f "$2" ] || usage
+  G=${GUARD_BIN:-/usr/sbin/patronus-guard}
+  fw_board_ok || exit 1
+  # the file is a FIT whose own length field matches the file: a cut or padded copy is refused before anything is armed
+  [ "$(fw_magic "$2")" = d00dfeed ] || { fw_err "not a FIT image"; exit 1; }
+  tb=$(od -An -tu1 -j 4 -N 4 "$2" | awk '{print $1*16777216+$2*65536+$3*256+$4}'); [ "$tb" -le "$(wc -c < "$2")" ] && [ "$tb" -gt 0 ] || { fw_err "the FIT is shorter than it says"; exit 1; }
+  [ -x "$G" ] || { fw_err "no boot guard: a kernel is never written without a way back"; exit 1; }
+  if ! why=$("$G" can-arm-kernel "$2" 2>&1); then fw_err "no way back for this kernel: $why"; exit 1; fi
+  log "rollback: $why"
+  "$G" save-prev && "$G" arm "kernel-package" || { fw_err "could not keep the running image as the rollback: nothing written"; exit 1; }
+  if "${UPGRADE_INSTALL:-$LIB/upgrade-install}" kernel-write "$2"; then log "kernel written; it is trial-booted at the next restart and the bootloader puts the old one back unless it confirms"; exit 0; fi
+  # a failed write: put the running kernel back from the copy just made and disarm
+  log "kernel write failed: restoring the running kernel and disarming the trial"
+  "${UPGRADE_INSTALL:-$LIB/upgrade-install}" kernel-restore || log "RESTORE FAILED: the bootloader trial stays armed and will restore it"
+  "$G" clear >/dev/null 2>&1; exit 1 ;;
 rollback)
   "${GUARD_BIN:-/usr/sbin/patronus-guard}" rollback || exit 1
   if [ "${2:-}" = --now ]; then log "restarting: the bootloader restores the previous image"; exec reboot; fi

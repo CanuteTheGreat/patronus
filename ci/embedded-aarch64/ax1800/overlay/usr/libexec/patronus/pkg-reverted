@@ -1,0 +1,3 @@
+#!/bin/sh
+# exit 0 when the bootloader has put the previous kernel back (patronus-pkg mount asks this before it mounts a trial generation)
+[ "$(/usr/sbin/patronus-guard state 2>/dev/null)" = reverted ]

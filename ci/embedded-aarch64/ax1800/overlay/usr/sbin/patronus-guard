@@ -332,9 +332,15 @@ restart_box() { # clean restart through the init system, forced after the grace 
   if [ -d /run/systemd/system ]; then systemctl reboot; else reboot 2>/dev/null || busybox reboot; fi
 }
 
+pkg_trial() { [ -f "${GUARD_PKG_DATA:-/data}/pkg/trial" ]; }
 confirm() {
-  b=$(genv pat_new); senv "pat_state ok" "pat_left" "pat_confirmed ${b:-$(sed -n 's/^BUILD=//p' "$GUARD_RELEASE")}" || { log "cannot write the bootloader environment"; return 1; }
-  rm -f "$RUN/guard-trial"; event confirmed "$(sed -n 's/^BUILD=//p' "$GUARD_RELEASE") confirmed after $(genv pat_boots) boot(s): $*"
+  if [ "$(genv pat_state)" = trial ] || [ "$(genv pat_state)" = revert-failed ]; then
+    b=$(genv pat_new); senv "pat_state ok" "pat_left" "pat_confirmed ${b:-$(sed -n 's/^BUILD=//p' "$GUARD_RELEASE")}" || { log "cannot write the bootloader environment"; return 1; }
+    event confirmed "$(sed -n 's/^BUILD=//p' "$GUARD_RELEASE") confirmed after $(genv pat_boots) boot(s): $*"
+  fi
+  rm -f "$RUN/guard-trial"
+  # the package generation of this boot (docs 14): confirmed after the bootloader, so a refusal here leaves the trial running
+  if pkg_trial; then ${GUARD_PKG:-/usr/sbin/patronus-pkg} confirm >/dev/null 2>&1 && event pkg-confirmed "package generation confirmed: $*" || { log "the package generation was not confirmed"; return 1; }; fi
   write_status
 }
 
@@ -360,10 +366,12 @@ boot)
     trial)    : > "$RUN/guard-trial"; rm -f "$GD/last-failure"
               setsid "$0" run </dev/null >>/tmp/boot-guard.log 2>&1 & ;;
   esac
+  if [ "$st" != trial ] && pkg_trial; then : > "$RUN/guard-trial"; rm -f "$GD/last-failure"; setsid "$0" run </dev/null >>/tmp/boot-guard.log 2>&1 & fi
   write_status ;;
 run)
   t0=$(uptime_s); end=$((t0 + GUARD_WINDOW)); passes=0; WDP=
-  if [ "$GUARD_WATCHDOG" = 1 ] && [ -c /dev/watchdog ]; then
+  if [ "$(genv pat_state)" != trial ]; then echo "package trial: no bootloader watchdog" > "$RUN/guard-wdt"
+  elif [ "$GUARD_WATCHDOG" = 1 ] && [ -c /dev/watchdog ]; then
     watchdog -F -T "$GUARD_WATCHDOG_TIMEOUT" -t "$GUARD_INTERVAL" /dev/watchdog & WDP=$!
     echo "fed by the boot guard (timeout ${GUARD_WATCHDOG_TIMEOUT}s)" > "$RUN/guard-wdt"
   elif [ "$GUARD_WATCHDOG" = 1 ]; then echo "no hardware watchdog" > "$RUN/guard-wdt"
@@ -372,13 +380,16 @@ run)
   [ -w /dev/kmsg ] && echo "patronus-guard: trial boot $(genv pat_boots), checks \"$GUARD_CHECKS\" for ${GUARD_WINDOW}s" > /dev/kmsg 2>/dev/null
   while :; do
     out=$(checks); rc=$?; echo "$out" > "$RUN/guard-checks"
+    if [ $rc = 0 ] && pkg_trial && ! pv=$(${GUARD_PKG:-/usr/sbin/patronus-pkg} verify 2>&1); then rc=1; out="$out
+pkg FAIL $pv"; echo "$out" > "$RUN/guard-checks"; fi
     if [ $rc = 0 ]; then passes=$((passes + 1)); else passes=0; fi
     if [ $passes -ge "$GUARD_PASS_ROUNDS" ]; then
       [ -n "$WDP" ] && { kill -TERM "$WDP"; wait "$WDP" 2>/dev/null; echo "released after confirmation" > "$RUN/guard-wdt"; }
       confirm "$(echo "$out" | tr '\n' ' ')" && exit 0
     fi
     if [ "$(uptime_s)" -ge "$end" ]; then
-      f="$(echo "$out" | grep FAIL | tr '\n' ';') (window ${GUARD_WINDOW}s, boot $(genv pat_boots) of $(( $(genv pat_boots) + 0x$(genv pat_left) )))"
+      case "$(genv pat_boots)" in '') bt="package trial";; *) bt="boot $(genv pat_boots) of $(( $(genv pat_boots) + 0x$(genv pat_left) ))";; esac
+      f="$(echo "$out" | grep FAIL | tr '\n' ';') (window ${GUARD_WINDOW}s, $bt)"
       echo "$(sed -n 's/^BUILD=//p' "$GUARD_RELEASE"): $f" > "$GD/last-failure"
       event trial-failed "$(sed -n 's/^BUILD=//p' "$GUARD_RELEASE"): $f"
       write_status
@@ -389,7 +400,9 @@ run)
     write_status; sleep "$GUARD_INTERVAL"
   done ;;
 check) checks ;;
-ok) case "$(genv pat_state)" in trial|revert-failed) confirm "confirmed by hand" ;; *) echo "no trial running" ;; esac ;;
+ok) if pkg_trial; then confirm "confirmed by hand"; else case "$(genv pat_state)" in trial|revert-failed) confirm "confirmed by hand" ;; *) echo "no trial running" ;; esac; fi ;;
+state) genv pat_state ;;
+can-arm-kernel) can_arm "$2" /dev/null ;;
 status)
   if [ "${2:-}" = --json ]; then status_json; exit 0; fi
   echo "boot guard: $( [ "$GUARD_ENABLED" = 1 ] && echo on || echo off), bootloader script: $(env_installed && echo installed || echo 'NOT installed')"

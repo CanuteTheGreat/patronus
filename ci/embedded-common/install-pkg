@@ -21,3 +21,6 @@ PKG_SOURCES="https://binhost.errant.solutions/$dir/$init https://github.com/Canu
 PKG_CHOST=$chost
 PKG_ELIBC=musl
 CONF
+# the board's way to stage a kernel with a way back, and to learn that the bootloader put the old kernel back (absent = kernel packages refused)
+[ ! -x "$root/usr/libexec/patronus/pkg-kernel-hook" ] || echo "PKG_KERNEL_HOOK=/usr/libexec/patronus/pkg-kernel-hook" >> "$root/etc/patronus/pkg/pkg.conf"
+[ ! -x "$root/usr/libexec/patronus/pkg-reverted" ] || echo "PKG_REVERTED=/usr/libexec/patronus/pkg-reverted" >> "$root/etc/patronus/pkg/pkg.conf"
