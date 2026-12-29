@@ -41,6 +41,13 @@ jobs:
         env:
           POWERCUT_FS: ${{ github.event.inputs.fs }}
         run: bash ci/powercut/nightly.sh
+      - name: Evidence (always)
+        if: always()
+        run: |
+          cd powercut-evidence 2>/dev/null || { echo "no evidence"; exit 0; }
+          for f in */campaign/summary.json */scenarios/scenario-*.json; do [ -f "$f" ] && { echo "== $f"; head -c 2500 "$f"; echo; }; done
+          for f in */install.log; do [ -f "$f" ] && { echo "== tail $f"; tail -n 30 "$f"; }; done
+          true
       - name: Job stall guard report
         if: always()
         run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report

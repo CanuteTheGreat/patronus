@@ -5,9 +5,23 @@
 # The full campaign (30 cuts per combo, OpenRC and systemd, ZFS and XFS) is ci/powercut/campaign.py by hand: docs/UPDATE-POLICY.md.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../.." && pwd)
+# The job runs in a container of its own: the docker daemon is the host's and cannot see this container's paths. So nothing here is bind-mounted:
+# the downloads are made in $work (the job's own disk), then copied into a docker volume that is /w of the box; the evidence comes back with docker cp.
 work=${POWERCUT_WORK:-$(mktemp -d /var/tmp/powercut.XXXXXX)}
 fs=${POWERCUT_FS:-$([ $(( 10#$(date +%j) % 2 )) = 0 ] && echo xfs || echo zfs)}
-cleanup() { docker run --rm -v "$work":/w alpine sh -c 'rm -rf /w/* /w/.[!.]*' >/dev/null 2>&1 || rm -rf "$work"; rmdir "$work" 2>/dev/null || true; }
+tag=pc-${GITHUB_RUN_ID:-$$}-$$
+vol=$tag-w; stage=$tag-stage; box=$tag-box
+cleanup() {
+  docker rm -f -v "$box" "$stage" >/dev/null 2>&1 || true
+  docker volume rm -f "$vol" >/dev/null 2>&1 || true
+  rm -rf "$work" 2>/dev/null || true
+  # the build caches are kept for the next night only while small: a cargo target dir grows without bound
+  for v in pc-target pc-cargo; do
+    n=$(docker run --rm -v $v:/v alpine du -sm /v 2>/dev/null | cut -f1 || echo 0)
+    [ "${n:-0}" -le "${POWERCUT_CACHE_MAX_MB:-12000}" ] || docker volume rm -f $v >/dev/null 2>&1 || true
+  done
+  docker image prune -f >/dev/null 2>&1 || true
+}
 [ -n "${POWERCUT_KEEP:-}" ] || trap cleanup EXIT
 mkdir -p "$work/iso" "$work/payload-pub"
 bash "$repo/ci/upgrade-path/fetch-baseline.sh" previous "$work/iso/baseline.iso"
@@ -23,5 +37,19 @@ tar --zstd -xf "$work/payload.tar.zst" -C "$work/payload-pub"
 if [ -n "${POWERCUT_PAYLOAD_BUILT:-}" ]; then cp -a "$POWERCUT_PAYLOAD_BUILT" "$work/payload-built"   # (a hand run that has the build already)
 else bash "$here/build-payload.sh" "$repo" "$work/payload-built"; fi
 docker build -q -t pc-qemu:ci -f "$here/Dockerfile" "$here" >/dev/null
-docker run --rm --name "pc-nightly-$$" --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN --cpus 4 --memory 8g \
-  -v "$work":/w -v "$repo":/w/src:ro pc-qemu:ci bash /w/src/ci/powercut/nightly-box.sh "$INIT_MODE" "$fs"
+# /w of the box: a volume, filled through a stopped container (docker cp); /w/src is a copy of this tree (no .git, no target)
+mkdir -p "$work/src"
+tar -C "$repo" --exclude=./.git --exclude=./target -cf - . | tar -C "$work/src" -xf -
+docker volume create "$vol" >/dev/null
+docker create --name "$stage" -v "$vol":/w pc-qemu:ci true >/dev/null
+docker cp "$work/." "$stage:/w/"
+rm -rf "$work"/* "$work"/.[!.]* 2>/dev/null || true       # the job's own disk: the copy in the volume is the only one now
+docker rm -f "$stage" >/dev/null
+rc=0
+docker run --name "$box" --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN --cpus 4 --memory 8g --memory-swap 8g \
+  -v "$vol":/w pc-qemu:ci bash /w/src/ci/powercut/nightly-box.sh "$INIT_MODE" "$fs" || rc=$?
+# the evidence (small files only) back to the job, for the log and the artifact
+mkdir -p "${POWERCUT_EVIDENCE:-$PWD/powercut-evidence}"
+docker cp "$box:/w/out/." "${POWERCUT_EVIDENCE:-$PWD/powercut-evidence}/" >/dev/null 2>&1 || true
+find "${POWERCUT_EVIDENCE:-$PWD/powercut-evidence}" -type f \( -name '*.raw' -o -name '*.qcow2' -o -name '*.img' -o -size +20M \) -delete 2>/dev/null || true
+exit $rc
