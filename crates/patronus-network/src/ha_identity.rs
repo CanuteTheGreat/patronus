@@ -498,7 +498,53 @@ fn link_exists(name: &str) -> bool {
     std::path::Path::new(&format!("/sys/class/net/{name}")).exists()
 }
 
+/// Pure: the interface names in the `master` set out of `nft list set inet patronus_ha_guard master` (`elements = { "a", "b" }`).
+pub fn parse_master_elements(listing: &str) -> Vec<String> {
+    let Some(i) = listing.find("elements") else {
+        return vec![];
+    };
+    let rest = &listing[i..];
+    let (Some(a), Some(b)) = (rest.find('{'), rest.find('}')) else {
+        return vec![];
+    };
+    if b < a {
+        return vec![];
+    }
+    rest[a + 1..b]
+        .split(',')
+        .map(|e| e.trim().trim_matches('"').to_string())
+        .filter(|e| {
+            !e.is_empty()
+                && e.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
+        })
+        .collect()
+}
+
+/// Pure: the guard ruleset, with the members of the `master` set of the running life put back in the same transaction (an
+/// update restarts this unit while keepalived keeps running as MASTER: the set must not be empty for even one packet).
+pub fn guard_nft_keeping(vrid: u8, keep: &[String]) -> String {
+    let mut t = guard_nft(vrid);
+    if !keep.is_empty() {
+        let list: Vec<String> = keep.iter().map(|e| format!("\"{e}\"")).collect();
+        t.push_str(&format!(
+            "add element inet {GUARD_TABLE} master {{ {} }}\n",
+            list.join(", ")
+        ));
+    }
+    t
+}
+
+/// Is keepalived (main and VRRP child) running now? Then a restart of this unit must not change who the master is.
+fn keepalived_running() -> bool {
+    pid_alive(KEEPALIVED_PID) && pid_alive(resolve_pid(KEEPALIVED_VRRP_PID, &VRRP_PID_FALLBACKS))
+}
+
 /// Install the pre-keepalived parts: sysctls, the egress filter, the guard (closed). Run before keepalived starts.
+///
+/// A restart of this unit while keepalived keeps running (a package update restarts the services of the ACTIVE router too) leaves
+/// the member as it was: the `master` set is put back with the new rules and the gate's `want` is not touched. Only a unit that
+/// starts without keepalived (boot, crash, `kill -9` of everything) starts as BACKUP with the gate closed.
 pub fn prepare(p: &Params) -> Result<(), String> {
     for (k, v) in member_sysctls(&p.base_dev) {
         let path = format!("/proc/sys/{k}");
@@ -510,6 +556,16 @@ pub fn prepare(p: &Params) -> Result<(), String> {
             return Err(format!("failed: {}", c.join(" ")));
         }
     }
+    let alive = keepalived_running();
+    let keep = if alive {
+        std::process::Command::new("nft")
+            .args(["list", "set", "inet", GUARD_TABLE, "master"])
+            .output()
+            .map(|o| parse_master_elements(&String::from_utf8_lossy(&o.stdout)))
+            .unwrap_or_default()
+    } else {
+        vec![]
+    };
     let mut child = std::process::Command::new("nft")
         .args(["-f", "-"])
         .stdin(std::process::Stdio::piped())
@@ -521,14 +577,18 @@ pub fn prepare(p: &Params) -> Result<(), String> {
             .stdin
             .take()
             .unwrap()
-            .write_all(guard_nft(p.vrid).as_bytes())
+            .write_all(guard_nft_keeping(p.vrid, &keep).as_bytes())
             .map_err(|e| e.to_string())?;
     }
     if !child.wait().map_err(|e| e.to_string())?.success() {
         return Err("nft guard table failed".into());
     }
-    // a (re)started identity unit starts as BACKUP: a `want=1` left in /run by the previous life (kill -9, a crash) must not let
-    // the gate open next to a peer that has taken over since (bench idx 28: the restarted member opened "own" 4 s after start)
+    if alive {
+        return Ok(());
+    }
+    // a (re)started identity unit without keepalived starts as BACKUP: a `want=1` left in /run by the previous life (kill -9, a
+    // crash) must not let the gate open next to a peer that has taken over since (bench idx 28: the restarted member opened "own"
+    // 4 s after start)
     close_gate();
     Ok(())
 }
@@ -860,6 +920,26 @@ mod tests {
             n.contains("--restart-first"),
             "a changed MAC restarts the client"
         );
+    }
+
+    #[test]
+    fn a_restart_of_the_unit_on_the_master_puts_the_master_set_back() {
+        let l = "table inet patronus_ha_guard {\n\tset master {\n\t\ttype ifname\n\t\telements = { \"hav4_51\", \"hav6_51\" }\n\t}\n}\n";
+        assert_eq!(parse_master_elements(l), vec!["hav4_51", "hav6_51"]);
+        let empty = "table inet patronus_ha_guard {\n\tset master {\n\t\ttype ifname\n\t}\n}\n";
+        assert!(parse_master_elements(empty).is_empty());
+        assert!(parse_master_elements("").is_empty());
+        let keep = vec!["a_1".to_string(), "b_2".to_string()];
+        let g = guard_nft_keeping(51, &keep);
+        assert!(g.starts_with(&guard_nft(51)), "same rules as a fresh start");
+        assert!(g.ends_with("add element inet patronus_ha_guard master { \"a_1\", \"b_2\" }\n"));
+        assert_eq!(
+            guard_nft_keeping(51, &[]),
+            guard_nft(51),
+            "a backup starts closed"
+        );
+        // nothing that is not an interface name is ever put into the ruleset
+        assert!(parse_master_elements("elements = { \"x; flush ruleset\" }").is_empty());
     }
 
     #[test]

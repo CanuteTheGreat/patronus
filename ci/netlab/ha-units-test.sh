@@ -11,6 +11,7 @@
 #   4. the web UI's account cannot read the gate secret or the identity conf (files are root:patronus-ha, 0640, in a 0750 directory)
 #   5. no_new_privs where the init supports it (systemd always; OpenRC's supervise-daemon from 0.52, the version is printed)
 #   6. the service stops cleanly under the init
+#   7. a restart of the identity unit while keepalived runs (an update on the active router) keeps the guard set and the gate's want
 set -euo pipefail
 INIT=${1:?usage: ha-units-test.sh openrc|systemd}
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -160,6 +161,38 @@ done
 ok "patronus (the web UI) cannot read the gate secret or the identity conf"
 su -s /bin/sh patronus-ha -c 'cat /etc/patronus-ha/gate.secret' >/dev/null 2>&1 || fail "patronus-ha cannot read its own secret"
 ok "patronus-ha can"
+
+echo "=== 3b. an update restarts the identity unit on the ACTIVE router: it must stay the master"
+# keepalived is not part of this test: two sleeping processes with its pid files stand in for "keepalived is running"
+sleep 600 & KA_MAIN=$!
+sleep 600 & KA_VRRP=$!
+echo "$KA_MAIN" >/run/keepalived.pid
+echo "$KA_VRRP" >/run/keepalived_vrrp.pid
+nft add element inet patronus_ha_guard master '{ "hav4_51", "hav6_51" }'
+printf '1\n' >/run/patronus-ha/gate/want
+svc_stop patronus-ha-identity >/dev/null 2>&1 || fail "the identity unit did not stop for the restart"
+wait_for "the old identity process to be gone" 10 bash -c '! pgrep -f "^/usr/bin/patronus ha-identity run"'
+svc_start patronus-ha-identity >/dev/null 2>&1 || fail "the identity unit did not start again"
+wait_for "the identity unit to be back" 20 pgrep -f "^/usr/bin/patronus ha-identity run"
+# the guard is rebuilt by the new life of the unit: wait until the table was replaced and has its rules again
+wait_for "the guard table" 10 nft list chain inet patronus_ha_guard pre
+sleep 1
+sets=$(nft list set inet patronus_ha_guard master)
+[[ $sets == *hav4_51* && $sets == *hav6_51* ]] || { echo "$sets"; fail "the restart emptied the guard set of the active router"; }
+[[ $(cat /run/patronus-ha/gate/want) == 1 ]] || fail "the restart took the gate's want away from the active router"
+ok "restarted while keepalived runs: the guard set and the gate's want=1 are kept"
+# and a unit that starts WITHOUT keepalived (boot, crash, kill -9 of everything) starts as BACKUP, closed
+svc_stop patronus-ha-identity >/dev/null 2>&1 || fail "the identity unit did not stop"
+wait_for "the old identity process to be gone" 10 bash -c '! pgrep -f "^/usr/bin/patronus ha-identity run"'
+kill "$KA_MAIN" "$KA_VRRP" 2>/dev/null || true
+wait "$KA_MAIN" "$KA_VRRP" 2>/dev/null || true
+svc_start patronus-ha-identity >/dev/null 2>&1 || fail "the identity unit did not start"
+wait_for "the identity unit to be back" 20 pgrep -f "^/usr/bin/patronus ha-identity run"
+wait_for "the want file to be closed" 10 test "$(cat /run/patronus-ha/gate/want)" = 0
+sets=$(nft list set inet patronus_ha_guard master)
+[[ $sets != *hav4_51* ]] || { echo "$sets"; fail "a unit that starts without keepalived kept the master set"; }
+ok "started without keepalived: BACKUP, set empty, want=0"
+rm -f /run/keepalived.pid /run/keepalived_vrrp.pid
 
 echo "=== 4. stop under $INIT"
 svc_stop patronus-ha-link >/dev/null 2>&1 || fail "the sync unit did not stop under $INIT"
