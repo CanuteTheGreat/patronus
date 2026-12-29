@@ -485,6 +485,19 @@ cmd_status() {
     [ -f "$OUT/last-boot" ] && echo "last boot: $(cat "$OUT/last-boot")"
     tail -n 5 "$D/events.log" 2>/dev/null
 }
+cmd_table() { # per package: installed, available, changes, needs (the one text for `patronus update` and the web page)
+    [ -f "$OUT/plan.json" ] || { echo "No package check has been made yet."; return 0; }
+    sed 's/.*"packages":\[//; s/\]}$//; s/},{/}\n{/g' "$OUT/plan.json" | awk '
+        function f(k,   m) { if (match($0, "\"" k "\":\"[^\"]*\"")) { m = substr($0, RSTART + length(k) + 4, RLENGTH - length(k) - 5); return m } return "" }
+        NF == 0 { next }
+        { act = f("action"); a = f("package"); iv = f("installed"); av = f("available"); ch = f("changes"); nd = f("needs")
+          if (act == "same") { printf "%s\n  installed %s, up to date\n", a, iv; next }
+          if (act == "older") { printf "%s\n  installed %s, the source offers %s: refused (older)\n", a, iv, av; next }
+          if (act == "missing") { printf "%s\n  installed %s, not offered by the source: kept\n", a, (iv == "" ? "-" : iv); next }
+          printf "%s\n  installed %s, available %s\n", a, (iv == "" ? "-" : iv), av
+          if (ch != "") printf "  changes: %s\n", ch
+          printf "  needs: %s\n", (nd == "restart" ? "a restart of the router" : "only a restart of its service, no reboot") }'
+}
 cmd_list() { # installed packages and versions (the base list plus the current generation)
     cat "$BASEDB/base-installed" "$D/gen/$(cur)/installed" 2>/dev/null | awk '{ v[$1] = $2 " " $3 } END { for (k in v) print k, v[k] }' | sort
 }
@@ -495,6 +508,7 @@ case "${1:-}" in
             [ "${1:-}" = --now ] && [ -f "$D/trial" ] && { event "restarting"; ${PKG_REBOOT:-reboot}; }; exit $rc ;;
     status) shift; cmd_status "$@" ;;
     list) cmd_list ;;
+    table) cmd_table ;;
     mount) cmd_mount ;;
     confirm) cmd_confirm ;;
     verify) cmd_verify ;;
