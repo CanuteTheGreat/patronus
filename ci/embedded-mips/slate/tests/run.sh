@@ -49,6 +49,7 @@ t "wifi-follow carries the management-address failover (typed keys in board.sh)"
 # 1c. package-managed accounts (shared with the AX1800 tier)
 t "accounts-sync (package-managed accounts)" sh "$D/../../embedded-common/tests/accounts-sync.sh"
 t "updater (pick vectors shared with Rust, publisher, signatures, install, power cuts, NOR informational)" sh "$D/../../embedded-common/tests/update-test.sh"
+t "package updater (gpkg + signed index, two sources, layers, generations, trial, power cuts)" sh "$D/../../embedded-common/tests/pkg-test.sh"
 t "health supervisor (restart, snapshot, reboot backoff, loop breaker)" sh "$D/../../embedded-common/tests/health-test.sh"
 t "login message / issue generator (live facts, nothing baked, banner text)" sh "$D/../../embedded-common/tests/motd-test.sh"
 t "rustinion agent bootstrap (pinned fetch, token enrollment)" bash "$D/../../embedded-common/tests/rustinion-agent-test.sh"

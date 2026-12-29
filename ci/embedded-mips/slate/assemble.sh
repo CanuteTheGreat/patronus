@@ -206,6 +206,8 @@ LOG_INIT=openrc; [ -z "${SYSTEMD_TREE:-}" ] || LOG_INIT=systemd
 sh "$HERE/../../embedded-common/install-boot-logs" "$R" "$LOG_INIT"
 sh "$HERE/../../embedded-common/install-health" "$R" "$LOG_INIT"
 sh "$HERE/../../embedded-common/install-update" "$R" "$LOG_INIT"
+# package updates: not on the 16 MiB NOR tier (no gpgv, no room for a layer: docs 14.6)
+[ -n "${NOR_PROFILE:-}" ] || sh "$HERE/../../embedded-common/install-pkg" "$R" ar750s mips-unknown-linux-musl "ar750s-$LOG_INIT"
 sh "$HERE/../../embedded-common/install-motd" "$R" "$LOG_INIT"
 sh "$HERE/../../embedded-common/install-rustinion" "$R" "$LOG_INIT"
 # busybox applet links for every applet the image has no real tool for (ash runs what PATH finds:
