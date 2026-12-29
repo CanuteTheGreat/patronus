@@ -61,7 +61,7 @@ def define(args):
         m.fw.wait_for_unit(P["svc"], 300)
         payload.deploy(m, m.fw, args)     # base_disk + payload_dir: the changed binaries on the installed daily image, as an update puts them
         payload.needs(m, args, "4cc277668", "pfSense/OPNsense config.xml import")
-        payload.needs(m, args, "8377213d3", "OPNsense forward without an external port")
+        payload.needs(m, args, "91572dad2", "OPNsense forward without an external port")
         m.fw.wait_until_succeeds(f"timeout 3 bash -c ': </dev/tcp/127.0.0.1/{P['port']}'", 120, 3)
         m.check(f"{P['svc']}-active", True, m.fw.init.name)
 
