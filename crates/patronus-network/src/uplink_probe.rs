@@ -510,6 +510,11 @@ mod tests {
         let rtt = tcp_connect("", addr).await.unwrap();
         assert!((0.0..3000.0).contains(&rtt));
         drop(l);
+        // A port that is bound but does not listen refuses every connection. The port of the dropped listener is no use here:
+        // a parallel test can get the same number a moment later, and the connection succeeds.
+        let closed = tokio::net::TcpSocket::new_v4().unwrap();
+        closed.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = closed.local_addr().unwrap();
         assert!(tcp_connect("", addr).await.unwrap_err().contains("connect"));
     }
 
