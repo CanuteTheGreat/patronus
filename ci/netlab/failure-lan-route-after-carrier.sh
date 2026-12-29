@@ -68,6 +68,10 @@ grep -E "dhcpcd|interfaces" "$NL_OUT" | grep -v INFO || true
 nl_ok "boot: patronus apply"
 # an interface edit: another apply that changes what the system dhcpcd must ignore
 nl_apply "$DB" || { cat "$NL_OUT"; nl_fail "second apply failed"; }
+# The apply deletes and re-adds the LAN address (see the interfaces line above), so for a moment the connected route and the neighbour
+# entry are being rebuilt; one ping sent 0.3 s after the apply (run 65393: "ping 198.51.100.10 from the LAN failed") can hit that moment.
+# Wait for the first answer instead of sending one packet; if the route never comes back, nl_expect_online still fails with its own message.
+nl_wait 15 C ping -c1 -W1 "$NL_WWW" || true
 nl_expect_online
 
 # the WAN carrier event: the upstream cable is pulled and put back
