@@ -2356,3 +2356,30 @@ changed; full disk refused before the first download; downgrade refused; an inde
 -> refused; mirror with a wrong signature -> refused; main with a wrong signature -> mirror used; a lane for another CHOST refused; a power cut at every step (index,
 download, verify, unpack, generation, mount, restart, health, current, kernel, trial), each followed by a boot and a rerun; a real overlayfs mount in a user
 namespace (new file seen, dropped file gone, base files never written, remount at the next start). Both under dash/mawk and busybox sh/awk.
+
+### 14.5 Surfaces
+
+`patronus-update packages [check|install [--now]]` and `patronus-update status` print the same text as the web page's package table (both call
+`patronus-pkg table`, which reads `/var/lib/patronus/pkg/plan.json`): per package the installed and the available version, what changes, and what it needs
+("only a restart of its service, no reboot" or "a restart of the router"). The installed list is `patronus-pkg list`. A whole-image update stays
+`patronus-update install`.
+
+### 14.6 The 16 MiB NOR variant (GL-AR750S NOR-only build): not offered, and the page says so
+
+Measured/declared limits: no second root (the NOR holds one 11.8 MiB root and 1 MiB of settings), `gpgv` (1.4 MB) does not fit, 448 KiB free in the root.
+A package path without signature checking is not acceptable, and without a second slot there is no way back for a package. So this variant keeps whole
+signed images through the image updater (`patronus-update`, which is informational-only there) and `patronus-pkg` is not installed (`assemble.sh` skips
+it under `NOR_PROFILE`; `check-rootfs.sh` insists on its absence). The web page shows: "Package updates are not available on this device (16 MiB flash:
+no room for a second system or for the signature check). Use a signed whole image."
+
+### 14.7 Migration from an image without the package layout
+
+The package layout is part of the image (`/usr/sbin/patronus-pkg`, key, `pkg.conf`, base list). A device on the present image takes ONE last ordinary signed
+whole-image update (the `patronus-update`/`patronus-flash` path with its trial and guard, settings on `/data` kept); after its first boot the package
+path is active. Package updates are refused until then (the tool is not there).
+
+### 14.8 Board lanes in the binhost
+
+`arm64/ax1800` and `mips/ar750s` (musl, `BINPKG_COMPRESS=xz`: the boards have xz, no zstd), published like the present lanes at
+`binhost.errant.solutions/<arch>/<board>` with the mirror release `<arch>-<board>`. Private packages and RESTRICT=bindist stay out of the public bucket.
+Status of the lane build itself is in `result.md` of the run that wrote this section.
