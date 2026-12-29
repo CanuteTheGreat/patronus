@@ -5,6 +5,8 @@ use colored::Colorize;
 use std::path::PathBuf;
 
 mod commands;
+#[cfg(test)]
+mod surface_tests;
 #[cfg(feature = "gitops")]
 use commands::gitops;
 use commands::{

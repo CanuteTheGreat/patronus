@@ -1,0 +1,5648 @@
+=== patronus hidden=false aliases=[]
+Patronus - firewall and router (full, embedded and container tiers)
+
+Usage: patronus [OPTIONS] <COMMAND>
+
+Commands:
+  logs             Read the previous boot's embedded system, service, and kernel log checkpoint
+  apply            Apply the whole stored configuration to the system, in dependency order: sysctl -> interfaces/VLANs -> routes -> firewall/NAT -> services. Seeds the safe default ruleset on first boot. This is what the boot unit runs
+  doctor           Check the setup: roles, links, addresses, dhcpcd.conf, DHCP server, DNS, firewall, web UI. PASS or FAIL per item with the exact fix; exits 1 when something fails
+  nic-identity     Device names pinned to the NICs' permanent MACs: the boot-time restore that gives a NIC on another PCI slot its name back, status, manual pin / unpin
+  offload          NIC offload tunables (checksum, TSO, GSO, GRO, LRO, VLAN offload; ethtool -K): what a card offers, set / unset a feature per interface, apply the stored settings
+  import-xml       Import a pfSense or OPNsense config.xml (dry run unless --apply or --stage)
+  import-pfsense   Import a pfSense config.xml (same as `import-xml --flavor pfsense`)
+  import-opnsense  Import an OPNsense config.xml (same as `import-xml --flavor opnsense`)
+  import-uci       
+  wifi-chan        Automatic Wi-Fi channel choice (USE=wifi-ap): the per-network service, a manual re-check, and the channel of every network with the reason
+  ztp              Zero-touch provisioning: fetch the configuration named in the [provisioning] section of patronus.toml (url, optional passphrase_file for an encrypted bundle), import it and apply it. Runs once (a marker is kept in the store); --force repeats it
+  applyd           Root apply broker for patronus-web (runs one named applier on request over a unix socket; see patronus_network::applyd) and the periodic dynamic DNS refresh
+  relay            Inbound access through a relay host when a WAN has no public address (CGNAT backup line): settings, the relay host's config, live status (docs/INBOUND-RELAY.md)
+  ipdb             DB-IP lite country + ASN databases for the traffic insight (the monthly update job runs `patronus ipdb update`)
+  update           Updates: track and policy, status, check, apply (`patronus update` = status)
+  autoupdate       Automatic updates of a full router (the hourly timer calls `run`; the engine decides)
+  config           Configuration history
+  gitops           GitOps: apply the firewall/NAT/interface/route resources kept in a git repository ([gitops] in patronus.toml; USE=gitops)
+  plugin           Signed plugins: make keys and bundles, check a bundle (USE=plugins)
+  ap-wifi          Access-point Wi-Fi of a router-tier unit (/etc/patronus/ap.env) as a declarative document: export it, plan a change, apply it (radios restart and are verified, rolled back on failure)
+  users            Web UI accounts (recovery on the box: lost second factor)
+  init             Initialize a new Patronus deployment
+  site             Manage sites
+  tunnel           Manage tunnels
+  policy           Manage routing policies
+  guest            Guest network: an isolated VLAN/Wi-Fi network for visitors (USE=guest)
+  cron             Cron jobs: scheduled commands, written to /etc/cron.d/patronus-jobs
+  kea-ddns         Kea DDNS (USE=kea-ddns)
+  udp-relay        UDP broadcast relay (USE=udp-relay)
+  edge             SD-WAN edge agent (join the overlay of a Patronus SD-WAN dashboard)
+  ha-fence         HA WAN self-fencing controller (USE=ha)
+  ha-gate          HA v2 WAN gate runtime (USE=ha, off unless ha.v2)
+  ha-link          HA v2 lease sync service (USE=ha, off unless ha.v2)
+  ha-identity      HA v2 shared LAN identity pieces (USE=ha, off unless ha.v2)
+  ha-sync          HA configuration sync and passive standby, headless (USE=ha)
+  cert             Certificates: own CAs, issue, export, revoke, expiry check
+  bgp              BGP routing management
+  web              Start the web management interface (what patronus-web.service's ExecStart actually invokes)
+  firewall         Manage nftables firewall rules (what patronus-firewall.service's ExecStart/ExecStop actually invoke)
+  captive-portal   Guest WiFi captive portal
+  status           Show system status
+  daemon           Start the control plane daemon
+  deploy           Put a configuration export into force (like `config import`: replaces and applies, undone if it does not apply)
+  validate         Check that a file is a Patronus configuration export that would import (writes nothing)
+  metrics          Show metrics and statistics
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+  -c, --config <CONFIG>
+          Configuration file path
+          
+          [default: /etc/patronus/config.yaml]
+
+  -v, --verbose
+          Enable verbose output
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus logs hidden=false aliases=[]
+Read the previous boot's embedded system, service, and kernel log checkpoint
+
+Usage: patronus logs [OPTIONS] --previous-boot
+
+Options:
+      --previous-boot
+          Read the previous boot instead of the live log
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus apply hidden=false aliases=[]
+Apply the whole stored configuration to the system, in dependency order: sysctl -> interfaces/VLANs -> routes -> firewall/NAT -> services. Seeds the safe default ruleset on first boot. This is what the boot unit runs
+
+Usage: patronus apply [OPTIONS]
+
+Options:
+      --bootstrap <BOOTSTRAP>
+          Bootstrap file with [network] wan_interface/lan_interface [default: $PATRONUS_BOOTSTRAP or /etc/patronus/patronus.toml]
+
+      --phase <PHASES>
+          Only these phases (sysctl, interfaces, routes, firewall, services)
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --dry-run
+          Print what would be applied (nft script, sysctls, ...) and change nothing
+
+  -h, --help
+          Print help
+
+=== patronus doctor hidden=false aliases=[]
+Check the setup: roles, links, addresses, dhcpcd.conf, DHCP server, DNS, firewall, web UI. PASS or FAIL per item with the exact fix; exits 1 when something fails
+
+Usage: patronus doctor [OPTIONS]
+
+Options:
+      --repair
+          Run the boot pass again (the same healing) before checking
+
+      --bundle
+          Write the support bundle (tar.gz under /root, secrets redacted) and print its path
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --json
+          Machine-readable result
+
+  -h, --help
+          Print help
+
+=== patronus nic-identity hidden=false aliases=[]
+Device names pinned to the NICs' permanent MACs: the boot-time restore that gives a NIC on another PCI slot its name back, status, manual pin / unpin
+
+Usage: patronus nic-identity [OPTIONS] <COMMAND>
+
+Commands:
+  restore  Give every pinned NIC its pinned name back and record new NICs. `--boot` (the boot unit, before the network is configured) may take links down to rename them
+  status   Pins, NICs present, the live check and the last boot report
+  pin      Pin NAME to the NIC that carries it now
+  unpin    Drop the pin of NAME
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus nic-identity restore hidden=false aliases=[]
+Give every pinned NIC its pinned name back and record new NICs. `--boot` (the boot unit, before the network is configured) may take links down to rename them
+
+Usage: patronus nic-identity restore [OPTIONS]
+
+Options:
+      --boot
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus nic-identity status hidden=false aliases=[]
+Pins, NICs present, the live check and the last boot report
+
+Usage: patronus nic-identity status [OPTIONS]
+
+Options:
+      --json
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus nic-identity pin hidden=false aliases=[]
+Pin NAME to the NIC that carries it now
+
+Usage: patronus nic-identity pin [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          
+
+Options:
+      --replace
+          Adopt a different NIC for a name that is already pinned (a replaced card)
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus nic-identity unpin hidden=false aliases=[]
+Drop the pin of NAME
+
+Usage: patronus nic-identity unpin [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus nic-identity help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus nic-identity help [COMMAND]
+
+Commands:
+  restore  Give every pinned NIC its pinned name back and record new NICs. `--boot` (the boot unit, before the network is configured) may take links down to rename them
+  status   Pins, NICs present, the live check and the last boot report
+  pin      Pin NAME to the NIC that carries it now
+  unpin    Drop the pin of NAME
+  help     Print this message or the help of the given subcommand(s)
+
+=== patronus nic-identity help restore hidden=false aliases=[]
+Give every pinned NIC its pinned name back and record new NICs. `--boot` (the boot unit, before the network is configured) may take links down to rename them
+
+Usage: patronus nic-identity help restore
+
+=== patronus nic-identity help status hidden=false aliases=[]
+Pins, NICs present, the live check and the last boot report
+
+Usage: patronus nic-identity help status
+
+=== patronus nic-identity help pin hidden=false aliases=[]
+Pin NAME to the NIC that carries it now
+
+Usage: patronus nic-identity help pin
+
+=== patronus nic-identity help unpin hidden=false aliases=[]
+Drop the pin of NAME
+
+Usage: patronus nic-identity help unpin
+
+=== patronus nic-identity help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus nic-identity help help
+
+=== patronus offload hidden=false aliases=[]
+NIC offload tunables (checksum, TSO, GSO, GRO, LRO, VLAN offload; ethtool -K): what a card offers, set / unset a feature per interface, apply the stored settings
+
+Usage: patronus offload [OPTIONS] <COMMAND>
+
+Commands:
+  show   Features of every NIC (or DEVICE): state now, changeable or fixed, what is set
+  set    Save and apply: INTERFACE is a device (enp0s3) or a role (@wan, @lan); FEATURE one of rx tx sg tso gso gro lro rxvlan txvlan rxhash; STATE on or off
+  unset  Stop managing a feature (the card keeps its present state until the next boot)
+  apply  Make the kernel match the stored settings (the boot does this too)
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus offload show hidden=false aliases=[]
+Features of every NIC (or DEVICE): state now, changeable or fixed, what is set
+
+Usage: patronus offload show [OPTIONS] [DEVICE]
+
+Arguments:
+  [DEVICE]
+          
+
+Options:
+      --json
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus offload set hidden=false aliases=[]
+Save and apply: INTERFACE is a device (enp0s3) or a role (@wan, @lan); FEATURE one of rx tx sg tso gso gro lro rxvlan txvlan rxhash; STATE on or off
+
+Usage: patronus offload set [OPTIONS] <INTERFACE> <FEATURE> <STATE>
+
+Arguments:
+  <INTERFACE>
+          
+
+  <FEATURE>
+          
+
+  <STATE>
+          
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus offload unset hidden=false aliases=[]
+Stop managing a feature (the card keeps its present state until the next boot)
+
+Usage: patronus offload unset [OPTIONS] <INTERFACE> <FEATURE>
+
+Arguments:
+  <INTERFACE>
+          
+
+  <FEATURE>
+          
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus offload apply hidden=false aliases=[]
+Make the kernel match the stored settings (the boot does this too)
+
+Usage: patronus offload apply [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus offload help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus offload help [COMMAND]
+
+Commands:
+  show   Features of every NIC (or DEVICE): state now, changeable or fixed, what is set
+  set    Save and apply: INTERFACE is a device (enp0s3) or a role (@wan, @lan); FEATURE one of rx tx sg tso gso gro lro rxvlan txvlan rxhash; STATE on or off
+  unset  Stop managing a feature (the card keeps its present state until the next boot)
+  apply  Make the kernel match the stored settings (the boot does this too)
+  help   Print this message or the help of the given subcommand(s)
+
+=== patronus offload help show hidden=false aliases=[]
+Features of every NIC (or DEVICE): state now, changeable or fixed, what is set
+
+Usage: patronus offload help show
+
+=== patronus offload help set hidden=false aliases=[]
+Save and apply: INTERFACE is a device (enp0s3) or a role (@wan, @lan); FEATURE one of rx tx sg tso gso gro lro rxvlan txvlan rxhash; STATE on or off
+
+Usage: patronus offload help set
+
+=== patronus offload help unset hidden=false aliases=[]
+Stop managing a feature (the card keeps its present state until the next boot)
+
+Usage: patronus offload help unset
+
+=== patronus offload help apply hidden=false aliases=[]
+Make the kernel match the stored settings (the boot does this too)
+
+Usage: patronus offload help apply
+
+=== patronus offload help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus offload help help
+
+=== patronus import-xml hidden=false aliases=[]
+Import a pfSense or OPNsense config.xml (dry run unless --apply or --stage)
+
+Usage: patronus import-xml [OPTIONS] <INPUT>
+
+Arguments:
+  <INPUT>
+          The config.xml export (at most 16 MiB; no DTD or entities are accepted)
+
+Options:
+      --flavor <FLAVOR>
+          Product of the file (auto reads it from the root element)
+          
+          [default: auto]
+
+      --map <SOURCE=DEVICE>
+          Logical name (`wan`, `opt1`) or physical device (`em0`) -> Patronus device, repeatable (`--map wan=enp0s2 --map lan=enp0s3`)
+
+      --apply
+          Write the store and apply it as a new configuration generation (default: dry run)
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --stage
+          Only write the store (review with `patronus apply --dry-run`)
+
+      --confirm-in <SECONDS>
+          With --apply: revert by itself unless confirmed within N seconds (commit-confirmed)
+
+  -h, --help
+          Print help
+
+=== patronus import-pfsense hidden=false aliases=[]
+Import a pfSense config.xml (same as `import-xml --flavor pfsense`)
+
+Usage: patronus import-pfsense [OPTIONS] <INPUT>
+
+Arguments:
+  <INPUT>
+          The config.xml export (at most 16 MiB; no DTD or entities are accepted)
+
+Options:
+      --map <SOURCE=DEVICE>
+          Logical name (`wan`, `opt1`) or physical device (`em0`) -> Patronus device, repeatable (`--map wan=enp0s2 --map lan=enp0s3`)
+
+      --apply
+          Write the store and apply it as a new configuration generation (default: dry run)
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --stage
+          Only write the store (review with `patronus apply --dry-run`)
+
+      --confirm-in <SECONDS>
+          With --apply: revert by itself unless confirmed within N seconds (commit-confirmed)
+
+  -h, --help
+          Print help
+
+=== patronus import-opnsense hidden=false aliases=[]
+Import an OPNsense config.xml (same as `import-xml --flavor opnsense`)
+
+Usage: patronus import-opnsense [OPTIONS] <INPUT>
+
+Arguments:
+  <INPUT>
+          The config.xml export (at most 16 MiB; no DTD or entities are accepted)
+
+Options:
+      --map <SOURCE=DEVICE>
+          Logical name (`wan`, `opt1`) or physical device (`em0`) -> Patronus device, repeatable (`--map wan=enp0s2 --map lan=enp0s3`)
+
+      --apply
+          Write the store and apply it as a new configuration generation (default: dry run)
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --stage
+          Only write the store (review with `patronus apply --dry-run`)
+
+      --confirm-in <SECONDS>
+          With --apply: revert by itself unless confirmed within N seconds (commit-confirmed)
+
+  -h, --help
+          Print help
+
+=== patronus import-uci hidden=false aliases=[]
+Usage: patronus import-uci [OPTIONS] [INPUT]
+
+Arguments:
+  [INPUT]
+          Tarball (.tar.gz) or directory (omit with --ssh)
+
+Options:
+      --ssh <USER@HOST[:PORT]>
+          Read the configuration straight from the running OpenWrt router over ssh (`root@192.0.2.1` or `root@192.0.2.1:2222`); keys never touch a file outside a 0700 scratch dir
+
+      --dry-run
+          Print what would be written and write nothing
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --map <UCI=DEVICE>
+          UCI interface (or wifi-iface section) -> Patronus device, repeatable (`--map lan=br-lan --map wwan=wl24-sta`)
+
+      --ddns-disabled
+          Import dynamic-DNS clients switched OFF (a rehearsal on a test box must not publish its addresses under the live router's names); switch them on at cutover
+
+  -h, --help
+          Print help
+
+=== patronus update-settings hidden=true aliases=[]
+The update settings as KEY=VALUE lines, for the small routers' updater script (read only)
+
+Usage: patronus update-settings [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus wifi-event hidden=true aliases=[]
+Called by hostapd (through `hostapd_cli -a`) when a station joins with a Patronus key id: a pending Wi-Fi device learns its MAC (USE=wifi-ap)
+
+Usage: patronus wifi-event [OPTIONS] <IFACE> <MAC> <KEYID>
+
+Arguments:
+  <IFACE>
+          hostapd interface
+
+  <MAC>
+          station MAC
+
+  <KEYID>
+          `dev-<id>`
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus l2-nudge hidden=true aliases=[]
+Called by `ap-event` when a station is authorised on this access point: tells it where the gateway is (a unicast ARP reply / neighbour advertisement, to that station only) so a roam does not stall on its 1 s ARP retry
+
+Usage: patronus l2-nudge [OPTIONS] --iface <IFACE> --station <STATION>
+
+Options:
+      --iface <IFACE>
+          bridge the station is behind (br-lan)
+
+      --station <STATION>
+          the station's MAC
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --station-ip <STATION_IP>
+          the station's IPv4 address, when known
+
+      --gw-ip <GW_IP>
+          
+
+      --gw-mac <GW_MAC>
+          
+
+      --router6 <ROUTER6>
+          the router's link-local IPv6 address
+
+      --router6-mac <ROUTER6_MAC>
+          
+
+  -h, --help
+          Print help
+
+=== patronus wifi-chan hidden=false aliases=[]
+Automatic Wi-Fi channel choice (USE=wifi-ap): the per-network service, a manual re-check, and the channel of every network with the reason
+
+Usage: patronus wifi-chan [OPTIONS] <COMMAND>
+
+Commands:
+  run      The service of one network: nightly re-check and "re-check now" requests
+  recheck  One re-check now (samples, hysteresis, channel switch)
+  status   The channel of every network and the last decisions
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus wifi-chan run hidden=false aliases=[]
+The service of one network: nightly re-check and "re-check now" requests
+
+Usage: patronus wifi-chan run [OPTIONS] <NETWORK>
+
+Arguments:
+  <NETWORK>
+          Wi-Fi network name
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus wifi-chan recheck hidden=false aliases=[]
+One re-check now (samples, hysteresis, channel switch)
+
+Usage: patronus wifi-chan recheck [OPTIONS] <NETWORK>
+
+Arguments:
+  <NETWORK>
+          Wi-Fi network name
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus wifi-chan status hidden=false aliases=[]
+The channel of every network and the last decisions
+
+Usage: patronus wifi-chan status [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus wifi-chan help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus wifi-chan help [COMMAND]
+
+Commands:
+  run      The service of one network: nightly re-check and "re-check now" requests
+  recheck  One re-check now (samples, hysteresis, channel switch)
+  status   The channel of every network and the last decisions
+  help     Print this message or the help of the given subcommand(s)
+
+=== patronus wifi-chan help run hidden=false aliases=[]
+The service of one network: nightly re-check and "re-check now" requests
+
+Usage: patronus wifi-chan help run
+
+=== patronus wifi-chan help recheck hidden=false aliases=[]
+One re-check now (samples, hysteresis, channel switch)
+
+Usage: patronus wifi-chan help recheck
+
+=== patronus wifi-chan help status hidden=false aliases=[]
+The channel of every network and the last decisions
+
+Usage: patronus wifi-chan help status
+
+=== patronus wifi-chan help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus wifi-chan help help
+
+=== patronus ztp hidden=false aliases=[]
+Zero-touch provisioning: fetch the configuration named in the [provisioning] section of patronus.toml (url, optional passphrase_file for an encrypted bundle), import it and apply it. Runs once (a marker is kept in the store); --force repeats it
+
+Usage: patronus ztp [OPTIONS]
+
+Options:
+      --bootstrap <BOOTSTRAP>
+          Bootstrap file [default: $PATRONUS_BOOTSTRAP or /etc/patronus/patronus.toml]
+
+      --force
+          Provision again although it already happened
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus applyd hidden=false aliases=[]
+Root apply broker for patronus-web (runs one named applier on request over a unix socket; see patronus_network::applyd) and the periodic dynamic DNS refresh
+
+Usage: patronus applyd [OPTIONS]
+
+Options:
+      --socket <SOCKET>
+          Socket path [default: $PATRONUS_APPLYD_SOCKET or /run/patronus/applyd.sock]
+
+      --group <GROUP>
+          Group allowed to connect (patronus-web's group)
+          
+          [default: patronus]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus relay hidden=false aliases=[]
+Inbound access through a relay host when a WAN has no public address (CGNAT backup line): settings, the relay host's config, live status (docs/INBOUND-RELAY.md)
+
+Usage: patronus relay [OPTIONS] <COMMAND>
+
+Commands:
+  show         Print the relay settings
+  set          Change relay settings (only the given ones)
+  host-config  Print the relay host's wg-quick configuration (no private key in it)
+  status       Tunnel state, WAN addresses and what dynamic DNS publishes
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus relay show hidden=false aliases=[]
+Print the relay settings
+
+Usage: patronus relay show [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus relay set hidden=false aliases=[]
+Change relay settings (only the given ones)
+
+Usage: patronus relay set [OPTIONS]
+
+Options:
+      --interface <INTERFACE>
+          WireGuard interface carrying the relay tunnel (empty = relay off)
+
+      --public-address <PUBLIC_ADDRESS>
+          The relay's public address(es) clients use (IPv4 and/or IPv6)
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --mode <MODE>
+          fallback (DDNS publishes the relay only while no WAN has a public IPv4) or always
+
+      --forwards <FORWARDS>
+          Public ports of the relay forwarded to the router, e.g. "udp/51820, tcp/443"
+
+      --host-wan-interface <HOST_WAN_INTERFACE>
+          Relay host: its public interface (empty = any)
+
+      --host-tunnel-interface <HOST_TUNNEL_INTERFACE>
+          Relay host: name of the WireGuard interface it creates
+
+  -h, --help
+          Print help
+
+=== patronus relay host-config hidden=false aliases=[]
+Print the relay host's wg-quick configuration (no private key in it)
+
+Usage: patronus relay host-config [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus relay status hidden=false aliases=[]
+Tunnel state, WAN addresses and what dynamic DNS publishes
+
+Usage: patronus relay status [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus relay help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus relay help [COMMAND]
+
+Commands:
+  show         Print the relay settings
+  set          Change relay settings (only the given ones)
+  host-config  Print the relay host's wg-quick configuration (no private key in it)
+  status       Tunnel state, WAN addresses and what dynamic DNS publishes
+  help         Print this message or the help of the given subcommand(s)
+
+=== patronus relay help show hidden=false aliases=[]
+Print the relay settings
+
+Usage: patronus relay help show
+
+=== patronus relay help set hidden=false aliases=[]
+Change relay settings (only the given ones)
+
+Usage: patronus relay help set
+
+=== patronus relay help host-config hidden=false aliases=[]
+Print the relay host's wg-quick configuration (no private key in it)
+
+Usage: patronus relay help host-config
+
+=== patronus relay help status hidden=false aliases=[]
+Tunnel state, WAN addresses and what dynamic DNS publishes
+
+Usage: patronus relay help status
+
+=== patronus relay help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus relay help help
+
+=== patronus ipdb hidden=false aliases=[]
+DB-IP lite country + ASN databases for the traffic insight (the monthly update job runs `patronus ipdb update`)
+
+Usage: patronus ipdb [OPTIONS] <COMMAND>
+
+Commands:
+  update  Download the country and ASN databases when they are due
+  status  Show the files, their age and the last result
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ipdb update hidden=false aliases=[]
+Download the country and ASN databases when they are due
+
+Usage: patronus ipdb update [OPTIONS]
+
+Options:
+      --force
+          Download even if the current files are fresh
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ipdb status hidden=false aliases=[]
+Show the files, their age and the last result
+
+Usage: patronus ipdb status [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ipdb help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus ipdb help [COMMAND]
+
+Commands:
+  update  Download the country and ASN databases when they are due
+  status  Show the files, their age and the last result
+  help    Print this message or the help of the given subcommand(s)
+
+=== patronus ipdb help update hidden=false aliases=[]
+Download the country and ASN databases when they are due
+
+Usage: patronus ipdb help update
+
+=== patronus ipdb help status hidden=false aliases=[]
+Show the files, their age and the last result
+
+Usage: patronus ipdb help status
+
+=== patronus ipdb help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus ipdb help help
+
+=== patronus update hidden=false aliases=[]
+Updates: track and policy, status, check, apply (`patronus update` = status)
+
+Usage: patronus update [OPTIONS] [COMMAND]
+
+Commands:
+  channel    Show (or with options set) the update channel and mirror
+  settings   Track and Updates: what is chosen, what is available, the window and the device's start time
+  tracks     The tracks this machine can follow, each with its newest version and date
+  set        Change the update settings: --track stable|testing|daily, --updates none|in-series|all, --window HH:MM-HH:MM, --restart-in-window yes|no
+  configure  (Re)write Portage's update configuration from the current settings (repos.conf etc.); changes nothing else
+  check      Sync the overlay and list pending updates (background job)
+  apply      Update the Patronus package (or everything: --scope world)
+  status     The last check and the running/last job
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus update channel hidden=false aliases=[]
+Show (or with options set) the update channel and mirror
+
+Usage: patronus update channel [OPTIONS]
+
+Options:
+      --set <SET>
+          stable, testing or daily (development = daily); the same setting as `update set --track`
+
+      --mirror <MIRROR>
+          Overlay mirror (git or rsync URL; "" = the default)
+
+      --binhost <BINHOST>
+          Binary package host URL, or "none"
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus update settings hidden=false aliases=[]
+Track and Updates: what is chosen, what is available, the window and the device's start time
+
+Usage: patronus update settings [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus update tracks hidden=false aliases=[]
+The tracks this machine can follow, each with its newest version and date
+
+Usage: patronus update tracks [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus update set hidden=false aliases=[]
+Change the update settings: --track stable|testing|daily, --updates none|in-series|all, --window HH:MM-HH:MM, --restart-in-window yes|no
+
+Usage: patronus update set [OPTIONS]
+
+Options:
+      --track <TRACK>
+          stable, testing or daily (only a track that is offered)
+
+      --updates <UPDATES>
+          none, in-series or all
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --window <WINDOW>
+          Nightly window (local time), full routers: 03:00-05:00
+
+      --restart-in-window <RESTART_IN_WINDOW>
+          Small routers: allow the restart an update needs inside the window (yes or no)
+
+  -h, --help
+          Print help
+
+=== patronus update configure hidden=false aliases=[]
+(Re)write Portage's update configuration from the current settings (repos.conf etc.); changes nothing else
+
+Usage: patronus update configure [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus update check hidden=false aliases=[]
+Sync the overlay and list pending updates (background job)
+
+Usage: patronus update check [OPTIONS]
+
+Options:
+      --no-sync
+          Do not sync the trees first
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus update apply hidden=false aliases=[]
+Update the Patronus package (or everything: --scope world)
+
+Usage: patronus update apply [OPTIONS]
+
+Options:
+      --scope <SCOPE>
+          [default: patronus]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus update status hidden=false aliases=[]
+The last check and the running/last job
+
+Usage: patronus update status [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus update help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus update help [COMMAND]
+
+Commands:
+  channel    Show (or with options set) the update channel and mirror
+  settings   Track and Updates: what is chosen, what is available, the window and the device's start time
+  tracks     The tracks this machine can follow, each with its newest version and date
+  set        Change the update settings: --track stable|testing|daily, --updates none|in-series|all, --window HH:MM-HH:MM, --restart-in-window yes|no
+  configure  (Re)write Portage's update configuration from the current settings (repos.conf etc.); changes nothing else
+  check      Sync the overlay and list pending updates (background job)
+  apply      Update the Patronus package (or everything: --scope world)
+  status     The last check and the running/last job
+  help       Print this message or the help of the given subcommand(s)
+
+=== patronus update help channel hidden=false aliases=[]
+Show (or with options set) the update channel and mirror
+
+Usage: patronus update help channel
+
+=== patronus update help settings hidden=false aliases=[]
+Track and Updates: what is chosen, what is available, the window and the device's start time
+
+Usage: patronus update help settings
+
+=== patronus update help tracks hidden=false aliases=[]
+The tracks this machine can follow, each with its newest version and date
+
+Usage: patronus update help tracks
+
+=== patronus update help set hidden=false aliases=[]
+Change the update settings: --track stable|testing|daily, --updates none|in-series|all, --window HH:MM-HH:MM, --restart-in-window yes|no
+
+Usage: patronus update help set
+
+=== patronus update help configure hidden=false aliases=[]
+(Re)write Portage's update configuration from the current settings (repos.conf etc.); changes nothing else
+
+Usage: patronus update help configure
+
+=== patronus update help check hidden=false aliases=[]
+Sync the overlay and list pending updates (background job)
+
+Usage: patronus update help check
+
+=== patronus update help apply hidden=false aliases=[]
+Update the Patronus package (or everything: --scope world)
+
+Usage: patronus update help apply
+
+=== patronus update help status hidden=false aliases=[]
+The last check and the running/last job
+
+Usage: patronus update help status
+
+=== patronus update help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus update help help
+
+=== patronus autoupdate hidden=false aliases=[]
+Automatic updates of a full router (the hourly timer calls `run`; the engine decides)
+
+Usage: patronus autoupdate [OPTIONS] <COMMAND>
+
+Commands:
+  run      One trigger: in the window, on the policy's terms, with snapshot, health check and rollback (root)
+  status   The last result, reboot-needed, any interrupted run
+  plan     What a run would do now (nothing is changed or contacted)
+  health   Measure WAN, DNS, DHCP, firewall, VPN and the web page as the updater does
+  recover  First thing at start-up (boot unit, before the Patronus services): finish or undo an update a power cut interrupted, and count the start of a machine whose new version is still on trial (root)
+  confirm  After the Patronus services started: measure a version on trial; healthy confirms it, worse than before the update takes the previous version back (root)
+  ha       HA pair: the peer's operator API key (read its update mark) and the minutes the first node must be healthy
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus autoupdate run hidden=false aliases=[]
+One trigger: in the window, on the policy's terms, with snapshot, health check and rollback (root)
+
+Usage: patronus autoupdate run [OPTIONS]
+
+Options:
+      --now
+          Ignore the window and the once-a-night rule (policy None, holds, locks and HA still apply)
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus autoupdate status hidden=false aliases=[]
+The last result, reboot-needed, any interrupted run
+
+Usage: patronus autoupdate status [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus autoupdate plan hidden=false aliases=[]
+What a run would do now (nothing is changed or contacted)
+
+Usage: patronus autoupdate plan [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus autoupdate health hidden=false aliases=[]
+Measure WAN, DNS, DHCP, firewall, VPN and the web page as the updater does
+
+Usage: patronus autoupdate health [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus autoupdate recover hidden=false aliases=[]
+First thing at start-up (boot unit, before the Patronus services): finish or undo an update a power cut interrupted, and count the start of a machine whose new version is still on trial (root)
+
+Usage: patronus autoupdate recover [OPTIONS]
+
+Options:
+      --boot
+          Early start-up: nothing is restarted or measured
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus autoupdate confirm hidden=false aliases=[]
+After the Patronus services started: measure a version on trial; healthy confirms it, worse than before the update takes the previous version back (root)
+
+Usage: patronus autoupdate confirm [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus autoupdate ha hidden=false aliases=[]
+HA pair: the peer's operator API key (read its update mark) and the minutes the first node must be healthy
+
+Usage: patronus autoupdate ha [OPTIONS]
+
+Options:
+      --peer-key <PEER_KEY>
+          Operator API key made on the OTHER node
+
+      --soak-min <SOAK_MIN>
+          Minutes the first node must have been healthy before the second starts (default 30)
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus autoupdate help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus autoupdate help [COMMAND]
+
+Commands:
+  run      One trigger: in the window, on the policy's terms, with snapshot, health check and rollback (root)
+  status   The last result, reboot-needed, any interrupted run
+  plan     What a run would do now (nothing is changed or contacted)
+  health   Measure WAN, DNS, DHCP, firewall, VPN and the web page as the updater does
+  recover  First thing at start-up (boot unit, before the Patronus services): finish or undo an update a power cut interrupted, and count the start of a machine whose new version is still on trial (root)
+  confirm  After the Patronus services started: measure a version on trial; healthy confirms it, worse than before the update takes the previous version back (root)
+  ha       HA pair: the peer's operator API key (read its update mark) and the minutes the first node must be healthy
+  help     Print this message or the help of the given subcommand(s)
+
+=== patronus autoupdate help run hidden=false aliases=[]
+One trigger: in the window, on the policy's terms, with snapshot, health check and rollback (root)
+
+Usage: patronus autoupdate help run
+
+=== patronus autoupdate help status hidden=false aliases=[]
+The last result, reboot-needed, any interrupted run
+
+Usage: patronus autoupdate help status
+
+=== patronus autoupdate help plan hidden=false aliases=[]
+What a run would do now (nothing is changed or contacted)
+
+Usage: patronus autoupdate help plan
+
+=== patronus autoupdate help health hidden=false aliases=[]
+Measure WAN, DNS, DHCP, firewall, VPN and the web page as the updater does
+
+Usage: patronus autoupdate help health
+
+=== patronus autoupdate help recover hidden=false aliases=[]
+First thing at start-up (boot unit, before the Patronus services): finish or undo an update a power cut interrupted, and count the start of a machine whose new version is still on trial (root)
+
+Usage: patronus autoupdate help recover
+
+=== patronus autoupdate help confirm hidden=false aliases=[]
+After the Patronus services started: measure a version on trial; healthy confirms it, worse than before the update takes the previous version back (root)
+
+Usage: patronus autoupdate help confirm
+
+=== patronus autoupdate help ha hidden=false aliases=[]
+HA pair: the peer's operator API key (read its update mark) and the minutes the first node must be healthy
+
+Usage: patronus autoupdate help ha
+
+=== patronus autoupdate help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus autoupdate help help
+
+=== patronus config hidden=false aliases=[]
+Configuration history
+
+Usage: patronus config [OPTIONS] <COMMAND>
+
+Commands:
+  generations  List configuration generations (newest first): every applied change set, with time, actor, message and the live / boot / pinned markers
+  show         Show one generation (metadata and the declarative file)
+  diff         Diff two generations (ids or `live`): per table / row / field, plus a unified text diff. One argument compares it with live; none compares live with the generation before it. Secrets show as (changed)
+  rollback     Restore a generation and apply it (itself a new generation)
+  pin          Pin a generation: retention never removes it
+  confirm      Keep the change that was applied with --confirm-in
+  revert-now   Go back to the generation before a change applied with --confirm-in, now instead of at the deadline
+  pending      Show the change waiting for confirmation, with the time left
+  export       Write the whole configuration (a backup; `--declarative` for the human-readable, diff-friendly YAML file)
+  import       Replace the configuration with a declarative file or JSON backup, after validating it and showing the diff against live; reverted if it does not apply. A new generation
+  merge        Merge the new package's shipped defaults into /etc/patronus/*.toml (new keys added, your values kept, obsolete keys commented out; backup first, nothing changes if the result is invalid; resolves ._cfg files)
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus config generations hidden=false aliases=["revisions"]
+List configuration generations (newest first): every applied change set, with time, actor, message and the live / boot / pinned markers
+
+Usage: patronus config generations [OPTIONS]
+
+Options:
+      --json
+          Machine-readable output
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus config show hidden=false aliases=[]
+Show one generation (metadata and the declarative file)
+
+Usage: patronus config show [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Generation id (see `patronus config generations`)
+
+Options:
+      --json
+          Print the raw JSON document instead
+
+      --include-secrets
+          Include secrets (VPN keys, PSKs, password hashes)
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus config diff hidden=false aliases=[]
+Diff two generations (ids or `live`): per table / row / field, plus a unified text diff. One argument compares it with live; none compares live with the generation before it. Secrets show as (changed)
+
+Usage: patronus config diff [OPTIONS] [FROM] [TO]
+
+Arguments:
+  [FROM]
+          
+
+  [TO]
+          
+
+Options:
+      --json
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus config rollback hidden=false aliases=[]
+Restore a generation and apply it (itself a new generation)
+
+Usage: patronus config rollback [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Generation id (see `patronus config generations`)
+
+Options:
+      --confirm-in <MINUTES>
+          Apply on trial: revert automatically after N minutes unless `patronus config confirm` runs (needs `patronus applyd`)
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus config pin hidden=false aliases=[]
+Pin a generation: retention never removes it
+
+Usage: patronus config pin [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --unpin
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus config confirm hidden=false aliases=[]
+Keep the change that was applied with --confirm-in
+
+Usage: patronus config confirm [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus config revert-now hidden=false aliases=[]
+Go back to the generation before a change applied with --confirm-in, now instead of at the deadline
+
+Usage: patronus config revert-now [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus config pending hidden=false aliases=[]
+Show the change waiting for confirmation, with the time left
+
+Usage: patronus config pending [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus config export hidden=false aliases=[]
+Write the whole configuration (a backup; `--declarative` for the human-readable, diff-friendly YAML file)
+
+Usage: patronus config export [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Output file (mode 0600) [default: stdout]
+
+      --declarative
+          One stable-ordered YAML file with a version header
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --include-secrets
+          Put secrets in the file too (with --declarative; the JSON backup always has them)
+
+  -h, --help
+          Print help
+
+=== patronus config import hidden=false aliases=[]
+Replace the configuration with a declarative file or JSON backup, after validating it and showing the diff against live; reverted if it does not apply. A new generation
+
+Usage: patronus config import [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          File written by `patronus config export` (YAML or JSON)
+
+Options:
+      --no-apply
+          Only write the store; apply at the next `patronus apply`/boot
+
+      --dry-run
+          Validate and print the diff, change nothing
+
+      --confirm-in <MINUTES>
+          Apply on trial: revert after N minutes unless `config confirm`
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus config merge hidden=false aliases=[]
+Merge the new package's shipped defaults into /etc/patronus/*.toml (new keys added, your values kept, obsolete keys commented out; backup first, nothing changes if the result is invalid; resolves ._cfg files)
+
+Usage: patronus config merge [OPTIONS]
+
+Options:
+      --dry-run
+          Show the report and the diff, change nothing
+
+      --revert
+          Restore the files from the backups the last merge took
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --status
+          Show the last merge
+
+      --snapshot-base
+          (pkg_preinst) remember the installed defaults as the merge base
+
+      --json
+          Machine-readable output
+
+      --quiet
+          Only the summary lines
+
+      --version <VERSION>
+          Package version for the notes written into the files
+
+      --root <ROOT>
+          Root of the system to merge (an image build / ROOT install)
+          
+          [default: /]
+
+  -h, --help
+          Print help
+
+=== patronus config help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus config help [COMMAND]
+
+Commands:
+  generations  List configuration generations (newest first): every applied change set, with time, actor, message and the live / boot / pinned markers
+  show         Show one generation (metadata and the declarative file)
+  diff         Diff two generations (ids or `live`): per table / row / field, plus a unified text diff. One argument compares it with live; none compares live with the generation before it. Secrets show as (changed)
+  rollback     Restore a generation and apply it (itself a new generation)
+  pin          Pin a generation: retention never removes it
+  confirm      Keep the change that was applied with --confirm-in
+  revert-now   Go back to the generation before a change applied with --confirm-in, now instead of at the deadline
+  pending      Show the change waiting for confirmation, with the time left
+  export       Write the whole configuration (a backup; `--declarative` for the human-readable, diff-friendly YAML file)
+  import       Replace the configuration with a declarative file or JSON backup, after validating it and showing the diff against live; reverted if it does not apply. A new generation
+  merge        Merge the new package's shipped defaults into /etc/patronus/*.toml (new keys added, your values kept, obsolete keys commented out; backup first, nothing changes if the result is invalid; resolves ._cfg files)
+  help         Print this message or the help of the given subcommand(s)
+
+=== patronus config help generations hidden=false aliases=[]
+List configuration generations (newest first): every applied change set, with time, actor, message and the live / boot / pinned markers
+
+Usage: patronus config help generations
+
+=== patronus config help show hidden=false aliases=[]
+Show one generation (metadata and the declarative file)
+
+Usage: patronus config help show
+
+=== patronus config help diff hidden=false aliases=[]
+Diff two generations (ids or `live`): per table / row / field, plus a unified text diff. One argument compares it with live; none compares live with the generation before it. Secrets show as (changed)
+
+Usage: patronus config help diff
+
+=== patronus config help rollback hidden=false aliases=[]
+Restore a generation and apply it (itself a new generation)
+
+Usage: patronus config help rollback
+
+=== patronus config help pin hidden=false aliases=[]
+Pin a generation: retention never removes it
+
+Usage: patronus config help pin
+
+=== patronus config help confirm hidden=false aliases=[]
+Keep the change that was applied with --confirm-in
+
+Usage: patronus config help confirm
+
+=== patronus config help revert-now hidden=false aliases=[]
+Go back to the generation before a change applied with --confirm-in, now instead of at the deadline
+
+Usage: patronus config help revert-now
+
+=== patronus config help pending hidden=false aliases=[]
+Show the change waiting for confirmation, with the time left
+
+Usage: patronus config help pending
+
+=== patronus config help export hidden=false aliases=[]
+Write the whole configuration (a backup; `--declarative` for the human-readable, diff-friendly YAML file)
+
+Usage: patronus config help export
+
+=== patronus config help import hidden=false aliases=[]
+Replace the configuration with a declarative file or JSON backup, after validating it and showing the diff against live; reverted if it does not apply. A new generation
+
+Usage: patronus config help import
+
+=== patronus config help merge hidden=false aliases=[]
+Merge the new package's shipped defaults into /etc/patronus/*.toml (new keys added, your values kept, obsolete keys commented out; backup first, nothing changes if the result is invalid; resolves ._cfg files)
+
+Usage: patronus config help merge
+
+=== patronus config help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus config help help
+
+=== patronus gitops hidden=false aliases=[]
+GitOps: apply the firewall/NAT/interface/route resources kept in a git repository ([gitops] in patronus.toml; USE=gitops)
+
+Usage: patronus gitops [OPTIONS] <COMMAND>
+
+Commands:
+  sync   Fetch the repository once and apply what changed (auto_apply decides unless --apply / --dry-run is given)
+  watch  Poll the repository and apply every new commit (the patronus-gitops service)
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus gitops sync hidden=false aliases=[]
+Fetch the repository once and apply what changed (auto_apply decides unless --apply / --dry-run is given)
+
+Usage: patronus gitops sync [OPTIONS]
+
+Options:
+      --apply
+          Apply even when auto_apply is off
+
+      --dry-run
+          Validate and show what would change, apply nothing
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --repo <REPO>
+          Repository URL instead of [gitops] repo_url
+
+      --bootstrap <BOOTSTRAP>
+          patronus.toml with the [gitops] section [default: $PATRONUS_BOOTSTRAP or /etc/patronus/patronus.toml]
+
+      --state-dir <STATE_DIR>
+          Engine state directory [default: /var/lib/patronus/gitops/state]
+
+  -h, --help
+          Print help
+
+=== patronus gitops watch hidden=false aliases=[]
+Poll the repository and apply every new commit (the patronus-gitops service)
+
+Usage: patronus gitops watch [OPTIONS]
+
+Options:
+      --bootstrap <BOOTSTRAP>
+          patronus.toml with the [gitops] section [default: $PATRONUS_BOOTSTRAP or /etc/patronus/patronus.toml]
+
+      --state-dir <STATE_DIR>
+          Engine state directory [default: /var/lib/patronus/gitops/state]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus gitops help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus gitops help [COMMAND]
+
+Commands:
+  sync   Fetch the repository once and apply what changed (auto_apply decides unless --apply / --dry-run is given)
+  watch  Poll the repository and apply every new commit (the patronus-gitops service)
+  help   Print this message or the help of the given subcommand(s)
+
+=== patronus gitops help sync hidden=false aliases=[]
+Fetch the repository once and apply what changed (auto_apply decides unless --apply / --dry-run is given)
+
+Usage: patronus gitops help sync
+
+=== patronus gitops help watch hidden=false aliases=[]
+Poll the repository and apply every new commit (the patronus-gitops service)
+
+Usage: patronus gitops help watch
+
+=== patronus gitops help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus gitops help help
+
+=== patronus plugin hidden=false aliases=[]
+Signed plugins: make keys and bundles, check a bundle (USE=plugins)
+
+Usage: patronus plugin [OPTIONS] <COMMAND>
+
+Commands:
+  keygen  Make an ed25519 signing key pair (<out>.key private, <out>.pub public)
+  pack    Pack a plugin directory (plugin.json + files/) into a signed bundle
+  verify  Check a bundle against a public key file
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus plugin keygen hidden=false aliases=[]
+Make an ed25519 signing key pair (<out>.key private, <out>.pub public)
+
+Usage: patronus plugin keygen [OPTIONS] --out <OUT>
+
+Options:
+      --out <OUT>
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus plugin pack hidden=false aliases=[]
+Pack a plugin directory (plugin.json + files/) into a signed bundle
+
+Usage: patronus plugin pack [OPTIONS] --key <KEY> --out <OUT> <DIR>
+
+Arguments:
+  <DIR>
+          
+
+Options:
+      --key <KEY>
+          
+
+      --out <OUT>
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus plugin verify hidden=false aliases=[]
+Check a bundle against a public key file
+
+Usage: patronus plugin verify [OPTIONS] --pub <PUBLIC> <BUNDLE>
+
+Arguments:
+  <BUNDLE>
+          
+
+Options:
+      --pub <PUBLIC>
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus plugin help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus plugin help [COMMAND]
+
+Commands:
+  keygen  Make an ed25519 signing key pair (<out>.key private, <out>.pub public)
+  pack    Pack a plugin directory (plugin.json + files/) into a signed bundle
+  verify  Check a bundle against a public key file
+  help    Print this message or the help of the given subcommand(s)
+
+=== patronus plugin help keygen hidden=false aliases=[]
+Make an ed25519 signing key pair (<out>.key private, <out>.pub public)
+
+Usage: patronus plugin help keygen
+
+=== patronus plugin help pack hidden=false aliases=[]
+Pack a plugin directory (plugin.json + files/) into a signed bundle
+
+Usage: patronus plugin help pack
+
+=== patronus plugin help verify hidden=false aliases=[]
+Check a bundle against a public key file
+
+Usage: patronus plugin help verify
+
+=== patronus plugin help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus plugin help help
+
+=== patronus ap-wifi hidden=false aliases=[]
+Access-point Wi-Fi of a router-tier unit (/etc/patronus/ap.env) as a declarative document: export it, plan a change, apply it (radios restart and are verified, rolled back on failure)
+
+Usage: patronus ap-wifi [OPTIONS] <COMMAND>
+
+Commands:
+  show    Settings (no passphrases), live radio state (channel, width) and BSS states as JSON
+  export  The settings as a declarative YAML document (no passphrases; --json for JSON)
+  plan    Validate a document and show what applying it would change (nothing is written)
+  apply   Apply a document: write ap.env, restart the radios, verify every network (rolled back on failure)
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ap-wifi show hidden=false aliases=[]
+Settings (no passphrases), live radio state (channel, width) and BSS states as JSON
+
+Usage: patronus ap-wifi show [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ap-wifi export hidden=false aliases=[]
+The settings as a declarative YAML document (no passphrases; --json for JSON)
+
+Usage: patronus ap-wifi export [OPTIONS]
+
+Options:
+      --json
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ap-wifi plan hidden=false aliases=[]
+Validate a document and show what applying it would change (nothing is written)
+
+Usage: patronus ap-wifi plan [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          YAML or JSON document (`-` = stdin)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ap-wifi apply hidden=false aliases=[]
+Apply a document: write ap.env, restart the radios, verify every network (rolled back on failure)
+
+Usage: patronus ap-wifi apply [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          YAML or JSON document (`-` = stdin)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ap-wifi help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus ap-wifi help [COMMAND]
+
+Commands:
+  show    Settings (no passphrases), live radio state (channel, width) and BSS states as JSON
+  export  The settings as a declarative YAML document (no passphrases; --json for JSON)
+  plan    Validate a document and show what applying it would change (nothing is written)
+  apply   Apply a document: write ap.env, restart the radios, verify every network (rolled back on failure)
+  help    Print this message or the help of the given subcommand(s)
+
+=== patronus ap-wifi help show hidden=false aliases=[]
+Settings (no passphrases), live radio state (channel, width) and BSS states as JSON
+
+Usage: patronus ap-wifi help show
+
+=== patronus ap-wifi help export hidden=false aliases=[]
+The settings as a declarative YAML document (no passphrases; --json for JSON)
+
+Usage: patronus ap-wifi help export
+
+=== patronus ap-wifi help plan hidden=false aliases=[]
+Validate a document and show what applying it would change (nothing is written)
+
+Usage: patronus ap-wifi help plan
+
+=== patronus ap-wifi help apply hidden=false aliases=[]
+Apply a document: write ap.env, restart the radios, verify every network (rolled back on failure)
+
+Usage: patronus ap-wifi help apply
+
+=== patronus ap-wifi help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus ap-wifi help help
+
+=== patronus users hidden=false aliases=[]
+Web UI accounts (recovery on the box: lost second factor)
+
+Usage: patronus users [OPTIONS] <COMMAND>
+
+Commands:
+  list               List the web UI accounts (role, enabled, two-factor)
+  reset-2fa          Turn an account's two-factor login off (lost authenticator); it can log in with its password and enrol again
+  hash-password      Print the argon2 hash of a password (read from stdin, one line) for a GitOps `User` resource's `password_hash`
+  add-local-account  Container image: add a web login account to the passwd/group/shadow files in $PATRONUS_AUTH_ETC (password: one line on stdin). On a system install use useradd / passwd instead
+  help               Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus users list hidden=false aliases=[]
+List the web UI accounts (role, enabled, two-factor)
+
+Usage: patronus users list [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus users reset-2fa hidden=false aliases=[]
+Turn an account's two-factor login off (lost authenticator); it can log in with its password and enrol again
+
+Usage: patronus users reset-2fa [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Account name
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus users hash-password hidden=false aliases=[]
+Print the argon2 hash of a password (read from stdin, one line) for a GitOps `User` resource's `password_hash`
+
+Usage: patronus users hash-password [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus users add-local-account hidden=false aliases=[]
+Container image: add a web login account to the passwd/group/shadow files in $PATRONUS_AUTH_ETC (password: one line on stdin). On a system install use useradd / passwd instead
+
+Usage: patronus users add-local-account [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Account name
+
+Options:
+      --groups <GROUPS>
+          Groups (patronus-admin = administrator), comma separated
+          
+          [default: patronus-admin]
+
+      --dir <DIR>
+          Directory with passwd/group/shadow [default: $PATRONUS_AUTH_ETC]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus users help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus users help [COMMAND]
+
+Commands:
+  list               List the web UI accounts (role, enabled, two-factor)
+  reset-2fa          Turn an account's two-factor login off (lost authenticator); it can log in with its password and enrol again
+  hash-password      Print the argon2 hash of a password (read from stdin, one line) for a GitOps `User` resource's `password_hash`
+  add-local-account  Container image: add a web login account to the passwd/group/shadow files in $PATRONUS_AUTH_ETC (password: one line on stdin). On a system install use useradd / passwd instead
+  help               Print this message or the help of the given subcommand(s)
+
+=== patronus users help list hidden=false aliases=[]
+List the web UI accounts (role, enabled, two-factor)
+
+Usage: patronus users help list
+
+=== patronus users help reset-2fa hidden=false aliases=[]
+Turn an account's two-factor login off (lost authenticator); it can log in with its password and enrol again
+
+Usage: patronus users help reset-2fa
+
+=== patronus users help hash-password hidden=false aliases=[]
+Print the argon2 hash of a password (read from stdin, one line) for a GitOps `User` resource's `password_hash`
+
+Usage: patronus users help hash-password
+
+=== patronus users help add-local-account hidden=false aliases=[]
+Container image: add a web login account to the passwd/group/shadow files in $PATRONUS_AUTH_ETC (password: one line on stdin). On a system install use useradd / passwd instead
+
+Usage: patronus users help add-local-account
+
+=== patronus users help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus users help help
+
+=== patronus init hidden=false aliases=[]
+Initialize a new Patronus deployment
+
+Usage: patronus init [OPTIONS] --name <NAME>
+
+Options:
+  -n, --name <NAME>
+          Deployment name
+
+  -o, --org <ORG>
+          Organization name
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus site hidden=false aliases=[]
+Manage sites
+
+Usage: patronus site [OPTIONS] <COMMAND>
+
+Commands:
+  create  Create a new site
+  list    List all sites
+  show    Show site details
+  delete  Delete a site
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus site create hidden=false aliases=[]
+Create a new site
+
+Usage: patronus site create [OPTIONS] --location <LOCATION> --address <ADDRESS> <NAME>
+
+Arguments:
+  <NAME>
+          Site name
+
+Options:
+  -l, --location <LOCATION>
+          Site location
+
+  -a, --address <ADDRESS>
+          Site IP address
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus site list hidden=false aliases=[]
+List all sites
+
+Usage: patronus site list [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus site show hidden=false aliases=[]
+Show site details
+
+Usage: patronus site show [OPTIONS] <SITE>
+
+Arguments:
+  <SITE>
+          Site name or ID
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus site delete hidden=false aliases=[]
+Delete a site
+
+Usage: patronus site delete [OPTIONS] <SITE>
+
+Arguments:
+  <SITE>
+          Site name or ID
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus site help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus site help [COMMAND]
+
+Commands:
+  create  Create a new site
+  list    List all sites
+  show    Show site details
+  delete  Delete a site
+  help    Print this message or the help of the given subcommand(s)
+
+=== patronus site help create hidden=false aliases=[]
+Create a new site
+
+Usage: patronus site help create
+
+=== patronus site help list hidden=false aliases=[]
+List all sites
+
+Usage: patronus site help list
+
+=== patronus site help show hidden=false aliases=[]
+Show site details
+
+Usage: patronus site help show
+
+=== patronus site help delete hidden=false aliases=[]
+Delete a site
+
+Usage: patronus site help delete
+
+=== patronus site help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus site help help
+
+=== patronus tunnel hidden=false aliases=[]
+Manage tunnels
+
+Usage: patronus tunnel [OPTIONS] <COMMAND>
+
+Commands:
+  create  Create a new tunnel
+  list    List all tunnels
+  show    Show tunnel details
+  start   Start a tunnel
+  stop    Stop a tunnel
+  delete  Delete a tunnel
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus tunnel create hidden=false aliases=[]
+Create a new tunnel
+
+Usage: patronus tunnel create [OPTIONS] --source <SOURCE> --destination <DESTINATION> <NAME>
+
+Arguments:
+  <NAME>
+          Tunnel name
+
+Options:
+  -s, --source <SOURCE>
+          Source site
+
+  -d, --destination <DESTINATION>
+          Destination site
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -p, --protocol <PROTOCOL>
+          Tunnel protocol (wireguard, ipsec, gre)
+          
+          [default: wireguard]
+
+  -h, --help
+          Print help
+
+=== patronus tunnel list hidden=false aliases=[]
+List all tunnels
+
+Usage: patronus tunnel list [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus tunnel show hidden=false aliases=[]
+Show tunnel details
+
+Usage: patronus tunnel show [OPTIONS] <TUNNEL>
+
+Arguments:
+  <TUNNEL>
+          Tunnel name or ID
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus tunnel start hidden=false aliases=[]
+Start a tunnel
+
+Usage: patronus tunnel start [OPTIONS] <TUNNEL>
+
+Arguments:
+  <TUNNEL>
+          Tunnel name or ID
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus tunnel stop hidden=false aliases=[]
+Stop a tunnel
+
+Usage: patronus tunnel stop [OPTIONS] <TUNNEL>
+
+Arguments:
+  <TUNNEL>
+          Tunnel name or ID
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus tunnel delete hidden=false aliases=[]
+Delete a tunnel
+
+Usage: patronus tunnel delete [OPTIONS] <TUNNEL>
+
+Arguments:
+  <TUNNEL>
+          Tunnel name or ID
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus tunnel help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus tunnel help [COMMAND]
+
+Commands:
+  create  Create a new tunnel
+  list    List all tunnels
+  show    Show tunnel details
+  start   Start a tunnel
+  stop    Stop a tunnel
+  delete  Delete a tunnel
+  help    Print this message or the help of the given subcommand(s)
+
+=== patronus tunnel help create hidden=false aliases=[]
+Create a new tunnel
+
+Usage: patronus tunnel help create
+
+=== patronus tunnel help list hidden=false aliases=[]
+List all tunnels
+
+Usage: patronus tunnel help list
+
+=== patronus tunnel help show hidden=false aliases=[]
+Show tunnel details
+
+Usage: patronus tunnel help show
+
+=== patronus tunnel help start hidden=false aliases=[]
+Start a tunnel
+
+Usage: patronus tunnel help start
+
+=== patronus tunnel help stop hidden=false aliases=[]
+Stop a tunnel
+
+Usage: patronus tunnel help stop
+
+=== patronus tunnel help delete hidden=false aliases=[]
+Delete a tunnel
+
+Usage: patronus tunnel help delete
+
+=== patronus tunnel help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus tunnel help help
+
+=== patronus policy hidden=false aliases=[]
+Manage routing policies
+
+Usage: patronus policy [OPTIONS] <COMMAND>
+
+Commands:
+  create  Create a routing policy
+  list    List all policies
+  show    Show policy details
+  delete  Delete a policy
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus policy create hidden=false aliases=[]
+Create a routing policy
+
+Usage: patronus policy create [OPTIONS] --source <SOURCE> --destination <DESTINATION> --action <ACTION> <NAME>
+
+Arguments:
+  <NAME>
+          Policy name
+
+Options:
+  -s, --source <SOURCE>
+          Source subnet
+
+  -d, --destination <DESTINATION>
+          Destination subnet
+
+  -a, --action <ACTION>
+          Action (allow, deny, route)
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -p, --priority <PRIORITY>
+          Priority (lower = higher priority)
+          
+          [default: 100]
+
+  -h, --help
+          Print help
+
+=== patronus policy list hidden=false aliases=[]
+List all policies
+
+Usage: patronus policy list [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus policy show hidden=false aliases=[]
+Show policy details
+
+Usage: patronus policy show [OPTIONS] <POLICY>
+
+Arguments:
+  <POLICY>
+          Policy name or ID
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus policy delete hidden=false aliases=[]
+Delete a policy
+
+Usage: patronus policy delete [OPTIONS] <POLICY>
+
+Arguments:
+  <POLICY>
+          Policy name or ID
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus policy help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus policy help [COMMAND]
+
+Commands:
+  create  Create a routing policy
+  list    List all policies
+  show    Show policy details
+  delete  Delete a policy
+  help    Print this message or the help of the given subcommand(s)
+
+=== patronus policy help create hidden=false aliases=[]
+Create a routing policy
+
+Usage: patronus policy help create
+
+=== patronus policy help list hidden=false aliases=[]
+List all policies
+
+Usage: patronus policy help list
+
+=== patronus policy help show hidden=false aliases=[]
+Show policy details
+
+Usage: patronus policy help show
+
+=== patronus policy help delete hidden=false aliases=[]
+Delete a policy
+
+Usage: patronus policy help delete
+
+=== patronus policy help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus policy help help
+
+=== patronus guest hidden=false aliases=[]
+Guest network: an isolated VLAN/Wi-Fi network for visitors (USE=guest)
+
+Usage: patronus guest [OPTIONS] <COMMAND>
+
+Commands:
+  show            Every setting (secrets masked) and the vouchers
+  status          Live state: bridge, DHCP/DNS, firewall table, clients, access, Wi-Fi
+  set             Change settings, e.g. `patronus guest set vlan_id=40 down_kbit=20000 enabled=true`
+  enable          Switch the guest network on
+  disable         Switch the guest network off (bridge, VLAN, DHCP and firewall table are removed)
+  open            Timed access: open for N minutes (the network closes by itself)
+  close           Timed access: close now
+  new-password    Generate a new shared guest Wi-Fi password and print it once
+  voucher         Make a voucher (its own Wi-Fi password that expires) and print the password once
+  vouchers        List the vouchers
+  voucher-delete  Delete a voucher by id
+  help            Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus guest show hidden=false aliases=[]
+Every setting (secrets masked) and the vouchers
+
+Usage: patronus guest show [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus guest status hidden=false aliases=[]
+Live state: bridge, DHCP/DNS, firewall table, clients, access, Wi-Fi
+
+Usage: patronus guest status [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus guest set hidden=false aliases=[]
+Change settings, e.g. `patronus guest set vlan_id=40 down_kbit=20000 enabled=true`
+
+Usage: patronus guest set [OPTIONS] <PAIRS>...
+
+Arguments:
+  <PAIRS>...
+          key=value pairs (see `patronus guest show` for the keys)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus guest enable hidden=false aliases=[]
+Switch the guest network on
+
+Usage: patronus guest enable [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus guest disable hidden=false aliases=[]
+Switch the guest network off (bridge, VLAN, DHCP and firewall table are removed)
+
+Usage: patronus guest disable [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus guest open hidden=false aliases=[]
+Timed access: open for N minutes (the network closes by itself)
+
+Usage: patronus guest open [OPTIONS] [MINUTES]
+
+Arguments:
+  [MINUTES]
+          [default: 240]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus guest close hidden=false aliases=[]
+Timed access: close now
+
+Usage: patronus guest close [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus guest new-password hidden=false aliases=[]
+Generate a new shared guest Wi-Fi password and print it once
+
+Usage: patronus guest new-password [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus guest voucher hidden=false aliases=[]
+Make a voucher (its own Wi-Fi password that expires) and print the password once
+
+Usage: patronus guest voucher [OPTIONS]
+
+Options:
+      --name <NAME>
+          
+
+      --minutes <MINUTES>
+          valid for this many minutes (0 = never expires)
+          
+          [default: 1440]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus guest vouchers hidden=false aliases=[]
+List the vouchers
+
+Usage: patronus guest vouchers [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus guest voucher-delete hidden=false aliases=[]
+Delete a voucher by id
+
+Usage: patronus guest voucher-delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus guest help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus guest help [COMMAND]
+
+Commands:
+  show            Every setting (secrets masked) and the vouchers
+  status          Live state: bridge, DHCP/DNS, firewall table, clients, access, Wi-Fi
+  set             Change settings, e.g. `patronus guest set vlan_id=40 down_kbit=20000 enabled=true`
+  enable          Switch the guest network on
+  disable         Switch the guest network off (bridge, VLAN, DHCP and firewall table are removed)
+  open            Timed access: open for N minutes (the network closes by itself)
+  close           Timed access: close now
+  new-password    Generate a new shared guest Wi-Fi password and print it once
+  voucher         Make a voucher (its own Wi-Fi password that expires) and print the password once
+  vouchers        List the vouchers
+  voucher-delete  Delete a voucher by id
+  help            Print this message or the help of the given subcommand(s)
+
+=== patronus guest help show hidden=false aliases=[]
+Every setting (secrets masked) and the vouchers
+
+Usage: patronus guest help show
+
+=== patronus guest help status hidden=false aliases=[]
+Live state: bridge, DHCP/DNS, firewall table, clients, access, Wi-Fi
+
+Usage: patronus guest help status
+
+=== patronus guest help set hidden=false aliases=[]
+Change settings, e.g. `patronus guest set vlan_id=40 down_kbit=20000 enabled=true`
+
+Usage: patronus guest help set
+
+=== patronus guest help enable hidden=false aliases=[]
+Switch the guest network on
+
+Usage: patronus guest help enable
+
+=== patronus guest help disable hidden=false aliases=[]
+Switch the guest network off (bridge, VLAN, DHCP and firewall table are removed)
+
+Usage: patronus guest help disable
+
+=== patronus guest help open hidden=false aliases=[]
+Timed access: open for N minutes (the network closes by itself)
+
+Usage: patronus guest help open
+
+=== patronus guest help close hidden=false aliases=[]
+Timed access: close now
+
+Usage: patronus guest help close
+
+=== patronus guest help new-password hidden=false aliases=[]
+Generate a new shared guest Wi-Fi password and print it once
+
+Usage: patronus guest help new-password
+
+=== patronus guest help voucher hidden=false aliases=[]
+Make a voucher (its own Wi-Fi password that expires) and print the password once
+
+Usage: patronus guest help voucher
+
+=== patronus guest help vouchers hidden=false aliases=[]
+List the vouchers
+
+Usage: patronus guest help vouchers
+
+=== patronus guest help voucher-delete hidden=false aliases=[]
+Delete a voucher by id
+
+Usage: patronus guest help voucher-delete
+
+=== patronus guest help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus guest help help
+
+=== patronus cron hidden=false aliases=[]
+Cron jobs: scheduled commands, written to /etc/cron.d/patronus-jobs
+
+Usage: patronus cron [OPTIONS] <COMMAND>
+
+Commands:
+  list     The stored jobs
+  show     The cron file the enabled jobs render to
+  status   Live state: cronie installed/running, file present
+  add      Add a job, e.g. `patronus cron add backup "30 2 * * *" "/usr/local/bin/backup.sh" --user root`
+  remove   Delete a job by name
+  enable   Switch a job on
+  disable  Switch a job off (kept in the list, removed from the cron file)
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus cron list hidden=false aliases=[]
+The stored jobs
+
+Usage: patronus cron list [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus cron show hidden=false aliases=[]
+The cron file the enabled jobs render to
+
+Usage: patronus cron show [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus cron status hidden=false aliases=[]
+Live state: cronie installed/running, file present
+
+Usage: patronus cron status [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus cron add hidden=false aliases=[]
+Add a job, e.g. `patronus cron add backup "30 2 * * *" "/usr/local/bin/backup.sh" --user root`
+
+Usage: patronus cron add [OPTIONS] <NAME> <SCHEDULE> <COMMAND>
+
+Arguments:
+  <NAME>
+          Short unique name
+
+  <SCHEDULE>
+          Five cron fields in one quoted argument: minute hour day-of-month month day-of-week
+
+  <COMMAND>
+          One-line command (run by /bin/sh)
+
+Options:
+      --user <USER>
+          Account to run as
+          
+          [default: nobody]
+          [possible values: nobody, root]
+
+      --description <DESCRIPTION>
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --disabled
+          Store it switched off
+
+  -h, --help
+          Print help
+
+=== patronus cron remove hidden=false aliases=[]
+Delete a job by name
+
+Usage: patronus cron remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus cron enable hidden=false aliases=[]
+Switch a job on
+
+Usage: patronus cron enable [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus cron disable hidden=false aliases=[]
+Switch a job off (kept in the list, removed from the cron file)
+
+Usage: patronus cron disable [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus cron help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus cron help [COMMAND]
+
+Commands:
+  list     The stored jobs
+  show     The cron file the enabled jobs render to
+  status   Live state: cronie installed/running, file present
+  add      Add a job, e.g. `patronus cron add backup "30 2 * * *" "/usr/local/bin/backup.sh" --user root`
+  remove   Delete a job by name
+  enable   Switch a job on
+  disable  Switch a job off (kept in the list, removed from the cron file)
+  help     Print this message or the help of the given subcommand(s)
+
+=== patronus cron help list hidden=false aliases=[]
+The stored jobs
+
+Usage: patronus cron help list
+
+=== patronus cron help show hidden=false aliases=[]
+The cron file the enabled jobs render to
+
+Usage: patronus cron help show
+
+=== patronus cron help status hidden=false aliases=[]
+Live state: cronie installed/running, file present
+
+Usage: patronus cron help status
+
+=== patronus cron help add hidden=false aliases=[]
+Add a job, e.g. `patronus cron add backup "30 2 * * *" "/usr/local/bin/backup.sh" --user root`
+
+Usage: patronus cron help add
+
+=== patronus cron help remove hidden=false aliases=[]
+Delete a job by name
+
+Usage: patronus cron help remove
+
+=== patronus cron help enable hidden=false aliases=[]
+Switch a job on
+
+Usage: patronus cron help enable
+
+=== patronus cron help disable hidden=false aliases=[]
+Switch a job off (kept in the list, removed from the cron file)
+
+Usage: patronus cron help disable
+
+=== patronus cron help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus cron help help
+
+=== patronus kea-ddns hidden=false aliases=[]
+Kea DDNS (USE=kea-ddns)
+
+Usage: patronus kea-ddns [OPTIONS] <COMMAND>
+
+Commands:
+  run   Run the RFC 2136 receiver (what the patronus-daemon@kea-ddns-sink service does)
+  show  Print the Kea DDNS configuration the stored settings resolve to (the secret is hidden)
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus kea-ddns run hidden=false aliases=[]
+Run the RFC 2136 receiver (what the patronus-daemon@kea-ddns-sink service does)
+
+Usage: patronus kea-ddns run [OPTIONS] --conf <CONF>
+
+Options:
+      --conf <CONF>
+          Generated receiver configuration (JSON)
+
+      --stats <STATS>
+          Where to write the counters and the registered names (JSON), refreshed every few seconds
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus kea-ddns show hidden=false aliases=[]
+Print the Kea DDNS configuration the stored settings resolve to (the secret is hidden)
+
+Usage: patronus kea-ddns show [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus kea-ddns help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus kea-ddns help [COMMAND]
+
+Commands:
+  run   Run the RFC 2136 receiver (what the patronus-daemon@kea-ddns-sink service does)
+  show  Print the Kea DDNS configuration the stored settings resolve to (the secret is hidden)
+  help  Print this message or the help of the given subcommand(s)
+
+=== patronus kea-ddns help run hidden=false aliases=[]
+Run the RFC 2136 receiver (what the patronus-daemon@kea-ddns-sink service does)
+
+Usage: patronus kea-ddns help run
+
+=== patronus kea-ddns help show hidden=false aliases=[]
+Print the Kea DDNS configuration the stored settings resolve to (the secret is hidden)
+
+Usage: patronus kea-ddns help show
+
+=== patronus kea-ddns help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus kea-ddns help help
+
+=== patronus udp-relay hidden=false aliases=[]
+UDP broadcast relay (USE=udp-relay)
+
+Usage: patronus udp-relay [OPTIONS] <COMMAND>
+
+Commands:
+  run   Run the relay (what the patronus-daemon@udp-relay service does)
+  show  Print the configuration the relay would run with, from the store
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus udp-relay run hidden=false aliases=[]
+Run the relay (what the patronus-daemon@udp-relay service does)
+
+Usage: patronus udp-relay run [OPTIONS] --conf <CONF>
+
+Options:
+      --conf <CONF>
+          Generated relay configuration (JSON)
+
+      --stats <STATS>
+          Where to write the counters (JSON), refreshed every 2 s
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus udp-relay show hidden=false aliases=[]
+Print the configuration the relay would run with, from the store
+
+Usage: patronus udp-relay show [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus udp-relay help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus udp-relay help [COMMAND]
+
+Commands:
+  run   Run the relay (what the patronus-daemon@udp-relay service does)
+  show  Print the configuration the relay would run with, from the store
+  help  Print this message or the help of the given subcommand(s)
+
+=== patronus udp-relay help run hidden=false aliases=[]
+Run the relay (what the patronus-daemon@udp-relay service does)
+
+Usage: patronus udp-relay help run
+
+=== patronus udp-relay help show hidden=false aliases=[]
+Print the configuration the relay would run with, from the store
+
+Usage: patronus udp-relay help show
+
+=== patronus udp-relay help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus udp-relay help help
+
+=== patronus edge hidden=false aliases=[]
+SD-WAN edge agent (join the overlay of a Patronus SD-WAN dashboard)
+
+Usage: patronus edge [OPTIONS] <COMMAND>
+
+Commands:
+  run     Run the agent (what the patronus-daemon@edge-agent service does)
+  sync    One enroll/sync/measure/report round, then exit
+  status  What the agent last did
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus edge run hidden=false aliases=[]
+Run the agent (what the patronus-daemon@edge-agent service does)
+
+Usage: patronus edge run [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus edge sync hidden=false aliases=[]
+One enroll/sync/measure/report round, then exit
+
+Usage: patronus edge sync [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus edge status hidden=false aliases=[]
+What the agent last did
+
+Usage: patronus edge status [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus edge help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus edge help [COMMAND]
+
+Commands:
+  run     Run the agent (what the patronus-daemon@edge-agent service does)
+  sync    One enroll/sync/measure/report round, then exit
+  status  What the agent last did
+  help    Print this message or the help of the given subcommand(s)
+
+=== patronus edge help run hidden=false aliases=[]
+Run the agent (what the patronus-daemon@edge-agent service does)
+
+Usage: patronus edge help run
+
+=== patronus edge help sync hidden=false aliases=[]
+One enroll/sync/measure/report round, then exit
+
+Usage: patronus edge help sync
+
+=== patronus edge help status hidden=false aliases=[]
+What the agent last did
+
+Usage: patronus edge help status
+
+=== patronus edge help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus edge help help
+
+=== patronus ha-fence hidden=false aliases=[]
+HA WAN self-fencing controller (USE=ha)
+
+Usage: patronus ha-fence [OPTIONS] <COMMAND>
+
+Commands:
+  run            Run the controller (service): egress gates, resume watchdog, peer sync, WAN/service control
+  status         This member's persisted fence phase and generation
+  notify-script  Print the keepalived notify script (WAN down first)
+  withdraw-ra    Tell the LAN this member is not a router: a neighbour advertisement (router flag clear) and a Router Lifetime 0 router advertisement from every own link-local address of the LAN port, at once and repeated for 30 s (`--once`: only once). `--shared` is for a pair that is being taken apart (HA disabled, rollback). Used by the stop hooks and the rollback script
+  wan-quiet      Independent WAN-quiet probe for the `quiet_probe` hook: listen only, exit 0 when the shared MAC is silent
+  help           Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-fence run hidden=false aliases=[]
+Run the controller (service): egress gates, resume watchdog, peer sync, WAN/service control
+
+Usage: patronus ha-fence run [OPTIONS]
+
+Options:
+      --conf <CONF>
+          [default: /etc/patronus/ha-fence.conf]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-fence status hidden=false aliases=[]
+This member's persisted fence phase and generation
+
+Usage: patronus ha-fence status [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-fence notify-script hidden=false aliases=[]
+Print the keepalived notify script (WAN down first)
+
+Usage: patronus ha-fence notify-script [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-fence withdraw-ra hidden=false aliases=[]
+Tell the LAN this member is not a router: a neighbour advertisement (router flag clear) and a Router Lifetime 0 router advertisement from every own link-local address of the LAN port, at once and repeated for 30 s (`--once`: only once). `--shared` is for a pair that is being taken apart (HA disabled, rollback). Used by the stop hooks and the rollback script
+
+Usage: patronus ha-fence withdraw-ra [OPTIONS] --dev <DEV>
+
+Options:
+      --dev <DEV>
+          the LAN device
+
+      --shared
+          withdraw ONLY the shared virtual router address (fe80::200:5eff:fe00:2XX), not the member's own: for a pair that is being taken apart. Sent 3 times, 1 s apart
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --once
+          send once and return instead of repeating for 30 s
+
+  -h, --help
+          Print help
+
+=== patronus ha-fence wan-quiet hidden=false aliases=[]
+Independent WAN-quiet probe for the `quiet_probe` hook: listen only, exit 0 when the shared MAC is silent
+
+Usage: patronus ha-fence wan-quiet [OPTIONS] --dev <DEV> --mac <MAC>
+
+Options:
+      --dev <DEV>
+          the WAN device of this member
+
+      --mac <MAC>
+          the shared WAN MAC
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --window-ms <WINDOW_MS>
+          listening window; must exceed the longest gap between the upstream router's advertisements
+          
+          [default: 5000]
+
+  -h, --help
+          Print help
+
+=== patronus ha-fence help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus ha-fence help [COMMAND]
+
+Commands:
+  run            Run the controller (service): egress gates, resume watchdog, peer sync, WAN/service control
+  status         This member's persisted fence phase and generation
+  notify-script  Print the keepalived notify script (WAN down first)
+  withdraw-ra    Tell the LAN this member is not a router: a neighbour advertisement (router flag clear) and a Router Lifetime 0 router advertisement from every own link-local address of the LAN port, at once and repeated for 30 s (`--once`: only once). `--shared` is for a pair that is being taken apart (HA disabled, rollback). Used by the stop hooks and the rollback script
+  wan-quiet      Independent WAN-quiet probe for the `quiet_probe` hook: listen only, exit 0 when the shared MAC is silent
+  help           Print this message or the help of the given subcommand(s)
+
+=== patronus ha-fence help run hidden=false aliases=[]
+Run the controller (service): egress gates, resume watchdog, peer sync, WAN/service control
+
+Usage: patronus ha-fence help run
+
+=== patronus ha-fence help status hidden=false aliases=[]
+This member's persisted fence phase and generation
+
+Usage: patronus ha-fence help status
+
+=== patronus ha-fence help notify-script hidden=false aliases=[]
+Print the keepalived notify script (WAN down first)
+
+Usage: patronus ha-fence help notify-script
+
+=== patronus ha-fence help withdraw-ra hidden=false aliases=[]
+Tell the LAN this member is not a router: a neighbour advertisement (router flag clear) and a Router Lifetime 0 router advertisement from every own link-local address of the LAN port, at once and repeated for 30 s (`--once`: only once). `--shared` is for a pair that is being taken apart (HA disabled, rollback). Used by the stop hooks and the rollback script
+
+Usage: patronus ha-fence help withdraw-ra
+
+=== patronus ha-fence help wan-quiet hidden=false aliases=[]
+Independent WAN-quiet probe for the `quiet_probe` hook: listen only, exit 0 when the shared MAC is silent
+
+Usage: patronus ha-fence help wan-quiet
+
+=== patronus ha-fence help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus ha-fence help help
+
+=== patronus ha-gate hidden=false aliases=[]
+HA v2 WAN gate runtime (USE=ha, off unless ha.v2)
+
+Usage: patronus ha-gate [OPTIONS] [ARGS]...
+
+Arguments:
+  [ARGS]...
+          
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-link hidden=false aliases=[]
+HA v2 lease sync service (USE=ha, off unless ha.v2)
+
+Usage: patronus ha-link [OPTIONS] [ARGS]...
+
+Arguments:
+  [ARGS]...
+          
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-identity hidden=false aliases=[]
+HA v2 shared LAN identity pieces (USE=ha, off unless ha.v2)
+
+Usage: patronus ha-identity [OPTIONS] <COMMAND>
+
+Commands:
+  render         Render keepalived.conf of a member to stdout
+  wan-watch      Keep restarting the WAN client until the WAN has an IPv4 address and a default route (started by the notify script on MASTER)
+  wan-mac        Give the WAN port the MAC its role needs: MASTER the shared one, every other state its own (prints `changed` or `unchanged`)
+  notify-script  The notify script of a member to stdout
+  prepare        sysctls, egress filter and the (closed) guard; run before keepalived starts
+  announce       unsolicited neighbour advertisement with the router flag set for the shared address
+  ra-now         ask every running radvd to advertise now (SIGUSR1)
+  calibrate      measure this machine's scheduler stalls and print the advert interval it needs (design-v2.md section 3); stores nothing
+  run            the unit: prepare, then supervise (reads base= and vrid= from the file); never returns
+  supervise      remove the virtual interfaces when keepalived dies alone; never returns
+  help           Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-identity render hidden=false aliases=[]
+Render keepalived.conf of a member to stdout
+
+Usage: patronus ha-identity render [OPTIONS] --base <BASE> --vrid <VRID>
+
+Options:
+      --base <BASE>
+          
+
+      --vrid <VRID>
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --priority <PRIORITY>
+          [default: 100]
+
+      --advert-ms <ADVERT_MS>
+          [default: 150]
+
+      --vip <VIPS>
+          gateway address with prefix, repeatable (v4 and v6 mixed; fe80::1 is always added)
+
+      --unicast-src <UNICAST_SRC>
+          this member's own v4 address and the peer's (unicast VRRP)
+
+      --unicast-peer <UNICAST_PEER>
+          
+
+      --router-id <ROUTER_ID>
+          [default: member]
+
+      --no-preempt
+          
+
+      --notify-script <NOTIFY_SCRIPT>
+          path of the notify script keepalived runs (see `notify-script`)
+          
+          [default: /usr/libexec/patronus/ha-v2-notify]
+
+  -h, --help
+          Print help
+
+=== patronus ha-identity wan-watch hidden=false aliases=[]
+Keep restarting the WAN client until the WAN has an IPv4 address and a default route (started by the notify script on MASTER)
+
+Usage: patronus ha-identity wan-watch [OPTIONS] --wan <WAN>
+
+Options:
+      --wan <WAN>
+          
+
+      --gate-status <GATE_STATUS>
+          [default: /run/patronus/ha-gate/status]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --restart-first
+          the WAN port's MAC was just changed: the client must start again whatever the WAN looks like
+
+  -h, --help
+          Print help
+
+=== patronus ha-identity wan-mac hidden=false aliases=[]
+Give the WAN port the MAC its role needs: MASTER the shared one, every other state its own (prints `changed` or `unchanged`)
+
+Usage: patronus ha-identity wan-mac [OPTIONS] --wan <WAN> --shared <SHARED> --state <STATE>
+
+Options:
+      --wan <WAN>
+          
+
+      --shared <SHARED>
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --own <OWN>
+          
+
+      --state <STATE>
+          the keepalived state: master, backup, fault, stop
+
+  -h, --help
+          Print help
+
+=== patronus ha-identity notify-script hidden=false aliases=[]
+The notify script of a member to stdout
+
+Usage: patronus ha-identity notify-script [OPTIONS] --vrid <VRID>
+
+Options:
+      --vrid <VRID>
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-identity prepare hidden=false aliases=[]
+sysctls, egress filter and the (closed) guard; run before keepalived starts
+
+Usage: patronus ha-identity prepare [OPTIONS] --base <BASE> --vrid <VRID>
+
+Options:
+      --base <BASE>
+          
+
+      --vrid <VRID>
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-identity announce hidden=false aliases=[]
+unsolicited neighbour advertisement with the router flag set for the shared address
+
+Usage: patronus ha-identity announce [OPTIONS] <DEV> <TARGET>
+
+Arguments:
+  <DEV>
+          
+
+  <TARGET>
+          
+
+Options:
+      --repeat <REPEAT>
+          [default: 2]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-identity ra-now hidden=false aliases=[]
+ask every running radvd to advertise now (SIGUSR1)
+
+Usage: patronus ha-identity ra-now [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-identity calibrate hidden=false aliases=[]
+measure this machine's scheduler stalls and print the advert interval it needs (design-v2.md section 3); stores nothing
+
+Usage: patronus ha-identity calibrate [OPTIONS]
+
+Options:
+      --seconds <SECONDS>
+          [default: 15]
+
+      --tick-ms <TICK_MS>
+          the tick of the sampler in ms
+          
+          [default: 10]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-identity run hidden=false aliases=[]
+the unit: prepare, then supervise (reads base= and vrid= from the file); never returns
+
+Usage: patronus ha-identity run [OPTIONS]
+
+Options:
+      --conf <CONF>
+          [default: /etc/patronus-ha/identity.conf]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-identity supervise hidden=false aliases=[]
+remove the virtual interfaces when keepalived dies alone; never returns
+
+Usage: patronus ha-identity supervise [OPTIONS] --vrid <VRID>
+
+Options:
+      --vrid <VRID>
+          
+
+      --pid <PID>
+          keepalived's main and VRRP child pid files
+          
+          [default: /run/keepalived.pid]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --vrrp-pid <VRRP_PID>
+          [default: /run/keepalived_vrrp.pid]
+
+  -h, --help
+          Print help
+
+=== patronus ha-identity help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus ha-identity help [COMMAND]
+
+Commands:
+  render         Render keepalived.conf of a member to stdout
+  wan-watch      Keep restarting the WAN client until the WAN has an IPv4 address and a default route (started by the notify script on MASTER)
+  wan-mac        Give the WAN port the MAC its role needs: MASTER the shared one, every other state its own (prints `changed` or `unchanged`)
+  notify-script  The notify script of a member to stdout
+  prepare        sysctls, egress filter and the (closed) guard; run before keepalived starts
+  announce       unsolicited neighbour advertisement with the router flag set for the shared address
+  ra-now         ask every running radvd to advertise now (SIGUSR1)
+  calibrate      measure this machine's scheduler stalls and print the advert interval it needs (design-v2.md section 3); stores nothing
+  run            the unit: prepare, then supervise (reads base= and vrid= from the file); never returns
+  supervise      remove the virtual interfaces when keepalived dies alone; never returns
+  help           Print this message or the help of the given subcommand(s)
+
+=== patronus ha-identity help render hidden=false aliases=[]
+Render keepalived.conf of a member to stdout
+
+Usage: patronus ha-identity help render
+
+=== patronus ha-identity help wan-watch hidden=false aliases=[]
+Keep restarting the WAN client until the WAN has an IPv4 address and a default route (started by the notify script on MASTER)
+
+Usage: patronus ha-identity help wan-watch
+
+=== patronus ha-identity help wan-mac hidden=false aliases=[]
+Give the WAN port the MAC its role needs: MASTER the shared one, every other state its own (prints `changed` or `unchanged`)
+
+Usage: patronus ha-identity help wan-mac
+
+=== patronus ha-identity help notify-script hidden=false aliases=[]
+The notify script of a member to stdout
+
+Usage: patronus ha-identity help notify-script
+
+=== patronus ha-identity help prepare hidden=false aliases=[]
+sysctls, egress filter and the (closed) guard; run before keepalived starts
+
+Usage: patronus ha-identity help prepare
+
+=== patronus ha-identity help announce hidden=false aliases=[]
+unsolicited neighbour advertisement with the router flag set for the shared address
+
+Usage: patronus ha-identity help announce
+
+=== patronus ha-identity help ra-now hidden=false aliases=[]
+ask every running radvd to advertise now (SIGUSR1)
+
+Usage: patronus ha-identity help ra-now
+
+=== patronus ha-identity help calibrate hidden=false aliases=[]
+measure this machine's scheduler stalls and print the advert interval it needs (design-v2.md section 3); stores nothing
+
+Usage: patronus ha-identity help calibrate
+
+=== patronus ha-identity help run hidden=false aliases=[]
+the unit: prepare, then supervise (reads base= and vrid= from the file); never returns
+
+Usage: patronus ha-identity help run
+
+=== patronus ha-identity help supervise hidden=false aliases=[]
+remove the virtual interfaces when keepalived dies alone; never returns
+
+Usage: patronus ha-identity help supervise
+
+=== patronus ha-identity help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus ha-identity help help
+
+=== patronus ha-sync hidden=false aliases=[]
+HA configuration sync and passive standby, headless (USE=ha)
+
+Usage: patronus ha-sync [OPTIONS] <COMMAND>
+
+Commands:
+  status       Settings (without the key), this node's TLS pin, last push/receive and the standby mode
+  accept       Target side: accept pushed configuration on|off
+  maintenance  Planned hand-over without a web login: `on` makes this member advertise the lowest priority so the peer takes the VIPs (and, with the fence controller, the WAN); `off` gives the priority back (nopreempt: the peer stays master). Writes the store and applies only the HA applier. The caller watches `ha-fence status`
+  standby      Member service policy: passive, vrrp or off
+  make-key     Create an OPERATOR API key for the peer; the token is printed once, alone, on stdout
+  peer         Source side: the peer's URL, TLS pin and (from stdin, never argv) API key
+  push         Source side: push configuration to the peer on|off
+  configure    Apply a member's interface, virtual-IP and HA settings from a JSON file, through the typed store functions (no web login). Writes the store only; run `patronus apply` afterwards. Idempotent: unknown keys are refused
+  push-now     Push once now through the code the web pusher uses
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-sync status hidden=false aliases=[]
+Settings (without the key), this node's TLS pin, last push/receive and the standby mode
+
+Usage: patronus ha-sync status [OPTIONS]
+
+Options:
+      --json
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-sync accept hidden=false aliases=[]
+Target side: accept pushed configuration on|off
+
+Usage: patronus ha-sync accept [OPTIONS] <STATE>
+
+Arguments:
+  <STATE>
+          on or off
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-sync maintenance hidden=false aliases=[]
+Planned hand-over without a web login: `on` makes this member advertise the lowest priority so the peer takes the VIPs (and, with the fence controller, the WAN); `off` gives the priority back (nopreempt: the peer stays master). Writes the store and applies only the HA applier. The caller watches `ha-fence status`
+
+Usage: patronus ha-sync maintenance [OPTIONS] <STATE>
+
+Arguments:
+  <STATE>
+          on or off
+
+Options:
+      --force
+          hand the WAN over even though the peer is not heard or failed its own WAN (the operator accepts the risk)
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-sync standby hidden=false aliases=[]
+Member service policy: passive, vrrp or off
+
+Usage: patronus ha-sync standby [OPTIONS] <MODE>
+
+Arguments:
+  <MODE>
+          passive, vrrp or off
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-sync make-key hidden=false aliases=[]
+Create an OPERATOR API key for the peer; the token is printed once, alone, on stdout
+
+Usage: patronus ha-sync make-key [OPTIONS]
+
+Options:
+      --name <NAME>
+          [default: ha-sync]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-sync peer hidden=false aliases=[]
+Source side: the peer's URL, TLS pin and (from stdin, never argv) API key
+
+Usage: patronus ha-sync peer [OPTIONS] --url <URL> --pin <PIN>
+
+Options:
+      --url <URL>
+          
+
+      --pin <PIN>
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --key-stdin
+          read the API key from stdin
+
+  -h, --help
+          Print help
+
+=== patronus ha-sync push hidden=false aliases=[]
+Source side: push configuration to the peer on|off
+
+Usage: patronus ha-sync push [OPTIONS] <STATE>
+
+Arguments:
+  <STATE>
+          on or off
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-sync configure hidden=false aliases=[]
+Apply a member's interface, virtual-IP and HA settings from a JSON file, through the typed store functions (no web login). Writes the store only; run `patronus apply` afterwards. Idempotent: unknown keys are refused
+
+Usage: patronus ha-sync configure [OPTIONS] --spec <SPEC>
+
+Options:
+      --spec <SPEC>
+          JSON: {"interfaces":[{"name":"ens18","ipv4":["192.0.2.8/24"]}],"vips":[{"name":"gw","interface":"@lan", "address":"192.0.2.1/24","vrid":51,"mode":"carp"}],"ha":{"enabled":false,"priority":150}}. Interface objects overlay the stored row (only the keys given change)
+
+      --password-stdin
+          the VRRP password (1-8 chars) comes from stdin, never from the file or argv
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --dry-run
+          print what would change, write nothing
+
+  -h, --help
+          Print help
+
+=== patronus ha-sync push-now hidden=false aliases=[]
+Push once now through the code the web pusher uses
+
+Usage: patronus ha-sync push-now [OPTIONS]
+
+Options:
+      --dry-run
+          print the sections and hash that would be sent, send nothing
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus ha-sync help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus ha-sync help [COMMAND]
+
+Commands:
+  status       Settings (without the key), this node's TLS pin, last push/receive and the standby mode
+  accept       Target side: accept pushed configuration on|off
+  maintenance  Planned hand-over without a web login: `on` makes this member advertise the lowest priority so the peer takes the VIPs (and, with the fence controller, the WAN); `off` gives the priority back (nopreempt: the peer stays master). Writes the store and applies only the HA applier. The caller watches `ha-fence status`
+  standby      Member service policy: passive, vrrp or off
+  make-key     Create an OPERATOR API key for the peer; the token is printed once, alone, on stdout
+  peer         Source side: the peer's URL, TLS pin and (from stdin, never argv) API key
+  push         Source side: push configuration to the peer on|off
+  configure    Apply a member's interface, virtual-IP and HA settings from a JSON file, through the typed store functions (no web login). Writes the store only; run `patronus apply` afterwards. Idempotent: unknown keys are refused
+  push-now     Push once now through the code the web pusher uses
+  help         Print this message or the help of the given subcommand(s)
+
+=== patronus ha-sync help status hidden=false aliases=[]
+Settings (without the key), this node's TLS pin, last push/receive and the standby mode
+
+Usage: patronus ha-sync help status
+
+=== patronus ha-sync help accept hidden=false aliases=[]
+Target side: accept pushed configuration on|off
+
+Usage: patronus ha-sync help accept
+
+=== patronus ha-sync help maintenance hidden=false aliases=[]
+Planned hand-over without a web login: `on` makes this member advertise the lowest priority so the peer takes the VIPs (and, with the fence controller, the WAN); `off` gives the priority back (nopreempt: the peer stays master). Writes the store and applies only the HA applier. The caller watches `ha-fence status`
+
+Usage: patronus ha-sync help maintenance
+
+=== patronus ha-sync help standby hidden=false aliases=[]
+Member service policy: passive, vrrp or off
+
+Usage: patronus ha-sync help standby
+
+=== patronus ha-sync help make-key hidden=false aliases=[]
+Create an OPERATOR API key for the peer; the token is printed once, alone, on stdout
+
+Usage: patronus ha-sync help make-key
+
+=== patronus ha-sync help peer hidden=false aliases=[]
+Source side: the peer's URL, TLS pin and (from stdin, never argv) API key
+
+Usage: patronus ha-sync help peer
+
+=== patronus ha-sync help push hidden=false aliases=[]
+Source side: push configuration to the peer on|off
+
+Usage: patronus ha-sync help push
+
+=== patronus ha-sync help configure hidden=false aliases=[]
+Apply a member's interface, virtual-IP and HA settings from a JSON file, through the typed store functions (no web login). Writes the store only; run `patronus apply` afterwards. Idempotent: unknown keys are refused
+
+Usage: patronus ha-sync help configure
+
+=== patronus ha-sync help push-now hidden=false aliases=[]
+Push once now through the code the web pusher uses
+
+Usage: patronus ha-sync help push-now
+
+=== patronus ha-sync help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus ha-sync help help
+
+=== patronus cert hidden=false aliases=[]
+Certificates: own CAs, issue, export, revoke, expiry check
+
+Usage: patronus cert [OPTIONS] <COMMAND>
+
+Commands:
+  list       List CAs and certificates with their expiry status
+  ca-create  Create a certificate authority
+  issue      Issue a certificate from one of your CAs
+  export     Write a certificate (or CA) to a file (mode 0600)
+  revoke     Revoke a certificate and refresh the CRL
+  crl        Print a CA's current CRL (PEM)
+  check      Record expiry warnings now
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus cert list hidden=false aliases=[]
+List CAs and certificates with their expiry status
+
+Usage: patronus cert list [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus cert ca-create hidden=false aliases=[]
+Create a certificate authority
+
+Usage: patronus cert ca-create [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          
+
+Options:
+      --kind <KIND>
+          root or intermediate
+          
+          [default: root]
+
+      --parent <PARENT>
+          Issuing CA of an intermediate
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --key-type <KEY_TYPE>
+          ec-p256, ec-p384, rsa-2048, rsa-3072, rsa-4096
+
+      --days <DAYS>
+          
+
+  -h, --help
+          Print help
+
+=== patronus cert issue hidden=false aliases=[]
+Issue a certificate from one of your CAs
+
+Usage: patronus cert issue [OPTIONS] --ca <CA> <NAME>
+
+Arguments:
+  <NAME>
+          
+
+Options:
+      --ca <CA>
+          
+
+      --cn <CN>
+          
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --san <SAN>
+          DNS name or IP address (repeatable)
+
+      --usage <USAGE>
+          server, client or both
+          
+          [default: server]
+
+      --key-type <KEY_TYPE>
+          
+
+      --days <DAYS>
+          
+
+  -h, --help
+          Print help
+
+=== patronus cert export hidden=false aliases=[]
+Write a certificate (or CA) to a file (mode 0600)
+
+Usage: patronus cert export [OPTIONS] --out <OUT> <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --ca
+          the id names a CA
+
+      --format <FORMAT>
+          pem, chain, fullchain, key, bundle or p12
+          
+          [default: pem]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -o, --out <OUT>
+          
+
+      --password-env <PASSWORD_ENV>
+          environment variable holding the PKCS#12 password
+
+  -h, --help
+          Print help
+
+=== patronus cert revoke hidden=false aliases=[]
+Revoke a certificate and refresh the CRL
+
+Usage: patronus cert revoke [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --reason <REASON>
+          [default: unspecified]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus cert crl hidden=false aliases=[]
+Print a CA's current CRL (PEM)
+
+Usage: patronus cert crl [OPTIONS] <CA>
+
+Arguments:
+  <CA>
+          
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus cert check hidden=false aliases=[]
+Record expiry warnings now
+
+Usage: patronus cert check [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus cert help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus cert help [COMMAND]
+
+Commands:
+  list       List CAs and certificates with their expiry status
+  ca-create  Create a certificate authority
+  issue      Issue a certificate from one of your CAs
+  export     Write a certificate (or CA) to a file (mode 0600)
+  revoke     Revoke a certificate and refresh the CRL
+  crl        Print a CA's current CRL (PEM)
+  check      Record expiry warnings now
+  help       Print this message or the help of the given subcommand(s)
+
+=== patronus cert help list hidden=false aliases=[]
+List CAs and certificates with their expiry status
+
+Usage: patronus cert help list
+
+=== patronus cert help ca-create hidden=false aliases=[]
+Create a certificate authority
+
+Usage: patronus cert help ca-create
+
+=== patronus cert help issue hidden=false aliases=[]
+Issue a certificate from one of your CAs
+
+Usage: patronus cert help issue
+
+=== patronus cert help export hidden=false aliases=[]
+Write a certificate (or CA) to a file (mode 0600)
+
+Usage: patronus cert help export
+
+=== patronus cert help revoke hidden=false aliases=[]
+Revoke a certificate and refresh the CRL
+
+Usage: patronus cert help revoke
+
+=== patronus cert help crl hidden=false aliases=[]
+Print a CA's current CRL (PEM)
+
+Usage: patronus cert help crl
+
+=== patronus cert help check hidden=false aliases=[]
+Record expiry warnings now
+
+Usage: patronus cert help check
+
+=== patronus cert help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus cert help help
+
+=== patronus bgp hidden=false aliases=[]
+BGP routing management
+
+Usage: patronus bgp [OPTIONS] <COMMAND>
+
+Commands:
+  peer    Configure BGP peer
+  status  Show BGP status
+  routes  Show BGP routes
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus bgp peer hidden=false aliases=[]
+Configure BGP peer
+
+Usage: patronus bgp peer [OPTIONS] --address <ADDRESS> --asn <ASN>
+
+Options:
+  -a, --address <ADDRESS>
+          Peer IP address
+
+  -s, --asn <ASN>
+          Peer AS number
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+      --local-asn <LOCAL_ASN>
+          Our AS number (default: the stored one, else 65001)
+
+      --router-id <ROUTER_ID>
+          Router ID (an IPv4 address); required the first time
+
+  -h, --help
+          Print help
+
+=== patronus bgp status hidden=false aliases=[]
+Show BGP status
+
+Usage: patronus bgp status [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus bgp routes hidden=false aliases=[]
+Show BGP routes
+
+Usage: patronus bgp routes [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus bgp help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus bgp help [COMMAND]
+
+Commands:
+  peer    Configure BGP peer
+  status  Show BGP status
+  routes  Show BGP routes
+  help    Print this message or the help of the given subcommand(s)
+
+=== patronus bgp help peer hidden=false aliases=[]
+Configure BGP peer
+
+Usage: patronus bgp help peer
+
+=== patronus bgp help status hidden=false aliases=[]
+Show BGP status
+
+Usage: patronus bgp help status
+
+=== patronus bgp help routes hidden=false aliases=[]
+Show BGP routes
+
+Usage: patronus bgp help routes
+
+=== patronus bgp help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus bgp help help
+
+=== patronus web hidden=false aliases=[]
+Start the web management interface (what patronus-web.service's ExecStart actually invokes)
+
+Usage: patronus web [OPTIONS]
+
+Options:
+  -a, --addr <ADDR>
+          Bind address
+          
+          [default: 0.0.0.0:8080]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus firewall hidden=false aliases=[]
+Manage nftables firewall rules (what patronus-firewall.service's ExecStart/ExecStop actually invoke)
+
+Usage: patronus firewall [OPTIONS] <COMMAND>
+
+Commands:
+  apply  Load every stored filter + NAT rule into nftables (atomically); same as `patronus apply --phase firewall`
+  flush  Flush all Patronus-managed nftables rules
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus firewall apply hidden=false aliases=[]
+Load every stored filter + NAT rule into nftables (atomically); same as `patronus apply --phase firewall`
+
+Usage: patronus firewall apply [OPTIONS]
+
+Options:
+      --bootstrap <BOOTSTRAP>
+          Bootstrap file (see `patronus apply --help`)
+
+      --dry-run
+          Print the nft script instead of loading it
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus firewall flush hidden=false aliases=[]
+Flush all Patronus-managed nftables rules
+
+Usage: patronus firewall flush [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus firewall help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus firewall help [COMMAND]
+
+Commands:
+  apply  Load every stored filter + NAT rule into nftables (atomically); same as `patronus apply --phase firewall`
+  flush  Flush all Patronus-managed nftables rules
+  help   Print this message or the help of the given subcommand(s)
+
+=== patronus firewall help apply hidden=false aliases=[]
+Load every stored filter + NAT rule into nftables (atomically); same as `patronus apply --phase firewall`
+
+Usage: patronus firewall help apply
+
+=== patronus firewall help flush hidden=false aliases=[]
+Flush all Patronus-managed nftables rules
+
+Usage: patronus firewall help flush
+
+=== patronus firewall help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus firewall help help
+
+=== patronus captive-portal hidden=false aliases=[]
+Guest WiFi captive portal
+
+Usage: patronus captive-portal [OPTIONS] <COMMAND>
+
+Commands:
+  serve  Start the captive portal HTTP server
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus captive-portal serve hidden=false aliases=[]
+Start the captive portal HTTP server
+
+Usage: patronus captive-portal serve [OPTIONS]
+
+Options:
+  -a, --addr <ADDR>
+          Bind address for the portal HTTP server
+
+  -i, --interface <INTERFACE>
+          Network interface to intercept guest traffic on
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus captive-portal help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus captive-portal help [COMMAND]
+
+Commands:
+  serve  Start the captive portal HTTP server
+  help   Print this message or the help of the given subcommand(s)
+
+=== patronus captive-portal help serve hidden=false aliases=[]
+Start the captive portal HTTP server
+
+Usage: patronus captive-portal help serve
+
+=== patronus captive-portal help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus captive-portal help help
+
+=== patronus status hidden=false aliases=[]
+Show system status
+
+Usage: patronus status [OPTIONS]
+
+Options:
+  -d, --detailed
+          Show detailed status
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus daemon hidden=false aliases=[]
+Start the control plane daemon
+
+Usage: patronus daemon [OPTIONS]
+
+Options:
+  -b, --bind <BIND>
+          Bind address
+          
+          [default: 0.0.0.0:8080]
+
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus deploy hidden=false aliases=[]
+Put a configuration export into force (like `config import`: replaces and applies, undone if it does not apply)
+
+Usage: patronus deploy [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          Configuration file
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus validate hidden=false aliases=[]
+Check that a file is a Patronus configuration export that would import (writes nothing)
+
+Usage: patronus validate [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          Configuration file
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus metrics hidden=false aliases=[]
+Show metrics and statistics
+
+Usage: patronus metrics [OPTIONS] <COMMAND>
+
+Commands:
+  traffic    Show traffic statistics
+  health     Show link health
+  bandwidth  Show bandwidth usage
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus metrics traffic hidden=false aliases=[]
+Show traffic statistics
+
+Usage: patronus metrics traffic [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus metrics health hidden=false aliases=[]
+Show link health
+
+Usage: patronus metrics health [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus metrics bandwidth hidden=false aliases=[]
+Show bandwidth usage
+
+Usage: patronus metrics bandwidth [OPTIONS]
+
+Options:
+      --db <DB>
+          Config store (SQLite) path [default: $PATRONUS_DB or /var/lib/patronus/config.db]
+
+  -h, --help
+          Print help
+
+=== patronus metrics help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus metrics help [COMMAND]
+
+Commands:
+  traffic    Show traffic statistics
+  health     Show link health
+  bandwidth  Show bandwidth usage
+  help       Print this message or the help of the given subcommand(s)
+
+=== patronus metrics help traffic hidden=false aliases=[]
+Show traffic statistics
+
+Usage: patronus metrics help traffic
+
+=== patronus metrics help health hidden=false aliases=[]
+Show link health
+
+Usage: patronus metrics help health
+
+=== patronus metrics help bandwidth hidden=false aliases=[]
+Show bandwidth usage
+
+Usage: patronus metrics help bandwidth
+
+=== patronus metrics help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus metrics help help
+
+=== patronus help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus help [COMMAND]
+
+Commands:
+  logs             Read the previous boot's embedded system, service, and kernel log checkpoint
+  apply            Apply the whole stored configuration to the system, in dependency order: sysctl -> interfaces/VLANs -> routes -> firewall/NAT -> services. Seeds the safe default ruleset on first boot. This is what the boot unit runs
+  doctor           Check the setup: roles, links, addresses, dhcpcd.conf, DHCP server, DNS, firewall, web UI. PASS or FAIL per item with the exact fix; exits 1 when something fails
+  nic-identity     Device names pinned to the NICs' permanent MACs: the boot-time restore that gives a NIC on another PCI slot its name back, status, manual pin / unpin
+  offload          NIC offload tunables (checksum, TSO, GSO, GRO, LRO, VLAN offload; ethtool -K): what a card offers, set / unset a feature per interface, apply the stored settings
+  import-xml       Import a pfSense or OPNsense config.xml (dry run unless --apply or --stage)
+  import-pfsense   Import a pfSense config.xml (same as `import-xml --flavor pfsense`)
+  import-opnsense  Import an OPNsense config.xml (same as `import-xml --flavor opnsense`)
+  import-uci       
+  wifi-chan        Automatic Wi-Fi channel choice (USE=wifi-ap): the per-network service, a manual re-check, and the channel of every network with the reason
+  ztp              Zero-touch provisioning: fetch the configuration named in the [provisioning] section of patronus.toml (url, optional passphrase_file for an encrypted bundle), import it and apply it. Runs once (a marker is kept in the store); --force repeats it
+  applyd           Root apply broker for patronus-web (runs one named applier on request over a unix socket; see patronus_network::applyd) and the periodic dynamic DNS refresh
+  relay            Inbound access through a relay host when a WAN has no public address (CGNAT backup line): settings, the relay host's config, live status (docs/INBOUND-RELAY.md)
+  ipdb             DB-IP lite country + ASN databases for the traffic insight (the monthly update job runs `patronus ipdb update`)
+  update           Updates: track and policy, status, check, apply (`patronus update` = status)
+  autoupdate       Automatic updates of a full router (the hourly timer calls `run`; the engine decides)
+  config           Configuration history
+  gitops           GitOps: apply the firewall/NAT/interface/route resources kept in a git repository ([gitops] in patronus.toml; USE=gitops)
+  plugin           Signed plugins: make keys and bundles, check a bundle (USE=plugins)
+  ap-wifi          Access-point Wi-Fi of a router-tier unit (/etc/patronus/ap.env) as a declarative document: export it, plan a change, apply it (radios restart and are verified, rolled back on failure)
+  users            Web UI accounts (recovery on the box: lost second factor)
+  init             Initialize a new Patronus deployment
+  site             Manage sites
+  tunnel           Manage tunnels
+  policy           Manage routing policies
+  guest            Guest network: an isolated VLAN/Wi-Fi network for visitors (USE=guest)
+  cron             Cron jobs: scheduled commands, written to /etc/cron.d/patronus-jobs
+  kea-ddns         Kea DDNS (USE=kea-ddns)
+  udp-relay        UDP broadcast relay (USE=udp-relay)
+  edge             SD-WAN edge agent (join the overlay of a Patronus SD-WAN dashboard)
+  ha-fence         HA WAN self-fencing controller (USE=ha)
+  ha-gate          HA v2 WAN gate runtime (USE=ha, off unless ha.v2)
+  ha-link          HA v2 lease sync service (USE=ha, off unless ha.v2)
+  ha-identity      HA v2 shared LAN identity pieces (USE=ha, off unless ha.v2)
+  ha-sync          HA configuration sync and passive standby, headless (USE=ha)
+  cert             Certificates: own CAs, issue, export, revoke, expiry check
+  bgp              BGP routing management
+  web              Start the web management interface (what patronus-web.service's ExecStart actually invokes)
+  firewall         Manage nftables firewall rules (what patronus-firewall.service's ExecStart/ExecStop actually invoke)
+  captive-portal   Guest WiFi captive portal
+  status           Show system status
+  daemon           Start the control plane daemon
+  deploy           Put a configuration export into force (like `config import`: replaces and applies, undone if it does not apply)
+  validate         Check that a file is a Patronus configuration export that would import (writes nothing)
+  metrics          Show metrics and statistics
+  help             Print this message or the help of the given subcommand(s)
+
+=== patronus help logs hidden=false aliases=[]
+Read the previous boot's embedded system, service, and kernel log checkpoint
+
+Usage: patronus help logs
+
+=== patronus help apply hidden=false aliases=[]
+Apply the whole stored configuration to the system, in dependency order: sysctl -> interfaces/VLANs -> routes -> firewall/NAT -> services. Seeds the safe default ruleset on first boot. This is what the boot unit runs
+
+Usage: patronus help apply
+
+=== patronus help doctor hidden=false aliases=[]
+Check the setup: roles, links, addresses, dhcpcd.conf, DHCP server, DNS, firewall, web UI. PASS or FAIL per item with the exact fix; exits 1 when something fails
+
+Usage: patronus help doctor
+
+=== patronus help nic-identity hidden=false aliases=[]
+Device names pinned to the NICs' permanent MACs: the boot-time restore that gives a NIC on another PCI slot its name back, status, manual pin / unpin
+
+Usage: patronus help nic-identity [COMMAND]
+
+Commands:
+  restore  Give every pinned NIC its pinned name back and record new NICs. `--boot` (the boot unit, before the network is configured) may take links down to rename them
+  status   Pins, NICs present, the live check and the last boot report
+  pin      Pin NAME to the NIC that carries it now
+  unpin    Drop the pin of NAME
+
+=== patronus help nic-identity restore hidden=false aliases=[]
+Give every pinned NIC its pinned name back and record new NICs. `--boot` (the boot unit, before the network is configured) may take links down to rename them
+
+Usage: patronus help nic-identity restore
+
+=== patronus help nic-identity status hidden=false aliases=[]
+Pins, NICs present, the live check and the last boot report
+
+Usage: patronus help nic-identity status
+
+=== patronus help nic-identity pin hidden=false aliases=[]
+Pin NAME to the NIC that carries it now
+
+Usage: patronus help nic-identity pin
+
+=== patronus help nic-identity unpin hidden=false aliases=[]
+Drop the pin of NAME
+
+Usage: patronus help nic-identity unpin
+
+=== patronus help offload hidden=false aliases=[]
+NIC offload tunables (checksum, TSO, GSO, GRO, LRO, VLAN offload; ethtool -K): what a card offers, set / unset a feature per interface, apply the stored settings
+
+Usage: patronus help offload [COMMAND]
+
+Commands:
+  show   Features of every NIC (or DEVICE): state now, changeable or fixed, what is set
+  set    Save and apply: INTERFACE is a device (enp0s3) or a role (@wan, @lan); FEATURE one of rx tx sg tso gso gro lro rxvlan txvlan rxhash; STATE on or off
+  unset  Stop managing a feature (the card keeps its present state until the next boot)
+  apply  Make the kernel match the stored settings (the boot does this too)
+
+=== patronus help offload show hidden=false aliases=[]
+Features of every NIC (or DEVICE): state now, changeable or fixed, what is set
+
+Usage: patronus help offload show
+
+=== patronus help offload set hidden=false aliases=[]
+Save and apply: INTERFACE is a device (enp0s3) or a role (@wan, @lan); FEATURE one of rx tx sg tso gso gro lro rxvlan txvlan rxhash; STATE on or off
+
+Usage: patronus help offload set
+
+=== patronus help offload unset hidden=false aliases=[]
+Stop managing a feature (the card keeps its present state until the next boot)
+
+Usage: patronus help offload unset
+
+=== patronus help offload apply hidden=false aliases=[]
+Make the kernel match the stored settings (the boot does this too)
+
+Usage: patronus help offload apply
+
+=== patronus help import-xml hidden=false aliases=[]
+Import a pfSense or OPNsense config.xml (dry run unless --apply or --stage)
+
+Usage: patronus help import-xml
+
+=== patronus help import-pfsense hidden=false aliases=[]
+Import a pfSense config.xml (same as `import-xml --flavor pfsense`)
+
+Usage: patronus help import-pfsense
+
+=== patronus help import-opnsense hidden=false aliases=[]
+Import an OPNsense config.xml (same as `import-xml --flavor opnsense`)
+
+Usage: patronus help import-opnsense
+
+=== patronus help import-uci hidden=false aliases=[]
+Usage: patronus help import-uci
+
+=== patronus help update-settings hidden=true aliases=[]
+The update settings as KEY=VALUE lines, for the small routers' updater script (read only)
+
+Usage: patronus help update-settings
+
+=== patronus help wifi-event hidden=true aliases=[]
+Called by hostapd (through `hostapd_cli -a`) when a station joins with a Patronus key id: a pending Wi-Fi device learns its MAC (USE=wifi-ap)
+
+Usage: patronus help wifi-event
+
+=== patronus help l2-nudge hidden=true aliases=[]
+Called by `ap-event` when a station is authorised on this access point: tells it where the gateway is (a unicast ARP reply / neighbour advertisement, to that station only) so a roam does not stall on its 1 s ARP retry
+
+Usage: patronus help l2-nudge
+
+=== patronus help wifi-chan hidden=false aliases=[]
+Automatic Wi-Fi channel choice (USE=wifi-ap): the per-network service, a manual re-check, and the channel of every network with the reason
+
+Usage: patronus help wifi-chan [COMMAND]
+
+Commands:
+  run      The service of one network: nightly re-check and "re-check now" requests
+  recheck  One re-check now (samples, hysteresis, channel switch)
+  status   The channel of every network and the last decisions
+
+=== patronus help wifi-chan run hidden=false aliases=[]
+The service of one network: nightly re-check and "re-check now" requests
+
+Usage: patronus help wifi-chan run
+
+=== patronus help wifi-chan recheck hidden=false aliases=[]
+One re-check now (samples, hysteresis, channel switch)
+
+Usage: patronus help wifi-chan recheck
+
+=== patronus help wifi-chan status hidden=false aliases=[]
+The channel of every network and the last decisions
+
+Usage: patronus help wifi-chan status
+
+=== patronus help ztp hidden=false aliases=[]
+Zero-touch provisioning: fetch the configuration named in the [provisioning] section of patronus.toml (url, optional passphrase_file for an encrypted bundle), import it and apply it. Runs once (a marker is kept in the store); --force repeats it
+
+Usage: patronus help ztp
+
+=== patronus help applyd hidden=false aliases=[]
+Root apply broker for patronus-web (runs one named applier on request over a unix socket; see patronus_network::applyd) and the periodic dynamic DNS refresh
+
+Usage: patronus help applyd
+
+=== patronus help relay hidden=false aliases=[]
+Inbound access through a relay host when a WAN has no public address (CGNAT backup line): settings, the relay host's config, live status (docs/INBOUND-RELAY.md)
+
+Usage: patronus help relay [COMMAND]
+
+Commands:
+  show         Print the relay settings
+  set          Change relay settings (only the given ones)
+  host-config  Print the relay host's wg-quick configuration (no private key in it)
+  status       Tunnel state, WAN addresses and what dynamic DNS publishes
+
+=== patronus help relay show hidden=false aliases=[]
+Print the relay settings
+
+Usage: patronus help relay show
+
+=== patronus help relay set hidden=false aliases=[]
+Change relay settings (only the given ones)
+
+Usage: patronus help relay set
+
+=== patronus help relay host-config hidden=false aliases=[]
+Print the relay host's wg-quick configuration (no private key in it)
+
+Usage: patronus help relay host-config
+
+=== patronus help relay status hidden=false aliases=[]
+Tunnel state, WAN addresses and what dynamic DNS publishes
+
+Usage: patronus help relay status
+
+=== patronus help ipdb hidden=false aliases=[]
+DB-IP lite country + ASN databases for the traffic insight (the monthly update job runs `patronus ipdb update`)
+
+Usage: patronus help ipdb [COMMAND]
+
+Commands:
+  update  Download the country and ASN databases when they are due
+  status  Show the files, their age and the last result
+
+=== patronus help ipdb update hidden=false aliases=[]
+Download the country and ASN databases when they are due
+
+Usage: patronus help ipdb update
+
+=== patronus help ipdb status hidden=false aliases=[]
+Show the files, their age and the last result
+
+Usage: patronus help ipdb status
+
+=== patronus help update hidden=false aliases=[]
+Updates: track and policy, status, check, apply (`patronus update` = status)
+
+Usage: patronus help update [COMMAND]
+
+Commands:
+  channel    Show (or with options set) the update channel and mirror
+  settings   Track and Updates: what is chosen, what is available, the window and the device's start time
+  tracks     The tracks this machine can follow, each with its newest version and date
+  set        Change the update settings: --track stable|testing|daily, --updates none|in-series|all, --window HH:MM-HH:MM, --restart-in-window yes|no
+  configure  (Re)write Portage's update configuration from the current settings (repos.conf etc.); changes nothing else
+  check      Sync the overlay and list pending updates (background job)
+  apply      Update the Patronus package (or everything: --scope world)
+  status     The last check and the running/last job
+
+=== patronus help update channel hidden=false aliases=[]
+Show (or with options set) the update channel and mirror
+
+Usage: patronus help update channel
+
+=== patronus help update settings hidden=false aliases=[]
+Track and Updates: what is chosen, what is available, the window and the device's start time
+
+Usage: patronus help update settings
+
+=== patronus help update tracks hidden=false aliases=[]
+The tracks this machine can follow, each with its newest version and date
+
+Usage: patronus help update tracks
+
+=== patronus help update set hidden=false aliases=[]
+Change the update settings: --track stable|testing|daily, --updates none|in-series|all, --window HH:MM-HH:MM, --restart-in-window yes|no
+
+Usage: patronus help update set
+
+=== patronus help update configure hidden=false aliases=[]
+(Re)write Portage's update configuration from the current settings (repos.conf etc.); changes nothing else
+
+Usage: patronus help update configure
+
+=== patronus help update check hidden=false aliases=[]
+Sync the overlay and list pending updates (background job)
+
+Usage: patronus help update check
+
+=== patronus help update apply hidden=false aliases=[]
+Update the Patronus package (or everything: --scope world)
+
+Usage: patronus help update apply
+
+=== patronus help update status hidden=false aliases=[]
+The last check and the running/last job
+
+Usage: patronus help update status
+
+=== patronus help autoupdate hidden=false aliases=[]
+Automatic updates of a full router (the hourly timer calls `run`; the engine decides)
+
+Usage: patronus help autoupdate [COMMAND]
+
+Commands:
+  run      One trigger: in the window, on the policy's terms, with snapshot, health check and rollback (root)
+  status   The last result, reboot-needed, any interrupted run
+  plan     What a run would do now (nothing is changed or contacted)
+  health   Measure WAN, DNS, DHCP, firewall, VPN and the web page as the updater does
+  recover  First thing at start-up (boot unit, before the Patronus services): finish or undo an update a power cut interrupted, and count the start of a machine whose new version is still on trial (root)
+  confirm  After the Patronus services started: measure a version on trial; healthy confirms it, worse than before the update takes the previous version back (root)
+  ha       HA pair: the peer's operator API key (read its update mark) and the minutes the first node must be healthy
+
+=== patronus help autoupdate run hidden=false aliases=[]
+One trigger: in the window, on the policy's terms, with snapshot, health check and rollback (root)
+
+Usage: patronus help autoupdate run
+
+=== patronus help autoupdate status hidden=false aliases=[]
+The last result, reboot-needed, any interrupted run
+
+Usage: patronus help autoupdate status
+
+=== patronus help autoupdate plan hidden=false aliases=[]
+What a run would do now (nothing is changed or contacted)
+
+Usage: patronus help autoupdate plan
+
+=== patronus help autoupdate health hidden=false aliases=[]
+Measure WAN, DNS, DHCP, firewall, VPN and the web page as the updater does
+
+Usage: patronus help autoupdate health
+
+=== patronus help autoupdate recover hidden=false aliases=[]
+First thing at start-up (boot unit, before the Patronus services): finish or undo an update a power cut interrupted, and count the start of a machine whose new version is still on trial (root)
+
+Usage: patronus help autoupdate recover
+
+=== patronus help autoupdate confirm hidden=false aliases=[]
+After the Patronus services started: measure a version on trial; healthy confirms it, worse than before the update takes the previous version back (root)
+
+Usage: patronus help autoupdate confirm
+
+=== patronus help autoupdate ha hidden=false aliases=[]
+HA pair: the peer's operator API key (read its update mark) and the minutes the first node must be healthy
+
+Usage: patronus help autoupdate ha
+
+=== patronus help config hidden=false aliases=[]
+Configuration history
+
+Usage: patronus help config [COMMAND]
+
+Commands:
+  generations  List configuration generations (newest first): every applied change set, with time, actor, message and the live / boot / pinned markers
+  show         Show one generation (metadata and the declarative file)
+  diff         Diff two generations (ids or `live`): per table / row / field, plus a unified text diff. One argument compares it with live; none compares live with the generation before it. Secrets show as (changed)
+  rollback     Restore a generation and apply it (itself a new generation)
+  pin          Pin a generation: retention never removes it
+  confirm      Keep the change that was applied with --confirm-in
+  revert-now   Go back to the generation before a change applied with --confirm-in, now instead of at the deadline
+  pending      Show the change waiting for confirmation, with the time left
+  export       Write the whole configuration (a backup; `--declarative` for the human-readable, diff-friendly YAML file)
+  import       Replace the configuration with a declarative file or JSON backup, after validating it and showing the diff against live; reverted if it does not apply. A new generation
+  merge        Merge the new package's shipped defaults into /etc/patronus/*.toml (new keys added, your values kept, obsolete keys commented out; backup first, nothing changes if the result is invalid; resolves ._cfg files)
+
+=== patronus help config generations hidden=false aliases=[]
+List configuration generations (newest first): every applied change set, with time, actor, message and the live / boot / pinned markers
+
+Usage: patronus help config generations
+
+=== patronus help config show hidden=false aliases=[]
+Show one generation (metadata and the declarative file)
+
+Usage: patronus help config show
+
+=== patronus help config diff hidden=false aliases=[]
+Diff two generations (ids or `live`): per table / row / field, plus a unified text diff. One argument compares it with live; none compares live with the generation before it. Secrets show as (changed)
+
+Usage: patronus help config diff
+
+=== patronus help config rollback hidden=false aliases=[]
+Restore a generation and apply it (itself a new generation)
+
+Usage: patronus help config rollback
+
+=== patronus help config pin hidden=false aliases=[]
+Pin a generation: retention never removes it
+
+Usage: patronus help config pin
+
+=== patronus help config confirm hidden=false aliases=[]
+Keep the change that was applied with --confirm-in
+
+Usage: patronus help config confirm
+
+=== patronus help config revert-now hidden=false aliases=[]
+Go back to the generation before a change applied with --confirm-in, now instead of at the deadline
+
+Usage: patronus help config revert-now
+
+=== patronus help config pending hidden=false aliases=[]
+Show the change waiting for confirmation, with the time left
+
+Usage: patronus help config pending
+
+=== patronus help config export hidden=false aliases=[]
+Write the whole configuration (a backup; `--declarative` for the human-readable, diff-friendly YAML file)
+
+Usage: patronus help config export
+
+=== patronus help config import hidden=false aliases=[]
+Replace the configuration with a declarative file or JSON backup, after validating it and showing the diff against live; reverted if it does not apply. A new generation
+
+Usage: patronus help config import
+
+=== patronus help config merge hidden=false aliases=[]
+Merge the new package's shipped defaults into /etc/patronus/*.toml (new keys added, your values kept, obsolete keys commented out; backup first, nothing changes if the result is invalid; resolves ._cfg files)
+
+Usage: patronus help config merge
+
+=== patronus help gitops hidden=false aliases=[]
+GitOps: apply the firewall/NAT/interface/route resources kept in a git repository ([gitops] in patronus.toml; USE=gitops)
+
+Usage: patronus help gitops [COMMAND]
+
+Commands:
+  sync   Fetch the repository once and apply what changed (auto_apply decides unless --apply / --dry-run is given)
+  watch  Poll the repository and apply every new commit (the patronus-gitops service)
+
+=== patronus help gitops sync hidden=false aliases=[]
+Fetch the repository once and apply what changed (auto_apply decides unless --apply / --dry-run is given)
+
+Usage: patronus help gitops sync
+
+=== patronus help gitops watch hidden=false aliases=[]
+Poll the repository and apply every new commit (the patronus-gitops service)
+
+Usage: patronus help gitops watch
+
+=== patronus help plugin hidden=false aliases=[]
+Signed plugins: make keys and bundles, check a bundle (USE=plugins)
+
+Usage: patronus help plugin [COMMAND]
+
+Commands:
+  keygen  Make an ed25519 signing key pair (<out>.key private, <out>.pub public)
+  pack    Pack a plugin directory (plugin.json + files/) into a signed bundle
+  verify  Check a bundle against a public key file
+
+=== patronus help plugin keygen hidden=false aliases=[]
+Make an ed25519 signing key pair (<out>.key private, <out>.pub public)
+
+Usage: patronus help plugin keygen
+
+=== patronus help plugin pack hidden=false aliases=[]
+Pack a plugin directory (plugin.json + files/) into a signed bundle
+
+Usage: patronus help plugin pack
+
+=== patronus help plugin verify hidden=false aliases=[]
+Check a bundle against a public key file
+
+Usage: patronus help plugin verify
+
+=== patronus help ap-wifi hidden=false aliases=[]
+Access-point Wi-Fi of a router-tier unit (/etc/patronus/ap.env) as a declarative document: export it, plan a change, apply it (radios restart and are verified, rolled back on failure)
+
+Usage: patronus help ap-wifi [COMMAND]
+
+Commands:
+  show    Settings (no passphrases), live radio state (channel, width) and BSS states as JSON
+  export  The settings as a declarative YAML document (no passphrases; --json for JSON)
+  plan    Validate a document and show what applying it would change (nothing is written)
+  apply   Apply a document: write ap.env, restart the radios, verify every network (rolled back on failure)
+
+=== patronus help ap-wifi show hidden=false aliases=[]
+Settings (no passphrases), live radio state (channel, width) and BSS states as JSON
+
+Usage: patronus help ap-wifi show
+
+=== patronus help ap-wifi export hidden=false aliases=[]
+The settings as a declarative YAML document (no passphrases; --json for JSON)
+
+Usage: patronus help ap-wifi export
+
+=== patronus help ap-wifi plan hidden=false aliases=[]
+Validate a document and show what applying it would change (nothing is written)
+
+Usage: patronus help ap-wifi plan
+
+=== patronus help ap-wifi apply hidden=false aliases=[]
+Apply a document: write ap.env, restart the radios, verify every network (rolled back on failure)
+
+Usage: patronus help ap-wifi apply
+
+=== patronus help users hidden=false aliases=[]
+Web UI accounts (recovery on the box: lost second factor)
+
+Usage: patronus help users [COMMAND]
+
+Commands:
+  list               List the web UI accounts (role, enabled, two-factor)
+  reset-2fa          Turn an account's two-factor login off (lost authenticator); it can log in with its password and enrol again
+  hash-password      Print the argon2 hash of a password (read from stdin, one line) for a GitOps `User` resource's `password_hash`
+  add-local-account  Container image: add a web login account to the passwd/group/shadow files in $PATRONUS_AUTH_ETC (password: one line on stdin). On a system install use useradd / passwd instead
+
+=== patronus help users list hidden=false aliases=[]
+List the web UI accounts (role, enabled, two-factor)
+
+Usage: patronus help users list
+
+=== patronus help users reset-2fa hidden=false aliases=[]
+Turn an account's two-factor login off (lost authenticator); it can log in with its password and enrol again
+
+Usage: patronus help users reset-2fa
+
+=== patronus help users hash-password hidden=false aliases=[]
+Print the argon2 hash of a password (read from stdin, one line) for a GitOps `User` resource's `password_hash`
+
+Usage: patronus help users hash-password
+
+=== patronus help users add-local-account hidden=false aliases=[]
+Container image: add a web login account to the passwd/group/shadow files in $PATRONUS_AUTH_ETC (password: one line on stdin). On a system install use useradd / passwd instead
+
+Usage: patronus help users add-local-account
+
+=== patronus help init hidden=false aliases=[]
+Initialize a new Patronus deployment
+
+Usage: patronus help init
+
+=== patronus help site hidden=false aliases=[]
+Manage sites
+
+Usage: patronus help site [COMMAND]
+
+Commands:
+  create  Create a new site
+  list    List all sites
+  show    Show site details
+  delete  Delete a site
+
+=== patronus help site create hidden=false aliases=[]
+Create a new site
+
+Usage: patronus help site create
+
+=== patronus help site list hidden=false aliases=[]
+List all sites
+
+Usage: patronus help site list
+
+=== patronus help site show hidden=false aliases=[]
+Show site details
+
+Usage: patronus help site show
+
+=== patronus help site delete hidden=false aliases=[]
+Delete a site
+
+Usage: patronus help site delete
+
+=== patronus help tunnel hidden=false aliases=[]
+Manage tunnels
+
+Usage: patronus help tunnel [COMMAND]
+
+Commands:
+  create  Create a new tunnel
+  list    List all tunnels
+  show    Show tunnel details
+  start   Start a tunnel
+  stop    Stop a tunnel
+  delete  Delete a tunnel
+
+=== patronus help tunnel create hidden=false aliases=[]
+Create a new tunnel
+
+Usage: patronus help tunnel create
+
+=== patronus help tunnel list hidden=false aliases=[]
+List all tunnels
+
+Usage: patronus help tunnel list
+
+=== patronus help tunnel show hidden=false aliases=[]
+Show tunnel details
+
+Usage: patronus help tunnel show
+
+=== patronus help tunnel start hidden=false aliases=[]
+Start a tunnel
+
+Usage: patronus help tunnel start
+
+=== patronus help tunnel stop hidden=false aliases=[]
+Stop a tunnel
+
+Usage: patronus help tunnel stop
+
+=== patronus help tunnel delete hidden=false aliases=[]
+Delete a tunnel
+
+Usage: patronus help tunnel delete
+
+=== patronus help policy hidden=false aliases=[]
+Manage routing policies
+
+Usage: patronus help policy [COMMAND]
+
+Commands:
+  create  Create a routing policy
+  list    List all policies
+  show    Show policy details
+  delete  Delete a policy
+
+=== patronus help policy create hidden=false aliases=[]
+Create a routing policy
+
+Usage: patronus help policy create
+
+=== patronus help policy list hidden=false aliases=[]
+List all policies
+
+Usage: patronus help policy list
+
+=== patronus help policy show hidden=false aliases=[]
+Show policy details
+
+Usage: patronus help policy show
+
+=== patronus help policy delete hidden=false aliases=[]
+Delete a policy
+
+Usage: patronus help policy delete
+
+=== patronus help guest hidden=false aliases=[]
+Guest network: an isolated VLAN/Wi-Fi network for visitors (USE=guest)
+
+Usage: patronus help guest [COMMAND]
+
+Commands:
+  show            Every setting (secrets masked) and the vouchers
+  status          Live state: bridge, DHCP/DNS, firewall table, clients, access, Wi-Fi
+  set             Change settings, e.g. `patronus guest set vlan_id=40 down_kbit=20000 enabled=true`
+  enable          Switch the guest network on
+  disable         Switch the guest network off (bridge, VLAN, DHCP and firewall table are removed)
+  open            Timed access: open for N minutes (the network closes by itself)
+  close           Timed access: close now
+  new-password    Generate a new shared guest Wi-Fi password and print it once
+  voucher         Make a voucher (its own Wi-Fi password that expires) and print the password once
+  vouchers        List the vouchers
+  voucher-delete  Delete a voucher by id
+
+=== patronus help guest show hidden=false aliases=[]
+Every setting (secrets masked) and the vouchers
+
+Usage: patronus help guest show
+
+=== patronus help guest status hidden=false aliases=[]
+Live state: bridge, DHCP/DNS, firewall table, clients, access, Wi-Fi
+
+Usage: patronus help guest status
+
+=== patronus help guest set hidden=false aliases=[]
+Change settings, e.g. `patronus guest set vlan_id=40 down_kbit=20000 enabled=true`
+
+Usage: patronus help guest set
+
+=== patronus help guest enable hidden=false aliases=[]
+Switch the guest network on
+
+Usage: patronus help guest enable
+
+=== patronus help guest disable hidden=false aliases=[]
+Switch the guest network off (bridge, VLAN, DHCP and firewall table are removed)
+
+Usage: patronus help guest disable
+
+=== patronus help guest open hidden=false aliases=[]
+Timed access: open for N minutes (the network closes by itself)
+
+Usage: patronus help guest open
+
+=== patronus help guest close hidden=false aliases=[]
+Timed access: close now
+
+Usage: patronus help guest close
+
+=== patronus help guest new-password hidden=false aliases=[]
+Generate a new shared guest Wi-Fi password and print it once
+
+Usage: patronus help guest new-password
+
+=== patronus help guest voucher hidden=false aliases=[]
+Make a voucher (its own Wi-Fi password that expires) and print the password once
+
+Usage: patronus help guest voucher
+
+=== patronus help guest vouchers hidden=false aliases=[]
+List the vouchers
+
+Usage: patronus help guest vouchers
+
+=== patronus help guest voucher-delete hidden=false aliases=[]
+Delete a voucher by id
+
+Usage: patronus help guest voucher-delete
+
+=== patronus help cron hidden=false aliases=[]
+Cron jobs: scheduled commands, written to /etc/cron.d/patronus-jobs
+
+Usage: patronus help cron [COMMAND]
+
+Commands:
+  list     The stored jobs
+  show     The cron file the enabled jobs render to
+  status   Live state: cronie installed/running, file present
+  add      Add a job, e.g. `patronus cron add backup "30 2 * * *" "/usr/local/bin/backup.sh" --user root`
+  remove   Delete a job by name
+  enable   Switch a job on
+  disable  Switch a job off (kept in the list, removed from the cron file)
+
+=== patronus help cron list hidden=false aliases=[]
+The stored jobs
+
+Usage: patronus help cron list
+
+=== patronus help cron show hidden=false aliases=[]
+The cron file the enabled jobs render to
+
+Usage: patronus help cron show
+
+=== patronus help cron status hidden=false aliases=[]
+Live state: cronie installed/running, file present
+
+Usage: patronus help cron status
+
+=== patronus help cron add hidden=false aliases=[]
+Add a job, e.g. `patronus cron add backup "30 2 * * *" "/usr/local/bin/backup.sh" --user root`
+
+Usage: patronus help cron add
+
+=== patronus help cron remove hidden=false aliases=[]
+Delete a job by name
+
+Usage: patronus help cron remove
+
+=== patronus help cron enable hidden=false aliases=[]
+Switch a job on
+
+Usage: patronus help cron enable
+
+=== patronus help cron disable hidden=false aliases=[]
+Switch a job off (kept in the list, removed from the cron file)
+
+Usage: patronus help cron disable
+
+=== patronus help kea-ddns hidden=false aliases=[]
+Kea DDNS (USE=kea-ddns)
+
+Usage: patronus help kea-ddns [COMMAND]
+
+Commands:
+  run   Run the RFC 2136 receiver (what the patronus-daemon@kea-ddns-sink service does)
+  show  Print the Kea DDNS configuration the stored settings resolve to (the secret is hidden)
+
+=== patronus help kea-ddns run hidden=false aliases=[]
+Run the RFC 2136 receiver (what the patronus-daemon@kea-ddns-sink service does)
+
+Usage: patronus help kea-ddns run
+
+=== patronus help kea-ddns show hidden=false aliases=[]
+Print the Kea DDNS configuration the stored settings resolve to (the secret is hidden)
+
+Usage: patronus help kea-ddns show
+
+=== patronus help udp-relay hidden=false aliases=[]
+UDP broadcast relay (USE=udp-relay)
+
+Usage: patronus help udp-relay [COMMAND]
+
+Commands:
+  run   Run the relay (what the patronus-daemon@udp-relay service does)
+  show  Print the configuration the relay would run with, from the store
+
+=== patronus help udp-relay run hidden=false aliases=[]
+Run the relay (what the patronus-daemon@udp-relay service does)
+
+Usage: patronus help udp-relay run
+
+=== patronus help udp-relay show hidden=false aliases=[]
+Print the configuration the relay would run with, from the store
+
+Usage: patronus help udp-relay show
+
+=== patronus help edge hidden=false aliases=[]
+SD-WAN edge agent (join the overlay of a Patronus SD-WAN dashboard)
+
+Usage: patronus help edge [COMMAND]
+
+Commands:
+  run     Run the agent (what the patronus-daemon@edge-agent service does)
+  sync    One enroll/sync/measure/report round, then exit
+  status  What the agent last did
+
+=== patronus help edge run hidden=false aliases=[]
+Run the agent (what the patronus-daemon@edge-agent service does)
+
+Usage: patronus help edge run
+
+=== patronus help edge sync hidden=false aliases=[]
+One enroll/sync/measure/report round, then exit
+
+Usage: patronus help edge sync
+
+=== patronus help edge status hidden=false aliases=[]
+What the agent last did
+
+Usage: patronus help edge status
+
+=== patronus help ha-fence hidden=false aliases=[]
+HA WAN self-fencing controller (USE=ha)
+
+Usage: patronus help ha-fence [COMMAND]
+
+Commands:
+  run            Run the controller (service): egress gates, resume watchdog, peer sync, WAN/service control
+  status         This member's persisted fence phase and generation
+  notify-script  Print the keepalived notify script (WAN down first)
+  withdraw-ra    Tell the LAN this member is not a router: a neighbour advertisement (router flag clear) and a Router Lifetime 0 router advertisement from every own link-local address of the LAN port, at once and repeated for 30 s (`--once`: only once). `--shared` is for a pair that is being taken apart (HA disabled, rollback). Used by the stop hooks and the rollback script
+  wan-quiet      Independent WAN-quiet probe for the `quiet_probe` hook: listen only, exit 0 when the shared MAC is silent
+
+=== patronus help ha-fence run hidden=false aliases=[]
+Run the controller (service): egress gates, resume watchdog, peer sync, WAN/service control
+
+Usage: patronus help ha-fence run
+
+=== patronus help ha-fence status hidden=false aliases=[]
+This member's persisted fence phase and generation
+
+Usage: patronus help ha-fence status
+
+=== patronus help ha-fence notify-script hidden=false aliases=[]
+Print the keepalived notify script (WAN down first)
+
+Usage: patronus help ha-fence notify-script
+
+=== patronus help ha-fence withdraw-ra hidden=false aliases=[]
+Tell the LAN this member is not a router: a neighbour advertisement (router flag clear) and a Router Lifetime 0 router advertisement from every own link-local address of the LAN port, at once and repeated for 30 s (`--once`: only once). `--shared` is for a pair that is being taken apart (HA disabled, rollback). Used by the stop hooks and the rollback script
+
+Usage: patronus help ha-fence withdraw-ra
+
+=== patronus help ha-fence wan-quiet hidden=false aliases=[]
+Independent WAN-quiet probe for the `quiet_probe` hook: listen only, exit 0 when the shared MAC is silent
+
+Usage: patronus help ha-fence wan-quiet
+
+=== patronus help ha-gate hidden=false aliases=[]
+HA v2 WAN gate runtime (USE=ha, off unless ha.v2)
+
+Usage: patronus help ha-gate
+
+=== patronus help ha-link hidden=false aliases=[]
+HA v2 lease sync service (USE=ha, off unless ha.v2)
+
+Usage: patronus help ha-link
+
+=== patronus help ha-identity hidden=false aliases=[]
+HA v2 shared LAN identity pieces (USE=ha, off unless ha.v2)
+
+Usage: patronus help ha-identity [COMMAND]
+
+Commands:
+  render         Render keepalived.conf of a member to stdout
+  wan-watch      Keep restarting the WAN client until the WAN has an IPv4 address and a default route (started by the notify script on MASTER)
+  wan-mac        Give the WAN port the MAC its role needs: MASTER the shared one, every other state its own (prints `changed` or `unchanged`)
+  notify-script  The notify script of a member to stdout
+  prepare        sysctls, egress filter and the (closed) guard; run before keepalived starts
+  announce       unsolicited neighbour advertisement with the router flag set for the shared address
+  ra-now         ask every running radvd to advertise now (SIGUSR1)
+  calibrate      measure this machine's scheduler stalls and print the advert interval it needs (design-v2.md section 3); stores nothing
+  run            the unit: prepare, then supervise (reads base= and vrid= from the file); never returns
+  supervise      remove the virtual interfaces when keepalived dies alone; never returns
+
+=== patronus help ha-identity render hidden=false aliases=[]
+Render keepalived.conf of a member to stdout
+
+Usage: patronus help ha-identity render
+
+=== patronus help ha-identity wan-watch hidden=false aliases=[]
+Keep restarting the WAN client until the WAN has an IPv4 address and a default route (started by the notify script on MASTER)
+
+Usage: patronus help ha-identity wan-watch
+
+=== patronus help ha-identity wan-mac hidden=false aliases=[]
+Give the WAN port the MAC its role needs: MASTER the shared one, every other state its own (prints `changed` or `unchanged`)
+
+Usage: patronus help ha-identity wan-mac
+
+=== patronus help ha-identity notify-script hidden=false aliases=[]
+The notify script of a member to stdout
+
+Usage: patronus help ha-identity notify-script
+
+=== patronus help ha-identity prepare hidden=false aliases=[]
+sysctls, egress filter and the (closed) guard; run before keepalived starts
+
+Usage: patronus help ha-identity prepare
+
+=== patronus help ha-identity announce hidden=false aliases=[]
+unsolicited neighbour advertisement with the router flag set for the shared address
+
+Usage: patronus help ha-identity announce
+
+=== patronus help ha-identity ra-now hidden=false aliases=[]
+ask every running radvd to advertise now (SIGUSR1)
+
+Usage: patronus help ha-identity ra-now
+
+=== patronus help ha-identity calibrate hidden=false aliases=[]
+measure this machine's scheduler stalls and print the advert interval it needs (design-v2.md section 3); stores nothing
+
+Usage: patronus help ha-identity calibrate
+
+=== patronus help ha-identity run hidden=false aliases=[]
+the unit: prepare, then supervise (reads base= and vrid= from the file); never returns
+
+Usage: patronus help ha-identity run
+
+=== patronus help ha-identity supervise hidden=false aliases=[]
+remove the virtual interfaces when keepalived dies alone; never returns
+
+Usage: patronus help ha-identity supervise
+
+=== patronus help ha-sync hidden=false aliases=[]
+HA configuration sync and passive standby, headless (USE=ha)
+
+Usage: patronus help ha-sync [COMMAND]
+
+Commands:
+  status       Settings (without the key), this node's TLS pin, last push/receive and the standby mode
+  accept       Target side: accept pushed configuration on|off
+  maintenance  Planned hand-over without a web login: `on` makes this member advertise the lowest priority so the peer takes the VIPs (and, with the fence controller, the WAN); `off` gives the priority back (nopreempt: the peer stays master). Writes the store and applies only the HA applier. The caller watches `ha-fence status`
+  standby      Member service policy: passive, vrrp or off
+  make-key     Create an OPERATOR API key for the peer; the token is printed once, alone, on stdout
+  peer         Source side: the peer's URL, TLS pin and (from stdin, never argv) API key
+  push         Source side: push configuration to the peer on|off
+  configure    Apply a member's interface, virtual-IP and HA settings from a JSON file, through the typed store functions (no web login). Writes the store only; run `patronus apply` afterwards. Idempotent: unknown keys are refused
+  push-now     Push once now through the code the web pusher uses
+
+=== patronus help ha-sync status hidden=false aliases=[]
+Settings (without the key), this node's TLS pin, last push/receive and the standby mode
+
+Usage: patronus help ha-sync status
+
+=== patronus help ha-sync accept hidden=false aliases=[]
+Target side: accept pushed configuration on|off
+
+Usage: patronus help ha-sync accept
+
+=== patronus help ha-sync maintenance hidden=false aliases=[]
+Planned hand-over without a web login: `on` makes this member advertise the lowest priority so the peer takes the VIPs (and, with the fence controller, the WAN); `off` gives the priority back (nopreempt: the peer stays master). Writes the store and applies only the HA applier. The caller watches `ha-fence status`
+
+Usage: patronus help ha-sync maintenance
+
+=== patronus help ha-sync standby hidden=false aliases=[]
+Member service policy: passive, vrrp or off
+
+Usage: patronus help ha-sync standby
+
+=== patronus help ha-sync make-key hidden=false aliases=[]
+Create an OPERATOR API key for the peer; the token is printed once, alone, on stdout
+
+Usage: patronus help ha-sync make-key
+
+=== patronus help ha-sync peer hidden=false aliases=[]
+Source side: the peer's URL, TLS pin and (from stdin, never argv) API key
+
+Usage: patronus help ha-sync peer
+
+=== patronus help ha-sync push hidden=false aliases=[]
+Source side: push configuration to the peer on|off
+
+Usage: patronus help ha-sync push
+
+=== patronus help ha-sync configure hidden=false aliases=[]
+Apply a member's interface, virtual-IP and HA settings from a JSON file, through the typed store functions (no web login). Writes the store only; run `patronus apply` afterwards. Idempotent: unknown keys are refused
+
+Usage: patronus help ha-sync configure
+
+=== patronus help ha-sync push-now hidden=false aliases=[]
+Push once now through the code the web pusher uses
+
+Usage: patronus help ha-sync push-now
+
+=== patronus help cert hidden=false aliases=[]
+Certificates: own CAs, issue, export, revoke, expiry check
+
+Usage: patronus help cert [COMMAND]
+
+Commands:
+  list       List CAs and certificates with their expiry status
+  ca-create  Create a certificate authority
+  issue      Issue a certificate from one of your CAs
+  export     Write a certificate (or CA) to a file (mode 0600)
+  revoke     Revoke a certificate and refresh the CRL
+  crl        Print a CA's current CRL (PEM)
+  check      Record expiry warnings now
+
+=== patronus help cert list hidden=false aliases=[]
+List CAs and certificates with their expiry status
+
+Usage: patronus help cert list
+
+=== patronus help cert ca-create hidden=false aliases=[]
+Create a certificate authority
+
+Usage: patronus help cert ca-create
+
+=== patronus help cert issue hidden=false aliases=[]
+Issue a certificate from one of your CAs
+
+Usage: patronus help cert issue
+
+=== patronus help cert export hidden=false aliases=[]
+Write a certificate (or CA) to a file (mode 0600)
+
+Usage: patronus help cert export
+
+=== patronus help cert revoke hidden=false aliases=[]
+Revoke a certificate and refresh the CRL
+
+Usage: patronus help cert revoke
+
+=== patronus help cert crl hidden=false aliases=[]
+Print a CA's current CRL (PEM)
+
+Usage: patronus help cert crl
+
+=== patronus help cert check hidden=false aliases=[]
+Record expiry warnings now
+
+Usage: patronus help cert check
+
+=== patronus help bgp hidden=false aliases=[]
+BGP routing management
+
+Usage: patronus help bgp [COMMAND]
+
+Commands:
+  peer    Configure BGP peer
+  status  Show BGP status
+  routes  Show BGP routes
+
+=== patronus help bgp peer hidden=false aliases=[]
+Configure BGP peer
+
+Usage: patronus help bgp peer
+
+=== patronus help bgp status hidden=false aliases=[]
+Show BGP status
+
+Usage: patronus help bgp status
+
+=== patronus help bgp routes hidden=false aliases=[]
+Show BGP routes
+
+Usage: patronus help bgp routes
+
+=== patronus help web hidden=false aliases=[]
+Start the web management interface (what patronus-web.service's ExecStart actually invokes)
+
+Usage: patronus help web
+
+=== patronus help firewall hidden=false aliases=[]
+Manage nftables firewall rules (what patronus-firewall.service's ExecStart/ExecStop actually invoke)
+
+Usage: patronus help firewall [COMMAND]
+
+Commands:
+  apply  Load every stored filter + NAT rule into nftables (atomically); same as `patronus apply --phase firewall`
+  flush  Flush all Patronus-managed nftables rules
+
+=== patronus help firewall apply hidden=false aliases=[]
+Load every stored filter + NAT rule into nftables (atomically); same as `patronus apply --phase firewall`
+
+Usage: patronus help firewall apply
+
+=== patronus help firewall flush hidden=false aliases=[]
+Flush all Patronus-managed nftables rules
+
+Usage: patronus help firewall flush
+
+=== patronus help captive-portal hidden=false aliases=[]
+Guest WiFi captive portal
+
+Usage: patronus help captive-portal [COMMAND]
+
+Commands:
+  serve  Start the captive portal HTTP server
+
+=== patronus help captive-portal serve hidden=false aliases=[]
+Start the captive portal HTTP server
+
+Usage: patronus help captive-portal serve
+
+=== patronus help status hidden=false aliases=[]
+Show system status
+
+Usage: patronus help status
+
+=== patronus help daemon hidden=false aliases=[]
+Start the control plane daemon
+
+Usage: patronus help daemon
+
+=== patronus help deploy hidden=false aliases=[]
+Put a configuration export into force (like `config import`: replaces and applies, undone if it does not apply)
+
+Usage: patronus help deploy
+
+=== patronus help validate hidden=false aliases=[]
+Check that a file is a Patronus configuration export that would import (writes nothing)
+
+Usage: patronus help validate
+
+=== patronus help metrics hidden=false aliases=[]
+Show metrics and statistics
+
+Usage: patronus help metrics [COMMAND]
+
+Commands:
+  traffic    Show traffic statistics
+  health     Show link health
+  bandwidth  Show bandwidth usage
+
+=== patronus help metrics traffic hidden=false aliases=[]
+Show traffic statistics
+
+Usage: patronus help metrics traffic
+
+=== patronus help metrics health hidden=false aliases=[]
+Show link health
+
+Usage: patronus help metrics health
+
+=== patronus help metrics bandwidth hidden=false aliases=[]
+Show bandwidth usage
+
+Usage: patronus help metrics bandwidth
+
+=== patronus help help hidden=false aliases=[]
+Print this message or the help of the given subcommand(s)
+
+Usage: patronus help help
+
