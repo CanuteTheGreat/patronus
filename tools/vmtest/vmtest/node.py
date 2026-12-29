@@ -223,15 +223,39 @@ class Node:
     def thaw(self):
         self.q.qmp("cont")
 
+    BOOT_ID = "cat /proc/sys/kernel/random/boot_id"
+
     def reboot(self, timeout=300):
         """Warm reboot from inside the guest, then wait for a shell again."""
+        bid = None
+        try:
+            bid = self.execute(self.BOOT_ID, timeout=15)[1].strip() or None
+        except Exception:
+            pass
         try:
             self.execute("reboot", timeout=10)
         except Exception:
             pass
         self.shell_ready = self.ssh_ok = False
         time.sleep(3)
-        self.wait_for_shell(timeout)
+        end = time.time() + self.T(timeout)
+        while True:
+            self.wait_for_shell(max(30, end - time.time()))
+            # A slow init (openrc stopping services) keeps the OLD system's shell answering for a while: the echo of the poke would count as
+            # "back up" and the next commands would then be typed at the new boot's login prompt. Only a different boot_id is the new boot.
+            now = None
+            if bid:
+                try:
+                    rc, out = self.execute(self.BOOT_ID, timeout=15)
+                    now = out.strip() if rc == 0 else None
+                except Exception:
+                    now = None
+            if not bid or (now and now != bid):
+                return
+            if time.time() > end:
+                raise Timeout(f"{self.name}: still the same boot after reboot within {int(timeout)}s")
+            self.shell_ready = False
+            time.sleep(3)
 
     def reset(self):
         """Hardware reset button (QMP system_reset)."""
