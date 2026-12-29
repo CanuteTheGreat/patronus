@@ -227,7 +227,13 @@ pub fn member_sysctls(base_dev: &str) -> Vec<(String, String)> {
 }
 
 /// nft ruleset of the standby guard (R8). `master` is the set the notify script fills on MASTER and flushes otherwise.
-pub fn guard_nft(vrid: u8) -> String {
+///
+/// Also the second line against ICMPv6 redirects (item 7, Dec 26): a member of a pair never sends a redirect (type 137) on the
+/// shared LAN. A redirect tells a host "send this to that other router": it names a next hop (a member's own link-local address)
+/// that is not the shared identity, and it is wrong for a pair whichever member sends it. The kernel sends one when it forwards a
+/// packet out of the interface it came in on to an on-link next hop; the chain `out` drops it on the base NIC and on both
+/// virtual-MAC interfaces. The first line is the ordering (no address before it is the owner's) and the guard above.
+pub fn guard_nft(vrid: u8, base: &str) -> String {
     let (a, b) = (vmac_ifname(vrid, false), vmac_ifname(vrid, true));
     format!(
         "table inet {t}\ndelete table inet {t}\n\
@@ -237,6 +243,10 @@ table inet {t} {{\n\
     type filter hook prerouting priority -310; policy accept;\n\
     iifname @master return\n\
     iifname {{ \"{a}\", \"{b}\" }} counter drop\n\
+  }}\n\
+  chain out {{\n\
+    type filter hook output priority -310; policy accept;\n\
+    oifname {{ \"{base}\", \"{a}\", \"{b}\" }} icmpv6 type nd-redirect counter drop\n\
   }}\n\
 }}\n",
         t = GUARD_TABLE
@@ -523,8 +533,8 @@ pub fn parse_master_elements(listing: &str) -> Vec<String> {
 
 /// Pure: the guard ruleset, with the members of the `master` set of the running life put back in the same transaction (an
 /// update restarts this unit while keepalived keeps running as MASTER: the set must not be empty for even one packet).
-pub fn guard_nft_keeping(vrid: u8, keep: &[String]) -> String {
-    let mut t = guard_nft(vrid);
+pub fn guard_nft_keeping(vrid: u8, base: &str, keep: &[String]) -> String {
+    let mut t = guard_nft(vrid, base);
     if !keep.is_empty() {
         let list: Vec<String> = keep.iter().map(|e| format!("\"{e}\"")).collect();
         t.push_str(&format!(
@@ -621,7 +631,7 @@ pub fn prepare(p: &Params) -> Result<(), String> {
             .stdin
             .take()
             .unwrap()
-            .write_all(guard_nft_keeping(p.vrid, &keep).as_bytes())
+            .write_all(guard_nft_keeping(p.vrid, &p.base_dev, &keep).as_bytes())
             .map_err(|e| e.to_string())?;
     }
     if !child.wait().map_err(|e| e.to_string())?.success() {
@@ -1030,12 +1040,12 @@ mod tests {
         assert!(parse_master_elements(empty).is_empty());
         assert!(parse_master_elements("").is_empty());
         let keep = vec!["a_1".to_string(), "b_2".to_string()];
-        let g = guard_nft_keeping(51, &keep);
-        assert!(g.starts_with(&guard_nft(51)), "same rules as a fresh start");
+        let g = guard_nft_keeping(51, "lan0", &keep);
+        assert!(g.starts_with(&guard_nft(51, "lan0")), "same rules as a fresh start");
         assert!(g.ends_with("add element inet patronus_ha_guard master { \"a_1\", \"b_2\" }\n"));
         assert_eq!(
-            guard_nft_keeping(51, &[]),
-            guard_nft(51),
+            guard_nft_keeping(51, "lan0", &[]),
+            guard_nft(51, "lan0"),
             "a backup starts closed"
         );
         // nothing that is not an interface name is ever put into the ruleset
@@ -1182,7 +1192,7 @@ mod tests {
 
     #[test]
     fn guard_drops_before_routing_unless_master() {
-        let g = guard_nft(51);
+        let g = guard_nft(51, "lan0");
         assert!(
             g.contains("hook prerouting"),
             "a forward-hook rule comes after the ICMPv6 redirect is sent"
@@ -1191,6 +1201,19 @@ mod tests {
         let d = g.find("drop").unwrap();
         assert!(r < d, "the master set is checked first");
         assert!(g.contains("\"hav4_51\"") && g.contains("\"hav6_51\""));
+    }
+
+    #[test]
+    fn a_member_never_sends_an_icmpv6_redirect_on_the_shared_lan() {
+        let g = guard_nft(51, "lan0");
+        let out = &g[g.find("chain out").expect("an output chain")..];
+        assert!(out.contains("hook output"), "locally generated: the kernel's redirect leaves through output");
+        assert!(out.contains("icmpv6 type nd-redirect counter drop"));
+        for dev in ["lan0", "hav4_51", "hav6_51"] {
+            assert!(out.contains(&format!("\"{dev}\"")), "{dev} is covered");
+        }
+        // a drop that only covers one interface would let the other one send the redirect
+        assert!(!out.contains("accept"), "no accept rule can undo the drop");
     }
 
     #[test]
