@@ -73,7 +73,7 @@ mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/usr/share/zoneinfo/Europe"; e
   mkdir -p "$r/usr/share/openpgp-keys" "$r/usr/bin"; : > "$r/usr/bin/gpgv"; chmod +x "$r/usr/bin/gpgv"; echo key > "$r/usr/share/openpgp-keys/errantsolutions.gpg"
   cp "$D/overlay/usr/libexec/patronus/fwcheck.sh" "$r/usr/libexec/patronus/"; for b in xxd base64 sha256sum tar; do ln -sf /bin/busybox "$r/bin/$b"; done
   sh "$D/../../embedded-common/install-boot-logs" "$r" openrc
-  sh "$D/../../embedded-common/install-health" "$r" openrc; sh "$D/../../embedded-common/install-update" "$r" openrc
+  sh "$D/../../embedded-common/install-health" "$r" openrc; sh "$D/../../embedded-common/install-update" "$r" openrc ; sh "$D/../../embedded-common/install-pkg" "$r" ar750s mips-unknown-linux-musl mips-ar750s
   sh "$D/../../embedded-common/install-motd" "$r" openrc; cp "$D/overlay-openrc/etc/init.d/dropbear" "$r/etc/init.d/dropbear"
   sh "$D/../../embedded-common/install-rustinion" "$r" openrc
   printf 'hsqs....' > "$r/usr/share/patronus-recovery/openwrt-root.squashfs"; echo "$r"; }
@@ -141,7 +141,7 @@ r=$(mkroot etphsd); rm -rf "$r/etc/runlevels"; echo INIT=systemd > "$r/etc/patro
 : > "$r/usr/lib/systemd/systemd"; chmod +x "$r/usr/lib/systemd/systemd"; for u in patronus-network patronus-apply patronus-applyd patronus-web patronus-dropbear patronus-etph; do : > "$r/etc/systemd/system/$u.service"; done
 ln -s ../patronus-etph.service "$r/etc/systemd/system/multi-user.target.wants/patronus-etph.service"
 sh "$D/../../embedded-common/install-boot-logs" "$r" systemd
-sh "$D/../../embedded-common/install-health" "$r" systemd; sh "$D/../../embedded-common/install-update" "$r" systemd
+sh "$D/../../embedded-common/install-health" "$r" systemd; sh "$D/../../embedded-common/install-update" "$r" systemd ; sh "$D/../../embedded-common/install-pkg" "$r" ar750s mips-unknown-linux-musl mips-ar750s
 sh "$D/../../embedded-common/install-motd" "$r" systemd; cp "$D/overlay-systemd/etc/systemd/system/patronus-dropbear.service" "$r/etc/systemd/system/patronus-dropbear.service"
 sh "$D/../../embedded-common/install-rustinion" "$r" systemd
 t "check-rootfs: systemd root with ETPhoneHome enabled (wants link)" "$D/check-rootfs.sh" "$r"

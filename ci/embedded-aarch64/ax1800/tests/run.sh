@@ -81,7 +81,7 @@ mkroot() { r=$W/root-$1; rm -rf "$r"; mkdir -p "$r/bin" "$r/sbin" "$r/usr/bin" "
   for s in patronus-board patronus-apply patronus-applyd patronus-web sshd patronus-etph chronyd patronus-crond; do : > "$r/etc/init.d/$s"; chmod +x "$r/etc/init.d/$s"; done
   cp "$D/overlay-openrc/etc/init.d/patronus-syslogd" "$r/etc/init.d/"; cp "$O/etc/mdev.conf" "$r/etc/"
   sh "$D/../../embedded-common/install-boot-logs" "$r" openrc
-  sh "$D/../../embedded-common/install-health" "$r" openrc; sh "$D/../../embedded-common/install-update" "$r" openrc
+  sh "$D/../../embedded-common/install-health" "$r" openrc; sh "$D/../../embedded-common/install-update" "$r" openrc; sh "$D/../../embedded-common/install-pkg" "$r" ax1800 aarch64-unknown-linux-musl arm64-ax1800
   sh "$D/../../embedded-common/install-motd" "$r" openrc
   sh "$D/../../embedded-common/install-rustinion" "$r" openrc
   ln -s /etc/init.d/patronus-etph "$r/etc/runlevels/default/patronus-etph"; echo "$r"; }
