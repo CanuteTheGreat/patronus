@@ -504,6 +504,7 @@ pub fn prepare(p: &Params) -> Result<(), String> {
         let path = format!("/proc/sys/{k}");
         std::fs::write(&path, v).map_err(|e| format!("{path}: {e}"))?;
     }
+    tcp_be_liberal();
     for c in tc_commands(&p.base_dev, p.vrid) {
         if !run(&c) {
             return Err(format!("failed: {}", c.join(" ")));
@@ -703,6 +704,18 @@ pub fn gate_opened_since(prev: Option<u64>, now: Option<(bool, u64)>) -> bool {
     matches!((prev, now), (Some(p), Some((true, n))) if n > p)
 }
 
+/// The TCP window a member's connection table holds for a flow is the one of the last state change it heard of (the peer's table
+/// carries no running sequence numbers): after a hand-back the next packets of a long download are "out of window" and, with the
+/// default, INVALID and dropped by `ct state invalid drop`. Liberal mode lets conntrack accept them (it still tracks the flow).
+/// Best effort: the file exists only once the conntrack module is loaded.
+pub const TCP_BE_LIBERAL: &str = "/proc/sys/net/netfilter/nf_conntrack_tcp_be_liberal";
+
+pub fn tcp_be_liberal() {
+    if std::path::Path::new(TCP_BE_LIBERAL).exists() {
+        let _ = std::fs::write(TCP_BE_LIBERAL, "1");
+    }
+}
+
 /// What a member that opens its gate does for the connection table: take over what the peer sent (commit the external cache into
 /// the kernel table), flush, resync from the kernel, send the table to the peer. The notify script does this at a VRRP transition; a
 /// member that stayed VRRP master through a host pause gets no transition (keepalived saw nothing) but its table is older than what
@@ -711,6 +724,7 @@ pub fn gate_opened_since(prev: Option<u64>, now: Option<(bool, u64)>) -> bool {
 pub const CT_AT_OPEN: [&str; 4] = ["-c", "-f", "-R", "-B"];
 
 fn commit_connections() {
+    tcp_be_liberal();
     let (bin, conf) = ("/usr/sbin/conntrackd", "/etc/conntrackd/conntrackd.conf");
     let has_sync = std::fs::read_to_string(conf)
         .map(|t| t.lines().any(|l| l.starts_with("Sync")))
