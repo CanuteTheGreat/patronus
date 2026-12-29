@@ -1651,6 +1651,7 @@ if out=$(sh "$D/../../embedded-common/tests/accounts-sync.sh" 2>&1); then ok "ac
 
 # 5a. the updater (shared with the Slate): pick vectors shared with the Rust tests, publisher, signatures, install, recovery
 if out=$(sh "$D/../../embedded-common/tests/update-test.sh" 2>&1); then ok "updater: $(echo "$out" | tail -1)"; else no "updater tests"; echo "$out" | grep "^FAIL" | sed 's/^/    /'; fi
+if out=$(sh "$D/../../embedded-common/tests/pkg-test.sh" 2>&1); then ok "package updater: $(echo "$out" | tail -1)"; else no "package updater tests"; echo "$out" | grep "^FAIL" | sed 's/^/    /'; fi
 # 5. health supervisor (shared with the Slate)
 if out=$(sh "$D/../../embedded-common/tests/health-test.sh" 2>&1); then ok "health supervisor: $(echo "$out" | tail -1)"; else no "health supervisor tests"; echo "$out" | grep FAIL | sed 's/^/    /'; fi
 if out=$(sh "$D/../../embedded-common/tests/motd-test.sh" 2>&1); then ok "login message: $(echo "$out" | tail -1)"; else no "login message tests"; echo "$out" | grep -v ^PASS | sed "s/^/    /"; fi

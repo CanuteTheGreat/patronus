@@ -112,6 +112,7 @@ LOG_INIT=openrc; [ -z "${SYSTEMD_TREE:-}" ] || LOG_INIT=systemd
 sh "$HERE/../../embedded-common/install-boot-logs" "$R" "$LOG_INIT"
 sh "$HERE/../../embedded-common/install-health" "$R" "$LOG_INIT"
 sh "$HERE/../../embedded-common/install-update" "$R" "$LOG_INIT"
+sh "$HERE/../../embedded-common/install-pkg" "$R" ax1800 aarch64-unknown-linux-musl "ax1800-$LOG_INIT"
 sh "$HERE/../../embedded-common/install-motd" "$R" "$LOG_INIT"
 sh "$HERE/../../embedded-common/install-rustinion" "$R" "$LOG_INIT"
 # busybox applet links for every applet the image has no real tool for

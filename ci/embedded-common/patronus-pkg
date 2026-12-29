@@ -1,0 +1,496 @@
+#!/bin/sh
+# patronus-pkg: package updates for the small routers (GL-AX1800, GL-AR750S NAND). POSIX sh + busybox + gpgv + xz; no Portage, no Python.
+# It reads what the Gentoo binhost publishes (gpkg files + the lane's `Packages` index, both GPG-signed) and installs only the
+# packages that changed, as LAYERS on top of the read-only base image, in generations that can be put back.
+# Design: docs/embedded-routers.md section 14, DESIGN.md of the run that built it.
+#
+#   patronus-pkg check                     look at the index now and say what would change (installs nothing)
+#   patronus-pkg update [--now]            install what the signed index offers for /etc/patronus/pkg/world; --now restarts when needed
+#   patronus-pkg status [--json]           per package: installed, available, changes, needs a restart or only a service restart
+#   patronus-pkg mount                     early boot: stack the current generation's layers over the base (a trial that did not
+#                                          confirm, or a failed layer, mounts the previous generation instead)
+#   patronus-pkg confirm                   the running trial generation is good (the guard calls it)
+#   patronus-pkg rollback                  go back to the previous generation by hand
+#   patronus-pkg events                    the last events (what happened and why)
+#
+# SOURCES (PKG_SOURCES in /etc/patronus/pkg/pkg.conf): the first that answers with a VALID, NOT OLDER index is used; the next one is tried when
+# a source is down, its index is older than the stored one, its signature is wrong or a file is missing. The host is never trusted,
+# only the signature. Plain GET of `Packages`, `Packages.asc` and the gpkg files: no identifier, no query, no cookie.
+#
+# EVERY STEP FAILS CLOSED and writes a new thing beside the old one; nothing in a running generation is changed:
+#   index signature -> index not older -> per package: not older than installed -> space -> download -> size + SHA1 (index) ->
+#   Manifest signature (gpgv) -> member hashes -> only allowed paths -> unpack into a new layer -> generation N+1 written .part and renamed
+#   -> activate: service restart + health check (no reboot) or a bootloader/guard trial (reboot) -> current = N+1 -> old layers removed.
+#
+# Test hooks: PKG_ROOT (prefix of every path) PKG_CONF PKG_WGET PKG_GPGV PKG_MOUNT PKG_UMOUNT PKG_SVC PKG_HEALTH PKG_KERNEL_HOOK PKG_REBOOT
+#             PKG_CRASH_AT PKG_UNAME PKG_NOW PKG_AWK_DIR PKG_DF
+set -u
+R=${PKG_ROOT:-}
+CONF=${PKG_CONF:-$R/etc/patronus/pkg/pkg.conf}
+WORLD=$R/etc/patronus/pkg/world
+D=$R/data/pkg
+RUN=$R/run/patronus/pkg
+OUT=$R/var/lib/patronus/pkg
+BASEDB=$R/usr/share/patronus/pkg
+PKG_AWK_DIR=${PKG_AWK_DIR:-$R/usr/libexec/patronus}
+AWK="awk -f $PKG_AWK_DIR/pkg-index.awk"
+PKG_WGET=${PKG_WGET:-wget}
+PKG_GPGV=${PKG_GPGV:-gpgv}
+PKG_MOUNT=${PKG_MOUNT:-mount}
+PKG_UMOUNT=${PKG_UMOUNT:-umount}
+PKG_DF=${PKG_DF:-df}
+# shellcheck disable=SC1090
+[ -r "$CONF" ] && . "$CONF"
+: "${PKG_SOURCES:=}" "${PKG_KEYRING:=$R/usr/share/openpgp-keys/ctg-binhost.gpg}" "${PKG_CHOST:=}" "${PKG_ELIBC:=musl}"
+: "${PKG_EXPAND:=4}" "${PKG_RESERVE_KIB:=4096}" "${PKG_TRIES:=2}" "${PKG_SOAK:=0}" "${PKG_MAX_STACK:=8}" "${PKG_TOPDIRS:=usr bin sbin lib}"
+: "${PKG_MAX_BYTES:=26214400}"
+
+log() { echo "patronus-pkg: $*"; logger -t patronus-pkg "$*" 2>/dev/null || true; }
+now() { [ -n "${PKG_NOW:-}" ] && echo "$PKG_NOW" || date +%s; }
+event() { mkdir -p "$D"; echo "$(now) $*" >> "$D/events.log"; tail -n 200 "$D/events.log" > "$D/events.tmp" 2>/dev/null && mv "$D/events.tmp" "$D/events.log"; }
+crash_at() { [ "${PKG_CRASH_AT:-}" = "$1" ] && { echo "patronus-pkg: simulated power cut at $1" >&2; exit 99; }; return 0; }
+die() { log "REFUSED: $*"; event "refused $*"; status_write refused "$*"; exit 1; }
+jesc() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+# the file's own mv is the commit point of every state change
+put() { f=$1; shift; printf '%s\n' "$*" > "$f.new.$$" && mv "$f.new.$$" "$f"; }
+
+cur() { cat "$D/current" 2>/dev/null || echo 0; }
+gen_ok() { [ -f "$D/gen/$1/COMPLETE" ] || [ "$1" = 0 ]; }
+layer_ok() { [ -f "$D/layers/$1/.ok" ]; }
+installed_of() { # cat/pn [gen] -> "version build" (generation first, then the base list)
+    g=${2:-$(cur)}
+    v=$(awk -v a="$1" '$1 == a { print $2, $3; exit }' "$D/gen/$g/installed" 2>/dev/null)
+    [ -n "$v" ] || v=$(awk -v a="$1" '$1 == a { print $2, $3; exit }' "$BASEDB/base-installed" 2>/dev/null)
+    echo "$v"
+}
+vcmp() { awk -v mode=cmp -v a="$1" -v b="$2" -f "$PKG_AWK_DIR/pkg-index.awk" /dev/null; }
+
+# --------------------------------------------------------------------------- status for the page and the command line
+# one plain-text source: status.json (the web page reads it as it is, `status` prints it in words)
+status_write() { # state message
+    mkdir -p "$OUT"
+    put "$OUT/status.json" "{\"schema\":1,\"state\":\"$(jesc "$1")\",\"message\":\"$(jesc "${2:-}")\",\"time\":$(now),\"generation\":$(cur),\"source\":\"$(jesc "${SRC:-}")\",\"trial\":$([ -f "$D/trial" ] && echo true || echo false)}"
+}
+meta_of() { # layer-or-dir key -> value of key in usr/share/patronus/pkg/<pn>.meta
+    awk -F= -v k="$2" '$1 == k { print substr($0, length(k) + 2); exit }' "$1" 2>/dev/null
+}
+meta_file() { echo "$D/layers/$1/usr/share/patronus/pkg/${1##*/}.meta" | sed 's/-[0-9][^/]*\.meta$/.meta/'; }
+
+# --------------------------------------------------------------------------- fetching and verifying the index
+fetch() { # url dest
+    $PKG_WGET -q -T "${PKG_TIMEOUT:-30}" -O "$2" "$1" 2>/dev/null && [ -s "$2" ]
+}
+gverify() { # file [signature-file]: gpgv against the pinned keyring; the boards have no RTC, so a clock in 1970 must not matter
+    [ -r "$PKG_KEYRING" ] || return 1
+    out=$($PKG_GPGV --ignore-time-conflict --keyring "$PKG_KEYRING" "$@" 2>&1) || return 1
+    case "$out" in *REVKEYSIG*|*"revoked"*|*"BAD signature"*) return 1;; esac
+    return 0
+}
+try_source() { # base -> 0 = index fetched, verified and not older; leaves $T/Packages
+    b=${1%/}
+    rm -f "$T/Packages" "$T/Packages.asc"
+    fetch "$b/Packages" "$T/Packages" || { SRC_WHY="$b: no answer"; return 1; }
+    fetch "$b/Packages.asc" "$T/Packages.asc" || { SRC_WHY="$b: no signature file"; return 1; }
+    gverify "$T/Packages.asc" "$T/Packages" || { SRC_WHY="$b: the index signature is wrong or the key is not ours"; return 1; }
+    hdr=$($AWK -v mode=header "$T/Packages")
+    ts=$(echo "$hdr" | sed -n 's/^TIMESTAMP=//p'); chost=$(echo "$hdr" | sed -n 's/^CHOST=//p'); elibc=$(echo "$hdr" | sed -n 's/^ELIBC=//p')
+    case "$ts" in ''|*[!0-9]*) SRC_WHY="$b: the index has no TIMESTAMP"; return 1;; esac
+    old=$(cat "$D/index/TIMESTAMP" 2>/dev/null || echo 0)
+    [ "$ts" -ge "$old" ] || { SRC_WHY="$b: the index is older ($ts) than the one this device has ($old)"; return 1; }
+    [ -z "$PKG_CHOST" ] || [ "$chost" = "$PKG_CHOST" ] || { SRC_WHY="$b: index is for $chost, this device is $PKG_CHOST"; return 1; }
+    [ -z "$PKG_ELIBC" ] || [ -z "$elibc" ] || [ "$elibc" = "$PKG_ELIBC" ] || { SRC_WHY="$b: index is for $elibc, this device is $PKG_ELIBC"; return 1; }
+    TS=$ts; SRC=$b
+    return 0
+}
+get_index() {
+    SRC=; SRC_WHY=; WHYS=
+    [ -n "$PKG_SOURCES" ] || die "no source configured (PKG_SOURCES)"
+    for s in $PKG_SOURCES; do
+        if try_source "$s"; then return 0; fi
+        log "source dropped: $SRC_WHY"; WHYS="$WHYS${WHYS:+; }$SRC_WHY"
+    done
+    return 1
+}
+
+# --------------------------------------------------------------------------- planning
+# plan lines: cat/pn|installed|available|action|path|size|sha1     action = update | same | older | missing | new
+make_plan() {
+    : > "$T/plan"
+    while read -r atom _; do
+        case "$atom" in ''|'#'*) continue;; esac
+        best=$($AWK -v mode=best -v atom="$atom" "$T/Packages")
+        inst=$(installed_of "$atom"); iv=${inst%% *}
+        if [ -z "$best" ]; then echo "$atom|$iv||missing|||" >> "$T/plan"; continue; fi
+        ver=${best%%|*}; r=${best#*|}; build=${r%%|*}; r=${r#*|}; path=${r%%|*}; r=${r#*|}; size=${r%%|*}; r=${r#*|}; sha=${r%%|*}
+        if [ -z "$iv" ]; then act=new
+        else
+            c=$(vcmp "$ver" "$iv")
+            ib=${inst#* }; [ "$ib" = "$inst" ] && ib=1
+            if [ "$c" -gt 0 ]; then act=update
+            elif [ "$c" -lt 0 ]; then act=older
+            elif [ "$build" -gt "${ib:-1}" ] 2>/dev/null; then act=update
+            else act=same; fi
+        fi
+        echo "$atom|$iv|$ver|$act|$path|$size|$sha|$build" >> "$T/plan"
+    done < "$WORLD"
+}
+
+# --------------------------------------------------------------------------- one package: download, verify, unpack into a NEW layer
+allowed_path() { # a tar member name from image/ : only the system dirs, no .., no absolute
+    case "$1" in
+        /*|*..*) return 1;;
+        image|image/) return 0;;
+    esac
+    p=${1#image/}; [ "$p" != "$1" ] || return 1
+    top=${p%%/*}
+    for t in $PKG_TOPDIRS; do [ "$top" = "$t" ] && return 0; done
+    return 1
+}
+fetch_pkg() { # atom ver build path size sha1 -> layer name in $LAYER
+    atom=$1; ver=$2; build=$3; path=$4; size=$5; sha=$6
+    pf=${atom##*/}-$ver-$build
+    LAYER=${atom%%/*}/$pf
+    layer_ok "$LAYER" && return 0
+    f=$T/$pf.gpkg.tar
+    fetch "$SRC/$path" "$f" || die "$atom: download failed from $SRC"
+    crash_at download
+    [ "$(wc -c < "$f")" = "$size" ] || { rm -f "$f"; die "$atom: size differs from the signed index"; }
+    got=$(sha1sum "$f" | cut -d' ' -f1); [ "$got" = "$sha" ] || { rm -f "$f"; die "$atom: SHA1 differs from the index"; }
+    x=$T/x-$pf; rm -rf "$x"; mkdir -p "$x"
+    tar -xf "$f" -C "$x" || die "$atom: not a tar"
+    rm -f "$f"
+    m=$(echo "$x"/*/Manifest)
+    [ -f "$m" ] || die "$atom: no Manifest (not a signed gpkg)"
+    gverify "$m" || die "$atom: the Manifest signature is wrong or missing"
+    crash_at verify
+    # every member must be listed with its sha512; nothing may be unlisted
+    dir=${m%/Manifest}
+    for member in "$dir"/*; do
+        bn=${member##*/}; [ "$bn" = Manifest ] && continue
+        line=$(awk -v n="$bn" '$1 == "DATA" && $2 == n { print; exit }' "$m")
+        [ -n "$line" ] || die "$atom: $bn is not in the signed Manifest"
+        want=$(echo "$line" | sed -n 's/.* SHA512 \([0-9a-f]*\).*/\1/p'); wsz=$(echo "$line" | cut -d' ' -f3)
+        [ "$(wc -c < "$member")" = "$wsz" ] || die "$atom: $bn has the wrong size"
+        [ "$(sha512sum "$member" | cut -d' ' -f1)" = "$want" ] || die "$atom: $bn hash differs from the signed Manifest"
+    done
+    img=; for c in "$dir"/image.tar.*; do case "$c" in *.sig) ;; *) img=$c;; esac; done; [ -f "$img" ] || die "$atom: no image in the package"
+    case "$img" in *.xz) dec="xz -dc";; *.zst) dec="zstd -dc";; *.gz) dec="gzip -dc";; *) die "$atom: unknown compression";; esac
+    command -v "${dec%% *}" >/dev/null 2>&1 || die "$atom: cannot unpack $img on this device (no ${dec%% *})"
+    $dec "$img" | tar -tf - > "$T/list" 2>/dev/null || die "$atom: the image does not unpack"
+    while IFS= read -r e; do allowed_path "$e" || die "$atom: the image has a path outside the system dirs: $e"; done < "$T/list"
+    rm -rf "$D/layers/$LAYER.tmp"; mkdir -p "$D/layers/$LAYER.tmp"
+    $dec "$img" | tar -xf - -C "$D/layers/$LAYER.tmp" || { rm -rf "$D/layers/$LAYER.tmp"; die "$atom: unpack failed (disk full?)"; }
+    # image/usr/... -> <layer>/usr/...
+    mv "$D/layers/$LAYER.tmp/image"/* "$D/layers/$LAYER.tmp/" 2>/dev/null; rmdir "$D/layers/$LAYER.tmp/image" 2>/dev/null
+    # what this version no longer has must disappear from the base: whiteouts for the old CONTENTS that the new image lacks
+    old=$BASEDB/contents/$atom
+    [ -f "$D/layers/$LAYER.tmp/usr/share/patronus/pkg/contents" ] || :
+    ( cd "$D/layers/$LAYER.tmp" && find . \( -type f -o -type l \) | sed 's|^\./||' | sort ) > "$T/newfiles"
+    prevcontents=$(prev_contents "$atom")
+    if [ -n "$prevcontents" ] && [ -f "$prevcontents" ]; then
+        sort "$prevcontents" > "$T/oldfiles"
+        comm -23 "$T/oldfiles" "$T/newfiles" | while IFS= read -r gone; do
+            case "$gone" in usr/*|bin/*|sbin/*|lib/*) ;; *) continue;; esac
+            mkdir -p "$D/layers/$LAYER.tmp/$(dirname "$gone")"; mknod "$D/layers/$LAYER.tmp/$gone" c 0 0 2>/dev/null || :> "$D/layers/$LAYER.tmp/$gone.whiteout-failed"
+        done
+    fi
+    cp "$T/newfiles" "$D/layers/$LAYER.tmp/.files"
+    crash_at unpack
+    touch "$D/layers/$LAYER.tmp/.ok"
+    rm -rf "$D/layers/$LAYER"; mv "$D/layers/$LAYER.tmp" "$D/layers/$LAYER"
+    rm -rf "$x"
+}
+prev_contents() { # the file list of the installed version of atom: its layer's .files, or the base's
+    iv=$(installed_of "$1")
+    if [ -n "$iv" ]; then
+        l=$(awk -v a="$1" '$1 == a { print $4; exit }' "$D/gen/$(cur)/installed" 2>/dev/null)
+        if [ -n "$l" ] && [ -f "$D/layers/$l/.files" ]; then echo "$D/layers/$l/.files"; return; fi
+    fi
+    [ -f "$BASEDB/contents/$1" ] && echo "$BASEDB/contents/$1"
+}
+
+# --------------------------------------------------------------------------- generations
+# gen N: layers (bottom -> top, "cat/pf"), installed ("cat/pn version build layer"), COMPLETE
+new_generation() { # needs $T/plan with the layers made; builds gen cur+1
+    c=$(cur); n=$((c + 1))
+    while [ -d "$D/gen/$n" ]; do n=$((n + 1)); done
+    NEWGEN=$n
+    g=$D/gen/$n.part; rm -rf "$g"; mkdir -p "$g"
+    cp "$D/gen/$c/layers" "$g/layers" 2>/dev/null || : > "$g/layers"
+    cp "$D/gen/$c/installed" "$g/installed" 2>/dev/null || : > "$g/installed"
+    : > "$g/changed"
+    while IFS='|' read -r atom iv ver act path size sha build; do
+        case "$act" in update|new) ;; *) continue;; esac
+        lay=${atom%%/*}/${atom##*/}-$ver-$build
+        oldlay=$(awk -v a="$atom" '$1 == a { print $4; exit }' "$g/installed")
+        [ -z "$oldlay" ] || { grep -vx "$oldlay" "$g/layers" > "$g/layers.x" || :; mv "$g/layers.x" "$g/layers"; }
+        echo "$lay" >> "$g/layers"
+        grep -v "^$atom " "$g/installed" > "$g/installed.x" || :; mv "$g/installed.x" "$g/installed"
+        echo "$atom $ver $build $lay" >> "$g/installed"
+        echo "$atom $ver $build $lay" >> "$g/changed"
+    done < "$T/plan"
+    echo "$c" > "$g/prev"
+    # what the activation needs to know: any package that wants a restart of the whole box?
+    kind=services; kernel=
+    while read -r atom ver build lay; do
+        mf=$D/layers/$lay/usr/share/patronus/pkg/${atom##*/}.meta
+        [ -f "$mf" ] || continue
+        [ "$(meta_of "$mf" reboot)" = 1 ] && kind=reboot
+        k=$(meta_of "$mf" kernel); [ -z "$k" ] || { kernel=$D/layers/$lay/$k; kind=reboot; meta_of "$mf" kver > "$g/kver"; }
+        sv=$(meta_of "$mf" restart); [ -z "$sv" ] || echo "$sv" >> "$g/services"
+    done < "$g/changed"
+    echo "$kind" > "$g/kind"; [ -z "$kernel" ] || echo "$kernel" > "$g/kernel"
+    touch "$g/COMPLETE"
+    crash_at gen
+    mv "$g" "$D/gen/$n"
+}
+
+# --------------------------------------------------------------------------- mounting
+# one overlay per top dir; the base stays reachable through a bind under $RUN/base so a later generation can be stacked over the old one
+lowers() { # gen dir -> colon list of layer dirs holding $dir, topmost first, then the base bind
+    gg=$1; dd=$2; out=
+    mkdir -p "$RUN/empty"
+    [ -s "$D/gen/$gg/layers" ] || { echo "$RUN/empty:$RUN/base/$dd"; return; }
+    for l in $(awk '{ a[NR] = $0 } END { for (i = NR; i >= 1; i--) print a[i] }' "$D/gen/$gg/layers"); do
+        [ -d "$D/layers/$l/$dd" ] && out="$out${out:+:}$D/layers/$l/$dd"
+    done
+    if [ -n "$out" ]; then echo "$out:$RUN/base/$dd"; else echo "$RUN/empty:$RUN/base/$dd"; fi
+}
+mount_gen() { # N: stack generation N over what is mounted now (the base is bound once per boot)
+    gg=$1; mkdir -p "$RUN"
+    for dd in $PKG_TOPDIRS; do
+        [ -d "$R/$dd" ] && [ ! -L "$R/$dd" ] || continue
+        if [ ! -d "$RUN/base/$dd" ]; then mkdir -p "$RUN/base/$dd"; $PKG_MOUNT --bind "$R/$dd" "$RUN/base/$dd" || return 1; fi
+        lw=$(lowers "$gg" "$dd")
+        $PKG_MOUNT -t overlay overlay -o "lowerdir=$lw" "$R/$dd" || return 1
+    done
+    stk=$(cat "$RUN/stack" 2>/dev/null || echo 0); put "$RUN/stack" $((stk + 1)); put "$RUN/mounted" "$gg"
+}
+verify_gen() { # N: complete, every layer present and finished
+    gg=$1; [ "$gg" = 0 ] && return 0
+    gen_ok "$gg" || return 1
+    while read -r l; do [ -z "$l" ] || layer_ok "$l" || return 1; done < "$D/gen/$gg/layers"
+    return 0
+}
+usable_gen() { # the newest generation at or below $1 that verifies
+    g=$1
+    while [ "$g" -gt 0 ]; do
+        [ ! -f "$D/gen/$g/FAILED" ] && verify_gen "$g" && { echo "$g"; return; }
+        g=$(cat "$D/gen/$g/prev" 2>/dev/null || echo $((g - 1)))
+    done
+    echo 0
+}
+
+cmd_mount() { # early boot, before any service
+    mkdir -p "$D" "$RUN"
+    c=$(cur); use=$c
+    if [ -f "$D/trial" ]; then
+        . "$D/trial"   # new= prev= left= kernel=
+        reverted=0
+        [ -n "${PKG_REVERTED:-}" ] && [ -x "$PKG_REVERTED" ] && "$PKG_REVERTED" && reverted=1
+        if [ "$reverted" = 1 ] || [ "${left:-0}" -le 0 ]; then
+            : > "$D/gen/$new/FAILED" 2>/dev/null || :
+            rm -f "$D/trial"
+            event "trial of generation $new ended without confirmation ($([ $reverted = 1 ] && echo 'the bootloader put the old kernel back' || echo 'boots used up')): back to $prev"
+            put "$D/current" "$prev"; use=$prev
+            put "$OUT/last-boot" "reverted"
+        else
+            put "$D/trial" "new=$new
+prev=$prev
+left=$((left - 1))"
+            use=$new
+        fi
+    fi
+    u=$(usable_gen "$use")
+    [ "$u" = "$use" ] || { event "generation $use is not complete: using $u"; [ -f "$D/trial" ] && rm -f "$D/trial"; put "$D/current" "$u"; }
+    [ "$u" = 0 ] || mount_gen "$u" || { event "mounting generation $u failed: base only"; return 1; }
+    log "generation $u mounted"
+}
+
+# --------------------------------------------------------------------------- activation
+svc() { # action name
+    if [ -n "${PKG_SVC:-}" ]; then $PKG_SVC "$1" "$2"; elif command -v rc-service >/dev/null 2>&1; then rc-service "$2" "$1"; else systemctl "$1" "$2"; fi
+}
+health() { if [ -n "${PKG_HEALTH:-}" ]; then $PKG_HEALTH; elif [ -x /usr/sbin/patronus-guard ]; then /usr/sbin/patronus-guard check; else return 0; fi; }
+restart_services() { # gen
+    [ -f "$D/gen/$1/services" ] || return 0
+    for s in $(tr ' ' '\n' < "$D/gen/$1/services" | sort -u); do svc restart "$s" || return 1; done
+}
+gc() { # layers no generation up to and including current (and the trial) refers to
+    keep=$T/keep; : > "$keep"
+    for gg in "$(cur)" "$(cat "$D/gen/$(cur)/prev" 2>/dev/null)"; do [ -n "$gg" ] && cat "$D/gen/$gg/layers" 2>/dev/null >> "$keep"; done
+    [ -f "$D/trial" ] && { . "$D/trial"; cat "$D/gen/$new/layers" "$D/gen/$prev/layers" 2>/dev/null >> "$keep"; }
+    ( cd "$D/layers" 2>/dev/null && find . -mindepth 2 -maxdepth 2 -type d | sed 's|^\./||' ) | while read -r l; do
+        grep -qx "$l" "$keep" || { rm -rf "$D/layers/$l"; event "layer $l removed"; }
+    done
+    for gg in "$D"/gen/*; do
+        b=${gg##*/}; case "$b" in *.part) rm -rf "$gg"; continue;; esac
+        [ "$b" -lt $(( $(cur) - 1 )) ] 2>/dev/null && rm -rf "$gg"
+    done
+    :
+}
+activate() { # N
+    n=$1; c=$(cur); kind=$(cat "$D/gen/$n/kind")
+    if [ "$kind" = reboot ]; then
+        # the trial is armed FIRST: a cut after it boots the new layers on the old kernel, which cannot confirm (see confirm) and runs out of boots
+        put "$D/trial" "new=$n
+prev=$c
+left=$PKG_TRIES"
+        crash_at trial
+        if [ -f "$D/gen/$n/kernel" ]; then
+            if ! { [ -n "${PKG_KERNEL_HOOK:-}" ] && [ -x "$PKG_KERNEL_HOOK" ] && "$PKG_KERNEL_HOOK" install "$(cat "$D/gen/$n/kernel")"; }; then
+                rm -f "$D/trial"; : > "$D/gen/$n/FAILED"; event "the board refused to stage the kernel with a way back: generation $n dropped"
+                die "the kernel could not be staged with a way back"
+            fi
+            crash_at kernel
+        fi
+        event "generation $n staged, needs a restart (trial of $PKG_TRIES boots)"
+        status_write staged "Update staged, needs a restart"
+        return 0
+    fi
+    # service restart only: stack the new layers, restart only the named services, judge, then commit or put the old ones back
+    st=$(cat "$RUN/stack" 2>/dev/null || echo 0)
+    if [ "$st" -ge "$PKG_MAX_STACK" ]; then
+        put "$D/trial" "new=$n
+prev=$c
+left=$PKG_TRIES"
+        event "generation $n staged, needs a restart (too many live updates since boot)"; status_write staged "Update staged, needs a restart"; return 0
+    fi
+    mount_gen "$n" || { event "mounting generation $n failed"; rm -rf "$D/gen/$n"; die "could not stack the new layers"; }
+    crash_at mount
+    ok=1
+    restart_services "$n" || ok=0
+    crash_at restart
+    if [ $ok = 1 ]; then
+        t=0; while [ "$t" -le "$PKG_SOAK" ]; do health || { ok=0; break; }; [ "$PKG_SOAK" = 0 ] && break; sleep 5; t=$((t + 5)); done
+    fi
+    crash_at health
+    if [ $ok = 1 ]; then
+        put "$D/current" "$n"
+        crash_at current
+        event "generation $n active ($(awk '{ printf "%s %s; ", $1, $2 }' "$D/gen/$n/changed"))"
+        gc
+        status_write ok "Updated, only the service was restarted"
+        return 0
+    fi
+    # the way back: the old layers again, the same services again
+    mount_gen "$c" 2>/dev/null; restart_services "$n" 2>/dev/null; : > "$D/gen/$n/FAILED"
+    event "generation $n failed its health check: generation $c put back, services restarted"
+    gc
+    status_write reverted "The new version did not pass its health check: the old one was put back"
+    return 2
+}
+
+cmd_confirm() {
+    [ -f "$D/trial" ] || { log "no trial running"; return 0; }
+    . "$D/trial"
+    # a kernel package is only confirmed by the kernel it names: new layers on the old kernel are not a finished update
+    if [ -f "$D/gen/$new/kernel" ]; then
+        want=$(cat "$D/gen/$new/kver" 2>/dev/null); run=$(${PKG_UNAME:-uname -r})
+        [ -z "$want" ] || [ "$want" = "$run" ] || { log "not confirmed: the running kernel is $run, the package has $want"; event "confirm refused: running kernel $run, package kernel $want"; return 1; }
+    fi
+    put "$D/current" "$new"; rm -f "$D/trial"; put "$OUT/last-boot" "kept"
+    event "generation $new confirmed"; gc; status_write ok "Update confirmed"
+}
+cmd_rollback() {
+    c=$(cur); p=$(cat "$D/gen/$c/prev" 2>/dev/null || echo 0)
+    [ "$c" != 0 ] || die "nothing to go back to"
+    verify_gen "$p" || die "the previous generation is not complete"
+    : > "$D/gen/$c/FAILED"; put "$D/current" "$p"; event "rolled back by hand from $c to $p"
+    log "generation $p will be mounted at the next start (a service-only change needs the services restarted)"
+}
+
+# --------------------------------------------------------------------------- check / update / status
+cmd_check() { prepare; plan_only=1; run_plan; }
+prepare() {
+    mkdir -p "$D/index" "$D/layers" "$D/gen" "$OUT"
+    T=$D/tmp; rm -rf "$T"; mkdir -p "$T"
+    [ -f "$WORLD" ] || die "no world list ($WORLD)"
+    SRC=
+}
+words() { # plan line -> text for the page and the command line (the one wording)
+    echo "$1" | awk -F'|' '{
+        atom = $1; iv = $2; av = $3; act = $4
+        if (act == "update") printf "%s: %s -> %s\n", atom, iv, av
+        else if (act == "new") printf "%s: new, %s\n", atom, av
+        else if (act == "same") printf "%s: up to date (%s)\n", atom, iv
+        else if (act == "older") printf "%s: refused, the index offers %s which is older than the installed %s\n", atom, av, iv
+        else printf "%s: not in the index (the device keeps %s)\n", atom, (iv == "" ? "nothing" : iv)
+    }'
+}
+write_plan_json() {
+    j=; first=1
+    while IFS='|' read -r atom iv ver act path size sha build; do
+        # what the package says about itself: changes and how it is activated (from the NEW layer after a download; before, from the index only)
+        ch=; rs=service
+        lay=${atom%%/*}/${atom##*/}-$ver-$build
+        if [ -f "$D/layers/$lay/usr/share/patronus/pkg/${atom##*/}.meta" ]; then
+            mf=$D/layers/$lay/usr/share/patronus/pkg/${atom##*/}.meta; ch=$(meta_of "$mf" changes)
+            { [ "$(meta_of "$mf" reboot)" = 1 ] || [ -n "$(meta_of "$mf" kernel)" ]; } && rs=restart
+        fi
+        [ $first = 1 ] || j="$j,"; first=0
+        j="$j{\"package\":\"$(jesc "$atom")\",\"installed\":\"$(jesc "$iv")\",\"available\":\"$(jesc "$ver")\",\"action\":\"$act\",\"changes\":\"$(jesc "$ch")\",\"needs\":\"$rs\",\"size\":${size:-0}}"
+    done < "$T/plan"
+    put "$OUT/plan.json" "{\"schema\":1,\"time\":$(now),\"source\":\"$(jesc "$SRC")\",\"packages\":[$j]}"
+}
+run_plan() {
+    get_index || { event "no source gave a usable index: $WHYS"; status_write nosource "No update source answered with a valid, newer index: $WHYS"; log "no usable index: $WHYS"; exit 3; }
+    crash_at index
+    make_plan
+    while IFS= read -r l; do words "$l"; done < "$T/plan"
+    write_plan_json
+    # only a valid index becomes the stored one (the "not older" rule starts from here)
+    cp "$T/Packages" "$D/index/Packages.new" && cp "$T/Packages.asc" "$D/index/Packages.asc.new"
+    mv "$D/index/Packages.new" "$D/index/Packages"; mv "$D/index/Packages.asc.new" "$D/index/Packages.asc"; put "$D/index/TIMESTAMP" "$TS"
+    todo=$(grep -c '|\(update\|new\)|' "$T/plan"); [ -n "$todo" ] || todo=0
+    refused=$(grep '|older|' "$T/plan" | wc -l)
+    if [ "$todo" = 0 ]; then
+        status_write uptodate "Everything is up to date$([ "$refused" -gt 0 ] && echo " ($refused older offers refused)")"
+        log "nothing to do"; return 0
+    fi
+    [ "${plan_only:-0}" = 1 ] && { status_write available "$todo package(s) can be updated"; return 0; }
+    do_update
+}
+do_update() {
+    [ ! -f "$D/trial" ] || die "an update is already waiting for its restart or its first boot"
+    # room: unpacked size is estimated from the compressed size; the check is made BEFORE anything is downloaded
+    need=0
+    while IFS='|' read -r atom iv ver act path size sha build; do case "$act" in update|new) need=$((need + size * PKG_EXPAND / 1024));; esac; done < "$T/plan"
+    free=$($PKG_DF -k "$D" 2>/dev/null | awk 'NR == 2 { print $4 }'); free=${free:-0}
+    [ "$need" -le $((free - PKG_RESERVE_KIB)) ] || die "not enough room on the data volume (need about ${need} KiB, ${free} KiB free): nothing was downloaded"
+    big=$(awk -F'|' -v m="$PKG_MAX_BYTES" '$4 ~ /update|new/ && $6 > m { print $1 }' "$T/plan" | head -n 1)
+    [ -z "$big" ] || die "$big is larger than this device accepts"
+    while IFS='|' read -r atom iv ver act path size sha build; do
+        case "$act" in update|new) fetch_pkg "$atom" "$ver" "$build" "$path" "$size" "$sha";; esac
+    done < "$T/plan"
+    new_generation
+    write_plan_json
+    activate "$NEWGEN"; rc=$?
+    rm -rf "$T"
+    return $rc
+}
+cmd_status() {
+    [ -f "$OUT/status.json" ] || { echo "patronus-pkg: no check has been made yet"; return 0; }
+    [ -f "$OUT/plan.json" ] || [ "${1:-}" = --json ] || true
+    if [ "${1:-}" = --json ]; then cat "$OUT/status.json" "$OUT/plan.json"; return 0; fi
+    sed -n 's/.*"state":"\([^"]*\)","message":"\([^"]*\)".*/\1: \2/p' "$OUT/status.json"
+    if [ -f "$D/trial" ]; then echo "an update is waiting for its restart or its first boot"; fi
+    [ -f "$OUT/last-boot" ] && echo "last boot: $(cat "$OUT/last-boot")"
+    tail -n 5 "$D/events.log" 2>/dev/null
+}
+cmd_list() { # installed packages and versions (the base list plus the current generation)
+    cat "$BASEDB/base-installed" "$D/gen/$(cur)/installed" 2>/dev/null | awk '{ v[$1] = $2 " " $3 } END { for (k in v) print k, v[k] }' | sort
+}
+
+case "${1:-}" in
+    check) shift; prepare; plan_only=1; run_plan ;;
+    update) shift; prepare; plan_only=0; run_plan; rc=$?
+            [ "${1:-}" = --now ] && [ -f "$D/trial" ] && { event "restarting"; ${PKG_REBOOT:-reboot}; }; exit $rc ;;
+    status) shift; cmd_status "$@" ;;
+    list) cmd_list ;;
+    mount) cmd_mount ;;
+    confirm) cmd_confirm ;;
+    rollback) cmd_rollback ;;
+    events) tail -n "${2:-30}" "$D/events.log" 2>/dev/null ;;
+    *) sed -n '2,16p' "$0"; exit 2 ;;
+esac

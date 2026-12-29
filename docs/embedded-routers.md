@@ -2316,3 +2316,43 @@ a bare `GET /<published file>`. Policy None sends nothing (asserted: zero reques
 - QEMU cannot prove the hardware watchdog bite or ath11k; see 12.16 and 12.24 for what the hardware runs measured.
 - Generic CI images carry a throwaway unit identity. A house device with a baked per-unit identity is updated by hand and stays on policy None.
 - The NAND Slate image is not built by the nightly workflow, so nothing publishes it yet.
+
+## 14. Package updates on the small routers (2026-12-29, `ci/embedded-common/patronus-pkg`)
+
+Owner rule: a small device updates its software, kernel included, without a whole image. The packages are the ones the Gentoo binhost
+publishes (no second format, no second repository): gpkg files and the lane's `Packages` index, both signed with the binhost key
+(`keys/ctg-binhost.asc`, `F41778D81FA05031383586B7F177C8887D2509D9`). Whole images stay for first installs and rescue.
+
+### 14.1 Why a small installer and not Portage on the device
+
+Measured 2026-12-29 (Gentoo stage3 arm64 as a proxy, `measure-portage.sh`): Python 3.14 plus Portage is **15.7 MiB** as an xz tar (132 MB
+unpacked) and `import portage` alone takes **22 MB** of RAM, before an ebuild tree (hundreds of MB) or a resolve. The AX1800 root is 16.0 MiB in total,
+the Slate NAND root 14.6 MiB, the NOR root 11.8 MiB. So `patronus-pkg` (about 30 KiB of POSIX sh, busybox `wget`, `tar`, `xz`, `sha512sum` and the
+`gpgv` the images already carry) reads the same signed files. Dependencies are resolved at build time: the lane lists the closure, the device installs the
+packages of its own `/etc/patronus/pkg/world` at the versions the signed index names. The lane compresses with xz (the boards have no zstd).
+
+### 14.2 What is on the flash: base, layers, generations
+
+The image is the base (and is generation 0 of every package: `/usr/share/patronus/pkg/base-installed` + `contents/`). A changed package is unpacked
+into its own **layer** `/data/pkg/layers/<cat>/<pf>/` (never into a running one; files the new version dropped get overlayfs whiteouts), a **generation**
+`/data/pkg/gen/N` lists the layers bottom to top, and early boot (`patronus-pkg mount`) stacks the current generation with overlayfs on `/usr /bin /sbin /lib`
+over the read-only base. `/etc` is not in a layer (it is the overlay on `/data` it always was). Every state change is write-new-then-`mv`.
+
+### 14.3 Where it fetches, and what it trusts
+
+`PKG_SOURCES` in `/etc/patronus/pkg/pkg.conf`: `https://binhost.errant.solutions/<board>/<init>` first (answers on IPv6-only lines), the public mirror
+`https://github.com/CanuteTheGreat/ctg-binhost-mirror/releases/download/<board>-<init>` second. The device uses the first source that answers with an
+index that has a valid signature, is not older than the one it stored (`TIMESTAMP`), and is for this CHOST/ELIBC; otherwise the next one. It trusts the
+signature, never the host. Requests are bare `GET`s of published files: no login, no query string, no unit identity. A package is checked against the
+signed index (size, SHA1), then the signed `Manifest` (`gpgv`, every member's SHA512; an unlisted member is refused), then every path (only `/usr /bin
+/sbin /lib`, no `..`). RESTRICT=bindist packages are not in the public lanes (`prune.py`): the device keeps its copy from the base.
+
+### 14.4 Proven by `ci/embedded-common/tests/pkg-test.sh` (host test, real gpkg files and a real signed index, no router)
+
+One package (service restart only, no reboot, base untouched); the kernel package alone (hook gets the image, trial armed, the old kernel cannot confirm
+the new package, `--now` restarts); a broken kernel put back (bootloader revert, and boots used up); a broken service put back (health check, same services restarted
+again); index/Manifest unsigned, foreign-signed, changed after signing, image changed after signing, path outside the system dirs: all refused with nothing
+changed; full disk refused before the first download; downgrade refused; an index older than the stored one refused; first source down -> mirror; mirror stale
+-> refused; mirror with a wrong signature -> refused; main with a wrong signature -> mirror used; a lane for another CHOST refused; a power cut at every step (index,
+download, verify, unpack, generation, mount, restart, health, current, kernel, trial), each followed by a boot and a rerun; a real overlayfs mount in a user
+namespace (new file seen, dropped file gone, base files never written, remount at the next start). Both under dash/mawk and busybox sh/awk.
