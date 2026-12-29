@@ -1,0 +1,3 @@
+# lane: lint the AX1800 QEMU gate never keeps an empty host-key reference and never calls a slow guest "host keys changed"
+set -eu
+bash ci/embedded-aarch64/ax1800/hostkey-reference-test.sh

@@ -679,11 +679,18 @@ ssh_banner() { # /etc/issue.net holds the banner text (written by the motd/banne
   [ -n "$had" ] || R 'rm -f /etc/issue.net'
   case "$o" in *"$want"*) ;; *) echo "banner not shown before login: $o"; return 1;; esac; }
 dropbear_fp() { dropbearkey -y -f "$UNITD/dropbear_$1_host_key" 2>/dev/null | sed -n 's/^Fingerprint: //p'; }
-live_fp() { ssh-keyscan -p $RP -t $1 127.0.0.1 2>/dev/null | ssh-keygen -lf - 2>/dev/null | awk '{print $2}'; }
-hostkey_identity() { for t in ed25519 ecdsa rsa; do a=$(dropbear_fp $t); b=$(live_fp $t); [ -n "$a" ] && [ "$a" = "$b" ] || { echo "$t: dropbear key $a, sshd serves $b"; return 1; }; done
+# The fingerprint sshd serves for key type $1. A slow guest (TCG, run 63554: sshd-up at 37 s) can miss a single ssh-keyscan: keep asking while the
+# guest is still coming up (each scan waits up to 15 s, up to 12 scans) and print NOTHING only when sshd never answered (the caller says so).
+live_fp() { local i o; for i in $(seq 1 12); do o=$(ssh-keyscan -T 15 -p $RP -t $1 127.0.0.1 2>/dev/null | ssh-keygen -lf - 2>/dev/null | awk '{print $2}'); [ -n "$o" ] && { echo "$o"; return 0; }; sleep 3; done; return 1; }
+hostkey_identity() { for t in ed25519 ecdsa rsa; do a=$(dropbear_fp $t); b=$(live_fp $t); [ -n "$b" ] || { echo "$t: sshd did not answer ssh-keyscan on port $RP (12 scans of 15 s): not a key problem, the guest is not serving ssh"; return 1; }
+    [ -n "$a" ] && [ "$a" = "$b" ] || { echo "$t: dropbear key $a, sshd serves $b"; return 1; }; [ "$t" = ed25519 ] && ed=$b; done
   R 'test -s /data/patronus/etc/ssh/ssh_host_ed25519_key && ls -l /data/patronus/etc/ssh/ssh_host_ed25519_key' || { echo "host key not on the /data overlay"; return 1; }
-  R 'grep "host key ed25519 migrated from dropbear" /var/log/messages >/dev/null' || { echo "no migration line in syslog"; return 1; }; live_fp ed25519 > "$W/hostfp"; }
-hostkey_persisted() { b=$(live_fp ed25519); [ -n "$b" ] && [ "$b" = "$(cat "$W/hostfp")" ] || { echo "host key changed across the reboot: $(cat "$W/hostfp") -> $b"; return 1; }
+  R 'grep "host key ed25519 migrated from dropbear" /var/log/messages >/dev/null' || { echo "no migration line in syslog"; return 1; }
+  # the reference for boot 2: never an empty file (an empty one made boot 2 report "host keys changed" for a key that never changed)
+  [ -n "$ed" ] || { echo "no ed25519 fingerprint to keep as the reference"; return 1; }; echo "$ed" > "$W/hostfp"; [ -s "$W/hostfp" ] || { echo "could not store the reference host key"; return 1; }; }
+hostkey_persisted() { [ -s "$W/hostfp" ] || { echo "no reference host key: $W/hostfp is empty or missing (the boot-1 check did not store one); nothing to compare, this is NOT a key change"; return 1; }
+  b=$(live_fp ed25519); [ -n "$b" ] || { echo "sshd did not answer ssh-keyscan after the reboot (12 scans of 15 s): cannot compare, this is NOT a key change"; return 1; }
+  [ "$b" = "$(cat "$W/hostfp")" ] || { echo "host key changed across the reboot: $(cat "$W/hostfp") -> $b"; return 1; }
   R '! grep "host key .* generated" /var/log/messages >/dev/null && ! grep "host key .* migrated" /var/log/messages >/dev/null' || { echo "boot 2 touched the host keys"; return 1; }; }
 sshd_health() { h=$(R 'cat /etc/patronus/health.conf'); case "$h" in *22:sshd*) ;; *) echo "$h"; return 1;; esac
   R 'ls /run/patronus/health/tcp22.fails 2>/dev/null' | grep . >/dev/null && { echo "health supervisor counts failures on 22"; return 1; }
