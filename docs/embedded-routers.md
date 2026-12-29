@@ -2369,7 +2369,7 @@ namespace (new file seen, dropped file gone, base files never written, remount a
 Measured/declared limits: no second root (the NOR holds one 11.8 MiB root and 1 MiB of settings), `gpgv` (1.4 MB) does not fit, 448 KiB free in the root.
 A package path without signature checking is not acceptable, and without a second slot there is no way back for a package. So this variant keeps whole
 signed images through the image updater (`patronus-update`, which is informational-only there) and `patronus-pkg` is not installed (`assemble.sh` skips
-it under `NOR_PROFILE`; `check-rootfs.sh` insists on its absence). The web page shows: "Package updates are not available on this device (16 MiB flash:
+it under `NOR_PROFILE`; `check-rootfs.sh` does not require it there). The web page shows: "Package updates are not available on this device (16 MiB flash:
 no room for a second system or for the signature check). Use a signed whole image."
 
 ### 14.7 Migration from an image without the package layout
