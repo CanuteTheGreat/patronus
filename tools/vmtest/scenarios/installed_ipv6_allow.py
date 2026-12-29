@@ -89,6 +89,11 @@ def define(args):
         _, dbg = fw.execute(f"ip -br addr show v6a; ip -n {NS} -br addr; ip neigh show dev v6a; ip -n {NS} neigh; sysctl net.ipv4.conf.all.rp_filter net.ipv4.conf.v6a.rp_filter net.ipv4.icmp_echo_ignore_all; "
                             "nft list chain inet patronus input 2>&1 | head -40; nft list tables", 60)
         print("--- lab state:\n" + dbg, flush=True)
+        fw.execute(f"ip netns exec {NS} ping -4 -c 2 -W 1 10.77.0.2 >/dev/null 2>&1", 30)
+        _, dbg = fw.execute(f"ip neigh show dev v6a; ip -n {NS} neigh; ip -s link show v6a; ip -n {NS} -s link show v6b; grep -A1 '^Icmp:' /proc/net/snmp; "
+                            "sysctl net.ipv4.conf.all.arp_ignore net.ipv4.conf.v6a.arp_ignore net.ipv4.conf.v6a.arp_filter net.ipv4.conf.v6a.accept_local; "
+                            "ip route get 10.77.0.1 from 10.77.0.2 iif v6a 2>&1; ip rule; nft list ruleset | grep -c .; nft list chain inet patronus input | grep -n counter", 60)
+        print("--- after a ping:\n" + dbg, flush=True)
         m.phase("1. default: IPv6 is allowed and passes")
         code, v = api("GET", "/firewall/ipv6")
         m.check("setting-answers-and-is-on", code == 200 and isinstance(v, dict) and v.get("enabled") is True, f"{code} {str(v)[:120]}")
