@@ -130,7 +130,7 @@ mkroot() { # name build-suffix [modification]: a squashfs test root
 if [ -n "${MIGRATE_FROM:-}" ]; then
   unsquashfs -q -d "$W/rb" "$(ls "$(readlink -f "$MIGRATE_FROM")"/root.squashfs)" >/dev/null || { echo "unsquashfs (MIGRATE_FROM) failed"; exit 1; }
   rm -rf "$W/rb/lib/modules" "$W/rb/etc/modules.d"; cp -a "$W/r/lib/modules" "$W/rb/lib/"; cp -a "$W/r/etc/modules.d" "$W/rb/etc/"
-  for f in etc/patronus/qemu-kmods usr/share/openpgp-keys/errantsolutions.gpg etc/patronus/update.env etc/patronus/boot-guard.board; do cp -a "$W/r/$f" "$W/rb/$f"; done
+  for f in etc/patronus/qemu-kmods usr/share/openpgp-keys/errantsolutions.gpg etc/patronus/update.env etc/patronus/boot-guard.board root/.ssh/authorized_keys etc/shadow; do cp -a "$W/r/$f" "$W/rb/$f"; done   # + the gate unit's login (the older image was built with another throwaway unit)
   [ ! -e "$W/rb/usr/sbin/patronus-pkg" ] || { echo "MIGRATE_FROM image already has patronus-pkg"; exit 1; }
   MROOT=$W/rb
 fi
