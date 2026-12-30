@@ -38,9 +38,9 @@ async function signIn(page, host) {
     await page.locator('#u').fill('pxadmin');
     await page.locator('#p').fill(process.env.HA_LAB_PASSWORD);
     await page.locator('#go').click();
-    await page.locator('#rail a').first().waitFor();
+    await page.locator('#rail a').first().waitFor({ timeout: 15000 });
     await page.goto('https://' + host + '/system/ha');
-    await page.getByTestId('ha-hero').waitFor();
+    await page.getByTestId('ha-hero').waitFor({ timeout: 15000 });
 }
 async function login(browser, host) {
     const page = await browser.newPage({ ignoreHTTPSErrors: true });
@@ -51,8 +51,8 @@ async function read(page, path, again = true) {
     const r = await page.request.get(new URL('/api/ha' + path, page.url()).href).catch(() => null);
     if (r && r.status() === 401 && again) {
         // the router restarted its web service for the update: the sign-in is gone, as for any operator; sign in again
-        await signIn(page, new URL(page.url()).host);
-        return read(page, path, false);
+        const ok = await signIn(page, new URL(page.url()).host).then(() => true, () => false);   // still starting up: ask again on the next round
+        return ok ? read(page, path, false) : null;
     }
     if (!r || r.status() >= 500 || r.status() === 404) return null;   // 404: the node has not published an update mark yet
     assert.ok(r.ok(), path + ' HTTP ' + r.status());

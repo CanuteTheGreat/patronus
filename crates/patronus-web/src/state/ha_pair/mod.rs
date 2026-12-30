@@ -272,6 +272,16 @@ async fn detach(state: &AppState, survivor: bool) -> Result<()> {
 
 async fn finish_detach(state: &AppState, survivor: bool, key: i64) -> Result<()> {
     let store = &state.config_store;
+    // A passive standby may not push: stop the push before the role changes.
+    sync::save_sync_settings(
+        store,
+        &sync::SyncInput {
+            push: Some(false),
+            accept: Some(false),
+            ..Default::default()
+        },
+    )
+    .await?;
     let input = ha::SettingsInput {
         enabled: Some(survivor),
         peer: Some(String::new()),
@@ -343,6 +353,17 @@ pub async fn disable(state: &AppState) -> Result<Value> {
                 "Owner did not confirm standalone operation."
             );
             finish_detach(state, false, rolling::paired(state).await?).await?;
+        }
+        // An earlier switch-off stopped our VRRP and the peer already runs
+        // alone: finish the local part again.
+        _ if lan::get_setting(&state.config_store, "ha.pair.retire")
+            .await?
+            .as_deref()
+            == Some("1") =>
+        {
+            let key = rolling::paired(state).await?;
+            let _ = rolling::peer(state, "solo").await;
+            finish_detach(state, false, key).await?;
         }
         _ => anyhow::bail!("Cannot determine who owns the shared addresses."),
     }
