@@ -365,9 +365,7 @@ fn quarantine(
         .map(|d| {
             d.flatten().any(|e| {
                 let n = e.file_name().to_string_lossy().into_owned();
-                n.starts_with("vmlinuz-")
-                    && n != format!("vmlinuz-{r}")
-                    && !n.ends_with(".old")
+                n.starts_with("vmlinuz-") && n != format!("vmlinuz-{r}") && !n.ends_with(".old")
             })
         })
         .unwrap_or(false);
