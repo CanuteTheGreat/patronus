@@ -96,6 +96,7 @@ pub async fn current_view(store: &ConfigStore) -> Value {
         &today,
     );
     v["portage"] = json!(patronus_network::sysops::has_portage());
+    v["packages"] = update_view::packages_view(&m);
     v
 }
 

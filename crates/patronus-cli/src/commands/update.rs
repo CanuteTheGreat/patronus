@@ -213,7 +213,7 @@ async fn view(store: &patronus_config::ConfigStore) -> Value {
     };
     use chrono::Timelike;
     let n = chrono::Local::now();
-    update_view::view(
+    let mut v = update_view::view(
         &cfg,
         &status,
         update_view::installed().as_ref(),
@@ -222,7 +222,9 @@ async fn view(store: &patronus_config::ConfigStore) -> Value {
         &m,
         n.hour() * 60 + n.minute(),
         &n.format("%Y-%m-%d").to_string(),
-    )
+    );
+    v["packages"] = update_view::packages_view(&m);
+    v
 }
 
 fn when(epoch: i64) -> String {
@@ -280,6 +282,18 @@ fn print_settings_view(v: &Value) {
             .map(|d| format!(" (your device starts at {d})"))
             .unwrap_or_default()
     );
+    // per-package updates of the small routers: the words come from `patronus-pkg table`, the page shows the same text
+    let p = &v["packages"];
+    if p["available"] == true {
+        if let Some(t) = p["text"].as_str().filter(|t| !t.is_empty()) {
+            println!("\nPackages:");
+            for l in t.lines() {
+                println!("  {l}");
+            }
+        }
+    } else if let Some(n) = p["note"].as_str() {
+        println!("\nPackages: {n}");
+    }
 }
 
 pub async fn settings(db: Option<&Path>) -> anyhow::Result<()> {
