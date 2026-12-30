@@ -132,7 +132,7 @@ def define(args):
         fw_.succeed("kill -STOP " + " ".join(pids))
         fw_.succeed(f"rm -f /tmp/slowstop.txt; (setsid sh -c 't0=$(date +%s); {fw_.init.stop(fw_._unit(P['svc']))} >/dev/null 2>&1; echo $? $(( $(date +%s) - t0 )) > /tmp/slowstop.txt' </dev/null >/dev/null 2>&1 &)")
         time.sleep(SLOW_STOP)
-        fw_.succeed("kill -CONT " + " ".join(pids))
+        fw_.execute("kill -CONT " + " ".join(pids), 20)   # systemd sends SIGCONT with its TERM: the process may be gone already
         fw_.wait_until(lambda: fw_.execute("test -s /tmp/slowstop.txt", 20)[0] == 0, 90, 1, "the stop ended")
         rc_took = fw_.execute("cat /tmp/slowstop.txt", 20)[1].split()
         clean = "TERM received" in fw_.unit_log(P["svc"], 300) + fw_.execute("tail -n 300 /var/log/patronus/web.log 2>/dev/null", 20)[1]
@@ -149,8 +149,10 @@ def define(args):
         t0 = time.time()
         fw_.execute(fw_.init.stop(fw_._unit(P["svc"])), 120)
         took = time.time() - t0
-        m.check("frozen-service-is-killed", not web_pids() and FROZEN_MIN <= took <= FROZEN_MAX,
-                f"gone after {took:.0f}s (TERM, wait, KILL: {FROZEN_MIN} to {FROZEN_MAX}s)")
+        # OpenRC: TERM, wait, KILL.  systemd continues a stopped process together with its TERM, so the service answers it at once.
+        lo = FROZEN_MIN if fw_.init.name == "openrc" else 0
+        m.check("frozen-service-is-killed", not web_pids() and lo <= took <= FROZEN_MAX,
+                f"gone after {took:.0f}s ({lo} to {FROZEN_MAX}s on {fw_.init.name})")
         fw_.succeed(fw_.init.start(fw_._unit(P["svc"])), timeout=120)
         fw_.wait_for_unit(P["svc"], 120)
         login()
