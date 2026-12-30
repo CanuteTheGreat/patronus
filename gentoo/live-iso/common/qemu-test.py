@@ -2527,6 +2527,9 @@ class Runner:
             time.sleep(5)
         self.step("console-menu-set-static-ip", rc == 0 and o.strip().startswith("1") and addr in o and nic in t,
                   f"{nic} {addr} static via /etc/dhcpcd.conf; ssh still works" + ("" if rc == 0 and addr in o and nic in t else f" [rc={rc} out={o.strip()[:160]!r} menu={t[-160:]!r}]"))
+        # The menu restarts patronus-web for option 3, and on OpenRC that refuses with "cannot start patronus-web as dhcpcd would
+        # not start" while dhcpcd is still (re)starting after option 2 (run 68491, aarch64 TCG). Wait until dhcpcd is settled.
+        ssh(FWD_SSH, self.key, "command -v rc-service >/dev/null || exit 0; for i in $(seq 1 45); do rc-service dhcpcd status 2>&1 | grep -q started && exit 0; sleep 2; done; exit 0")
         # option 3: reset the web admin password; the new one must log in (hash compatible with the product), the old one not
         if self.P.get("web_user"):
             t = self.opt(vm, "3", [("User name", self.P["web_user"]), ("New admin password", PW2), ("Confirm", PW2), ("same password for the root console", "n")])
@@ -2958,7 +2961,7 @@ sync
         # Hold the updater (the documented test-lab hold) and let a running emerge finish before the database is read.
         rc, q = ssh(FWD_SSH, self.key, QUIESCE_UPDATER, timeout=int(T(3000)))
         self.step("package-updater-held-and-idle-before-the-database-check", "QUIESCED" in q, re.sub(r"\s+", " ", q).strip()[:200])
-        rc, o = self._b64run("python3", CONTENTS_CHECK)
+        rc, o = self._b64run("python3", CONTENTS_CHECK, 1500)   # walks every CONTENTS file of the VDB: 20 min of emulated CPU on a loaded ARM host (run 68378: 900 s was too short)
         m = re.search(r"CONTENTS-MISSING (\d+) files", o)
         self.step("package-contents-complete-no-missing-files", bool(m) and m.group(1) == "0" and "CONTENTS-PACKAGES" in o and "MERGING-LEFT 0" in o, re.sub(r"\s+", " ", o).strip()[:400])
         rc, o = self._b64run("sh", GPU_CHECK, 120)
