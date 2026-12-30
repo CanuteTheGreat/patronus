@@ -302,6 +302,7 @@ const SCENARIOS: &[Sc] = &[
     sc("ha sync push", &["on"]),
     sc("ha sync configure", &["--spec", "{}"]),
     sc("ha sync push-now", &[]),
+    ok("ha sync gate-beat", &["50"]),
     says(
         "ha fence withdraw-ra",
         &["--dev", "nosuchnic0"],
