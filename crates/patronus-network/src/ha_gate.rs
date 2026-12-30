@@ -54,7 +54,7 @@ pub const STATUS_FILE: &str = "/run/patronus-ha/ha-gate.status";
 /// The gate's beat: how often the owner renews its permission and sends a beacon (`refresh_ms`, and `probe_period_ms` with it).
 /// A frozen member that wakes up (host pause) stops sending when it hears the first beacon of the new owner, so the shorter the
 /// beat the shorter the moment of two owners. Set per pair (`ha.gate_beat_ms`, web page and `patronus ha-sync gate-beat`).
-pub const BEAT_DEFAULT_MS: u64 = 50;
+pub const BEAT_DEFAULT_MS: u64 = 100;
 pub const BEAT_MIN_MS: u64 = 20;
 pub const BEAT_MAX_MS: u64 = 100;
 

@@ -103,6 +103,35 @@ bare-metal router does not freeze like this (a stalled process is a different ca
 decisions"). The bench (`ci/habench/judge.py`) still reports every episode in the results; it counts as a pass only for the
 pause fault, one episode per thaw, at most 50 ms. Anywhere else a double owner is a violation.
 
+## The gate beat (`ha.gate_beat_ms`, 20 to 100 ms, default 100)
+
+The active router renews its right to the WAN (the owner set element) and sends a beacon at every beat; the standby listens for them.
+The beat is one setting for both: the HA page ("Gate beat in milliseconds"), `patronus ha-sync gate-beat [MS]` and the store key
+`ha.gate_beat_ms` (also reachable through `patronus ha-sync configure`). It is written to the gate's `refresh_ms` and `probe_period_ms`.
+Only a pair runs a gate: a single router has no gate settings, no gate unit and no refresh at all. The timing rules of `Config::validate`
+hold for every value in the range (probe window, three refreshes in the 400 ms lease); a shorter beat also shortens the listen time before
+a take-over.
+
+What it costs (60 s on the owner member, idle; lab members are 2-vCPU KVM guests on x86, the ARM line is a native gate in a network
+namespace on a Neoverse V2 server core, release build):
+
+| beat | x86 guest CPU | frames sent | ARM CPU |
+|---|---|---|---|
+| 100 ms | 0.66 to 0.93 s (1.1 to 1.5 %) | 9.8 per second | 0.20 s (0.3 %) |
+| 50 ms | 1.28 s (2.1 %) | 19.4 per second | 0.37 s (0.6 %) |
+| 25 ms | 2.13 s (3.6 %) | 38 per second | 0.70 s (1.2 %) |
+
+On a small router (an AX1800-class ARM core is several times slower than this server core) expect the figures to scale with the
+core: measure with `ci/habench` or watch the gate process in `top` before shortening the beat there.
+
+Why the default is still 100 ms. The idea was that the beat bounds the moment of two owners after a frozen virtual router wakes (see
+"A frozen virtual router wakes up"). Measured on a quiet host (pause faults 23 and 17, valid runs only: no host pressure above 10 %,
+no steal above 3 %): at 100 ms 11 to 111 ms (r19 to r25), at 50 ms 8, 11, 28, 66 ms (4 valid runs of r27), at 25 ms 5, 13, 14, 14,
+16, 17, 23, 35 and 53 ms (9 valid runs of r28). The tail does not shrink with the beat (66 ms at 50, 53 ms at 25) and the episode does
+not correlate with member steal (0.07 and 0.14). The packet trace of the 53 ms episode shows the woken member sending its queue in
+waves (several guest scheduling slices, 22 ms apart) rather than the peer's beacons arriving late: the period is not the main cause.
+The product therefore keeps 100 ms and the setting exists for sites that want to trade processor time for a shorter median.
+
 ## Assumptions the proof needs (state them to whoever wires it in)
 
 * The two WAN ports and the modem are one L2 segment: no port isolation or MAC-limit that hides the

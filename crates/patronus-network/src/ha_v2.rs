@@ -1164,8 +1164,8 @@ mod tests {
             "lan_local=10.0.0.2:7001",
             "lan_peer=10.0.0.3:7001",
             "collision_stagger=1",
-            "refresh_ms=50",
-            "probe_period_ms=50",
+            "refresh_ms=100",
+            "probe_period_ms=100",
         ] {
             assert!(args.lines().any(|l| l == want), "{want} in {args}");
         }
@@ -1173,9 +1173,9 @@ mod tests {
         for (v, want) in [
             ("25", 25u64),
             ("100", 100),
-            ("19", 50),
-            ("101", 50),
-            ("fast", 50),
+            ("19", 100),
+            ("101", 100),
+            ("fast", 100),
         ] {
             let mut k = full.clone();
             k.insert("ha.gate_beat_ms".into(), v.into());

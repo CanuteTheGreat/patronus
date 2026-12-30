@@ -1956,7 +1956,7 @@ mod tests {
     #[tokio::test]
     async fn the_gate_beat_is_a_setting_from_20_to_100_ms() {
         let s = ConfigStore::open_in_memory().await.unwrap();
-        assert_eq!(settings(&s).await.unwrap().gate_beat_ms, 50, "the default");
+        assert_eq!(settings(&s).await.unwrap().gate_beat_ms, 100, "the default");
         for bad in [0u32, 19, 101, 1000] {
             let e = save_settings(
                 &s,

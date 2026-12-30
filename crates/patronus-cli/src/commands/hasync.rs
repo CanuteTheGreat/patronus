@@ -40,7 +40,7 @@ pub enum HaSyncCommands {
         #[arg(long)]
         force: bool,
     },
-    /// Show or set the beat of the WAN gate in milliseconds (20-100, default 50; a pair only, a single router runs no gate).
+    /// Show or set the beat of the WAN gate in milliseconds (20-100, default 100; a pair only, a single router runs no gate).
     /// The active router renews its right to use the internet connection and tells the other one at every beat: a shorter beat
     /// stops a frozen virtual router sooner after it wakes, and costs a little more processor time. Same setting as the HA page.
     GateBeat {

@@ -51,7 +51,7 @@
         <label>Seconds to wait for the other node to take over (5-3600) <input name="handoff_timeout" type="number" min="5" max="3600" value="60"></label>
         <label>Seconds the other node is watched before maintenance starts (2-60) <input name="peer_check_secs" type="number" min="2" max="60" value="4"></label>
         <label>Seconds to wait for the node to rejoin after a restart (10-3600) <input name="rejoin_timeout" type="number" min="10" max="3600" value="300"></label>
-        <label>Gate beat in milliseconds (20-100): how often the active router renews its right to use the internet connection and tells the other one. Shorter = a frozen virtual router is stopped sooner after it wakes; a pair only <input name="gate_beat_ms" type="number" min="20" max="100" value="50"></label>
+        <label>Gate beat in milliseconds (20-100): how often the active router renews its right to use the internet connection and tells the other one. Shorter = a frozen virtual router is stopped sooner after it wakes; a pair only <input name="gate_beat_ms" type="number" min="20" max="100" value="100"></label>
         {% if can_modify %}<button class="btn btn-primary btn-sm" type="submit">Save and apply</button>{% endif %}
     </form>
 </div>

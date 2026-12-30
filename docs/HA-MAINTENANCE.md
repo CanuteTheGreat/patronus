@@ -143,3 +143,12 @@ Off (the default) nothing changes: the section sync above runs as before, and a 
   (200 MB, `PATRONUS_SELFTEST_MIN_FREE_MB`), firewall table (informational). The HA page shows generation, hash match, result and
   time in the browser's time zone; the source shows the peer's report next to its own.
 - Netlab: `ci/netlab/ha-sync-v2-test.sh` (openrc and systemd).
+
+
+### Restarting the identity unit on the active router
+
+An update restarts `patronus-ha-identity` on the active router too. While keepalived (its main process and its VRRP child, both the
+program `keepalived`, the child a child of the main one) runs, the unit loads its new rules with the old `master` set in the same nft
+transaction and leaves the gate's `want` alone: the router stays the master. Without a running keepalived (boot, crash, `kill -9` of
+everything, a pid file left over, a recycled pid) the unit starts as BACKUP with the gate closed. `ci/netlab/ha-units-test.sh` runs
+both cases, and the stale-pid cases, under OpenRC and systemd.

@@ -1041,7 +1041,10 @@ mod tests {
         assert!(parse_master_elements("").is_empty());
         let keep = vec!["a_1".to_string(), "b_2".to_string()];
         let g = guard_nft_keeping(51, "lan0", &keep);
-        assert!(g.starts_with(&guard_nft(51, "lan0")), "same rules as a fresh start");
+        assert!(
+            g.starts_with(&guard_nft(51, "lan0")),
+            "same rules as a fresh start"
+        );
         assert!(g.ends_with("add element inet patronus_ha_guard master { \"a_1\", \"b_2\" }\n"));
         assert_eq!(
             guard_nft_keeping(51, "lan0", &[]),
@@ -1207,7 +1210,10 @@ mod tests {
     fn a_member_never_sends_an_icmpv6_redirect_on_the_shared_lan() {
         let g = guard_nft(51, "lan0");
         let out = &g[g.find("chain out").expect("an output chain")..];
-        assert!(out.contains("hook output"), "locally generated: the kernel's redirect leaves through output");
+        assert!(
+            out.contains("hook output"),
+            "locally generated: the kernel's redirect leaves through output"
+        );
         assert!(out.contains("icmpv6 type nd-redirect counter drop"));
         for dev in ["lan0", "hav4_51", "hav6_51"] {
             assert!(out.contains(&format!("\"{dev}\"")), "{dev} is covered");
