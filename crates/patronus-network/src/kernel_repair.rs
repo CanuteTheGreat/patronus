@@ -316,9 +316,33 @@ pub fn repair(
     if p.is_empty() {
         classify(&k, &running, true)
     } else {
+        quarantine(paths, runner, &k, say);
         Kernel::NotStartable {
             release: k.release,
             problems: p,
+        }
+    }
+}
+
+/// A kernel that cannot be made startable must not be the one the next start (a power cut is enough) tries first: a kernel whose
+/// initramfs lacks the root file system's module panics at boot and GRUB never falls back from that. Its image and initramfs are
+/// renamed (`*.not-startable`), the boot menu is rewritten without it, and the next run tries the repair again from the start
+/// (`emerge --config` recreates the files).
+fn quarantine(paths: &Paths, runner: &dyn Runner, k: &Installed, say: &dyn Fn(&str)) {
+    let r = &k.release;
+    let mut moved = false;
+    for f in [format!("vmlinuz-{r}"), format!("initramfs-{r}.img")] {
+        let from = paths.boot.join(&f);
+        if from.exists() && std::fs::rename(&from, paths.boot.join(format!("{f}.not-startable"))).is_ok() {
+            moved = true;
+        }
+    }
+    if moved {
+        say(&format!("kernel {r} is kept out of the boot menu until it is startable"));
+        let hook = paths.root.join("etc/kernel/postinst.d/91-patronus-boot-entry");
+        if hook.exists() {
+            let o = runner.run(&[&hook.to_string_lossy(), r], &RunOpts::default());
+            say(&format!("boot menu rewritten without it: rc {}", o.rc));
         }
     }
 }
@@ -533,6 +557,22 @@ mod tests {
         assert!(matches!(k, Kernel::Repaired { .. }), "{k:?}");
         assert!(k.describe().contains("not startable: repaired"));
         assert_eq!(*ran.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn an_unrepairable_kernel_is_kept_out_of_the_boot_menu() {
+        let d = tempfile::tempdir().unwrap();
+        let p = setup(d.path(), "zfs");
+        make_complete(&p, Some("zfs"));
+        // image present, initramfs without the zfs module, and nothing can repair it
+        let f = Fake { calls: Mutex::new(vec![]), lsinitrd: "usr/bin/dracut\n".into() };
+        let k = repair(&p, &f, &|| Out::default(), &|_| {});
+        assert!(k.is_problem(), "{k:?}");
+        let r = "6.18.71-p1-gentoo-dist-bin";
+        assert!(!p.boot.join(format!("vmlinuz-{r}")).exists());
+        assert!(p.boot.join(format!("vmlinuz-{r}.not-startable")).exists());
+        // the next check sees the files missing again (so the repair starts from the beginning)
+        assert!(check(&p, &f).is_problem());
     }
 
     #[test]

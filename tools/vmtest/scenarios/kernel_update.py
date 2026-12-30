@@ -1,0 +1,159 @@
+"""Kernel update on an INSTALLED system, as a user gets it: install from a published ISO (XFS or ZFS root, OpenRC or systemd),
+put the old marks of earlier images back (the OpenZFS pair mask, `sys-fs/zfs-kmod` in the world file, /etc 0775), update, restart
+into the new kernel.
+
+    python3 -m vmtest run scenarios/kernel_update.py --arg iso=X.iso --arg cli=/path/patronus-cli [--arg fs=zfs|xfs]
+        [--arg flow=manual|auto|badkernel] [--arg state=natural|reinstall]
+
+flow=manual     `patronus update apply --scope world` (the job the System page runs)
+flow=auto       `patronus autoupdate run --now` (the unattended engine; XFS root needs safe-swap, which this sets)
+flow=badkernel  the new kernel cannot start (initramfs without the root file system's module): the post-update step must not call it
+                done, must keep it out of the boot menu, and the machine must come back on the old kernel after a restart
+state=natural   the image is older than the binhost: the update brings a NEW kernel (an early-December/November image)
+state=reinstall the kernel and zfs are unmerged and put back by the update: Portage merges the kernel BEFORE zfs, its dracut hook
+                fails, the package is recorded as installed and /boot has no image (the state alpha was in on 2026-12-29)
+
+`cli` is the patronus-cli built from the branch: the lab stand-in for "the Patronus package was updated first" (the package of a
+branch that is not landed yet cannot come from the overlay).
+"""
+import os
+import re
+import shutil
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from vmtest import Disk, Nic, NodeSpec, Test  # noqa: E402
+from vmtest.recipes import PROJECTS, make_answers, unattended_install  # noqa: E402
+
+MASK = "# keep zfs and zfs-kmod a matching pair (stable zfs-kmod lags the ~arch zfs userland)\n>=sys-fs/zfs-2.4\n>=sys-fs/zfs-kmod-2.4\n"
+
+
+def define(args):
+    project = "patronus"
+    fs, flow, state = args.get("fs", "zfs"), args.get("flow", "manual"), args.get("state", "natural")
+    answers, key = make_answers(project, fs=fs, **({"zfs_pool": "rpool"} if fs == "zfs" else {}))
+    nics = [Nic("user", forwards={}), Nic("user", subnet="10.77.0.0/24", guest_ip="10.77.0.1", forwards={"ssh": 22})]
+    node = NodeSpec(name=project, mem=int(args.get("mem", 6144)), cpus=int(args.get("cpus", 3)), iso=args["iso"], iso_media="usb", firmware="uefi",
+                    disks=[Disk("40G")], extra_drives=[(answers, "usb")], nics=nics, ssh_key=key, console="none", boot_timeout=420)
+
+    def run(m):
+        n = m[project]
+        sh = n.succeed
+
+        def kernels():
+            return sh("qlist -Iv sys-kernel/gentoo-kernel-bin | tr '\\n' ' '").strip()
+
+        def newest_release():
+            return sh("ls -1 /lib/modules | sort -V | tail -1").strip()
+
+        m.phase(f"install ({fs} root, {flow}, {state})")
+        unattended_install(m, n)
+        n.start()
+        m.check("installed-boots-to-login", n.q.expect(r"login:", n.T(420)), "")
+        n.wait_for_ssh(180)
+        init = n.init.name
+        m.note("init-system", True, init)
+        old_running = sh("uname -r").strip()
+        m.note("before", True, f"running {old_running}; {kernels()}; root on {sh('findmnt -no FSTYPE /').strip()}")
+        m.check("root-file-system-is-what-was-asked", sh("findmnt -no FSTYPE /").strip() == fs, fs)
+
+        m.phase("the state of an installed system of an earlier image")
+        sh("mkdir -p /etc/portage/package.mask")
+        if not n.execute("test -f /etc/portage/package.mask/zfs")[0] == 0:
+            n.put_file(_tmp(MASK), "/etc/portage/package.mask/zfs")
+        if n.execute("grep -qx sys-fs/zfs-kmod /var/lib/portage/world")[0] != 0:
+            sh("echo sys-fs/zfs-kmod >> /var/lib/portage/world")
+        sh("chmod 0775 /etc /usr")
+        marks = sh("cat /etc/portage/package.mask/zfs; grep -x sys-fs/zfs-kmod /var/lib/portage/world; stat -c '%a %n' /etc /usr")
+        m.check("old-marks-and-modes-are-in-place", ">=sys-fs/zfs-2.4" in marks and "775 /etc" in marks and "775 /usr" in marks, marks)
+        if state == "reinstall":
+            # the kernel and zfs are put back by the update in the order Portage chooses
+            sh("emerge --ask=n -C sys-kernel/gentoo-kernel-bin sys-fs/zfs 2>&1 | tail -3", timeout=900)
+            sh("grep -qx sys-kernel/gentoo-kernel-bin /var/lib/portage/world || echo sys-kernel/gentoo-kernel-bin >> /var/lib/portage/world; "
+               "grep -qx sys-fs/zfs /var/lib/portage/world || echo sys-fs/zfs >> /var/lib/portage/world")
+            m.note("unmerged", True, sh("ls /boot; qlist -Iv sys-fs/zfs sys-kernel/gentoo-kernel-bin | tr '\\n' ' '"))
+        n.put_file(args["cli"], "/usr/bin/patronus-cli", mode="755")
+        m.check("the-new-patronus-cli-answers-post-update", n.execute("patronus-cli autoupdate post-update --help")[0] == 0, "")
+        m.note("check-before", True, n.execute("patronus-cli autoupdate post-update --check")[1].strip())
+
+        m.phase(f"update ({flow})")
+        if flow == "auto":
+            if fs != "zfs":
+                n.execute("python3 - <<'E'\nimport sqlite3\nc=sqlite3.connect('/var/lib/patronus/config.db')\nc.execute(\"insert or replace into system_config(key,value) values('update.safe_swap','on')\")\nc.commit()\nE", timeout=30)
+            sh("patronus-cli update set --updates all 2>&1 | tail -2; patronus-cli update channel 2>&1 | tail -3", timeout=60)
+            rc, out = n.execute("patronus-cli autoupdate run --now 2>&1 | tail -30", timeout=5400)
+            m.note("auto-run", True, out[-1500:])
+            st = n.execute("patronus-cli autoupdate status 2>&1")[1]
+            m.note("auto-status", True, st[-1500:])
+        else:
+            out = n.execute("patronus-cli update apply --scope world 2>&1 | tail -5", timeout=120)[1]
+            m.note("job-started", True, out)
+            n.wait_until(lambda: n.execute("pgrep -f '[e]merge' >/dev/null; test $? -ne 0")[0] == 0 and
+                         n.execute("ls /var/lib/patronus/update/exit-* 2>/dev/null | tail -1")[0] == 0, 5400, 20, "the update job finished")
+            log = n.execute("tail -60 $(ls -t /var/lib/patronus/update/apply-*.log | head -1) 2>&1")[1]
+            m.note("job-log", True, log[-2500:])
+
+        m.phase("after the update")
+        post = n.execute("patronus-cli autoupdate post-update --check; echo rc=$?")[1]
+        m.note("post-update-check", True, post.strip())
+        new_rel = newest_release()
+        files = sh(f"ls -l /boot | grep -E '{re.escape(new_rel)}' | tr '\\n' ' '")
+        m.note("boot-files", True, files)
+        marks = n.execute("ls /etc/portage/package.mask/; grep -c zfs-kmod /var/lib/portage/world; stat -c '%a %n' / /etc /etc/ssh /usr /root")[1]
+        m.note("marks-and-modes-after", True, marks)
+
+        if flow == "badkernel":
+            _bad_kernel(m, n, sh, old_running, new_rel, kernels)
+        else:
+            m.check("the-new-kernel-is-startable", f"vmlinuz-{new_rel}" in files and f"initramfs-{new_rel}.img" in files, files)
+            m.check("old-mask-is-gone", "zfs" not in sh("ls /etc/portage/package.mask/ | tr '\\n' ' '"), marks)
+            m.check("zfs-kmod-is-gone-from-world", sh("grep -c zfs-kmod /var/lib/portage/world || true").strip() == "0", "")
+            m.check("directory-modes-are-0755", all(f"755 {d}" in marks for d in ("/etc", "/usr")) and "775" not in marks, marks)
+            if new_rel != old_running:
+                m.check("status-says-restart-needed-not-done", "needs a restart" in post or "restart" in n.execute("patronus-cli autoupdate status 2>&1")[1].lower(), post)
+            m.phase("restart into the new kernel")
+            n.reboot(900)
+            n.wait_for_ssh(300)
+            now = sh("uname -r").strip()
+            m.check("running-the-new-kernel", now == new_rel, f"{old_running} -> {now}")
+            m.check("root-file-system-came-up", sh("findmnt -no FSTYPE /").strip() == fs, "")
+            m.check("services-are-up", n.execute(n.init.is_active("patronus-web"))[0] == 0 or n.execute("pgrep -f [p]atronus-web >/dev/null")[0] == 0, init)
+            m.check("modes-held-after-restart", "775" not in sh("stat -c '%a' /etc /usr"), "")
+        shutil.rmtree(os.path.dirname(key), ignore_errors=True)
+
+    return Test(f"kernel-update-{fs}-{flow}-{state}", nodes=[node], run=run, timeout=3 * 3600,
+                description="old marks + kernel update on an installed system, restart into the new kernel")
+
+
+def _tmp(text):
+    import tempfile
+    f = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False)
+    f.write(text)
+    f.close()
+    return f.name
+
+
+def _bad_kernel(m, n, sh, old_running, new_rel, kernels):
+    """The newest kernel's initramfs cannot mount the root file system. The step after the update must say so (never "done"), keep the
+    kernel out of the boot menu, and a restart must bring the old kernel back."""
+    m.phase("a kernel that does not start")
+    cfg = sh("grep -c 'vmlinuz-%s' /boot/grub/grub.cfg || true" % new_rel).strip()
+    m.note("menu-entries-for-the-new-kernel-before", True, cfg)
+    # break it: an initramfs of the new kernel that holds no root file system module (dracut without zfs/xfs, hostonly off)
+    sh(f"cp /boot/initramfs-{new_rel}.img /root/initramfs-good.img; "
+       f"dracut --force --omit 'zfs xfs' --no-hostonly /boot/initramfs-{new_rel}.img {new_rel} 2>&1 | tail -2", timeout=600)
+    out = n.execute("patronus-cli autoupdate post-update --check; echo rc=$?")[1]
+    m.check("check-says-not-startable", "NOT startable" in out or "lacks" in out or "PROBLEM" in out, out.strip())
+    # nothing can rebuild it now: the repair (emerge --config runs dracut again) fails
+    sh("D=$(command -v dracut); mount --bind /bin/false $D")
+    out = n.execute("patronus-cli autoupdate post-update; echo rc=$?", timeout=1800)[1]
+    sh("umount $(command -v dracut)")
+    m.note("post-update-on-a-bad-kernel", True, out[-1200:])
+    m.check("post-update-does-not-call-it-done", "rc=1" in out and "PROBLEM" in out, out[-400:])
+    files = sh("ls /boot | tr '\\n' ' '")
+    m.check("the-bad-kernel-is-out-of-the-boot-menu", f"vmlinuz-{new_rel}.not-startable" in files or f"vmlinuz-{new_rel} " not in files + " ", files)
+    m.check("menu-has-no-entry-for-it", sh("grep -c 'vmlinuz-%s' /boot/grub/grub.cfg || true" % new_rel).strip() == "0", "")
+    n.reboot(900)
+    n.wait_for_ssh(300)
+    now = sh("uname -r").strip()
+    m.check("the-old-kernel-came-back", now == old_running, f"running {now}, expected {old_running}")
