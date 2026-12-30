@@ -7,7 +7,7 @@ use crate::commands::{metrics};
 
 #[derive(Subcommand)]
 pub enum Cmd {
-    /// Show metrics and statistics
+    /// Show traffic, link health and speed of interfaces
     Metrics {
         #[command(subcommand)]
         action: MetricsCommands,
@@ -16,13 +16,13 @@ pub enum Cmd {
 
 #[derive(Subcommand)]
 pub enum MetricsCommands {
-    /// Show traffic statistics
+    /// Show how much each interface has sent and received
     Traffic,
 
-    /// Show link health
+    /// Show link state, speed and errors of each interface
     Health,
 
-    /// Show bandwidth usage
+    /// Show the speed on each interface right now
     Bandwidth,
 }
 
@@ -37,8 +37,8 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
 
 /// Help texts and examples of this area's commands (see src/help.rs).
 pub const HELP: &[crate::help::H] = &[
-    crate::help::H("metrics", crate::help::SAMPLES, "Show sample traffic figures (not live data)", "patronus metrics traffic"),
-    crate::help::H("metrics traffic", "", "Show sample traffic figures (not live data)", "patronus metrics traffic"),
-    crate::help::H("metrics health", "", "Show sample link health (not live data)", "patronus metrics health"),
-    crate::help::H("metrics bandwidth", "", "Show sample bandwidth figures (not live data)", "patronus metrics bandwidth"),
+    crate::help::H("metrics", crate::help::NET, "Show traffic, link health and speed of interfaces", "patronus metrics traffic"),
+    crate::help::H("metrics traffic", "", "Show how much each interface has sent and received", "patronus metrics traffic"),
+    crate::help::H("metrics health", "", "Show link state, speed and errors of each interface", "patronus metrics health"),
+    crate::help::H("metrics bandwidth", "", "Show the speed on each interface right now", "patronus metrics bandwidth"),
 ];

@@ -241,10 +241,10 @@ kubectl get pods -n patronus-system
 
 ```bash
 # Install CRDs
-kubectl apply -f https://raw.githubusercontent.com/patronus/patronus/main/operator/crds/
+kubectl apply -f https://raw.githubusercontent.com/CanuteTheGreat/patronus/main/operator/crds/
 
 # Install operator
-kubectl apply -f https://raw.githubusercontent.com/patronus/patronus/main/operator/deploy/
+kubectl apply -f https://raw.githubusercontent.com/CanuteTheGreat/patronus/main/operator/deploy/
 
 # Verify installation
 kubectl get pods -n patronus-system
@@ -254,7 +254,7 @@ kubectl get pods -n patronus-system
 
 ```bash
 # Clone repository
-git clone https://github.com/patronus/patronus.git
+git clone https://github.com/CanuteTheGreat/patronus.git
 cd patronus/operator
 
 # Build operator image
@@ -436,7 +436,7 @@ kubectl get deployment patronus-operator -n patronus-system
 kubectl get crds | grep sdwan.patronus.dev
 
 # Reinstall CRDs
-kubectl apply -f https://raw.githubusercontent.com/patronus/patronus/main/operator/crds/
+kubectl apply -f https://raw.githubusercontent.com/CanuteTheGreat/patronus/main/operator/crds/
 ```
 
 ---
@@ -497,14 +497,14 @@ helm upgrade patronus-operator patronus/patronus-operator \
   --namespace patronus-system
 
 # With kubectl
-kubectl apply -f https://raw.githubusercontent.com/patronus/patronus/main/operator/deploy/
+kubectl apply -f https://raw.githubusercontent.com/CanuteTheGreat/patronus/main/operator/deploy/
 ```
 
 ### Upgrade CRDs
 
 ```bash
 # Upgrade CRDs
-kubectl apply -f https://raw.githubusercontent.com/patronus/patronus/main/operator/crds/
+kubectl apply -f https://raw.githubusercontent.com/CanuteTheGreat/patronus/main/operator/crds/
 
 # Note: Existing resources are preserved
 ```
@@ -563,8 +563,8 @@ We welcome contributions! See [CONTRIBUTING.md](../CONTRIBUTING.md) for details.
 ## Support
 
 - **Documentation**: https://docs.patronus.dev
-- **Issues**: https://github.com/patronus/patronus/issues
-- **Discussions**: https://github.com/patronus/patronus/discussions
+- **Issues**: https://github.com/CanuteTheGreat/patronus/issues
+- **Discussions**: https://github.com/CanuteTheGreat/patronus/discussions
 - **Slack**: https://patronus-dev.slack.com
 
 ---

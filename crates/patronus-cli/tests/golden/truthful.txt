@@ -1,0 +1,203 @@
+logs	read
+apply	change
+doctor	read
+services	read
+completions	read
+nic-identity restore	change
+nic-identity status	read
+nic-identity pin	change
+nic-identity unpin	change
+offload show	read
+offload set	change
+offload unset	change
+offload apply	change
+import xml	change
+import pfsense	change
+import opnsense	change
+import uci	change
+import-xml	change
+import-pfsense	change
+import-opnsense	change
+import-uci	change
+update-settings	read
+wifi-event	service
+l2-nudge	service
+wifi-chan run	service
+wifi-chan recheck	change
+wifi-chan status	read
+ztp	service
+applyd	service
+relay show	read
+relay set	change
+relay host-config	change
+relay status	read
+ipdb update	change
+ipdb status	read
+update channel	read
+update settings	read
+update tracks	read
+update set	change
+update configure	change
+update check	read
+update apply	change
+update status	read
+update auto run	change
+update auto status	read
+update auto plan	read
+update auto health	read
+update auto recover	change
+update auto confirm	change
+update auto ha	read
+autoupdate run	change
+autoupdate status	read
+autoupdate plan	read
+autoupdate health	read
+autoupdate recover	change
+autoupdate confirm	change
+autoupdate ha	read
+config deploy	change
+config validate	read
+config generations	read
+config show	read
+config diff	read
+config rollback	change
+config pin	change
+config confirm	change
+config revert-now	change
+config pending	read
+config export	read
+config import	change
+config merge	change
+gitops sync	change
+gitops watch	service
+plugin keygen	change
+plugin pack	change
+plugin verify	read
+ap-wifi show	read
+ap-wifi export	read
+ap-wifi plan	read
+ap-wifi apply	change
+wifi ap show	read
+wifi ap export	read
+wifi ap plan	read
+wifi ap apply	change
+wifi channel run	service
+wifi channel recheck	change
+wifi channel status	read
+users list	read
+users reset-2fa	change
+users hash-password	read
+users add-local-account	change
+init	removed
+site create	removed
+site list	removed
+site show	removed
+site delete	removed
+tunnel create	removed
+tunnel list	removed
+tunnel show	removed
+tunnel start	removed
+tunnel stop	removed
+tunnel delete	removed
+policy create	removed
+policy list	removed
+policy show	removed
+policy delete	removed
+guest show	read
+guest status	read
+guest set	change
+guest enable	change
+guest disable	change
+guest open	change
+guest close	change
+guest new-password	change
+guest voucher	change
+guest vouchers	read
+guest voucher-delete	change
+cron list	read
+cron show	read
+cron status	read
+cron add	change
+cron remove	change
+cron enable	change
+cron disable	change
+kea-ddns run	service
+kea-ddns show	read
+udp-relay run	service
+udp-relay show	read
+edge run	service
+edge sync	change
+edge status	read
+ha sync status	read
+ha sync accept	change
+ha sync maintenance	change
+ha sync standby	change
+ha sync make-key	change
+ha sync peer	change
+ha sync push	change
+ha sync configure	change
+ha sync push-now	change
+ha fence run	service
+ha fence status	read
+ha fence notify-script	read
+ha fence withdraw-ra	change
+ha fence wan-quiet	change
+ha gate	service
+ha link	service
+ha identity render	read
+ha identity wan-watch	service
+ha identity wan-mac	change
+ha identity notify-script	read
+ha identity prepare	change
+ha identity announce	change
+ha identity ra-now	change
+ha identity calibrate	read
+ha identity run	service
+ha identity supervise	service
+ha-fence run	service
+ha-fence status	read
+ha-fence notify-script	read
+ha-fence withdraw-ra	change
+ha-fence wan-quiet	change
+ha-gate	service
+ha-link	service
+ha-identity render	read
+ha-identity wan-watch	service
+ha-identity wan-mac	change
+ha-identity notify-script	read
+ha-identity prepare	change
+ha-identity announce	change
+ha-identity ra-now	change
+ha-identity calibrate	read
+ha-identity run	service
+ha-identity supervise	service
+ha-sync status	read
+ha-sync accept	change
+ha-sync maintenance	change
+ha-sync standby	change
+ha-sync make-key	change
+ha-sync peer	change
+ha-sync push	change
+ha-sync configure	change
+ha-sync push-now	change
+cert list	read
+cert ca-create	change
+cert issue	change
+cert export	read
+cert revoke	change
+cert crl	read
+cert check	read
+bgp peer	change
+bgp status	read
+bgp routes	read
+web	service
+firewall apply	change
+firewall flush	change
+captive-portal serve	service
+status	read
+daemon	removed
+deploy	change
+validate	read
+metrics traffic	read
+metrics health	read
+metrics bandwidth	read

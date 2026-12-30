@@ -20,6 +20,6 @@
 	<upstream>
 		<remote-id type="github">CanuteTheGreat/patronus</remote-id>
 		<bugs-to>https://github.com/CanuteTheGreat/patronus/issues</bugs-to>
-		<doc>https://docs.patronus.dev</doc>
+		<doc>https://github.com/CanuteTheGreat/patronus/tree/main/docs</doc>
 	</upstream>
 </pkgmetadata>

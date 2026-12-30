@@ -1,43 +1,23 @@
-# Patronus SD-WAN Quick Start Guide
+# Patronus Quick Start
 
-Get your SD-WAN up and running in 5 minutes!
+## On a router
 
-## 5-Minute Setup
+1. Install with `patronus-install` (it shows the disks with `--list-disks`).
+2. Open `https://ROUTER-IP` (port 443; port 80 only redirects) and finish the first-run wizard.
+3. Check from the command line:
 
-### Step 1: Initialize
-```bash
-sudo patronus init --name my-company
-```
-
-### Step 2: Add Sites
-```bash
-patronus site create hq --location "New York" --address 203.0.113.10
-patronus site create branch1 --location "Chicago" --address 203.0.113.20
-```
-
-### Step 3: Create Tunnel
-```bash
-patronus tunnel create hq-branch1 --source hq --destination branch1
-```
-
-### Step 4: Start Daemon
-```bash
-sudo patronus daemon
-```
-
-### Step 5: Verify
 ```bash
 patronus status
-patronus site list
-patronus metrics health
+patronus doctor          # setup check with PASS/FAIL and the fix
+patronus metrics health  # link state, speed and errors per interface
 ```
 
-## What You Built
+## Back up and restore
 
-✅ 2 sites connected via secure WireGuard tunnel
-✅ Automatic routing between sites
-✅ Built-in monitoring with Prometheus
-✅ Web dashboard at http://localhost:8080
-✅ Production-ready SD-WAN infrastructure
+```bash
+patronus config export > backup.json
+patronus config import backup.json   # replaces the configuration and applies it
+```
 
-**Welcome to Patronus SD-WAN! 🚀**
+All commands: `patronus --help`; each has an example under `patronus COMMAND --help`.
+Details of the command line: [CLI-README.md](CLI-README.md).

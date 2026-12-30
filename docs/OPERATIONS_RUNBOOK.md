@@ -1160,7 +1160,7 @@ cp /usr/bin/patronus-dashboard /backup/patronus/patronus-dashboard.old
 
 ```bash
 # Download release
-wget https://github.com/patronus/releases/download/v1.1.0/patronus-v1.1.0.tar.gz
+wget https://github.com/CanuteTheGreat/patronus/releases/download/v1.1.0/patronus-v1.1.0.tar.gz
 
 # Verify checksum
 sha256sum -c patronus-v1.1.0.tar.gz.sha256

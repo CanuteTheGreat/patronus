@@ -438,7 +438,7 @@ sudo -u postgres createuser -U postgres replicator -P --replication
 ```bash
 # Download latest release
 VERSION="1.0.0"
-wget https://github.com/patronus/patronus/releases/download/v${VERSION}/patronus-sdwan-linux-x86_64.tar.gz
+wget https://github.com/CanuteTheGreat/patronus/releases/download/v${VERSION}/patronus-sdwan-linux-x86_64.tar.gz
 
 # Extract
 tar xzf patronus-sdwan-linux-x86_64.tar.gz
@@ -454,7 +454,7 @@ patronus-sdwan --version
 **From Docker**:
 
 ```bash
-docker pull ghcr.io/patronus/patronus-sdwan:latest
+docker pull git.canutethegreat.com/canutethegreat/patronus:latest
 ```
 
 **From Source**:
@@ -464,7 +464,7 @@ docker pull ghcr.io/patronus/patronus-sdwan:latest
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # Clone repository
-git clone https://github.com/patronus/patronus.git
+git clone https://github.com/CanuteTheGreat/patronus.git
 cd patronus
 
 # Build release

@@ -1,4 +1,4 @@
-module github.com/patronus/terraform-provider-patronus
+module github.com/CanuteTheGreat/patronus/terraform-provider-patronus
 
 go 1.21
 

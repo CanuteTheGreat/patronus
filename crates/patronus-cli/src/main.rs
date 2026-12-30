@@ -142,17 +142,23 @@ async fn main() -> anyhow::Result<()> {
 
     // Initialize logging. Logs go to stderr: stdout is the command's output
     // (`config export`, `config generations --json`, ... are piped and parsed).
-    if cli.verbose {
-        tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::DEBUG)
-            .with_writer(std::io::stderr)
-            .init();
+    // A person at a terminal gets warnings and errors only (a first command on a fresh store
+    // used to print 70 lines of migration messages); services and scripts (stderr is a log
+    // file or a pipe) keep INFO. RUST_LOG overrides both, --verbose means DEBUG.
+    use std::io::IsTerminal;
+    let level = if cli.verbose {
+        tracing::Level::DEBUG
+    } else if std::io::stderr().is_terminal() {
+        tracing::Level::WARN
     } else {
-        tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::INFO)
-            .with_writer(std::io::stderr)
-            .init();
-    }
+        tracing::Level::INFO
+    };
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(level.to_string()));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
 
     areas::dispatch(
         command,
