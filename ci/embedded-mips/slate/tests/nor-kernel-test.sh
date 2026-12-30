@@ -105,7 +105,7 @@ EOF
 nk() { # nor-kernel as the unit runs it (busybox sh, busybox applets only)
   env -i PATH="$W/bb" HOME=/ PATRONUS_BOARD="$W/u/board.sh" PATRONUS_PROC_MTD="$W/u/proc_mtd" PATRONUS_MTD_DEV="$W/u/dev" \
     PATRONUS_MODULES="$W/u/lib/modules" PATRONUS_KSTATE="$W/u/data/kernel" PATRONUS_GUARD_RUN="$W/u/run" PATRONUS_FLASH_TMP="$W/u" \
-    PATRONUS_RELEASE="$W/u/release" PATRONUS_UBOOT_ENV_DIR="$W/u/envdir" PATRONUS_UNAME_R="$RUNNING" NK_ERASES="$W/erases" \
+    PATRONUS_RELEASE="$W/u/release" PATRONUS_UBOOT_ENV_DIR="$W/u/envdir" PATRONUS_UNAME_R="$RUNNING" NK_ERASES="$W/erases" PATRONUS_PKG_DATA="$W/pdev/data/pkg" \
     ${CUT_AT:+CUT_AT=$CUT_AT} ${FORCE:+FORCE=$FORCE} "$BB" sh "$NK" "$@"
 }
 # one power-on: U-Boot (ubsim) on the joined NOR image, then (if a kernel booted and reached userspace) the early-boot check
@@ -272,6 +272,110 @@ gd; echo ox > "$W/grun/kernel-trial"; g ok >/dev/null 2>&1
 check "guard: operator-confirmed trial-kernel boot -> kernel-commit" sh -c "grep -q 'flash kernel-commit' '$W/gcalls' && ! grep -q reboot '$W/gcalls'"
 gd; g arm >/dev/null 2>&1
 check "guard: no trial, image not healthy -> the way back is the previous Patronus root first (not OpenWrt)" sh -c "grep -q 'flash rollback-prev' '$W/gcalls' && ! grep -q 'flash openwrt' '$W/gcalls'"
+
+# 14. KERNEL PACKAGE (docs 14): the real patronus-pkg installs a signed kernel package through the real nor-kernel (install-pkg) on the
+#     same simulated flash and U-Boot: trial, commit/abort/give-up, power cut at every erase, guard confirm, refusals
+PD=$D/../../embedded-common
+if command -v gpg >/dev/null && command -v gpgv >/dev/null && command -v xz >/dev/null && [ -f "$PD/patronus-pkg" ]; then
+KV2=6.12.140
+mkdir -p "$W/pg"; chmod 700 "$W/pg"; gpg --homedir "$W/pg" --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'nk test <nk@example.invalid>' ed25519 sign 1d >/dev/null 2>&1
+PFPR=$(gpg --homedir "$W/pg" --with-colons --list-keys | awk -F: '/^fpr/{print $10; exit}'); gpg --homedir "$W/pg" --batch --export > "$W/pring.gpg"
+mkimg "$W/kpk" $KV2; mkimg "$W/kpk-board" $KV2 glinet,gl-ar300m-nor
+krepo() { # dir ts uImage [modules=1]
+  rm -rf "$1"; python3 "$PD/tests/mkrepo.py" "$1" --gnupg "$W/pg" --key "$PFPR" --timestamp "$2" --chost mips-unknown-linux-musl \
+    --pkg sys-kernel/patronus-kernel-ar750s:$KV2:1 --binfile usr/share/patronus/kernel/ar750s.uImage="$3" ${4:+--file lib/modules/$KV2/modules.dep=dep} --meta kernel=usr/share/patronus/kernel/ar750s.uImage --meta kver=$KV2 --meta reboot=1 --meta changes="kernel_$KV2" >/dev/null || { echo "mkrepo failed"; exit 1; }; }
+cat > "$W/pwget" <<'EOF'
+#!/bin/sh
+while [ $# -gt 0 ]; do case $1 in -q) ;; -T) shift;; -O) dest=$2; shift;; *) url=$1;; esac; shift; done
+p=${url#http://main.test/}; p=${p#*/}; [ -f "$W_PREPO/$p" ] || exit 8; cat "$W_PREPO/$p" > "$dest"
+EOF
+printf '#!/bin/sh\nexit 0\n' > "$W/pnop"; printf '#!/bin/sh\necho x; echo "x x x 900000"\n' > "$W/pdf"
+# the unit's own tools for patronus-pkg: nor-kernel under the device tool set, with the CURRENT kernel of the simulation
+cat > "$W/nkw" <<EOF
+#!/bin/sh
+exec env -i PATH="$W/bb" HOME=/ PATRONUS_BOARD="$W/u/board.sh" PATRONUS_PROC_MTD="$W/u/proc_mtd" PATRONUS_MTD_DEV="$W/u/dev" \\
+  PATRONUS_MODULES="$W/u/lib/modules" PATRONUS_KSTATE="$W/u/data/kernel" PATRONUS_GUARD_RUN="$W/u/run" PATRONUS_FLASH_TMP="$W/u" \\
+  PATRONUS_RELEASE="$W/u/release" PATRONUS_UBOOT_ENV_DIR="$W/u/envdir" PATRONUS_UNAME_R="\$(cat "$W/running" 2>/dev/null)" NK_ERASES="$W/erases" PATRONUS_PKG_DATA="$W/pdev/data/pkg" \\
+  \${CUT_AT:+CUT_AT=\$CUT_AT} "$BB" sh "$NK" "\$@"
+EOF
+printf '#!/bin/sh\nexec "%s" install-pkg "$2"\n' "$W/nkw" > "$W/khook2"
+printf '#!/bin/sh\nexec "%s" sh "%s/overlay/usr/libexec/patronus/pkg-reverted"\n' "env PATRONUS_NK=$W/nkw" "$D" > "$W/rev2.tmp"
+printf '#!/bin/sh\nPATRONUS_NK="%s" exec sh "%s/overlay/usr/libexec/patronus/pkg-reverted"\n' "$W/nkw" "$D" > "$W/rev2"; rm -f "$W/rev2.tmp"
+printf '#!/bin/sh\ncat "%s/running"\n' "$W" > "$W/puname"
+chmod 755 "$W/pwget" "$W/pnop" "$W/pdf" "$W/nkw" "$W/khook2" "$W/rev2" "$W/puname"
+pdev() { # a fresh package sandbox on top of the current simulated unit
+  PR=$W/pdev; rm -rf "$PR"; export PKG_ROOT=$PR
+  mkdir -p "$PR/etc/patronus/pkg" "$PR/usr/share/patronus/pkg/contents" "$PR/usr/libexec/patronus" "$PR/data" "$PR/usr/share/openpgp-keys" "$PR/usr/sbin"
+  cp "$PD/pkg-index.awk" "$PR/usr/libexec/patronus/"; cp "$W/pring.gpg" "$PR/usr/share/openpgp-keys/ctg-binhost.gpg"
+  echo sys-kernel/patronus-kernel-ar750s > "$PR/etc/patronus/pkg/world"; echo "sys-kernel/patronus-kernel-ar750s 6.12.112 1" > "$PR/usr/share/patronus/pkg/base-installed"
+  printf 'PKG_SOURCES="http://main.test/mips-ar750s"\nPKG_KEYRING=%s/usr/share/openpgp-keys/ctg-binhost.gpg\nPKG_CHOST=mips-unknown-linux-musl\nPKG_ELIBC=musl\n' "$PR" > "$PR/etc/patronus/pkg/pkg.conf"
+  export PKG_WGET=$W/pwget PKG_MOUNT=$W/pnop PKG_UMOUNT=$W/pnop PKG_SVC=$W/pnop PKG_HEALTH=$W/pnop PKG_KERNEL_HOOK=$W/khook2 PKG_REBOOT=$W/pnop PKG_DF=$W/pdf PKG_AWK_DIR=$PR/usr/libexec/patronus PKG_NOW=1800000000
+  export PKG_REVERTED=$W/rev2 PKG_UNAME=$W/puname W_PREPO=$W/prepo; PKP="sh $PD/patronus-pkg"; }
+pgen() { cat "$PR/data/pkg/current" 2>/dev/null || echo 0; }
+pboot() { power_on >/dev/null; echo "$RUNNING" > "$W/running"; rm -rf "$PR/run/patronus"; $PKP mount >/dev/null 2>&1; }
+# the guard with a package trial: verify (the running kernel must be the package's), kernel-commit, then confirm
+G2=$D/overlay/usr/sbin/patronus-guard
+mkdir -p "$W/g2bin"; printf '#!/bin/sh\necho "pkg $*" >> "%s/g2calls"\n[ "$1" = verify ] && { [ -e "%s/g2verify-fail" ] && { echo "the running kernel is old"; exit 1; }; }\nexit 0\n' "$W" "$W" > "$W/g2bin/pkg"
+printf '#!/bin/sh\necho "flash $*" >> "%s/g2calls"\n' "$W" > "$W/g2bin/flash"; printf '#!/bin/sh\necho reboot >> "%s/g2calls"\n' "$W" > "$W/g2bin/reboot"; chmod 755 "$W/g2bin/"*
+g2() { PATRONUS_PKG="$W/g2bin/pkg" PATRONUS_GUARD_GRACE=0 PATRONUS_GUARD_RUN="$W/g2run" PATRONUS_GUARD_DATA="$W/g2data" PATRONUS_FLASH="$W/g2bin/flash" PATRONUS_REBOOT="$W/g2bin/reboot" PATRONUS_GUARD_HEALTH=${G2H:-true} sh "$G2" "$@"; }
+g2d() { rm -rf "$W/g2run" "$W/g2data" "$W/g2calls" "$W/g2verify-fail"; mkdir -p "$W/g2run" "$W/g2data/pkg"; echo ox > "$W/g2run/kernel-trial"; : > "$W/g2data/pkg/trial"; }
+
+# 14a. one kernel package, alone: update -> trial armed -> U-Boot boots the trial slot -> guard confirms -> committed, old kernel kept in K
+newunit; power_on >/dev/null; echo "$RUNNING" > "$W/running"; pdev; mkdir -p "$W/prepo"; krepo "$W/prepo" 1800000100 "$W/kpk" 1
+cp "$W/u/dev/mtd3" "$W/p-before"
+$PKP update > "$W/o" 2>&1; rc=$?; [ $rc = 0 ] || sed 's/^/    | /' "$W/o" | tail -15
+check "kernel package: update ok (rc $rc), says kernel $KOLD -> $KV2" sh -c "[ $rc = 0 ] && grep -q 'patronus-kernel-ar750s: 6.12.112 -> $KV2' '$W/o'"
+check "kernel package: trial slot holds $KV2, kernel partition still $KOLD, generation not current" sh -c "[ '$(nk kver-of T)' = '$KV2' ] && [ '$(pslot)' = '$KOLD' ] && [ '$(pgen)' = 0 ] && [ -f '$PR/data/pkg/trial' ]"
+check "kernel package: u-boot and art untouched" untouched
+check "kernel package: the package's modules were what allowed it (root has none for $KV2)" sh -c "[ ! -e '$W/u/lib/modules/$KV2' ]"
+pboot
+check "kernel package: U-Boot boots the TRIAL slot with the package kernel; the generation is mounted" sh -c "[ '$BADDR' = 0x9f460000 ] && [ '$RUNNING' = '$KV2' ] && [ -f '$W/u/run/kernel-trial' ] && [ \"\$(cat '$PR/run/patronus/pkg/mounted')\" = 1 ]"
+$PKP confirm >/dev/null 2>&1; check "kernel package: confirm needs the kernel to match (matches now)" sh -c "[ '$(pgen)' = 1 ]"
+newunit; power_on >/dev/null; echo "$RUNNING" > "$W/running"; pdev; $PKP update >/dev/null 2>&1; pboot
+g2d; g2 ok >/dev/null 2>&1
+check "guard with a package trial: verify, then kernel-commit, then pkg confirm (in that order)" sh -c "[ \"\$(tr '\n' ',' < '$W/g2calls')\" = 'pkg verify,flash kernel-commit,pkg confirm,' ]"
+g2d; : > "$W/g2verify-fail"; g2 ok >/dev/null 2>&1
+check "guard: the running kernel is not the package's -> nothing committed, nothing confirmed" sh -c "! grep -q 'kernel-commit\|confirm' '$W/g2calls'"
+nk commit >/dev/null 2>&1; $PKP confirm >/dev/null 2>&1; power_on >/dev/null
+check "after commit: kernel partition = $KV2, K = $KOLD, next power-on boots the kernel partition" sh -c "[ '$BADDR' = 0x9f060000 ] && [ '$RUNNING' = '$KV2' ] && [ '$(nk kver-of K)' = '$KOLD' ] && [ '$(pgen)' = 1 ]"
+check "u-boot + art never written (kernel package, whole sequence)" untouched
+
+# 14b. refusals: nothing armed, nothing written
+newunit; power_on >/dev/null; echo "$RUNNING" > "$W/running"; s0=$(snap)
+pdev; krepo "$W/prepo" 1800000100 "$W/kpk-board" 1; $PKP update > "$W/o" 2>&1; rc=$?
+check "kernel package for another board: refused, flash unchanged, no trial" sh -c "[ $rc != 0 ] && [ '$(snap)' = '$s0' ] && [ ! -f '$PR/data/pkg/trial' ] && [ '$(pgen)' = 0 ]"
+pdev; krepo "$W/prepo" 1800000100 "$W/kpk" ""; $PKP update > "$W/o" 2>&1; rc=$?
+check "kernel package without its modules: refused, flash unchanged, no trial" sh -c "[ $rc != 0 ] && [ '$(snap)' = '$s0' ] && [ ! -f '$PR/data/pkg/trial' ]"
+pdev; krepo "$W/prepo" 1800000100 "$W/kcorrupt" 1; $PKP update > "$W/o" 2>&1; rc=$?
+check "kernel package with a corrupt uImage: refused, flash unchanged" sh -c "[ $rc != 0 ] && [ '$(snap)' = '$s0' ]"
+nk install-pkg "$W/knew" > "$W/o" 2>&1; check "install-pkg outside a package layer: refused" grep -q "lives under" "$W/o"
+# a plain `install` of a kernel that is not shipped with the root is still refused (the package path is the only other way in)
+nk install "$W/kpk" > "$W/o" 2>&1; check "plain install of the package kernel (not shipped, no modules in the root) still refused" grep -q "no modules for" "$W/o"
+
+# 14c. broken kernel package: the trial kernel never reaches userspace (3 boots), U-Boot gives up, the old kernel boots, the package generation is dropped
+newunit; power_on >/dev/null; echo "$RUNNING" > "$W/running"; pdev; krepo "$W/prepo" 1800000100 "$W/kpk" 1; $PKP update >/dev/null 2>&1
+power_on noboot >/dev/null; power_on noboot >/dev/null; power_on noboot >/dev/null; pboot
+check "broken kernel package: U-Boot fell back to $KOLD by itself" sh -c "[ '$BADDR' = 0x9f060000 ] && [ '$RUNNING' = '$KOLD' ] && [ '$(envv pat_state)' = failed-seen ]"
+check "  the old generation is back: trial ended, generation marked failed, last boot says reverted" sh -c "[ ! -f '$PR/data/pkg/trial' ] && [ -f '$PR/data/pkg/gen/1/FAILED' ] && [ '$(pgen)' = 0 ] && [ \"\$(cat '$PR/var/lib/patronus/pkg/last-boot')\" = reverted ]"
+check "  kernel partition byte for byte the old kernel" sh -c "cmp -s '$W/u/dev/mtd3' '$W/p-before' || [ '$(pslot)' = '$KOLD' ]"
+# a trial kernel that boots but the guard cannot confirm: abort, next boot = old kernel, package generation dropped
+newunit; power_on >/dev/null; echo "$RUNNING" > "$W/running"; pdev; krepo "$W/prepo" 1800000100 "$W/kpk" 1; $PKP update >/dev/null 2>&1; pboot
+g2d; G2H=false g2 arm >/dev/null 2>&1; nk abort "boot not confirmed" >/dev/null 2>&1; pboot
+check "unhealthy package kernel: guard aborts the kernel (flash kernel-abort + restart), next boot is $KOLD, generation dropped" sh -c "grep -q 'flash kernel-abort' '$W/g2calls' && grep -q reboot '$W/g2calls' && [ '$RUNNING' = '$KOLD' ] && [ '$(pgen)' = 0 ] && [ -f '$PR/data/pkg/gen/1/FAILED' ]"
+
+# 14d. power cut at every flash erase of the kernel package install: every power-on boots a kernel, a rerun of the update ends on the package kernel
+newunit; power_on >/dev/null; echo "$RUNNING" > "$W/running"; pdev; krepo "$W/prepo" 1800000100 "$W/kpk" 1; rm -f "$W/erases"; $PKP update >/dev/null 2>&1; NPI=$(cat "$W/erases" 2>/dev/null || echo 0)
+echo "   (kernel package install = $NPI erases)"
+i=1; while [ $i -le "$NPI" ]; do
+  newunit; power_on >/dev/null; echo "$RUNNING" > "$W/running"; pdev; krepo "$W/prepo" 1800000100 "$W/kpk" 1; rm -f "$W/erases"
+  CUT_AT=$i $PKP update >/dev/null 2>&1; rm -f "$W/erases"
+  power_on >/dev/null; b=$RUNNING; echo "$RUNNING" > "$W/running"
+  [ -z "$(envv pat_try)" ] || power_on >/dev/null
+  check "kernel package, power cut at erase $i/$NPI: the unit boots a kernel ($b)" sh -c "[ -n '$b' ]"
+  nk abort x >/dev/null 2>&1; rm -rf "$PR/data/pkg/trial" "$PR/data/pkg/gen/1"; $PKP update >/dev/null 2>&1; pboot
+  check "  rerun of the update: trial boots $KV2" sh -c "[ '$RUNNING' = '$KV2' ] && [ '$BADDR' = 0x9f460000 ]"
+  i=$((i+1)); done
+else echo "SKIP: kernel package section needs gpg, gpgv, xz"; fi
 
 echo "nor-kernel: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]

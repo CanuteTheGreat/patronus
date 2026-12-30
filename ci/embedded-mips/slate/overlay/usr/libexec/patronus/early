@@ -60,6 +60,10 @@ if [ -x /usr/libexec/patronus/nor-kernel ]; then
   [ -f /tmp/kernel-trial ] && mark "kernel-trial $(uname -r) $(cat /tmp/kernel-trial)"
   [ "$rc" = 3 ] && { mark kernel-trial-aborted-no-modules; sync; /bin/busybox reboot -f; }
 fi
+# 1c. package updates (docs 14): stack the current generation of package layers over the read-only base before the modules are loaded
+#     (a kernel package ships its modules in its layer) and before any service starts. Not on the 16 MiB NOR variant: it has no patronus-pkg.
+#     A trial generation whose kernel did not boot (boot-check above has put the old one back) is dropped by `patronus-pkg mount` itself.
+[ -x /usr/sbin/patronus-pkg ] && { /usr/sbin/patronus-pkg mount >>/tmp/pkg-mount.log 2>&1; mark "pkg-mount rc=$?"; }
 [ -d /lib/modules/$(uname -r) ] || mark "NO-MODULES for kernel $(uname -r): this root cannot bring up the network"
 
 # 2. kernel modules (OpenWrt's kmods for this exact kernel), in OpenWrt's /etc/modules.d order;

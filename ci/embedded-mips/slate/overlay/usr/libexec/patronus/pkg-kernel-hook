@@ -1,0 +1,7 @@
+#!/bin/sh
+# patronus-pkg's kernel hook on the GL-AR750S: `pkg-kernel-hook install <layer>/usr/share/patronus/kernel/ar750s.uImage` stages the NOR kernel of a signed kernel
+# package with a way back (patronus-flash kernel-pkg: trial slot + U-Boot trial, committed only after a confirmed boot, old kernel kept in K).
+case "${1:-}" in
+  install) exec /usr/sbin/patronus-flash kernel-pkg "$2" ;;
+  *) echo "usage: pkg-kernel-hook install <uImage>" >&2; exit 2 ;;
+esac

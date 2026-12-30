@@ -1,0 +1,4 @@
+#!/bin/sh
+# exit 0 when U-Boot / the guard has put the committed NOR kernel back after a trial (patronus-pkg mount asks this before it mounts a trial generation)
+s=$(${PATRONUS_NK:-/usr/libexec/patronus/nor-kernel} env-get pat_state 2>/dev/null)
+case "$s" in aborted|failed|failed-seen) exit 0 ;; *) exit 1 ;; esac

@@ -15,6 +15,7 @@
 #                                              behind is marked failed, so a second failure goes to stock OpenWrt, never back and forth
 #   patronus-flash factory-reset               wipe the settings (patronus_data) at the next boot: first-run flow again
 #   patronus-flash kernel <uImage|kver>        try a new NOR kernel: trial slot + U-Boot trial, committed after a confirmed boot
+#   patronus-flash kernel-pkg <uImage>         the kernel of a signed kernel package (patronus-pkg; same trial, modules from the package)
 #   patronus-flash kernel-rehearse             once per unit first: proves U-Boot runs the trial script and saves its counter
 #   patronus-flash kernel-commit|kernel-abort|kernel-rollback|kernel-status   (see /usr/libexec/patronus/nor-kernel)
 # All steps keep the running root mounted: UBI renames work on a mounted volume (UBI_METAONLY open).
@@ -181,6 +182,9 @@ rollback|rollback-prev)
   if [ "$op" = rollback-prev ]; then echo failed > $DATA/.root-prev-kind; else echo patronus > $DATA/.root-prev-kind; fi
   log "rolled back to the previous root"; sync ;;
 kernel) shift; exec "$NK" install "$@" ;;
+kernel-pkg) # the kernel of a signed kernel package (patronus-pkg's hook): a bootloader trial, committed after a confirmed boot, old kernel kept
+  [ -x "${GUARD_BIN:-/usr/sbin/patronus-guard}" ] || { log "no boot guard: a kernel is never written without a way back"; exit 1; }
+  exec "$NK" install-pkg "$2" ;;
 kernel-commit|kernel-abort|kernel-rollback|kernel-status|kernel-rehearse) c=${1#kernel-}; shift; exec "$NK" "$c" "$@" ;;
 factory-reset)
   # rcS sees the marker before mounting the overlays and wipes the stored settings, TLS key and overlays

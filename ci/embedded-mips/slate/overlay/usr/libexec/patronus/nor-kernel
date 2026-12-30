@@ -4,6 +4,9 @@
 #                                      a trial; the next boot proves U-Boot runs the script and saves its counter on this flash
 #                                      (the automatic fallback depends on that). `install` requires a passed rehearsal.
 #   nor-kernel install <uImage|kver>   check the image, write it to the TRIAL slot, arm the U-Boot trial (KSLOT_TRIES boots)
+#   nor-kernel install-pkg <uImage>    the same for the kernel of a SIGNED kernel package (patronus-pkg, docs 14): the package signature
+#                                      replaces the shipped-with-this-root list, its modules are looked up in the package layer
+#                                      (<layer>/usr/share/patronus/kernel/ar750s.uImage -> <layer>/lib/modules/<kver>); every other check and the way back are the same
 #   nor-kernel commit                  the trial kernel is confirmed: previous kernel -> K slot, trial -> the kernel partition
 #   nor-kernel abort [reason]          disarm the trial: the next boot runs the committed kernel again
 #   nor-kernel rollback                the K slot (kernel before the last commit) -> the kernel partition
@@ -29,6 +32,7 @@ MODS=${PATRONUS_MODULES:-/lib/modules}
 STATE=${PATRONUS_KSTATE:-${KSLOT_STATE:-/data/kernel}}
 RUN=${PATRONUS_GUARD_RUN:-/tmp}
 REL=${PATRONUS_RELEASE:-/etc/patronus-release}
+PKGD=${PATRONUS_PKG_DATA:-/data/pkg}   # patronus-pkg's state: a kernel package trial brings its modules in a layer, stacked right after this check
 UNLZMA=${PATRONUS_UNLZMA:-unlzma}
 W=${PATRONUS_FLASH_TMP:-/tmp}/nk.$$
 : "${KSLOT_TRIES:=3}" "${KSLOT_ENV_CRC:=be}"
@@ -127,9 +131,13 @@ check_kernel() { # file -> 0 if installable (sets U_*)
   [ -n "$U_KVER" ] || { log "image name '$U_NAME' carries no kernel version"; return 1; }
   [ "$U_SIZE" -le $((KSLOT_SIZE)) ] || { log "kernel ($U_SIZE B) larger than a slot ($((KSLOT_SIZE)) B)"; return 1; }
   mtd_info "$KSLOT_P_MTD" && [ "$U_SIZE" -le "$M_SIZE" ] || { log "kernel larger than the $KSLOT_P_MTD partition"; return 1; }
+  if [ -n "${PKG_LAYER:-}" ]; then   # a kernel package: its modules ride in the same layer and are stacked over /lib at the next start
+    [ -s "$PKG_LAYER/lib/modules/$U_KVER/modules.dep" ] || { log "the kernel package has no modules for $U_KVER: the box would boot without network"; return 1; }
+  else
   [ -s "$MODS/$U_KVER/modules.dep" ] || { log "this root has no modules for $U_KVER ($MODS/$U_KVER): the box would boot without network"; return 1; }
   # the image must have been shipped with this root (sha256 listed in KSLOT_KERNEL_DIR/SHA256SUMS of the running root)
   h=$(sha < "$f"); grep "^$h " "$KSLOT_KERNEL_DIR/SHA256SUMS" >/dev/null 2>&1 || { log "kernel $h is not one this root ships ($KSLOT_KERNEL_DIR/SHA256SUMS)"; return 1; }
+  fi
   if [ -f "$f.asc" ] && command -v gpgv >/dev/null 2>&1 && [ -f "${KSLOT_KEYRING:-/usr/share/patronus/release.gpg}" ]; then
     # --status-fd: gpgv exits 0 for a signature by a REVOKED key (REVKEYSIG + VALIDSIG), so read the status, not just the exit code
     gs=$(gpgv --status-fd 1 --keyring "${KSLOT_KEYRING:-/usr/share/patronus/release.gpg}" "$f.asc" "$f" 2>/dev/null) || { log "release signature of $f does not verify"; return 1; }
@@ -148,7 +156,9 @@ check_kernel() { # file -> 0 if installable (sets U_*)
 arm_env() { # kver
   env_load || return 1; script_install; env_put pat_kver "$1"; env_put pat_try o; env_put pat_state armed; env_put pat_r1 "$KSLOT_T_ADDR"; env_put pat_r2 "$KSLOT_K_ADDR"; env_write; }
 cmd_install() {
-  a=$1; [ -n "$a" ] || die "usage: nor-kernel install <uImage|kver>"; [ -f "$a" ] || a=$KSLOT_KERNEL_DIR/$a.uImage; [ -f "$a" ] || die "no kernel $1"
+  a=$1; [ -n "$a" ] || die "usage: nor-kernel install <uImage|kver>"
+  if [ -n "${PKG_LAYER:-}" ]; then [ -f "$a" ] || die "no kernel $1"
+  else [ -f "$a" ] || a=$KSLOT_KERNEL_DIR/$a.uImage; [ -f "$a" ] || die "no kernel $1"; fi
   proven_env >/dev/null || die "this unit's bootloader (u-boot sha256 $(uboot_sha)) is not one the trial script was proven on: no kernel install without a way back"
   check_kernel "$a" || exit 2; kv=$U_KVER
   env_load || exit 2; st=$(env_get pat_state)
@@ -207,6 +217,10 @@ cmd_rollback() {
   slot_write P "$W/k.bin" || die "writing the kernel partition failed: U-Boot boots slot K through bootcmd"
   if env_load 2>/dev/null; then env_put pat_state rolled-back; env_put pat_committed "$kk"; env_put pat_r1 "$KSLOT_T_ADDR"; env_put pat_r2 "$KSLOT_K_ADDR"; env_write || true; fi
   event "kernel rolled back to $kk (the kernel it replaced is in slot T)"; }
+have_mods() { # kver: modules in the root, or in the layer of a package trial (patronus-pkg mount stacks it after boot-check)
+  [ -s "$MODS/$1/modules.dep" ] && return 0
+  [ -f "$PKGD/trial" ] || return 1
+  for f in "$PKGD"/layers/*/*/lib/modules/$1/modules.dep; do [ -s "$f" ] && return 0; done; return 1; }
 cmd_boot_check() {
   env_load 2>/dev/null || return 0; [ "$ENV_VALID" = 1 ] || return 0
   try=$(env_get pat_try); st=$(env_get pat_state); kv=$(env_get pat_kver); r=$(uname_r)
@@ -221,7 +235,7 @@ cmd_boot_check() {
   fi
   if [ -n "$try" ]; then
     if [ "$r" = "$kv" ]; then echo "$try" > "$RUN/kernel-trial"; event "trial boot of $kv ($try)"
-      [ -s "$MODS/$kv/modules.dep" ] || { cmd_abort "this root has no modules for $kv"; return 3; }
+      have_mods "$kv" || { cmd_abort "this root has no modules for $kv"; return 3; }
     else cmd_abort "the trial kernel $kv did not start (U-Boot booted $r)"; fi
   elif [ "$st" = failed ]; then env_put pat_state failed-seen; env_write; event "U-Boot gave up on the trial kernel $kv after $KSLOT_TRIES boots: running $r"
   elif [ "$st" = committing ]; then event "resuming an interrupted commit of $kv"; ( FORCE=1 "$0" commit >/dev/null 2>&1 & )
@@ -235,6 +249,9 @@ cmd_status() {
 
 case "$1" in
   install) cmd_install "$2" ;;
+  install-pkg) # the kernel file of a package layer: <layer>/usr/share/patronus/kernel/*
+    case "$2" in */usr/share/patronus/kernel/*) PKG_LAYER=${2%/usr/share/patronus/kernel/*} ;; *) die "a package kernel lives under <layer>/usr/share/patronus/kernel/" ;; esac
+    [ -d "$PKG_LAYER/lib/modules" ] || die "the package layer has no lib/modules"; export PKG_LAYER; cmd_install "$2" ;;
   rehearse) cmd_rehearse ;;
   commit) cmd_commit ;;
   abort) shift; cmd_abort "$*" ;;

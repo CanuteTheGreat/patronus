@@ -95,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies (busybox = the unit's tool set, cc for the U-Boot simulator)
-        run: bash ci/apt-install.sh busybox build-essential curl python3
+        run: bash ci/apt-install.sh busybox build-essential curl python3 gnupg gpgv xz-utils
       - name: NOR kernel trial, commit, rollback, power cuts
         run: sh ci/embedded-mips/slate/tests/nor-kernel-test.sh
 

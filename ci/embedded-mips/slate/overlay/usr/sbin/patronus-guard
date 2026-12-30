@@ -23,7 +23,15 @@ DATA=${PATRONUS_GUARD_DATA:-/data}
 FLASH=${PATRONUS_FLASH:-/usr/sbin/patronus-flash}
 REBOOT=${PATRONUS_REBOOT:-}
 ST=$RUN/patronus-guard.state
-trial_commit() { [ -f $RUN/kernel-trial ] || return 0; $FLASH kernel-commit >> $ST 2>&1 && echo "trial kernel committed" >> $ST; }
+# package generations (patronus-pkg, docs 14): a kernel package is confirmed by the KERNEL trial: the running kernel must be the package's
+# (patronus-pkg verify), then the kernel is committed and the generation confirmed. A generation that does not match its kernel is never confirmed.
+PKG=${PATRONUS_PKG:-/usr/sbin/patronus-pkg}
+pkg_trial() { [ -f $DATA/pkg/trial ] && [ -x "$PKG" ]; }
+trial_commit() {
+  if pkg_trial && ! pv=$($PKG verify 2>&1); then echo "PKG-NOT-CONFIRMED: $pv" >> $ST; return 1; fi
+  if [ -f $RUN/kernel-trial ]; then $FLASH kernel-commit >> $ST 2>&1 && echo "trial kernel committed" >> $ST || return 1; fi
+  if pkg_trial; then $PKG confirm >> $ST 2>&1 && echo "package generation confirmed" >> $ST; fi
+  return 0; }
 IDENT=${PATRONUS_IDENT:-/usr/libexec/patronus/identity}
 save_identity() { [ -x "$IDENT" ] && "$IDENT" save >> $ST 2>&1; return 0; }   # atomic snapshot of a boot that proved good
 restart_now() { # the systemd variant's /usr/sbin/reboot is systemctl, which only works under systemd
@@ -73,7 +81,7 @@ arm)
   if wait_healthy; then
     echo "local health ok: boot confirmed" >> $ST; mark_proven; trial_commit; save_identity; exit 0
   fi
-  if [ -f $RUN/kernel-trial ]; then # an unconfirmed trial kernel: back to the committed kernel, keep the root
+  if [ -f $RUN/kernel-trial ]; then # an unconfirmed trial kernel (and with it its package generation: patronus-pkg mount puts the old one back): back to the committed kernel, keep the root
     logger -t patronus-guard "trial kernel boot not healthy within ${GRACE}s ($why): aborting the kernel trial" 2>/dev/null
     echo "KERNEL-TRIAL-ABORT: $why" >> $ST
     mkdir -p $DATA/guard-log 2>/dev/null; cp $RUN/boot-times $ST $RUN/insmod.log $DATA/guard-log/ 2>/dev/null; dmesg > $DATA/guard-log/dmesg.txt 2>/dev/null
