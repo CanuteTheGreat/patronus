@@ -162,6 +162,19 @@ fn updated(before: &str, after: &Value) -> Result<i64> {
         .context("Standby has not reported healthy since its update.")
 }
 
+/// The standby's mark, asked for after its web service has been restarted: a few quiet seconds are not a failure.
+async fn checked(state: &AppState) -> Result<Value> {
+    let mut last = None;
+    for _ in 0..24 {
+        match peer(state, "check").await {
+            Ok(v) => return Ok(v),
+            Err(e) => last = Some(e),
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("The standby does not answer.")))
+}
+
 async fn run(state: &AppState) -> Result<()> {
     let store = &state.config_store;
     paired(state).await?;
@@ -184,9 +197,25 @@ async fn run(state: &AppState) -> Result<()> {
     let job = peer(state, "update").await?;
     let id = job["id"].as_str().context("Missing standby update id")?;
     note("Updating the standby. The owner is still serving clients.");
+    // The standby restarts its web service in the middle of its own update, so a poll can find nobody home for a few seconds.
+    // Only a standby that stays silent for ten minutes stops the update (the owner has not been touched at that point).
+    let mut silent = 0;
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
-        let status = peer(state, "status").await?;
+        let status = match peer(state, "status").await {
+            Ok(v) => {
+                silent = 0;
+                v
+            }
+            Err(e) => {
+                silent += 1;
+                ensure!(
+                    silent <= 120,
+                    "The standby does not answer. The owner was left alone. {e}"
+                );
+                continue;
+            }
+        };
         ensure!(
             status["id"] == id,
             "The standby job changed. Stopping before handoff."
@@ -201,7 +230,7 @@ async fn run(state: &AppState) -> Result<()> {
         break;
     }
     note("Checking the updated standby before handoff.");
-    let since = updated(&initial.version, &peer(state, "check").await?)?;
+    let since = updated(&initial.version, &checked(state).await?)?;
     let soak = store
         .load_system_config(K_HA_SOAK_MIN)
         .await?
@@ -216,7 +245,7 @@ async fn run(state: &AppState) -> Result<()> {
     }
     ensure_role(state, "MASTER").await?;
     ensure!(
-        updated(&initial.version, &peer(state, "check").await?)? == since,
+        updated(&initial.version, &checked(state).await?)? == since,
         "Standby health changed during the observation period."
     );
     note("Handing over to the updated standby and updating the former owner.");
