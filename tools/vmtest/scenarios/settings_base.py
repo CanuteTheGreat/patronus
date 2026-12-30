@@ -90,7 +90,8 @@ def define(args):
         n.succeed("patronus ha-gate --help >/dev/null 2>&1; patronus ha-identity --help >/dev/null")
         n.succeed("cat /usr/lib/patronus-release")
         # the offered packages: the same commit as S2 (good) and S3 (its web service cannot start), built as binary packages for the lab binhost
-        n.succeed('mkdir -p /etc/portage/make.conf.d; echo \'FEATURES="${FEATURES} -binpkg-request-signature"\' > /etc/portage/make.conf.d/habench-lab.conf')
+        # the lab binhost is not signed (the real one is; ci/powercut covers signed packages): no signature is requested for it. /etc/portage/make.conf is a FILE on the image, so make.conf.d is not read
+        n.succeed('echo \'FEATURES="${FEATURES} -binpkg-request-signature binpkg-ignore-signature"\' >> /etc/portage/make.conf')
         n.succeed("mount -o ro -L HBPKG /mnt/hbpkg")
         for tag, v in (("good", args["to_version"]), ("bad", args["bad_version"])):
             n.succeed(f"mkdir -p /var/tmp/hb-pay-{tag} && tar -C /var/tmp/hb-pay-{tag} -xf /mnt/hbpkg/payload-{tag}.tar",

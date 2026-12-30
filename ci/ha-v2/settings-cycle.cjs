@@ -33,8 +33,7 @@ function identity() {
     assert.equal(routers[1][0], 'fe80::1');
     return JSON.stringify(routers);
 }
-async function login(browser, host) {
-    const page = await browser.newPage({ ignoreHTTPSErrors: true });
+async function signIn(page, host) {
     await page.goto('https://' + host + '/?ui=2');
     await page.locator('#u').fill('pxadmin');
     await page.locator('#p').fill(process.env.HA_LAB_PASSWORD);
@@ -42,10 +41,19 @@ async function login(browser, host) {
     await page.locator('#rail a').first().waitFor();
     await page.goto('https://' + host + '/system/ha');
     await page.getByTestId('ha-hero').waitFor();
+}
+async function login(browser, host) {
+    const page = await browser.newPage({ ignoreHTTPSErrors: true });
+    await signIn(page, host);
     return page;
 }
-async function read(page, path) {
+async function read(page, path, again = true) {
     const r = await page.request.get(new URL('/api/ha' + path, page.url()).href).catch(() => null);
+    if (r && r.status() === 401 && again) {
+        // the router restarted its web service for the update: the sign-in is gone, as for any operator; sign in again
+        await signIn(page, new URL(page.url()).host);
+        return read(page, path, false);
+    }
     if (!r || r.status() >= 500 || r.status() === 404) return null;   // 404: the node has not published an update mark yet
     assert.ok(r.ok(), path + ' HTTP ' + r.status());
     return r.json();

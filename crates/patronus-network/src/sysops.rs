@@ -833,7 +833,9 @@ pub fn handle_in(dir: &Path, action: &str, params: &Value) -> Result<Value> {
                 dir,
                 "ha-update",
                 "patronus",
-                "PATRONUS_HA_MANUAL=1 patronus autoupdate run --now",
+                // The job environment replaces EMERGE_DEFAULT_OPTS (the image's carries --getbinpkg --usepkg): the engine's "is it installable"
+                // proof (`emerge --pretend --usepkgonly`) must see the binary package it just fetched, as it does when cron runs the engine.
+                "unset EMERGE_DEFAULT_OPTS; PATRONUS_HA_MANUAL=1 patronus autoupdate run --now",
             )
         }
         "update_check" | "update_apply" => {
