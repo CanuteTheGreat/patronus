@@ -510,6 +510,8 @@ src_install() {
 		use ha && systemd_dounit "${FILESDIR}/patronus-ha-identity.service"
 		use ha && systemd_dounit "${FILESDIR}/patronus-ha-gate.service"
 		use ha && systemd_dounit "${FILESDIR}/patronus-ha-link.service"
+		# marks the running kernel known-good (patronus-be); without it a new kernel is never a one-shot trial
+		systemd_dounit "${FILESDIR}/horcrux-be-good.service"
 		# second boot pass: interfaces, routes and daemons once the network is up
 		systemd_dounit "${FILESDIR}/patronus-services.service"
 		use gitops && systemd_dounit "${FILESDIR}/patronus-gitops.service"
@@ -533,6 +535,7 @@ src_install() {
 		newinitd "${FILESDIR}/patronus-firewall.initd" patronus-firewall
 		newinitd "${FILESDIR}/patronus-nic-names.initd" patronus-nic-names
 		newinitd "${FILESDIR}/patronus-applyd.initd" patronus-applyd
+		newinitd "${FILESDIR}/horcrux-be-good.initd" horcrux-be-good
 		use ha && newinitd "${FILESDIR}/patronus-ha-identity.initd" patronus-ha-identity
 		use ha && newinitd "${FILESDIR}/patronus-ha-gate.initd" patronus-ha-gate
 		use ha && newinitd "${FILESDIR}/patronus-ha-link.initd" patronus-ha-link

@@ -293,6 +293,13 @@ pub fn repair(
         return Kernel::None;
     };
     let running = running_release(paths);
+    if ensure_good_service(paths, runner, say) {
+        // the trial plan (a new kernel boots once, the known-good one stays the default) is made by the sync hook: redo it now
+        if let Some(hook) = menu_hook(paths) {
+            let o = runner.run(&[&hook.to_string_lossy(), &k.release], &RunOpts::default());
+            say(&format!("boot menu hook for {}: rc {}", k.release, o.rc));
+        }
+    }
     let mut p = problems(paths, runner, &k, k.release != running);
     if p.is_empty() {
         return classify(&k, &running, false);
@@ -395,6 +402,45 @@ fn is_boot_environment(paths: &Paths) -> bool {
             .root
             .join("etc/kernel/postinst.d/90-horcrux-be")
             .exists()
+}
+
+/// The boot-time service that marks the running kernel known-good (`patronus-be mark-good`). Without it `patronus-be` never boots a
+/// new kernel as a one-shot trial: the newest kernel is the default at once, and one that panics is started again on every restart
+/// (found in the lab: 27 panics in a row, no way back to the old kernel). Images before this change did not ship the service.
+/// Enables it when its files are installed but it is not enabled; true when it did so.
+pub fn ensure_good_service(paths: &Paths, runner: &dyn Runner, say: &dyn Fn(&str)) -> bool {
+    if !is_boot_environment(paths) {
+        return false;
+    }
+    let r = &paths.root;
+    let systemd = r.join("run/systemd/system").is_dir();
+    let (present, enabled, cmd): (bool, bool, Vec<&str>) = if systemd {
+        (
+            r.join("usr/lib/systemd/system/horcrux-be-good.service")
+                .exists()
+                || r.join("etc/systemd/system/horcrux-be-good.service")
+                    .exists(),
+            r.join("etc/systemd/system/multi-user.target.wants/horcrux-be-good.service")
+                .exists(),
+            vec!["systemctl", "enable", "horcrux-be-good.service"],
+        )
+    } else {
+        (
+            r.join("etc/init.d/horcrux-be-good").exists(),
+            r.join("etc/runlevels/default/horcrux-be-good").exists(),
+            vec!["rc-update", "add", "horcrux-be-good", "default"],
+        )
+    };
+    if !present || enabled {
+        return false;
+    }
+    let o = runner.run(&cmd, &RunOpts::default());
+    say(&format!(
+        "known-good kernel service was not enabled ({}): rc {}",
+        cmd.join(" "),
+        o.rc
+    ));
+    o.ok()
 }
 
 /// The hook that rewrites the boot menu for a kernel version: the boot-environment hook on a ZFS install, ours otherwise.
@@ -731,6 +777,31 @@ mod tests {
         assert!(p.boot.join("vmlinuz-6.18.65-gentoo-dist-bin").exists());
         // the next check sees the files missing again (so the repair starts from the beginning)
         assert!(check(&p, &f).is_problem());
+    }
+
+    #[test]
+    fn a_boot_environment_install_gets_its_known_good_service_enabled() {
+        let d = tempfile::tempdir().unwrap();
+        let p = setup(d.path(), "zfs");
+        let f = Fake {
+            calls: Mutex::new(vec![]),
+            lsinitrd: "usr/bin/dracut\n".into(),
+        };
+        // not a boot-environment install: nothing to do
+        assert!(!ensure_good_service(&p, &f, &|_| {}));
+        std::fs::create_dir_all(p.root.join("etc/horcrux")).unwrap();
+        std::fs::write(p.root.join("etc/horcrux/be.conf"), "").unwrap();
+        // the files are not installed (an image before this change): nothing to enable
+        assert!(!ensure_good_service(&p, &f, &|_| {}));
+        std::fs::create_dir_all(p.root.join("etc/init.d")).unwrap();
+        std::fs::write(p.root.join("etc/init.d/horcrux-be-good"), "").unwrap();
+        assert!(ensure_good_service(&p, &f, &|_| {}));
+        let calls = f.calls.lock().unwrap().join("\n");
+        assert!(calls.contains("rc-update add horcrux-be-good default"), "{calls}");
+        // already enabled
+        std::fs::create_dir_all(p.root.join("etc/runlevels/default")).unwrap();
+        std::fs::write(p.root.join("etc/runlevels/default/horcrux-be-good"), "").unwrap();
+        assert!(!ensure_good_service(&p, &f, &|_| {}));
     }
 
     #[test]
