@@ -86,8 +86,9 @@ def define(args):
 
         m.phase(f"update ({flow})")
         if flow == "auto":
+            _standin(m, n, sh)
             if fs != "zfs":
-                n.execute("python3 - <<'E'\nimport sqlite3\nc=sqlite3.connect('/var/lib/patronus/config.db')\nc.execute(\"insert or replace into system_config(key,value) values('update.safe_swap','on')\")\nc.commit()\nE", timeout=30)
+                sh("python3 - <<'E'\nimport sqlite3\nc=sqlite3.connect('/var/lib/patronus/config.db')\nc.execute(\"insert or replace into system_config(key,value,updated_at) values('update.safe_swap','on',strftime('%s','now'))\")\nc.commit()\nE", timeout=30)
             sh("patronus-cli update set --updates all 2>&1 | tail -2; patronus-cli update channel 2>&1 | tail -3", timeout=60)
             rc, out = n.execute("patronus-cli autoupdate run --now 2>&1 | tail -30", timeout=5400)
             m.note("auto-run", True, out[-1500:])
@@ -137,6 +138,51 @@ def define(args):
                 description="old marks + kernel update on an installed system, restart into the new kernel")
 
 
+STANDIN_EBUILD = """# LAB ONLY: a stand-in for a newer Patronus version so that the unattended engine takes its world step (the version of a branch that
+# is not landed cannot come from the overlay): it installs what the installed package holds
+EAPI=8
+DESCRIPTION="lab stand-in for a newer patronus"
+HOMEPAGE="https://example.invalid"
+LICENSE="GPL-3"
+SLOT="0"
+KEYWORDS="amd64 ~amd64"
+S="${WORKDIR}"
+src_unpack() { :; }
+src_install() {
+	local t p arrow target rest
+	while read -r t p arrow target rest; do
+		case ${t} in
+			obj) mkdir -p "${ED}$(dirname "${p}")"; cp -a "${p}" "${ED}${p}" ;;
+			sym) mkdir -p "${ED}$(dirname "${p}")"; ln -s "${target}" "${ED}${p}" ;;
+		esac
+	done < CONTENTS_OF_INSTALLED
+}
+"""
+NEWVER = "0.2.0_p202612312359"
+
+
+def _standin(m, n, sh):
+    """The unattended engine only takes its world step for a NEWER Patronus version that it can fetch as a binary package: make one.
+    The overlay is redirected (git insteadOf) to a local copy with one more ebuild, and its binary package is built here."""
+    import base64
+    inst = sh("ls -d /var/db/pkg/net-firewall/patronus-[0-9]* | head -1").strip()
+    eb = STANDIN_EBUILD.replace("CONTENTS_OF_INSTALLED", inst + "/CONTENTS")
+    b64 = base64.b64encode(eb.encode()).decode()
+    sh(f"echo {b64} | base64 -d > /tmp/standin.ebuild; set -e; cd /root; rm -rf ov.git w; git clone -q --bare /var/db/repos/patronus ov.git; git clone -q ov.git w; "
+       f"cp /tmp/standin.ebuild w/net-firewall/patronus/patronus-{NEWVER}.ebuild; cd w; git add -A; "
+       "git -c user.name=lab -c user.email=lab@example.invalid commit -q -m standin; git push -q origin HEAD; "
+       "git config --global url.file:///root/ov.git.insteadOf https://github.com/CanuteTheGreat/patronus-overlay.git", timeout=300)
+    # the gentoo tree (the image has none) and the overlay come from the check job, as on a router that was checked before
+    out = n.execute("patronus-cli update check 2>&1 | tail -2", timeout=300)[1]
+    n.wait_until(lambda: n.execute("! pgrep -f '[u]pdate/exit-' >/dev/null && ! pgrep -x emerge >/dev/null && ! pgrep -x emaint >/dev/null")[0] == 0, 1800, 30, "the check job finished")
+    m.note("standin-check", True, out)
+    sh(f"emerge -1 --buildpkgonly --nodeps --usepkg=n --getbinpkg=n =net-firewall/patronus-{NEWVER} 2>&1 | tail -2", timeout=900)
+    # the binhost lags the tree (glibc, fontconfig have no binary yet): without these two the 3-CPU lab VM compiles them
+    sh('echo \'EMERGE_DEFAULT_OPTS="${EMERGE_DEFAULT_OPTS} --exclude=sys-libs/glibc --exclude=media-libs/fontconfig"\' >> /etc/portage/make.conf')
+    sh("patronus-cli update set --track daily 2>&1 | tail -1")
+    m.note("standin-plan", True, n.execute("patronus-cli autoupdate plan 2>&1 | grep -E 'would_install|note'")[1].strip())
+
+
 def _push(n, local, remote):
     """A big file through the ssh channel (put_file sends it through the shell in 2 kB pieces)."""
     import shlex
@@ -171,9 +217,14 @@ def _bad_kernel(m, n, sh, old_running, new_rel, kernels):
     sh("umount $(command -v dracut)")
     m.note("post-update-on-a-bad-kernel", True, out[-1200:])
     m.check("post-update-does-not-call-it-done", "rc=1" in out and "PROBLEM" in out, out[-400:])
-    files = sh("ls /boot | tr '\\n' ' '")
-    m.check("the-bad-kernel-is-out-of-the-boot-menu", f"vmlinuz-{new_rel}.not-startable" in files or f"vmlinuz-{new_rel} " not in files + " ", files)
-    m.check("menu-has-no-entry-for-it", sh("grep -c 'vmlinuz-%s' /boot/grub/grub.cfg || true" % new_rel).strip() == "0", "")
+    files = sh("ls /boot /boot/not-startable 2>&1 | tr '\\n' ' '")
+    if sh("test -e /etc/horcrux/be.conf && echo be || echo plain").strip() == "plain":
+        # grub-mkconfig systems: the image is moved out of /boot and the menu has no entry for it
+        m.check("the-bad-kernel-is-out-of-the-boot-menu", f"vmlinuz-{new_rel} " not in files + " " and f"vmlinuz-{new_rel}" in files, files)
+        m.check("menu-has-no-entry-for-it", sh("grep -c '%s' /boot/grub/grub.cfg || true" % new_rel).strip() == "0", "")
+    else:
+        # ZFS boot environments: the new kernel boots ONCE (patronus-be trial), the known-good one stays the default
+        m.check("the-new-kernel-is-a-one-shot-trial", "boots ONCE" in out or "trial" in sh("patronus-be kernels; grep -a next_entry /boot/grub/grubenv || true"), out[-300:])
     n.reboot(900)
     n.wait_for_ssh(300)
     now = sh("uname -r").strip()

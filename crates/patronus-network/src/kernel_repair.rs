@@ -349,7 +349,7 @@ pub fn repair(
 
 /// A kernel that cannot be made startable must not be the one the next start (a power cut is enough) tries first: a kernel whose
 /// initramfs lacks the root file system's module panics at boot and GRUB never falls back from that. Its image and initramfs are
-/// renamed (`*.not-startable`), the boot menu is rewritten without it, and the next run tries the repair again from the start
+/// moved to /boot/not-startable/, the boot menu is rewritten without it, and the next run tries the repair again from the start
 /// (`emerge --config` recreates the files).
 fn quarantine(
     paths: &Paths,
@@ -368,18 +368,20 @@ fn quarantine(
                 n.starts_with("vmlinuz-")
                     && n != format!("vmlinuz-{r}")
                     && !n.ends_with(".old")
-                    && !n.ends_with(".not-startable")
             })
         })
         .unwrap_or(false);
     if r == running || !other_image || is_boot_environment(paths) {
         return;
     }
+    // out of the `vmlinuz-*` names that grub-mkconfig lists (a suffix would still be a menu entry, and the newest one at that)
+    let aside = paths.boot.join("not-startable");
     let mut moved = false;
     for f in [format!("vmlinuz-{r}"), format!("initramfs-{r}.img")] {
         let from = paths.boot.join(&f);
         if from.exists()
-            && std::fs::rename(&from, paths.boot.join(format!("{f}.not-startable"))).is_ok()
+            && std::fs::create_dir_all(&aside).is_ok()
+            && std::fs::rename(&from, aside.join(&f)).is_ok()
         {
             moved = true;
         }
@@ -773,7 +775,7 @@ mod tests {
         let k = repair(&p, &f, &Out::default, &|_| {});
         assert!(k.is_problem(), "{k:?}");
         assert!(!p.boot.join(format!("vmlinuz-{r}")).exists());
-        assert!(p.boot.join(format!("vmlinuz-{r}.not-startable")).exists());
+        assert!(p.boot.join(format!("not-startable/vmlinuz-{r}")).exists());
         assert!(p.boot.join("vmlinuz-6.18.65-gentoo-dist-bin").exists());
         // the next check sees the files missing again (so the repair starts from the beginning)
         assert!(check(&p, &f).is_problem());

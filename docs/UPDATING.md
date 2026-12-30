@@ -32,7 +32,7 @@ function, and also when Patronus itself is already current):
 * the newest installed kernel must have `/boot/vmlinuz-R`, an initramfs that holds the module of the root file system (zfs, xfs, ext4,
   btrfs: whichever is a module of that kernel), `/lib/modules/R/modules.dep` and an entry in the boot menu;
 * if not: the plan is merged again (zfs now exists for that kernel), `emerge --config` of the kernel package runs the install hooks again,
-  and the boot entry hook rewrites the menu. A kernel that still cannot start is renamed out of the boot menu (`*.not-startable`), so the
+  and the boot entry hook rewrites the menu. A kernel that still cannot start is moved out of the boot menu (to `/boot/not-startable/`), so the
   next start (a power cut is enough) does not try it first;
 * the result is worded as what it is: "installed, needs a restart", "not startable: repaired, needs a restart", or "NOT startable" (a
   problem, listed under `problems` in `patronus autoupdate status`; the run is `failed`, not `updated`);
