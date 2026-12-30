@@ -140,10 +140,17 @@ grep -q 'watchdog armed' "$W/state/events.log" && ok "arm gate: Wi-Fi switched o
 rm -f "$W/state/events.log" "$W/state/running" "$W/state/no-revert" "$W/reboots-called"; rm -rf "$W/run/"* "$W/wdt"; : > "$W/wdt"; : > "$W/ssh-up"
 now=$(date +%s); printf '%s\n%s\n%s\n' $((now-60)) $((now-50)) $((now-40)) > "$W/state/reboots"
 ( export HEALTH_WDT="$W/wdt" HEALTH_SLEEP=sleep HEALTH_INTERVAL=1 HEALTH_FEED=1 HEALTH_WDT_TIMEOUT=30 HEALTH_FAILS=1 HEALTH_RESTARTS=0 HEALTH_SETTLE=1; sh "$D/health" run >/dev/null 2>&1 & echo $! > "$W/daemon.pid" )
-waitev 'watchdog armed' 30; [ -s "$W/wdt" ] || sleep 3; rm -f "$W/ssh-up"
-waitev 'feed-stop' 60; s1=$(wc -c < "$W/wdt"); sleep 6; s2=$(wc -c < "$W/wdt")
-grep -q 'PATRONUS-RESET feed-stop' "$W/state/events.log" && [ "$s1" = "$s2" ] && [ "$s2" -gt 0 ] && ok "feed stop: refused reboot -> watchdog no longer fed ($s2 bytes, constant)" || no "feeding went on ($s1 -> $s2)"
-: > "$W/ssh-up"; sleep 20; s3=$(wc -c < "$W/wdt")
+# Every wait below is for an EVENT of the supervisor (its event log, its heartbeat file, the bytes it feeds), up to a generous limit that only a hung
+# supervisor reaches: a fixed time outran a loaded 1-CPU runner (run 70203: 2 feeds in 60 s, so "no growth" proved nothing and the resume was not awaited).
+waitfile() { i=0; while [ "$i" -lt "$2" ]; do [ -s "$1" ] && return 0; sleep 1; i=$((i+1)); done; return 1; }
+beats() { cat "$W/run/beat" 2>/dev/null; }
+# $1 rounds: wait until the heartbeat has changed $1 times (each change = a whole round, feeder and all, has run since)
+waitrounds() { n=$1; last=$(beats); i=0; while [ "$n" -gt 0 ] && [ "$i" -lt 300 ]; do sleep 1; i=$((i+1)); b=$(beats); [ "$b" != "$last" ] && { last=$b; n=$((n-1)); }; done; [ "$n" -le 0 ]; }
+waitev 'watchdog armed' 120; waitfile "$W/wdt" 120; rm -f "$W/ssh-up"
+waitev 'feed-stop' 300; s1=$(wc -c < "$W/wdt")
+waitrounds 3 || echo "(note: fewer than 3 rounds seen after the feed stop)"; s2=$(wc -c < "$W/wdt")
+grep -q 'PATRONUS-RESET feed-stop' "$W/state/events.log" && [ "$s1" = "$s2" ] && [ "$s2" -gt 0 ] && ok "feed stop: refused reboot -> watchdog no longer fed ($s2 bytes, constant over 3 rounds)" || no "feeding went on ($s1 -> $s2)"
+: > "$W/ssh-up"; waitev 'check tcp22 recovered' 300; i=0; while [ "$(wc -c < "$W/wdt")" -le "$s2" ] && [ "$i" -lt 120 ]; do sleep 1; i=$((i+1)); done; s3=$(wc -c < "$W/wdt")
 [ "$s3" -gt "$s2" ] && ok "feed stop: recovers and feeds again once healthy" || no "feeding never resumed ($s2 -> $s3)"
 kill "$(cat "$W/daemon.pid")" 2>/dev/null; rm -f "$W/state/reboots"
 
