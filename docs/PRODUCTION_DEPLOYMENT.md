@@ -451,11 +451,7 @@ sudo chmod +x /usr/local/bin/patronus-sdwan
 patronus-sdwan --version
 ```
 
-**From Docker**:
-
-```bash
-docker pull git.canutethegreat.com/canutethegreat/patronus:latest
-```
+**From Docker**: build the image from the `Dockerfile` of https://github.com/CanuteTheGreat/patronus (`docker build -t patronus .`).
 
 **From Source**:
 
