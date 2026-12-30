@@ -68,7 +68,8 @@ pub fn plan(
     let mut notes = Vec::new();
     set.insert("ha.v2".to_string(), "1".to_string());
     match site {
-        None => notes.push("no fence site file: HA v2 without the WAN gate (v1 had no WAN binding)".into()),
+        None => notes
+            .push("no fence site file: HA v2 without the WAN gate (v1 had no WAN binding)".into()),
         Some(text) => {
             let s = kv_lines(text, Some('='));
             let get = |k: &str| {
@@ -96,7 +97,9 @@ pub fn plan(
                     })?,
             };
             if peer == node {
-                return Err(Error::Config("the peer's node name equals this member's".into()));
+                return Err(Error::Config(
+                    "the peer's node name equals this member's".into(),
+                ));
             }
             set.insert("ha.gate".into(), "1".into());
             set.insert("ha.gate.shared_mac".into(), get("wan_mac")?);
@@ -152,7 +155,12 @@ pub async fn revert(store: &ConfigStore) -> Result<Vec<String>> {
 
 /// Called by the v2 applier after a successful apply: the first time starts the clock that ends the way back.
 pub async fn mark_used(store: &ConfigStore) {
-    if lan::get_setting(store, USED_AT).await.ok().flatten().is_none() {
+    if lan::get_setting(store, USED_AT)
+        .await
+        .ok()
+        .flatten()
+        .is_none()
+    {
         let _ = lan::set_setting(store, USED_AT, &lan::now().to_string()).await;
     }
 }
@@ -165,14 +173,22 @@ mod tests {
     const PEER: &str = "node=bravo gen=3 phase=backup master=0 wan_down=0 wan_fail=0\n";
 
     fn kv(p: &[(&str, &str)]) -> BTreeMap<String, String> {
-        p.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+        p.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
     }
 
     #[test]
     fn a_v1_pair_gets_its_gate_keys_from_the_site_file_and_the_peer_status() {
-        let p = plan(&kv(&[("ha.enabled", "1")]), Some(SITE), Some(PEER), None, "alpha")
-            .unwrap()
-            .unwrap();
+        let p = plan(
+            &kv(&[("ha.enabled", "1")]),
+            Some(SITE),
+            Some(PEER),
+            None,
+            "alpha",
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(p.set["ha.v2"], "1");
         assert_eq!(p.set["ha.gate"], "1");
         assert_eq!(p.set["ha.gate.shared_mac"], "02:00:00:00:00:01");
@@ -182,38 +198,102 @@ mod tests {
 
     #[test]
     fn the_migrated_keys_are_what_the_v2_gate_accepts() {
-        let p = plan(&kv(&[("ha.enabled", "1")]), Some(SITE), Some(PEER), None, "alpha").unwrap().unwrap();
-        let g = crate::ha_v2::gate_settings(&p.set, "alpha", Some("wan0"), Some("02:00:00:00:00:09"), None, None)
-            .unwrap()
-            .unwrap();
+        let p = plan(
+            &kv(&[("ha.enabled", "1")]),
+            Some(SITE),
+            Some(PEER),
+            None,
+            "alpha",
+        )
+        .unwrap()
+        .unwrap();
+        let g = crate::ha_v2::gate_settings(
+            &p.set,
+            "alpha",
+            Some("wan0"),
+            Some("02:00:00:00:00:09"),
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(g.peer_node, "bravo");
         assert_eq!(g.shared_mac, "02:00:00:00:00:01");
     }
 
     #[test]
     fn nothing_happens_when_ha_is_off_or_v2_was_decided() {
-        assert!(plan(&kv(&[]), Some(SITE), Some(PEER), None, "alpha").unwrap().is_none());
-        assert!(plan(&kv(&[("ha.enabled", "1"), ("ha.v2", "0")]), Some(SITE), Some(PEER), None, "alpha").unwrap().is_none());
-        assert!(plan(&kv(&[("ha.enabled", "1"), ("ha.v2", "1")]), Some(SITE), Some(PEER), None, "alpha").unwrap().is_none());
+        assert!(plan(&kv(&[]), Some(SITE), Some(PEER), None, "alpha")
+            .unwrap()
+            .is_none());
+        assert!(plan(
+            &kv(&[("ha.enabled", "1"), ("ha.v2", "0")]),
+            Some(SITE),
+            Some(PEER),
+            None,
+            "alpha"
+        )
+        .unwrap()
+        .is_none());
+        assert!(plan(
+            &kv(&[("ha.enabled", "1"), ("ha.v2", "1")]),
+            Some(SITE),
+            Some(PEER),
+            None,
+            "alpha"
+        )
+        .unwrap()
+        .is_none());
     }
 
     #[test]
     fn what_cannot_be_derived_is_an_error_that_names_it() {
         let e = plan(&kv(&[("ha.enabled", "1")]), Some(SITE), None, None, "alpha").unwrap_err();
         assert!(format!("{e}").contains("peer's node name"), "{e}");
-        let ok = plan(&kv(&[("ha.enabled", "1")]), Some(SITE), None, Some("bravo"), "alpha").unwrap().unwrap();
+        let ok = plan(
+            &kv(&[("ha.enabled", "1")]),
+            Some(SITE),
+            None,
+            Some("bravo"),
+            "alpha",
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(ok.set["ha.gate.peer_node"], "bravo");
-        let e = plan(&kv(&[("ha.enabled", "1")]), Some(SITE), Some(PEER), None, "charlie").unwrap_err();
+        let e = plan(
+            &kv(&[("ha.enabled", "1")]),
+            Some(SITE),
+            Some(PEER),
+            None,
+            "charlie",
+        )
+        .unwrap_err();
         assert!(format!("{e}").contains("host name"), "{e}");
-        let e = plan(&kv(&[("ha.enabled", "1")]), Some("node=alpha\nwan_mac=02:00:00:00:00:01\n"), Some(PEER), None, "alpha").unwrap_err();
+        let e = plan(
+            &kv(&[("ha.enabled", "1")]),
+            Some("node=alpha\nwan_mac=02:00:00:00:00:01\n"),
+            Some(PEER),
+            None,
+            "alpha",
+        )
+        .unwrap_err();
         assert!(format!("{e}").contains("secret"), "{e}");
-        let e = plan(&kv(&[("ha.enabled", "1")]), Some(SITE), Some("node=alpha gen=1"), None, "alpha").unwrap_err();
+        let e = plan(
+            &kv(&[("ha.enabled", "1")]),
+            Some(SITE),
+            Some("node=alpha gen=1"),
+            None,
+            "alpha",
+        )
+        .unwrap_err();
         assert!(format!("{e}").contains("equals"), "{e}");
     }
 
     #[test]
     fn a_pair_without_a_site_file_gets_v2_without_the_gate() {
-        let p = plan(&kv(&[("ha.enabled", "1")]), None, None, None, "alpha").unwrap().unwrap();
+        let p = plan(&kv(&[("ha.enabled", "1")]), None, None, None, "alpha")
+            .unwrap()
+            .unwrap();
         assert_eq!(p.set.len(), 1);
         assert_eq!(p.set["ha.v2"], "1");
     }
@@ -225,24 +305,33 @@ mod tests {
         lan::set_setting(&s, "ha.gate.secret", "old").await.unwrap();
         let before = lan::settings_with_prefix(&s, "ha.").await.unwrap();
         let kvs = before.clone();
-        let p = plan(&kvs, Some(SITE), Some(PEER), None, "alpha").unwrap().unwrap();
+        let p = plan(&kvs, Some(SITE), Some(PEER), None, "alpha")
+            .unwrap()
+            .unwrap();
         apply(&s, &p).await.unwrap();
         let during = lan::settings_with_prefix(&s, "ha.").await.unwrap();
         assert_eq!(during["ha.v2"], "1");
         assert_eq!(during["ha.v1_backup.ha.gate.secret"], "old");
         // a second run does nothing: ha.v2 is decided
-        assert!(plan(&during, Some(SITE), Some(PEER), None, "alpha").unwrap().is_none());
+        assert!(plan(&during, Some(SITE), Some(PEER), None, "alpha")
+            .unwrap()
+            .is_none());
         revert(&s).await.unwrap();
         let mut want = before.clone();
         want.insert("ha.v2".into(), "0".into());
         assert_eq!(lan::settings_with_prefix(&s, "ha.").await.unwrap(), want);
-        assert!(plan(&want, Some(SITE), Some(PEER), None, "alpha").unwrap().is_none());
+        assert!(plan(&want, Some(SITE), Some(PEER), None, "alpha")
+            .unwrap()
+            .is_none());
         lan::delete_setting(&s, "ha.v2").await.unwrap();
 
         apply(&s, &p).await.unwrap();
         mark_used(&s).await;
         let e = revert(&s).await.unwrap_err();
         assert!(format!("{e}").contains("previous package"), "{e}");
-        assert_eq!(lan::get_setting(&s, "ha.v2").await.unwrap().as_deref(), Some("1"));
+        assert_eq!(
+            lan::get_setting(&s, "ha.v2").await.unwrap().as_deref(),
+            Some("1")
+        );
     }
 }

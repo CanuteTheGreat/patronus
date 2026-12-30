@@ -467,8 +467,14 @@ pub async fn run(action: HaSyncCommands, db: Option<PathBuf>) -> anyhow::Result<
             let host = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
             let site = std::fs::read_to_string(m::SITE_FILE).ok();
             let peer = std::fs::read_to_string(m::PEER_STATUS).ok();
-            match m::plan(&kv, site.as_deref(), peer.as_deref(), peer_node.as_deref(), host.trim())
-                .map_err(e)?
+            match m::plan(
+                &kv,
+                site.as_deref(),
+                peer.as_deref(),
+                peer_node.as_deref(),
+                host.trim(),
+            )
+            .map_err(e)?
             {
                 None => println!("HA v2 migration: nothing to do"),
                 Some(p) => {
