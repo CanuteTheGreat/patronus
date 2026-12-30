@@ -367,6 +367,37 @@ pub fn view(
     })
 }
 
+/// What the page and the console say on a device that cannot install packages (the 16 MiB NOR GL-AR750S, or any image without the package updater).
+pub const NO_PACKAGES_NOTE: &str = "Package updates are not available on this device (16 MiB flash: no room for a second system or for the signature check). Use a signed whole image.";
+
+/// Per-package updates of the small routers (`patronus-pkg`, docs/embedded-routers.md 14): one row per package (installed, available, what
+/// changes, whether only its service or the whole router restarts) and the words for them, which are written by `patronus-pkg table` itself so
+/// the console and the page cannot drift apart. `Null` on the standard tier.
+/// Paths can be moved for tests: `PATRONUS_PKG_TOOL` (the tool) and `PATRONUS_PKG_PLAN` (its plan.json).
+pub fn packages_view(m: &Machine) -> Value {
+    if m.tier != "embedded" {
+        return Value::Null;
+    }
+    let tool = std::env::var("PATRONUS_PKG_TOOL").unwrap_or_else(|_| "/usr/sbin/patronus-pkg".into());
+    if !Path::new(&tool).exists() {
+        return json!({"available": false, "note": NO_PACKAGES_NOTE, "rows": [], "text": ""});
+    }
+    let plan = std::env::var("PATRONUS_PKG_PLAN").unwrap_or_else(|_| "/var/lib/patronus/pkg/plan.json".into());
+    let rows: Vec<Value> = std::fs::read_to_string(&plan)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["packages"].as_array().cloned())
+        .unwrap_or_default();
+    let text = std::process::Command::new(&tool)
+        .arg("table")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+        .unwrap_or_default();
+    json!({"available": true, "note": null, "rows": rows, "text": text})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,5 +660,32 @@ mod tests {
             Policy::InSeries,
             "the undo puts the old values back"
         );
+    }
+
+    #[test]
+    fn packages_view_reads_the_plan_and_the_tools_words() {
+        let d = tempfile::tempdir().unwrap();
+        let tool = d.path().join("patronus-pkg");
+        std::fs::write(&tool, "#!/bin/sh\necho 'net-wireless/hostapd'\necho '  installed 2.10, available 2.11'\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let plan = d.path().join("plan.json");
+        std::fs::write(&plan, r#"{"schema":1,"packages":[{"package":"net-wireless/hostapd","installed":"2.10","available":"2.11","action":"update","changes":"fixes","needs":"service","size":10}]}"#).unwrap();
+        let m = Machine { tier: "embedded".into(), ..Default::default() };
+        std::env::set_var("PATRONUS_PKG_TOOL", &tool);
+        std::env::set_var("PATRONUS_PKG_PLAN", &plan);
+        let v = packages_view(&m);
+        assert_eq!(v["available"], true);
+        assert_eq!(v["rows"][0]["available"], "2.11");
+        assert_eq!(v["rows"][0]["needs"], "service");
+        assert!(v["text"].as_str().unwrap().contains("installed 2.10, available 2.11"));
+        // a device without the tool says so in the same words everywhere
+        std::env::set_var("PATRONUS_PKG_TOOL", d.path().join("missing"));
+        let n = packages_view(&m);
+        assert_eq!(n["available"], false);
+        assert_eq!(n["note"], NO_PACKAGES_NOTE);
+        assert_eq!(packages_view(&std_machine()), Value::Null);
+        std::env::remove_var("PATRONUS_PKG_TOOL");
+        std::env::remove_var("PATRONUS_PKG_PLAN");
     }
 }

@@ -118,6 +118,13 @@
     }).join('');
     return SYS.card('diff', 'Configuration files after an update', esc(m.summary || ''), '<div class="tw"><table class="stack" data-testid="merge-table"><thead><tr><th>File</th><th>What the update did</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>', '', 'merge-card');
   }
+  function pkgCard() {
+    var p = S.set && S.set.packages; if (!p) return '';
+    var body = p.available
+      ? (p.text ? '<pre class="mono" data-testid="pkg-text" style="white-space:pre-wrap;margin:0">' + esc(p.text) + '</pre>' : '<p class="muted" data-testid="pkg-text">No package check has been made yet.</p>')
+      : '<p class="muted" data-testid="pkg-note">' + esc(p.note || '') + '</p>';
+    return SYS.card('bolt', 'Packages', p.available ? 'each package on its own: installed, available, what changes, what restarts' : '', body, '', 'pkg-card');
+  }
   function fwCard() {
     var f = S.fw; if (!f) return '';
     var bg = f.boot_guard, g = bg ? ({ idle: 'no trial running', ok: 'the running image is confirmed', trial: 'on trial: it has not confirmed itself yet', revert: 'a rollback is pending for the next restart', reverted: 'the bootloader put the previous image back', 'revert-failed': 'the last rollback FAILED in the bootloader' }[bg.state] || bg.state) : '';
@@ -129,7 +136,7 @@
     return SYS.card('bolt', 'Firmware', '', body, '', 'fw-card');
   }
   function draw() {
-    root.innerHTML = SYS.head('Updates', 'Which version runs, whether there is a newer one, and what an update did to your settings.', '') + SYS.denyNote() + hero() + '<div style="height:16px"></div>' + jobCard() + statusCard() + settingsCard() + pendingCard() + mergeCard() + fwCard() +
+    root.innerHTML = SYS.head('Updates', 'Which version runs, whether there is a newer one, and what an update did to your settings.', '') + SYS.denyNote() + hero() + '<div style="height:16px"></div>' + jobCard() + statusCard() + settingsCard() + pendingCard() + mergeCard() + pkgCard() + fwCard() +
       '<div class="hint" data-testid="auto-hint">' + (S.set && S.set.settings.policy !== 'none' && S.set.settings.chosen ? 'Automatic updates follow the settings above. The buttons always work, whatever the policy says.' : 'This router installs an update only when you press the button. It does not update itself on a schedule.') + '</div>';
     bindSettings();
     P.table.label(root);
