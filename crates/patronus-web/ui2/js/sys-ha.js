@@ -40,13 +40,40 @@
     }).join('') + '</tbody></table></div>' : '<div class="muted">No shared address yet. Add the address your devices use as their gateway; whichever router is active holds it.</div>',
       SYS.canEdit ? '<button class="btn sm" data-a="vadd" data-testid="vip-add">' + ic('plus', 'sm') + 'Add</button>' : '', 'vip-card');
   }
+  function standbyReport(role) {
+    if (!S.settings.v2 || role === 'off') return '';
+    var v = S.v2 || {}, local = role === 'accept';
+    var report = local ? v.selftest : v.peer_selftest;
+    var status = local ? v.selftest_state : v.peer_selftest_state;
+    var message = 'Waiting for the standby self-test.', tone = 'info';
+    if (v.paused) {
+      message = 'Sync paused ' + ago(v.paused.since) + '. ' + v.paused.reason;
+      tone = 'warn';
+    } else if (report && status === 'behind') {
+      message = 'Waiting for a matching standby report. Last reported generation ' + report.generation +
+        ', owner generation ' + v.source_generation + '. Last checked ' + ago(report.ts) + '.';
+      tone = 'warn';
+    } else if (report && (status === 'ok' || status === 'red')) {
+      var passed = status === 'ok' && report.ok && report.hash_match;
+      var age = Math.floor(Date.now() / 1000) - report.ts;
+      var recent = age >= 0 && age < 120;
+      tone = !passed ? 'bad' : recent ? 'ok' : 'warn';
+      message = (local ? 'This router' : 'Standby') + ' at generation ' + report.generation +
+        ' (version ' + report.version + '). Self-test ' + (passed ? 'passed' : 'failed') +
+        ' when checked ' + (recent ? age + ' s ago' : ago(report.ts)) + '.';
+      (report.checks || []).forEach(function (check) {
+        if (!check.ok) message += ' ' + check.name + (check.required ? '' : ' (advisory)') + ': ' + check.detail;
+      });
+    }
+    return '<div role="status" class="banner ' + tone + '" data-testid="ha-standby-report"><span>' + esc(message) + '</span></div>';
+  }
   function sync() {
     var s = S.settings, st = S.status || {}, role = s.push ? 'push' : s.accept ? 'accept' : 'off';
     var line = role === 'push' ? 'This router is the source. ' + (st.last_push_ok ? 'Last good push ' + ago(st.last_push_ok.ts) + '.' : 'Nothing pushed yet.') : role === 'accept' ? 'This router takes the other one’s configuration. ' + (st.last_receive ? 'Last received ' + ago(st.last_receive.ts) + (st.last_receive.ok ? ' and applied.' : ' but NOT applied.') : 'Nothing received yet.') : 'Configuration sync is off.';
     var bad = role === 'push' && st.last_push && !st.last_push.ok ? st.last_push : role === 'accept' && st.last_receive && !st.last_receive.ok ? st.last_receive : null;
     return SYS.card('refresh', 'Keep the two routers the same', role === 'off' ? 'off' : role === 'push' ? 'source' : 'target',
       '<p data-testid="sync-line">' + esc(line) + '</p>' + (bad ? '<div class="banner bad" role="alert">' + ic('alert', 'sm') + '<span>Last sync failed (' + esc(ago(bad.ts)) + '): ' + esc(bad.message || '') + '</span></div>' : '') +
-      SYS.kvs([['This router’s certificate pin', S.own_pin || 'not available (no certificate file)'], ['Sections shared', (S.sections || []).filter(function (x) { return x.enabled; }).map(function (x) { return x.label; }).join(', ') || 'none']]),
+      standbyReport(role) + SYS.kvs([['This router’s certificate pin', S.own_pin || 'not available (no certificate file)'], ['Sections shared', (S.sections || []).filter(function (x) { return x.enabled; }).map(function (x) { return x.label; }).join(', ') || 'none']]),
       SYS.canEdit ? '<button class="btn sm" data-a="sset" data-testid="sync-settings">Sync settings…</button>' + (role === 'push' ? '<button class="btn sm pri" data-a="spush" data-testid="sync-push">Push now</button>' : '') : '', 'sync-card');
   }
   function draw() {
@@ -90,10 +117,11 @@
       SYS.field('Other router’s certificate pin', '<input class="in full mono" id="y-pin" value="' + esc(s.peer_pin || '') + '" placeholder="sha256//…">', 'Copy it from the other router’s page, under “This router’s certificate pin”.', 'y-pin') +
       SYS.field('Key made on the other router', '<input class="in full" type="password" id="y-key" autocomplete="off" placeholder="' + (S.api_key_set ? 'set; leave empty to keep it' : 'not set') + '">', 'An operator key. It is stored and never shown again.', 'y-key') +
       SYS.field('Look for changes every (seconds)', '<input class="in" type="number" id="y-ck" value="' + esc(s.check_secs) + '" style="width:120px">', '', 'y-ck') + SYS.field('Retry a failed push after (seconds)', '<input class="in" type="number" id="y-rt" value="' + esc(s.retry_secs) + '" style="width:120px">', '', 'y-rt') +
+      '<label class="row"><input type="checkbox" id="y-v2"' + (s.v2 ? ' checked' : '') + '>Use generation checks and standby self-tests (sync v2)</label>' +
       '<h4 style="margin:14px 0 4px">What is shared</h4>' + (S.sections || []).map(function (x, i) { return '<label class="row" style="gap:8px;margin:4px 0"><input type="checkbox" data-sec="' + esc(x.name) + '"' + (x.enabled ? ' checked' : '') + '> ' + esc(x.label) + '</label>'; }).join(''),
       'Save', function () {
         var secs = {}; h.el.querySelectorAll('[data-sec]').forEach(function (c) { secs[c.dataset.sec] = c.checked; });
-        var r = SYS.val(h.el, 'y-role'), body = { push: r === 'push', accept: r === 'accept', peer_url: SYS.val(h.el, 'y-url'), peer_pin: SYS.val(h.el, 'y-pin'), check_secs: Number(SYS.val(h.el, 'y-ck')), retry_secs: Number(SYS.val(h.el, 'y-rt')), sections: secs };
+        var r = SYS.val(h.el, 'y-role'), body = { v2: h.el.querySelector('#y-v2').checked, push: r === 'push', accept: r === 'accept', peer_url: SYS.val(h.el, 'y-url'), peer_pin: SYS.val(h.el, 'y-pin'), check_secs: Number(SYS.val(h.el, 'y-ck')), retry_secs: Number(SYS.val(h.el, 'y-rt')), sections: secs };
         if (SYS.val(h.el, 'y-key')) body.api_key = SYS.val(h.el, 'y-key');
         return SYS.stage('/api/ha/sync/settings', { method: 'PUT', body: body, label: 'Configuration sync' }).then(function () { load(); });
       }, { testid: 'sync-drawer', wide: true });
