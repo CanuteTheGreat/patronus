@@ -2378,8 +2378,21 @@ The package layout is part of the image (`/usr/sbin/patronus-pkg`, key, `pkg.con
 whole-image update (the `patronus-update`/`patronus-flash` path with its trial and guard, settings on `/data` kept); after its first boot the package
 path is active. Package updates are refused until then (the tool is not there).
 
-### 14.8 Board lanes in the binhost
+### 14.8 Board lanes in the binhost (PLAN: not built yet)
 
-`arm64/ax1800` and `mips/ar750s` (musl, `BINPKG_COMPRESS=xz`: the boards have xz, no zstd), published like the present lanes at
-`binhost.errant.solutions/<arch>/<board>` with the mirror release `<arch>-<board>`. Private packages and RESTRICT=bindist stay out of the public bucket.
-Status of the lane build itself is in `result.md` of the run that wrote this section.
+Two lanes in `gentoo-binhost`, published like the present ones (`https://binhost.errant.solutions/<arch>/<board>`, mirror release `<arch>-<board>`):
+`arm64/ax1800` (aarch64 musl) and `mips/ar750s` (mips32r2 big-endian musl). Facts found while planning (skill gentoo-binhost-ops):
+
+- Build: AX1800 natively on arm64 in `gentoo/stage3:arm64-musl-openrc` (exists on Docker Hub); AR750S with crossdev (`mips-unknown-linux-musl`; no mips stage3 exists).
+  Both `BINPKG_COMPRESS=xz` (the boards have `unxz`, no zstd; the present lanes use zstd) and a lane-only `config/portage-<arch>-<board>/`.
+- Edit list in the binhost repo (one commit per lane): `scripts/ci-lane.sh` (STAGE image and runner), `scripts/build-lane.sh`/`expand-sets.sh` (own set
+  files with their own tier regex, as `t2`/`surface`/`gnome`), `.forgejo/workflows/binhost.yml` (matrix entry), `scripts/watch.py` LANES,
+  `scripts/gh-mirror.py` LANES, `scripts/outside-check.py` EXTRA, `scripts/restore.py`, `scripts/set-coverage.py`, `scripts/inputs-hash.sh`.
+- Runner: NOT `arm64`, `linux-any`, `landing` (merge jobs need those) and not the shared `nightly-arm64`; a dedicated label for the board lanes.
+- Packages: `patronus-kernel-<board>` (the pinned OpenWrt FIT + board kmods as one gpkg; its ebuild repackages the pinned files, `kmods.pin`),
+  `hostapd` (Alpine 2.11 + `patronus-xbss.diff`), trimmed `openssh`, `patronus` (the multi-call binary), busybox/firewall/userland, `ath11k` firmware only if
+  redistributable. Calibration data of a unit is never packaged. `RESTRICT=bindist` stays out of the public lanes (`prune.py`); the device keeps its copy.
+- Private packages (`etphonehome-bin`, `rustinion-agent`) are not in these lanes.
+- The image build writes the world list and the base lists (`/etc/patronus/pkg/world`, `/usr/share/patronus/pkg/base-installed`, `contents/`) from
+  the lane's own packages, so base and lane agree on versions and ABI; without them the updater refuses ("no world list") and changes nothing.
+  **Until the lanes exist the shipped updater is inert on a real device.**
