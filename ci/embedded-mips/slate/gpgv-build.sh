@@ -3,7 +3,8 @@
 # soft float) and install it as /rootfs/usr/bin/gpgv, where pack.sh picks it up. It is what patronus-flash runs to check the release
 # signature of an upgrade image (overlay/usr/libexec/patronus/fwcheck.sh, same scheme as the GL-AX1800), so every root must carry it
 # (check-rootfs.sh). Only what the checker needs goes in, because the NOR tier has ~1 MiB to spare (nor-budget.sh):
-#   - libgcrypt reduced to the digests gpgv uses (sha1 for v4 key fingerprints, sha256/sha512, md5 because gpgv refuses to start without its weak-digest list entry MD5, sha3 because libgcrypt md.c links cshake)
+#   - libgcrypt reduced to the digests gpgv uses (sha1 for v4 key fingerprints, sha256/sha512, md5 because gpgv refuses to start without its weak-digest list entry MD5, sha3 because libgcrypt md.c links cshake, crc because gpgv checks the CRC24 of an ASCII-armoured signature: without it every `.asc` file crashed gpgv
+#     with "md_enable: algorithm 304 not available" + SIGSEGV on the Slate, found by the package gate on QEMU malta 2026-12-30; binary signatures never needed it)
 #     and the EdDSA/ECC public key code of the release key (Ed25519); no ciphers, no KDFs, no asm, no jitter entropy
 #   - gnupg itself: only g10/gpgv + the common/ and kbx/ libraries it links (no gpg, agent, dirmngr, scdaemon, keyboxd, tofu/sqlite)
 # Idempotent: exits at once when /rootfs/usr/bin/gpgv exists. Sources: gpgv.pin (Portage atoms + sha256 of every distfile).
@@ -28,7 +29,7 @@ src libgcrypt-1.12.4
 quiet ./configure --host=$T --prefix=$P --disable-shared --enable-static --disable-asm --disable-doc --disable-hmac-binary-check --disable-jent-support \
   --disable-padlock-support --disable-aesni-support --disable-pclmul-support --disable-sse41-support --disable-drng-support --disable-avx-support \
   --disable-avx2-support --disable-neon-support --disable-arm-crypto-support --disable-ppc-crypto-support --disable-O-flag-munging \
-  --enable-ciphers= --enable-digests="md5 sha1 sha256 sha512 sha3" --enable-pubkey-ciphers=ecc --enable-kdfs= --with-libgpg-error-prefix=$P
+  --enable-ciphers= --enable-digests="md5 sha1 sha256 sha512 sha3 crc" --enable-pubkey-ciphers=ecc --enable-kdfs= --with-libgpg-error-prefix=$P
 SUB="compat mpi cipher random src"   # not tests/: they need the KDFs this build leaves out
 quiet make $J SUBDIRS="$SUB"; quiet make SUBDIRS="$SUB" install
 src gnupg-2.5.24

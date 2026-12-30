@@ -2405,4 +2405,51 @@ the health check, downgrade refused, the package surviving a reboot, a power cut
 followed by a healthy boot and a successful rerun. `rollback-gate.sh` (real U-Boot) adds the kernel package alone (trial boot, guard confirms, root
 untouched), a broken kernel package (the bootloader puts the old kernel back after 2 boots, the package generation is dropped), and with
 `MIGRATE_FROM=<older image dir>` the one ordinary signed update from an image without `patronus-pkg` that keeps `/data`. Not covered: the UBI side
-(`kernel-write`, nandsim), the GL-AR750S, a real different-version kernel.
+(`kernel-write`, nandsim), a real different-version kernel. The GL-AR750S is in 14.10.
+
+### 14.10 The GL-AR750S (NAND tier) as built and proven (2026-12-30)
+
+Built the same way as the AX1800: `assemble.sh` installs `patronus-pkg` (`NOR_PROFILE` unset), the board kernel hook and the revert test are in the
+overlay (`pkg-kernel-hook`, `pkg-reverted`). What is different from the AX1800 is the kernel, which lives in NOR and is changed only through the
+existing bootloader trial (`nor-kernel`, 6e):
+
+- **Kernel package** = one gpkg with the OpenWrt `uImage` (`usr/share/patronus/kernel/ar750s.uImage`, meta `kernel=`/`kver=`) and every board module of that kernel
+  (`lib/modules/<kver>`). `patronus-pkg update` hands the file to `pkg-kernel-hook install` -> `patronus-flash kernel-pkg` -> `nor-kernel install-pkg`:
+  the same checks as `install` (uImage CRCs, device tree names this board, fits the slot, a bootloader proven for the trial script, a passed
+  rehearsal on the unit) except that the package signature replaces the "shipped with this root" list and the modules are looked up in the package layer.
+  The new kernel goes to the trial slot T, U-Boot gives it `KSLOT_TRIES` boots, the kernel partition is only written after the guard confirmed a boot
+  (`patronus-guard`: `patronus-pkg verify` = the running kernel is the package's, then `kernel-commit`, then `patronus-pkg confirm`), the previous kernel stays in slot K.
+- **Order at boot.** `early` runs the kernel-trial check, then `patronus-pkg mount` (stacks the layers: the package's modules appear in `/lib`), then loads the
+  modules. `nor-kernel boot-check` accepts the modules of a package trial layer (found by the first test run: the trial was aborted for "no modules").
+  A trial that did not start, that U-Boot gave up on (`pat_state` `failed`/`failed-seen`) or that the guard aborted (`aborted`) makes `pkg-reverted` true, and
+  `patronus-pkg mount` drops the generation and says "reverted" on the page.
+- **Service-only packages** need no kernel step: same path as the AX1800.
+
+What was run (evidence in the run directory, `evidence/slate-*.{log,txt}`):
+
+| Proof | How | Result |
+|---|---|---|
+| one userland package, no reboot, overlay, restart only | `pkg-gate.sh` (QEMU malta, MIPS big endian, the real root built by `NOR_CI_NAND=1 qemu-bundle.sh`) | pass |
+| wrong signature, full disk, broken service put back, downgrade, reboot keeps the generation | same | pass |
+| power cut at download / unpack / gen / mount / restart / current, then a healthy boot and a rerun | same | pass |
+| migration: the present image (built from origin/main, no `patronus-pkg`) gets settings; its root is replaced, `/data` kept; marker, hostname, `patronus-pkg`, `/data/pkg`, one package update | same, `MIGRATE_FROM=` | pass (43 checks, `FAILED: none`) |
+| kernel package alone, trial, guard order verify -> commit -> confirm, old kernel kept in K | `tests/nor-kernel-test.sh` section 14: the real `patronus-pkg` + the real `nor-kernel` + GL's own U-Boot parser (`uboot-sim`) on fake NOR partitions | pass |
+| broken kernel package (never reaches userspace: U-Boot gives up after 3 boots; or boots but the guard cannot confirm: abort + restart), old kernel back, generation dropped | same | pass |
+| kernel package for another board, without modules, with a bad CRC: refused, flash byte for byte unchanged, no trial | same | pass |
+| power cut at every erase of the kernel package install; every power-on boots a kernel, a rerun reaches the trial | same | pass (83 checks) |
+
+**Not run, said plainly:** no NAND (nandsim) and no UBI write of a root (the existing `tests/run.sh` fake-UBI checks cover `patronus-flash root` keeping
+`patronus_data`; the QEMU migration replaces the root image and keeps the data disk, which is what that command does to the volumes); QEMU malta has no
+NOR, so the kernel trial runs on the U-Boot simulator with synthetic uImages, not on a booted second kernel; no real unit. The lane `mips/ar750s` in the
+binhost does not exist yet (14.8): until it does the updater on a device has nothing to fetch.
+
+**A bug this found, fixed here.** The static `gpgv` of the Slate (`gpgv-build.sh`) was built without libgcrypt's CRC digest and so crashed (SIGSEGV after
+"md_enable: algorithm 304 not available") on every ASCII-armoured signature; the binary signature inside an upgrade image never needed it, but the binhost
+index is armoured. Fixed (`crc` in `--enable-digests`, about 0 bytes: the stripped size is unchanged at 1,467,024). Roots built before this fix cannot verify the lane index.
+
+**Sizes (measured, `evidence/slate-sizes.txt`).** Kernel package (stock `uImage` 3,046,454 B + 86 module files, xz gpkg) **4,208,640 B**; whole sysupgrade tar
+**24,166,625 B** (root.squashfs 21,110,784 B). A kernel update is 17 % of a whole image; a service package such as hostapd or sshd is below 0.5 MB.
+
+How to run: in the builder image `NOR_CI_NAND=1 SOURCE_REV=<rev> bash ci/embedded-mips/slate/qemu-bundle.sh <out> openrc`, then on a host with
+`qemu-system-mips`, `gpg`, `squashfs-tools`, `e2fsprogs`: `MIGRATE_FROM=<root.img of the older build> bash ci/embedded-mips/slate/pkg-gate.sh openrc <bundle dir>`
+(about 25 minutes under TCG). `qemu-testroot.sh` turns any Slate root into the QEMU test root.

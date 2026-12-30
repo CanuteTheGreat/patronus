@@ -45,13 +45,9 @@ cp "$H/qemu-gate.py" "$B/gate/"; cp "$QB/ci_ed25519" "$B/ci_ed25519"; chmod 600 
 KV=$(tar -tf "$QB/cache/kmods.tar" | sed -n 's#^\./lib/modules/\([^/]*\)/$#\1#p' | head -1)
 for init in $INITS; do
   SQ=$QB/nor/out/nor-$init/root.squashfs; [ -s "$SQ" ] || { echo "no $init root at $SQ" >&2; exit 1; }
-  T=$QB/t-$init; rm -rf "$T"; mkdir -p "$T"; unsquashfs -q -d "$T/r" "$SQ" >/dev/null
-  # the shipped modules are ath79's: swap in malta's netfilter set (same release, same version string), and say so for the early boot
-  rm -rf "$T/r/lib/modules" "$T/r/etc/modules.d" "$T/r/etc/modules-boot.d"; mkdir -p "$T/r/lib/modules" "$T/r/etc/modules.d"
-  install -m755 /rootfs/usr/bin/gpgv "$T/r/usr/bin/gpgv"   # not in the shipped NOR root (nor-budget.sh): added to the TEST root only
-  tar -xf "$QB/cache/kmods.tar" -C "$T/r"; depmod -b "$T/r" "$KV"; : > "$T/r/etc/patronus/qemu-kmods"
-  # the WAN of the test unit is the emulator's second NIC (the board's Wi-Fi uplinks do not exist there)
-  sed -i 's/^wan_interfaces *=.*/wan_interfaces = ["eth1"]/' "$T/r/etc/patronus/patronus.toml"; grep -q '^wan_interfaces = \["eth1"\]' "$T/r/etc/patronus/patronus.toml"
+  # the shipped modules are ath79's: qemu-testroot.sh swaps in malta's netfilter set (same release, same version string), adds gpgv (dropped from the
+  # NOR roots), and makes eth1 the WAN of the test unit (the board's Wi-Fi uplinks do not exist there)
+  bash "$H/qemu-testroot.sh" "$SQ" "$QB/root-$init.img" "$QB/cache/kmods.tar"
   # the upgrade images of this build for the signature checks: the image assemble.sh made (release-signed when RELEASE_SIGNING_KEY was set) and
   # the ones patronus-flash must refuse, derived from it (tools/sig-variants.py; "foreign" = a valid signature by a throwaway key)
   GOOD=$(ls "$QB"/nor/out/nor-$init/patronus-*-sysupgrade.tar 2>/dev/null | head -n 1); [ -n "$GOOD" ] || { echo "no sysupgrade tar for $init" >&2; exit 1; }
@@ -60,8 +56,7 @@ for init in $INITS; do
   if python3 "$H/fwmeta.py" show "$GOOD" | grep patronus_sig >/dev/null; then cp "$GOOD" "$B/$init/images/signed.tar"; else echo "qemu-bundle: $init image is UNSIGNED (no RELEASE_SIGNING_KEY): the gate cannot test the positive case"; fi
   python3 "$H/tools/sig-variants.py" "$GOOD" "$B/$init/images" --foreign "$FH" >/dev/null
   if [ ! -e "$B/$init/images/signed.tar" ]; then rm -f "$B/$init/images/"{foreign,tampered,rootswap}.tar; fi   # derived from an unsigned image they would just be "not signed" again
-  mkdir -p "$B/$init"; mksquashfs "$T/r" "$B/$init/root.img" -comp xz -b 256K -noappend -no-xattrs -all-root -quiet >/dev/null
-  rm -rf "$T"
+  mkdir -p "$B/$init"; mv "$QB/root-$init.img" "$B/$init/root.img"
 done
 python3 - "$B" "${SOURCE_REV:-local}" "$KV" <<'PY'
 import hashlib, json, os, sys, time
