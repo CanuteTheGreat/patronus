@@ -694,6 +694,10 @@ pub mod agent {
         let store = crate::commands::apply::open_store(db.as_deref()).await?;
         let sup = Supervisor::detect();
         let mut st = AgentState::load(&sup);
+        if once && !edge::load(&store).await?.enabled {
+            println!("nothing synced: the SD-WAN edge is off (turn it on on the SD-WAN edge page)");
+            return Ok(());
+        }
         loop {
             let res = sync_once(&store, &mut st).await;
             let wait = match &res {
@@ -709,7 +713,9 @@ pub mod agent {
             };
             st.save(&sup);
             if once {
-                return res.map(|_| ());
+                res.map(|_| ())?;
+                println!("synced with the dashboard: {} peer(s)", st.peers.len());
+                return Ok(());
             }
             tokio::time::sleep(Duration::from_secs(wait)).await;
         }

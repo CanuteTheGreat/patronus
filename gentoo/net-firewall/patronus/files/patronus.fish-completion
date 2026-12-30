@@ -28,6 +28,7 @@ complete -c patronus -n '__fish_use_subcommand' -a 'bgp' -d 'Set up BGP peers an
 complete -c patronus -n '__fish_use_subcommand' -a 'firewall' -d 'Load or clear the firewall rules'
 complete -c patronus -n '__fish_use_subcommand' -a 'captive-portal' -d 'Run the sign-in page for guest Wi-Fi'
 complete -c patronus -n '__fish_use_subcommand' -a 'status' -d 'Show which services are running'
+complete -c patronus -n '__fish_use_subcommand' -a 'metrics' -d 'Show traffic, link health and speed of interfaces'
 complete -c patronus -n '__fish_use_subcommand' -l config
 complete -c patronus -n '__fish_use_subcommand' -s c
 complete -c patronus -n '__fish_use_subcommand' -l verbose
@@ -572,10 +573,10 @@ complete -c patronus -n '__fish_seen_subcommand_from init' -s o
 complete -c patronus -n '__fish_seen_subcommand_from init' -l db
 complete -c patronus -n '__fish_seen_subcommand_from init' -l help
 complete -c patronus -n '__fish_seen_subcommand_from init' -s h
-complete -c patronus -n '__fish_seen_subcommand_from site' -a 'create' -d 'Add a site to the sample settings file'
-complete -c patronus -n '__fish_seen_subcommand_from site' -a 'list' -d 'List the sites of the sample settings file'
-complete -c patronus -n '__fish_seen_subcommand_from site' -a 'show' -d 'Show one site of the sample settings file'
-complete -c patronus -n '__fish_seen_subcommand_from site' -a 'delete' -d 'Remove a site from the sample settings file'
+complete -c patronus -n '__fish_seen_subcommand_from site' -a 'create' -d 'Removed: use the SD-WAN dashboard Sites page'
+complete -c patronus -n '__fish_seen_subcommand_from site' -a 'list' -d 'Removed: use the SD-WAN dashboard Sites page'
+complete -c patronus -n '__fish_seen_subcommand_from site' -a 'show' -d 'Removed: use the SD-WAN dashboard Sites page'
+complete -c patronus -n '__fish_seen_subcommand_from site' -a 'delete' -d 'Removed: use the SD-WAN dashboard Sites page'
 complete -c patronus -n '__fish_seen_subcommand_from site' -l db
 complete -c patronus -n '__fish_seen_subcommand_from site' -l help
 complete -c patronus -n '__fish_seen_subcommand_from site' -s h
@@ -595,12 +596,12 @@ complete -c patronus -n '__fish_seen_subcommand_from site; and __fish_seen_subco
 complete -c patronus -n '__fish_seen_subcommand_from site; and __fish_seen_subcommand_from delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from site; and __fish_seen_subcommand_from delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from site; and __fish_seen_subcommand_from delete' -s h
-complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'create' -d 'Add a tunnel to the sample settings file'
-complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'list' -d 'List the tunnels of the sample settings file'
-complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'show' -d 'Show one tunnel (sample output)'
-complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'start' -d 'Start a tunnel (sample output)'
-complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'stop' -d 'Stop a tunnel (sample output)'
-complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'delete' -d 'Delete a tunnel (sample output)'
+complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'create' -d 'Removed: use the web page VPN > WireGuard'
+complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'list' -d 'Removed: use the web page VPN > WireGuard'
+complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'show' -d 'Removed: use the web page VPN > WireGuard'
+complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'start' -d 'Removed: use the web page VPN > WireGuard'
+complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'stop' -d 'Removed: use the web page VPN > WireGuard'
+complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'delete' -d 'Removed: use the web page VPN > WireGuard'
 complete -c patronus -n '__fish_seen_subcommand_from tunnel' -l db
 complete -c patronus -n '__fish_seen_subcommand_from tunnel' -l help
 complete -c patronus -n '__fish_seen_subcommand_from tunnel' -s h
@@ -628,10 +629,10 @@ complete -c patronus -n '__fish_seen_subcommand_from tunnel; and __fish_seen_sub
 complete -c patronus -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from delete' -s h
-complete -c patronus -n '__fish_seen_subcommand_from policy' -a 'create' -d 'Add a policy to the sample settings file'
-complete -c patronus -n '__fish_seen_subcommand_from policy' -a 'list' -d 'List the policies of the sample settings file'
-complete -c patronus -n '__fish_seen_subcommand_from policy' -a 'show' -d 'Show one policy (sample output)'
-complete -c patronus -n '__fish_seen_subcommand_from policy' -a 'delete' -d 'Delete a policy (sample output)'
+complete -c patronus -n '__fish_seen_subcommand_from policy' -a 'create' -d 'Removed: use the web page Firewall and Routing'
+complete -c patronus -n '__fish_seen_subcommand_from policy' -a 'list' -d 'Removed: use the web page Firewall and Routing'
+complete -c patronus -n '__fish_seen_subcommand_from policy' -a 'show' -d 'Removed: use the web page Firewall and Routing'
+complete -c patronus -n '__fish_seen_subcommand_from policy' -a 'delete' -d 'Removed: use the web page Firewall and Routing'
 complete -c patronus -n '__fish_seen_subcommand_from policy' -l db
 complete -c patronus -n '__fish_seen_subcommand_from policy' -l help
 complete -c patronus -n '__fish_seen_subcommand_from policy' -s h
@@ -1232,9 +1233,9 @@ complete -c patronus -n '__fish_seen_subcommand_from deploy' -s h
 complete -c patronus -n '__fish_seen_subcommand_from validate' -l db
 complete -c patronus -n '__fish_seen_subcommand_from validate' -l help
 complete -c patronus -n '__fish_seen_subcommand_from validate' -s h
-complete -c patronus -n '__fish_seen_subcommand_from metrics' -a 'traffic' -d 'Show sample traffic figures (not live data)'
-complete -c patronus -n '__fish_seen_subcommand_from metrics' -a 'health' -d 'Show sample link health (not live data)'
-complete -c patronus -n '__fish_seen_subcommand_from metrics' -a 'bandwidth' -d 'Show sample bandwidth figures (not live data)'
+complete -c patronus -n '__fish_seen_subcommand_from metrics' -a 'traffic' -d 'Show how much each interface has sent and received'
+complete -c patronus -n '__fish_seen_subcommand_from metrics' -a 'health' -d 'Show link state, speed and errors of each interface'
+complete -c patronus -n '__fish_seen_subcommand_from metrics' -a 'bandwidth' -d 'Show the speed on each interface right now'
 complete -c patronus -n '__fish_seen_subcommand_from metrics' -l db
 complete -c patronus -n '__fish_seen_subcommand_from metrics' -l help
 complete -c patronus -n '__fish_seen_subcommand_from metrics' -s h

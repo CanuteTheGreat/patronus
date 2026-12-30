@@ -1,0 +1,791 @@
+//! No command says "done" when it did nothing.
+//!
+//! Every command of `patronus` is listed in `tests/golden/truthful.txt` with one kind:
+//!
+//!   read      only shows something (not run here)
+//!   service   runs until stopped, started by the init system (not run here)
+//!   removed   a command of the first prototype: it must exit 2 and say what to use instead
+//!   change    it changes the store, a file or the system: it is RUN here, against a real, fresh
+//!             store, and must either fail (exit code not 0) or leave a difference behind
+//!             (store, files, nftables rules, addresses, routes). Success without any change is a lie.
+//!
+//! A command that is new (in `cli-surface.txt`, which `surface_tests.rs` pins to the real command
+//! tree) but not in `truthful.txt` turns this test red; so does a `change` without an entry in
+//! `SCENARIOS` below. Aliases (`ha-sync`, `import-xml`, `autoupdate`, `ap-wifi`, `wifi-chan`) are
+//! run with the arguments of the command they stand for.
+//!
+//! The scenarios run the real binary and may write to the system, so they only run inside a
+//! container (or with PATRONUS_TRUTHFUL_HOST_OK=1); CI runs the test in its build container. Outside
+//! one the registry checks still run and the scenarios are skipped with a message.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const BIN: &str = env!("CARGO_BIN_EXE_patronus-cli");
+
+fn golden(name: &str) -> String {
+    std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/golden")
+            .join(name),
+    )
+    .unwrap()
+}
+
+/// Every command path (no `help` pseudo-commands) that has no sub-command.
+fn leaves() -> BTreeSet<String> {
+    let mut all = Vec::new();
+    for l in golden("cli-surface.txt").lines() {
+        if let Some(rest) = l.strip_prefix("=== patronus") {
+            let p = rest.split(" hidden=").next().unwrap().trim().to_string();
+            if !p.is_empty() {
+                all.push(p);
+            }
+        }
+    }
+    all.iter()
+        .filter(|p| !p.split(' ').any(|w| w == "help"))
+        .filter(|p| !all.iter().any(|q| q.starts_with(&format!("{p} "))))
+        .cloned()
+        .collect()
+}
+
+fn registry() -> BTreeMap<String, String> {
+    golden("truthful.txt")
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let (p, k) = l
+                .split_once('\t')
+                .unwrap_or_else(|| panic!("bad line: {l}"));
+            (p.to_string(), k.trim().to_string())
+        })
+        .collect()
+}
+
+/// Old name -> the command it stands for.
+fn canonical(path: &str) -> String {
+    for (old, new) in [
+        ("ha-sync", "ha sync"),
+        ("ha-fence", "ha fence"),
+        ("ha-identity", "ha identity"),
+        ("ha-gate", "ha gate"),
+        ("ha-link", "ha link"),
+        ("import-", "import "),
+        ("autoupdate", "update auto"),
+        ("ap-wifi", "wifi ap"),
+        ("wifi-chan", "wifi channel"),
+    ] {
+        if let Some(rest) = path.strip_prefix(old) {
+            return format!("{new}{rest}");
+        }
+    }
+    path.to_string()
+}
+
+#[test]
+fn every_command_is_classified() {
+    let leaves = leaves();
+    let reg = registry();
+    assert!(
+        leaves.len() >= 180,
+        "the command tree looks too small: {}",
+        leaves.len()
+    );
+    let missing: Vec<_> = leaves.iter().filter(|p| !reg.contains_key(*p)).collect();
+    assert!(
+        missing.is_empty(),
+        "new command(s) without an entry in tests/golden/truthful.txt: {missing:?}\n\
+         Add each as `read`, `service` or `change`. A `change` also needs a scenario in tests/truthful.rs \
+         that runs it against a real store and proves it changed something (or failed)."
+    );
+    let gone: Vec<_> = reg.keys().filter(|p| !leaves.contains(*p)).collect();
+    assert!(
+        gone.is_empty(),
+        "truthful.txt lists commands that do not exist: {gone:?}"
+    );
+    for (p, k) in &reg {
+        assert!(
+            ["read", "service", "removed", "change"].contains(&k.as_str()),
+            "{p}: unknown kind {k}"
+        );
+    }
+}
+
+/// Arguments after the command path; `{DIR}` = the scratch dir, `{EXPORT}` = a configuration export
+/// of another store, `{XML}` = a small pfSense file, `{UCI}` = an OpenWrt backup directory.
+/// `setup` commands run first (full command lines after the program name, path included).
+struct Sc {
+    path: &'static str,
+    args: &'static [&'static str],
+    setup: &'static [&'static str],
+    /// the command must succeed AND change something (proves the real store works, not just honesty)
+    must_change: bool,
+    /// a command may succeed without a change only when its own output says so, with this phrase
+    /// (e.g. "nothing is waiting for confirmation"): a silent or "done" success is a lie
+    says: &'static str,
+}
+
+const fn sc(path: &'static str, args: &'static [&'static str]) -> Sc {
+    Sc {
+        path,
+        args,
+        setup: &[],
+        must_change: false,
+        says: "",
+    }
+}
+const fn sc_after(
+    path: &'static str,
+    setup: &'static [&'static str],
+    args: &'static [&'static str],
+) -> Sc {
+    Sc {
+        path,
+        args,
+        setup,
+        must_change: false,
+        says: "",
+    }
+}
+const fn says(path: &'static str, args: &'static [&'static str], says: &'static str) -> Sc {
+    Sc {
+        path,
+        args,
+        setup: &[],
+        must_change: false,
+        says,
+    }
+}
+const fn ok(path: &'static str, args: &'static [&'static str]) -> Sc {
+    Sc {
+        path,
+        args,
+        setup: &[],
+        must_change: true,
+        says: "",
+    }
+}
+const fn ok_after(
+    path: &'static str,
+    setup: &'static [&'static str],
+    args: &'static [&'static str],
+) -> Sc {
+    Sc {
+        path,
+        args,
+        setup,
+        must_change: true,
+        says: "",
+    }
+}
+
+/// Two runs of a read-only command leave the same snapshot (else this test would call noise a change).
+#[test]
+fn a_read_only_command_leaves_the_snapshot_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let db = dir.join("config.db");
+    let first = run(
+        dir,
+        &db,
+        &["users".into(), "list".into()],
+        Duration::from_secs(60),
+    );
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    let a = snapshot(dir);
+    let again = run(dir, &db, &["status".into()], Duration::from_secs(60));
+    let _ = again;
+    let r = run(
+        dir,
+        &db,
+        &["config".into(), "generations".into()],
+        Duration::from_secs(60),
+    );
+    assert_eq!(r.code, Some(0), "{}", r.err);
+    let b = snapshot(dir);
+    let diff: Vec<&str> = a
+        .lines()
+        .zip(b.lines())
+        .filter(|(x, y)| x != y)
+        .map(|(x, _)| x)
+        .collect();
+    assert!(a == b, "opening the store changes the snapshot: the comparison would be noise; first differing lines: {diff:?}");
+}
+
+const SCENARIOS: &[Sc] = &[
+    sc("apply", &[]),
+    says("nic-identity restore", &[], "every pinned NIC has its name"),
+    sc("nic-identity pin", &["nosuchnic0"]),
+    sc("nic-identity unpin", &["nosuchnic0"]),
+    sc("offload set", &["nosuchnic0", "tso", "off"]),
+    sc("offload unset", &["nosuchnic0", "tso"]),
+    says("offload apply", &[], "nothing set"),
+    ok("import xml", &["{XML}", "--stage"]),
+    ok("import pfsense", &["{XML}", "--stage"]),
+    sc("import opnsense", &["{XML}", "--stage"]),
+    sc("import uci", &["{UCI}"]),
+    sc("wifi channel recheck", &["nosuchnet"]),
+    ok(
+        "relay set",
+        &[
+            "--mode",
+            "always",
+            "--interface",
+            "wg-relay",
+            "--public-address",
+            "203.0.113.5",
+        ],
+    ),
+    sc("relay host-config", &[]),
+    sc("ipdb update", &[]),
+    sc("update set", &["--track", "bogus"]),
+    sc("update configure", &[]),
+    sc("update apply", &[]),
+    says("update auto run", &[], "nothing done"),
+    says("update auto recover", &[], "nothing done"),
+    says("update auto confirm", &[], "nothing done"),
+    sc("config deploy", &["{DIR}/absent.json"]),
+    sc("config rollback", &["99999"]),
+    sc("config pin", &["99999"]),
+    says("config confirm", &[], "nothing is waiting"),
+    says("config revert-now", &[], "nothing is waiting"),
+    // applies to the system: in a container the sysctls are read-only, so it ends with an honest failure
+    sc("config import", &["{EXPORT}"]),
+    sc("config merge", &["{EXPORT}"]),
+    sc("gitops sync", &[]),
+    ok("plugin keygen", &["--out", "{DIR}/plugkey"]),
+    ok_after(
+        "plugin pack",
+        &["plugin keygen --out {DIR}/pk"],
+        &[
+            "--key",
+            "{DIR}/pk.key",
+            "--out",
+            "{DIR}/b.bundle",
+            "{DIR}/plugsrc",
+        ],
+    ),
+    sc("wifi ap apply", &["{DIR}/absent.toml"]),
+    sc("users reset-2fa", &["nobody"]),
+    ok("users add-local-account", &["alice"]),
+    // the guest network needs a LAN port with a device, which only the web page can set up: without one
+    // the commands must fail (honestly), so the setup steps may fail too
+    sc_after("guest set", &["import xml {XML}"], &["ssid=truthful-guest"]),
+    sc_after("guest enable", &["import xml {XML}"], &[]),
+    sc_after("guest disable", &["import xml {XML}", "guest enable"], &[]),
+    sc_after("guest open", &["import xml {XML}", "guest enable"], &["5"]),
+    sc_after(
+        "guest close",
+        &["import xml {XML}", "guest enable", "guest open 5"],
+        &[],
+    ),
+    sc_after("guest new-password", &["import xml {XML}"], &[]),
+    sc_after("guest voucher", &["import xml {XML}"], &[]),
+    sc("guest voucher-delete", &["99999"]),
+    // cron jobs need cronie on the machine: without it the command must fail, which it does
+    sc("cron add", &["nightly", "0 3 * * *", "true"]),
+    sc("cron remove", &["nightly"]),
+    sc("cron enable", &["nightly"]),
+    sc("cron disable", &["nightly"]),
+    says("edge sync", &[], "nothing synced"),
+    ok("ha sync accept", &["on"]),
+    ok("ha sync maintenance", &["on"]),
+    sc("ha sync standby", &["on"]),
+    ok("ha sync make-key", &[]),
+    sc(
+        "ha sync peer",
+        &["--url", "https://192.0.2.1:8443", "--pin", "00"],
+    ),
+    sc("ha sync push", &["on"]),
+    sc("ha sync configure", &["--spec", "{}"]),
+    sc("ha sync push-now", &[]),
+    says(
+        "ha fence withdraw-ra",
+        &["--dev", "nosuchnic0"],
+        "withdrawn: 0",
+    ),
+    sc(
+        "ha fence wan-quiet",
+        &["--dev", "nosuchnic0", "--mac", "02:00:00:00:00:01"],
+    ),
+    sc(
+        "ha identity wan-mac",
+        &["--wan", "nosuchnic0", "--shared", "02:00:00:00:00:01"],
+    ),
+    sc(
+        "ha identity prepare",
+        &["--base", "nosuchnic0", "--vrid", "1"],
+    ),
+    sc("ha identity announce", &["nosuchnic0", "192.0.2.1"]),
+    says("ha identity ra-now", &[], "signalled 0"),
+    ok("cert ca-create", &["testca"]),
+    ok_after(
+        "cert issue",
+        &["cert ca-create testca"],
+        &["--ca", "testca", "host1"],
+    ),
+    sc("cert revoke", &["99999"]),
+    sc(
+        "bgp peer",
+        &[
+            "--address",
+            "192.0.2.1",
+            "--asn",
+            "65001",
+            "--router-id",
+            "192.0.2.2",
+        ],
+    ),
+    sc("firewall apply", &[]),
+    says("firewall flush", &[], "nothing to flush"),
+    sc("deploy", &["{DIR}/absent.json"]),
+];
+
+fn scenario_for(canon: &str) -> Option<&'static Sc> {
+    SCENARIOS.iter().find(|s| s.path == canon)
+}
+
+#[test]
+fn every_changing_command_has_a_scenario() {
+    let reg = registry();
+    let mut missing = Vec::new();
+    for (p, k) in &reg {
+        if k == "change" && scenario_for(&canonical(p)).is_none() {
+            missing.push(p.clone());
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "`change` commands without a scenario in tests/truthful.rs: {missing:?}"
+    );
+    for s in SCENARIOS {
+        assert_eq!(
+            reg.get(s.path).map(String::as_str),
+            Some("change"),
+            "scenario for `{}` but it is not a `change` command in truthful.txt",
+            s.path
+        );
+    }
+}
+
+struct Run {
+    code: Option<i32>,
+    out: String,
+    err: String,
+}
+
+fn run(dir: &Path, db: &Path, line: &[String], timeout: Duration) -> Run {
+    let _ = std::fs::create_dir_all(dir.join("auth-etc"));
+    let mut cmd = Command::new(BIN);
+    cmd.arg("--db").arg(db).args(line);
+    cmd.env("HOME", dir)
+        .env("PATRONUS_DB", db)
+        .env("PATRONUS_AUTH_ETC", dir.join("auth-etc"))
+        .env("NO_COLOR", "1")
+        .env("RUST_LOG", "warn")
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("spawn patronus-cli");
+    {
+        // commands that ask for a password read it from stdin
+        use std::io::Write;
+        let mut si = child.stdin.take().unwrap();
+        let _ = si.write_all(b"truthful-test-password-123\n");
+    }
+    let t0 = Instant::now();
+    let mut killed = false;
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if t0.elapsed() > timeout {
+            let _ = child.kill();
+            killed = true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let o = child.wait_with_output().unwrap();
+    Run {
+        code: if killed { None } else { status.code() },
+        out: String::from_utf8_lossy(&o.stdout).into_owned(),
+        err: String::from_utf8_lossy(&o.stderr).into_owned(),
+    }
+}
+
+fn walk(dir: &Path, out: &mut Vec<String>) {
+    let mut ents: Vec<_> = match std::fs::read_dir(dir) {
+        Ok(r) => r.filter_map(|e| e.ok()).collect(),
+        Err(_) => return,
+    };
+    ents.sort_by_key(|e| e.file_name());
+    for e in ents {
+        let p = e.path();
+        let md = match std::fs::symlink_metadata(&p) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if md.is_dir() {
+            walk(&p, out);
+        } else {
+            let bytes = std::fs::read(&p).unwrap_or_default();
+            let mut h: u64 = 1469598103934665603;
+            for b in bytes {
+                h = (h ^ b as u64).wrapping_mul(1099511628211);
+            }
+            out.push(format!("{} {} {h:x}", p.display(), md.len()));
+        }
+    }
+}
+
+fn host_state(cmd: &str, args: &[&str]) -> String {
+    Command::new(cmd)
+        .args(args)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+/// Everything a command may change: the scratch dir (store, keys, config files) and the host's
+/// firewall rules, addresses and routes.
+fn snapshot(dir: &Path) -> String {
+    let mut v = Vec::new();
+    walk(dir, &mut v);
+    // what the commands write outside the scratch dir when they run as root in a container
+    for d in [
+        "/etc/patronus",
+        "/var/lib/patronus",
+        "/run/patronus",
+        "/var/run/patronus",
+    ] {
+        walk(Path::new(d), &mut v);
+    }
+    // the database is compared by its content (`sqlite3 .dump`), not by bytes: its file, write-ahead log and
+    // index change on every open and close. Without the sqlite3 program the bytes have to do.
+    let have_sqlite = Command::new("sqlite3").arg("-version").output().is_ok();
+    if have_sqlite {
+        v.retain(|l| !l.contains("config.db"));
+    } else {
+        v.retain(|l| !l.contains("-shm "));
+    }
+    let mut dump = String::new();
+    if have_sqlite {
+        for f in ["config.db", "other-store/config.db"] {
+            let p = dir.join(f);
+            if p.exists() {
+                dump.push_str(&host_state(
+                    "sqlite3",
+                    &["-readonly", &p.display().to_string(), ".dump"],
+                ));
+            }
+        }
+    }
+    format!(
+        "{}\n--db--\n{dump}\n--nft--\n{}\n--addr--\n{}\n--route--\n{}",
+        v.join("\n"),
+        host_state("nft", &["list", "ruleset"]),
+        host_state("ip", &["-o", "addr"]),
+        host_state("ip", &["route"])
+    )
+}
+
+fn in_container() -> bool {
+    std::env::var_os("PATRONUS_TRUTHFUL_HOST_OK").is_some()
+        || Path::new("/.dockerenv").exists()
+        || Path::new("/run/.containerenv").exists()
+}
+
+fn shell_split(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut cur, mut q, mut any) = (String::new(), None::<char>, false);
+    for c in s.chars() {
+        match (c, q) {
+            ('\'' | '"', None) => {
+                q = Some(c);
+                any = true;
+            }
+            (c2, Some(qq)) if c2 == qq => q = None,
+            (' ', None) => {
+                if any || !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    if any || !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+const PFSENSE_XML: &str = r#"<?xml version="1.0"?>
+<pfsense><version>22.5</version><system><hostname>fw</hostname><domain>example.test</domain></system>
+<interfaces><wan><if>em0</if><descr>WAN</descr><ipaddr>dhcp</ipaddr></wan><lan><if>em1</if><descr>LAN</descr><ipaddr>192.168.1.1</ipaddr><subnet>24</subnet></lan></interfaces>
+<filter><rule><type>pass</type><interface>lan</interface><ipprotocol>inet</ipprotocol><protocol>tcp</protocol><source><any/></source><destination><any/></destination><descr>truthful test rule</descr></rule></filter>
+</pfsense>
+"#;
+
+fn prepare(dir: &Path) -> BTreeMap<&'static str, String> {
+    let mut m = BTreeMap::new();
+    m.insert("{DIR}", dir.display().to_string());
+    let xml = dir.join("config.xml");
+    std::fs::write(&xml, PFSENSE_XML).unwrap();
+    m.insert("{XML}", xml.display().to_string());
+    m.insert(
+        "{UCI}",
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/uci-x86-router")
+            .display()
+            .to_string(),
+    );
+    std::fs::create_dir_all(dir.join("plugsrc")).unwrap();
+    std::fs::write(
+        dir.join("plugsrc/plugin.json"),
+        r#"{"name":"truthful","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    // an export of another store that has the rows of the pfSense file than an empty one
+    let other = dir.join("other-store");
+    std::fs::create_dir_all(&other).unwrap();
+    let odb = other.join("config.db");
+    let r = run(
+        &other,
+        &odb,
+        &[
+            "import".into(),
+            "xml".into(),
+            xml.display().to_string(),
+            "--stage".into(),
+        ],
+        Duration::from_secs(30),
+    );
+    assert_eq!(
+        r.code,
+        Some(0),
+        "cannot prepare the export store: {}{}",
+        r.out,
+        r.err
+    );
+    let e = run(
+        &other,
+        &odb,
+        &["config".into(), "export".into()],
+        Duration::from_secs(30),
+    );
+    assert_eq!(e.code, Some(0), "cannot export: {}", e.err);
+    let ef = dir.join("export.json");
+    std::fs::write(&ef, e.out).unwrap();
+    m.insert("{EXPORT}", ef.display().to_string());
+    m
+}
+
+fn expand(s: &str, m: &BTreeMap<&'static str, String>) -> String {
+    let mut s = s.to_string();
+    for (k, v) in m {
+        s = s.replace(k, v);
+    }
+    s
+}
+
+fn command_line(path: &str, args: &[&str], m: &BTreeMap<&'static str, String>) -> Vec<String> {
+    let mut v: Vec<String> = path.split(' ').map(String::from).collect();
+    v.extend(args.iter().map(|a| expand(a, m)));
+    v
+}
+
+#[test]
+fn removed_commands_refuse_and_say_what_to_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("config.db");
+    for (p, k) in registry() {
+        if k != "removed" {
+            continue;
+        }
+        let args: Vec<&str> = match p.as_str() {
+            "site create" | "tunnel create" => vec![
+                "x",
+                "--location",
+                "l",
+                "--address",
+                "10.0.0.1",
+                "--source",
+                "a",
+                "--destination",
+                "b",
+            ],
+            "policy create" => vec![
+                "x",
+                "--source",
+                "a",
+                "--destination",
+                "b",
+                "--action",
+                "allow",
+            ],
+            "init" => vec!["--name", "x"],
+            "site show" | "site delete" => vec!["x"],
+            "tunnel show" | "tunnel start" | "tunnel stop" | "tunnel delete" => vec!["x"],
+            "policy show" | "policy delete" => vec!["x"],
+            _ => vec![],
+        };
+        // site/tunnel create take different option names: try both option sets, the one clap accepts
+        let line = command_line(&p, &args, &BTreeMap::new());
+        let r = run(dir.path(), &db, &line, Duration::from_secs(20));
+        if r.code == Some(2) && !r.err.contains("removed") {
+            // clap refused the arguments: retry with only the positional name
+            let line = command_line(&p, &["x"], &BTreeMap::new());
+            let r2 = run(dir.path(), &db, &line, Duration::from_secs(20));
+            assert!(
+                r2.err.contains("removed") || r2.code == Some(2),
+                "{p}: {}{}",
+                r2.out,
+                r2.err
+            );
+            continue;
+        }
+        assert_eq!(r.code, Some(2), "`{p}` must exit 2: {}{}", r.out, r.err);
+        assert!(
+            r.err.contains("was removed"),
+            "`{p}` must say it was removed: {}",
+            r.err
+        );
+        assert!(!r.out.contains('✓'), "`{p}` printed a success mark");
+    }
+}
+
+#[test]
+fn changing_commands_never_report_success_without_a_change() {
+    if !in_container() {
+        eprintln!(
+            "SKIP: not in a container; set PATRONUS_TRUTHFUL_HOST_OK=1 to run the scenarios here"
+        );
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must run the truthfulness scenarios in its build container"
+        );
+        return;
+    }
+    assert!(
+        std::env::var_os("CI").is_none() || Command::new("sqlite3").arg("-version").output().is_ok(),
+        "CI needs the sqlite3 program for this test (apt: sqlite3): without it the store would be compared by bytes"
+    );
+    let reg = registry();
+    let mut lies = Vec::new();
+    let mut ran = 0;
+    for (p, k) in &reg {
+        if k != "change" {
+            continue;
+        }
+        let canon = canonical(p);
+        let s = scenario_for(&canon).expect("scenario");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir: PathBuf = tmp.path().to_path_buf();
+        let m = prepare(&dir);
+        let db = dir.join("config.db");
+        // open (and migrate) the store once, so the first open is not the change
+        let base = run(
+            &dir,
+            &db,
+            &["users".into(), "list".into()],
+            Duration::from_secs(60),
+        );
+        assert_eq!(
+            base.code,
+            Some(0),
+            "cannot open a fresh store: {}{}",
+            base.out,
+            base.err
+        );
+        for setup in s.setup {
+            let line: Vec<String> = shell_split(&expand(setup, &m));
+            let r = run(&dir, &db, &line, Duration::from_secs(60));
+            // a setup step that cannot work on this machine leaves the state as it is; the command
+            // under test then has to fail honestly instead of pretending
+            if r.code != Some(0) {
+                eprintln!(
+                    "note: setup `{setup}` for `{p}` failed ({}), continuing",
+                    r.err.trim()
+                );
+            }
+        }
+        // an alias runs with the old name in front and the canonical arguments
+        let line = {
+            let mut v: Vec<String> = p.split(' ').map(String::from).collect();
+            v.extend(s.args.iter().map(|a| expand(a, &m)));
+            v
+        };
+        let before = snapshot(&dir);
+        let r = run(&dir, &db, &line, Duration::from_secs(60));
+        let after = snapshot(&dir);
+        ran += 1;
+        let changed = before != after;
+        let shown = format!("`patronus {}` -> exit {:?}", line.join(" "), r.code);
+        let says_nothing = !s.says.is_empty() && format!("{}{}", r.out, r.err).contains(s.says);
+        if r.code == Some(0) && !changed && !says_nothing {
+            lies.push(format!(
+                "{shown}: reported success and changed nothing\n  stdout: {}\n  stderr: {}",
+                r.out.trim(),
+                r.err.trim()
+            ));
+        }
+        if s.must_change && !(r.code == Some(0) && changed) {
+            lies.push(format!("{shown}: this scenario must succeed and change the store (changed: {changed})\n  stdout: {}\n  stderr: {}", r.out.trim(), r.err.trim()));
+        }
+        if r.code != Some(0) {
+            assert!(
+                !r.err.trim().is_empty() || !r.out.trim().is_empty(),
+                "{shown}: failed without saying why"
+            );
+        }
+    }
+    assert!(ran >= 90, "only {ran} changing commands ran");
+    assert!(
+        lies.is_empty(),
+        "commands that say done and did nothing:\n{}",
+        lies.join("\n")
+    );
+}
+
+#[test]
+fn unknown_names_are_errors() {
+    // the audit found `tunnel start nothere` and `site show nothere` exiting 0; the same for the
+    // commands that look a thing up by name
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("config.db");
+    let first = run(
+        dir.path(),
+        &db,
+        &["users".into(), "list".into()],
+        Duration::from_secs(60),
+    );
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    for line in [
+        "cron remove nothere",
+        "cron enable nothere",
+        "cron disable nothere",
+        "cron show nothere",
+        "cert issue --ca nothere host",
+        "config show 99999",
+        "guest voucher-delete 99999",
+        "update set --track bogus",
+    ] {
+        let r = run(dir.path(), &db, &shell_split(line), Duration::from_secs(30));
+        assert_ne!(
+            r.code,
+            Some(0),
+            "`patronus {line}` must fail: {}{}",
+            r.out,
+            r.err
+        );
+        assert!(
+            !r.err.trim().is_empty(),
+            "`patronus {line}` failed without a message"
+        );
+    }
+}

@@ -28,8 +28,16 @@ pub async fn handle_firewall_command(
             .await
         }
         FirewallCommands::Flush => {
+            let was_loaded = patronus_firewall::FirewallApplier::ruleset_loaded();
             apply::flush_firewall().await?;
-            println!("{} Firewall rules flushed", "✓".green());
+            if patronus_firewall::FirewallApplier::ruleset_loaded() {
+                anyhow::bail!("the Patronus firewall rules are still loaded after the flush");
+            }
+            if was_loaded {
+                println!("{} Firewall rules flushed", "✓".green());
+            } else {
+                println!("No Patronus firewall rules were loaded: nothing to flush");
+            }
             Ok(())
         }
     }

@@ -441,7 +441,7 @@ impl PathMonitor {
 **1. Install CNI Plugin**:
 ```bash
 # Deploy CNI DaemonSet
-kubectl apply -f https://raw.githubusercontent.com/patronus/patronus/main/deploy/k8s/patronus-cni.yaml
+kubectl apply -f https://raw.githubusercontent.com/CanuteTheGreat/patronus/main/deploy/k8s/patronus-cni.yaml
 ```
 
 **2. Configure CNI**:

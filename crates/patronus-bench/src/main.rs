@@ -14,18 +14,16 @@ mod cpu_memory;
 mod firewall_rules;
 mod latency;
 mod nat_performance;
+mod net;
 mod report;
 mod throughput;
 mod vpn_throughput;
 
 use connection_rate::ConnectionRateBench;
 use cpu_memory::ResourceBench;
-use firewall_rules::FirewallRuleBench;
 use latency::LatencyBench;
-use nat_performance::NatBench;
 use report::BenchmarkReport;
 use throughput::ThroughputBench;
-use vpn_throughput::VpnBench;
 
 #[derive(Parser)]
 #[command(name = "patronus-bench")]
@@ -37,7 +35,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Run all benchmarks
+    /// Run the measured benchmarks (throughput, latency, connection rate, resources)
     All {
         /// Output file for results
         #[arg(short, long, default_value = "benchmark-results.json")]
@@ -48,9 +46,9 @@ enum Commands {
         duration: u64,
     },
 
-    /// Benchmark packet throughput
+    /// Measure TCP throughput on this machine (loopback, no router in the path)
     Throughput {
-        /// Packet size in bytes
+        /// Size of each write in bytes
         #[arg(short, long, default_value = "1500")]
         packet_size: usize,
 
@@ -59,8 +57,12 @@ enum Commands {
         duration: u64,
     },
 
-    /// Benchmark latency
+    /// Measure TCP round-trip time to an echo server
     Latency {
+        /// Echo server HOST:PORT [default: a local one on 127.0.0.1]
+        #[arg(short, long)]
+        target: Option<String>,
+
         /// Number of pings
         #[arg(short, long, default_value = "1000")]
         count: usize,
@@ -70,8 +72,12 @@ enum Commands {
         size: usize,
     },
 
-    /// Benchmark connection rate (new connections per second)
+    /// Measure new TCP connections per second
     ConnectionRate {
+        /// Server HOST:PORT to connect to [default: a local one on 127.0.0.1]
+        #[arg(short, long)]
+        target: Option<String>,
+
         /// Duration in seconds
         #[arg(short, long, default_value = "30")]
         duration: u64,
@@ -81,7 +87,7 @@ enum Commands {
         workers: usize,
     },
 
-    /// Benchmark CPU and memory usage
+    /// Sample CPU and memory use of this machine
     Resources {
         /// Monitoring duration in seconds
         #[arg(short, long, default_value = "60")]
@@ -92,37 +98,25 @@ enum Commands {
         interval: u64,
     },
 
-    /// Benchmark firewall rule performance
+    /// Removed: firewall rule benchmark (it printed made-up numbers)
+    #[command(hide = true)]
     FirewallRules {
-        /// Number of rules to test
-        #[arg(short, long, value_parser = clap::value_parser!(u32).range(100..=100000))]
-        rules: u32,
-
-        /// Test packet throughput with rules
-        #[arg(long)]
-        throughput: bool,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        _rest: Vec<String>,
     },
 
-    /// Benchmark NAT performance
+    /// Removed: NAT benchmark (it printed made-up numbers)
+    #[command(hide = true)]
     Nat {
-        /// Number of concurrent NAT sessions
-        #[arg(short, long, default_value = "10000")]
-        sessions: usize,
-
-        /// Duration in seconds
-        #[arg(short, long, default_value = "30")]
-        duration: u64,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        _rest: Vec<String>,
     },
 
-    /// Benchmark VPN throughput
+    /// Removed: VPN benchmark (it printed made-up numbers)
+    #[command(hide = true)]
     Vpn {
-        /// VPN type (wireguard, openvpn, ipsec)
-        #[arg(short, long, default_value = "wireguard")]
-        vpn_type: String,
-
-        /// Duration in seconds
-        #[arg(short, long, default_value = "30")]
-        duration: u64,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        _rest: Vec<String>,
     },
 
     /// Compare with pfSense/OPNsense
@@ -178,13 +172,21 @@ async fn main() -> Result<()> {
             let result = bench.run().await?;
             result.print();
         }
-        Commands::Latency { count, size } => {
-            let bench = LatencyBench::new(count, size);
+        Commands::Latency {
+            count,
+            size,
+            target,
+        } => {
+            let bench = LatencyBench::new(count, size, target);
             let result = bench.run().await?;
             result.print();
         }
-        Commands::ConnectionRate { duration, workers } => {
-            let bench = ConnectionRateBench::new(duration, workers);
+        Commands::ConnectionRate {
+            duration,
+            workers,
+            target,
+        } => {
+            let bench = ConnectionRateBench::new(duration, workers, target);
             let result = bench.run().await?;
             result.print();
         }
@@ -193,20 +195,14 @@ async fn main() -> Result<()> {
             let result = bench.run().await?;
             result.print();
         }
-        Commands::FirewallRules { rules, throughput } => {
-            let bench = FirewallRuleBench::new(rules, throughput);
-            let result = bench.run().await?;
-            result.print();
-        }
-        Commands::Nat { sessions, duration } => {
-            let bench = NatBench::new(sessions, duration);
-            let result = bench.run().await?;
-            result.print();
-        }
-        Commands::Vpn { vpn_type, duration } => {
-            let bench = VpnBench::new(&vpn_type, duration);
-            let result = bench.run().await?;
-            result.print();
+        Commands::FirewallRules { .. } | Commands::Nat { .. } | Commands::Vpn { .. } => {
+            eprintln!(
+                "error: this benchmark was removed: it printed fixed numbers and measured nothing.\n\
+                 To measure forwarding, NAT or VPN speed put two machines on both sides of the router\n\
+                 and run `iperf3 -s` on one and `iperf3 -c <address>` on the other.\n\
+                 What patronus-bench measures for real: throughput, latency, connection-rate, resources."
+            );
+            std::process::exit(2);
         }
         Commands::Compare {
             competitor_results,
@@ -238,36 +234,18 @@ async fn run_all_benchmarks(output: &str, duration: u64) -> Result<()> {
 
     // 2. Latency
     println!("{}", "2. Testing latency...".bright_green());
-    let latency = LatencyBench::new(1000, 64);
+    let latency = LatencyBench::new(1000, 64, None);
     report.latency = Some(latency.run().await?);
 
     // 3. Connection rate
     println!("{}", "3. Testing connection rate...".bright_green());
-    let conn_rate = ConnectionRateBench::new(duration, 4);
+    let conn_rate = ConnectionRateBench::new(duration, 4, None);
     report.connection_rate = Some(conn_rate.run().await?);
 
     // 4. Resources
     println!("{}", "4. Monitoring CPU/memory usage...".bright_green());
-    let resources = ResourceBench::new(60, 1);
+    let resources = ResourceBench::new(duration.max(1), 1);
     report.resources = Some(resources.run().await?);
-
-    // 5. Firewall rules
-    println!(
-        "{}",
-        "5. Testing firewall rule performance...".bright_green()
-    );
-    let firewall = FirewallRuleBench::new(10000, true);
-    report.firewall_rules = Some(firewall.run().await?);
-
-    // 6. NAT
-    println!("{}", "6. Testing NAT performance...".bright_green());
-    let nat = NatBench::new(10000, duration);
-    report.nat = Some(nat.run().await?);
-
-    // 7. VPN
-    println!("{}", "7. Testing VPN throughput...".bright_green());
-    let vpn = VpnBench::new("wireguard", duration);
-    report.vpn = Some(vpn.run().await?);
 
     // Save results
     report.save(output)?;
