@@ -2448,7 +2448,7 @@ binhost does not exist yet (14.8): until it does the updater on a device has not
 index is armoured. Fixed (`crc` in `--enable-digests`, about 0 bytes: the stripped size is unchanged at 1,467,024). Roots built before this fix cannot verify the lane index.
 
 **Sizes (measured, `evidence/slate-sizes.txt`).** Kernel package (stock `uImage` 3,046,454 B + 86 module files, xz gpkg) **4,208,640 B**; whole sysupgrade tar
-**24,166,625 B** (root.squashfs 21,110,784 B). A kernel update is 17 % of a whole image; a service package such as hostapd or sshd is below 0.5 MB.
+**24,166,625 B** (root.squashfs 21,110,784 B). A kernel update is 17 % of a whole image; a service package is far smaller (measured on the AX1800 build: hostapd 480,024 B, sshd 88,620 B; not measured on MIPS).
 
 How to run: in the builder image `NOR_CI_NAND=1 SOURCE_REV=<rev> bash ci/embedded-mips/slate/qemu-bundle.sh <out> openrc`, then on a host with
 `qemu-system-mips`, `gpg`, `squashfs-tools`, `e2fsprogs`: `MIGRATE_FROM=<root.img of the older build> bash ci/embedded-mips/slate/pkg-gate.sh openrc <bundle dir>`
