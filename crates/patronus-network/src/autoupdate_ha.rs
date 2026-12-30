@@ -39,9 +39,9 @@ pub fn curl_config(url: &str, pin: &str, key: &str) -> String {
     )
 }
 
-fn read_peer(url: &str, pin: &str, key: &str) -> Option<Mark> {
+fn peer_json(url: &str, pin: &str, key: &str) -> Option<Value> {
     let mut c = Command::new("curl")
-        .args(["-K", "-"])
+        .args(["--fail", "-K", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -55,8 +55,85 @@ fn read_peer(url: &str, pin: &str, key: &str) -> Option<Mark> {
     if !out.status.success() {
         return None;
     }
-    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+fn read_peer(url: &str, pin: &str, key: &str) -> Option<Mark> {
+    let v = peer_json(url, pin, key)?;
     serde_json::from_value(v.get("mark").cloned().unwrap_or(v)).ok()
+}
+
+// An update mark says which build is installed. It does not tell us whether
+// that build finished applying the current configuration or can serve it.
+fn check_standby(local: &Value, peer: &Value, hash: &str, now: i64) -> Result<(), String> {
+    let generation = local["source_generation"].as_i64().unwrap_or_default();
+    if generation <= 0
+        || hash.is_empty()
+        || local["source_hash"] != hash
+        || !local["paused"].is_null()
+        || !peer["paused"].is_null()
+    {
+        return Err("sync is paused or the latest configuration has not been sent".into());
+    }
+    let report = &peer["selftest"];
+    if peer["applying"] != false
+        || peer["selftest_state"] != "ok"
+        || peer["applied"]["generation"] != generation
+        || peer["applied"]["hash"] != hash
+        || crate::ha_sync::peer_selftest_state(Some(report), generation, Some(hash)) != "ok"
+        || report["hash_match"] != true
+        || report["local_hash"] != hash
+        || report["version"].as_str().is_none_or(str::is_empty)
+        || report["version"] != peer["version"]
+    {
+        return Err(
+            "the running standby has not passed its self-test for the current configuration".into(),
+        );
+    }
+    if !report["ts"]
+        .as_i64()
+        .is_some_and(|ts| (0..120).contains(&now.saturating_sub(ts)))
+    {
+        return Err("the standby self-test is missing, expired or dated in the future".into());
+    }
+    Ok(())
+}
+
+async fn before_handoff(store: &ConfigStore) -> Result<(), String> {
+    use patronus_config::hasync_v2;
+    let sync = crate::ha_sync::sync_settings(store)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !sync.v2 || !sync.push {
+        return Ok(());
+    }
+    let settings = ha::settings(store).await.map_err(|e| e.to_string())?;
+    let base = crate::ha_sync::peer_base(&sync, settings.peer.as_deref())
+        .ok_or("missing standby address")?;
+    let pin = sync.peer_pin.ok_or("missing standby certificate pin")?;
+    let key = store
+        .load_system_config(K_HA_PEER_KEY)
+        .await
+        .map_err(|e| e.to_string())?
+        .filter(|k| !k.trim().is_empty())
+        .ok_or("missing standby key")?;
+    let url = format!("{}/api/ha/sync/selftest", base.trim_end_matches('/'));
+    let peer = tokio::task::spawn_blocking(move || peer_json(&url, &pin, key.trim()))
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("cannot read the standby self-test")?;
+    let local = crate::ha_sync::v2_status(store)
+        .await
+        .map_err(|e| e.to_string())?;
+    let doc = hasync_v2::export_whole(store)
+        .await
+        .map_err(|e| e.to_string())?;
+    check_standby(
+        &local,
+        &peer,
+        &hasync_v2::whole_hash(&doc),
+        crate::lan::now(),
+    )
 }
 
 struct Setter<'a> {
@@ -76,10 +153,16 @@ impl MaintenanceSetter for Setter<'_> {
         )
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-        ha::HaApplier::new(LanEnv::system())
-            .apply(self.store)
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        // With v2 enabled the original applier only manages aliases. The
+        // v2 applier owns the VRRP priority and must reload keepalived.
+        if crate::ha_v2::enabled(self.store).await {
+            crate::ha_v2::HaV2Applier::new(LanEnv::system())
+                .apply(self.store)
+                .await
+        } else {
+            ha::HaApplier::new(LanEnv::system()).apply(self.store).await
+        }
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
         Ok(())
     }
 }
@@ -140,6 +223,7 @@ impl HaPort for SystemHa {
     }
 
     async fn enter_maintenance(&self, store: &ConfigStore) -> Result<(), String> {
+        before_handoff(store).await?;
         self.maint(store, true).await
     }
 
@@ -147,14 +231,17 @@ impl HaPort for SystemHa {
         self.maint(store, false).await
     }
     async fn selftest(&self, store: &ConfigStore) -> Option<Vec<String>> {
-        let s = crate::ha_sync::sync_settings(store).await.ok()?;
+        let s = match crate::ha_sync::sync_settings(store).await {
+            Ok(s) => s,
+            Err(e) => return Some(vec![format!("cannot read sync settings: {e}")]),
+        };
         if !(s.v2 && s.accept) {
             return None;
         }
-        let t = crate::ha_sync::run_selftest(store, &crate::ha_sync::SysEnv, "update")
-            .await
-            .ok()?;
-        Some(failing_checks(&t))
+        match crate::ha_sync::run_selftest(store, &crate::ha_sync::SysEnv, "update").await {
+            Ok(t) => Some(failing_checks(&t)),
+            Err(e) => Some(vec![format!("standby self-test could not run: {e}")]),
+        }
     }
 }
 
@@ -219,5 +306,35 @@ mod tests {
         assert!(c.contains("pinnedpubkey = \"sha256//abc=\""));
         assert!(c.contains("Authorization: Bearer pat_secret"));
         assert!(c.contains("url = \"https://10.0.0.3/api/ha/update-mark\""));
+    }
+
+    #[test]
+    fn handoff_requires_a_current_standby_report_even_after_a_good_update_mark() {
+        use serde_json::json;
+        let local = json!({"source_generation": 4, "source_hash": "abc"});
+        let peer = json!({"applying": false, "selftest_state": "ok", "version": "2",
+            "applied": {"generation":4, "hash":"abc"},
+            "selftest":{"generation":4, "applied_hash":"abc", "local_hash":"abc",
+            "hash_match":true,"ok":true,"ts":100,"version":"2"}});
+        assert!(check_standby(&local, &peer, "abc", 219).is_ok());
+        assert!(check_standby(&local, &peer, "changed", 101).is_err());
+        for now in [99, 220] {
+            assert!(check_standby(&local, &peer, "abc", now).is_err());
+        }
+        for (path, value) in [
+            ("/applying", json!(true)),
+            ("/selftest_state", json!("pending")),
+            ("/applied/hash", json!("other")),
+            ("/selftest/generation", json!(3)),
+            ("/selftest/ok", json!(false)),
+            ("/selftest/ts", Value::Null),
+            ("/selftest/version", json!("1")),
+            ("/selftest/local_hash", json!("changed")),
+            ("/selftest", Value::Null),
+        ] {
+            let mut bad = peer.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            assert!(check_standby(&local, &bad, "abc", 101).is_err(), "{path}");
+        }
     }
 }

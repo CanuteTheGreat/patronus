@@ -2153,9 +2153,10 @@ async fn ha_is_managed_through_the_api_and_undone_when_the_applier_refuses() {
     std::fs::write(dir.join("pw"), format!("{ADMIN_PW}\n")).unwrap();
     let mut state = state_at(&dir).await;
     let ha = Fake::new("ha", Phase::Services);
+    let v2 = Fake::new("ha-v2", Phase::Services);
     state.lan = Arc::new(crate::state::LanManager::with_appliers(
         state.config_store.clone(),
-        vec![ha.clone()],
+        vec![ha.clone(), v2.clone()],
     ));
     // entering / leaving passive standby re-applies the sysctls and the held subsystems: fakes only
     let sysctl_fake = Fake::new("sysctl", Phase::Sysctl);
@@ -2199,6 +2200,7 @@ async fn ha_is_managed_through_the_api_and_undone_when_the_applier_refuses() {
         .await;
     assert_eq!(s, StatusCode::OK, "{b}");
     assert!(ha.applies.load(Ordering::SeqCst) >= 2);
+    assert!(v2.applies.load(Ordering::SeqCst) >= 2);
     let (s, b) = t.call(&c, Method::GET, "/api/ha", None).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(b["settings"]["priority"], 150);
