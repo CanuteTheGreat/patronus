@@ -22,6 +22,27 @@ do not use them on `/etc/patronus/*.toml` (accepting the `._cfg` file replaces t
 | Configuration | `/etc/patronus/patronus.toml` and `web-auth.toml`: the new defaults are **merged** into your files (below). Other packages' files under `/etc` stay CONFIG_PROTECTed (`etc-update`/`dispatch-conf`). The router's own settings live in the config store and are never touched; the values older versions kept in these two files (`[web]`, `[update]`, the sign-in groups) are copied into the store once before the merge, see docs/SETTINGS.md |
 | Kernel, initramfs, bootloader | `sys-kernel/installkernel` + dracut run on every kernel merge and `/etc/kernel/postinst.d/91-patronus-boot-entry` rewrites `grub.cfg`; the previous kernels stay in `/boot` and in the GRUB menu |
 
+## After every update: is the new kernel really startable?
+
+Portage merges `sys-kernel/gentoo-kernel-bin` before `sys-fs/zfs` (the module for that kernel). The kernel's dracut hook then fails
+("Failed to find module zfs"), the package is recorded as installed, `/boot` has no image or initramfs, and no later update repairs it.
+Both update paths run the same step after the world update (`patronus autoupdate post-update`; the unattended engine calls the same
+function, and also when Patronus itself is already current):
+
+* the newest installed kernel must have `/boot/vmlinuz-R`, an initramfs that holds the module of the root file system (zfs, xfs, ext4,
+  btrfs: whichever is a module of that kernel), `/lib/modules/R/modules.dep` and an entry in the boot menu;
+* if not: the plan is merged again (zfs now exists for that kernel), `emerge --config` of the kernel package runs the install hooks again,
+  and the boot entry hook rewrites the menu. A kernel that still cannot start is renamed out of the boot menu (`*.not-startable`), so the
+  next start (a power cut is enough) does not try it first;
+* the result is worded as what it is: "installed, needs a restart", "not startable: repaired, needs a restart", or "NOT startable" (a
+  problem, listed under `problems` in `patronus autoupdate status`; the run is `failed`, not `updated`);
+* an update that Portage left out because of a dependency conflict (it prints a warning and exits 0) is a problem too, named with its package;
+* the directory modes of `/`, `/etc`, `/etc/ssh`, `/usr`, `/root` are repaired when group or others can write them.
+
+Old marks of earlier images are removed by the same update (only our own): the OpenZFS 2.3 pair mask `/etc/portage/package.mask/zfs`
+(exactly its three lines, not owned by a package; moved to `/var/lib/patronus/migrated/`) and the `sys-fs/zfs-kmod` line in the world file
+(deselected once the tree offers sys-fs/zfs 2.4). With either left, Portage skipped the kernel and zfs silently.
+
 ## Configuration files: merge, not replace
 
 The files you edit (`/etc/patronus/patronus.toml`, `/etc/patronus/web-auth.toml`) are never replaced by an update. The package keeps a copy
