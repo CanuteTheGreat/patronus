@@ -38,8 +38,7 @@ pub enum AutoupdateCommands {
     /// After the Patronus services started: measure a version on trial; healthy confirms it, worse than before the update
     /// takes the previous version back (root)
     Confirm,
-    /// After an update (the manual `patronus update` calls it too): is the newest installed kernel startable (repaired when not),
-    /// did Portage skip an update, are the directory modes right. Exit 1 = a problem is left (root)
+    /// After an update: can the new kernel start, any update skipped (root)
     PostUpdate {
         /// Only look, change nothing
         #[arg(long)]
@@ -106,5 +105,6 @@ pub const HELP: &[crate::help::H] = &[
     crate::help::H("autoupdate health", "", "Measure WAN, DNS, DHCP, firewall, VPN and web UI", "patronus autoupdate health"),
     crate::help::H("autoupdate recover", "", "Finish or undo an update that a power cut stopped", "patronus autoupdate recover --boot"),
     crate::help::H("autoupdate confirm", "", "Keep a new version if it is healthy, else go back", "patronus autoupdate confirm"),
+    crate::help::H("autoupdate post-update", "", "Check the new kernel can start, repair it if not", "patronus autoupdate post-update --check"),
     crate::help::H("autoupdate ha", "", "Set how a pair of routers updates one after the other", "patronus autoupdate ha --soak-min 30"),
 ];

@@ -127,5 +127,6 @@ pub const HELP: &[crate::help::H] = &[
     crate::help::H("update auto health", "", "Measure WAN, DNS, DHCP, firewall, VPN and web UI", "patronus update auto health"),
     crate::help::H("update auto recover", "", "Finish or undo an update that a power cut stopped", "patronus update auto recover --boot"),
     crate::help::H("update auto confirm", "", "Keep a new version if it is healthy, else go back", "patronus update auto confirm"),
+    crate::help::H("update auto post-update", "", "Check the new kernel can start, repair it if not", "patronus update auto post-update --check"),
     crate::help::H("update auto ha", "", "Set how a pair of routers updates one after the other", "patronus update auto ha --soak-min 30"),
 ];

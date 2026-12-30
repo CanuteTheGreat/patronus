@@ -797,7 +797,10 @@ mod tests {
         std::fs::write(p.root.join("etc/init.d/horcrux-be-good"), "").unwrap();
         assert!(ensure_good_service(&p, &f, &|_| {}));
         let calls = f.calls.lock().unwrap().join("\n");
-        assert!(calls.contains("rc-update add horcrux-be-good default"), "{calls}");
+        assert!(
+            calls.contains("rc-update add horcrux-be-good default"),
+            "{calls}"
+        );
         // already enabled
         std::fs::create_dir_all(p.root.join("etc/runlevels/default")).unwrap();
         std::fs::write(p.root.join("etc/runlevels/default/horcrux-be-good"), "").unwrap();

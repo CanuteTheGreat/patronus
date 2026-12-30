@@ -1673,14 +1673,15 @@ autoupdate`
 Usage: patronus update auto [OPTIONS] <COMMAND>
 
 Commands:
-  run      Run the automatic update if it is time
-  status   Show the last result and any interrupted run
-  plan     Show what an automatic update would do now
-  health   Measure WAN, DNS, DHCP, firewall, VPN and web UI
-  recover  Finish or undo an update that a power cut stopped
-  confirm  Keep a new version if it is healthy, else go back
-  ha       Set how a pair of routers updates one after the other
-  help     Show the help of a command
+  run          Run the automatic update if it is time
+  status       Show the last result and any interrupted run
+  plan         Show what an automatic update would do now
+  health       Measure WAN, DNS, DHCP, firewall, VPN and web UI
+  recover      Finish or undo an update that a power cut stopped
+  confirm      Keep a new version if it is healthy, else go back
+  post-update  Check the new kernel can start, repair it if not
+  ha           Set how a pair of routers updates one after the other
+  help         Show the help of a command
 
 Options:
   -h, --help
@@ -1819,6 +1820,34 @@ Common options:
 Examples:
   patronus update auto confirm
 
+=== patronus update auto post-update hidden=false aliases=[]
+Check the new kernel can start, repair it if not
+
+After an update: can the new kernel start, any update skipped (root)
+
+Usage: patronus update auto post-update [OPTIONS]
+
+Options:
+      --check
+          Only look, change nothing
+
+      --previous-rc <PREVIOUS_RC>
+          Exit status of the emerge that ran before (exit 10 here = that failure
+          was made good by the repair)
+          
+          [default: 0]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus update auto post-update --check
+
 === patronus update auto ha hidden=false aliases=[]
 Set how a pair of routers updates one after the other
 
@@ -1852,14 +1881,15 @@ Show the help of a command
 Usage: patronus update auto help [COMMAND]
 
 Commands:
-  run      Run the automatic update if it is time
-  status   Show the last result and any interrupted run
-  plan     Show what an automatic update would do now
-  health   Measure WAN, DNS, DHCP, firewall, VPN and web UI
-  recover  Finish or undo an update that a power cut stopped
-  confirm  Keep a new version if it is healthy, else go back
-  ha       Set how a pair of routers updates one after the other
-  help     Show the help of a command
+  run          Run the automatic update if it is time
+  status       Show the last result and any interrupted run
+  plan         Show what an automatic update would do now
+  health       Measure WAN, DNS, DHCP, firewall, VPN and web UI
+  recover      Finish or undo an update that a power cut stopped
+  confirm      Keep a new version if it is healthy, else go back
+  post-update  Check the new kernel can start, repair it if not
+  ha           Set how a pair of routers updates one after the other
+  help         Show the help of a command
 
 === patronus update auto help run hidden=false aliases=[]
 Run the automatic update if it is time
@@ -1890,6 +1920,11 @@ Usage: patronus update auto help recover
 Keep a new version if it is healthy, else go back
 
 Usage: patronus update auto help confirm
+
+=== patronus update auto help post-update hidden=false aliases=[]
+Check the new kernel can start, repair it if not
+
+Usage: patronus update auto help post-update
 
 === patronus update auto help ha hidden=false aliases=[]
 Set how a pair of routers updates one after the other
@@ -1964,13 +1999,14 @@ Run and watch automatic updates
 Usage: patronus update help auto [COMMAND]
 
 Commands:
-  run      Run the automatic update if it is time
-  status   Show the last result and any interrupted run
-  plan     Show what an automatic update would do now
-  health   Measure WAN, DNS, DHCP, firewall, VPN and web UI
-  recover  Finish or undo an update that a power cut stopped
-  confirm  Keep a new version if it is healthy, else go back
-  ha       Set how a pair of routers updates one after the other
+  run          Run the automatic update if it is time
+  status       Show the last result and any interrupted run
+  plan         Show what an automatic update would do now
+  health       Measure WAN, DNS, DHCP, firewall, VPN and web UI
+  recover      Finish or undo an update that a power cut stopped
+  confirm      Keep a new version if it is healthy, else go back
+  post-update  Check the new kernel can start, repair it if not
+  ha           Set how a pair of routers updates one after the other
 
 === patronus update help auto run hidden=false aliases=[]
 Run the automatic update if it is time
@@ -2002,6 +2038,11 @@ Keep a new version if it is healthy, else go back
 
 Usage: patronus update help auto confirm
 
+=== patronus update help auto post-update hidden=false aliases=[]
+Check the new kernel can start, repair it if not
+
+Usage: patronus update help auto post-update
+
 === patronus update help auto ha hidden=false aliases=[]
 Set how a pair of routers updates one after the other
 
@@ -2021,14 +2062,15 @@ decides)
 Usage: patronus autoupdate [OPTIONS] <COMMAND>
 
 Commands:
-  run      Run the automatic update if it is time
-  status   Show the last result and any interrupted run
-  plan     Show what an automatic update would do now
-  health   Measure WAN, DNS, DHCP, firewall, VPN and web UI
-  recover  Finish or undo an update that a power cut stopped
-  confirm  Keep a new version if it is healthy, else go back
-  ha       Set how a pair of routers updates one after the other
-  help     Show the help of a command
+  run          Run the automatic update if it is time
+  status       Show the last result and any interrupted run
+  plan         Show what an automatic update would do now
+  health       Measure WAN, DNS, DHCP, firewall, VPN and web UI
+  recover      Finish or undo an update that a power cut stopped
+  confirm      Keep a new version if it is healthy, else go back
+  post-update  Check the new kernel can start, repair it if not
+  ha           Set how a pair of routers updates one after the other
+  help         Show the help of a command
 
 Options:
   -h, --help
@@ -2167,6 +2209,34 @@ Common options:
 Examples:
   patronus autoupdate confirm
 
+=== patronus autoupdate post-update hidden=false aliases=[]
+Check the new kernel can start, repair it if not
+
+After an update: can the new kernel start, any update skipped (root)
+
+Usage: patronus autoupdate post-update [OPTIONS]
+
+Options:
+      --check
+          Only look, change nothing
+
+      --previous-rc <PREVIOUS_RC>
+          Exit status of the emerge that ran before (exit 10 here = that failure
+          was made good by the repair)
+          
+          [default: 0]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus autoupdate post-update --check
+
 === patronus autoupdate ha hidden=false aliases=[]
 Set how a pair of routers updates one after the other
 
@@ -2200,14 +2270,15 @@ Show the help of a command
 Usage: patronus autoupdate help [COMMAND]
 
 Commands:
-  run      Run the automatic update if it is time
-  status   Show the last result and any interrupted run
-  plan     Show what an automatic update would do now
-  health   Measure WAN, DNS, DHCP, firewall, VPN and web UI
-  recover  Finish or undo an update that a power cut stopped
-  confirm  Keep a new version if it is healthy, else go back
-  ha       Set how a pair of routers updates one after the other
-  help     Show the help of a command
+  run          Run the automatic update if it is time
+  status       Show the last result and any interrupted run
+  plan         Show what an automatic update would do now
+  health       Measure WAN, DNS, DHCP, firewall, VPN and web UI
+  recover      Finish or undo an update that a power cut stopped
+  confirm      Keep a new version if it is healthy, else go back
+  post-update  Check the new kernel can start, repair it if not
+  ha           Set how a pair of routers updates one after the other
+  help         Show the help of a command
 
 === patronus autoupdate help run hidden=false aliases=[]
 Run the automatic update if it is time
@@ -2238,6 +2309,11 @@ Usage: patronus autoupdate help recover
 Keep a new version if it is healthy, else go back
 
 Usage: patronus autoupdate help confirm
+
+=== patronus autoupdate help post-update hidden=false aliases=[]
+Check the new kernel can start, repair it if not
+
+Usage: patronus autoupdate help post-update
 
 === patronus autoupdate help ha hidden=false aliases=[]
 Set how a pair of routers updates one after the other
@@ -8516,13 +8592,14 @@ Run and watch automatic updates
 Usage: patronus help update auto [COMMAND]
 
 Commands:
-  run      Run the automatic update if it is time
-  status   Show the last result and any interrupted run
-  plan     Show what an automatic update would do now
-  health   Measure WAN, DNS, DHCP, firewall, VPN and web UI
-  recover  Finish or undo an update that a power cut stopped
-  confirm  Keep a new version if it is healthy, else go back
-  ha       Set how a pair of routers updates one after the other
+  run          Run the automatic update if it is time
+  status       Show the last result and any interrupted run
+  plan         Show what an automatic update would do now
+  health       Measure WAN, DNS, DHCP, firewall, VPN and web UI
+  recover      Finish or undo an update that a power cut stopped
+  confirm      Keep a new version if it is healthy, else go back
+  post-update  Check the new kernel can start, repair it if not
+  ha           Set how a pair of routers updates one after the other
 
 === patronus help update auto run hidden=false aliases=[]
 Run the automatic update if it is time
@@ -8554,6 +8631,11 @@ Keep a new version if it is healthy, else go back
 
 Usage: patronus help update auto confirm
 
+=== patronus help update auto post-update hidden=false aliases=[]
+Check the new kernel can start, repair it if not
+
+Usage: patronus help update auto post-update
+
 === patronus help update auto ha hidden=false aliases=[]
 Set how a pair of routers updates one after the other
 
@@ -8565,13 +8647,14 @@ Old name of `patronus update auto`
 Usage: patronus help autoupdate [COMMAND]
 
 Commands:
-  run      Run the automatic update if it is time
-  status   Show the last result and any interrupted run
-  plan     Show what an automatic update would do now
-  health   Measure WAN, DNS, DHCP, firewall, VPN and web UI
-  recover  Finish or undo an update that a power cut stopped
-  confirm  Keep a new version if it is healthy, else go back
-  ha       Set how a pair of routers updates one after the other
+  run          Run the automatic update if it is time
+  status       Show the last result and any interrupted run
+  plan         Show what an automatic update would do now
+  health       Measure WAN, DNS, DHCP, firewall, VPN and web UI
+  recover      Finish or undo an update that a power cut stopped
+  confirm      Keep a new version if it is healthy, else go back
+  post-update  Check the new kernel can start, repair it if not
+  ha           Set how a pair of routers updates one after the other
 
 === patronus help autoupdate run hidden=false aliases=[]
 Run the automatic update if it is time
@@ -8602,6 +8685,11 @@ Usage: patronus help autoupdate recover
 Keep a new version if it is healthy, else go back
 
 Usage: patronus help autoupdate confirm
+
+=== patronus help autoupdate post-update hidden=false aliases=[]
+Check the new kernel can start, repair it if not
+
+Usage: patronus help autoupdate post-update
 
 === patronus help autoupdate ha hidden=false aliases=[]
 Set how a pair of routers updates one after the other

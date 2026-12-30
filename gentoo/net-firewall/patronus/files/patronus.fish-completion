@@ -295,6 +295,7 @@ complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_sub
 complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto' -a 'health' -d 'Measure WAN, DNS, DHCP, firewall, VPN and web UI'
 complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto' -a 'recover' -d 'Finish or undo an update that a power cut stopped'
 complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto' -a 'confirm' -d 'Keep a new version if it is healthy, else go back'
+complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto' -a 'post-update' -d 'Check the new kernel can start, repair it if not'
 complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto' -a 'ha' -d 'Set how a pair of routers updates one after the other'
 complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto' -l db
 complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto' -l help
@@ -319,6 +320,11 @@ complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_sub
 complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto; and __fish_seen_subcommand_from confirm' -l db
 complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto; and __fish_seen_subcommand_from confirm' -l help
 complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto; and __fish_seen_subcommand_from confirm' -s h
+complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto; and __fish_seen_subcommand_from post-update' -l check
+complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto; and __fish_seen_subcommand_from post-update' -l previous-rc
+complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto; and __fish_seen_subcommand_from post-update' -l db
+complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto; and __fish_seen_subcommand_from post-update' -l help
+complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto; and __fish_seen_subcommand_from post-update' -s h
 complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto; and __fish_seen_subcommand_from ha' -l peer-key
 complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto; and __fish_seen_subcommand_from ha' -l soak-min
 complete -c patronus -n '__fish_seen_subcommand_from update; and __fish_seen_subcommand_from auto; and __fish_seen_subcommand_from ha' -l db
@@ -330,6 +336,7 @@ complete -c patronus -n '__fish_seen_subcommand_from autoupdate' -a 'plan' -d 'S
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate' -a 'health' -d 'Measure WAN, DNS, DHCP, firewall, VPN and web UI'
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate' -a 'recover' -d 'Finish or undo an update that a power cut stopped'
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate' -a 'confirm' -d 'Keep a new version if it is healthy, else go back'
+complete -c patronus -n '__fish_seen_subcommand_from autoupdate' -a 'post-update' -d 'Check the new kernel can start, repair it if not'
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate' -a 'ha' -d 'Set how a pair of routers updates one after the other'
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate' -l db
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate' -l help
@@ -354,6 +361,11 @@ complete -c patronus -n '__fish_seen_subcommand_from autoupdate; and __fish_seen
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate; and __fish_seen_subcommand_from confirm' -l db
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate; and __fish_seen_subcommand_from confirm' -l help
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate; and __fish_seen_subcommand_from confirm' -s h
+complete -c patronus -n '__fish_seen_subcommand_from autoupdate; and __fish_seen_subcommand_from post-update' -l check
+complete -c patronus -n '__fish_seen_subcommand_from autoupdate; and __fish_seen_subcommand_from post-update' -l previous-rc
+complete -c patronus -n '__fish_seen_subcommand_from autoupdate; and __fish_seen_subcommand_from post-update' -l db
+complete -c patronus -n '__fish_seen_subcommand_from autoupdate; and __fish_seen_subcommand_from post-update' -l help
+complete -c patronus -n '__fish_seen_subcommand_from autoupdate; and __fish_seen_subcommand_from post-update' -s h
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate; and __fish_seen_subcommand_from ha' -l peer-key
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate; and __fish_seen_subcommand_from ha' -l soak-min
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate; and __fish_seen_subcommand_from ha' -l db
