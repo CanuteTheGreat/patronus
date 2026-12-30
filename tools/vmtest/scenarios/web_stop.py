@@ -2,7 +2,7 @@
 
  fw = Patronus installed from the ISO by the unattended installer (payload of THIS commit deployed)
 
-CI run 68585: `rc-service patronus-web restart` failed with "start-stop-daemon: 1 process refused to stop".
+CI run 68585: restarting patronus-web on the OpenRC image failed with "start-stop-daemon: 1 process refused to stop".
 The web service had no signal handling and the init script no retry. Now a stop (TERM) must:
   1. end within a few seconds although a log event stream is open and changes are being written,
   2. answer every change that it took with 201 only when the change is in the store (it finishes what it writes),
@@ -53,9 +53,9 @@ echo done > /tmp/writes.done
 def define(args):
     P = PROJECTS["patronus"]
     answers, key = make_answers("patronus")
-    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args["iso"], iso_media="usb", firmware="uefi",
-                  disks=[Disk("24G")], extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8",
-                  boot_timeout=420, nics=[Nic("user", forwards={}), Nic("lan", mac="52:54:00:01:00:01")])
+    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args.get("iso"), iso_media="usb", firmware="uefi",
+                  disks=payload.disks(args, [Disk("24G")]), extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8",
+                  boot_timeout=420, nics=[Nic("user", forwards={}, mac="52:54:00:01:00:00"), Nic("lan", mac="52:54:00:01:00:01")])  # the NICs of the baseline install (pinned names)
 
     def run(m):
         fw_ = m.fw
