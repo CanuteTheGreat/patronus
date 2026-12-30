@@ -1,203 +1,205 @@
-logs	read
 apply	change
-doctor	read
-services	read
-completions	read
-nic-identity restore	change
-nic-identity status	read
-nic-identity pin	change
-nic-identity unpin	change
-offload show	read
-offload set	change
-offload unset	change
-offload apply	change
-import xml	change
-import pfsense	change
-import opnsense	change
-import uci	change
-import-xml	change
-import-pfsense	change
-import-opnsense	change
-import-uci	change
-update-settings	read
-wifi-event	service
-l2-nudge	service
-wifi-chan run	service
-wifi-chan recheck	change
-wifi-chan status	read
-ztp	service
 applyd	service
-relay show	read
-relay set	change
-relay host-config	change
-relay status	read
-ipdb update	change
-ipdb status	read
-update channel	read
-update settings	read
-update tracks	read
-update set	change
-update configure	change
-update check	read
-update apply	change
-update status	read
-update auto run	change
-update auto status	read
-update auto plan	read
-update auto health	read
-update auto recover	change
-update auto confirm	change
-update auto ha	read
-autoupdate run	change
-autoupdate status	read
-autoupdate plan	read
-autoupdate health	read
-autoupdate recover	change
+ap-wifi apply	change
+ap-wifi export	read
+ap-wifi plan	read
+ap-wifi show	read
 autoupdate confirm	change
 autoupdate ha	read
-config deploy	change
-config validate	read
-config generations	read
-config show	read
-config diff	read
-config rollback	change
-config pin	change
+autoupdate health	read
+autoupdate plan	read
+autoupdate recover	change
+autoupdate run	change
+autoupdate status	read
+bgp peer	change
+bgp routes	read
+bgp status	read
+captive-portal serve	service
+cert ca-create	change
+cert check	read
+cert crl	read
+cert export	read
+cert issue	change
+cert list	read
+cert revoke	change
+completions	read
 config confirm	change
-config revert-now	change
-config pending	read
+config deploy	change
+config diff	read
 config export	read
+config generations	read
 config import	change
 config merge	change
+config pending	read
+config pin	change
+config revert-now	change
+config rollback	change
+config show	read
+config validate	read
+cron add	change
+cron disable	change
+cron enable	change
+cron list	read
+cron remove	change
+cron show	read
+cron status	read
+daemon	removed
+deploy	change
+doctor	read
+edge run	service
+edge status	read
+edge sync	change
+firewall apply	change
+firewall flush	change
 gitops sync	change
 gitops watch	service
+guest close	change
+guest disable	change
+guest enable	change
+guest new-password	change
+guest open	change
+guest set	change
+guest show	read
+guest status	read
+guest voucher	change
+guest voucher-delete	change
+guest vouchers	read
+ha fence notify-script	read
+ha-fence notify-script	read
+ha fence run	service
+ha-fence run	service
+ha fence status	read
+ha-fence status	read
+ha fence wan-quiet	change
+ha-fence wan-quiet	change
+ha fence withdraw-ra	change
+ha-fence withdraw-ra	change
+ha gate	service
+ha-gate	service
+ha identity announce	change
+ha-identity announce	change
+ha identity calibrate	read
+ha-identity calibrate	read
+ha identity notify-script	read
+ha-identity notify-script	read
+ha identity prepare	change
+ha-identity prepare	change
+ha identity ra-now	change
+ha-identity ra-now	change
+ha identity render	read
+ha-identity render	read
+ha identity run	service
+ha-identity run	service
+ha identity supervise	service
+ha-identity supervise	service
+ha identity wan-mac	change
+ha-identity wan-mac	change
+ha identity wan-watch	service
+ha-identity wan-watch	service
+ha link	service
+ha-link	service
+ha sync accept	change
+ha-sync accept	change
+ha sync configure	change
+ha-sync configure	change
+ha sync gate-beat	change
+ha-sync gate-beat	change
+ha sync maintenance	change
+ha-sync maintenance	change
+ha sync make-key	change
+ha-sync make-key	change
+ha sync peer	change
+ha-sync peer	change
+ha sync push	change
+ha-sync push	change
+ha sync push-now	change
+ha-sync push-now	change
+ha sync standby	change
+ha-sync standby	change
+ha sync status	read
+ha-sync status	read
+import opnsense	change
+import-opnsense	change
+import pfsense	change
+import-pfsense	change
+import uci	change
+import-uci	change
+import xml	change
+import-xml	change
+init	removed
+ipdb status	read
+ipdb update	change
+kea-ddns run	service
+kea-ddns show	read
+l2-nudge	service
+logs	read
+metrics bandwidth	read
+metrics health	read
+metrics traffic	read
+nic-identity pin	change
+nic-identity restore	change
+nic-identity status	read
+nic-identity unpin	change
+offload apply	change
+offload set	change
+offload show	read
+offload unset	change
 plugin keygen	change
 plugin pack	change
 plugin verify	read
-ap-wifi show	read
-ap-wifi export	read
-ap-wifi plan	read
-ap-wifi apply	change
-wifi ap show	read
-wifi ap export	read
-wifi ap plan	read
-wifi ap apply	change
-wifi channel run	service
-wifi channel recheck	change
-wifi channel status	read
-users list	read
-users reset-2fa	change
-users hash-password	read
-users add-local-account	change
-init	removed
+policy create	removed
+policy delete	removed
+policy list	removed
+policy show	removed
+relay host-config	change
+relay set	change
+relay show	read
+relay status	read
+services	read
 site create	removed
+site delete	removed
 site list	removed
 site show	removed
-site delete	removed
+status	read
 tunnel create	removed
+tunnel delete	removed
 tunnel list	removed
 tunnel show	removed
 tunnel start	removed
 tunnel stop	removed
-tunnel delete	removed
-policy create	removed
-policy list	removed
-policy show	removed
-policy delete	removed
-guest show	read
-guest status	read
-guest set	change
-guest enable	change
-guest disable	change
-guest open	change
-guest close	change
-guest new-password	change
-guest voucher	change
-guest vouchers	read
-guest voucher-delete	change
-cron list	read
-cron show	read
-cron status	read
-cron add	change
-cron remove	change
-cron enable	change
-cron disable	change
-kea-ddns run	service
-kea-ddns show	read
 udp-relay run	service
 udp-relay show	read
-edge run	service
-edge sync	change
-edge status	read
-ha sync status	read
-ha sync accept	change
-ha sync maintenance	change
-ha sync standby	change
-ha sync make-key	change
-ha sync peer	change
-ha sync push	change
-ha sync configure	change
-ha sync push-now	change
-ha fence run	service
-ha fence status	read
-ha fence notify-script	read
-ha fence withdraw-ra	change
-ha fence wan-quiet	change
-ha gate	service
-ha link	service
-ha identity render	read
-ha identity wan-watch	service
-ha identity wan-mac	change
-ha identity notify-script	read
-ha identity prepare	change
-ha identity announce	change
-ha identity ra-now	change
-ha identity calibrate	read
-ha identity run	service
-ha identity supervise	service
-ha-fence run	service
-ha-fence status	read
-ha-fence notify-script	read
-ha-fence withdraw-ra	change
-ha-fence wan-quiet	change
-ha-gate	service
-ha-link	service
-ha-identity render	read
-ha-identity wan-watch	service
-ha-identity wan-mac	change
-ha-identity notify-script	read
-ha-identity prepare	change
-ha-identity announce	change
-ha-identity ra-now	change
-ha-identity calibrate	read
-ha-identity run	service
-ha-identity supervise	service
-ha-sync status	read
-ha-sync accept	change
-ha-sync maintenance	change
-ha-sync standby	change
-ha-sync make-key	change
-ha-sync peer	change
-ha-sync push	change
-ha-sync configure	change
-ha-sync push-now	change
-cert list	read
-cert ca-create	change
-cert issue	change
-cert export	read
-cert revoke	change
-cert crl	read
-cert check	read
-bgp peer	change
-bgp status	read
-bgp routes	read
-web	service
-firewall apply	change
-firewall flush	change
-captive-portal serve	service
-status	read
-daemon	removed
-deploy	change
+update apply	change
+update auto confirm	change
+update auto ha	read
+update auto health	read
+update auto plan	read
+update auto recover	change
+update auto run	change
+update auto status	read
+update channel	read
+update check	read
+update configure	change
+update set	change
+update settings	read
+update-settings	read
+update status	read
+update tracks	read
+users add-local-account	change
+users hash-password	read
+users list	read
+users reset-2fa	change
 validate	read
-metrics traffic	read
-metrics health	read
-metrics bandwidth	read
+web	service
+wifi ap apply	change
+wifi ap export	read
+wifi ap plan	read
+wifi ap show	read
+wifi channel recheck	change
+wifi channel run	service
+wifi channel status	read
+wifi-chan recheck	change
+wifi-chan run	service
+wifi-chan status	read
+wifi-event	service
+ztp	service
