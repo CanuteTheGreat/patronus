@@ -372,7 +372,8 @@ if [ "$KPKG" = 1 ] && [ "$UPD" = 1 ] && [ -z "${MIGRATE_FROM:-}" ]; then   # (wi
     # --- the kernel package alone
     kserve kgood
     o=$(RT 'patronus-pkg update' 2>&1); rc=$?
-    [ $rc = 0 ] && pass "kernel_only: patronus-pkg update staged the kernel package (rc 0)" || { fail "kernel_only: update rc=$rc"; echo "$o" | tail -5 | sed 's/^/    | /'; }
+    [ $rc = 0 ] && pass "kernel_only: patronus-pkg update staged the kernel package (rc 0)" || { fail "kernel_only: update rc=$rc"; echo "$o" | tail -5 | sed 's/^/    | /'
+      note "diag: host $(curl -s -o /dev/null -w '%{http_code}' -m 10 http://127.0.0.1:$UPORT/k/Packages) ls $(ls "$W/uw/k" | tr '\n' ' ') log $(tail -3 "$W/uhttp.log" | tr '\n' '|'); guest: $(R "wget -q -T 15 -O - http://10.0.2.2:$UPORT/k/Packages 2>&1 | head -3; echo rc=\$?; wget -T 15 -O /dev/null http://10.0.2.2:$UPORT/k/Packages 2>&1 | tail -2" | tr '\n' '|')"; }
     R 'test -f /data/pkg/trial' && pass "kernel_only: the package trial is armed" || fail "kernel_only: no package trial"
     has_ "kernel_only: the table says it needs a restart of the router" "$(R 'patronus-pkg table')" "a restart of the router"
     has_ "kernel_only: nothing is active before the restart (installed list unchanged)" "$(R 'patronus-pkg list')" "sys-kernel/patronus-kernel-ax1800 1.0"
