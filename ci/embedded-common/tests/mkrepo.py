@@ -59,9 +59,11 @@ def main():
     it = iter(argv); cur = None
     for a in it:
         if a == "--pkg":
-            spec = next(it); p = spec.split(":"); cur = {"atom": p[0], "ver": p[1], "build": p[2] if len(p) > 2 else "1", "files": [], "meta": [], "links": [], "bins": []}; pkgs.append(cur)
+            spec = next(it); p = spec.split(":"); cur = {"atom": p[0], "ver": p[1], "build": p[2] if len(p) > 2 else "1", "files": [], "meta": [], "links": [], "bins": [], "rdepend": ""}; pkgs.append(cur)
         elif a in ("--file", "--meta", "--symlink", "--binfile"):
             k, v = next(it).split("=", 1); cur[{"--file": "files", "--meta": "meta", "--symlink": "links", "--binfile": "bins"}[a]].append((k, v))
+        elif a == "--rdepend":
+            cur["rdepend"] = next(it)
         elif a in G:
             v = next(it); setattr(args, G[a], int(v) if a == "--timestamp" else v)
         else:
@@ -123,7 +125,7 @@ def main():
         rel = "%s/%s/%s.gpkg.tar" % (cat, pn, pf)
         os.makedirs(os.path.join(out, cat, pn), exist_ok=True)
         open(os.path.join(out, rel), "wb").write(blob)
-        stanzas.append("CPV: %s/%s-%s\nBUILD_ID: %s\nPATH: %s\nSIZE: %d\nSHA1: %s\nRDEPEND: \nUSE: elibc_musl\n\n" % (cat, pn, p["ver"], p["build"], rel, len(blob), hashlib.sha1(blob).hexdigest()))
+        stanzas.append("CPV: %s/%s-%s\nBUILD_ID: %s\nPATH: %s\nSIZE: %d\nSHA1: %s\nRDEPEND: %s\nUSE: elibc_musl\n\n" % (cat, pn, p["ver"], p["build"], rel, len(blob), hashlib.sha1(blob).hexdigest(), p["rdepend"]))
     hdr = "ARCH: arm64\nCHOST: %s\nELIBC: %s\nPACKAGES: %d\nPROFILE: default/linux/arm64/23.0/musl\nTIMESTAMP: %d\nURI: https://example.invalid/lane\nVERSION: 0\n\n" % (args.chost, args.elibc, len(pkgs), args.timestamp)
     idx = (hdr + "".join(stanzas)).encode()
     open(os.path.join(out, "Packages"), "wb").write(idx)

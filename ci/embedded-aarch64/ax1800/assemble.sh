@@ -40,18 +40,23 @@ mkdir -p "$R"/{proc,sys,dev,tmp,run,data,mnt,root/.ssh,var/log,var/lib/patronus,
 install -m755 "$B/patronus-cli" "$R/usr/bin/patronus-cli"
 ln -sf patronus-cli "$R/usr/bin/patronus"
 ln -sf patronus-cli "$R/usr/bin/patronus-web"          # multi-call build
-# OpenWrt pieces for this exact kernel: kmods, their load order, Wi-Fi firmware (+ board data, regdb)
-S=$STOCK_ROOT; KV=$(ls "$S/lib/modules")
-cp -a "$S/lib/modules" "$R/lib/"; mkdir -p "$R/etc/modules.d"; cp -a "$S"/etc/modules.d/. "$R/etc/modules.d/"
+# Kernel + modules + the packages the updater keeps current come from the board's binhost lane (arm64-ax1800), not from files this script
+# picks itself: pkg-lane.py takes the signed lane (home binhost first, GitHub mirror second, as the device does), unpacks the closure of
+# the world list into the root and writes /etc/patronus/pkg/world, base-installed and contents/, so a fresh image and the lane agree on versions and
+# ABI. The FIT kernel goes to the kernel volume of the sysupgrade tar (not into the root squashfs). If the lane cannot be reached the build STOPS.
+# The OpenWrt Wi-Fi firmware and board data stay in the base (they are not packages; a unit's calibration data is made on the device).
+REPO=$(cd "$HERE/../../.." && pwd)
+S=$STOCK_ROOT
 cp -a "$S/lib/firmware" "$R/lib/"
-# netfilter kmods from the pinned OpenWrt packages of this exact kernel (the stock root has no nfnetlink_log, which the
-# firewall's NFLOG `log group` rules need); same release + kmods hash as the stock FIT
-sh "$HERE/fetch-kmods.sh" board "$R" "${KMOD_CACHE:-$OUT_DIR/.kmod-cache}"
-# Wi-Fi modules rebuilt from OpenWrt's own package with the airtime queue limit / airtime fairness patches for ath11k
-# (wifi-kmods/: build-kmods.sh, patches, pin; docs 12.20); WIFI_KMODS=stock keeps OpenWrt's unpatched ones
-sh "$HERE/wifi-kmods/fetch.sh" "$R" "${KMOD_CACHE:-$OUT_DIR/.kmod-cache}"
-{ /sbin/depmod -b "$R" "$KV" || depmod -b "$R" "$KV"; } 2>/dev/null || true
-[ -s "$R/lib/modules/$KV/modules.dep" ] || { echo "depmod failed (kmod's depmod is needed in the builder)"; exit 1; }
+FIT=$(mktemp "${TMPDIR:-/tmp}/ax1800-fit.XXXXXX")
+python3 -I "$HERE/../../embedded-common/pkg-lane.py" install --root "$R" --lane arm64-ax1800 --chost aarch64-unknown-linux-musl --key "$REPO/keys/ctg-binhost.asc" \
+  --world "sys-kernel/patronus-kernel-ax1800 net-wireless/hostapd" --cache "${LANE_CACHE:-$OUT_DIR/.lane-cache}" \
+  --extract-out "usr/share/patronus/kernel/ax1800.fit=$FIT" || { echo "assemble.sh: the lane arm64-ax1800 could not be used: no image without it"; exit 1; }
+KV=$(ls "$R/lib/modules"); [ -n "$KV" ] || { echo "assemble.sh: the lane's kernel package has no modules"; exit 1; }
+mkdir -p "$R/etc/modules.d"; cp -a "$R"/usr/share/patronus/kernel/modules.d/. "$R/etc/modules.d/"
+[ ! -d "$R/usr/share/patronus/kernel/modules-boot.d" ] || { mkdir -p "$R/etc/modules-boot.d"; cp -a "$R"/usr/share/patronus/kernel/modules-boot.d/. "$R/etc/modules-boot.d/"; }
+rm -rf "$R/usr/share/patronus/kernel"
+[ -s "$R/lib/modules/$KV/modules.dep" ] || { echo "assemble.sh: the lane's modules have no modules.dep"; exit 1; }
 for f in services protocols; do [ -e "$R/etc/$f" ] || cp "$S/etc/$f" "$R/etc/$f"; done
 # overlay (early boot, board glue, ath11k caldata, AP renderer, flash tool, Patronus config); examples stay out of the image
 cp -a "$HERE"/overlay/. "$R/"; rm -f "$R"/etc/patronus/*.example
@@ -177,7 +182,8 @@ mksquashfs "$R" "$OUTD/root.squashfs" -comp xz -b 256K -noappend -no-xattrs -all
 # OpenWrt sysupgrade tar: the stock FIT kernel (identical bytes) + our root + patronus-release + sha256 of both (what
 # patronus-flash checks), then fwtool metadata (what OpenWrt's `sysupgrade -T` checks)
 W=$(mktemp -d); D=$W/sysupgrade-$BOARD_DIR; mkdir -p "$D"
-tar xf "$STOCK_SYSUPGRADE" -C "$W" --wildcards '*/kernel' '*/CONTROL'
+tar xf "$STOCK_SYSUPGRADE" -C "$W" --wildcards '*/CONTROL'
+cp "$FIT" "$D/kernel"; rm -f "$FIT"   # the FIT of the lane's kernel package (the same bytes OpenWrt ships)
 [ "$(head -c4 "$D/kernel" | od -An -tx1 | tr -d ' ')" = d00dfeed ] || { echo "assemble.sh: the stock kernel is not a FIT"; exit 1; }
 cp "$OUTD/root.squashfs" "$D/root"; cp "$R/etc/patronus-release" "$D/patronus-release"
 (cd "$D" && sha256sum kernel root > patronus.sha256)
