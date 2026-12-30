@@ -126,7 +126,7 @@ eq "bad_signature: generation unchanged" "$(gens)" 0
 
 # full disk: leave ~1 MiB free on /data
 serve good11
-R 'f=$(df -k /data | awk "NR==2{print \$4}"); dd if=/dev/zero of=/data/fill.bin bs=1k count=$((f - 1024)) 2>/dev/null; sync' >/dev/null 2>&1
+R 'f=$(df -k /data | awk "NR==2{print \$4}"); fallocate -l $((f - 1024))k /data/fill.bin 2>/dev/null || dd if=/dev/zero of=/data/fill.bin bs=1k count=$((f - 1024)) 2>/dev/null; sync' >/dev/null 2>&1
 out=$(R 'patronus-pkg update' 2>&1); rc=$?
 [ $rc -ne 0 ] && pass "disk_full: refused (rc $rc)" || fail "disk_full: update succeeded"
 has "disk_full: says why" "$out" "not enough room"
