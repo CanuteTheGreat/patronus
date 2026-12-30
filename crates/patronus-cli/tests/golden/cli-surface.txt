@@ -5521,14 +5521,13 @@ Examples:
 === patronus ha fence run hidden=false aliases=[]
 Run the controller (the service does this)
 
-Run the controller (service): egress gates, resume watchdog, peer sync,
-WAN/service control
+Removed: the v1 controller; HA v2 runs the WAN gate
 
 Usage: patronus ha fence run [OPTIONS]
 
 Options:
       --conf <CONF>
-          Configuration file of the controller
+          Configuration file of the removed controller
           
           [default: /etc/patronus/ha-fence.conf]
 
@@ -5618,9 +5617,6 @@ Examples:
 === patronus ha fence wan-quiet hidden=false aliases=[]
 Listen on the WAN; exit 0 when the master is quiet
 
-Independent WAN-quiet probe for the `quiet_probe` hook: listen only, exit 0 when
-the shared MAC is silent
-
 Usage: patronus ha fence wan-quiet [OPTIONS] --dev <DEV> --mac <MAC>
 
 Options:
@@ -5634,7 +5630,7 @@ Options:
           listening window; must exceed the longest gap between the upstream
           router's advertisements
           
-          [default: 5000]
+          [default: 1500]
 
   -h, --help
           Show the help (-h is the short form)
@@ -6383,14 +6379,13 @@ Examples:
 === patronus ha-fence run hidden=false aliases=[]
 Run the controller (the service does this)
 
-Run the controller (service): egress gates, resume watchdog, peer sync,
-WAN/service control
+Removed: the v1 controller; HA v2 runs the WAN gate
 
 Usage: patronus ha-fence run [OPTIONS]
 
 Options:
       --conf <CONF>
-          Configuration file of the controller
+          Configuration file of the removed controller
           
           [default: /etc/patronus/ha-fence.conf]
 
@@ -6480,9 +6475,6 @@ Examples:
 === patronus ha-fence wan-quiet hidden=false aliases=[]
 Listen on the WAN; exit 0 when the master is quiet
 
-Independent WAN-quiet probe for the `quiet_probe` hook: listen only, exit 0 when
-the shared MAC is silent
-
 Usage: patronus ha-fence wan-quiet [OPTIONS] --dev <DEV> --mac <MAC>
 
 Options:
@@ -6496,7 +6488,7 @@ Options:
           listening window; must exceed the longest gap between the upstream
           router's advertisements
           
-          [default: 5000]
+          [default: 1500]
 
   -h, --help
           Show the help (-h is the short form)

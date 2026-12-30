@@ -507,7 +507,6 @@ src_install() {
 		systemd_dounit "${FILESDIR}/patronus-nic-names.service"
 		# root apply broker (lanes C, D) + per-interface DHCP client / pppd
 		systemd_dounit "${FILESDIR}/patronus-applyd.service"
-		use ha && systemd_dounit "${FILESDIR}/patronus-ha-fence.service"
 		use ha && systemd_dounit "${FILESDIR}/patronus-ha-identity.service"
 		use ha && systemd_dounit "${FILESDIR}/patronus-ha-gate.service"
 		use ha && systemd_dounit "${FILESDIR}/patronus-ha-link.service"
@@ -534,7 +533,6 @@ src_install() {
 		newinitd "${FILESDIR}/patronus-firewall.initd" patronus-firewall
 		newinitd "${FILESDIR}/patronus-nic-names.initd" patronus-nic-names
 		newinitd "${FILESDIR}/patronus-applyd.initd" patronus-applyd
-		use ha && newinitd "${FILESDIR}/patronus-ha-fence.initd" patronus-ha-fence
 		use ha && newinitd "${FILESDIR}/patronus-ha-identity.initd" patronus-ha-identity
 		use ha && newinitd "${FILESDIR}/patronus-ha-gate.initd" patronus-ha-gate
 		use ha && newinitd "${FILESDIR}/patronus-ha-link.initd" patronus-ha-link

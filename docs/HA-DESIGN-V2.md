@@ -95,3 +95,15 @@ Namespace bench, 20 runs per cell, collision-stagger gate, one-way kill of the m
 | 300 ms | 1.04 / 1.90 / 1.95 s | n/a | n/a | none up to 800 ms |
 
 The default is 100 ms (`ha.advert_ms` overrides). In 30-minute idle windows with a CPU quota of 50 % and 20 % and busy loops on the same CPUs there were 0 role changes at every advert. A false takeover is safe (the gate keeps one owner) but costs clients about a second. These numbers come from an emulated slow target (cgroup quota), not embedded hardware.
+
+## The v1 fence controller is removed (Dec 30, brief item 4)
+
+Gone: `ha_fence_ctl.rs` (the controller), `ha_wan_quiet.rs` (its quiet probe), the `patronus-ha-fence` init script and service unit with
+their PRIVILEGES entries, the controller start and the site-file rendering in the v1 applier, the fence branches of the standby and
+interface planning. `patronus ha fence run` and `wan-quiet` still parse and answer with what to do. Kept: `ha_fence.rs` (the `Phase`,
+`State` and `Watchdog` types the v2 gate is built on) and `ha fence withdraw-ra`.
+
+A member that still has `/etc/patronus/ha-fence.site` and no `ha.v2` is refused by the v1 applier with the way (`patronus ha-sync
+migrate-v2`); the package update runs that step itself (docs/HA-MAINTENANCE.md, "Moving a pair from the v1 fence controller to HA v2").
+The `HA_MODE=v1` path of the bench lab (`ci/habench/lab`) needs the previous package.
+`ha sync maintenance` no longer asks the v1 controller whether the peer is ready to take the WAN.

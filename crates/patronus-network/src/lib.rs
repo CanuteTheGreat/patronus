@@ -124,8 +124,6 @@ pub mod ha_dhcp_sync;
 #[cfg(feature = "ha")]
 pub mod ha_fence;
 #[cfg(feature = "ha")]
-pub mod ha_fence_ctl;
-#[cfg(feature = "ha")]
 pub mod ha_gate;
 #[cfg(feature = "ha")]
 pub mod ha_gate_nl;
@@ -148,11 +146,10 @@ pub mod ha_standby;
 pub mod ha_sync;
 #[cfg(feature = "ha")]
 pub mod ha_migrate;
+#[cfg(feature = "ha")]
 pub mod ha_v2;
 #[cfg(feature = "ha")]
 pub mod ha_wan;
-#[cfg(feature = "ha")]
-pub mod ha_wan_quiet;
 #[cfg(feature = "ha")]
 pub mod ha_wanwatch;
 

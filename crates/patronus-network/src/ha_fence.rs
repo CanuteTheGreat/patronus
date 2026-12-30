@@ -1,5 +1,8 @@
 //! HA WAN self-fencing: a superseded member must never take the shared WAN back.
 //!
+//! The v1 controller that used this module is removed (brief item 4); the types and the decision core stay because the v2 WAN gate
+//! (`ha_gate`, `ha_gate_run`) is built on them: [`Phase`], [`State`], [`Watchdog`].
+//!
 //! The pair shares one WAN MAC and one DHCP lease, so exactly one member may have the uplink up.
 //! This module is the decision core (pure, unit tested) plus the nftables egress gate it renders:
 //!
