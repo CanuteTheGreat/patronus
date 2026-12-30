@@ -256,6 +256,24 @@ async fn emergency_lockdown(bootstrap: Option<&Path>) -> String {
     }
 }
 
+/// The phases to apply after a boot revert. The revert just changed the stored configuration
+/// (it may differ in every phase, the firewall above all), and it also cleared the pending state,
+/// so nobody else will apply it: the independent timer in applyd finds nothing left to revert.
+/// A pass that was asked for only some phases (the boot's second pass, `patronus-services`:
+/// interfaces, routes, services, after the network is up) therefore applies all of them. Without
+/// this a trial that was still counting down at the first boot pass and over at the second was
+/// cleared by the second with the firewall still holding the trial's rules (the lockout stayed;
+/// CI run 68585, power cut while a change is on trial).
+pub fn phases_after_revert(asked: Option<Vec<Phase>>) -> Option<Vec<Phase>> {
+    if asked.is_some() {
+        println!(
+            "{} the revert changed the whole configuration: applying every phase, not only the asked ones",
+            "!".yellow()
+        );
+    }
+    None
+}
+
 pub async fn run(opts: ApplyOptions) -> anyhow::Result<()> {
     let store = match open_store(opts.db.as_deref()).await {
         Ok(s) => s,
@@ -272,18 +290,21 @@ pub async fn run(opts: ApplyOptions) -> anyhow::Result<()> {
         }
     };
     let reg = registry();
-    let phases = opts.phases.clone();
+    let mut phases = opts.phases.clone();
 
     // A commit-confirmed change whose deadline passed while the box was down
     // must not come back: put the previous generation in the store first.
     if !opts.dry_run {
         match patronus_config::generations::resolve_pending_at_boot(&store).await {
-            Ok(patronus_config::generations::BootPending::Reverted(p)) => println!(
-                "{} the change in generation {} was not confirmed before its deadline: booting generation {} again",
-                "!".yellow(),
-                p.generation,
-                p.previous
-            ),
+            Ok(patronus_config::generations::BootPending::Reverted(p)) => {
+                println!(
+                    "{} the change in generation {} was not confirmed before its deadline: booting generation {} again",
+                    "!".yellow(),
+                    p.generation,
+                    p.previous
+                );
+                phases = phases_after_revert(phases);
+            }
             Ok(patronus_config::generations::BootPending::Resumed(p)) => println!(
                 "{} generation {} is still on trial: {}s until it reverts unless confirmed",
                 "•".cyan(),
@@ -640,5 +661,16 @@ mod tests {
         );
         assert!(parse_phases(&["bogus".into()]).is_err());
         assert_eq!(parse_phases(&[]).unwrap(), None);
+    }
+
+    /// A boot pass that was asked for some phases only must apply every phase after it reverted a
+    /// commit-confirmed change that was still on trial at the pass before (the services pass of
+    /// the boot clears the trial itself; nobody else puts the firewall back).
+    #[test]
+    fn a_boot_revert_applies_every_phase() {
+        let services_pass = Some(vec![Phase::Interfaces, Phase::Routes, Phase::Services]);
+        assert_eq!(phases_after_revert(services_pass), None);
+        assert_eq!(phases_after_revert(None), None);
+        assert_eq!(phases_after_revert(Some(vec![Phase::Firewall])), None);
     }
 }
