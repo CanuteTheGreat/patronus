@@ -137,8 +137,11 @@ fn fs_module(fstype: &str) -> Option<&'static str> {
     }
 }
 
+/// `$1` = initramfs, `$2` = module name. rc 0: listed, 1: not in it, 127: no lsinitrd (not checked).
+const INITRD_HAS: &str = r#"command -v lsinitrd >/dev/null 2>&1 || exit 127; lsinitrd "$1" 2>/dev/null | grep -Eq "(^|[ /])$2\.ko(\.[a-z0-9]+)?\$""#;
+
 /// What is wrong with the kernel `k` (empty = startable). `lsinitrd` output is used when the program exists.
-pub fn problems(paths: &Paths, runner: &dyn Runner, k: &Installed) -> Vec<String> {
+pub fn problems(paths: &Paths, runner: &dyn Runner, k: &Installed, deep: bool) -> Vec<String> {
     let r = &k.release;
     let mut v = Vec::new();
     let boot = &paths.boot;
@@ -154,7 +157,12 @@ pub fn problems(paths: &Paths, runner: &dyn Runner, k: &Installed) -> Vec<String
         v.push(format!("/boot/initramfs-{r}.img is missing"));
     } else {
         let mounts = std::fs::read_to_string(&paths.mounts).unwrap_or_default();
-        if let Some(m) = root_fstype(&mounts).as_deref().and_then(fs_module) {
+        // reading the whole initramfs takes a minute on a small router: only for a kernel that has not been started yet
+        if let Some(m) = root_fstype(&mounts)
+            .as_deref()
+            .and_then(fs_module)
+            .filter(|_| deep)
+        {
             // a module of the kernel: the initramfs must carry it. zfs is never built in: without its module for this kernel
             // the root pool cannot be imported.
             let built_in = m != "zfs" && !has_module(&moddir, m);
@@ -163,11 +171,12 @@ pub fn problems(paths: &Paths, runner: &dyn Runner, k: &Installed) -> Vec<String
                     "kernel {r} has no zfs module (the root file system is ZFS)"
                 ));
             } else if !built_in {
+                // the listing has thousands of lines and the runner keeps the last 400: grep inside the shell
                 let o = runner.run(
-                    &["lsinitrd", &initrd.to_string_lossy()],
+                    &["sh", "-c", INITRD_HAS, "sh", &initrd.to_string_lossy(), m],
                     &RunOpts::default(),
                 );
-                if o.rc != 127 && !listing_has_module(&o.text, m) {
+                if o.rc == 1 {
                     v.push(format!(
                         "the initramfs of {r} lacks the {m} module of the root file system"
                     ));
@@ -179,19 +188,12 @@ pub fn problems(paths: &Paths, runner: &dyn Runner, k: &Installed) -> Vec<String
     let cfg = boot.join("grub/grub.cfg");
     if cfg.exists() {
         let t = std::fs::read_to_string(&cfg).unwrap_or_default();
-        if !t.contains(&format!("vmlinuz-{r}")) {
+        // grub-mkconfig names the file (vmlinuz-R), the boot-environment menu of a ZFS install names the kernel ("[kernel R]")
+        if !t.contains(r.as_str()) {
             v.push(format!("the boot menu has no entry for {r}"));
         }
     }
     v
-}
-
-fn listing_has_module(listing: &str, m: &str) -> bool {
-    listing.lines().any(|l| {
-        let f = l.split_whitespace().last().unwrap_or("");
-        let base = f.rsplit('/').next().unwrap_or("");
-        base == format!("{m}.ko") || base.starts_with(&format!("{m}.ko."))
-    })
 }
 
 /// The outcome of a check or repair, in words the operator reads.
@@ -267,9 +269,10 @@ pub fn check(paths: &Paths, runner: &dyn Runner) -> Kernel {
     let Some(k) = newest_installed(paths) else {
         return Kernel::None;
     };
-    let p = problems(paths, runner, &k);
+    let running = running_release(paths);
+    let p = problems(paths, runner, &k, k.release != running);
     if p.is_empty() {
-        classify(&k, &running_release(paths), false)
+        classify(&k, &running, false)
     } else {
         Kernel::NotStartable {
             release: k.release,
@@ -290,7 +293,7 @@ pub fn repair(
         return Kernel::None;
     };
     let running = running_release(paths);
-    let mut p = problems(paths, runner, &k);
+    let mut p = problems(paths, runner, &k, k.release != running);
     if p.is_empty() {
         return classify(&k, &running, false);
     }
@@ -311,28 +314,25 @@ pub fn repair(
     ));
     // the plan may have installed a newer kernel than the one that failed
     let k = newest_installed(paths).unwrap_or(k);
-    p = problems(paths, runner, &k);
+    p = problems(paths, runner, &k, k.release != running);
     if p.iter().any(|x| !x.starts_with("the boot menu")) {
         // 2. the install hooks again
         let o = runner.run(&["emerge", "--config", &k.atom], &RunOpts::default());
         say(&format!("emerge --config {}: rc {}", k.atom, o.rc));
-        p = problems(paths, runner, &k);
+        p = problems(paths, runner, &k, k.release != running);
     }
     if !p.is_empty() && p.iter().all(|x| x.starts_with("the boot menu")) {
         // 3. only the menu is missing: the entry hook rewrites grub.cfg
-        let hook = paths
-            .root
-            .join("etc/kernel/postinst.d/91-patronus-boot-entry");
-        if hook.exists() {
+        if let Some(hook) = menu_hook(paths) {
             let o = runner.run(&[&hook.to_string_lossy(), &k.release], &RunOpts::default());
-            say(&format!("boot entry hook for {}: rc {}", k.release, o.rc));
-            p = problems(paths, runner, &k);
+            say(&format!("boot menu hook for {}: rc {}", k.release, o.rc));
+            p = problems(paths, runner, &k, k.release != running);
         }
     }
     if p.is_empty() {
         classify(&k, &running, true)
     } else {
-        quarantine(paths, runner, &k, say);
+        quarantine(paths, runner, &k, &running, say);
         Kernel::NotStartable {
             release: k.release,
             problems: p,
@@ -344,8 +344,30 @@ pub fn repair(
 /// initramfs lacks the root file system's module panics at boot and GRUB never falls back from that. Its image and initramfs are
 /// renamed (`*.not-startable`), the boot menu is rewritten without it, and the next run tries the repair again from the start
 /// (`emerge --config` recreates the files).
-fn quarantine(paths: &Paths, runner: &dyn Runner, k: &Installed, say: &dyn Fn(&str)) {
+fn quarantine(
+    paths: &Paths,
+    runner: &dyn Runner,
+    k: &Installed,
+    running: &str,
+    say: &dyn Fn(&str),
+) {
     let r = &k.release;
+    // never the kernel that is running, never when no other kernel image is left to start, and not on a ZFS boot-environment
+    // install: there a new kernel is a one-shot trial and becomes the default only after the boot marked it good
+    let other_image = std::fs::read_dir(&paths.boot)
+        .map(|d| {
+            d.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.starts_with("vmlinuz-")
+                    && n != format!("vmlinuz-{r}")
+                    && !n.ends_with(".old")
+                    && !n.ends_with(".not-startable")
+            })
+        })
+        .unwrap_or(false);
+    if r == running || !other_image || is_boot_environment(paths) {
+        return;
+    }
     let mut moved = false;
     for f in [format!("vmlinuz-{r}"), format!("initramfs-{r}.img")] {
         let from = paths.boot.join(&f);
@@ -359,14 +381,31 @@ fn quarantine(paths: &Paths, runner: &dyn Runner, k: &Installed, say: &dyn Fn(&s
         say(&format!(
             "kernel {r} is kept out of the boot menu until it is startable"
         ));
-        let hook = paths
-            .root
-            .join("etc/kernel/postinst.d/91-patronus-boot-entry");
-        if hook.exists() {
+        if let Some(hook) = menu_hook(paths) {
             let o = runner.run(&[&hook.to_string_lossy(), r], &RunOpts::default());
             say(&format!("boot menu rewritten without it: rc {}", o.rc));
         }
     }
+}
+
+/// A ZFS boot-environment install (`patronus-be`): its tooling owns the menu and boots a new kernel once as a trial.
+fn is_boot_environment(paths: &Paths) -> bool {
+    paths.root.join("etc/horcrux/be.conf").exists()
+        || paths
+            .root
+            .join("etc/kernel/postinst.d/90-horcrux-be")
+            .exists()
+}
+
+/// The hook that rewrites the boot menu for a kernel version: the boot-environment hook on a ZFS install, ours otherwise.
+fn menu_hook(paths: &Paths) -> Option<std::path::PathBuf> {
+    let d = paths.root.join("etc/kernel/postinst.d");
+    let h = if is_boot_environment(paths) {
+        d.join("90-horcrux-be")
+    } else {
+        d.join("91-patronus-boot-entry")
+    };
+    h.exists().then_some(h)
 }
 
 // ------------------------------------------------------------------------------------ skipped updates
@@ -467,9 +506,16 @@ mod tests {
         fn run(&self, a: &[&str], _o: &RunOpts) -> Out {
             self.calls.lock().unwrap().push(a.join(" "));
             match a[0] {
-                "lsinitrd" => Out {
-                    rc: 0,
-                    text: self.lsinitrd.clone(),
+                // the initramfs probe: empty listing = no lsinitrd (127), else whether the module is in it
+                "sh" if a.len() == 6 => Out {
+                    rc: if self.lsinitrd.is_empty() {
+                        127
+                    } else if self.lsinitrd.contains(&format!("{}.ko", a[5])) {
+                        0
+                    } else {
+                        1
+                    },
+                    text: String::new(),
                 },
                 _ => Out {
                     rc: 0,
@@ -597,7 +643,7 @@ mod tests {
         make_complete(&p, None);
         let f = Fake {
             calls: Mutex::new(vec![]),
-            lsinitrd: String::new(),
+            lsinitrd: "usr/bin/dracut\n".into(),
         };
         assert!(matches!(check(&p, &f), Kernel::NeedsRestart { .. }));
         // xfs as a module: the initramfs must hold it
@@ -629,7 +675,7 @@ mod tests {
         struct Sys;
         impl Runner for Sys {
             fn run(&self, a: &[&str], _o: &RunOpts) -> Out {
-                if a[0] == "lsinitrd" {
+                if a[0] == "sh" && a.len() == 6 {
                     return Out {
                         rc: 127,
                         text: String::new(),
@@ -671,13 +717,44 @@ mod tests {
             calls: Mutex::new(vec![]),
             lsinitrd: "usr/bin/dracut\n".into(),
         };
-        let k = repair(&p, &f, &|| Out::default(), &|_| {});
-        assert!(k.is_problem(), "{k:?}");
         let r = "6.18.71-p1-gentoo-dist-bin";
+        // the only image there is: never taken away (the machine would have nothing to start)
+        let k = repair(&p, &f, &Out::default, &|_| {});
+        assert!(k.is_problem(), "{k:?}");
+        assert!(p.boot.join(format!("vmlinuz-{r}")).exists());
+        // an older kernel is there to start: the bad one goes out of the menu
+        std::fs::write(p.boot.join("vmlinuz-6.18.65-gentoo-dist-bin"), "old").unwrap();
+        let k = repair(&p, &f, &Out::default, &|_| {});
+        assert!(k.is_problem(), "{k:?}");
         assert!(!p.boot.join(format!("vmlinuz-{r}")).exists());
         assert!(p.boot.join(format!("vmlinuz-{r}.not-startable")).exists());
+        assert!(p.boot.join("vmlinuz-6.18.65-gentoo-dist-bin").exists());
         // the next check sees the files missing again (so the repair starts from the beginning)
         assert!(check(&p, &f).is_problem());
+    }
+
+    #[test]
+    fn the_running_kernel_and_a_boot_environment_kernel_are_never_moved() {
+        let d = tempfile::tempdir().unwrap();
+        let p = setup(d.path(), "zfs");
+        make_complete(&p, Some("zfs"));
+        std::fs::write(p.boot.join("vmlinuz-6.18.65-gentoo-dist-bin"), "old").unwrap();
+        let f = Fake {
+            calls: Mutex::new(vec![]),
+            lsinitrd: "usr/bin/dracut\n".into(),
+        };
+        let r = "6.18.71-p1-gentoo-dist-bin";
+        // ZFS boot environments: the new kernel is a one-shot trial, nothing to take out of the menu
+        std::fs::create_dir_all(p.root.join("etc/horcrux")).unwrap();
+        std::fs::write(p.root.join("etc/horcrux/be.conf"), "").unwrap();
+        assert!(repair(&p, &f, &Out::default, &|_| {}).is_problem());
+        assert!(p.boot.join(format!("vmlinuz-{r}")).exists());
+        std::fs::remove_file(p.root.join("etc/horcrux/be.conf")).unwrap();
+        // it is the running kernel
+        std::fs::write(p.proc.join("sys/kernel/osrelease"), format!("{r}\n")).unwrap();
+        std::fs::remove_file(p.boot.join(format!("initramfs-{r}.img"))).unwrap();
+        assert!(repair(&p, &f, &Out::default, &|_| {}).is_problem());
+        assert!(p.boot.join(format!("vmlinuz-{r}")).exists());
     }
 
     #[test]

@@ -73,7 +73,14 @@ def define(args):
                "grep -qx sys-fs/zfs /var/lib/portage/world || echo sys-fs/zfs >> /var/lib/portage/world")
             m.note("unmerged", True, sh("ls /boot; qlist -Iv sys-fs/zfs sys-kernel/gentoo-kernel-bin | tr '\\n' ' '"))
         sh("mv /usr/bin/patronus-cli /usr/bin/patronus-cli.image")   # a running binary cannot be written over
-        n.put_file(args["cli"], "/usr/bin/patronus-cli", mode="755")
+        _push(n, args["cli"], "/usr/bin/patronus-cli")
+        if flow == "hold":     # lab: keep the installed VM for hand work; ssh port in <out>/hold.port, stop by creating <out>/hold.stop
+            import time
+            out = os.path.dirname(os.path.dirname(key)) if False else args.get("holddir", "/tmp")
+            open(os.path.join(out, "hold.port"), "w").write(f"{n.ssh.port} {key}\n")
+            while not os.path.exists(os.path.join(out, "hold.stop")):
+                time.sleep(5)
+            return
         m.check("the-new-patronus-cli-answers-post-update", n.execute("patronus-cli autoupdate post-update --help")[0] == 0, "")
         m.note("check-before", True, n.execute("patronus-cli autoupdate post-update --check")[1].strip())
 
@@ -124,6 +131,15 @@ def define(args):
 
     return Test(f"kernel-update-{fs}-{flow}-{state}", nodes=[node], run=run, timeout=3 * 3600,
                 description="old marks + kernel update on an installed system, restart into the new kernel")
+
+
+def _push(n, local, remote):
+    """A big file through the ssh channel (put_file sends it through the shell in 2 kB pieces)."""
+    import shlex
+    import subprocess
+    with open(local, "rb") as f:
+        r = subprocess.run(n.ssh._base() + ["sh", "-c", shlex.quote(f"cat > {remote} && chmod 755 {remote}")], stdin=f, capture_output=True, timeout=900)
+    assert r.returncode == 0, r.stderr
 
 
 def _tmp(text):
