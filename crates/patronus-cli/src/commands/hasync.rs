@@ -478,6 +478,7 @@ pub async fn run(action: HaSyncCommands, db: Option<PathBuf>) -> anyhow::Result<
             {
                 None => println!("HA v2 migration: nothing to do"),
                 Some(p) => {
+                    let p = p.with_vips(&store).await.map_err(e)?;
                     for n in &p.notes {
                         println!("{n}");
                     }

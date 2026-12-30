@@ -9,9 +9,15 @@
 //! * `migrate-v2 --revert` puts the keys back (and sets `ha.v2=0`, so no later update migrates again) and is refused once v2 has been applied on this member (`ha.v2.used_at` is written by
 //!   the v2 applier the first time it applies): after that the new way is the way, and the way back is the previous package;
 //! * it does nothing when `ha.v2` is already set (on or off): somebody decided, the migration never decides twice;
+//! * a v1 pair keeps one VRID per address family (the old failover's virtual-router link-local belongs to the IPv6 one); v2 has ONE
+//!   shared identity (one interface, one VRID) and refuses anything else, which left a migrated pair without an owner. The migration
+//!   therefore puts every enabled carp virtual IP on the VRID of the first IPv4 one (the old VRIDs are saved under
+//!   `ha.v1_backup.vips` and put back by `--revert`); virtual IPs on different interfaces cannot be unified by a program: that is an error
+//!   which changes nothing, naming them;
 //! * anything it cannot derive (no peer node name, a node name that is not this host's) is an error that changes nothing, so the
 //!   member keeps running v1 and the message says which key to set by hand.
 
+use crate::ha::{self, Vip};
 use crate::lan;
 use patronus_config::store::ConfigStore;
 use patronus_core::{Error, Result};
@@ -21,12 +27,54 @@ pub const SITE_FILE: &str = "/etc/patronus/ha-fence.site";
 pub const PEER_STATUS: &str = "/run/patronus/ha-peer";
 const BACKUP: &str = "ha.v1_backup.";
 const TOUCHED: &str = "ha.v1_backup.keys";
+const VIP_BACKUP: &str = "ha.v1_backup.vips";
 pub const USED_AT: &str = "ha.v2.used_at";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
     pub set: BTreeMap<String, String>,
     pub notes: Vec<String>,
+    /// virtual IPs whose VRID changes: (id, name, old, new); filled by `with_vips`
+    pub vips: Vec<(i64, String, u8, u8)>,
+}
+
+/// Pure. The VRID changes that give a pair one shared identity (see the module text). Err: the virtual IPs sit on different interfaces.
+pub fn vip_unify(vips: &[Vip]) -> Result<Vec<(i64, String, u8, u8)>> {
+    let mut carp: Vec<&Vip> = vips
+        .iter()
+        .filter(|v| v.enabled && v.mode == "carp")
+        .collect();
+    carp.sort_by(|a, b| a.name.cmp(&b.name));
+    let Some(first) = carp.first() else {
+        return Ok(vec![]);
+    };
+    if let Some(o) = carp.iter().find(|v| v.interface != first.interface) {
+        return Err(Error::Config(format!(
+            "virtual IPs {:?} ({}) and {:?} ({}) are on different interfaces: HA v2 needs one interface with one VRID; move them to one interface first",
+            first.name, first.interface, o.name, o.interface
+        )));
+    }
+    let is_v4 = |v: &Vip| !v.address.contains(':');
+    let target = carp.iter().find(|v| is_v4(v)).unwrap_or(first).vrid;
+    Ok(carp
+        .iter()
+        .filter(|v| v.vrid != target)
+        .map(|v| (v.id, v.name.clone(), v.vrid, target))
+        .collect())
+}
+
+impl Plan {
+    /// Add the virtual IP unification (reads the store's virtual IPs).
+    pub async fn with_vips(mut self, store: &ConfigStore) -> Result<Plan> {
+        let changes = vip_unify(&ha::list_vips(store).await?)?;
+        for (_, n, o, t) in &changes {
+            self.notes.push(format!(
+                "virtual IP {n}: VRID {o} -> {t} (one shared identity)"
+            ));
+        }
+        self.vips = changes;
+        Ok(self)
+    }
 }
 
 fn kv_lines(text: &str, sep: Option<char>) -> BTreeMap<String, String> {
@@ -108,7 +156,11 @@ pub fn plan(
             notes.push("WAN gate derived from the fence site file and the peer status".into());
         }
     }
-    Ok(Some(Plan { set, notes }))
+    Ok(Some(Plan {
+        set,
+        notes,
+        vips: vec![],
+    }))
 }
 
 /// Write the plan and the backup of what it replaces. Returns the keys written.
@@ -123,7 +175,28 @@ pub async fn apply(store: &ConfigStore, p: &Plan) -> Result<Vec<String>> {
         lan::set_setting(store, k, v).await?;
     }
     lan::set_setting(store, TOUCHED, &touched.join(",")).await?;
+    if !p.vips.is_empty() {
+        let saved: Vec<String> = p
+            .vips
+            .iter()
+            .map(|(i, _, o, _)| format!("{i}:{o}"))
+            .collect();
+        lan::set_setting(store, VIP_BACKUP, &saved.join(",")).await?;
+        for (id, _, _, new) in &p.vips {
+            set_vrid(store, *id, *new).await?;
+        }
+    }
     Ok(touched)
+}
+
+async fn set_vrid(store: &ConfigStore, id: i64, vrid: u8) -> Result<()> {
+    sqlx::query("UPDATE ha_vips SET vrid = ? WHERE id = ?")
+        .bind(vrid as i64)
+        .bind(id)
+        .execute(store.pool()?)
+        .await
+        .map_err(|e| Error::Config(format!("set the VRID of virtual IP {id}: {e}")))?;
+    Ok(())
 }
 
 /// Put the keys back as they were. Refused once v2 has been applied on this member.
@@ -148,6 +221,16 @@ pub async fn revert(store: &ConfigStore) -> Result<Vec<String>> {
         back.push(k.to_string());
     }
     lan::delete_setting(store, TOUCHED).await?;
+    if let Some(v) = cur.get(VIP_BACKUP) {
+        for it in v.split(',').filter(|x| !x.is_empty()) {
+            if let Some((id, old)) = it.split_once(':') {
+                if let (Ok(id), Ok(old)) = (id.parse::<i64>(), old.parse::<u8>()) {
+                    set_vrid(store, id, old).await?;
+                }
+            }
+        }
+        lan::delete_setting(store, VIP_BACKUP).await?;
+    }
     // decided: the next update does not migrate this member again behind the administrator's back
     lan::set_setting(store, "ha.v2", "0").await?;
     Ok(back)
@@ -333,5 +416,87 @@ mod tests {
             lan::get_setting(&s, "ha.v2").await.unwrap().as_deref(),
             Some("1")
         );
+    }
+
+    fn vip(id: i64, name: &str, addr: &str, vrid: u8, iface: &str) -> Vip {
+        Vip {
+            id,
+            name: name.into(),
+            interface: iface.into(),
+            address: addr.into(),
+            vrid,
+            mode: "carp".into(),
+            enabled: true,
+            description: None,
+        }
+    }
+
+    #[test]
+    fn a_v1_pair_with_one_vrid_per_family_gets_one_identity() {
+        let v = vec![
+            vip(1, "gateway4", "10.0.0.1/24", 51, "@lan"),
+            vip(2, "gateway6", "fda7::1/64", 52, "@lan"),
+        ];
+        assert_eq!(
+            vip_unify(&v).unwrap(),
+            vec![(2, "gateway6".to_string(), 52, 51)]
+        );
+        // already one identity: nothing
+        let ok = vec![
+            vip(1, "gateway4", "10.0.0.1/24", 51, "@lan"),
+            vip(2, "gateway6", "fda7::1/64", 51, "@lan"),
+        ];
+        assert!(vip_unify(&ok).unwrap().is_empty());
+        // different interfaces cannot be unified by a program: refused, naming both
+        let bad = vec![
+            vip(1, "gateway4", "10.0.0.1/24", 51, "@lan"),
+            vip(2, "gateway6", "fda7::1/64", 52, "@wan"),
+        ];
+        let e = vip_unify(&bad).unwrap_err().to_string();
+        assert!(
+            e.contains("different interfaces") && e.contains("gateway6"),
+            "{e}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_unified_vrids_are_what_v2_accepts_and_the_way_back_restores_them() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        lan::set_setting(&s, "ha.enabled", "1").await.unwrap();
+        for (n, a, r) in [
+            ("gateway4", "10.0.0.1/24", 51u8),
+            ("gateway6", "fda7::1/64", 52u8),
+        ] {
+            ha::save_vip(
+                &s,
+                None,
+                &ha::VipInput {
+                    name: Some(n.into()),
+                    interface: Some("@lan".into()),
+                    address: Some(a.into()),
+                    vrid: Some(r),
+                    mode: Some("carp".into()),
+                    enabled: Some(true),
+                    description: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let kvs = lan::settings_with_prefix(&s, "ha.").await.unwrap();
+        let p = plan(&kvs, None, None, None, "alpha")
+            .unwrap()
+            .unwrap()
+            .with_vips(&s)
+            .await
+            .unwrap();
+        assert_eq!(p.vips.len(), 1);
+        apply(&s, &p).await.unwrap();
+        let after = ha::list_vips(&s).await.unwrap();
+        assert!(after.iter().all(|v| v.vrid == 51), "{after:?}");
+        revert(&s).await.unwrap();
+        let back = ha::list_vips(&s).await.unwrap();
+        assert_eq!(back.iter().find(|v| v.name == "gateway6").unwrap().vrid, 52);
+        assert_eq!(back.iter().find(|v| v.name == "gateway4").unwrap().vrid, 51);
     }
 }

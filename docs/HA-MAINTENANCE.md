@@ -161,6 +161,11 @@ and the peer status the v1 controller writes (`/run/patronus/ha-peer`), saves th
 `ha.v1_backup.*`, and switches `ha.v2` on. Nothing of v1 is deleted. It does nothing when HA is off or `ha.v2` is already set.
 
 * `patronus ha sync migrate-v2 --dry-run` shows what would be set (the secret is never printed).
+* A v1 pair keeps one VRID per address family (the old failover's virtual-router link-local belongs to the IPv6 one); v2 has one shared
+  identity and refuses that (`all virtual IPs must be on one interface with one VRID`). The migration puts every enabled carp virtual IP on
+  the VRID of the first IPv4 one and saves the old VRIDs under `ha.v1_backup.vips` (`--revert` puts them back). Virtual IPs on different
+  interfaces are an error that changes nothing and names them: move them to one interface first. Measured on a live lab pair (VRID 51/52):
+  without this step the update left both members BACKUP and the WAN down on both.
 * A member whose peer node name is not known (the v1 controller was not running) stays on v1 and the message says so; pass
   `--peer-node NAME` or start the pair on v1 first.
 * `patronus ha sync migrate-v2 --revert` puts every key back and sets `ha.v2=0`. It is refused once v2 has been applied on that member
