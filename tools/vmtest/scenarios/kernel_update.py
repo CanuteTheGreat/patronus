@@ -125,8 +125,7 @@ def define(args):
             if new_rel != old_running:
                 m.check("status-says-restart-needed-not-done", "needs a restart" in post or "restart" in n.execute("patronus-cli autoupdate status 2>&1")[1].lower(), post)
             m.phase("restart into the new kernel")
-            n.reboot(900)
-            n.wait_for_ssh(300)
+            _restart(n)
             now = sh("uname -r").strip()
             m.check("running-the-new-kernel", now == new_rel, f"{old_running} -> {now}")
             m.check("root-file-system-came-up", sh("findmnt -no FSTYPE /").strip() == fs, "")
@@ -168,7 +167,7 @@ def _standin(m, n, sh):
     inst = sh("ls -d /var/db/pkg/net-firewall/patronus-[0-9]* | head -1").strip()
     eb = STANDIN_EBUILD.replace("CONTENTS_OF_INSTALLED", inst + "/CONTENTS")
     b64 = base64.b64encode(eb.encode()).decode()
-    sh(f"echo {b64} | base64 -d > /tmp/standin.ebuild; set -e; cd /root; rm -rf ov.git w; git clone -q --bare /var/db/repos/patronus ov.git; git clone -q ov.git w; "
+    sh(f"echo {b64} | base64 -d > /tmp/standin.ebuild; set -e; cd /root; rm -rf ov.git w; git clone -q --bare --depth 1 https://github.com/CanuteTheGreat/patronus-overlay.git ov.git; git clone -q ov.git w; "
        f"cp /tmp/standin.ebuild w/net-firewall/patronus/patronus-{NEWVER}.ebuild; cd w; git add -A; "
        "git -c user.name=lab -c user.email=lab@example.invalid commit -q -m standin; git push -q origin HEAD; "
        "git config --global url.file:///root/ov.git.insteadOf https://github.com/CanuteTheGreat/patronus-overlay.git", timeout=300)
@@ -183,7 +182,14 @@ def _standin(m, n, sh):
     m.note("standin-plan", True, n.execute("patronus-cli autoupdate plan 2>&1 | grep -E 'would_install|note'")[1].strip())
 
 
-def _push(n, local, remote):
+def _restart(n):
+    """Restart the installed system and wait for ssh again (the console of this node is a login prompt: no shell for `Node.reboot`).
+    A trial kernel that panics restarts the machine by itself (panic=30), so the wait is long."""
+    import time
+    n.execute("(sleep 2; reboot) >/dev/null 2>&1 &", timeout=30)
+    time.sleep(40)
+    n.wait_for_ssh(900)
+
     """A big file through the ssh channel (put_file sends it through the shell in 2 kB pieces)."""
     import shlex
     import subprocess
@@ -225,7 +231,6 @@ def _bad_kernel(m, n, sh, old_running, new_rel, kernels):
     else:
         # ZFS boot environments: the new kernel boots ONCE (patronus-be trial), the known-good one stays the default
         m.check("the-new-kernel-is-a-one-shot-trial", "boots ONCE" in out or "trial" in sh("patronus-be kernels; grep -a next_entry /boot/grub/grubenv || true"), out[-300:])
-    n.reboot(900)
-    n.wait_for_ssh(300)
+    _restart(n)
     now = sh("uname -r").strip()
     m.check("the-old-kernel-came-back", now == old_running, f"running {now}, expected {old_running}")
