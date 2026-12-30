@@ -8,9 +8,10 @@
 #   qemu   qemu-gate.sh for this variant (QEMU aarch64 virt; TCG on hosts without KVM)
 #   resilience  boot-resilience-gate.sh: two APs booted at once with the router dead / slow / late, power cuts, damaged settings
 #   rollback  rollback-gate.sh: the image's boot rollback under a real U-Boot (good image confirms, bad images revert)
+#   pkg    pkg-gate.sh (openrc): package updates in the booted root (one package, bad signature, full disk, broken service, downgrade, power cuts)
 #   down   copy summaries/results/serial logs and the signed sysupgrade tar (+ .asc: what ci/update-publish.sh publishes) out to ./ci-out, remove the container
 set -euo pipefail
-CMD=${1:?usage: ci-docker.sh up|build|qemu|resilience|rollback|down <openrc|systemd>}; V=${2:?variant}
+CMD=${1:?usage: ci-docker.sh up|build|qemu|resilience|rollback|pkg|down <openrc|systemd>}; V=${2:?variant}
 case "$V" in openrc|systemd) ;; *) echo "variant must be openrc or systemd"; exit 2;; esac
 H=ci/embedded-aarch64/ax1800
 IMG=pembed-ax1800-builder:$(sha256sum "$H/Dockerfile.builder" | cut -c1-12)
@@ -39,6 +40,9 @@ resilience)
 rollback)
   docker exec -e VIRT_KERNEL=/out/stock/virt-kernel.bin -e UNIT_DIR=/out/unit -e RESULTS=/out/rb-$V "$C" \
     sh -c "bash /w/src/$H/rollback-gate.sh $V \$(ls -d /out/images/$V/*/ | head -1)" ;;
+pkg)
+  docker exec -e VIRT_KERNEL=/out/stock/virt-kernel.bin -e UNIT_DIR=/out/unit -e RESULTS=/out/pkg-$V "$C" \
+    sh -c "bash /w/src/$H/pkg-gate.sh $V \$(ls -d /out/images/$V/*/ | head -1)" ;;
 down)
   mkdir -p ci-out
   docker exec "$C" sh -c 'cd /out && tar cf - summary.txt images/*/*/sizes.txt images/*/*/nand-budget.txt images/*/*/sha256sums images/*/*/sha256sums.asc images/*/*/patronus-*-sysupgrade.tar images/*/*/patronus-*-sysupgrade.tar.asc qemu-* resilience-*/results.txt resilience-*/*/serial-* resilience-*/*/hub.log rb-*/results.txt rb-*/serial-* build-patronus-cli.log 2>/dev/null' | tar xf - -C ci-out 2>/dev/null || true

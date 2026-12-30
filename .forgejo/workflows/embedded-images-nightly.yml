@@ -63,6 +63,8 @@ jobs:
         run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh resilience openrc
       - name: Boot rollback gate (openrc, real U-Boot; docs 12.16)
         run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh rollback openrc
+      - name: Package update gate (openrc; signed gpkg repository, overlay layers, bad signature, full disk, broken service, downgrade, power cuts; docs 14)
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh pkg openrc
       - name: Results (sizes, NAND budget, QEMU checks)
         if: always()
         run: |
