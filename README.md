@@ -389,6 +389,10 @@ that are not finished are listed separately under
   seconds; the OpenRC script waits TERM, then KILL, and the systemd unit has a
   stop timeout, so a restart (an update, the System page) never fails with
   "refused to stop" and never cuts a change. [C2870]
+- A commit-confirmed change that is still counting down when the box boots: if
+  its deadline passes between the two boot passes, the second pass reverts it
+  and applies every part of the configuration, so the firewall never keeps the
+  trial's rules after the revert and the admin is never locked out. [C2871]
 - config.xml import of an OPNsense port forward without an external port: every
   tcp/udp port goes to the local port, or the rule is imported switched off
   with a note when the protocol is not tcp/udp. [C2861]
