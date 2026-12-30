@@ -1220,7 +1220,7 @@ mod tests {
         }
         // a drop that only covers one interface would let the other one send the redirect
         assert!(
-            !out.contains("return") && !out.contains("accept;\n"),
+            !out.contains("return") && out.matches("oifname").count() == 1,
             "no earlier rule can let a redirect through"
         );
     }
