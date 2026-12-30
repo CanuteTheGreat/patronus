@@ -17,7 +17,7 @@ world list would do nothing on the device.  Exit 0 = done, 1 = refused. Standard
 import argparse, hashlib, io, os, re, subprocess, sys, tarfile, tempfile, urllib.parse, urllib.request
 
 PROVIDED = ("sys-libs/musl", "sys-libs/glibc", "virtual/libc", "sys-kernel/linux-headers", "virtual/os-headers", "sys-devel/gcc", "sys-libs/libgcc",
-            "sys-libs/libucontext", "virtual/libcrypt", "net-wireless/wireless-regdb")  # what the base image brings itself (not part of any lane)
+            "sys-libs/libucontext", "virtual/libcrypt", "net-wireless/wireless-regdb", "dev-libs/openssl")  # (openssl: the Alpine userland of the AX1800 has libssl3) what the base image brings itself (not part of any lane)
 SKIP_PREFIX = ("acct-user/", "acct-group/", "virtual/tmpfiles", "virtual/udev", "sec-policy/")
 
 
@@ -74,7 +74,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["install"]); ap.add_argument("--root", required=True); ap.add_argument("--lane", required=True)
     ap.add_argument("--chost", required=True); ap.add_argument("--key", required=True); ap.add_argument("--world", required=True)
-    ap.add_argument("--cache"); ap.add_argument("--extract-out", action="append", default=[])
+    ap.add_argument("--cache"); ap.add_argument("--provided", action="append", default=[]); ap.add_argument("--extract-out", action="append", default=[])
     a = ap.parse_args()
     arch, board = a.lane.split("-", 1)
     sources = os.environ.get("PKG_LANE_SOURCES", "").split() or ["https://binhost.errant.solutions/%s/%s" % (arch, board),
@@ -114,7 +114,7 @@ def main():
         if cp in closure: continue
         closure.append(cp)
         for d in dep_atoms(best[cp].get("RDEPEND", "")):
-            if d in closure or d in PROVIDED or d.startswith(SKIP_PREFIX): continue
+            if d in closure or d in PROVIDED or d in a.provided or d.startswith(SKIP_PREFIX): continue
             if d not in best: die("%s needs %s, which the lane %s does not carry (not redistributable, private or never built)" % (cp, d, a.lane))
             todo.append(d)
     root = os.path.abspath(a.root); cache = a.cache or tempfile.mkdtemp(prefix="pkg-lane-cache.")

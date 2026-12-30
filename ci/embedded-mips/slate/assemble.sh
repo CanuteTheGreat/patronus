@@ -80,7 +80,20 @@ if [ -f "$B/patronus-web" ]; then install -m755 "$B/patronus-web" "$R/usr/bin/pa
 install -m644 "$B/libatomic.so.1" "$R/usr/lib/libatomic.so.1"
 # OpenWrt pieces for this exact kernel: kmods, their load order, Wi-Fi firmware + regdb, swconfig (+libs)
 S=$STOCK_ROOT; KV=$(ls "$S/lib/modules")
-cp -a "$S/lib/modules" "$R/lib/"; mkdir -p "$R/etc/modules.d"; cp -a "$S"/etc/modules.d/. "$R/etc/modules.d/"
+if [ -n "${NOR_PROFILE:-}" ]; then   # the 16 MiB NOR tier has no package updater (docs 14.6): modules straight from the stock root
+  cp -a "$S/lib/modules" "$R/lib/"; mkdir -p "$R/etc/modules.d"; cp -a "$S"/etc/modules.d/. "$R/etc/modules.d/"
+else
+  # NAND tier: kernel, modules and the packages the updater keeps current come from the board's binhost lane (mips-ar750s): pkg-lane.py takes the
+  # signed lane (home binhost, then the GitHub mirror), unpacks the closure of the world list into the root and writes /etc/patronus/pkg/world,
+  # base-installed and contents/ from it, so image and lane agree on versions and ABI. The uImage goes to the sysupgrade tar's kernel (not into the
+  # root). If the lane cannot be reached the build STOPS: no image ships the updater without a world list.
+  LANE_UIMAGE=$(mktemp "${TMPDIR:-/tmp}/ar750s-uimage.XXXXXX")
+  python3 -I "$HERE/../../embedded-common/pkg-lane.py" install --root "$R" --lane mips-ar750s --chost mips-unknown-linux-musl --key "$HERE/../../../keys/ctg-binhost.asc" \
+    --provided dev-libs/libnl --world "sys-kernel/patronus-kernel-ar750s net-wireless/hostapd" --cache "${LANE_CACHE:-$OUT_DIR/.lane-cache}" \
+    --extract-out "usr/share/patronus/kernel/ar750s.uImage=$LANE_UIMAGE" || { echo "assemble.sh: the lane mips-ar750s could not be used: no image without it"; exit 1; }
+  mkdir -p "$R/etc/modules.d"; cp -a "$R"/usr/share/patronus/kernel/modules.d/. "$R/etc/modules.d/"; rm -rf "$R/usr/share/patronus/kernel/modules.d"
+  [ -n "$(ls "$R/lib/modules")" ] || { echo "assemble.sh: the lane's kernel package has no modules"; exit 1; }
+fi
 cp -a "$S/lib/firmware" "$R/lib/"
 # 5 GHz radio driver (wifi5.pin): OpenWrt's kmod-ath10k + linux-firmware QCA9887 firmware instead of the stock root's ath10k-ct
 eval "$(grep -E '^WIFI5_[A-Z0-9_]+=' "$HERE/wifi5.pin")"
@@ -281,6 +294,7 @@ mksquashfs "$R" "$OUTD/root.squashfs" -comp xz -b $SQ_BLOCK -noappend -no-xattrs
 # OpenWrt sysupgrade-tar: stock kernel (identical bytes to what is in NOR) + our root, then fwtool metadata
 W=$(mktemp -d); D=$W/$HW_SYSUPGRADE_DIR; mkdir -p "$D"
 tar xf "$STOCK_SYSUPGRADE" -C "$W" --wildcards '*/kernel' '*/CONTROL'
+[ -z "${LANE_UIMAGE:-}" ] || { cp "$LANE_UIMAGE" "$D/kernel"; rm -f "$LANE_UIMAGE"; }   # the lane's kernel package: the same uImage OpenWrt ships
 [ "$(head -c4 "$D/kernel" | od -An -tx1 | tr -d ' \n')" = 27051956 ] || { echo "assemble.sh: the stock kernel is not an OpenWrt uImage (patronus-flash checks that)"; exit 1; }
 cp "$OUTD/root.squashfs" "$D/root"; cp "$R/etc/patronus-release" "$D/patronus-release"
 (cd "$D" && sha256sum kernel root patronus-release > patronus.sha256)
