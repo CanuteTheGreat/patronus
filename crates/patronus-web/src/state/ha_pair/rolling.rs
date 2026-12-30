@@ -164,8 +164,14 @@ fn updated(before: &str, after: &Value) -> Result<i64> {
 
 /// The standby's mark, asked for after its web service has been restarted: a few quiet seconds are not a failure.
 async fn checked(state: &AppState) -> Result<Value> {
+    checked_for(state, 24).await
+}
+
+/// The standby's check, repeated every 5 s up to `tries` times: the copy of the WAN lease and the first self-test
+/// reach a standby a little after the pairing, so a click right after it must not fail.
+async fn checked_for(state: &AppState, tries: u32) -> Result<Value> {
     let mut last = None;
-    for _ in 0..24 {
+    for _ in 0..tries {
         match peer(state, "check").await {
             Ok(v) => return Ok(v),
             Err(e) => last = Some(e),
@@ -182,7 +188,7 @@ async fn run(state: &AppState) -> Result<()> {
     let initial = mark(state).await?;
     note("Checking the standby and syncing the latest configuration.");
     ha_sync::push(state, true).await?;
-    let check = peer(state, "check").await?;
+    let check = checked_for(state, 18).await?;
     ensure!(
         check["mark"]["version"] == initial.version,
         "The two installed versions differ."

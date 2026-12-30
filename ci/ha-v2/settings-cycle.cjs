@@ -71,7 +71,9 @@ async function waitState(name, readState, accept) {
 async function pair(a, b) {
     await b.locator('[data-a=offer]').click();
     await b.getByRole('button', {name:'Show code',exact:true}).click();
-    const code = await b.getByTestId('ha-code').innerText();
+    const code = await b.getByTestId('ha-code').innerText({timeout:20000}).catch(async e => {
+        throw new Error('no pairing code shown; the page says: ' + (await b.locator('body').innerText()).replace(/\s+/g,' ').slice(-600));
+    });
     assert.match(code,/^\d{8}$/);
     await a.locator('[data-a=join]').click();
     await a.locator('#ha-code-input').fill(code);
@@ -108,8 +110,8 @@ async function cycle() {
             const role = (await read(a,''))?.status.state;
             if (failure) {
                 assert.equal(role,'MASTER');
-                assert.equal(x?.mark.version,process.env.HA_FROM);
-                assert.notEqual(x?.mark.state,'updating');
+                // the owner keeps serving: once it has a mark, that mark stays at the old version and never starts an update of its own
+                if (x) { assert.equal(x.mark.version,process.env.HA_FROM); assert.notEqual(x.mark.state,'updating'); }
             }
             if (!failure && status?.startsWith('Update stopped')) throw new Error(status);
             return [x?.mark.version,x?.mark.state,y?.mark.version,y?.mark.state,role,status];

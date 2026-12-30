@@ -14,7 +14,7 @@ PW='Kx9!mQv2-tle-77Zp'
 mkdir -p "$B/ci/ha-v2"; cp "$(dirname "$0")/settings-cycle.cjs" "$B/ci/ha-v2/"
 green=0
 for i in $(seq -w 1 "$N"); do
-  t0=$SECONDS; tag=$MODE-$i
+  t0=$SECONDS; t0epoch=$(date +%s); tag=$MODE-$i
   "$CTL" down >/dev/null 2>&1; "$CTL" reset >/dev/null 2>&1
   if ! "$CTL" up --settings >"$OUT/$tag.up.log" 2>&1; then echo -e "$i\tup-failed\t$((SECONDS-t0))" | tee -a "$OUT/summary.tsv"; continue; fi
   "$CTL" mirror start >>"$OUT/$tag.up.log" 2>&1; [[ $MODE = failure ]] && "$CTL" mirror use bad
@@ -26,8 +26,8 @@ for i in $(seq -w 1 "$N"); do
      FIREFOX_PATH="$B/firefox/firefox" PATH="$B:$PATH" bash -c "cd $B && node ci/ha-v2/settings-cycle.cjs $extra" >"$OUT/$tag.out" 2>"$OUT/$tag.log"
   rc=$?
   kill "$cable" 2>/dev/null; wait "$cable" 2>/dev/null
-  tail -n1 "$OUT/$tag.out" >"$OUT/$tag.json"
-  for m in a b; do { echo "== $m"; "$CTL" ssh $m 'qlist -Iv net-firewall/patronus; patronus update status 2>&1 | head -20; tail -40 /var/log/patronus/autoupdate.log 2>/dev/null; tail -20 /var/log/patronus/web.log 2>/dev/null' 2>&1; } >>"$OUT/$tag.members.log"; done
+  tail -n1 "$OUT/$tag.out" >"$OUT/$tag.json"; awk -v t0="$t0epoch" '$1>t0' "$W/lab/modem.log" | grep -a " v4 " | tail -n 400 >"$OUT/$tag.modem4.log" 2>/dev/null
+  for m in a b; do { echo "== $m"; "$CTL" ssh $m 'qlist -Iv net-firewall/patronus; patronus update status 2>&1 | head -20; tail -40 /var/log/patronus/autoupdate.log 2>/dev/null; tail -20 /var/log/patronus/web.log 2>/dev/null; echo --- wan; cat /run/patronus/ha-wan-watch.log /run/patronus/ha-v2-notify.log 2>/dev/null; ip -br a show scope global 2>/dev/null' 2>&1; } >>"$OUT/$tag.members.log"; done
   [[ $rc = 0 ]] && green=$((green+1))
   echo -e "$i\t$rc\t$((SECONDS-t0))" | tee -a "$OUT/summary.tsv"
   [[ $rc != 0 && -n ${KEEP_ON_FAIL:-} ]] && { echo "lab kept for inspection"; exit 1; }
