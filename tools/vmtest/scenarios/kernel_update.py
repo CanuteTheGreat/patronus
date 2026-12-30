@@ -33,7 +33,7 @@ def define(args):
     fs, flow, state = args.get("fs", "zfs"), args.get("flow", "manual"), args.get("state", "natural")
     answers, key = make_answers(project, fs=fs, **({"zfs_pool": "rpool"} if fs == "zfs" else {}))
     nics = [Nic("user", forwards={}), Nic("user", subnet="10.77.0.0/24", guest_ip="10.77.0.1", forwards={"ssh": 22})]
-    node = NodeSpec(name=project, mem=int(args.get("mem", 6144)), cpus=int(args.get("cpus", 3)), iso=args["iso"], iso_media="usb", firmware="uefi",
+    node = NodeSpec(name=project, mem=int(args.get("mem", 6144)), cpus=int(args.get("cpus", 3)), iso=args["iso"], iso_media=args.get("media", "usb"), firmware=args.get("mode", "uefi"),
                     disks=[Disk("40G")], extra_drives=[(answers, "usb")], nics=nics, ssh_key=key, console="none", boot_timeout=420)
 
     def run(m):
@@ -47,7 +47,7 @@ def define(args):
             return sh("ls -1 /lib/modules | sort -V | tail -1").strip()
 
         m.phase(f"install ({fs} root, {flow}, {state})")
-        unattended_install(m, n)
+        unattended_install(m, n, install_timeout=6000, keys=["\r"] if args.get("menu") == "old" else None)
         n.start()
         m.check("installed-boots-to-login", n.q.expect(r"login:", n.T(420)), "")
         n.wait_for_ssh(180)
@@ -72,6 +72,7 @@ def define(args):
             sh("grep -qx sys-kernel/gentoo-kernel-bin /var/lib/portage/world || echo sys-kernel/gentoo-kernel-bin >> /var/lib/portage/world; "
                "grep -qx sys-fs/zfs /var/lib/portage/world || echo sys-fs/zfs >> /var/lib/portage/world")
             m.note("unmerged", True, sh("ls /boot; qlist -Iv sys-fs/zfs sys-kernel/gentoo-kernel-bin | tr '\\n' ' '"))
+        sh("mv /usr/bin/patronus-cli /usr/bin/patronus-cli.image")   # a running binary cannot be written over
         n.put_file(args["cli"], "/usr/bin/patronus-cli", mode="755")
         m.check("the-new-patronus-cli-answers-post-update", n.execute("patronus-cli autoupdate post-update --help")[0] == 0, "")
         m.note("check-before", True, n.execute("patronus-cli autoupdate post-update --check")[1].strip())

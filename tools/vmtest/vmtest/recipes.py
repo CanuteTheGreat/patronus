@@ -62,12 +62,17 @@ def wait_progress(q, pat, quiet, redrive=None, tries=0):
             last_t = time.time()
 
 
-def unattended_install(m, n, install_timeout=1700):
+def unattended_install(m, n, install_timeout=1700, keys=None):
     """Drive GRUB (serial submenu, automated entry), wait for AUTOINSTALL-OK and for the VM to power itself off.
     Then swap to the installed disk (eject media, fresh NVRAM) so the next n.start() is the first boot."""
     q = n.start().q
 
     def drive_menu():
+        if keys:                      # an older ISO (no hotkeys): the key sequence that selects its automated install entry
+            for k in keys:
+                q.send(k)
+                time.sleep(1.2)
+            return
         q.send("s")                   # serial-console submenu, then 4 = automated install (entry hotkeys, gen-grub-cfg.sh)
         time.sleep(1.5)
         q.send("4")
@@ -78,7 +83,7 @@ def unattended_install(m, n, install_timeout=1700):
     m.check(f"{n.name}:grub-menu-reached", r, "" if r else f"no console output for {n.T(120):.0f} s: {q.serial_tail(300)!r}")
     time.sleep(2)
     drive_menu()
-    r = wait_progress(q, r"(Linux version|Booting|OpenRC|systemd)", n.T(45), redrive=lambda: (q.send("\x1b"), time.sleep(1), drive_menu()), tries=3)
+    r = wait_progress(q, r"(Linux version|Booting|OpenRC|systemd|AUTOINSTALL)", n.T(45), redrive=lambda: (q.send("\x1b"), time.sleep(1), drive_menu()), tries=3)
     m.check(f"{n.name}:kernel-boot-started", r, "" if r else f"GRUB took the keys {3} times and nothing booted: {q.serial_tail(300)!r}")
     m.check(f"{n.name}:live-userland-up", q.expect(r"AUTOINSTALL-START", n.T(420)), "answer file found")
     bad = q.expect(r"(ANSWER-FILE-ERROR[^\n]*|No answer file found[^\n]*)", 3, consume=False)
