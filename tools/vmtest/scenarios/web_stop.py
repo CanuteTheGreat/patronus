@@ -25,7 +25,8 @@ from vmtest.recipes import PROJECTS, PW, make_answers, unattended_install  # noq
 
 ROUNDS = 3
 STOP_MAX = 12      # seconds a stop may take with a stream open and writes running (the service needs 1 to 3)
-FROZEN_MIN, FROZEN_MAX = 20, 55   # TERM ignored: the init system's wait, then KILL
+SLOW_STOP = 12     # seconds a service that is slow to answer TERM (a write that takes long) is given: it must not be killed before its own grace (25 s)
+FROZEN_MIN, FROZEN_MAX = 25, 55   # TERM never answered: the init system's wait (30 s / 35 s, longer than the service's own 25 s grace), then KILL
 
 SSE_SH = """#!/bin/sh
 # an open log event stream, as the Logs page holds it; its curl exit code lands in /tmp/sse.rc
@@ -103,6 +104,7 @@ def define(args):
             fw_.succeed("(setsid /tmp/writes.sh >/dev/null 2>&1 &); sleep 1")
             hello = fw_.execute("head -c 400 /tmp/sse.out", 30)[1]
             m.check(f"stream-open-{rnd}", "event: hello" in hello, hello[:120])
+            fw_.wait_until(lambda: int(fw_.execute("grep -c ' 201$' /tmp/writes.log", 20)[1].strip() or 0) >= 3, 90, 1, "changes are flowing")
             t0 = time.time()
             fw_.succeed(fw_.init.stop(fw_._unit(P["svc"])), timeout=90)
             took = time.time() - t0
@@ -124,7 +126,23 @@ def define(args):
             odd = [l for l in log if l.split()[1] not in ("201", "503", "000")]
             m.check(f"no-half-answers-{rnd}", not odd, str(odd)[:200])
 
-        m.phase("a service that ignores TERM is ended by the init system's own TERM, wait, KILL")
+        m.phase("a service that is slow to answer TERM is waited for, not killed (the old default gave it 5 s and then KILLed a change in the middle)")
+        pids = web_pids()
+        m.check("running-before-slow-stop", len(pids) >= 1, str(pids))
+        fw_.succeed("kill -STOP " + " ".join(pids))
+        fw_.succeed(f"rm -f /tmp/slowstop.txt; (setsid sh -c 't0=$(date +%s); {fw_.init.stop(fw_._unit(P['svc']))} >/dev/null 2>&1; echo $? $(( $(date +%s) - t0 )) > /tmp/slowstop.txt' </dev/null >/dev/null 2>&1 &)")
+        time.sleep(SLOW_STOP)
+        fw_.succeed("kill -CONT " + " ".join(pids))
+        fw_.wait_until(lambda: fw_.execute("test -s /tmp/slowstop.txt", 20)[0] == 0, 90, 1, "the stop ended")
+        rc_took = fw_.execute("cat /tmp/slowstop.txt", 20)[1].split()
+        clean = "TERM received" in fw_.unit_log(P["svc"], 300) + fw_.execute("tail -n 300 /var/log/patronus/web.log 2>/dev/null", 20)[1]
+        m.check("slow-stop-is-clean", rc_took[:1] == ["0"] and not web_pids() and clean,
+                f"stop rc {rc_took[:1]} after {rc_took[1:]} s, service said it was stopping on TERM: {clean}")
+        fw_.succeed(fw_.init.start(fw_._unit(P["svc"])), timeout=120)
+        fw_.wait_for_unit(P["svc"], 120)
+        login()
+
+        m.phase("a service that never answers TERM is ended by the init system's own TERM, wait, KILL")
         pids = web_pids()
         m.check("running-before-freeze", len(pids) >= 1, str(pids))
         fw_.succeed("kill -STOP " + " ".join(pids))

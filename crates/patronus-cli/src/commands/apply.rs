@@ -256,6 +256,41 @@ async fn emergency_lockdown(bootstrap: Option<&Path>) -> String {
     }
 }
 
+/// Boot: settle a commit-confirmed change that was pending when the box went down (see
+/// `resolve_pending_at_boot`) and say which phases to apply now. `phases` as asked, except after a
+/// revert: then all of them ([`phases_after_revert`]).
+pub async fn resolve_boot_trial(
+    store: &ConfigStore,
+    phases: Option<Vec<Phase>>,
+) -> Option<Vec<Phase>> {
+    use patronus_config::generations::BootPending;
+    match patronus_config::generations::resolve_pending_at_boot(store).await {
+        Ok(BootPending::Reverted(p)) => {
+            println!(
+                "{} the change in generation {} was not confirmed before its deadline: booting generation {} again",
+                "!".yellow(),
+                p.generation,
+                p.previous
+            );
+            phases_after_revert(phases)
+        }
+        Ok(BootPending::Resumed(p)) => {
+            println!(
+                "{} generation {} is still on trial: {}s until it reverts unless confirmed",
+                "•".cyan(),
+                p.generation,
+                p.seconds_left(chrono::Utc::now().timestamp())
+            );
+            phases
+        }
+        Ok(BootPending::None) => phases,
+        Err(e) => {
+            println!("{} commit-confirm state: {e}", "!".yellow());
+            phases
+        }
+    }
+}
+
 /// The phases to apply after a boot revert. The revert just changed the stored configuration
 /// (it may differ in every phase, the firewall above all), and it also cleared the pending state,
 /// so nobody else will apply it: the independent timer in applyd finds nothing left to revert.
@@ -295,25 +330,7 @@ pub async fn run(opts: ApplyOptions) -> anyhow::Result<()> {
     // A commit-confirmed change whose deadline passed while the box was down
     // must not come back: put the previous generation in the store first.
     if !opts.dry_run {
-        match patronus_config::generations::resolve_pending_at_boot(&store).await {
-            Ok(patronus_config::generations::BootPending::Reverted(p)) => {
-                println!(
-                    "{} the change in generation {} was not confirmed before its deadline: booting generation {} again",
-                    "!".yellow(),
-                    p.generation,
-                    p.previous
-                );
-                phases = phases_after_revert(phases);
-            }
-            Ok(patronus_config::generations::BootPending::Resumed(p)) => println!(
-                "{} generation {} is still on trial: {}s until it reverts unless confirmed",
-                "•".cyan(),
-                p.generation,
-                p.seconds_left(chrono::Utc::now().timestamp())
-            ),
-            Ok(patronus_config::generations::BootPending::None) => {}
-            Err(e) => println!("{} commit-confirm state: {e}", "!".yellow()),
-        }
+        phases = resolve_boot_trial(&store, phases).await;
     }
 
     if opts.dry_run {
@@ -663,13 +680,57 @@ mod tests {
         assert_eq!(parse_phases(&[]).unwrap(), None);
     }
 
-    /// A boot pass that was asked for some phases only must apply every phase after it reverted a
-    /// commit-confirmed change that was still on trial at the pass before (the services pass of
-    /// the boot clears the trial itself; nobody else puts the firewall back).
+    /// The two boot passes against one trial (CI run 68585). Pass 1 (patronus-firewall, every phase)
+    /// finds the trial still counting down and applies it; the deadline passes; pass 2
+    /// (patronus-services: interfaces, routes, services) reverts it in the store. Pass 2 must then
+    /// apply every phase, the firewall above all: nothing else will, the pending state is gone.
+    #[tokio::test]
+    async fn the_services_pass_that_reverts_a_trial_applies_every_phase() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        s.save_system_config("test.marker", "good").await.unwrap();
+        let prev = s.snapshot("web", "before bad").await.unwrap();
+        s.save_system_config("test.marker", "bad").await.unwrap();
+        s.start_pending(prev, 5, "web").await.unwrap().unwrap();
+        let services_pass = Some(vec![Phase::Interfaces, Phase::Routes, Phase::Services]);
+
+        // pass 1: still on trial, the phases are as asked and the trial stays
+        assert_eq!(resolve_boot_trial(&s, None).await, None);
+        assert!(s.pending().await.unwrap().is_some());
+        // and a services pass in that state does not touch the firewall either
+        assert_eq!(
+            resolve_boot_trial(&s, services_pass.clone()).await,
+            services_pass
+        );
+
+        // the deadline passes
+        s.expire_pending_now().await.unwrap();
+        // pass 2: reverts in the store, clears the trial, and now covers every phase
+        assert_eq!(resolve_boot_trial(&s, services_pass.clone()).await, None);
+        assert!(s.pending().await.unwrap().is_none());
+        assert_eq!(
+            s.load_system_config("test.marker")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("good")
+        );
+        // nothing pending any more: a later pass is as asked
+        assert_eq!(
+            resolve_boot_trial(&s, services_pass.clone()).await,
+            services_pass
+        );
+    }
+
     #[test]
     fn a_boot_revert_applies_every_phase() {
-        let services_pass = Some(vec![Phase::Interfaces, Phase::Routes, Phase::Services]);
-        assert_eq!(phases_after_revert(services_pass), None);
+        assert_eq!(
+            phases_after_revert(Some(vec![
+                Phase::Interfaces,
+                Phase::Routes,
+                Phase::Services
+            ])),
+            None
+        );
         assert_eq!(phases_after_revert(None), None);
         assert_eq!(phases_after_revert(Some(vec![Phase::Firewall])), None);
     }
