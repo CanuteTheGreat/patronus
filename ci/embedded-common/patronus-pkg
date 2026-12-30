@@ -1,5 +1,5 @@
 #!/bin/sh
-# patronus-pkg: package updates for the small routers (GL-AX1800, GL-AR750S NAND). POSIX sh + busybox + gpgv + xz; no Portage, no Python.
+# patronus-pkg: package updates for the small routers (GL-AX1800, GL-AR750S NAND). POSIX sh + busybox + gpgv + xz (busybox unxz); no Portage, no Python.
 # It reads what the Gentoo binhost publishes (gpkg files + the lane's `Packages` index, both GPG-signed) and installs only the
 # packages that changed, as LAYERS on top of the read-only base image, in generations that can be put back.
 # Design: docs/embedded-routers.md section 14, DESIGN.md of the run that built it.
@@ -174,7 +174,7 @@ fetch_pkg() { # atom ver build path size sha1 -> layer name in $LAYER
         [ "$(sha512sum "$member" | cut -d' ' -f1)" = "$want" ] || die "$atom: $bn hash differs from the signed Manifest"
     done
     img=; for c in "$dir"/image.tar.*; do case "$c" in *.sig) ;; *) img=$c;; esac; done; [ -f "$img" ] || die "$atom: no image in the package"
-    case "$img" in *.xz) dec="xz -dc";; *.zst) dec="zstd -dc";; *.gz) dec="gzip -dc";; *) die "$atom: unknown compression";; esac
+    case "$img" in *.xz) if command -v unxz >/dev/null 2>&1; then dec="unxz -c"; else dec="xz -dc"; fi;; *.zst) dec="zstd -dc";; *.gz) dec="gzip -dc";; *) die "$atom: unknown compression";; esac
     command -v "${dec%% *}" >/dev/null 2>&1 || die "$atom: cannot unpack $img on this device (no ${dec%% *})"
     $dec "$img" | tar -tf - > "$T/list" 2>/dev/null || die "$atom: the image does not unpack"
     while IFS= read -r e; do allowed_path "$e" || die "$atom: the image has a path outside the system dirs: $e"; done < "$T/list"
