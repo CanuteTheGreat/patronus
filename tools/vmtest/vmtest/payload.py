@@ -96,8 +96,25 @@ def deploy(m, fw, args, units=("patronus-applyd", "patronus-web")):
     for n in files:
         fw.succeed(f"install -m 755 /mnt/payload/{n} {BIN_DIR}/.{n}.new && mv -f {BIN_DIR}/.{n}.new {BIN_DIR}/{n}")
     fw.succeed("umount /mnt/payload")
+    install_web_init(m, fw, args)
     for u in units:                       # a long-running applyd keeps the OLD appliers: restart every daemon that runs the product binaries
         if fw.unit_active(u):
             fw.restart_unit(u)
             fw.wait_for_unit(u, 300)
     m.check(f"{fw.name}:payload-deployed", True, " ".join(files))
+
+
+def install_web_init(m, fw, args):
+    """The patronus-web init script / unit of THIS commit on the installed (older) image, as the package update puts them (the daily ISO still
+    has the old script: its stop is TERM then KILL after 5 s). `--arg initfiles=DIR` names another source (a lab without the tree)."""
+    d = args.get("initfiles") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "gentoo", "net-firewall", "patronus", "files")
+    if fw.init.name == "openrc":
+        src, dst, mode = "patronus-web.initd", "/etc/init.d/patronus-web", "755"
+    else:
+        src, dst, mode = "patronus-web.service", "/etc/systemd/system/patronus-web.service", "644"
+    path = os.path.join(d, src)
+    if not os.path.isfile(path):
+        return
+    fw.put_file(path, dst, mode)
+    fw.succeed(fw.init.reload_units())
+    m.check(f"{fw.name}:web-init-of-this-commit", True, f"{src} -> {dst}")
