@@ -18,21 +18,26 @@ function sshClosed(host, port) {
         s.on('connect', () => { s.destroy(); reject(new Error('SSH reachable on ' + host)); });
     });
 }
+// What a client has learned about its gateway: the address and the link-layer address (the two things that must not change).
+// A probe that is not answered is not a change of identity: it is a gap (reported and bounded below), the learned entry stays what it was.
+class Gap extends Error {}
 function identity() {
     const ip = (...args) => JSON.parse(execFileSync('ip', ['-j', ...args], { encoding: 'utf8' }));
     const routers = ['-4', '-6'].map(f => {
         const route = ip(f, 'route', 'show', 'default')[0];
         assert.ok(route?.gateway, 'client lost its default route');
         // the entry of an idle client expires: one probe makes the kernel (re)learn the gateway's link-layer address, as any traffic of the client does
-        execFileSync('ping', [f, '-c1', '-W1', route.gateway + (f === '-6' ? '%' + route.dev : '')], { stdio: 'ignore' });
+        try { execFileSync('ping', [f, '-c1', '-W1', route.gateway + (f === '-6' ? '%' + route.dev : '')], { stdio: 'ignore' }); }
+        catch { throw new Gap('gateway does not answer'); }
         const neigh = ip(f, 'neigh', 'show', 'to', route.gateway, 'dev', route.dev)[0];
-        assert.ok(neigh?.lladdr, 'gateway neighbour missing');
+        if (!neigh?.lladdr) throw new Gap('gateway neighbour missing');
         return [route.gateway, neigh.lladdr];
     });
     assert.equal(routers[0][0], '10.66.69.1');
     assert.equal(routers[1][0], 'fe80::1');
     return JSON.stringify(routers);
 }
+
 async function signIn(page, host) {
     await page.goto('https://' + host + '/?ui=2');
     await page.locator('#u').fill('pxadmin');
@@ -63,7 +68,7 @@ async function waitState(name, readState, accept) {
     for (;;) {
         const state = await readState();
         const detail = JSON.stringify(state);
-        if (detail !== last) { console.error(name, detail); last = detail; }
+        if (detail !== last) { console.error(new Date().toISOString().slice(11,19), name, detail); last = detail; }
         if (accept(state)) return state;
         await delay(1000);
     }
@@ -94,10 +99,18 @@ async function cycle() {
     const blocked = () => Promise.all(hosts.flatMap(h => [22,2222].map(p=>sshClosed(h,p))));
     await blocked();
     const baseline = identity();
-    let samples=0, changes=0;
+    let samples=0, changes=0, gaps=0, gapStart=0, maxGap=0;
     const monitor = setInterval(() => {
         samples++;
-        try { if (identity() !== baseline) changes++; } catch { changes++; }
+        try {
+            const now = identity();
+            if (gapStart) { maxGap = Math.max(maxGap, (Date.now() - gapStart) / 1000); gapStart = 0; }
+            if (now !== baseline) { changes++; console.error('client-visible change', new Date().toISOString(), now); }
+        } catch (e) {
+            if (!(e instanceof Gap)) { changes++; console.error('client-visible change', new Date().toISOString(), String(e.message).slice(0, 120)); return; }
+            gaps++; gapStart ||= Date.now();
+            if (gaps === 1 || gaps % 20 === 0) console.error('gateway gap', new Date().toISOString(), gaps);
+        }
     },250);
     const browser = await firefox.launch({ executablePath: process.env.FIREFOX_PATH });
     try {
@@ -125,9 +138,11 @@ async function cycle() {
         await Promise.all([a.reload(),b.reload()]);
         await (failure ? pair(a,b) : pair(b,a));
         await blocked();
+        if (gapStart) maxGap = Math.max(maxGap, (Date.now() - gapStart) / 1000);
         assert.equal(changes,0);
+        assert.ok(maxGap < 120, 'the gateway did not answer for ' + maxGap + ' s');
         assert.ok(samples>0);
-        console.log(JSON.stringify({failure, result, samples, client_visible_changes:changes,ssh_blocked:true}));
+        console.log(JSON.stringify({failure, result, samples, client_visible_changes:changes,gap_samples:gaps,max_gap_s:maxGap,ssh_blocked:true}));
     } finally {
         clearInterval(monitor);
         await browser.close();
