@@ -139,8 +139,6 @@ mod ha_gate_sim;
 #[cfg(feature = "ha")]
 pub mod ha_identity;
 #[cfg(feature = "ha")]
-pub mod ha_reclaim;
-#[cfg(feature = "ha")]
 pub mod ha_link;
 #[cfg(feature = "ha")]
 pub mod ha_link_run;
@@ -150,6 +148,8 @@ pub mod ha_maint;
 pub mod ha_migrate;
 #[cfg(feature = "ha")]
 pub mod ha_ndisc;
+#[cfg(feature = "ha")]
+pub mod ha_reclaim;
 pub mod ha_standby;
 #[cfg(feature = "ha")]
 pub mod ha_sync;

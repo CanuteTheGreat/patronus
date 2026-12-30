@@ -297,11 +297,14 @@ mod tests {
             match i.code {
                 0x20 if i.k == (-0x1000i32 + 4) as u32 => a = pkttype,
                 0x20 => {
-                    a = u32::from_be_bytes(frame[i.k as usize..i.k as usize + 4].try_into().unwrap())
+                    a = u32::from_be_bytes(
+                        frame[i.k as usize..i.k as usize + 4].try_into().unwrap(),
+                    )
                 }
                 0x28 => {
-                    a = u16::from_be_bytes(frame[i.k as usize..i.k as usize + 2].try_into().unwrap())
-                        as u32
+                    a = u16::from_be_bytes(
+                        frame[i.k as usize..i.k as usize + 2].try_into().unwrap(),
+                    ) as u32
                 }
                 0x30 => a = frame[i.k as usize] as u32,
                 0x15 => pc += if a == i.k { i.jt } else { i.jf } as usize,

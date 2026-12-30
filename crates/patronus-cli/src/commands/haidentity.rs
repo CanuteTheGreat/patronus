@@ -71,6 +71,9 @@ pub enum HaIdentityCommands {
         /// VRRP router id (1-255)
         #[arg(long)]
         vrid: u8,
+        /// virtual address ADDRESS/LEN (repeatable): with a v4 one the script asks the kernel what keepalived did, as in the product
+        #[arg(long = "vip")]
+        vips: Vec<String>,
     },
     /// sysctls, egress filter and the (closed) guard; run before keepalived starts
     Prepare {
@@ -182,7 +185,18 @@ pub fn run(a: HaIdentityCommands) -> anyhow::Result<()> {
             println!("{}", if changed { "changed" } else { "unchanged" });
             Ok(())
         }
-        HaIdentityCommands::NotifyScript { vrid } => {
+        HaIdentityCommands::NotifyScript { vrid, vips } => {
+            let (mut v4, mut v6) = (vec![], vec![]);
+            for v in vips {
+                let (a, l) = v
+                    .split_once('/')
+                    .ok_or_else(|| anyhow!("{v}: need ADDRESS/LEN"))?;
+                let l: u8 = l.parse()?;
+                match a.parse::<std::net::IpAddr>()? {
+                    std::net::IpAddr::V4(x) => v4.push((x, l)),
+                    std::net::IpAddr::V6(x) => v6.push((x, l)),
+                }
+            }
             let p = id::Params {
                 base_dev: String::new(),
                 vrid,
@@ -190,8 +204,8 @@ pub fn run(a: HaIdentityCommands) -> anyhow::Result<()> {
                 advert_ms: 150,
                 preempt: true,
                 unicast: None,
-                v4: vec![],
-                v6: vec![],
+                v4,
+                v6,
                 track: vec![],
                 router_id: String::new(),
                 notify_script: String::new(),

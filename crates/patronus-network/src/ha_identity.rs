@@ -34,6 +34,15 @@ pub const CONF_FILE: &str = "/etc/patronus-ha/identity.conf";
 pub const NOTIFY_PATH: &str = "/usr/libexec/patronus/ha-v2-notify";
 /// Control directory of the WAN gate (`ha_gate_run`): the notify script writes `want` (1 = VRRP MASTER) there.
 pub const GATE_CTL: &str = "/run/patronus-ha/gate";
+/// Written (epoch seconds) by the applier right before it reloads a RUNNING keepalived that is MASTER. keepalived re-initialises an
+/// instance whose config changed in a way it cannot patch (a unicast peer added or removed: every pairing and every switch-off):
+/// the instance is BACKUP for a moment and MASTER again. The notify script must not treat that as a role change (the WAN MAC went
+/// to the member's own MAC and back, the WAN client was restarted on the old lease: the owner lost its lease about 1 run in 3).
+pub const RELOAD_MARK: &str = "/run/patronus/ha-reload";
+/// How long after the mark a BACKUP of a MASTER member counts as a reload artefact, and how long the notify waits for MASTER again.
+pub const RELOAD_FRESH_S: u32 = 10;
+pub const RELOAD_WAIT_S: u32 = 4;
+
 /// The shared router link-local address (design-v2.md: `fe80::1`).
 pub const ROUTER_LL: Ipv6Addr = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
 
@@ -351,13 +360,27 @@ pub fn render_notify(p: &Params) -> String {
             dev = vmac_ifname(p.vrid, false)
         ));
     }
+    // A reload of a MASTER member (the applier left RELOAD_MARK): keepalived re-initialises the instance, BACKUP for a moment and MASTER
+    // again. That is not a role change: no WAN MAC move, no gate change, no WAN client restart. Wait for MASTER; if it comes back
+    // the BACKUP run ends here, and the MASTER run only repeats the identity announcements.
+    o.push_str(&format!(
+        "HS=${{PATRONUS_HA_STATE:-/run/patronus/ha-state}}\nPREV=$(cut -d' ' -f1 \"$HS\" 2>/dev/null)\nRM=${{PATRONUS_HA_RELOAD_MARK:-{RELOAD_MARK}}}\nRELOAD=0\nif [ -s \"$RM\" ] && [ \"$PREV\" = MASTER ]; then\n  MT=$(cat \"$RM\" 2>/dev/null); NOW=$(date +%s)\n  if [ $((NOW - MT)) -le {RELOAD_FRESH_S} ] 2>/dev/null; then RELOAD=1; fi\nfi\n"
+    ));
+    if let Some((a, plen)) = p.v4.first() {
+        o.push_str(&format!(
+            "if [ \"$RELOAD\" = 1 ] && [ \"$STATE\" = backup ]; then\n  W=0\n  while [ $W -lt {} ]; do\n    if ip -o -4 addr show dev {dev} 2>/dev/null | grep -q ' {a}/{plen} '; then\n      printf '%s %s %s reload-kept-master\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n      exit 0\n    fi\n    sleep 0.2 2>/dev/null || sleep 1\n    W=$((W + 1))\n  done\nfi\n",
+            RELOAD_WAIT_S * 5,
+            dev = vmac_ifname(p.vrid, false)
+        ));
+    }
+    o.push_str("KEPT=0\nif [ \"$RELOAD\" = 1 ] && [ \"$STATE\" = master ]; then KEPT=1; fi\n");
     o.push_str("printf '%s %s %s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n");
     // the state file the warm standby reads (ha_standby::v2_is_master): owner-only publishers (DDNS, UPnP) follow it
     o.push_str("U=$(printf '%s' \"$STATE\" | tr a-z A-Z)\nHS=${PATRONUS_HA_STATE:-/run/patronus/ha-state}\nprintf '%s %s\\n' \"$U\" \"$(date +%s)\" > \"$HS.tmp\" 2>/dev/null && mv \"$HS.tmp\" \"$HS\" 2>/dev/null\n");
     // The WAN MAC: the provider binds its lease to ONE MAC, so only the owner carries the shared one. MASTER takes it BEFORE the gate
     // may open (the gate needs a listen and a probe window first); every other state gives it back AFTER the gate was told to close.
     o.push_str(&format!(
-        "ARGS=${{PATRONUS_HA_GATE_ARGS:-{}}}\nwanmac() {{\n  W_DEV=$(sed -n 's/^wan=//p' \"$ARGS\" 2>/dev/null | head -1)\n  W_SH=$(sed -n 's/^shared_mac=//p' \"$ARGS\" 2>/dev/null | head -1)\n  W_OWN=$(sed -n 's/^own_mac=//p' \"$ARGS\" 2>/dev/null | head -1)\n  if [ -n \"$W_DEV\" ] && [ -n \"$W_SH\" ]; then\n    patronus ha-identity wan-mac --wan \"$W_DEV\" --shared \"$W_SH\" ${{W_OWN:+--own \"$W_OWN\"}} --state \"$STATE\" 2>>/run/patronus/ha-v2-notify.log\n  fi\n}}\nMACCH=\nif [ \"$STATE\" = master ]; then MACCH=$(wanmac); fi\n",
+        "ARGS=${{PATRONUS_HA_GATE_ARGS:-{}}}\nwanmac() {{\n  W_DEV=$(sed -n 's/^wan=//p' \"$ARGS\" 2>/dev/null | head -1)\n  W_SH=$(sed -n 's/^shared_mac=//p' \"$ARGS\" 2>/dev/null | head -1)\n  W_OWN=$(sed -n 's/^own_mac=//p' \"$ARGS\" 2>/dev/null | head -1)\n  if [ -n \"$W_DEV\" ] && [ -n \"$W_SH\" ]; then\n    patronus ha-identity wan-mac --wan \"$W_DEV\" --shared \"$W_SH\" ${{W_OWN:+--own \"$W_OWN\"}} --state \"$STATE\" 2>>/run/patronus/ha-v2-notify.log\n  fi\n}}\nMACCH=\nif [ \"$STATE\" = master ] && [ \"$KEPT\" != 1 ]; then MACCH=$(wanmac); fi\n",
         crate::ha_v2::GATE_ARGS_FILE
     ));
     // the WAN gate (ha_gate_run) is told what VRRP says; it alone decides whether the WAN may open (design-v2.md 2.2.E)
@@ -370,7 +393,7 @@ pub fn render_notify(p: &Params) -> String {
     // restarts the WAN client with a bounded back-off, writes /run/patronus/ha-wan-status and hands the role back after 30 s
     // without a WAN. Any other state stops it. (`patronus ha-identity wan-watch`, see ha_wanwatch.rs.)
     o.push_str(&format!(
-        "WW=${{PATRONUS_HA_WAN_PID:-{}}}\nif [ -s \"$WW\" ]; then kill \"$(cat \"$WW\")\" 2>/dev/null; rm -f \"$WW\"; fi\nif [ \"$STATE\" = master ]; then\n  ARGS=${{PATRONUS_HA_GATE_ARGS:-{}}}\n  WAN=$(sed -n 's/^wan=//p' \"$ARGS\" 2>/dev/null | head -1)\n  if [ -n \"$WAN\" ]; then\n    mkdir -p /run/patronus\n    RF=; [ \"$MACCH\" = changed ] && RF=--restart-first\n    patronus ha-identity wan-watch --wan \"$WAN\" $RF --gate-status \"$GATE/status\" >> /run/patronus/ha-wan-watch.log 2>&1 9>&- &\n    echo $! > \"$WW\"\n  fi\nfi\n",
+        "WW=${{PATRONUS_HA_WAN_PID:-{}}}\nif [ \"$KEPT\" != 1 ] && [ -s \"$WW\" ]; then kill \"$(cat \"$WW\")\" 2>/dev/null; rm -f \"$WW\"; fi\nif [ \"$STATE\" = master ] && [ \"$KEPT\" != 1 ]; then\n  ARGS=${{PATRONUS_HA_GATE_ARGS:-{}}}\n  WAN=$(sed -n 's/^wan=//p' \"$ARGS\" 2>/dev/null | head -1)\n  if [ -n \"$WAN\" ]; then\n    mkdir -p /run/patronus\n    RF=; [ \"$MACCH\" = changed ] && RF=--restart-first\n    patronus ha-identity wan-watch --wan \"$WAN\" $RF --gate-status \"$GATE/status\" >> /run/patronus/ha-wan-watch.log 2>&1 9>&- &\n    echo $! > \"$WW\"\n  fi\nfi\n",
         crate::ha_wanwatch::PID_FILE,
         crate::ha_v2::GATE_ARGS_FILE
     ));

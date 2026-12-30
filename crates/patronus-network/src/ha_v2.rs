@@ -770,6 +770,23 @@ impl Applier for HaV2Applier {
         }
         // 2. keepalived: a config change is a reload (SIGHUP keeps the addresses), never a restart of a running one
         if kchanged && self.env.services.is_running("keepalived") {
+            // keepalived re-initialises a changed instance (BACKUP, then MASTER again): tell the notify script that this is no role change
+            if crate::ha_standby::v2_is_master(&self.env) {
+                let mark = self.env.path(id::RELOAD_MARK);
+                if let Some(dir) = mark.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(
+                    &mark,
+                    format!(
+                        "{}\n",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0)
+                    ),
+                );
+            }
             let reloaded = ["/run/keepalived.pid", "/var/run/keepalived.pid"]
                 .iter()
                 .any(|f| {
