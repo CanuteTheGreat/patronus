@@ -190,6 +190,8 @@ def _restart(n):
     time.sleep(40)
     n.wait_for_ssh(900)
 
+
+def _push(n, local, remote):
     """A big file through the ssh channel (put_file sends it through the shell in 2 kB pieces)."""
     import shlex
     import subprocess
