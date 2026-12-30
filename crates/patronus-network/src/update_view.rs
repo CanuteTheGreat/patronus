@@ -378,11 +378,13 @@ pub fn packages_view(m: &Machine) -> Value {
     if m.tier != "embedded" {
         return Value::Null;
     }
-    let tool = std::env::var("PATRONUS_PKG_TOOL").unwrap_or_else(|_| "/usr/sbin/patronus-pkg".into());
+    let tool =
+        std::env::var("PATRONUS_PKG_TOOL").unwrap_or_else(|_| "/usr/sbin/patronus-pkg".into());
     if !Path::new(&tool).exists() {
         return json!({"available": false, "note": NO_PACKAGES_NOTE, "rows": [], "text": ""});
     }
-    let plan = std::env::var("PATRONUS_PKG_PLAN").unwrap_or_else(|_| "/var/lib/patronus/pkg/plan.json".into());
+    let plan = std::env::var("PATRONUS_PKG_PLAN")
+        .unwrap_or_else(|_| "/var/lib/patronus/pkg/plan.json".into());
     let rows: Vec<Value> = std::fs::read_to_string(&plan)
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
@@ -666,19 +668,29 @@ mod tests {
     fn packages_view_reads_the_plan_and_the_tools_words() {
         let d = tempfile::tempdir().unwrap();
         let tool = d.path().join("patronus-pkg");
-        std::fs::write(&tool, "#!/bin/sh\necho 'net-wireless/hostapd'\necho '  installed 2.10, available 2.11'\n").unwrap();
+        std::fs::write(
+            &tool,
+            "#!/bin/sh\necho 'net-wireless/hostapd'\necho '  installed 2.10, available 2.11'\n",
+        )
+        .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
         let plan = d.path().join("plan.json");
         std::fs::write(&plan, r#"{"schema":1,"packages":[{"package":"net-wireless/hostapd","installed":"2.10","available":"2.11","action":"update","changes":"fixes","needs":"service","size":10}]}"#).unwrap();
-        let m = Machine { tier: "embedded".into(), ..Default::default() };
+        let m = Machine {
+            tier: "embedded".into(),
+            ..Default::default()
+        };
         std::env::set_var("PATRONUS_PKG_TOOL", &tool);
         std::env::set_var("PATRONUS_PKG_PLAN", &plan);
         let v = packages_view(&m);
         assert_eq!(v["available"], true);
         assert_eq!(v["rows"][0]["available"], "2.11");
         assert_eq!(v["rows"][0]["needs"], "service");
-        assert!(v["text"].as_str().unwrap().contains("installed 2.10, available 2.11"));
+        assert!(v["text"]
+            .as_str()
+            .unwrap()
+            .contains("installed 2.10, available 2.11"));
         // a device without the tool says so in the same words everywhere
         std::env::set_var("PATRONUS_PKG_TOOL", d.path().join("missing"));
         let n = packages_view(&m);
