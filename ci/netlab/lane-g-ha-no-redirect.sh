@@ -45,11 +45,12 @@ done
 ip -n r addr add fd77::2/64 dev lan0 nodad
 ip -n h addr add fd77::10/64 dev lan0 nodad
 ip -n g addr add fd77::3/64 dev lan0 nodad
+ip -n g addr add fe80::3/64 dev lan0 nodad     # a router redirect names a link-local next hop
 ip -n g addr add fd99::1/128 dev lo
 N r sysctl -qw net.ipv6.conf.all.forwarding=1
 N g sysctl -qw net.ipv6.conf.all.forwarding=1
 ip -n h route add fd99::/64 via fd77::2 dev lan0       # the host uses r for the far prefix ...
-ip -n r route add fd99::/64 via fd77::3 dev lan0       # ... and r knows g is the next hop, on the same link: redirect case
+ip -n r route add fd99::/64 via fe80::3 dev lan0       # ... and r knows g is the next hop, on the same link: redirect case
 sleep 1
 
 redirects() { # seconds: count redirects the host hears while it pings the far address

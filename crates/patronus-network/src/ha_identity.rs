@@ -1219,7 +1219,10 @@ mod tests {
             assert!(out.contains(&format!("\"{dev}\"")), "{dev} is covered");
         }
         // a drop that only covers one interface would let the other one send the redirect
-        assert!(!out.contains("accept"), "no accept rule can undo the drop");
+        assert!(
+            !out.contains("return") && !out.contains("accept;\n"),
+            "no earlier rule can let a redirect through"
+        );
     }
 
     #[test]
