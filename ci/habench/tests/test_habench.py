@@ -63,13 +63,13 @@ class Judge(unittest.TestCase):
         self.assertEqual(r['double_owner_episodes'], 1)
         self.assertIn('double_wan_owner', self.kinds(self.run_j([], owner=own)))
 
-    def test_thaw_burst_is_tolerated_only_for_a_pause_up_to_50_ms_one_episode(self):
+    def test_thaw_burst_is_tolerated_only_for_a_pause_up_to_150_ms_one_episode(self):
         def kinds(fault, eps, mx):
             ow = {'double_owner_episodes': eps, 'double_owner_max_s': mx, 'double_owner_at': [150.0], 'no_owner_max_s': 0}
             return self.kinds(J.judge(fault, False, 'owner', self.per([]), ow, [], [], True, 3.0)[0])
-        self.assertNotIn('double_wan_owner', kinds('pause', 1, 0.049))
-        self.assertIn('double_wan_owner', kinds('pause', 1, 0.051))
-        self.assertIn('double_wan_owner', kinds('kill9', 1, 0.049))
+        self.assertNotIn('double_wan_owner', kinds('pause', 1, 0.149))
+        self.assertIn('double_wan_owner', kinds('pause', 1, 0.151))
+        self.assertIn('double_wan_owner', kinds('kill9', 1, 0.149))
         self.assertIn('double_wan_owner', kinds('pause', 2, 0.01))
 
     def test_handover_without_overlap_is_not_double_owner(self):

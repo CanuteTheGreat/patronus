@@ -101,7 +101,9 @@ Measured effect: a burst of 140 to 190 forwarded client frames (mostly UDP, a fe
 neighbour advertisements); the provider's switch learns the shared MAC on the old owner's port for the length of the burst. A
 bare-metal router does not freeze like this (a stalled process is a different case: the gate refuses stale renewals, see "Stale
 decisions"). The bench (`ci/habench/judge.py`) still reports every episode in the results; it counts as a pass only for the
-pause fault, one episode per thaw, at most 50 ms. Anywhere else a double owner is a violation.
+whole-VM pause fault (a hypervisor freeze of the active router), one episode per thaw, at most 150 ms (PM decision 2026-12-30; measured 5 to
+111 ms). The episode must not cost any TCP or ssh connection. A guest that was paused cannot act before it is scheduled again, so no
+software inside it can shorten this. Anywhere else a double owner is a violation.
 
 ## The gate beat (`ha.gate_beat_ms`, 20 to 100 ms, default 100)
 

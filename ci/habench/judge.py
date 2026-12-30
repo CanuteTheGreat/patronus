@@ -9,10 +9,11 @@ import json
 LIMITS = {'planned': 2.0, 'unplanned': 8.0, 'standby_side': 3.0}
 # A frozen virtual router that wakes sends the packets that were queued in it for some hundredths of a second before its
 # gate hears the peer (no clock inside a paused guest sees the pause: lab, 10.7 s host pause = 0.64 s guest uptime, no ptp
-# device; PASS10: 10 to 40 ms bursts of 140 to 190 forwarded client frames in all six pause runs). Accepted as an open
-# limit for the pause fault ONLY: one episode (one thaw) of at most 50 ms. Everywhere else a double owner stays a violation.
+# device; PASS10: 10 to 40 ms bursts of 140 to 190 forwarded client frames in all six pause runs; PASS12: 5 to 111 ms, independent of
+# the beat). PM decision 2026-12-30: accepted for the whole-VM pause fault ONLY: ONE episode (one thaw) of at most 150 ms, and no TCP/ssh
+# connection may be lost by it (the judge still reports tcp_lost/ssh_lost). Everywhere else a double owner stays a violation.
 THAW_BURST_FAULTS = {'pause'}
-THAW_BURST_MAX_S = 0.050
+THAW_BURST_MAX_S = 0.150
 
 
 def thaw_burst_tolerated(fault, owner):

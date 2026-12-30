@@ -54,6 +54,10 @@
         <label>Gate beat in milliseconds (20-100): how often the active router renews its right to use the internet connection and tells the other one. Shorter = a frozen virtual router is stopped sooner after it wakes; a pair only <input name="gate_beat_ms" type="number" min="20" max="100" value="100"></label>
         {% if can_modify %}<button class="btn btn-primary btn-sm" type="submit">Save and apply</button>{% endif %}
     </form>
+    <p class="text-sm text-muted" id="ha-pause-note">If the active router is frozen as a whole virtual machine by its hypervisor (a pause, a snapshot, a live migration), the
+        other router takes over. When the frozen one wakes up it can still send what was queued in it for up to 150 milliseconds, because a
+        paused guest cannot act before it is scheduled again; this is measured at 5 to 111 milliseconds and does not depend on the gate beat.
+        No TCP or ssh connection is lost by it. Every other failure (a crash, a power loss, a cable, a stalled program) never gives two active routers.</p>
 </div>
 
 <div class="card" id="ha-sync-card">
