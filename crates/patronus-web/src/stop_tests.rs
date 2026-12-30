@@ -56,9 +56,7 @@ async fn read_all(mut c: TcpStream) -> String {
 
 #[tokio::test]
 async fn stop_during_an_apply_with_an_open_event_stream() {
-    let _serial = crate::shutdown::tests::SERIAL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _serial = crate::shutdown::tests::SERIAL.lock().await;
     crate::shutdown::reset();
     let dir = std::env::temp_dir().join(format!("patronus-web-stop-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -191,9 +189,7 @@ async fn a_change_asked_for_after_the_stop_is_refused() {
     use axum::body::Body;
     use axum::http::{Method, Request, StatusCode};
     use tower::ServiceExt;
-    let _serial = crate::shutdown::tests::SERIAL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _serial = crate::shutdown::tests::SERIAL.lock().await;
     crate::shutdown::reset();
     let app = axum::Router::new()
         .route("/w", axum::routing::post(|| async { "done" }))

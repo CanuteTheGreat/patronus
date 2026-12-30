@@ -5,7 +5,7 @@
 
 A bad change (an input rule that drops ICMP from the LAN to the firewall) is applied "on trial"
 (X-Confirm-In). The client really loses access, patronus applyd's own timer reverts the change at the deadline and the access
-comes back. The same with the web service restarted while pending, and with a power cut while pending; Confirm keeps a change.
+comes back. The same with the web service restarted while pending, and with a power cut while pending (the box boots into the trial or past it); Confirm keeps a change.
 Service control goes through the init-agnostic API (`restart_unit`), so one script runs on the OpenRC and the systemd image.
 
     python3 -m vmtest run scenarios/config_commit_confirm.py --arg iso=patronus-server-openrc-...iso
@@ -37,9 +37,9 @@ LOCKOUT = {"name": "vmt-lockout", "chain": "input", "action": "drop", "interface
 def define(args):
     P = PROJECTS["patronus"]
     answers, key = make_answers("patronus")
-    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args["iso"], iso_media="usb", firmware="uefi",
-                  disks=[Disk("24G")], extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8",
-                  boot_timeout=420, nics=[Nic("user", forwards={}), Nic("lan", mac="52:54:00:01:00:01")])
+    fw = NodeSpec(name="fw", mem=int(args.get("mem", 3072)), cpus=2, iso=args.get("iso"), iso_media="usb", firmware="uefi",
+                  disks=payload.disks(args, [Disk("24G")]), extra_drives=[(answers, "usb")], ssh_key=key, login_password=PW, console_menu_key="8",
+                  boot_timeout=420, nics=[Nic("user", forwards={}, mac="52:54:00:01:00:00"), Nic("lan", mac="52:54:00:01:00:01")])  # the NICs of the baseline install (pinned names)
     cli = NodeSpec(name="cli", mem=512, cpus=1, iso=args.get("client_iso") or cache.fetch(*ALPINE), disks=[Disk("1G")],
                    nics=[Nic("user", forwards={}), Nic("lan", mac="52:54:00:02:00:01")])
 
@@ -97,7 +97,7 @@ def define(args):
                     "generations": "patronus config generations 2>&1 | tail -n 25",
                     "ruleset-input": "nft list chain inet patronus input 2>&1 | head -n 60",
                     "services": f"{fw_.init.status_all()} | head -n 60",
-                    "processes": "ps -eo pid,etime,stat,args | grep -E 'patronus|rc-service|nft|dhcpcd|start-stop' | grep -v grep | cut -c1-200"}
+                    "processes": "ps -eo pid,etime,stat,args | grep -E 'patronus|nft|dhcpcd|start-stop' | grep -v grep | cut -c1-200"}
             for k, c in cmds.items():
                 try:
                     rc, o = fw_.execute(c, 40)
@@ -188,6 +188,30 @@ def define(args):
         access_back("after-the-power-cut", 420)
         out = fw_.succeed("patronus config generations")
         m.check("no-pending-after-boot", "applied on trial" not in out, out[-200:])
+        m.phase("5. power cut early in a long trial: the box boots INTO the trial and the timer reverts it later")
+        # phase 4 reverts at boot or in applyd depending on how long the boot takes against the 1 minute: a race. Three minutes
+        # always outlast the boot, so the boot apply resumes the trial (the lockout rule is loaded again) and only applyd's
+        # own timer can bring the access back.
+        fw_.wait_until(lambda: api("POST", "/auth/login", {"username": P["web_user"], "password": PW})[0] == 200, 120, 3, "web login")
+        login()
+        arm(3)
+        locked_out("on-trial-5")
+        fw_.crash()
+        cli_.wait_until_fails(web, 30, 2)
+        fw_.start()
+        fw_.wait_for_shell()
+        fw_.wait_for_unit(P["svc"], 420)
+        fw_.wait_for_unit("patronus-applyd", 120)
+        fw_.wait_until(lambda: api("POST", "/auth/login", {"username": P["web_user"], "password": PW})[0] == 200, 120, 3, "web login")
+        login()                           # the sessions died with the power cut
+        pend = pending()
+        m.check("trial-resumed-after-boot", bool(pend.get("pending")) and pend["pending"]["seconds_left"] > 0,
+                f"still counting down after the boot: {str(pend)[:200]}")
+        cli_.fail(ping)
+        access_back("after-the-power-cut-in-a-long-trial", 420)
+        fw_.wait_until(lambda: not pending().get("pending"), 60, 3, "pending cleared")
+        out = fw_.succeed("patronus config generations")
+        m.check("revert-recorded-after-boot", "revert" in out and "commit-confirm" in out, out[-300:])
         m.fw.screenshot("fw-after-commit-confirm")
         m.note("init-system", True, fw_.init.name)
 

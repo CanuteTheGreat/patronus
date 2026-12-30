@@ -182,14 +182,12 @@ pub async fn drain(close: impl Fn(Duration)) -> &'static str {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::sync::Mutex;
-
     /// the stop state is process-wide: tests that use it take turns
-    pub(crate) static SERIAL: Mutex<()> = Mutex::new(());
+    pub(crate) static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[tokio::test]
     async fn writes_are_counted_and_waited_for() {
-        let _s = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _s = SERIAL.lock().await;
         reset();
         assert!(writes_done(Duration::from_millis(10)).await);
         let g = WriteGuard::begin();
@@ -204,7 +202,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_stream_ends_when_the_stop_is_asked_for() {
-        let _s = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _s = SERIAL.lock().await;
         reset();
         let s = until_stop(futures::stream::pending::<u8>());
         tokio::pin!(s);
