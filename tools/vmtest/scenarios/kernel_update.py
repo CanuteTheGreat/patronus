@@ -94,12 +94,16 @@ def define(args):
             st = n.execute("patronus-cli autoupdate status 2>&1")[1]
             m.note("auto-status", True, st[-1500:])
         else:
-            out = n.execute("patronus-cli update apply --scope world 2>&1 | tail -5", timeout=120)[1]
-            m.note("job-started", True, out)
-            n.wait_until(lambda: n.execute("pgrep -f '[e]merge' >/dev/null; test $? -ne 0")[0] == 0 and
-                         n.execute("ls /var/lib/patronus/update/exit-* 2>/dev/null | tail -1")[0] == 0, 5400, 20, "the update job finished")
-            log = n.execute("tail -60 $(ls -t /var/lib/patronus/update/apply-*.log | head -1) 2>&1")[1]
-            m.note("job-log", True, log[-2500:])
+            # as the System page does it: the check job syncs the trees, then the apply job merges
+            for what in ("check", "apply --scope world"):
+                out = n.execute(f"patronus-cli update {what} 2>&1 | tail -3", timeout=300)[1]
+                m.note(f"job-{what.split()[0]}-started", True, out)
+                n.wait_until(lambda: n.execute("! pgrep -f '[u]pdate/exit-' >/dev/null && ! pgrep -x emerge >/dev/null && ! pgrep -x emaint >/dev/null")[0] == 0,
+                             5400, 30, f"the {what} job finished")
+                rc, log = n.execute("f=$(ls -t /var/lib/patronus/update/*-*.log | head -1); echo $f; tail -80 $f; echo exit=$(cat $(ls -t /var/lib/patronus/update/exit-* | head -1))")
+                m.note(f"job-{what.split()[0]}-log", True, log[-3500:])
+                if what == "check":
+                    m.check("the-check-job-passed", "exit=0" in log, log[-300:])
 
         m.phase("after the update")
         post = n.execute("patronus-cli autoupdate post-update --check; echo rc=$?")[1]

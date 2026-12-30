@@ -208,7 +208,10 @@ fn spawn_job(dir: &Path, kind: &str, scope: &str, script: &str) -> Result<Value>
     cmd.arg("-c")
         .arg(&wrapped)
         .env("LC_ALL", "C")
-        .env("EMERGE_DEFAULT_OPTS", "--color=n")
+        // no colours in the log. NOT `EMERGE_DEFAULT_OPTS=--color=n`: the environment overrides make.conf, and the image's make.conf holds
+        // the options that make an update a binary one (--getbinpkg --usepkg, --binpkg-respect-use, the usepkg excludes, --jobs, autounmask):
+        // with it replaced every `patronus update` compiled glibc and gcc from source (found 2026-12-30 in a QEMU lab).
+        .env("NOCOLOR", "true")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -270,7 +273,7 @@ mount /boot 2>/dev/null || mount \"$(blkid -L boot)\" /boot || \
 { echo 'patronus-update: REFUSING to update: cannot mount the boot partition on /boot, a kernel update would never be booted'; exit 1; }; \
 fi; \
 if [ \"$(awk '/^MemTotal:/{print int($2/1048576)}' /proc/meminfo)\" -lt 3 ]; then \
-export MAKEOPTS=-j1 EMERGE_DEFAULT_OPTS=\"$EMERGE_DEFAULT_OPTS --jobs=1\"; fi; ";
+export MAKEOPTS=-j1 EMERGE_DEFAULT_OPTS=\"$(portageq envvar EMERGE_DEFAULT_OPTS 2>/dev/null) --jobs=1\"; fi; ";
 
 /// OpenZFS 2.3 -> 2.4, run once before a full update. Since 2.4 Gentoo builds the kernel module in
 /// sys-fs/zfs itself (USE=modules) and sys-fs/zfs blocks the retired sys-fs/zfs-kmod. Installs made with
@@ -1230,6 +1233,37 @@ Total: 4 packages (1 upgrade, 1 new, 1 reinstall), Size of downloads: 120 KiB\n"
         assert_eq!(power_argv("shutdown", false), Some(vec!["poweroff"]));
         assert_eq!(power_argv("rm -rf /", false), None);
         assert!(handle("halt-and-catch-fire", &Value::Null).is_err());
+    }
+
+    #[test]
+    fn a_job_leaves_the_emerge_options_of_make_conf_alone() {
+        // EMERGE_DEFAULT_OPTS in a job's environment would override make.conf (getbinpkg, usepkg, ...): every update compiled from source
+        let d = tempfile::tempdir().unwrap();
+        spawn_job(
+            d.path(),
+            "apply",
+            "world",
+            "echo \"opts=[${EMERGE_DEFAULT_OPTS-unset}] nocolor=$NOCOLOR\"",
+        )
+        .unwrap();
+        for _ in 0..100 {
+            if job_status(d.path())["finished"] == true {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let t = job_status(d.path())["log_tail"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        if std::env::var_os("EMERGE_DEFAULT_OPTS").is_none() {
+            assert!(t.contains("opts=[unset] nocolor=true"), "{t}");
+        } else {
+            assert!(
+                t.contains("nocolor=true") && !t.contains("--color=n"),
+                "{t}"
+            );
+        }
     }
 
     #[test]
