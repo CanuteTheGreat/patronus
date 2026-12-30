@@ -152,3 +152,19 @@ program `keepalived`, the child a child of the main one) runs, the unit loads it
 transaction and leaves the gate's `want` alone: the router stays the master. Without a running keepalived (boot, crash, `kill -9` of
 everything, a pid file left over, a recycled pid) the unit starts as BACKUP with the gate closed. `ci/netlab/ha-units-test.sh` runs
 both cases, and the stale-pid cases, under OpenRC and systemd.
+
+## Moving a pair from the v1 fence controller to HA v2
+
+The package update does it (`pkg_postinst` runs `patronus-cli ha-sync migrate-v2` on every member). It derives the gate keys
+(`ha.gate`, `ha.gate.shared_mac`, `ha.gate.secret`, `ha.gate.peer_node`) from the fence site file `/etc/patronus/ha-fence.site`
+and the peer status the v1 controller writes (`/run/patronus/ha-peer`), saves the old value of every key it touches under
+`ha.v1_backup.*`, and switches `ha.v2` on. Nothing of v1 is deleted. It does nothing when HA is off or `ha.v2` is already set.
+
+* `patronus ha sync migrate-v2 --dry-run` shows what would be set (the secret is never printed).
+* A member whose peer node name is not known (the v1 controller was not running) stays on v1 and the message says so; pass
+  `--peer-node NAME` or start the pair on v1 first.
+* `patronus ha sync migrate-v2 --revert` puts every key back and sets `ha.v2=0`. It is refused once v2 has been applied on that member
+  (`ha.v2.used_at`): after that the way back is the previous package.
+* Update the standby first and the active member second; v1 and v2 members do not take part in one VRRP group.
+
+Tested by `ci/netlab/lane-g-ha-migrate.sh` (real binary, real store).

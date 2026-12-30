@@ -702,6 +702,13 @@ pkg_postinst() {
 				&& cp -p "${EROOT}/usr/share/patronus/defaults/${_g}" "${EROOT}/var/lib/patronus/config-base/${_g}"
 		done
 	fi
+	# A pair that runs the v1 fence controller moves to HA v2 by this update: the gate keys come from the fence site file and the peer
+	# status, the old values are kept (patronus-cli ha-sync migrate-v2 --revert is the way back until v2 has been applied). A member that
+	# cannot be migrated (peer name unknown) stays on v1 and says why. Nothing happens on a first install or an image build.
+	if [[ -n ${REPLACING_VERSIONS} && ( -z ${ROOT} || ${ROOT} == / ) && -x ${EPREFIX}/usr/bin/patronus-cli ]]; then
+		"${EPREFIX}"/usr/bin/patronus-cli ha-sync migrate-v2 \
+			|| ewarn "HA v2 migration did not run: this member stays on v1 (patronus-cli ha-sync migrate-v2 --dry-run says what is missing)"
+	fi
 	# installs without boot environments: every kernel a top-level menu entry (GRUB can fall back to the previous one), then a fresh grub.cfg with the
 	# fallback chain. ZFS boot-environment installs (a static menu owned by the installer's hook) and image builds (ROOT set) are left alone.
 	if [[ -z ${ROOT} && ! -e /etc/horcrux/be.conf && ! -e /etc/kernel/postinst.d/90-horcrux-be && -f /etc/default/grub ]]; then

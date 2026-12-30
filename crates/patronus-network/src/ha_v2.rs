@@ -800,6 +800,7 @@ impl Applier for HaV2Applier {
                 &mut rep,
             )?;
         }
+        crate::ha_migrate::mark_used(store).await;
         Ok(rep)
     }
 

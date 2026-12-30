@@ -147,6 +147,7 @@ pub mod ha_standby;
 #[cfg(feature = "ha")]
 pub mod ha_sync;
 #[cfg(feature = "ha")]
+pub mod ha_migrate;
 pub mod ha_v2;
 #[cfg(feature = "ha")]
 pub mod ha_wan;

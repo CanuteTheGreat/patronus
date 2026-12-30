@@ -187,6 +187,16 @@ pub async fn set_setting(store: &ConfigStore, key: &str, value: &str) -> Result<
     Ok(())
 }
 
+/// Remove a setting (nothing happens when it is not there).
+pub async fn delete_setting(store: &ConfigStore, key: &str) -> Result<()> {
+    sqlx::query("DELETE FROM lan_settings WHERE key = ?")
+        .bind(key)
+        .execute(store.pool()?)
+        .await
+        .map_err(db_err("delete lan setting"))?;
+    Ok(())
+}
+
 pub async fn settings_with_prefix(
     store: &ConfigStore,
     prefix: &str,

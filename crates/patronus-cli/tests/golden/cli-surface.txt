@@ -5104,6 +5104,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  migrate-v2   Move this member from the v1 fence controller to HA v2
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -5200,6 +5201,36 @@ Common options:
 
 Examples:
   patronus ha sync maintenance on
+
+=== patronus ha sync migrate-v2 hidden=false aliases=[]
+Move this member from the v1 fence controller to HA v2
+
+Derives the gate keys from the fence site file and the peer status, keeps the
+old values, switches v2 on. Run by the package update.
+
+Usage: patronus ha sync migrate-v2 [OPTIONS]
+
+Options:
+      --dry-run
+          show what would be set, change nothing
+
+      --revert
+          put the old settings back (refused once v2 has been applied on this
+          member)
+
+      --peer-node <PEER_NODE>
+          the peer's node name when no fresh peer status exists
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha sync migrate-v2 --dry-run
 
 === patronus ha sync gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
@@ -5390,6 +5421,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  migrate-v2   Move this member from the v1 fence controller to HA v2
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -5413,6 +5445,11 @@ Usage: patronus ha sync help accept
 Hand over to the peer for planned work
 
 Usage: patronus ha sync help maintenance
+
+=== patronus ha sync help migrate-v2 hidden=false aliases=[]
+Move this member from the v1 fence controller to HA v2
+
+Usage: patronus ha sync help migrate-v2
 
 === patronus ha sync help gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
@@ -6135,6 +6172,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  migrate-v2   Move this member from the v1 fence controller to HA v2
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -6157,6 +6195,11 @@ Usage: patronus ha help sync accept
 Hand over to the peer for planned work
 
 Usage: patronus ha help sync maintenance
+
+=== patronus ha help sync migrate-v2 hidden=false aliases=[]
+Move this member from the v1 fence controller to HA v2
+
+Usage: patronus ha help sync migrate-v2
 
 === patronus ha help sync gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
@@ -6980,6 +7023,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  migrate-v2   Move this member from the v1 fence controller to HA v2
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -7076,6 +7120,36 @@ Common options:
 
 Examples:
   patronus ha sync maintenance on
+
+=== patronus ha-sync migrate-v2 hidden=false aliases=[]
+Move this member from the v1 fence controller to HA v2
+
+Derives the gate keys from the fence site file and the peer status, keeps the
+old values, switches v2 on. Run by the package update.
+
+Usage: patronus ha-sync migrate-v2 [OPTIONS]
+
+Options:
+      --dry-run
+          show what would be set, change nothing
+
+      --revert
+          put the old settings back (refused once v2 has been applied on this
+          member)
+
+      --peer-node <PEER_NODE>
+          the peer's node name when no fresh peer status exists
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha sync migrate-v2 --dry-run
 
 === patronus ha-sync gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
@@ -7266,6 +7340,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  migrate-v2   Move this member from the v1 fence controller to HA v2
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -7289,6 +7364,11 @@ Usage: patronus ha-sync help accept
 Hand over to the peer for planned work
 
 Usage: patronus ha-sync help maintenance
+
+=== patronus ha-sync help migrate-v2 hidden=false aliases=[]
+Move this member from the v1 fence controller to HA v2
+
+Usage: patronus ha-sync help migrate-v2
 
 === patronus ha-sync help gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
@@ -9108,6 +9188,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  migrate-v2   Move this member from the v1 fence controller to HA v2
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -9130,6 +9211,11 @@ Usage: patronus help ha sync accept
 Hand over to the peer for planned work
 
 Usage: patronus help ha sync maintenance
+
+=== patronus help ha sync migrate-v2 hidden=false aliases=[]
+Move this member from the v1 fence controller to HA v2
+
+Usage: patronus help ha sync migrate-v2
 
 === patronus help ha sync gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
@@ -9403,6 +9489,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  migrate-v2   Move this member from the v1 fence controller to HA v2
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -9425,6 +9512,11 @@ Usage: patronus help ha-sync accept
 Hand over to the peer for planned work
 
 Usage: patronus help ha-sync maintenance
+
+=== patronus help ha-sync migrate-v2 hidden=false aliases=[]
+Move this member from the v1 fence controller to HA v2
+
+Usage: patronus help ha-sync migrate-v2
 
 === patronus help ha-sync gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
