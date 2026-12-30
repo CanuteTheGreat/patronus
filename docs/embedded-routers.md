@@ -2396,3 +2396,13 @@ Two lanes in `gentoo-binhost`, published like the present ones (`https://binhost
 - The image build writes the world list and the base lists (`/etc/patronus/pkg/world`, `/usr/share/patronus/pkg/base-installed`, `contents/`) from
   the lane's own packages, so base and lane agree on versions and ABI; without them the updater refuses ("no world list") and changes nothing.
   **Until the lanes exist the shipped updater is inert on a real device.**
+
+### 14.9 Proven in QEMU on the AX1800 image (nightly: `ci-docker.sh pkg openrc`, `rollback-gate.sh`)
+
+`pkg-gate.sh` boots the shipped root and updates a demo service package from a signed gpkg repository on the host: bad signature refused with nothing
+downloaded, full disk refused before the first download, one package by service restart only (overlay stacked, no reboot), a broken service put back by
+the health check, downgrade refused, the package surviving a reboot, a power cut at download / unpack / generation / mount / restart / current each
+followed by a healthy boot and a successful rerun. `rollback-gate.sh` (real U-Boot) adds the kernel package alone (trial boot, guard confirms, root
+untouched), a broken kernel package (the bootloader puts the old kernel back after 2 boots, the package generation is dropped), and with
+`MIGRATE_FROM=<older image dir>` the one ordinary signed update from an image without `patronus-pkg` that keeps `/data`. Not covered: the UBI side
+(`kernel-write`, nandsim), the GL-AR750S, a real different-version kernel.
