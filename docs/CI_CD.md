@@ -153,21 +153,11 @@ gh release view v1.0.0
 
 ### Available Images
 
-```bash
-# Newest build of main
-docker pull git.canutethegreat.com/canutethegreat/patronus:latest
-
-# One exact build (the commit it was built from)
-docker pull git.canutethegreat.com/canutethegreat/patronus:<commit-sha>
-```
-
-Only `latest` and the newest three commit tags are kept in the registry. Releases are listed at
+The CI image of every build of main is kept for a short time on the project's own container registry; it is not a public download.
+To run Patronus, build the image from the `Dockerfile` of https://github.com/CanuteTheGreat/patronus or use a release from
 https://github.com/CanuteTheGreat/patronus/releases .
 
-### Image Tags
-
-| Tag | Description | Update Frequency |
-|-----|-------------|------------------|
+-----|-------------|------------------|
 | `latest` | Newest build of main | On every push to main |
 | `<commit-sha>` | One exact build | Never (the newest three are kept) |
 
