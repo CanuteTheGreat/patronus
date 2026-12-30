@@ -1,0 +1,350 @@
+//! The owner takes its virtual MACs back when somebody else spoke with them.
+//!
+//! Found by the pairing-faults work (fault 3, "the gateway is silent for up to 20 s"): while the owner is starved of CPU its VRRP
+//! adverts stall for a few hundred ms, the standby's dead interval (3 x the advert interval + skew, about 0.4 s) runs out, the standby
+//! becomes MASTER for a moment and sends a gratuitous ARP and an unsolicited NA from the virtual MACs. The switch learns the virtual
+//! MAC on the standby's port. The standby then falls back to BACKUP, but the owner never became anything else, so it says nothing
+//! new: the switch keeps sending the clients' frames to the standby, whose guard drops them. Clients only recover when their own
+//! neighbour entry expires (17 to 40 s measured).
+//!
+//! The fix is the one thing a real master does after such a flap: re-announce. This listens on the base NIC for INCOMING frames
+//! whose source is one of the virtual MACs (only another speaker produces them; our own frames are PACKET_OUTGOING) and, while this
+//! member holds `fe80::1`, sends the v6 R=1 NA and the v4 gratuitous ARP again, twice (+0.2 s, +1.2 s) so that it also lands after
+//! the other speaker's last late frame.
+use crate::ha_identity::{vmac, vmac_ifname, ROUTER_LL};
+use std::net::Ipv4Addr;
+use std::os::fd::RawFd;
+use std::time::{Duration, Instant};
+
+/// Delays after the trigger at which the owner announces again.
+pub const REANNOUNCE_AT_MS: [u64; 2] = [200, 1200];
+/// At most one burst per this long (a real double master must not turn into an announcement storm).
+pub const MIN_BURST_GAP_MS: u64 = 1500;
+
+/// Classic BPF: accept INCOMING frames whose source MAC is `00:00:5e:00:0{1,2}:<vrid>`.
+pub fn filter_program(vrid: u8) -> Vec<libc::sock_filter> {
+    const LD_W: u16 = 0x20;
+    const LD_B: u16 = 0x30;
+    const JEQ: u16 = 0x15;
+    const RET: u16 = 0x06;
+    const PKTTYPE: u32 = (-0x1000i32 + 4) as u32; // SKF_AD_OFF + SKF_AD_PKTTYPE
+    let ins = |code: u16, jt: u8, jf: u8, k: u32| libc::sock_filter { code, jt, jf, k };
+    let m = vmac(vrid, false);
+    let w = u32::from_be_bytes([m[0], m[1], m[2], m[3]]);
+    vec![
+        ins(LD_W, 0, 0, PKTTYPE),
+        ins(JEQ, 8, 0, 4), // outgoing: reject (10)
+        ins(LD_W, 0, 0, 6),
+        ins(JEQ, 0, 6, w),
+        ins(LD_B, 0, 0, 11),
+        ins(JEQ, 0, 4, vrid as u32),
+        ins(LD_B, 0, 0, 10),
+        ins(JEQ, 1, 0, 1), // v4 vmac: accept (9)
+        ins(JEQ, 0, 1, 2), // v6 vmac: accept (9), else reject (10)
+        ins(RET, 0, 0, 0xffff),
+        ins(RET, 0, 0, 0),
+    ]
+}
+
+/// Does `m` (the first 12 bytes of an Ethernet frame are dst+src) carry one of this identity's virtual MACs as source?
+pub fn is_vmac_source(frame: &[u8], vrid: u8) -> bool {
+    frame.len() >= 12 && (frame[6..12] == vmac(vrid, false) || frame[6..12] == vmac(vrid, true))
+}
+
+/// Pure: may a burst start now?
+pub fn burst_allowed(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|l| now.duration_since(l) >= Duration::from_millis(MIN_BURST_GAP_MS))
+}
+
+/// Does `/proc/net/if_inet6` (`<32 hex> idx plen scope flags name`) show `fe80::1` on `dev` and not tentative?
+pub fn holds_router_ll(if_inet6: &str, dev: &str) -> bool {
+    let want = format!("{:032x}", u128::from(ROUTER_LL));
+    if_inet6.lines().any(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        f.len() >= 6
+            && f[0] == want
+            && f[5] == dev
+            && u32::from_str_radix(f[4], 16).is_ok_and(|fl| fl & 0x40 == 0)
+    })
+}
+
+fn open(base: &str, vrid: u8) -> std::io::Result<RawFd> {
+    let cdev = std::ffi::CString::new(base).map_err(std::io::Error::other)?;
+    // SAFETY: plain libc socket/bind/setsockopt with fully initialised structures; the fd is closed on every error path.
+    unsafe {
+        let idx = libc::if_nametoindex(cdev.as_ptr());
+        if idx == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let fd = libc::socket(
+            libc::AF_PACKET,
+            libc::SOCK_RAW | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
+            (libc::ETH_P_ALL as u16).to_be() as i32,
+        );
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut sll: libc::sockaddr_ll = std::mem::zeroed();
+        sll.sll_family = libc::AF_PACKET as u16;
+        sll.sll_protocol = (libc::ETH_P_ALL as u16).to_be();
+        sll.sll_ifindex = idx as i32;
+        let mut prog = filter_program(vrid);
+        let fp = libc::sock_fprog {
+            len: prog.len() as u16,
+            filter: prog.as_mut_ptr(),
+        };
+        let ok = libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_ATTACH_FILTER,
+            &fp as *const _ as *const libc::c_void,
+            std::mem::size_of::<libc::sock_fprog>() as u32,
+        ) == 0
+            && libc::bind(
+                fd,
+                &sll as *const _ as *const libc::sockaddr,
+                std::mem::size_of::<libc::sockaddr_ll>() as u32,
+            ) == 0;
+        if !ok {
+            let e = std::io::Error::last_os_error();
+            libc::close(fd);
+            return Err(e);
+        }
+        Ok(fd)
+    }
+}
+
+/// The parent (base) NIC of the macvlan `dev`: `iflink` is its ifindex.
+fn parent_of(dev: &str) -> Option<String> {
+    let n: u32 = std::fs::read_to_string(format!("/sys/class/net/{dev}/iflink"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    let mut buf = [0 as libc::c_char; libc::IF_NAMESIZE];
+    // SAFETY: buf is IF_NAMESIZE long as if_indextoname requires
+    let p = unsafe { libc::if_indextoname(n, buf.as_mut_ptr()) };
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: if_indextoname wrote a NUL-terminated name into buf
+    Some(
+        unsafe { std::ffi::CStr::from_ptr(p) }
+            .to_string_lossy()
+            .into_owned(),
+    )
+}
+
+fn v4_vips(dev: &str) -> Vec<Ipv4Addr> {
+    let out = std::process::Command::new("ip")
+        .args(["-4", "-o", "addr", "show", "dev", dev])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    out.lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            it.find(|w| *w == "inet")?;
+            it.next()?.split('/').next()?.parse().ok()
+        })
+        .collect()
+}
+
+/// An Ethernet + ARP frame: gratuitous reply, `ip` is at `mac`.
+pub fn garp_frame(mac: [u8; 6], ip: Ipv4Addr) -> [u8; 42] {
+    let mut f = [0u8; 42];
+    f[0..6].copy_from_slice(&[0xff; 6]);
+    f[6..12].copy_from_slice(&mac);
+    f[12..14].copy_from_slice(&0x0806u16.to_be_bytes());
+    f[14..16].copy_from_slice(&1u16.to_be_bytes());
+    f[16..18].copy_from_slice(&0x0800u16.to_be_bytes());
+    f[18] = 6;
+    f[19] = 4;
+    f[20..22].copy_from_slice(&2u16.to_be_bytes());
+    f[22..28].copy_from_slice(&mac);
+    f[28..32].copy_from_slice(&ip.octets());
+    f[32..38].copy_from_slice(&[0xff; 6]);
+    f[38..42].copy_from_slice(&ip.octets());
+    f
+}
+
+fn send_garp(dev: &str, mac: [u8; 6], ip: Ipv4Addr) -> std::io::Result<()> {
+    let cdev = std::ffi::CString::new(dev).map_err(std::io::Error::other)?;
+    let frame = garp_frame(mac, ip);
+    // SAFETY: plain libc socket calls on a descriptor we own and close; the sockaddr is zeroed and sized.
+    unsafe {
+        let idx = libc::if_nametoindex(cdev.as_ptr());
+        if idx == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let fd = libc::socket(
+            libc::AF_PACKET,
+            libc::SOCK_RAW | libc::SOCK_CLOEXEC,
+            (libc::ETH_P_ARP as u16).to_be() as i32,
+        );
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut sll: libc::sockaddr_ll = std::mem::zeroed();
+        sll.sll_family = libc::AF_PACKET as u16;
+        sll.sll_ifindex = idx as i32;
+        sll.sll_halen = 6;
+        sll.sll_addr[..6].copy_from_slice(&[0xff; 6]);
+        let r = libc::sendto(
+            fd,
+            frame.as_ptr() as *const libc::c_void,
+            frame.len(),
+            0,
+            &sll as *const _ as *const libc::sockaddr,
+            std::mem::size_of::<libc::sockaddr_ll>() as u32,
+        );
+        let e = std::io::Error::last_os_error();
+        libc::close(fd);
+        if r < 0 {
+            Err(e)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// One round of announcements, only while this member still holds `fe80::1` (it is the master).
+fn announce(vrid: u8) -> bool {
+    let h6 = vmac_ifname(vrid, true);
+    let h4 = vmac_ifname(vrid, false);
+    let held = std::fs::read_to_string("/proc/net/if_inet6")
+        .map(|t| holds_router_ll(&t, &h6))
+        .unwrap_or(false);
+    if !held {
+        return false;
+    }
+    let _ = crate::ha_ndisc::announce_router(&h6, ROUTER_LL, 2);
+    for ip in v4_vips(&h4) {
+        let _ = send_garp(&h4, vmac(vrid, false), ip);
+    }
+    true
+}
+
+/// Thread body: never returns. Waits for the virtual interfaces, then watches.
+pub fn watch(vrid: u8) -> ! {
+    let h6 = vmac_ifname(vrid, true);
+    let mut fd: Option<RawFd> = None;
+    let mut last: Option<Instant> = None;
+    let mut buf = [0u8; 256];
+    loop {
+        if fd.is_none() {
+            fd = parent_of(&h6).and_then(|b| open(&b, vrid).ok());
+            if fd.is_none() {
+                std::thread::sleep(Duration::from_millis(500));
+                continue;
+            }
+        }
+        let f = fd.unwrap();
+        let mut pfd = libc::pollfd {
+            fd: f,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd
+        let n = unsafe { libc::poll(&mut pfd, 1, 500) };
+        if n <= 0 {
+            continue;
+        }
+        let mut seen = false;
+        loop {
+            // SAFETY: buf is valid for buf.len() bytes
+            let r = unsafe { libc::recv(f, buf.as_mut_ptr() as *mut _, buf.len(), 0) };
+            if r <= 0 {
+                break;
+            }
+            seen |= is_vmac_source(&buf[..r as usize], vrid);
+        }
+        let now = Instant::now();
+        if seen && burst_allowed(last, now) {
+            last = Some(now);
+            let mut prev = 0;
+            for at in REANNOUNCE_AT_MS {
+                std::thread::sleep(Duration::from_millis(at - prev));
+                prev = at;
+                if !announce(vrid) {
+                    break;
+                }
+            }
+            eprintln!("ha-identity: another speaker used the virtual MACs: announced again");
+            // frames that arrived while we announced are the echo of that or the same flap
+            loop {
+                // SAFETY: as above
+                let r = unsafe { libc::recv(f, buf.as_mut_ptr() as *mut _, buf.len(), 0) };
+                if r <= 0 {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tiny classic-BPF interpreter for the three opcodes the filter uses.
+    fn run(prog: &[libc::sock_filter], frame: &[u8], pkttype: u32) -> u32 {
+        let (mut a, mut pc) = (0u32, 0usize);
+        loop {
+            let i = prog[pc];
+            pc += 1;
+            match i.code {
+                0x20 if i.k == (-0x1000i32 + 4) as u32 => a = pkttype,
+                0x20 => {
+                    a = u32::from_be_bytes(frame[i.k as usize..i.k as usize + 4].try_into().unwrap())
+                }
+                0x28 => {
+                    a = u16::from_be_bytes(frame[i.k as usize..i.k as usize + 2].try_into().unwrap())
+                        as u32
+                }
+                0x30 => a = frame[i.k as usize] as u32,
+                0x15 => pc += if a == i.k { i.jt } else { i.jf } as usize,
+                0x06 => return i.k,
+                c => panic!("opcode {c:#x}"),
+            }
+        }
+    }
+
+    fn frame(src: [u8; 6]) -> Vec<u8> {
+        let mut f = vec![0xffu8; 6];
+        f.extend_from_slice(&src);
+        f.extend_from_slice(&[0x08, 0x06, 0, 0]);
+        f
+    }
+
+    #[test]
+    fn only_incoming_frames_from_the_virtual_macs_pass() {
+        let p = filter_program(7);
+        assert_eq!(run(&p, &frame(vmac(7, false)), 0), 0xffff);
+        assert_eq!(run(&p, &frame(vmac(7, true)), 0), 0xffff);
+        assert_eq!(run(&p, &frame(vmac(7, false)), 4), 0, "our own frames");
+        assert_eq!(run(&p, &frame(vmac(8, false)), 0), 0, "another vrid");
+        assert_eq!(run(&p, &frame([0x7a, 0xc8, 0x34, 0x62, 0x13, 0x8a]), 0), 0);
+        assert!(is_vmac_source(&frame(vmac(7, true)), 7));
+        assert!(!is_vmac_source(&frame(vmac(7, true)), 8));
+    }
+
+    #[test]
+    fn bursts_are_rate_limited() {
+        let t = Instant::now();
+        assert!(burst_allowed(None, t));
+        assert!(!burst_allowed(Some(t), t + Duration::from_millis(500)));
+        assert!(burst_allowed(Some(t), t + Duration::from_millis(1600)));
+    }
+
+    #[test]
+    fn only_the_holder_of_the_router_address_announces() {
+        let l = "fe800000000000000000000000000001 09 40 20 80 hav6_7\n";
+        assert!(holds_router_ll(l, "hav6_7"));
+        assert!(!holds_router_ll(l, "hav6_8"));
+        let tentative = "fe800000000000000000000000000001 09 40 20 40 hav6_7\n";
+        assert!(!holds_router_ll(tentative, "hav6_7"));
+        assert!(!holds_router_ll("", "hav6_7"));
+    }
+}

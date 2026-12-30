@@ -858,6 +858,7 @@ fn commit_connections() {
 /// The supervisor loop: 50 ms ticks, never returns.
 pub fn supervise(vrid: u8, main_pid: &str, vrrp_pid_cfg: &str) -> ! {
     let mut s = Supervisor::default();
+    std::thread::spawn(move || crate::ha_reclaim::watch(vrid));
     let mut tick = 0u64;
     let mut prev_opens: Option<u64> = None;
     loop {
