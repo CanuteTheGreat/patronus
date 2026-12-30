@@ -355,6 +355,7 @@ boot)
               case "$(cat "$GD/last-failure" 2>/dev/null)" in "$nb: "*) cause=$(cat "$GD/last-failure");; esac
               [ -n "$cause" ] || cause="no report from $nb: it never reached its health checks (kernel panic, hang, crash or unbootable kernel)"
               event reverted "trial of $nb failed after $(genv pat_boots) boot(s); the bootloader restored $(genv pat_prev). Cause: $cause"
+              : > "$RUN/reverted-now"   # this boot follows a bootloader revert (patronus-pkg mount asks; the state below goes back to idle)
               rm -f "$GD/last-failure"; senv "pat_state idle" "pat_left" ;;
     revert|revert-failed)
               # reported once per armed trial; `patronus-guard ok` (patronus-flash confirm) clears it
@@ -401,7 +402,7 @@ pkg FAIL $pv"; echo "$out" > "$RUN/guard-checks"; fi
   done ;;
 check) checks ;;
 ok) if pkg_trial; then confirm "confirmed by hand"; else case "$(genv pat_state)" in trial|revert-failed) confirm "confirmed by hand" ;; *) echo "no trial running" ;; esac; fi ;;
-state) genv pat_state ;;
+state) if [ -e "$RUN/reverted-now" ]; then echo reverted; else genv pat_state; fi ;;
 can-arm-kernel) can_arm "$2" /dev/null ;;
 status)
   if [ "${2:-}" = --json ]; then status_json; exit 0; fi

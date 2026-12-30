@@ -3,7 +3,7 @@
 members, Packages index with a detached armoured signature). Standard library + gpg only.
 
   mkrepo.py OUT --gnupg HOME --key FPR --timestamp N [--chost C] [--elibc L] [--comp xz|zst]
-            [--pkg cat/pn:ver[:build]  --file PATH=TEXT ... --meta KEY=VALUE ... --symlink PATH=TARGET ...]...
+            [--pkg cat/pn:ver[:build]  --file PATH=TEXT ... --binfile PATH=HOSTFILE ... --meta KEY=VALUE ... --symlink PATH=TARGET ...]...
             [--bad-manifest-key HOME2 --bad-for cat/pn] [--tamper cat/pn] [--escape cat/pn] [--bad-index-key HOME2]
 
 Every --pkg starts a package; the --file/--meta/--symlink options after it belong to it. Layout: OUT/<cat>/<pn>/<pn>-<ver>-<build>.gpkg.tar,
@@ -59,9 +59,9 @@ def main():
     it = iter(argv); cur = None
     for a in it:
         if a == "--pkg":
-            spec = next(it); p = spec.split(":"); cur = {"atom": p[0], "ver": p[1], "build": p[2] if len(p) > 2 else "1", "files": [], "meta": [], "links": []}; pkgs.append(cur)
-        elif a in ("--file", "--meta", "--symlink"):
-            k, v = next(it).split("=", 1); cur[{"--file": "files", "--meta": "meta", "--symlink": "links"}[a]].append((k, v))
+            spec = next(it); p = spec.split(":"); cur = {"atom": p[0], "ver": p[1], "build": p[2] if len(p) > 2 else "1", "files": [], "meta": [], "links": [], "bins": []}; pkgs.append(cur)
+        elif a in ("--file", "--meta", "--symlink", "--binfile"):
+            k, v = next(it).split("=", 1); cur[{"--file": "files", "--meta": "meta", "--symlink": "links", "--binfile": "bins"}[a]].append((k, v))
         elif a in G:
             v = next(it); setattr(args, G[a], int(v) if a == "--timestamp" else v)
         else:
@@ -82,6 +82,8 @@ def main():
                     seen.add(d); ents.append((d, "dir", None))
         for k, v in p["files"]:
             adddir(k); ents.append(("image/" + k, "file", v + "\n"))
+        for k, v in p["bins"]:   # --binfile PATH=HOSTFILE: the bytes of a host file (a kernel)
+            adddir(k); ents.append(("image/" + k, "file", open(v, "rb").read()))
         for k, v in p["links"]:
             adddir(k); ents.append(("image/" + k, "link", v))
         if p["meta"]:

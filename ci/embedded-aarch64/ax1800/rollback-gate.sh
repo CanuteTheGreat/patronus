@@ -90,6 +90,28 @@ GUARD_PREV_CHECK=env
 GUARD_ATTEMPTS=$ATT
 GUARD_WINDOW=$WIN
 EOF
+# KPKG=1 (default): kernel packages (docs 14): the test root gets the package updater's world/base lists for one kernel package, the gate's own
+# binhost key, the host as the package source, and a stand-in for the board's kernel hook (the harness plays upgrade-install's stage 2 as for
+# every image here, so the hook only hands the staged kernel file to the harness; the UBI write is proven on nandsim)
+KPKG=${KPKG:-1}; KCHOST=aarch64-unknown-linux-musl
+if [ "$KPKG" = 1 ] && [ -x "$W/r/usr/sbin/patronus-pkg" ]; then
+  mkdir -m700 "$W/gk"; gpg --homedir "$W/gk" --batch --pinentry-mode loopback --passphrase '' --quick-generate-key "patronus gate binhost <gate@invalid.example>" ed25519 sign never >/dev/null 2>&1
+  KFPR=$(gpg --homedir "$W/gk" --with-colons --fingerprint 2>/dev/null | awk -F: '/^fpr:/ {print $10; exit}')
+  gpg --homedir "$W/gk" --export > "$W/r/usr/share/openpgp-keys/ctg-binhost.gpg"
+  echo 'sys-kernel/patronus-kernel-ax1800' > "$W/r/etc/patronus/pkg/world"
+  mkdir -p "$W/r/usr/share/patronus/pkg/contents/sys-kernel"
+  echo 'sys-kernel/patronus-kernel-ax1800 1.0 1' > "$W/r/usr/share/patronus/pkg/base-installed"
+  echo 'usr/share/patronus/kernel/ax1800.fit' > "$W/r/usr/share/patronus/pkg/contents/sys-kernel/patronus-kernel-ax1800"
+  printf '#!/bin/sh\n# rollback-gate stand-in for pkg-kernel-hook: hand the staged kernel to the harness (it plays stage 2)\ncp "$2" /data/kpkg.staged && sync\n' > "$W/r/usr/libexec/patronus/pkg-kernel-hook-gate"
+  chmod 755 "$W/r/usr/libexec/patronus/pkg-kernel-hook-gate"
+  cat > "$W/r/etc/patronus/pkg/pkg.conf" <<EOF
+PKG_SOURCES="http://10.0.2.2:$UPORT/k"
+PKG_CHOST=$KCHOST
+PKG_ELIBC=musl
+PKG_KERNEL_HOOK=/usr/libexec/patronus/pkg-kernel-hook-gate
+PKG_REVERTED=/usr/libexec/patronus/pkg-reverted
+EOF
+else KPKG=0; fi
 mkroot() { # name build-suffix [modification]: a squashfs test root
   n=$1; b=$2; rm -rf "$W/m"; cp -a "${MROOT:-$W/r}" "$W/m"
   sed -i "s/^BUILD=.*/BUILD=rbgate-$b-$INIT/" "$W/m/etc/patronus-release"
@@ -326,6 +348,79 @@ for sc in $SCEN; do
   stop
   cp "$ENVF" "$RES/env-after-$sc.img" 2>/dev/null
 done
+
+# 3c. kernel packages (KPKG=1, docs 14): the kernel with its modules as ONE signed package. The guest's own `patronus-pkg update` stages it
+#     (trial file + the kernel file), the harness plays upgrade-install's stage 2 (patronus-guard arm + the kernel volume only, the root stays),
+#     then the board's guard decides: a good kernel package confirms (kernel version checked), a package whose kernel does not boot is put back
+#     by the bootloader and the package generation is dropped at the next start.
+if [ "$KPKG" = 1 ] && [ "$UPD" = 1 ]; then
+  echo "== kernel packages"
+  KTS=1900000000
+  krepo() { # name version kernel-file
+    KTS=$((KTS + 100)); rm -rf "$W/kr-$1"
+    python3 "$HERE/../../embedded-common/tests/mkrepo.py" "$W/kr-$1" --gnupg "$W/gk" --key "$KFPR" --timestamp "$KTS" --chost $KCHOST \
+      --pkg sys-kernel/patronus-kernel-ax1800:$2:1 --binfile usr/share/patronus/kernel/ax1800.fit="$3" \
+      --meta kernel=usr/share/patronus/kernel/ax1800.fit --meta kver="$KVER" --meta changes="kernel_$2" >/dev/null || { echo "mkrepo failed"; return 1; }
+  }
+  kserve() { mkdir -p "$W/uw/k"; rm -rf "$W/uw/k"/*; cp -a "$W/kr-$1/." "$W/uw/k/"; : > "$W/uhttp.log"; }
+  has_() { case "$2" in *"$3"*) pass "$1";; *) fail "$1 (no '$3' in: $(echo "$2" | tail -4 | tr '\n' '|'))";; esac; }
+  boot
+  if wait_ssh && wait_guard '"state":"ok"' >/dev/null && ssh_settled; then
+    KVER=$(R uname -r); note "kernel packages: running kernel $KVER"
+    krepo kgood 2.0 "$K"; krepo kbad 3.0 "$W/badkernel.k" || fail "kernel package repo"
+    # --- the kernel package alone
+    kserve kgood
+    o=$(RT 'patronus-pkg update' 2>&1); rc=$?
+    [ $rc = 0 ] && pass "kernel_only: patronus-pkg update staged the kernel package (rc 0)" || { fail "kernel_only: update rc=$rc"; echo "$o" | tail -5 | sed 's/^/    | /'; }
+    R 'test -f /data/pkg/trial' && pass "kernel_only: the package trial is armed" || fail "kernel_only: no package trial"
+    has_ "kernel_only: the table says it needs a restart of the router" "$(R 'patronus-pkg table')" "a restart of the router"
+    has_ "kernel_only: nothing is active before the restart (installed list unchanged)" "$(R 'patronus-pkg list')" "sys-kernel/patronus-kernel-ax1800 1.0"
+    R 'cat /data/kpkg.staged' > "$W/kstaged.k" 2>/dev/null
+    [ "$(sha256sum < "$W/kstaged.k" | cut -d' ' -f1)" = "$(sha256sum < "$K" | cut -d' ' -f1)" ] && pass "kernel_only: the kernel handed to the board is byte for byte the package's" || fail "kernel_only: staged kernel differs"
+    KPK=$(stat -c %s "$W"/kr-kgood/sys-kernel/patronus-kernel-ax1800/*.gpkg.tar)
+    echo "GATEMETRIC kernel_package_bytes=$KPK (the virt kernel, $(stat -c %s "$K") bytes)" | tee -a "$RES/results.txt"
+    stop
+    if upgrade good2 "$W/kstaged.k"; then
+      boot
+      if wait_ssh && s=$(wait_guard '"state":"ok"'); then
+        pass "kernel_only: the new kernel booted once and the guard confirmed it"
+        R 'grep -o "patronus.trial=[0-9]*" /proc/cmdline' | grep 'patronus.trial=1' >/dev/null && pass "kernel_only: it was a trial boot (bootloader counted)" || fail "kernel_only: no trial boot"
+        [ "$(R 'cat /data/pkg/current')" = 1 ] && ! R 'test -f /data/pkg/trial' && pass "kernel_only: package generation 1 is current, trial closed" || fail "kernel_only: package state after confirm: $(R 'cat /data/pkg/current; ls /data/pkg')"
+        has_ "kernel_only: installed list shows the new kernel package" "$(R 'patronus-pkg list')" "sys-kernel/patronus-kernel-ax1800 2.0"
+        { [ "$(E pat_state)" = ok ] || [ "$(E pat_state)" = idle ]; } && pass "kernel_only: bootloader state $(E pat_state)" || fail "kernel_only: bootloader state $(E pat_state)"
+        [ "$(sha "$W/rootfs.img" "$W/good2.sq")" = "$(sha256sum < "$W/good2.sq" | cut -d' ' -f1)" ] && pass "kernel_only: the root volume was not touched" || fail "kernel_only: root volume changed"
+      else fail "kernel_only: did not confirm"; note "$s"; tail -20 "$SER" | sed 's/^/    /'; fi
+    else fail "kernel_only: arm"; fi
+    stop; CUR=good2; CURK=$W/kstaged.k
+    # --- a kernel package whose kernel does not boot: the bootloader puts the old kernel back, the package generation is dropped
+    boot
+    if wait_ssh && wait_guard '"state":"ok"' >/dev/null && ssh_settled; then
+      kserve kbad
+      o=$(RT 'patronus-pkg update' 2>&1); rc=$?
+      [ $rc = 0 ] && R 'test -f /data/pkg/trial' && pass "broken_kernel: the broken kernel package was staged (trial armed)" || { fail "broken_kernel: staging rc=$rc"; echo "$o" | tail -5 | sed 's/^/    | /'; }
+      R 'cat /data/kpkg.staged' > "$W/kbad.k" 2>/dev/null
+      stop
+      t0=$(date +%s)
+      if upgrade good2 "$W/kbad.k"; then
+        boot
+        if wait_ssh && s=$(wait_guard '"event":"reverted","detail":"trial of rbgate-good2-'"$INIT"' failed'); then
+          pass "broken_kernel: the bootloader put the old kernel back by itself in $(( $(date +%s) - t0 ))s"
+          [ "$(E pat_boots)" = "$ATT" ] && pass "broken_kernel: the broken kernel got exactly $ATT boots" || fail "broken_kernel: boots $(E pat_boots)"
+          [ "$(sha "$W/kernel.img" "$W/kstaged.k")" = "$(sha256sum < "$W/kstaged.k" | cut -d' ' -f1)" ] && pass "broken_kernel: kernel volume = the previous kernel byte for byte" || fail "broken_kernel: kernel volume content"
+          t1=$(date +%s); until R 'test -f /data/pkg/gen/2/FAILED' 2>/dev/null; do [ $(( $(date +%s) - t1 )) -gt 60 ] && break; sleep 3; done
+          R 'test -f /data/pkg/gen/2/FAILED && ! test -f /data/pkg/trial' && pass "broken_kernel: the package generation was dropped (marked FAILED, trial closed)" || fail "broken_kernel: package state: $(R 'ls /data/pkg /data/pkg/gen; cat /data/pkg/trial 2>&1')"
+          [ "$(R 'cat /data/pkg/current')" = 1 ] && pass "broken_kernel: the package set is the one before (generation 1)" || fail "broken_kernel: current $(R 'cat /data/pkg/current')"
+          has_ "broken_kernel: the installed list still has the working kernel package" "$(R 'patronus-pkg list')" "sys-kernel/patronus-kernel-ax1800 2.0"
+          has_ "broken_kernel: the events say why" "$(R 'patronus-pkg events')" "put the old kernel back"
+          t1=$(date +%s); until web_ok >/dev/null 2>&1; do [ $(( $(date +%s) - t1 )) -gt 180 ] && break; sleep 5; done
+          web_ok && pass "broken_kernel: old kernel and package set healthy again (web UI)" || fail "broken_kernel: web after revert"
+        else fail "broken_kernel: did not revert"; note "$s"; tail -25 "$SER" | sed 's/^/    /'; fi
+      else fail "broken_kernel: arm"; fi
+    else fail "broken_kernel: boot before staging"; fi
+    stop
+  else fail "kernel packages: first boot"; tail -15 "$SER"; fi
+  stop; put "$W/good2.sq" "$W/rootfs.img"; put "$K" "$W/kernel.img"; fw_setenv -c "$FWC" pat_state idle; CUR=good2; CURK=$K
+fi
 
 # 3a. the updater end to end (UPD=1): the guest's own patronus-update fetches a newer signed image from the host's index server,
 #     verifies and stages it with the real patronus-flash; the harness plays upgrade-install's stage 2 as in every scenario here
