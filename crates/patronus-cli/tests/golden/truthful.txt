@@ -8,6 +8,7 @@ autoupdate confirm	change
 autoupdate ha	read
 autoupdate health	read
 autoupdate plan	read
+autoupdate post-update	change
 autoupdate recover	change
 autoupdate run	change
 autoupdate status	read
@@ -104,6 +105,8 @@ ha sync configure	change
 ha-sync configure	change
 ha sync gate-beat	change
 ha-sync gate-beat	change
+ha sync migrate-v2	change
+ha-sync migrate-v2	change
 ha sync maintenance	change
 ha-sync maintenance	change
 ha sync make-key	change
@@ -174,6 +177,7 @@ update auto confirm	change
 update auto ha	read
 update auto health	read
 update auto plan	read
+update auto post-update	change
 update auto recover	change
 update auto run	change
 update auto status	read

@@ -58,6 +58,10 @@ jobs:
       - run: python3 ci/privgate.py
       # no download/clone/image link to a "patronus" of someone else's account (ci/check-foreign-links.py)
       - run: python3 ci/check-foreign-links.py --self-test && python3 ci/check-foreign-links.py
+      # every patronus command has a line in crates/patronus-cli/tests/golden/truthful.txt, on the tree the branch will have
+      # on main (trial merge of origin/main): the Rust test of the same name runs an hour later in the unit shards, and a
+      # branch cut before that file existed only meets it when it lands (ci/check-command-registry.py, seconds)
+      - run: python3 ci/check-command-registry.py --self-test && python3 ci/check-command-registry.py --merge-main
       - name: No fixed CI time cap that can cut a healthy job (ci/check-job-caps.py) and the job stall guard self-test
         run: |
           python3 ci/check-job-caps.py

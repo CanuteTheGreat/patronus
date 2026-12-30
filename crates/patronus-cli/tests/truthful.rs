@@ -100,9 +100,11 @@ fn every_command_is_classified() {
     let missing: Vec<_> = leaves.iter().filter(|p| !reg.contains_key(*p)).collect();
     assert!(
         missing.is_empty(),
-        "new command(s) without an entry in tests/golden/truthful.txt: {missing:?}\n\
-         Add each as `read`, `service` or `change`. A `change` also needs a scenario in tests/truthful.rs \
-         that runs it against a real store and proves it changed something (or failed)."
+        "new command(s) without a line in crates/patronus-cli/tests/golden/truthful.txt: {missing:?}\n\
+         Add one line `<command path><TAB><kind>` each, kind = read | service | change, for example\n  {}\tchange\n\
+         A `change` also needs a scenario in crates/patronus-cli/tests/truthful.rs that runs it against a real \
+         store and proves it changed something (or failed). (ci/check-command-registry.py says the same in seconds.)",
+        missing.first().map(|s| s.as_str()).unwrap_or("ha sync migrate-v2")
     );
     let gone: Vec<_> = reg.keys().filter(|p| !leaves.contains(*p)).collect();
     assert!(
@@ -306,6 +308,19 @@ const SCENARIOS: &[Sc] = &[
     sc("ha sync configure", &["--spec", "{}"]),
     sc("ha sync push-now", &[]),
     ok("ha sync gate-beat", &["50"]),
+    // an HA v1 pair moves to v2 (ci/netlab/lane-g-ha-migrate.sh has the full story with the site file):
+    // here HA is on, there is no fence site file, so the store gets ha.v2=1
+    ok_after(
+        "ha sync migrate-v2",
+        &["ha sync configure --spec {DIR}/ha-spec.json"],
+        &[],
+    ),
+    // the updater's check of the new kernel; a machine without one cannot pass it, and must say so
+    says(
+        "update auto post-update",
+        &[],
+        "no kernel package is installed",
+    ),
     says(
         "ha fence withdraw-ra",
         &["--dev", "nosuchnic0"],
@@ -589,6 +604,12 @@ fn prepare(dir: &Path) -> BTreeMap<&'static str, String> {
     let xml = dir.join("config.xml");
     std::fs::write(&xml, PFSENSE_XML).unwrap();
     m.insert("{XML}", xml.display().to_string());
+    // a spec that turns HA on (what a v1 pair has before `ha sync migrate-v2`)
+    std::fs::write(
+        dir.join("ha-spec.json"),
+        r#"{"ha": {"enabled": true, "priority": 150}}"#,
+    )
+    .unwrap();
     m.insert(
         "{UCI}",
         Path::new(env!("CARGO_MANIFEST_DIR"))
