@@ -174,7 +174,13 @@ mod built {
     ) -> Response {
         use crate::state::ha_pair;
         let result = match action {
-            PairAction::Disable => ha_pair::disable(&state).await,
+            // A task of its own: a browser that leaves the page must not cancel a switch-off half way.
+            PairAction::Disable => {
+                let task = state.clone();
+                tokio::spawn(async move { ha_pair::disable(&task).await })
+                    .await
+                    .unwrap_or_else(|e| Err(anyhow::anyhow!("switch-off task failed: {e}")))
+            }
             PairAction::Update => ha_pair::rolling::start(state),
             PairAction::Offer => ha_pair::offer(state).await,
             PairAction::Join { code } => ha_pair::join(&state, &code).await,

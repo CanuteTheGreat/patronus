@@ -30,6 +30,7 @@ for i in $(seq -w 1 "$N"); do
   for m in a b; do { echo "== $m"; "$CTL" ssh $m 'qlist -Iv net-firewall/patronus; patronus update status 2>&1 | head -20; tail -40 /var/log/patronus/autoupdate.log 2>/dev/null; tail -20 /var/log/patronus/web.log 2>/dev/null' 2>&1; } >>"$OUT/$tag.members.log"; done
   [[ $rc = 0 ]] && green=$((green+1))
   echo -e "$i\t$rc\t$((SECONDS-t0))" | tee -a "$OUT/summary.tsv"
+  [[ $rc != 0 && -n ${KEEP_ON_FAIL:-} ]] && { echo "lab kept for inspection"; exit 1; }
   "$CTL" down >/dev/null 2>&1
 done
 echo "green $green of $N"; [[ $green = "$N" ]]

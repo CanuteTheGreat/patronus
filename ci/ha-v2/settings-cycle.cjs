@@ -119,7 +119,7 @@ async function cycle() {
         await a.reload();
         await a.locator('[data-a=disable]').click();
         await a.getByRole('button',{name:'Switch off failover',exact:true}).last().click();
-        await waitState('off',async()=>Promise.all([a,b].map(async p=>(await read(p,'/sync'))?.paired)),s=>s.every(x=>x===false));
+        await waitState('off',async()=>Promise.all([a,b].map(async p=>{const x=await read(p,'/sync');return x?.paired===false && x?.api_key_set===false;})),s=>s.every(x=>x===true));
         await Promise.all([a.reload(),b.reload()]);
         await (failure ? pair(a,b) : pair(b,a));
         await blocked();
