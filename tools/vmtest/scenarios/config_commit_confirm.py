@@ -212,6 +212,24 @@ def define(args):
         fw_.wait_until(lambda: not pending().get("pending"), 60, 3, "pending cleared")
         out = fw_.succeed("patronus config generations")
         m.check("revert-recorded-after-boot", "revert" in out and "commit-confirm" in out, out[-300:])
+        m.phase("6. the deadline passes between the two boot passes: the services pass puts the whole reverted configuration back")
+        # patronus-firewall (the full boot apply) and, once the network is up, patronus-services (interfaces, routes, services phases only)
+        # are two processes. A trial that is still counting down at the first and over at the second was cleared by the second without the
+        # firewall being applied again: the lockout rule stayed in the kernel and nobody was left to revert it (CI run 68585, phase 4).
+        # Here the order is forced: applyd stopped (its timer is not the one to revert), the deadline in the past, then the services pass.
+        fw_.wait_until(lambda: api("POST", "/auth/login", {"username": P["web_user"], "password": PW})[0] == 200, 120, 3, "web login")
+        login()
+        arm(3)
+        locked_out("on-trial-6")
+        fw_.stop_unit("patronus-applyd")
+        fw_.succeed("python3 - <<'PY'\nimport json, sqlite3, time\nc = sqlite3.connect('/var/lib/patronus/config.db', timeout=30)\n"
+                    "p = json.loads(c.execute(\"select value from config_generation_state where key='pending'\").fetchone()[0])\n"
+                    "p['deadline'] = int(time.time()) - 1\n"
+                    "c.execute(\"update config_generation_state set value=? where key='pending'\", (json.dumps(p),))\nc.commit()\nPY")
+        fw_.succeed("patronus apply --phase interfaces --phase routes --phase services 2>&1 | tail -n 5", timeout=300)
+        access_back("after-the-services-pass", 60)
+        fw_.start_unit("patronus-applyd")
+        fw_.wait_for_unit("patronus-applyd", 120)
         m.fw.screenshot("fw-after-commit-confirm")
         m.note("init-system", True, fw_.init.name)
 
