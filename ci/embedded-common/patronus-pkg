@@ -52,7 +52,7 @@ crash_at() { [ "${PKG_CRASH_AT:-}" = "$1" ] && { echo "patronus-pkg: simulated p
 die() { log "REFUSED: $*"; event "refused $*"; status_write refused "$*"; exit 1; }
 jesc() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 # the file's own mv is the commit point of every state change
-put() { f=$1; shift; printf '%s\n' "$*" > "$f.new.$$" && mv "$f.new.$$" "$f"; }
+put() { f=$1; shift; printf '%s\n' "$*" > "$f.new.$$" && sync && mv "$f.new.$$" "$f" && sync; }
 
 cur() { cat "$D/current" 2>/dev/null || echo 0; }
 gen_ok() { [ -f "$D/gen/$1/COMPLETE" ] || [ "$1" = 0 ]; }
@@ -196,8 +196,11 @@ fetch_pkg() { # atom ver build path size sha1 -> layer name in $LAYER
     fi
     cp "$T/newfiles" "$D/layers/$LAYER.tmp/.files"
     crash_at unpack
-    touch "$D/layers/$LAYER.tmp/.ok"
-    rm -rf "$D/layers/$LAYER"; mv "$D/layers/$LAYER.tmp" "$D/layers/$LAYER"
+    # power loss: every file of the layer reaches the flash BEFORE the marker that says "finished" (found by the QEMU gate: a layer with .ok but a
+    # lost meta file was used, its service was never restarted)
+    sync
+    touch "$D/layers/$LAYER.tmp/.ok"; sync
+    rm -rf "$D/layers/$LAYER"; mv "$D/layers/$LAYER.tmp" "$D/layers/$LAYER"; sync
     rm -rf "$x"
 }
 prev_contents() { # the file list of the installed version of atom: its layer's .files, or the base's
@@ -240,9 +243,9 @@ new_generation() { # needs $T/plan with the layers made; builds gen cur+1
         sv=$(meta_of "$mf" restart); [ -z "$sv" ] || echo "$sv" >> "$g/services"
     done < "$g/changed"
     echo "$kind" > "$g/kind"; [ -z "$kernel" ] || echo "$kernel" > "$g/kernel"
-    touch "$g/COMPLETE"
+    touch "$g/COMPLETE"; sync
     crash_at gen
-    mv "$g" "$D/gen/$n"
+    mv "$g" "$D/gen/$n"; sync
 }
 
 # --------------------------------------------------------------------------- mounting
