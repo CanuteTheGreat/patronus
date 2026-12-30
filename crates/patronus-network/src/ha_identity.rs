@@ -340,6 +340,10 @@ pub fn parse_conf(text: &str) -> Option<(String, u8)> {
     Some((get("base")?, get("vrid")?.parse().ok()?))
 }
 
+/// How long a member that takes the role waits for the peer's table after its bulk request: this many polls of 50 ms (400 ms), or less
+/// as soon as the peer's datagrams have arrived and stopped.
+pub const CT_RESYNC_POLLS: u32 = 8;
+
 /// The notify script keepalived runs (`SCRIPT STATE`). Small on purpose: no service start, no applier, no reload.
 pub fn render_notify(p: &Params) -> String {
     let mut o = String::from(
@@ -377,6 +381,23 @@ pub fn render_notify(p: &Params) -> String {
     o.push_str("printf '%s %s %s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n");
     // the state file the warm standby reads (ha_standby::v2_is_master): owner-only publishers (DDNS, UPnP) follow it
     o.push_str("U=$(printf '%s' \"$STATE\" | tr a-z A-Z)\nHS=${PATRONUS_HA_STATE:-/run/patronus/ha-state}\nprintf '%s %s\\n' \"$U\" \"$(date +%s)\" > \"$HS.tmp\" 2>/dev/null && mv \"$HS.tmp\" \"$HS\" 2>/dev/null\n");
+    // A member that takes the role has an OLD connection table whenever it was the owner before (a whole-VM pause, a stall, a reboot of
+    // conntrackd): the flows the peer carried meanwhile have other states and sequence numbers there, and `ct state invalid drop`
+    // discards their packets (bench fault 17: 5 of 54 runs lost a connection at the hand-back). So, BEFORE the WAN, the guard or the
+    // identity move: throw the kernel table away, ask the peer for its current one (bulk request), wait for it for a short limit, commit
+    // what the external cache then holds. A peer that does not answer (it is dead: an unplanned take-over) leaves the cache as the peer's
+    // last updates made it; nothing of this member's own old table survives. Only when state sync is configured.
+    o.push_str(&format!(
+        "CTB=/usr/sbin/conntrackd\nCTC=/etc/conntrackd/conntrackd.conf\n\
+ctrecv() {{ $CTB -C $CTC -s network 2>/dev/null | sed -n 's/.*[^0-9]\\([0-9][0-9]*\\) Pckts recv.*/\\1/p' | head -1; }}\n\
+if [ \"$STATE\" = master ] && [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null; then\n\
+  CT0=$(ctrecv)\n  $CTB -C $CTC -F >/dev/null 2>&1\n  $CTB -C $CTC -n >/dev/null 2>&1\n\
+  CTP=$CT0; CTN=0\n  while [ $CTN -lt {polls} ]; do\n    sleep 0.05; CTN=$((CTN+1)); CTC1=$(ctrecv)\n\
+    if [ \"$CTC1\" != \"$CT0\" ] && [ \"$CTC1\" = \"$CTP\" ]; then break; fi\n    CTP=$CTC1\n  done\n\
+  printf '%s master conntrack resync polls=%s recv=%s>%s\\n' \"$(date +%s.%N)\" \"$CTN\" \"$CT0\" \"$CTC1\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n\
+  $CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B\nfi\n",
+        polls = CT_RESYNC_POLLS
+    ));
     // The WAN MAC: the provider binds its lease to ONE MAC, so only the owner carries the shared one. MASTER takes it BEFORE the gate
     // may open (the gate needs a listen and a probe window first); every other state gives it back AFTER the gate was told to close.
     o.push_str(&format!(
@@ -412,12 +433,8 @@ pub fn render_notify(p: &Params) -> String {
     // connection-state sync (the one thing besides the identity that a role change drives): commit the replicated table on
     // MASTER, shorten timers and ask for a resync otherwise. Only when state sync is configured.
     o.push_str(
-        "CTB=/usr/sbin/conntrackd\nCTC=/etc/conntrackd/conntrackd.conf\n\
-if [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null; then\n\
-    case \"$STATE\" in\n\
-        master) $CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B ;;\n\
-        *) $CTB -C $CTC -t; $CTB -C $CTC -n ;;\n\
-    esac\nfi\n",
+        "if [ \"$STATE\" != master ] && [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null; then\n\
+    $CTB -C $CTC -t; $CTB -C $CTC -n\nfi\n",
     );
     // Settle: keepalived forks one run per transition within milliseconds; the one that gets the lock LAST-STARTED wins and the other is
     // "superseded". When the winner asked the kernel before keepalived had put the addresses on (or taken them off) it followed the
@@ -1532,13 +1549,47 @@ mod tests {
             n.contains("grep -q '^Sync' $CTC"),
             "no state sync configured: conntrackd is not touched"
         );
-        assert!(n.contains(
-            "master) $CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B"
-        ));
+        assert!(n.contains("$CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B"));
+        assert!(n.contains("$CTB -C $CTC -t; $CTB -C $CTC -n"));
         // the identity move and the conntrackd part start no service; the WAN watcher (a background process that restarts the
         // WAN client and, after 30 s without a WAN, keepalived) sits before the identity move and is the one exception
         let after_kick = &n[n.find("case \"$STATE\" in\n  master)").unwrap()..];
         assert!(!after_kick.contains("rc-service") && !after_kick.contains("systemctl"));
+    }
+
+    /// Bench fault 17: the member that takes the role first drops its old kernel table, asks the peer for the current one and commits it,
+    /// and only then moves the WAN MAC, opens the gate and the guard.
+    #[test]
+    fn a_member_that_takes_the_role_resyncs_its_connection_table_before_anything_else() {
+        let n = render_notify(&params());
+        let at = |needle: &str| n.find(needle).unwrap_or_else(|| panic!("missing {needle}"));
+        let flush = at("$CTB -C $CTC -F");
+        let ask = at("$CTB -C $CTC -n >/dev/null");
+        let commit = at("$CTB -C $CTC -c;");
+        assert!(flush < ask && ask < commit, "drop, ask, commit in that order");
+        for later in [
+            "patronus ha-identity wan-mac",
+            "want.tmp",
+            "ha-identity wan-watch",
+            "nft add element",
+        ] {
+            assert!(commit < at(later), "the table is committed before: {later}");
+        }
+        // only a MASTER does it, and only with state sync configured
+        assert!(n.contains("if [ \"$STATE\" = master ] && [ -x $CTB ] && grep -q '^Sync' $CTC"));
+        // the wait is bounded
+        assert!(n.contains(&format!("-lt {CT_RESYNC_POLLS} ]")));
+    }
+
+    #[test]
+    fn the_notify_script_is_valid_shell() {
+        let f = std::env::temp_dir().join(format!("ha-notify-{}.sh", std::process::id()));
+        std::fs::write(&f, render_notify(&params())).unwrap();
+        let o = std::process::Command::new("sh").arg("-n").arg(&f).output();
+        let _ = std::fs::remove_file(&f);
+        if let Ok(o) = o {
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        }
     }
 
     #[test]
