@@ -19,6 +19,8 @@ pub mod applyd;
 pub mod apsurvey;
 pub mod apwifi;
 pub mod autoupdate;
+pub mod dirmodes;
+pub mod kernel_repair;
 #[cfg(feature = "ha")]
 pub mod autoupdate_ha;
 pub mod bond;

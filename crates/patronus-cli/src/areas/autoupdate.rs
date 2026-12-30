@@ -38,6 +38,16 @@ pub enum AutoupdateCommands {
     /// After the Patronus services started: measure a version on trial; healthy confirms it, worse than before the update
     /// takes the previous version back (root)
     Confirm,
+    /// After an update (the manual `patronus update` calls it too): is the newest installed kernel startable (repaired when not),
+    /// did Portage skip an update, are the directory modes right. Exit 1 = a problem is left (root)
+    PostUpdate {
+        /// Only look, change nothing
+        #[arg(long)]
+        check: bool,
+        /// Exit status of the emerge that ran before (exit 10 here = that failure was made good by the repair)
+        #[arg(long, default_value_t = 0)]
+        previous_rc: i32,
+    },
     /// HA pair: the peer's operator API key (read its update mark) and the minutes the first node must be healthy
     Ha {
         /// Operator API key made on the OTHER node
@@ -69,6 +79,12 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
             }
             AutoupdateCommands::Confirm => {
                 let rc = commands::autoupdate::confirm(ctx.db.as_deref()).await?;
+                if rc != 0 {
+                    std::process::exit(rc);
+                }
+            }
+            AutoupdateCommands::PostUpdate { check, previous_rc } => {
+                let rc = commands::autoupdate::post_update(check, previous_rc)?;
                 if rc != 0 {
                     std::process::exit(rc);
                 }

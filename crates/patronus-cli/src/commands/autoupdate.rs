@@ -200,3 +200,39 @@ pub async fn ha_settings(
     );
     Ok(())
 }
+
+/// `post-update [--check]`: the kernel / skipped-update / directory-mode check of both update paths. Exit 1 when a problem is left.
+pub fn post_update(check: bool, previous_rc: i32) -> anyhow::Result<i32> {
+    use patronus_network::{dirmodes, kernel_repair};
+    let paths = Paths::system();
+    let runner = SysRunner::new(paths.clone());
+    let say = |s: &str| println!("patronus-update: {s}");
+    if check {
+        let k = kernel_repair::check(&paths, &runner);
+        println!("patronus-update: {}", k.describe());
+        let w = dirmodes::check(&paths.root, 0);
+        for x in &w {
+            println!("patronus-update: PROBLEM: {x}");
+        }
+        return Ok(i32::from(k.is_problem() || !w.is_empty()));
+    }
+    let a = patronus_network::autoupdate::post_update(
+        &paths,
+        &runner,
+        std::time::Duration::from_secs(1800),
+        &[],
+        &say,
+    );
+    println!("patronus-update: {}", a.kernel.describe());
+    for r in &a.reasons {
+        println!("patronus-update: restart needed: {r}");
+    }
+    for p in &a.problems {
+        println!("patronus-update: PROBLEM: {p}");
+    }
+    if !a.problems.is_empty() {
+        return Ok(1);
+    }
+    // 10: the emerge before this step failed (its kernel hook) and the plan merged again since then succeeded
+    Ok(if previous_rc != 0 && a.plan_rerun_ok { 10 } else { 0 })
+}

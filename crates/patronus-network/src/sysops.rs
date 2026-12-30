@@ -279,7 +279,7 @@ export MAKEOPTS=-j1 EMERGE_DEFAULT_OPTS=\"$EMERGE_DEFAULT_OPTS --jobs=1\"; fi; "
 /// forever. The unowned pair mask (nothing but those two lines) is moved aside and zfs-kmod is deselected
 /// once the tree offers sys-fs/zfs >= 2.4; the update then replaces zfs-kmod. Pools are never upgraded.
 /// Paths can be redirected for tests (PATRONUS_PORTAGE_ETC, PATRONUS_WORLD, PATRONUS_MIGRATED).
-const ZFS24_MIGRATE: &str = r#"pe=${PATRONUS_PORTAGE_ETC:-/etc/portage}; pw=${PATRONUS_WORLD:-/var/lib/portage/world}; zm=$pe/package.mask/zfs
+pub(crate) const ZFS24_MIGRATE: &str = r#"pe=${PATRONUS_PORTAGE_ETC:-/etc/portage}; pw=${PATRONUS_WORLD:-/var/lib/portage/world}; zm=$pe/package.mask/zfs
 if [ -f "$zm" ] && ! qfile -q "$zm" >/dev/null 2>&1 && [ -z "$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' -e '^>=sys-fs/zfs-2\.4$' -e '^>=sys-fs/zfs-kmod-2\.4$' "$zm")" ]; then
   md=${PATRONUS_MIGRATED:-/var/lib/patronus/migrated}; mkdir -p "$md" && mv "$zm" "$md/package.mask.zfs-$(date +%Y%m%d%H%M%S)" && echo "patronus-update: moved the OpenZFS 2.3 pair mask $zm aside"
 fi
@@ -299,22 +299,17 @@ if command -v patronus-cli >/dev/null 2>&1; then \
 patronus-cli config merge || echo 'patronus-update: the configuration merge left a file unchanged (see above); run patronus-cli config merge --dry-run'; \
 fi; ";
 
-/// A kernel package whose install hook failed (dracut: no zfs module for the new kernel yet, because Portage merges the kernel
-/// before the zfs build for it) stays in the package database with NO image or initramfs in /boot, and the rest of the plan
-/// (virtual/dist-kernel, zfs) is not merged. A plain update never runs the hook again. `kx_kernel_todo` prints the atom of the
-/// NEWEST installed gentoo-kernel-bin when /boot lacks its image or initramfs (or /lib/modules lacks it); empty when it is complete.
-/// Paths can be redirected for tests (PATRONUS_VDB, PATRONUS_BOOT, PATRONUS_MODULES).
-const KERNEL_TODO_FN: &str = r#"kx_kernel_todo() { vdb=${PATRONUS_VDB:-/var/db/pkg}; bt=${PATRONUS_BOOT:-/boot}; md=${PATRONUS_MODULES:-/lib/modules}; best=; for d in "$vdb"/sys-kernel/gentoo-kernel-bin-*; do [ -d "$d" ] || continue; r=$(sed -n 's#^dir /lib/modules/\([^/ ]*\)$#\1#p' "$d/CONTENTS" | head -1); [ -n "$r" ] && echo "$r ${d##*/gentoo-kernel-bin-} $(cat "$d/SLOT")"; done | sort -V | tail -1 | { read -r r pv sl; [ -n "$r" ] || exit 0; if [ -d "$md/$r" ] && [ -f "$bt/vmlinuz-$r" ] && [ -f "$bt/initramfs-$r.img" ]; then exit 0; fi; echo "=sys-kernel/gentoo-kernel-bin-$pv:$sl"; }; }; "#;
-
-/// After a world emerge: when the kernel install hook failed, merge the rest of the plan again (`$1` = the emerge command again),
-/// then create the missing image and initramfs with `emerge --config`. Needs `rc` set by the caller.
-fn kernel_hook_repair(emerge: &str) -> String {
-    format!(
-        "{KERNEL_TODO_FN}if [ $rc -ne 0 ] && [ -n \"$(kx_kernel_todo)\" ]; then echo 'patronus-update: the kernel install hook failed; merging the rest of the plan again'; {emerge}; rc=$?; fi; \
-kt=$(kx_kernel_todo); if [ -n \"$kt\" ]; then echo \"patronus-update: $kt has no kernel image or initramfs in /boot: running emerge --config\"; \
-if emerge --config \"$kt\"; then [ -z \"$(kx_kernel_todo)\" ] && echo 'patronus-update: kernel image and initramfs created'; else echo \"patronus-update: emerge --config $kt failed: the kernel is NOT bootable yet, the machine keeps the old kernel\"; [ $rc -eq 0 ] && rc=1; fi; fi; "
-    )
-}
+/// After the world emerge, in the manual path: the same post-update step the unattended engine runs (`patronus autoupdate
+/// post-update`: newest kernel startable or repaired, skipped updates, directory modes). When the installed Patronus does not
+/// know the command yet (the emerge that just ran stopped early, e.g. on the kernel hook that is the very problem), Patronus
+/// itself is merged first, then the step runs. A problem it cannot repair makes the job fail (exit 1; 10 = it merged the plan again and the earlier failure is made good): a kernel that cannot start is never "done".
+const POST_UPDATE_STEP: &str = "\
+if ! patronus-cli autoupdate post-update --help >/dev/null 2>&1; then \
+echo 'patronus-update: merging Patronus first (it brings the kernel check)'; \
+emerge --oneshot --update --quiet-build net-firewall/patronus >/dev/null 2>&1; fi; \
+if patronus-cli autoupdate post-update --help >/dev/null 2>&1; then \
+patronus-cli autoupdate post-update --previous-rc $rc; pr=$?; [ $pr -eq 1 ] && rc=1; [ $pr -eq 10 ] && rc=0; \
+else echo 'patronus-update: PROBLEM: the kernel check is not available (no patronus-cli): the new kernel may not be startable'; rc=1; fi; ";
 
 fn apply_script(scope: &str) -> String {
     let emerge = match scope {
@@ -323,8 +318,8 @@ fn apply_script(scope: &str) -> String {
             "{BOOT_GUARD}{ZFS24_MIGRATE}emerge --update --changed-use --newuse --deep --with-bdeps=y --quiet-build @world"
         ),
     };
-    let repair = if scope == "patronus" { String::new() } else { kernel_hook_repair(&emerge) };
-    format!("{emerge}; rc=$?; {repair}{CONFIG_MERGE_STEP}exit $rc")
+    let post = if scope == "patronus" { "" } else { POST_UPDATE_STEP };
+    format!("{emerge}; rc=$?; {CONFIG_MERGE_STEP}{post}exit $rc")
 }
 
 /// The result of the last finished check job (what is pending).
@@ -1008,6 +1003,7 @@ Total: 4 packages (1 upgrade, 1 new, 1 reinstall), Size of downloads: 120 KiB\n"
         w("blkid", "echo /dev/sda2");
         w("mountpoint", "exit 1");
         w("emerge", "echo EMERGE-RAN");
+        w("patronus-cli", "echo \"CLI:$*\"");
         let run = |mount_rc: i32| {
             w("mount", &format!("exit {mount_rc}"));
             std::process::Command::new("sh")
@@ -1096,6 +1092,7 @@ Total: 4 packages (1 upgrade, 1 new, 1 reinstall), Size of downloads: 120 KiB\n"
         w("blkid", "exit 1");
         w("qfile", "exit 1");
         w("emerge", "echo \"EMERGE:$*\"");
+        w("patronus-cli", "exit 0");
         let etc = d.path().join("etc");
         std::fs::create_dir_all(etc.join("package.mask")).unwrap();
         let mask = etc.join("package.mask/zfs");
@@ -1141,48 +1138,53 @@ Total: 4 packages (1 upgrade, 1 new, 1 reinstall), Size of downloads: 120 KiB\n"
     }
 
     #[test]
-    fn kernel_hook_failure_is_repaired() {
-        // fake emerge: the first @world run fails like the dracut hook did, the second succeeds; --config creates the files
+    fn the_post_update_step_decides_the_job_status() {
+        // the same step as the unattended engine: exit 1 = a problem is left, 10 = the emerge failure was repaired
         let d = tempfile::tempdir().unwrap();
-        let (vdb, boot, mods, bin) = (d.path().join("vdb"), d.path().join("boot"), d.path().join("mods"), d.path().join("bin"));
-        let pk = vdb.join("sys-kernel/gentoo-kernel-bin-6.18.71_p1");
-        std::fs::create_dir_all(&pk).unwrap();
-        std::fs::create_dir_all(&boot).unwrap();
-        std::fs::create_dir_all(mods.join("6.18.71-p1-gentoo-dist-bin")).unwrap();
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(pk.join("CONTENTS"), "dir /lib/modules\ndir /lib/modules/6.18.71-p1-gentoo-dist-bin\n").unwrap();
-        std::fs::write(pk.join("SLOT"), "6.18.71_p1\n").unwrap();
         let w = |n: &str, body: &str| {
-            let f = bin.join(n);
-            std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            let p = d.path().join(n);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         };
-        let cnt = d.path().join("count");
-        w("emerge", &format!(
-            "case \"$1\" in --config) echo EMERGE-CONFIG:$2; touch {b}/vmlinuz-6.18.71-p1-gentoo-dist-bin {b}/initramfs-6.18.71-p1-gentoo-dist-bin.img; exit 0;; esac; n=$(cat {c} 2>/dev/null || echo 0); n=$((n+1)); echo $n >{c}; echo EMERGE-RUN:$n; [ $n -ge 2 ]",
-            b = boot.display(), c = cnt.display()));
-        w("portageq", "echo sys-fs/zfs-2.3.9");
-        w("blkid", "exit 2");
-        let o = std::process::Command::new("sh").arg("-c").arg(apply_script("world"))
-            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
-            .env("PATRONUS_VDB", &vdb).env("PATRONUS_BOOT", &boot).env("PATRONUS_MODULES", &mods)
-            .env("PATRONUS_PORTAGE_ETC", d.path().join("etc")).env("PATRONUS_WORLD", d.path().join("world"))
-            .env("PATRONUS_MIGRATED", d.path().join("migrated")).output().unwrap();
-        let out = String::from_utf8_lossy(&o.stdout).into_owned();
-        assert!(o.status.success(), "{out}");
-        assert!(out.contains("EMERGE-RUN:2"), "{out}");
-        assert!(out.contains("EMERGE-CONFIG:=sys-kernel/gentoo-kernel-bin-6.18.71_p1:6.18.71_p1"), "{out}");
-        assert!(out.contains("kernel image and initramfs created"), "{out}");
-        // a complete kernel: nothing is run again
-        std::fs::write(&cnt, "5").unwrap();
-        let o = std::process::Command::new("sh").arg("-c").arg(apply_script("world"))
-            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
-            .env("PATRONUS_VDB", &vdb).env("PATRONUS_BOOT", &boot).env("PATRONUS_MODULES", &mods)
-            .env("PATRONUS_PORTAGE_ETC", d.path().join("etc")).env("PATRONUS_WORLD", d.path().join("world"))
-            .env("PATRONUS_MIGRATED", d.path().join("migrated")).output().unwrap();
-        let out = String::from_utf8_lossy(&o.stdout).into_owned();
-        assert!(o.status.success() && !out.contains("EMERGE-CONFIG") && !out.contains("again"), "{out}");
+        w("blkid", "exit 1");
+        w("qfile", "exit 1");
+        w("portageq", "echo x");
+        w("emerge", "echo \"EMERGE:$*\"; [ -f \"$0.fail\" ] && exit 1; exit 0");
+        let status = |cli: &str, emerge_fails: bool| {
+            w("patronus-cli", cli);
+            let _ = std::fs::remove_file(d.path().join("emerge.fail"));
+            if emerge_fails {
+                std::fs::write(d.path().join("emerge.fail"), "").unwrap();
+            }
+            let o = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(apply_script("world"))
+                .env("PATH", format!("{}:{}", d.path().display(), std::env::var("PATH").unwrap()))
+                .env("PATRONUS_PORTAGE_ETC", d.path().join("etc"))
+                .env("PATRONUS_WORLD", d.path().join("world"))
+                .env("PATRONUS_MIGRATED", d.path().join("migrated"))
+                .output()
+                .unwrap();
+            (o.status.code().unwrap(), String::from_utf8_lossy(&o.stdout).into_owned())
+        };
+        let ok = "case \"$*\" in *--help*) exit 0;; esac; echo \"CLI:$*\"; exit 0";
+        assert_eq!(status(ok, false).0, 0);
+        // a problem it cannot repair fails the job even when emerge said fine
+        let bad = "case \"$*\" in *--help*) exit 0;; esac; echo PROBLEM; exit 1";
+        assert_eq!(status(bad, false).0, 1);
+        // the emerge failed (kernel hook) and the repair merged the plan again: made good
+        let fixed = "case \"$*\" in *--help*) exit 0;; esac; echo \"CLI:$*\"; exit 10";
+        let (rc, out) = status(fixed, true);
+        assert_eq!(rc, 0, "{out}");
+        assert!(out.contains("CLI:autoupdate post-update --previous-rc 1"), "{out}");
+        // an emerge failure that nothing repaired stays a failure
+        assert_eq!(status(ok, true).0, 1);
+        // no patronus-cli at all (or one without the command): never "done"
+        w("patronus-cli", "exit 2");
+        let (rc, out) = status("exit 2", false);
+        assert_eq!(rc, 1, "{out}");
+        assert!(out.contains("PROBLEM"), "{out}");
     }
 
     #[test]

@@ -835,6 +835,10 @@ pub struct RunStatus {
     /// HA: the other node was updated first / this node waits for it.
     #[serde(default)]
     pub ha_note: String,
+    /// Problems the last run found after the update (a kernel that is not startable, an update Portage skipped, a directory
+    /// mode that was wrong). Empty = none. The page shows them as problems, never as "done".
+    #[serde(default)]
+    pub problems: Vec<String>,
 }
 
 // -------------------------------------------------------------------------------- the settings
