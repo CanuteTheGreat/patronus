@@ -110,7 +110,7 @@ async fn stream(
         }
         Some((Ok::<Event, Infallible>(ev.data(v.to_string())), rx))
     });
-    let mut r = Sse::new(futures::StreamExt::chain(first, rest))
+    let mut r = Sse::new(crate::shutdown::until_stop(futures::StreamExt::chain(first, rest)))
         .keep_alive(KeepAlive::default())
         .into_response();
     r.headers_mut()

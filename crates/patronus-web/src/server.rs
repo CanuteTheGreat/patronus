@@ -49,7 +49,22 @@ pub async fn run() -> Result<()> {
     // unit hasn't, and load the stored firewall into nftables. (This used
     // to keep every rule in memory, with the store pointed at /tmp and
     // never used, so all rules vanished on restart.)
-    let mut state = crate::state::startup(None).await?;
+    // TERM / INT from here on end the service in an orderly way (shutdown.rs), also while it still starts
+    tokio::spawn(crate::shutdown::on_signal());
+    let startup = crate::state::startup(None);
+    tokio::pin!(startup);
+    let mut state = tokio::select! {
+        r = &mut startup => r?,
+        // stopped while starting: the start gets the write grace to finish what it writes (seeding, migrations)
+        _ = async { crate::shutdown::wait().await; tokio::time::sleep(crate::shutdown::write_grace()).await } => {
+            info!("stopped while starting");
+            return Ok(());
+        }
+    };
+    if crate::shutdown::is_stopping() {
+        info!("stopped while starting");
+        return Ok(());
+    }
     if state.auth.syslogin.seed_from_env()? {
         info!("web login: account seeded from PATRONUS_ADMIN_PASSWORD (headless/CI)");
     }

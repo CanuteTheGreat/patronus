@@ -23,5 +23,7 @@ async fn main() -> anyhow::Result<()> {
         eprintln!("patronus-web: {e:#}");
         std::process::exit(1);
     }
-    Ok(())
+    // stopped on request (TERM/INT, writes finished, listeners closed): end now, background tasks and
+    // blocking work that nobody waits for must not keep the process alive
+    std::process::exit(0);
 }

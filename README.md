@@ -384,6 +384,11 @@ that are not finished are listed separately under
   packet except loopback in a table of its own inside the same transaction as the
   rules, so IPv4 and the admin's session are not touched; an admin connected
   over IPv6 cannot switch it off. [C2860]
+- Stopping the web service: on TERM it finishes the changes it is writing, ends
+  its log stream and websockets, refuses new changes with 503 and exits within
+  seconds; the OpenRC script waits TERM, then KILL, and the systemd unit has a
+  stop timeout, so a restart (an update, the System page) never fails with
+  "refused to stop" and never cuts a change. [C2870]
 - config.xml import of an OPNsense port forward without an external port: every
   tcp/udp port goes to the local port, or the rule is imported switched off
   with a note when the protocol is not tcp/udp. [C2861]

@@ -17,6 +17,7 @@ pub mod radius;
 pub mod rbac;
 pub mod routes;
 pub mod server;
+pub mod shutdown;
 pub mod state;
 pub mod syslogin;
 pub mod templates;
@@ -150,7 +151,8 @@ fn prepare_app(state: AppState) -> axum::Router {
     // Start WebSocket broadcaster tasks (measured metrics only)
     websocket::start_metrics_broadcaster(ws_broadcaster.clone(), state.clone());
 
-    create_app(state, ws_broadcaster)
+    // writes are counted while they run, so a stop (TERM) waits for them: see shutdown.rs
+    create_app(state, ws_broadcaster).layer(axum::middleware::from_fn(shutdown::write_guard))
 }
 
 /// Start the web server over plain HTTP. Kept for local development/tests;
@@ -167,6 +169,7 @@ pub async fn serve(addr: SocketAddr, state: AppState) -> anyhow::Result<()> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(shutdown::wait())
     .await?;
 
     Ok(())
@@ -343,6 +346,8 @@ pub async fn serve_web(
     let (https, redirect) = listener_addrs(&settings);
     let mut bound = Bound::default();
     let mut set = tokio::task::JoinSet::new();
+    // one handle per HTTPS listener: the stop (shutdown.rs) closes them gracefully
+    let mut handles: Vec<axum_server::Handle> = Vec::new();
 
     for addr in https {
         match std::net::TcpListener::bind(addr) {
@@ -350,11 +355,15 @@ pub async fn serve_web(
                 bound.https.push(addr);
                 let app = app.clone();
                 let cfg = tls_config.clone();
+                let handle = axum_server::Handle::new();
+                handles.push(handle.clone());
                 #[cfg(feature = "tls-rustls")]
                 let server = axum_server::from_tcp(l)
+                    .handle(handle.clone())
                     .acceptor(axum_server::tls_rustls::RustlsAcceptor::new(cfg));
                 #[cfg(all(feature = "tls-openssl", not(feature = "tls-rustls")))]
                 let server = axum_server::from_tcp(l)
+                    .handle(handle.clone())
                     .acceptor(axum_server::tls_openssl::OpenSSLAcceptor::new(cfg));
                 tracing::info!("Web interface listening on https://{addr}");
                 set.spawn(async move {
@@ -396,6 +405,7 @@ pub async fn serve_web(
                 tracing::info!("HTTP redirect on http://{addr} -> https port {port}");
                 set.spawn(async move {
                     axum::serve(l, redirect_app(port))
+                        .with_graceful_shutdown(shutdown::wait())
                         .await
                         .map_err(|e| format!("http redirect {addr}: {e}"))
                 });
@@ -409,6 +419,16 @@ pub async fn serve_web(
     if let Some(tx) = on_bound {
         let _ = tx.send(bound);
     }
+    // TERM / INT (server::run installs the handler): finish the writes, close the listeners
+    tokio::spawn(async move {
+        let how = shutdown::drain(|grace| {
+            for h in &handles {
+                h.graceful_shutdown(Some(grace));
+            }
+        })
+        .await;
+        tracing::info!("web service stopping: {how}");
+    });
     while let Some(r) = set.join_next().await {
         match r {
             Ok(Ok(())) => {}
@@ -468,6 +488,9 @@ fn has_secure_attribute(cookie: &str) -> bool {
         .skip(1)
         .any(|a| a.trim().eq_ignore_ascii_case("secure"))
 }
+
+#[cfg(test)]
+mod stop_tests;
 
 #[cfg(test)]
 mod secure_cookie_tests {
