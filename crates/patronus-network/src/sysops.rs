@@ -318,7 +318,11 @@ fn apply_script(scope: &str) -> String {
             "{BOOT_GUARD}{ZFS24_MIGRATE}emerge --update --changed-use --newuse --deep --with-bdeps=y --quiet-build @world"
         ),
     };
-    let post = if scope == "patronus" { "" } else { POST_UPDATE_STEP };
+    let post = if scope == "patronus" {
+        ""
+    } else {
+        POST_UPDATE_STEP
+    };
     format!("{emerge}; rc=$?; {CONFIG_MERGE_STEP}{post}exit $rc")
 }
 
@@ -1150,7 +1154,10 @@ Total: 4 packages (1 upgrade, 1 new, 1 reinstall), Size of downloads: 120 KiB\n"
         w("blkid", "exit 1");
         w("qfile", "exit 1");
         w("portageq", "echo x");
-        w("emerge", "echo \"EMERGE:$*\"; [ -f \"$0.fail\" ] && exit 1; exit 0");
+        w(
+            "emerge",
+            "echo \"EMERGE:$*\"; [ -f \"$0.fail\" ] && exit 1; exit 0",
+        );
         let status = |cli: &str, emerge_fails: bool| {
             w("patronus-cli", cli);
             let _ = std::fs::remove_file(d.path().join("emerge.fail"));
@@ -1160,13 +1167,19 @@ Total: 4 packages (1 upgrade, 1 new, 1 reinstall), Size of downloads: 120 KiB\n"
             let o = std::process::Command::new("sh")
                 .arg("-c")
                 .arg(apply_script("world"))
-                .env("PATH", format!("{}:{}", d.path().display(), std::env::var("PATH").unwrap()))
+                .env(
+                    "PATH",
+                    format!("{}:{}", d.path().display(), std::env::var("PATH").unwrap()),
+                )
                 .env("PATRONUS_PORTAGE_ETC", d.path().join("etc"))
                 .env("PATRONUS_WORLD", d.path().join("world"))
                 .env("PATRONUS_MIGRATED", d.path().join("migrated"))
                 .output()
                 .unwrap();
-            (o.status.code().unwrap(), String::from_utf8_lossy(&o.stdout).into_owned())
+            (
+                o.status.code().unwrap(),
+                String::from_utf8_lossy(&o.stdout).into_owned(),
+            )
         };
         let ok = "case \"$*\" in *--help*) exit 0;; esac; echo \"CLI:$*\"; exit 0";
         assert_eq!(status(ok, false).0, 0);
@@ -1177,7 +1190,10 @@ Total: 4 packages (1 upgrade, 1 new, 1 reinstall), Size of downloads: 120 KiB\n"
         let fixed = "case \"$*\" in *--help*) exit 0;; esac; echo \"CLI:$*\"; exit 10";
         let (rc, out) = status(fixed, true);
         assert_eq!(rc, 0, "{out}");
-        assert!(out.contains("CLI:autoupdate post-update --previous-rc 1"), "{out}");
+        assert!(
+            out.contains("CLI:autoupdate post-update --previous-rc 1"),
+            "{out}"
+        );
         // an emerge failure that nothing repaired stays a failure
         assert_eq!(status(ok, true).0, 1);
         // no patronus-cli at all (or one without the command): never "done"

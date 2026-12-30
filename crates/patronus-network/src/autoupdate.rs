@@ -85,8 +85,22 @@ pub struct WorldAfter {
 pub fn world_emerge(runner: &dyn Runner, stall: Duration) -> Out {
     runner.run(
         &[
-            "emerge", "--ask=n", "--color=n", "--nospinner", "--quiet-build=y", "--getbinpkg", "--usepkg", "--update",
-            "--changed-use", "--newuse", "--deep", "--with-bdeps=y", "--keep-going", "--exclude", PACKAGE, "@world",
+            "emerge",
+            "--ask=n",
+            "--color=n",
+            "--nospinner",
+            "--quiet-build=y",
+            "--getbinpkg",
+            "--usepkg",
+            "--update",
+            "--changed-use",
+            "--newuse",
+            "--deep",
+            "--with-bdeps=y",
+            "--keep-going",
+            "--exclude",
+            PACKAGE,
+            "@world",
         ],
         &RunOpts {
             stall: Some(stall),
@@ -134,20 +148,29 @@ pub fn post_update(
         problems.push(kernel.describe());
     }
     let pre = crate::kernel_repair::pretend_world(runner, Some(stall));
-    if let Some(p) = crate::kernel_repair::skipped_report(&crate::kernel_repair::skipped_updates(&pre.text)) {
+    if let Some(p) =
+        crate::kernel_repair::skipped_report(&crate::kernel_repair::skipped_updates(&pre.text))
+    {
         problems.push(p);
     }
     let fixed = crate::dirmodes::fix(&paths.root, 0);
     if !fixed.is_empty() {
         say(&format!(
             "directory modes repaired: {}",
-            fixed.iter().map(|w| w.to_string()).collect::<Vec<_>>().join("; ")
+            fixed
+                .iter()
+                .map(|w| w.to_string())
+                .collect::<Vec<_>>()
+                .join("; ")
         ));
     }
-    WorldAfter { reasons, problems, kernel, plan_rerun_ok: rerun_ok.get() }
+    WorldAfter {
+        reasons,
+        problems,
+        kernel,
+        plan_rerun_ok: rerun_ok.get(),
+    }
 }
-
-
 
 // ------------------------------------------------------------------------------------ running things
 
@@ -1931,12 +1954,19 @@ impl<'a> Engine<'a> {
                 add_reboot_reasons(&self.paths, &after.reasons);
                 let mut m = format!("Patronus is up to date. {note}");
                 if !after.reasons.is_empty() {
-                    m.push_str(&format!(" A reboot is needed: {}.", after.reasons.join("; ")));
+                    m.push_str(&format!(
+                        " A reboot is needed: {}.",
+                        after.reasons.join("; ")
+                    ));
                 }
                 if !after.problems.is_empty() {
                     m.push_str(&format!(" PROBLEM: {}.", after.problems.join("; ")));
                 }
-                let result = if after.problems.is_empty() { "updated" } else { "failed" };
+                let result = if after.problems.is_empty() {
+                    "updated"
+                } else {
+                    "failed"
+                };
                 self.record(result, &m, |s| {
                     s.problems = after.problems.clone();
                     s.last_check = now;
@@ -2553,7 +2583,14 @@ impl<'a> Engine<'a> {
         msg.push_str(&note);
         let (result, regs_out) = if regs2.is_empty() {
             // an update whose kernel cannot start, or that Portage left out, is not "updated"
-            (if wa.problems.is_empty() { "updated" } else { "failed" }, vec![])
+            (
+                if wa.problems.is_empty() {
+                    "updated"
+                } else {
+                    "failed"
+                },
+                vec![],
+            )
         } else {
             // after the other packages: the Patronus version stays (it was fine), the snapshot holds the rest
             msg = format!(
@@ -3039,7 +3076,6 @@ exit 0
         }
     }
 
-
     /// Before the other packages: take away the marks of earlier images that make Portage skip a kernel silently
     /// (the OpenZFS 2.3 pair mask and `sys-fs/zfs-kmod` in the world file). Only our own are touched (see `ZFS24_MIGRATE`).
     fn remove_old_marks(&self) {
@@ -3048,9 +3084,18 @@ exit 0
             &["sh", "-c", crate::sysops::ZFS24_MIGRATE],
             &RunOpts {
                 env: vec![
-                    ("PATRONUS_PORTAGE_ETC".into(), r(&self.paths.root.join("etc/portage"))),
-                    ("PATRONUS_WORLD".into(), r(&self.paths.root.join("var/lib/portage/world"))),
-                    ("PATRONUS_MIGRATED".into(), r(&self.paths.state.join("migrated"))),
+                    (
+                        "PATRONUS_PORTAGE_ETC".into(),
+                        r(&self.paths.root.join("etc/portage")),
+                    ),
+                    (
+                        "PATRONUS_WORLD".into(),
+                        r(&self.paths.root.join("var/lib/portage/world")),
+                    ),
+                    (
+                        "PATRONUS_MIGRATED".into(),
+                        r(&self.paths.state.join("migrated")),
+                    ),
                 ],
                 ..Default::default()
             },
@@ -3063,7 +3108,9 @@ exit 0
     /// After the other packages (both paths: the run and a power cut's repeat): is the newest installed kernel really
     /// startable (repaired when not), did Portage skip an update, are the directory modes right. One function, one wording.
     fn after_world(&self, merged: &[String]) -> WorldAfter {
-        post_update(&self.paths, self.runner, self.tune.stall, merged, &|s| self.say(s))
+        post_update(&self.paths, self.runner, self.tune.stall, merged, &|s| {
+            self.say(s)
+        })
     }
 
     /// The update of every other package (after Patronus itself): idempotent, so it can also be run again to finish what a power cut interrupted.
@@ -3353,12 +3400,19 @@ exit 0
                     j.from, j.to
                 );
                 if !after.reasons.is_empty() {
-                    msg.push_str(&format!(" A reboot is needed: {}.", after.reasons.join("; ")));
+                    msg.push_str(&format!(
+                        " A reboot is needed: {}.",
+                        after.reasons.join("; ")
+                    ));
                 }
                 if !after.problems.is_empty() {
                     msg.push_str(&format!(" PROBLEM: {}.", after.problems.join("; ")));
                 }
-                let result = if after.problems.is_empty() { "updated" } else { "failed" };
+                let result = if after.problems.is_empty() {
+                    "updated"
+                } else {
+                    "failed"
+                };
                 self.record(result, &msg, |s| {
                     s.problems = after.problems.clone();
                     s.last_check = now;
@@ -4846,17 +4900,28 @@ mod tests {
         assert!(needed && why[0].contains("6.12.1"));
     }
 
-
     /// A kernel package whose install hook failed: installed in the package database, no image and no initramfs in /boot.
     fn broken_kernel(w: &World) {
         let pk = w.paths.vdb.join("sys-kernel/gentoo-kernel-bin-6.12.1");
         std::fs::create_dir_all(&pk).unwrap();
-        std::fs::write(pk.join("CONTENTS"), "dir /lib/modules\ndir /lib/modules/6.12.1-gentoo-dist-bin\n").unwrap();
+        std::fs::write(
+            pk.join("CONTENTS"),
+            "dir /lib/modules\ndir /lib/modules/6.12.1-gentoo-dist-bin\n",
+        )
+        .unwrap();
         std::fs::write(pk.join("SLOT"), "6.12.1\n").unwrap();
         std::fs::create_dir_all(w.paths.modules.join("6.12.1-gentoo-dist-bin")).unwrap();
-        std::fs::write(w.paths.modules.join("6.12.1-gentoo-dist-bin/modules.dep"), "x").unwrap();
+        std::fs::write(
+            w.paths.modules.join("6.12.1-gentoo-dist-bin/modules.dep"),
+            "x",
+        )
+        .unwrap();
         std::fs::create_dir_all(w.paths.modules.join("6.12.1-gentoo-dist-bin/extra")).unwrap();
-        std::fs::write(w.paths.modules.join("6.12.1-gentoo-dist-bin/extra/zfs.ko"), "x").unwrap();
+        std::fs::write(
+            w.paths.modules.join("6.12.1-gentoo-dist-bin/extra/zfs.ko"),
+            "x",
+        )
+        .unwrap();
         std::fs::create_dir_all(&w.paths.boot).unwrap();
     }
 
@@ -4865,15 +4930,29 @@ mod tests {
         let w = world("0.3.1", &["0.3.1", "0.3.2"]);
         let store = store_for(&w, "all", "stable").await;
         broken_kernel(&w);
-        let f = machine(&w, Script { config_fixes_kernel: true, ..good() });
+        let f = machine(
+            &w,
+            Script {
+                config_fixes_kernel: true,
+                ..good()
+            },
+        );
         let mut e = engine(&w, store, &f, &NoHa, "03:30");
         assert_eq!(e.run_once().await.result(), Some("updated"));
         assert!(f.called("--config"), "emerge --config runs");
-        assert!(w.paths.boot.join("initramfs-6.12.1-gentoo-dist-bin.img").exists());
+        assert!(w
+            .paths
+            .boot
+            .join("initramfs-6.12.1-gentoo-dist-bin.img")
+            .exists());
         let st = update_policy::load_status(&e.store).await;
         assert!(st.problems.is_empty(), "{:?}", st.problems);
         assert!(st.reboot_needed);
-        assert!(st.message.contains("not startable: repaired"), "{}", st.message);
+        assert!(
+            st.message.contains("not startable: repaired"),
+            "{}",
+            st.message
+        );
     }
 
     #[tokio::test]
@@ -4886,7 +4965,11 @@ mod tests {
         assert_eq!(e.run_once().await.result(), Some("failed"));
         let st = update_policy::load_status(&e.store).await;
         assert_eq!(st.last_result, "failed");
-        assert!(st.problems.iter().any(|p| p.contains("NOT startable")), "{:?}", st.problems);
+        assert!(
+            st.problems.iter().any(|p| p.contains("NOT startable")),
+            "{:?}",
+            st.problems
+        );
         assert!(!st.reboot_needed, "a restart would not bring this kernel");
         assert!(st.message.contains("PROBLEM"), "{}", st.message);
     }
@@ -4895,11 +4978,23 @@ mod tests {
     async fn a_skipped_kernel_update_is_reported_as_a_problem() {
         let w = world("0.3.1", &["0.3.1", "0.3.2"]);
         let store = store_for(&w, "all", "stable").await;
-        let f = machine(&w, Script { kernel_skipped: true, ..good() });
+        let f = machine(
+            &w,
+            Script {
+                kernel_skipped: true,
+                ..good()
+            },
+        );
         let mut e = engine(&w, store, &f, &NoHa, "03:30");
         assert_eq!(e.run_once().await.result(), Some("failed"));
         let st = update_policy::load_status(&e.store).await;
-        assert!(st.problems.iter().any(|p| p.contains("KERNEL update was skipped")), "{:?}", st.problems);
+        assert!(
+            st.problems
+                .iter()
+                .any(|p| p.contains("KERNEL update was skipped")),
+            "{:?}",
+            st.problems
+        );
     }
 
     #[tokio::test]
@@ -4907,7 +5002,13 @@ mod tests {
         let w = world("0.3.2", &["0.3.1", "0.3.2"]);
         let store = store_for(&w, "all", "stable").await;
         broken_kernel(&w);
-        let f = machine(&w, Script { config_fixes_kernel: true, ..good() });
+        let f = machine(
+            &w,
+            Script {
+                config_fixes_kernel: true,
+                ..good()
+            },
+        );
         let mut e = engine(&w, store, &f, &NoHa, "03:30");
         assert_eq!(e.run_once().await.result(), Some("updated"));
         assert!(w.paths.boot.join("vmlinuz-6.12.1-gentoo-dist-bin").exists());

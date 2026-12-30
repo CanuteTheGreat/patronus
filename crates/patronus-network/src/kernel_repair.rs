@@ -45,7 +45,10 @@ fn release_key(v: &str) -> Vec<(u8, u64, String)> {
 /// Newest installed kernel package (from the package database: its CONTENTS name the /lib/modules directory it owns).
 pub fn newest_installed(paths: &Paths) -> Option<Installed> {
     let mut best: Option<Installed> = None;
-    for e in std::fs::read_dir(paths.vdb.join(KERNEL_CATEGORY)).ok()?.flatten() {
+    for e in std::fs::read_dir(paths.vdb.join(KERNEL_CATEGORY))
+        .ok()?
+        .flatten()
+    {
         let name = e.file_name().to_string_lossy().into_owned();
         // `gentoo-kernel-bin-6.1-r1` also starts with `gentoo-kernel-`: take the longest matching prefix only
         let Some(prefix) = KERNEL_PREFIXES
@@ -94,11 +97,13 @@ pub fn root_fstype(mounts: &str) -> Option<String> {
             let (_dev, mp, ty) = (f.next()?, f.next()?, f.next()?);
             (mp == "/").then(|| ty.to_string())
         })
-        .last()
+        .next_back()
 }
 
 fn non_empty(p: &Path) -> bool {
-    std::fs::metadata(p).map(|m| m.is_file() && m.len() > 0).unwrap_or(false)
+    std::fs::metadata(p)
+        .map(|m| m.is_file() && m.len() > 0)
+        .unwrap_or(false)
 }
 
 /// Is there a module `<name>.ko[.gz|.xz|.zst]` anywhere below `dir`?
@@ -154,7 +159,9 @@ pub fn problems(paths: &Paths, runner: &dyn Runner, k: &Installed) -> Vec<String
             // the root pool cannot be imported.
             let built_in = m != "zfs" && !has_module(&moddir, m);
             if m == "zfs" && !has_module(&moddir, "zfs") {
-                v.push(format!("kernel {r} has no zfs module (the root file system is ZFS)"));
+                v.push(format!(
+                    "kernel {r} has no zfs module (the root file system is ZFS)"
+                ));
             } else if !built_in {
                 let o = runner.run(
                     &["lsinitrd", &initrd.to_string_lossy()],
@@ -199,7 +206,10 @@ pub enum Kernel {
     /// it was not startable and now is
     Repaired { release: String, running: String },
     /// it is not startable (what is wrong); the machine keeps the old kernel
-    NotStartable { release: String, problems: Vec<String> },
+    NotStartable {
+        release: String,
+        problems: Vec<String>,
+    },
 }
 
 impl Kernel {
@@ -293,7 +303,11 @@ pub fn repair(
     let o = rerun_plan();
     say(&format!(
         "the plan merged again: {}",
-        if o.ok() { "done".to_string() } else { format!("rc {} ({})", o.rc, o.tail(2)) }
+        if o.ok() {
+            "done".to_string()
+        } else {
+            format!("rc {} ({})", o.rc, o.tail(2))
+        }
     ));
     // the plan may have installed a newer kernel than the one that failed
     let k = newest_installed(paths).unwrap_or(k);
@@ -306,7 +320,9 @@ pub fn repair(
     }
     if !p.is_empty() && p.iter().all(|x| x.starts_with("the boot menu")) {
         // 3. only the menu is missing: the entry hook rewrites grub.cfg
-        let hook = paths.root.join("etc/kernel/postinst.d/91-patronus-boot-entry");
+        let hook = paths
+            .root
+            .join("etc/kernel/postinst.d/91-patronus-boot-entry");
         if hook.exists() {
             let o = runner.run(&[&hook.to_string_lossy(), &k.release], &RunOpts::default());
             say(&format!("boot entry hook for {}: rc {}", k.release, o.rc));
@@ -333,13 +349,19 @@ fn quarantine(paths: &Paths, runner: &dyn Runner, k: &Installed, say: &dyn Fn(&s
     let mut moved = false;
     for f in [format!("vmlinuz-{r}"), format!("initramfs-{r}.img")] {
         let from = paths.boot.join(&f);
-        if from.exists() && std::fs::rename(&from, paths.boot.join(format!("{f}.not-startable"))).is_ok() {
+        if from.exists()
+            && std::fs::rename(&from, paths.boot.join(format!("{f}.not-startable"))).is_ok()
+        {
             moved = true;
         }
     }
     if moved {
-        say(&format!("kernel {r} is kept out of the boot menu until it is startable"));
-        let hook = paths.root.join("etc/kernel/postinst.d/91-patronus-boot-entry");
+        say(&format!(
+            "kernel {r} is kept out of the boot menu until it is startable"
+        ));
+        let hook = paths
+            .root
+            .join("etc/kernel/postinst.d/91-patronus-boot-entry");
         if hook.exists() {
             let o = runner.run(&[&hook.to_string_lossy(), r], &RunOpts::default());
             say(&format!("boot menu rewritten without it: rc {}", o.rc));
@@ -393,9 +415,17 @@ pub fn skipped_report(skipped: &[String]) -> Option<String> {
     let kernel = skipped.iter().any(|s| s.starts_with("sys-kernel/"));
     Some(format!(
         "{} skipped by Portage because of a dependency conflict: {}{}",
-        if kernel { "a KERNEL update was" } else { "updates were" },
+        if kernel {
+            "a KERNEL update was"
+        } else {
+            "updates were"
+        },
         skipped.join(", "),
-        if kernel { " (the machine stays on the old kernel)" } else { "" }
+        if kernel {
+            " (the machine stays on the old kernel)"
+        } else {
+            ""
+        }
     ))
 }
 
@@ -403,8 +433,19 @@ pub fn skipped_report(skipped: &[String]) -> Option<String> {
 pub fn pretend_world(runner: &dyn Runner, stall: Option<std::time::Duration>) -> Out {
     runner.run(
         &[
-            "emerge", "--pretend", "--ask=n", "--color=n", "--nospinner", "--getbinpkg", "--usepkg", "--update",
-            "--changed-use", "--newuse", "--deep", "--with-bdeps=y", "@world",
+            "emerge",
+            "--pretend",
+            "--ask=n",
+            "--color=n",
+            "--nospinner",
+            "--getbinpkg",
+            "--usepkg",
+            "--update",
+            "--changed-use",
+            "--newuse",
+            "--deep",
+            "--with-bdeps=y",
+            "@world",
         ],
         &RunOpts {
             stall,
@@ -451,9 +492,17 @@ mod tests {
         std::fs::create_dir_all(&p.boot).unwrap();
         let old = p.vdb.join("sys-kernel/gentoo-kernel-bin-6.18.65");
         std::fs::create_dir_all(&old).unwrap();
-        std::fs::write(old.join("CONTENTS"), "dir /lib/modules/6.18.65-gentoo-dist-bin\n").unwrap();
-        std::fs::create_dir_all(&p.proc.join("sys/kernel")).unwrap();
-        std::fs::write(p.proc.join("sys/kernel/osrelease"), "6.18.65-gentoo-dist-bin\n").unwrap();
+        std::fs::write(
+            old.join("CONTENTS"),
+            "dir /lib/modules/6.18.65-gentoo-dist-bin\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(p.proc.join("sys/kernel")).unwrap();
+        std::fs::write(
+            p.proc.join("sys/kernel/osrelease"),
+            "6.18.65-gentoo-dist-bin\n",
+        )
+        .unwrap();
         std::fs::write(&p.mounts, format!("rpool/ROOT/x / {fs} rw 0 0\n")).unwrap();
         p.modules = root.join("lib/modules");
         p
@@ -470,7 +519,11 @@ mod tests {
         std::fs::write(p.boot.join(format!("vmlinuz-{r}")), "k").unwrap();
         std::fs::write(p.boot.join(format!("initramfs-{r}.img")), "i").unwrap();
         std::fs::create_dir_all(p.boot.join("grub")).unwrap();
-        std::fs::write(p.boot.join("grub/grub.cfg"), format!("linux /vmlinuz-{r}\n")).unwrap();
+        std::fs::write(
+            p.boot.join("grub/grub.cfg"),
+            format!("linux /vmlinuz-{r}\n"),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -479,19 +532,31 @@ mod tests {
         let p = setup(d.path(), "xfs");
         let k = newest_installed(&p).unwrap();
         assert_eq!(k.release, "6.18.71-p1-gentoo-dist-bin");
-        assert_eq!(k.atom, "=sys-kernel/gentoo-kernel-bin-6.18.71_p1:6.18.71_p1");
+        assert_eq!(
+            k.atom,
+            "=sys-kernel/gentoo-kernel-bin-6.18.71_p1:6.18.71_p1"
+        );
     }
 
     #[test]
     fn the_kernel_of_a_failed_hook_is_not_startable_and_a_whole_one_is() {
         let d = tempfile::tempdir().unwrap();
         let p = setup(d.path(), "zfs");
-        let f = Fake { calls: Mutex::new(vec![]), lsinitrd: "-rw-r--r-- 1 root root 5 x lib/modules/6.18.71/extra/zfs.ko\n".into() };
+        let f = Fake {
+            calls: Mutex::new(vec![]),
+            lsinitrd: "-rw-r--r-- 1 root root 5 x lib/modules/6.18.71/extra/zfs.ko\n".into(),
+        };
         let c = check(&p, &f);
         match &c {
             Kernel::NotStartable { problems, .. } => {
-                assert!(problems.iter().any(|x| x.contains("vmlinuz")), "{problems:?}");
-                assert!(problems.iter().any(|x| x.contains("initramfs")), "{problems:?}");
+                assert!(
+                    problems.iter().any(|x| x.contains("vmlinuz")),
+                    "{problems:?}"
+                );
+                assert!(
+                    problems.iter().any(|x| x.contains("initramfs")),
+                    "{problems:?}"
+                );
             }
             o => panic!("{o:?}"),
         }
@@ -507,13 +572,22 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = setup(d.path(), "zfs");
         make_complete(&p, Some("zfs"));
-        let f = Fake { calls: Mutex::new(vec![]), lsinitrd: "-rw-r--r-- 1 root root 5 x usr/bin/dracut\n".into() };
+        let f = Fake {
+            calls: Mutex::new(vec![]),
+            lsinitrd: "-rw-r--r-- 1 root root 5 x usr/bin/dracut\n".into(),
+        };
         let c = check(&p, &f);
-        assert!(matches!(&c, Kernel::NotStartable { problems, .. } if problems[0].contains("lacks the zfs module")), "{c:?}");
+        assert!(
+            matches!(&c, Kernel::NotStartable { problems, .. } if problems[0].contains("lacks the zfs module")),
+            "{c:?}"
+        );
         // a kernel with no zfs module at all while root is on ZFS
         std::fs::remove_file(p.modules.join("6.18.71-p1-gentoo-dist-bin/extra/zfs.ko")).unwrap();
         let c = check(&p, &f);
-        assert!(matches!(&c, Kernel::NotStartable { problems, .. } if problems[0].contains("has no zfs module")), "{c:?}");
+        assert!(
+            matches!(&c, Kernel::NotStartable { problems, .. } if problems[0].contains("has no zfs module")),
+            "{c:?}"
+        );
     }
 
     #[test]
@@ -521,10 +595,17 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = setup(d.path(), "xfs");
         make_complete(&p, None);
-        let f = Fake { calls: Mutex::new(vec![]), lsinitrd: String::new() };
+        let f = Fake {
+            calls: Mutex::new(vec![]),
+            lsinitrd: String::new(),
+        };
         assert!(matches!(check(&p, &f), Kernel::NeedsRestart { .. }));
         // xfs as a module: the initramfs must hold it
-        std::fs::write(p.modules.join("6.18.71-p1-gentoo-dist-bin/extra/xfs.ko"), "x").unwrap();
+        std::fs::write(
+            p.modules.join("6.18.71-p1-gentoo-dist-bin/extra/xfs.ko"),
+            "x",
+        )
+        .unwrap();
         assert!(check(&p, &f).is_problem());
     }
 
@@ -538,21 +619,42 @@ mod tests {
         std::fs::create_dir_all(&hook).unwrap();
         let cfg = p.boot.join("grub/grub.cfg");
         let script = hook.join("91-patronus-boot-entry");
-        std::fs::write(&script, format!("#!/bin/sh\necho linux /vmlinuz-$1 >> {}\n", cfg.display())).unwrap();
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\necho linux /vmlinuz-$1 >> {}\n", cfg.display()),
+        )
+        .unwrap();
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         struct Sys;
         impl Runner for Sys {
             fn run(&self, a: &[&str], _o: &RunOpts) -> Out {
                 if a[0] == "lsinitrd" {
-                    return Out { rc: 127, text: String::new() };
+                    return Out {
+                        rc: 127,
+                        text: String::new(),
+                    };
                 }
-                let o = std::process::Command::new(a[0]).args(&a[1..]).output().unwrap();
-                Out { rc: o.status.code().unwrap_or(-1), text: String::from_utf8_lossy(&o.stdout).into() }
+                let o = std::process::Command::new(a[0])
+                    .args(&a[1..])
+                    .output()
+                    .unwrap();
+                Out {
+                    rc: o.status.code().unwrap_or(-1),
+                    text: String::from_utf8_lossy(&o.stdout).into(),
+                }
             }
         }
         let ran = Mutex::new(0);
-        let k = repair(&p, &Sys, &|| { *ran.lock().unwrap() += 1; Out::default() }, &|_| {});
+        let k = repair(
+            &p,
+            &Sys,
+            &|| {
+                *ran.lock().unwrap() += 1;
+                Out::default()
+            },
+            &|_| {},
+        );
         // `Out::default()` has rc 0
         assert!(matches!(k, Kernel::Repaired { .. }), "{k:?}");
         assert!(k.describe().contains("not startable: repaired"));
@@ -565,7 +667,10 @@ mod tests {
         let p = setup(d.path(), "zfs");
         make_complete(&p, Some("zfs"));
         // image present, initramfs without the zfs module, and nothing can repair it
-        let f = Fake { calls: Mutex::new(vec![]), lsinitrd: "usr/bin/dracut\n".into() };
+        let f = Fake {
+            calls: Mutex::new(vec![]),
+            lsinitrd: "usr/bin/dracut\n".into(),
+        };
         let k = repair(&p, &f, &|| Out::default(), &|_| {});
         assert!(k.is_problem(), "{k:?}");
         let r = "6.18.71-p1-gentoo-dist-bin";
@@ -579,18 +684,29 @@ mod tests {
     fn repair_runs_the_plan_then_emerge_config_and_reports_failure_honestly() {
         let d = tempfile::tempdir().unwrap();
         let p = setup(d.path(), "zfs");
-        let f = Fake { calls: Mutex::new(vec![]), lsinitrd: String::new() };
+        let f = Fake {
+            calls: Mutex::new(vec![]),
+            lsinitrd: String::new(),
+        };
         let k = repair(&p, &f, &|| Out::default(), &|_| {});
         assert!(k.is_problem(), "{k:?}");
         let calls = f.calls.lock().unwrap().join("\n");
-        assert!(calls.contains("emerge --config =sys-kernel/gentoo-kernel-bin-6.18.71_p1:6.18.71_p1"), "{calls}");
+        assert!(
+            calls.contains("emerge --config =sys-kernel/gentoo-kernel-bin-6.18.71_p1:6.18.71_p1"),
+            "{calls}"
+        );
     }
 
     #[test]
     fn skipped_updates_are_read_from_the_portage_warning() {
         let t = "\n!!! Multiple package instances\n\nWARNING: One or more updates/rebuilds have been skipped due to a dependency conflict:\n\nsys-kernel/gentoo-kernel-bin:6.18.71_p1::gentoo\n  (sys-kernel/gentoo-kernel-bin-6.18.71_p1:6.18.71_p1/6.18.71_p1::gentoo, ebuild scheduled for merge) conflicts with\n    <=sys-fs/zfs-kmod-2.3.9\n\nsys-fs/zfs:0\n  (...)\n\nNOTE: some other text\n";
-        assert_eq!(skipped_updates(t), vec!["sys-kernel/gentoo-kernel-bin", "sys-fs/zfs"]);
-        assert!(skipped_report(&skipped_updates(t)).unwrap().contains("KERNEL update"));
+        assert_eq!(
+            skipped_updates(t),
+            vec!["sys-kernel/gentoo-kernel-bin", "sys-fs/zfs"]
+        );
+        assert!(skipped_report(&skipped_updates(t))
+            .unwrap()
+            .contains("KERNEL update"));
         assert!(skipped_updates("Total: 3 packages\n").is_empty());
         assert!(skipped_report(&[]).is_none());
     }

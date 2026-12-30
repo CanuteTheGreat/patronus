@@ -234,5 +234,9 @@ pub fn post_update(check: bool, previous_rc: i32) -> anyhow::Result<i32> {
         return Ok(1);
     }
     // 10: the emerge before this step failed (its kernel hook) and the plan merged again since then succeeded
-    Ok(if previous_rc != 0 && a.plan_rerun_ok { 10 } else { 0 })
+    Ok(if previous_rc != 0 && a.plan_rerun_ok {
+        10
+    } else {
+        0
+    })
 }

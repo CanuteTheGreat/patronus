@@ -30,7 +30,11 @@ pub struct Wrong {
 
 impl std::fmt::Display for Wrong {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} is {:04o} (should be {:04o})", self.path, self.mode, self.fixed)
+        write!(
+            f,
+            "{} is {:04o} (should be {:04o})",
+            self.path, self.mode, self.fixed
+        )
     }
 }
 
@@ -78,7 +82,12 @@ mod tests {
     fn group_writable_directories_are_found_and_repaired() {
         let d = tempfile::tempdir().unwrap();
         let uid = std::fs::metadata(d.path()).unwrap().uid();
-        for (p, m) in [("etc", 0o775), ("etc/ssh", 0o755), ("usr", 0o775), ("root", 0o750)] {
+        for (p, m) in [
+            ("etc", 0o775),
+            ("etc/ssh", 0o755),
+            ("usr", 0o775),
+            ("root", 0o750),
+        ] {
             std::fs::create_dir_all(d.path().join(p)).unwrap();
             std::fs::set_permissions(d.path().join(p), std::fs::Permissions::from_mode(m)).unwrap();
         }
@@ -91,7 +100,10 @@ mod tests {
         assert!(check(d.path(), uid + 1).is_empty());
         assert_eq!(fix(d.path(), uid).len(), 3);
         let mode = |p: &str| std::fs::metadata(d.path().join(p)).unwrap().mode() & 0o7777;
-        assert_eq!((mode("etc"), mode("usr"), mode("root"), mode("etc/ssh")), (0o755, 0o755, 0o700, 0o755));
+        assert_eq!(
+            (mode("etc"), mode("usr"), mode("root"), mode("etc/ssh")),
+            (0o755, 0o755, 0o700, 0o755)
+        );
         assert!(check(d.path(), uid).is_empty());
     }
 }
