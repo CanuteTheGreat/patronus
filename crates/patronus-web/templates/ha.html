@@ -219,7 +219,7 @@
     const tm = t => t ? new Date(t * 1000).toLocaleString([], {timeZoneName: 'short'}) : 'never';
     function showV2(s, v) {
         const box = document.getElementById('sync-v2');
-        if (!s.v2 || !v) { box.style.display = 'none'; return; }
+        if (!s.v2 || !v || (!s.accept && !s.push)) { box.style.display = 'none'; return; }
         box.style.display = '';
         const line = document.getElementById('sync-v2-line'), list = document.getElementById('sync-v2-checks');
         const pz = document.getElementById('sync-v2-paused'), btn = document.getElementById('selftest-btn');
@@ -229,17 +229,26 @@
             rep = v.selftest; who = 'This node (second node)';
             if (btn) btn.style.display = '';
         } else {
-            rep = v.peer_selftest; who = 'The second node';
+            rep = v.peer_selftest; who = 'Standby';
             if (btn) btn.style.display = 'none';
         }
-        if (!rep) {
-            line.textContent = s.accept ? 'No self-test yet: nothing has been received from the owner.'
-                : 'The second node has not reported a self-test yet.';
+        const state = s.accept ? v.selftest_state : v.peer_selftest_state;
+        line.classList.toggle('alert-error', state === 'red');
+        if (state === 'pending') {
+            line.textContent = 'Waiting for the current configuration to finish applying and pass its self-test.';
+        } else if (!rep) {
+            line.textContent = s.accept ? 'No self-test yet. Waiting for the owner’s configuration.'
+                : 'The standby has not reported a self-test yet.';
+        } else if (state === 'behind') {
+            line.textContent = 'Waiting for a matching standby report. Last reported generation '
+                + rep.generation + ', owner generation ' + v.source_generation + '. Last checked ' + tm(rep.ts) + '.';
         } else {
-            const inSync = rep.hash_match && (s.accept || !v.source_hash || rep.applied_hash === v.source_hash);
-            line.textContent = who + ': generation ' + rep.generation + ', configuration ' + (inSync ? 'matches' : 'DOES NOT match')
-                + (s.accept ? ' the owner' : ' ours') + ', self-test ' + (rep.ok ? 'OK' : 'FAILED') + ' at ' + tm(rep.ts)
-                + (s.push && v.source_generation ? ' (our generation ' + v.source_generation + ')' : '') + '.';
+            const passed = state === 'ok' && rep.ok && rep.hash_match;
+            const age = Math.floor(Date.now() / 1000) - rep.ts;
+            const checked = age >= 0 && age < 120 ? age + ' s ago' : tm(rep.ts);
+            line.textContent = who + ' at generation ' + rep.generation + ' (version ' + rep.version + '). '
+                + (passed ? 'Configuration matched and the self-test passed' : 'Self-test failed')
+                + ' when checked ' + checked + '.';
             for (const c of rep.checks || []) {
                 if (c.ok) continue;
                 const li = document.createElement('li'); li.textContent = c.name + ': ' + c.detail + (c.required ? '' : ' (shown only)'); list.appendChild(li);
