@@ -45,8 +45,12 @@ rc=0
 for v in ${NOR_CI_VARIANTS:-openrc systemd}; do
   if [ $v = openrc ]; then export OPENRC_TREE=/out/pack/openrc.tar; unset SYSTEMD_TREE SYSTEMD_LIBS
   else unset OPENRC_TREE; export SYSTEMD_TREE=$P/systemd-strip.tar SYSTEMD_LIBS=$P/libucontext.so.1; fi
-  NOR_SYSTEMD_MEASURE=1 NOR_PROFILE=1 STOCK_ROOT=$W/stock/root STOCK_SYSUPGRADE=$STOCK_SU UNIT_DIR=$U OUT_DIR=$W/out TMPDIR=$W SOURCE_REV="ci $(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo ?)" \
+  # NOR_CI_NAND=1: the NAND tier (GL-AR750S on its 128 MB NAND: package updates, embedded recovery root) instead of the 16 MiB NOR profile;
+  # the stock OpenWrt root stands in for the unit's own recovery dump (qemu-bundle.sh / the package gate); no NOR budget applies
+  if [ -n "${NOR_CI_NAND:-}" ]; then NOR_PROFILE_ENV="RECOVERY_ROOT=$(ls $W/kern/*/root | head -n1)"; else NOR_PROFILE_ENV="NOR_PROFILE=1"; fi
+  env $NOR_PROFILE_ENV NOR_SYSTEMD_MEASURE=1 STOCK_ROOT=$W/stock/root STOCK_SYSUPGRADE=$STOCK_SU UNIT_DIR=$U OUT_DIR=$W/out TMPDIR=$W SOURCE_REV="ci $(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo ?)" \
     bash "$HERE/assemble.sh" /out/pack nor-$v > "$W/assemble-$v.log" 2>&1 || { tail -30 "$W/assemble-$v.log"; exit 1; }
+  [ -z "${NOR_CI_NAND:-}" ] || { echo "== $v (NAND tier: assembled, no NOR budget)"; continue; }
   echo "== $v"
   out=$(sh "$HERE/nor-budget.sh" "$W/out/nor-$v/root.squashfs" "$W"/kern/*/kernel) && b=0 || b=$?
   echo "$out"
