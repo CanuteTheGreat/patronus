@@ -419,46 +419,7 @@ const policy = await client.policies.create({
 
 ### Go
 
-```go
-package main
-
-import (
-    "github.com/patronus/patronus-go"
-)
-
-func main() {
-    // Initialize client
-    client := patronus.NewClient(
-        "http://localhost:8081",
-        "admin",
-        "password",
-    )
-
-    // List sites
-    sites, err := client.Sites.List(context.Background())
-    if err != nil {
-        log.Fatal(err)
-    }
-
-    for _, site := range sites {
-        fmt.Printf("%s: %s\n", site.Name, site.Status)
-    }
-
-    // Get path health
-    health, err := client.Paths.GetHealth(
-        context.Background(),
-        "path-123",
-        patronus.WithSince(time.Now().Add(-24 * time.Hour)),
-    )
-    if err != nil {
-        log.Fatal(err)
-    }
-
-    fmt.Printf("Health score: %.2f\n", health.HealthScore)
-}
-```
-
----
+There is no Go client library. Call the REST API described above with `net/http`.
 
 ## GraphQL API
 
@@ -648,7 +609,7 @@ Link: <https://docs.patronus.com/api/v2>; rel="successor-version"
 
 - **Documentation**: https://docs.patronus.com
 - **API Reference**: https://api.patronus.com/docs
-- **Issues**: https://github.com/patronus/patronus/issues
+- **Issues**: https://github.com/CanuteTheGreat/patronus/issues
 - **Community**: https://discord.gg/patronus
 
 ---

@@ -16,6 +16,6 @@ Quick Commands:
   patronus web              - Start web interface
   patronus-install          - Install to disk
 
-Documentation: https://docs.patronus.dev
+Documentation: https://github.com/CanuteTheGreat/patronus/tree/main/docs
 GitHub: https://github.com/CanuteTheGreat/patronus
 

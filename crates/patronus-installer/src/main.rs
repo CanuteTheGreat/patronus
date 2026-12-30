@@ -9,23 +9,27 @@ use tracing::{error, info};
 
 #[derive(Parser)]
 #[command(name = "patronus-install")]
-#[command(about = "Patronus Firewall/SD-WAN Installer", long_about = None)]
+#[command(about = "Install Patronus on a disk (interactive screens or from a config file)", long_about = None)]
+#[command(
+    after_help = "Examples:\n  patronus-install --list-disks\n  patronus-install\n  patronus-install --config install.toml\n  patronus-install --config install.toml --disk /dev/sdb --yes"
+)]
 #[command(version = env!("CARGO_PKG_VERSION"))]
 struct Cli {
-    /// Run in TUI mode (default)
-    #[arg(long)]
+    /// Use the interactive screens (this is what happens without options; the option only
+    /// refuses to be combined with the unattended ones)
+    #[arg(long, conflicts_with_all = ["config", "disk", "yes", "list_disks"])]
     tui: bool,
 
     /// Run non-interactive installation from config file
     #[arg(long, value_name = "FILE")]
     config: Option<PathBuf>,
 
-    /// Target disk for installation (overrides config)
-    #[arg(long)]
+    /// Install to this disk instead of the one in the --config file (needs --config)
+    #[arg(long, requires = "config")]
     disk: Option<PathBuf>,
 
-    /// Skip confirmation prompts (use with --config)
-    #[arg(long, short = 'y')]
+    /// Do not ask before erasing the disk (needs --config)
+    #[arg(long, short = 'y', requires = "config")]
     yes: bool,
 
     /// Verbose output
@@ -136,8 +140,8 @@ async fn run_unattended(
         std::io::stdin().read_line(&mut input)?;
 
         if !input.trim().eq_ignore_ascii_case("y") {
-            println!("Installation cancelled.");
-            return Ok(());
+            eprintln!("Installation cancelled. Nothing was changed.");
+            std::process::exit(1);
         }
     }
 

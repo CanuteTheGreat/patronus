@@ -729,7 +729,7 @@ source $HOME/.cargo/env
 
 ```bash
 # Download and install (adjust version as needed)
-wget https://github.com/patronus/releases/download/v1.0.0/patronus-v1.0.0.tar.gz
+wget https://github.com/CanuteTheGreat/patronus/releases/download/v1.0.0/patronus-v1.0.0.tar.gz
 tar xzf patronus-v1.0.0.tar.gz
 cd patronus-v1.0.0
 

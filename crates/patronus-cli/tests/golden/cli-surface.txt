@@ -7,6 +7,7 @@ Internet and network:
   bgp             Set up BGP peers and show their routes
   ha              Run two routers as a pair
   kea-ddns        Update DNS names from Kea DHCP leases
+  metrics         Show traffic, link health and speed of interfaces
   nic-identity    Keep the names of network cards stable
   offload         Tune the speed features of a network card
   udp-relay       Relay UDP broadcasts between networks
@@ -3654,7 +3655,7 @@ Show the help of a command
 Usage: patronus users help help
 
 === patronus init hidden=true aliases=[]
-Write a sample SD-WAN settings file
+Removed: use patronus-install or config import
 
 Usage: patronus init [OPTIONS] --name <NAME>
 
@@ -3677,15 +3678,15 @@ Examples:
   patronus init --name demo
 
 === patronus site hidden=true aliases=[]
-Edit sites in the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus site [OPTIONS] <COMMAND>
 
 Commands:
-  create  Add a site to the sample settings file
-  list    List the sites of the sample settings file
-  show    Show one site of the sample settings file
-  delete  Remove a site from the sample settings file
+  create  Removed: use the SD-WAN dashboard Sites page
+  list    Removed: use the SD-WAN dashboard Sites page
+  show    Removed: use the SD-WAN dashboard Sites page
+  delete  Removed: use the SD-WAN dashboard Sites page
   help    Show the help of a command
 
 Options:
@@ -3701,7 +3702,7 @@ Examples:
   patronus site list
 
 === patronus site create hidden=false aliases=[]
-Add a site to the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus site create [OPTIONS] --location <LOCATION> --address <ADDRESS>
        <NAME>
@@ -3729,7 +3730,7 @@ Examples:
   patronus site create hq --location Berlin --address 192.0.2.1
 
 === patronus site list hidden=false aliases=[]
-List the sites of the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus site list [OPTIONS]
 
@@ -3746,7 +3747,7 @@ Examples:
   patronus site list
 
 === patronus site show hidden=false aliases=[]
-Show one site of the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus site show [OPTIONS] <SITE>
 
@@ -3767,7 +3768,7 @@ Examples:
   patronus site show hq
 
 === patronus site delete hidden=false aliases=[]
-Remove a site from the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus site delete [OPTIONS] <SITE>
 
@@ -3793,29 +3794,29 @@ Show the help of a command
 Usage: patronus site help [COMMAND]
 
 Commands:
-  create  Add a site to the sample settings file
-  list    List the sites of the sample settings file
-  show    Show one site of the sample settings file
-  delete  Remove a site from the sample settings file
+  create  Removed: use the SD-WAN dashboard Sites page
+  list    Removed: use the SD-WAN dashboard Sites page
+  show    Removed: use the SD-WAN dashboard Sites page
+  delete  Removed: use the SD-WAN dashboard Sites page
   help    Show the help of a command
 
 === patronus site help create hidden=false aliases=[]
-Add a site to the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus site help create
 
 === patronus site help list hidden=false aliases=[]
-List the sites of the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus site help list
 
 === patronus site help show hidden=false aliases=[]
-Show one site of the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus site help show
 
 === patronus site help delete hidden=false aliases=[]
-Remove a site from the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus site help delete
 
@@ -3825,17 +3826,17 @@ Show the help of a command
 Usage: patronus site help help
 
 === patronus tunnel hidden=true aliases=[]
-Edit tunnels in the sample settings file
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus tunnel [OPTIONS] <COMMAND>
 
 Commands:
-  create  Add a tunnel to the sample settings file
-  list    List the tunnels of the sample settings file
-  show    Show one tunnel (sample output)
-  start   Start a tunnel (sample output)
-  stop    Stop a tunnel (sample output)
-  delete  Delete a tunnel (sample output)
+  create  Removed: use the web page VPN > WireGuard
+  list    Removed: use the web page VPN > WireGuard
+  show    Removed: use the web page VPN > WireGuard
+  start   Removed: use the web page VPN > WireGuard
+  stop    Removed: use the web page VPN > WireGuard
+  delete  Removed: use the web page VPN > WireGuard
   help    Show the help of a command
 
 Options:
@@ -3851,7 +3852,7 @@ Examples:
   patronus tunnel list
 
 === patronus tunnel create hidden=false aliases=[]
-Add a tunnel to the sample settings file
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus tunnel create [OPTIONS] --source <SOURCE> --destination
        <DESTINATION> <NAME>
@@ -3884,7 +3885,7 @@ Examples:
   patronus tunnel create t1 --source hq --destination branch
 
 === patronus tunnel list hidden=false aliases=[]
-List the tunnels of the sample settings file
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus tunnel list [OPTIONS]
 
@@ -3901,7 +3902,7 @@ Examples:
   patronus tunnel list
 
 === patronus tunnel show hidden=false aliases=[]
-Show one tunnel (sample output)
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus tunnel show [OPTIONS] <TUNNEL>
 
@@ -3922,7 +3923,7 @@ Examples:
   patronus tunnel show t1
 
 === patronus tunnel start hidden=false aliases=[]
-Start a tunnel (sample output)
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus tunnel start [OPTIONS] <TUNNEL>
 
@@ -3943,7 +3944,7 @@ Examples:
   patronus tunnel start t1
 
 === patronus tunnel stop hidden=false aliases=[]
-Stop a tunnel (sample output)
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus tunnel stop [OPTIONS] <TUNNEL>
 
@@ -3964,7 +3965,7 @@ Examples:
   patronus tunnel stop t1
 
 === patronus tunnel delete hidden=false aliases=[]
-Delete a tunnel (sample output)
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus tunnel delete [OPTIONS] <TUNNEL>
 
@@ -3990,41 +3991,41 @@ Show the help of a command
 Usage: patronus tunnel help [COMMAND]
 
 Commands:
-  create  Add a tunnel to the sample settings file
-  list    List the tunnels of the sample settings file
-  show    Show one tunnel (sample output)
-  start   Start a tunnel (sample output)
-  stop    Stop a tunnel (sample output)
-  delete  Delete a tunnel (sample output)
+  create  Removed: use the web page VPN > WireGuard
+  list    Removed: use the web page VPN > WireGuard
+  show    Removed: use the web page VPN > WireGuard
+  start   Removed: use the web page VPN > WireGuard
+  stop    Removed: use the web page VPN > WireGuard
+  delete  Removed: use the web page VPN > WireGuard
   help    Show the help of a command
 
 === patronus tunnel help create hidden=false aliases=[]
-Add a tunnel to the sample settings file
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus tunnel help create
 
 === patronus tunnel help list hidden=false aliases=[]
-List the tunnels of the sample settings file
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus tunnel help list
 
 === patronus tunnel help show hidden=false aliases=[]
-Show one tunnel (sample output)
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus tunnel help show
 
 === patronus tunnel help start hidden=false aliases=[]
-Start a tunnel (sample output)
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus tunnel help start
 
 === patronus tunnel help stop hidden=false aliases=[]
-Stop a tunnel (sample output)
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus tunnel help stop
 
 === patronus tunnel help delete hidden=false aliases=[]
-Delete a tunnel (sample output)
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus tunnel help delete
 
@@ -4034,15 +4035,15 @@ Show the help of a command
 Usage: patronus tunnel help help
 
 === patronus policy hidden=true aliases=[]
-Edit routing policies in the sample settings file
+Removed: use the web page Firewall and Routing
 
 Usage: patronus policy [OPTIONS] <COMMAND>
 
 Commands:
-  create  Add a policy to the sample settings file
-  list    List the policies of the sample settings file
-  show    Show one policy (sample output)
-  delete  Delete a policy (sample output)
+  create  Removed: use the web page Firewall and Routing
+  list    Removed: use the web page Firewall and Routing
+  show    Removed: use the web page Firewall and Routing
+  delete  Removed: use the web page Firewall and Routing
   help    Show the help of a command
 
 Options:
@@ -4058,7 +4059,7 @@ Examples:
   patronus policy list
 
 === patronus policy create hidden=false aliases=[]
-Add a policy to the sample settings file
+Removed: use the web page Firewall and Routing
 
 Usage: patronus policy create [OPTIONS] --source <SOURCE> --destination
        <DESTINATION> --action <ACTION> <NAME>
@@ -4094,7 +4095,7 @@ Examples:
   patronus policy create p1 --source lan --destination wan --action allow
 
 === patronus policy list hidden=false aliases=[]
-List the policies of the sample settings file
+Removed: use the web page Firewall and Routing
 
 Usage: patronus policy list [OPTIONS]
 
@@ -4111,7 +4112,7 @@ Examples:
   patronus policy list
 
 === patronus policy show hidden=false aliases=[]
-Show one policy (sample output)
+Removed: use the web page Firewall and Routing
 
 Usage: patronus policy show [OPTIONS] <POLICY>
 
@@ -4132,7 +4133,7 @@ Examples:
   patronus policy show p1
 
 === patronus policy delete hidden=false aliases=[]
-Delete a policy (sample output)
+Removed: use the web page Firewall and Routing
 
 Usage: patronus policy delete [OPTIONS] <POLICY>
 
@@ -4158,29 +4159,29 @@ Show the help of a command
 Usage: patronus policy help [COMMAND]
 
 Commands:
-  create  Add a policy to the sample settings file
-  list    List the policies of the sample settings file
-  show    Show one policy (sample output)
-  delete  Delete a policy (sample output)
+  create  Removed: use the web page Firewall and Routing
+  list    Removed: use the web page Firewall and Routing
+  show    Removed: use the web page Firewall and Routing
+  delete  Removed: use the web page Firewall and Routing
   help    Show the help of a command
 
 === patronus policy help create hidden=false aliases=[]
-Add a policy to the sample settings file
+Removed: use the web page Firewall and Routing
 
 Usage: patronus policy help create
 
 === patronus policy help list hidden=false aliases=[]
-List the policies of the sample settings file
+Removed: use the web page Firewall and Routing
 
 Usage: patronus policy help list
 
 === patronus policy help show hidden=false aliases=[]
-Show one policy (sample output)
+Removed: use the web page Firewall and Routing
 
 Usage: patronus policy help show
 
 === patronus policy help delete hidden=false aliases=[]
-Delete a policy (sample output)
+Removed: use the web page Firewall and Routing
 
 Usage: patronus policy help delete
 
@@ -8006,7 +8007,7 @@ Examples:
   patronus status
 
 === patronus daemon hidden=true aliases=[]
-Print a sample control plane start banner
+Removed: it started nothing
 
 Usage: patronus daemon [OPTIONS]
 
@@ -8075,15 +8076,15 @@ Common options:
 Examples:
   patronus validate export.json
 
-=== patronus metrics hidden=true aliases=[]
-Show sample traffic figures (not live data)
+=== patronus metrics hidden=false aliases=[]
+Show traffic, link health and speed of interfaces
 
 Usage: patronus metrics [OPTIONS] <COMMAND>
 
 Commands:
-  traffic    Show sample traffic figures (not live data)
-  health     Show sample link health (not live data)
-  bandwidth  Show sample bandwidth figures (not live data)
+  traffic    Show how much each interface has sent and received
+  health     Show link state, speed and errors of each interface
+  bandwidth  Show the speed on each interface right now
   help       Show the help of a command
 
 Options:
@@ -8099,7 +8100,7 @@ Examples:
   patronus metrics traffic
 
 === patronus metrics traffic hidden=false aliases=[]
-Show sample traffic figures (not live data)
+Show how much each interface has sent and received
 
 Usage: patronus metrics traffic [OPTIONS]
 
@@ -8116,7 +8117,7 @@ Examples:
   patronus metrics traffic
 
 === patronus metrics health hidden=false aliases=[]
-Show sample link health (not live data)
+Show link state, speed and errors of each interface
 
 Usage: patronus metrics health [OPTIONS]
 
@@ -8133,7 +8134,7 @@ Examples:
   patronus metrics health
 
 === patronus metrics bandwidth hidden=false aliases=[]
-Show sample bandwidth figures (not live data)
+Show the speed on each interface right now
 
 Usage: patronus metrics bandwidth [OPTIONS]
 
@@ -8155,23 +8156,23 @@ Show the help of a command
 Usage: patronus metrics help [COMMAND]
 
 Commands:
-  traffic    Show sample traffic figures (not live data)
-  health     Show sample link health (not live data)
-  bandwidth  Show sample bandwidth figures (not live data)
+  traffic    Show how much each interface has sent and received
+  health     Show link state, speed and errors of each interface
+  bandwidth  Show the speed on each interface right now
   help       Show the help of a command
 
 === patronus metrics help traffic hidden=false aliases=[]
-Show sample traffic figures (not live data)
+Show how much each interface has sent and received
 
 Usage: patronus metrics help traffic
 
 === patronus metrics help health hidden=false aliases=[]
-Show sample link health (not live data)
+Show link state, speed and errors of each interface
 
 Usage: patronus metrics help health
 
 === patronus metrics help bandwidth hidden=false aliases=[]
-Show sample bandwidth figures (not live data)
+Show the speed on each interface right now
 
 Usage: patronus metrics help bandwidth
 
@@ -8214,6 +8215,7 @@ Commands:
   firewall        Load or clear the firewall rules
   captive-portal  Run the sign-in page for guest Wi-Fi
   status          Show which services are running
+  metrics         Show traffic, link health and speed of interfaces
   help            Show the help of a command
 
 === patronus help logs hidden=false aliases=[]
@@ -8865,112 +8867,112 @@ Add a login account in a container image
 Usage: patronus help users add-local-account
 
 === patronus help init hidden=true aliases=[]
-Write a sample SD-WAN settings file
+Removed: use patronus-install or config import
 
 Usage: patronus help init
 
 === patronus help site hidden=true aliases=[]
-Edit sites in the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus help site [COMMAND]
 
 Commands:
-  create  Add a site to the sample settings file
-  list    List the sites of the sample settings file
-  show    Show one site of the sample settings file
-  delete  Remove a site from the sample settings file
+  create  Removed: use the SD-WAN dashboard Sites page
+  list    Removed: use the SD-WAN dashboard Sites page
+  show    Removed: use the SD-WAN dashboard Sites page
+  delete  Removed: use the SD-WAN dashboard Sites page
 
 === patronus help site create hidden=false aliases=[]
-Add a site to the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus help site create
 
 === patronus help site list hidden=false aliases=[]
-List the sites of the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus help site list
 
 === patronus help site show hidden=false aliases=[]
-Show one site of the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus help site show
 
 === patronus help site delete hidden=false aliases=[]
-Remove a site from the sample settings file
+Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus help site delete
 
 === patronus help tunnel hidden=true aliases=[]
-Edit tunnels in the sample settings file
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus help tunnel [COMMAND]
 
 Commands:
-  create  Add a tunnel to the sample settings file
-  list    List the tunnels of the sample settings file
-  show    Show one tunnel (sample output)
-  start   Start a tunnel (sample output)
-  stop    Stop a tunnel (sample output)
-  delete  Delete a tunnel (sample output)
+  create  Removed: use the web page VPN > WireGuard
+  list    Removed: use the web page VPN > WireGuard
+  show    Removed: use the web page VPN > WireGuard
+  start   Removed: use the web page VPN > WireGuard
+  stop    Removed: use the web page VPN > WireGuard
+  delete  Removed: use the web page VPN > WireGuard
 
 === patronus help tunnel create hidden=false aliases=[]
-Add a tunnel to the sample settings file
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus help tunnel create
 
 === patronus help tunnel list hidden=false aliases=[]
-List the tunnels of the sample settings file
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus help tunnel list
 
 === patronus help tunnel show hidden=false aliases=[]
-Show one tunnel (sample output)
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus help tunnel show
 
 === patronus help tunnel start hidden=false aliases=[]
-Start a tunnel (sample output)
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus help tunnel start
 
 === patronus help tunnel stop hidden=false aliases=[]
-Stop a tunnel (sample output)
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus help tunnel stop
 
 === patronus help tunnel delete hidden=false aliases=[]
-Delete a tunnel (sample output)
+Removed: use the web page VPN > WireGuard
 
 Usage: patronus help tunnel delete
 
 === patronus help policy hidden=true aliases=[]
-Edit routing policies in the sample settings file
+Removed: use the web page Firewall and Routing
 
 Usage: patronus help policy [COMMAND]
 
 Commands:
-  create  Add a policy to the sample settings file
-  list    List the policies of the sample settings file
-  show    Show one policy (sample output)
-  delete  Delete a policy (sample output)
+  create  Removed: use the web page Firewall and Routing
+  list    Removed: use the web page Firewall and Routing
+  show    Removed: use the web page Firewall and Routing
+  delete  Removed: use the web page Firewall and Routing
 
 === patronus help policy create hidden=false aliases=[]
-Add a policy to the sample settings file
+Removed: use the web page Firewall and Routing
 
 Usage: patronus help policy create
 
 === patronus help policy list hidden=false aliases=[]
-List the policies of the sample settings file
+Removed: use the web page Firewall and Routing
 
 Usage: patronus help policy list
 
 === patronus help policy show hidden=false aliases=[]
-Show one policy (sample output)
+Removed: use the web page Firewall and Routing
 
 Usage: patronus help policy show
 
 === patronus help policy delete hidden=false aliases=[]
-Delete a policy (sample output)
+Removed: use the web page Firewall and Routing
 
 Usage: patronus help policy delete
 
@@ -9662,7 +9664,7 @@ Show which services are running
 Usage: patronus help status
 
 === patronus help daemon hidden=true aliases=[]
-Print a sample control plane start banner
+Removed: it started nothing
 
 Usage: patronus help daemon
 
@@ -9676,28 +9678,28 @@ Old name of `patronus config validate`
 
 Usage: patronus help validate
 
-=== patronus help metrics hidden=true aliases=[]
-Show sample traffic figures (not live data)
+=== patronus help metrics hidden=false aliases=[]
+Show traffic, link health and speed of interfaces
 
 Usage: patronus help metrics [COMMAND]
 
 Commands:
-  traffic    Show sample traffic figures (not live data)
-  health     Show sample link health (not live data)
-  bandwidth  Show sample bandwidth figures (not live data)
+  traffic    Show how much each interface has sent and received
+  health     Show link state, speed and errors of each interface
+  bandwidth  Show the speed on each interface right now
 
 === patronus help metrics traffic hidden=false aliases=[]
-Show sample traffic figures (not live data)
+Show how much each interface has sent and received
 
 Usage: patronus help metrics traffic
 
 === patronus help metrics health hidden=false aliases=[]
-Show sample link health (not live data)
+Show link state, speed and errors of each interface
 
 Usage: patronus help metrics health
 
 === patronus help metrics bandwidth hidden=false aliases=[]
-Show sample bandwidth figures (not live data)
+Show the speed on each interface right now
 
 Usage: patronus help metrics bandwidth
 

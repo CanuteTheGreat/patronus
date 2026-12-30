@@ -41,8 +41,8 @@ pub const GROUPS: &[&str] = &[NET, FW, VPN, WIFI, SEC, UPD, ROUTER, AUTO];
 pub const SERVICES: &str = "Services";
 /// The old names of commands that moved (they keep working, same output, same exit code).
 pub const OLD: &str = "Old names";
-/// Sample commands of the first prototype: they work on a sample YAML file, not on the router.
-pub const SAMPLES: &str = "Samples";
+/// Commands of the first prototype that were removed: they print what to use instead and exit 2.
+pub const SAMPLES: &str = "Removed";
 pub const HIDDEN_GROUPS: &[&str] = &[SERVICES, OLD, SAMPLES];
 
 /// The longest `about` of a top-level command so that `  name<pad>text` fits 80 columns.

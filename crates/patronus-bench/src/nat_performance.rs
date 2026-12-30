@@ -1,6 +1,6 @@
-//! NAT performance benchmarking
+//! Result type only: `report` still reads results written by older builds. The benchmark that
+//! wrote them was removed because it printed fixed numbers.
 
-use anyhow::Result;
 use colored::*;
 use serde::{Deserialize, Serialize};
 
@@ -28,27 +28,5 @@ impl NatResult {
             self.throughput_mbps
         );
         println!();
-    }
-}
-
-pub struct NatBench {
-    sessions: usize,
-    duration_secs: u64,
-}
-
-impl NatBench {
-    pub fn new(sessions: usize, duration_secs: u64) -> Self {
-        Self {
-            sessions,
-            duration_secs,
-        }
-    }
-
-    pub async fn run(&self) -> Result<NatResult> {
-        Ok(NatResult {
-            max_concurrent_sessions: self.sessions,
-            new_sessions_per_second: 5000.0,
-            throughput_mbps: 8500.0,
-        })
     }
 }

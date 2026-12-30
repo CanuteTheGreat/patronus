@@ -251,7 +251,7 @@ _patronus() {
         esac
     done
     case "$node" in
-        "") words="--config --db --help --verbose --version -V -c -h -v apply bgp captive-portal cert completions config cron doctor edge firewall gitops guest ha import ipdb kea-ddns logs nic-identity offload plugin relay services status udp-relay update users wifi ztp" ;;
+        "") words="--config --db --help --verbose --version -V -c -h -v apply bgp captive-portal cert completions config cron doctor edge firewall gitops guest ha import ipdb kea-ddns logs metrics nic-identity offload plugin relay services status udp-relay update users wifi ztp" ;;
         "logs") words="--db --help --previous-boot -h" ;;
         "apply") words="--bootstrap --db --dry-run --help --phase -h" ;;
         "doctor") words="--bundle --db --help --json --repair -h" ;;

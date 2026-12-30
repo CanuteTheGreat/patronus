@@ -40,24 +40,63 @@ impl ConnectionRateResult {
 pub struct ConnectionRateBench {
     duration_secs: u64,
     workers: usize,
+    target: Option<String>,
 }
 
 impl ConnectionRateBench {
-    pub fn new(duration_secs: u64, workers: usize) -> Self {
+    pub fn new(duration_secs: u64, workers: usize, target: Option<String>) -> Self {
         Self {
             duration_secs,
             workers,
+            target,
         }
     }
 
+    /// Measured: complete TCP connects per second from `workers` parallel tasks. With no target
+    /// a listener on 127.0.0.1 is used (no router in the path).
     pub async fn run(&self) -> Result<ConnectionRateResult> {
-        // Stub implementation
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::Arc;
+        anyhow::ensure!(self.workers > 0, "--workers must be at least 1");
+        anyhow::ensure!(self.duration_secs > 0, "--duration must be at least 1");
+        let addr = match &self.target {
+            Some(t) => t.clone(),
+            None => crate::net::spawn_echo().await?.to_string(),
+        };
+        println!(
+            "Connection rate: {} workers, {} s, target {addr}",
+            self.workers, self.duration_secs
+        );
+        let ok = Arc::new(AtomicU64::new(0));
+        let bad = Arc::new(AtomicU64::new(0));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(self.duration_secs);
+        let mut tasks = Vec::new();
+        for _ in 0..self.workers {
+            let (ok, bad, addr) = (ok.clone(), bad.clone(), addr.clone());
+            tasks.push(tokio::spawn(async move {
+                while std::time::Instant::now() < end {
+                    match tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        tokio::net::TcpStream::connect(&addr),
+                    )
+                    .await
+                    {
+                        Ok(Ok(_)) => ok.fetch_add(1, Ordering::Relaxed),
+                        _ => bad.fetch_add(1, Ordering::Relaxed),
+                    };
+                }
+            }));
+        }
+        for t in tasks {
+            let _ = t.await;
+        }
+        let (ok, bad) = (ok.load(Ordering::Relaxed), bad.load(Ordering::Relaxed));
         Ok(ConnectionRateResult {
             duration_secs: self.duration_secs,
-            total_connections: 50000,
-            successful_connections: 49500,
-            failed_connections: 500,
-            connections_per_second: 1650.0,
+            total_connections: ok + bad,
+            successful_connections: ok,
+            failed_connections: bad,
+            connections_per_second: ok as f64 / self.duration_secs as f64,
         })
     }
 }

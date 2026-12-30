@@ -34,9 +34,7 @@ pub async fn run(db: Option<&Path>, now: bool) -> anyhow::Result<i32> {
     let rep = e.run_once().await;
     match &rep.outcome {
         Outcome::Idle(_) => {
-            if now {
-                println!("nothing done: {}", rep.message);
-            }
+            println!("nothing done: {}", rep.message);
             Ok(0)
         }
         Outcome::Recorded(r) => {
@@ -59,7 +57,7 @@ pub async fn recover(db: Option<&Path>, boot: bool) -> anyhow::Result<i32> {
     e.boot = boot;
     let rep = e.recover_at_boot().await;
     match &rep.outcome {
-        Outcome::Idle(_) => {}
+        Outcome::Idle(_) => println!("nothing done: {}", rep.message),
         Outcome::Recorded(r) => println!("{r}: {}", rep.message),
     }
     Ok(0)
@@ -73,7 +71,10 @@ pub async fn confirm(db: Option<&Path>) -> anyhow::Result<i32> {
     let mut e = Engine::new(store, &runner, ha.as_ref());
     let rep = e.confirm_after_boot().await;
     Ok(match &rep.outcome {
-        Outcome::Idle(_) => 0,
+        Outcome::Idle(_) => {
+            println!("nothing done: {}", rep.message);
+            0
+        }
         Outcome::Recorded(r) => {
             println!("{r}: {}", rep.message);
             if r == "rolled-back" || r == "failed" {
