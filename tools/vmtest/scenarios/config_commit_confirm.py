@@ -86,8 +86,35 @@ def define(args):
             cli_.succeed(web)            # the anti-lockout ports stay open: the client can still reach the UI to confirm
             m.check(f"client-loses-access-{what}", True, "ping to the firewall fails, rule is in nft, UI port still open")
 
+        def diag(what):
+            """What the router did while the client waited (a miss is a product fault until proven otherwise): the timer's own log,
+            the boot apply, the pending state, the generations, the ruleset. Printed (the CI log keeps it) and saved as guest-diag-*.txt."""
+            cmds = {"applyd-log": "tail -n 120 /var/log/patronus/applyd.log 2>&1",
+                    "boot-apply-log": "tail -n 80 /var/log/patronus/boot-apply.log 2>&1",
+                    "web-log": "tail -n 40 /var/log/patronus/web.log /var/log/patronus/web-error.log 2>&1",
+                    "uptime-and-clock": "cat /proc/uptime; date -u +%s",
+                    "pending": "sqlite3 /var/lib/patronus/config.db \"select key,value from config_generation_state\" 2>&1 || patronus config generations 2>&1 | tail -n 20",
+                    "generations": "patronus config generations 2>&1 | tail -n 25",
+                    "ruleset-input": "nft list chain inet patronus input 2>&1 | head -n 60",
+                    "services": f"{fw_.init.status_all()} | head -n 60",
+                    "processes": "ps -eo pid,etime,stat,args | grep -E 'patronus|rc-service|nft|dhcpcd|start-stop' | grep -v grep | cut -c1-200"}
+            for k, c in cmds.items():
+                try:
+                    rc, o = fw_.execute(c, 40)
+                except Exception as e:   # noqa: BLE001
+                    rc, o = -1, f"{e}"
+                print(f"==== diag {what} {k} (rc={rc})\n{o[-3500:]}", flush=True)
+                try:
+                    open(os.path.join(fw_.out, f"guest-diag-{what}-{k}.txt"), "w").write(o)
+                except Exception:   # noqa: BLE001
+                    pass
+
         def access_back(what, timeout=240):
-            cli_.wait_until_succeeds(ping, timeout, 3)
+            try:
+                cli_.wait_until_succeeds(ping, timeout, 3)
+            except Exception:
+                diag(what)
+                raise
             fw_.fail("nft list ruleset | grep -F vmt-lockout >/dev/null")
             m.check(f"access-returns-{what}", True, "ping works again and the rule is gone from nft")
 

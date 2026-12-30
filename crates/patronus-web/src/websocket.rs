@@ -160,10 +160,11 @@ async fn handle_metrics_socket(
         }
     });
 
-    // Wait for either task to finish
+    // Wait for either task to finish (or for the service to stop: an open socket must not keep it alive)
     tokio::select! {
         _ = &mut send_task => recv_task.abort(),
         _ = &mut recv_task => send_task.abort(),
+        _ = crate::shutdown::wait() => { send_task.abort(); recv_task.abort(); }
     };
 
     tracing::debug!("WebSocket connection closed");
@@ -202,6 +203,7 @@ async fn handle_logs_socket(socket: WebSocket, broadcaster: Arc<WsBroadcaster>) 
     tokio::select! {
         _ = &mut send_task => recv_task.abort(),
         _ = &mut recv_task => send_task.abort(),
+        _ = crate::shutdown::wait() => { send_task.abort(); recv_task.abort(); }
     };
 }
 

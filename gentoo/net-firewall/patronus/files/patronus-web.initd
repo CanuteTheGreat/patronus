@@ -20,6 +20,13 @@ command_background=true
 command_user="${PATRONUS_USER:-patronus}:${PATRONUS_GROUP:-patronus}"
 pidfile="/run/${RC_SVCNAME}.pid"
 
+# Stop = TERM, wait, KILL. On TERM patronus-web finishes the requests that write, closes its event
+# streams and websockets and exits 0 (a few seconds; at most PATRONUS_WEB_STOP_GRACE_SECS = 25 for a
+# write that is still running). The wait here is longer than that, so KILL only meets a process that is
+# stuck, never one that is still finishing a change. Without a retry, start-stop-daemon asks once, looks
+# once and reports "1 process refused to stop".
+retry="TERM/30/KILL/5"
+
 output_log="/var/log/patronus/web.log"
 error_log="/var/log/patronus/web-error.log"
 

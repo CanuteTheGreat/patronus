@@ -21,6 +21,10 @@ Group=patronus
 ExecStart=/usr/bin/patronus-web
 Restart=on-failure
 RestartSec=10s
+# Stop = TERM; the service finishes the requests that write and closes its streams (up to 25 s for a write
+# that is still running, usually a second), then exits 0. KILL only after 35 s: never in the middle of a change.
+KillSignal=SIGTERM
+TimeoutStopSec=35s
 
 # patronus-web applies rules with nft (net_admin/net_raw as the patronus user)
 # and binds ports below 1024 (net_bind_service)

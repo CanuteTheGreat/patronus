@@ -46,5 +46,17 @@ if grep -Eq '^[[:space:]]*extra_https_ports' <<<"$toml"; then bad "$F/patronus.t
 help=$(grep -c 'PATRONUS_HTTPS_PORT\|web.https_port\|patronus.toml' crates/patronus-web/src/server.rs || true)
 [ "$help" -ge 3 ] || bad "crates/patronus-web/src/server.rs --help text does not document the settings"
 
+# 6. stopping (CI run 68585: "start-stop-daemon: 1 process refused to stop"): the web service handles TERM itself (finishes the
+#    writes, ends its streams) and both init systems wait longer than its own write grace (25 s) before KILL
+grep -q 'shutdown::on_signal' crates/patronus-web/src/server.rs || bad "crates/patronus-web/src/server.rs does not install the TERM/INT handler (shutdown::on_signal)"
+retry=$(sed -n 's/^retry="\(.*\)"/\1/p' "$F/patronus-web.initd")
+if [[ "$retry" =~ ^TERM/([0-9]+)/KILL/([0-9]+)$ ]]; then
+  [ "${BASH_REMATCH[1]}" -ge 30 ] || bad "$F/patronus-web.initd: retry=$retry waits ${BASH_REMATCH[1]} s for TERM; the service may need its write grace (25 s) plus the listener close"
+else
+  bad "$F/patronus-web.initd: retry= must be TERM/<seconds>/KILL/<seconds> (found '$retry'); without it start-stop-daemon asks once and reports 'refused to stop'"
+fi
+tmo=$(sed -n 's/^TimeoutStopSec=\([0-9]*\)s\?$/\1/p' "$F/patronus-web.service")
+{ [ -n "$tmo" ] && [ "$tmo" -ge 30 ] && [ "$tmo" -le 60 ]; } || bad "$F/patronus-web.service: TimeoutStopSec must be set to 30..60 s (found '${tmo:-none}')"
+
 [ "$rc" = 0 ] && echo "ok - web listen: both init systems grant net_bind_service, no pinned ports, the default listeners are the standard ports only"
 exit "$rc"
