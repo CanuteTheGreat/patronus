@@ -164,6 +164,7 @@ _patronus() {
             "ha sync/status") node="ha sync status" ;;
             "ha sync/accept") node="ha sync accept" ;;
             "ha sync/maintenance") node="ha sync maintenance" ;;
+            "ha sync/gate-beat") node="ha sync gate-beat" ;;
             "ha sync/standby") node="ha sync standby" ;;
             "ha sync/make-key") node="ha sync make-key" ;;
             "ha sync/peer") node="ha sync peer" ;;
@@ -212,6 +213,7 @@ _patronus() {
             "ha-sync/status") node="ha-sync status" ;;
             "ha-sync/accept") node="ha-sync accept" ;;
             "ha-sync/maintenance") node="ha-sync maintenance" ;;
+            "ha-sync/gate-beat") node="ha-sync gate-beat" ;;
             "ha-sync/standby") node="ha-sync standby" ;;
             "ha-sync/make-key") node="ha-sync make-key" ;;
             "ha-sync/peer") node="ha-sync peer" ;;
@@ -404,10 +406,11 @@ _patronus() {
         "edge sync") words="--db --help -h" ;;
         "edge status") words="--db --help -h" ;;
         "ha") words="--db --help -h fence gate identity link sync" ;;
-        "ha sync") words="--db --help -h accept configure maintenance make-key peer push push-now standby status" ;;
+        "ha sync") words="--db --help -h accept configure gate-beat maintenance make-key peer push push-now standby status" ;;
         "ha sync status") words="--db --help --json -h" ;;
         "ha sync accept") words="--db --help -h" ;;
         "ha sync maintenance") words="--db --force --help -h" ;;
+        "ha sync gate-beat") words="--db --help -h" ;;
         "ha sync standby") words="--db --help -h" ;;
         "ha sync make-key") words="--db --help --name -h" ;;
         "ha sync peer") words="--db --help --key-stdin --pin --url -h" ;;
@@ -452,10 +455,11 @@ _patronus() {
         "ha-identity calibrate") words="--db --help --seconds --tick-ms -h" ;;
         "ha-identity run") words="--conf --db --help -h" ;;
         "ha-identity supervise") words="--db --help --pid --vrid --vrrp-pid -h" ;;
-        "ha-sync") words="--db --help -h accept configure maintenance make-key peer push push-now standby status" ;;
+        "ha-sync") words="--db --help -h accept configure gate-beat maintenance make-key peer push push-now standby status" ;;
         "ha-sync status") words="--db --help --json -h" ;;
         "ha-sync accept") words="--db --help -h" ;;
         "ha-sync maintenance") words="--db --force --help -h" ;;
+        "ha-sync gate-beat") words="--db --help -h" ;;
         "ha-sync standby") words="--db --help -h" ;;
         "ha-sync make-key") words="--db --help --name -h" ;;
         "ha-sync peer") words="--db --help --key-stdin --pin --url -h" ;;

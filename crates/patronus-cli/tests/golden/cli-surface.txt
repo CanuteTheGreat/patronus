@@ -5104,6 +5104,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
   peer         Set the peer's address, pin and key
@@ -5199,6 +5200,29 @@ Common options:
 
 Examples:
   patronus ha sync maintenance on
+
+=== patronus ha sync gate-beat hidden=false aliases=[]
+Show or set the WAN gate beat, 20-100 ms
+
+Show or set the beat of the WAN gate, 20-100 ms
+
+Usage: patronus ha sync gate-beat [OPTIONS] [MS]
+
+Arguments:
+  [MS]
+          milliseconds; without it the current value is printed
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha sync gate-beat 50
 
 === patronus ha sync standby hidden=false aliases=[]
 Set the standby mode: passive, vrrp or off
@@ -5366,6 +5390,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
   peer         Set the peer's address, pin and key
@@ -5388,6 +5413,11 @@ Usage: patronus ha sync help accept
 Hand over to the peer for planned work
 
 Usage: patronus ha sync help maintenance
+
+=== patronus ha sync help gate-beat hidden=false aliases=[]
+Show or set the WAN gate beat, 20-100 ms
+
+Usage: patronus ha sync help gate-beat
 
 === patronus ha sync help standby hidden=false aliases=[]
 Set the standby mode: passive, vrrp or off
@@ -6105,6 +6135,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
   peer         Set the peer's address, pin and key
@@ -6126,6 +6157,11 @@ Usage: patronus ha help sync accept
 Hand over to the peer for planned work
 
 Usage: patronus ha help sync maintenance
+
+=== patronus ha help sync gate-beat hidden=false aliases=[]
+Show or set the WAN gate beat, 20-100 ms
+
+Usage: patronus ha help sync gate-beat
 
 === patronus ha help sync standby hidden=false aliases=[]
 Set the standby mode: passive, vrrp or off
@@ -6944,6 +6980,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
   peer         Set the peer's address, pin and key
@@ -7039,6 +7076,29 @@ Common options:
 
 Examples:
   patronus ha sync maintenance on
+
+=== patronus ha-sync gate-beat hidden=false aliases=[]
+Show or set the WAN gate beat, 20-100 ms
+
+Show or set the beat of the WAN gate, 20-100 ms
+
+Usage: patronus ha-sync gate-beat [OPTIONS] [MS]
+
+Arguments:
+  [MS]
+          milliseconds; without it the current value is printed
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha sync gate-beat 50
 
 === patronus ha-sync standby hidden=false aliases=[]
 Set the standby mode: passive, vrrp or off
@@ -7206,6 +7266,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
   peer         Set the peer's address, pin and key
@@ -7228,6 +7289,11 @@ Usage: patronus ha-sync help accept
 Hand over to the peer for planned work
 
 Usage: patronus ha-sync help maintenance
+
+=== patronus ha-sync help gate-beat hidden=false aliases=[]
+Show or set the WAN gate beat, 20-100 ms
+
+Usage: patronus ha-sync help gate-beat
 
 === patronus ha-sync help standby hidden=false aliases=[]
 Set the standby mode: passive, vrrp or off
@@ -9042,6 +9108,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
   peer         Set the peer's address, pin and key
@@ -9063,6 +9130,11 @@ Usage: patronus help ha sync accept
 Hand over to the peer for planned work
 
 Usage: patronus help ha sync maintenance
+
+=== patronus help ha sync gate-beat hidden=false aliases=[]
+Show or set the WAN gate beat, 20-100 ms
+
+Usage: patronus help ha sync gate-beat
 
 === patronus help ha sync standby hidden=false aliases=[]
 Set the standby mode: passive, vrrp or off
@@ -9331,6 +9403,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
   peer         Set the peer's address, pin and key
@@ -9352,6 +9425,11 @@ Usage: patronus help ha-sync accept
 Hand over to the peer for planned work
 
 Usage: patronus help ha-sync maintenance
+
+=== patronus help ha-sync gate-beat hidden=false aliases=[]
+Show or set the WAN gate beat, 20-100 ms
+
+Usage: patronus help ha-sync gate-beat
 
 === patronus help ha-sync standby hidden=false aliases=[]
 Set the standby mode: passive, vrrp or off

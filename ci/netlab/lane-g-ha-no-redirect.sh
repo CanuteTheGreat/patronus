@@ -75,7 +75,8 @@ echo "=== shipped: patronus ha-identity prepare in the member"
 N h ip -6 route flush cache 2>/dev/null || true
 N h ip -6 route del fd99::/64 && ip -n h route add fd99::/64 via fd77::2 dev lan0
 N r "$PAT" ha-identity prepare --base lan0 --vrid 51 || fail "ha-identity prepare failed"
-N r nft list chain inet patronus_ha_guard out | grep -q nd-redirect || fail "the guard has no redirect rule"
+chain=$(N r nft list chain inet patronus_ha_guard out)
+case "$chain" in *nd-redirect*) ;; *) fail "the guard has no redirect rule" ;; esac
 n=$(redirects)
 [[ $n -eq 0 ]] || fail "$n redirect(s) heard WITH the guard"
 grep -q " 0% packet loss" "$work/ping.out" || { cat "$work/ping.out"; fail "forwarding broke: the far address did not answer"; }
