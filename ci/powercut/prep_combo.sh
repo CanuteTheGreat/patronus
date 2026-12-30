@@ -16,7 +16,16 @@ rm -rf $O/run; mkdir -p $O/run
 python3 $P/pcvm.py up $O/run $O/base0.raw $O/OVMF_VARS.fd $O/test_key
 for i in $(seq 1 120); do ssh $K -o ConnectTimeout=5 $G true 2>/dev/null && break; sleep 5; done
 sleep 30
-ssh $K $G 'nohup emerge --sync > /root/sync.log 2>&1; echo rc=$? >> /root/sync.log' || true
+# the sync of the Gentoo tree goes to a public mirror and fails now and then (run 70226: rc=1 after 10 min, a half tree, "profile is invalid"):
+# up to 4 tries (rsync continues where the last one stopped); a tree that still does not sync is a failure with the log, not a silent go-on
+sync_ok=0
+for t in 1 2 3 4; do
+  ssh $K $G 'emerge --sync > /root/sync.log 2>&1; echo rc=$? >> /root/sync.log' || true
+  if ssh $K $G 'tail -n 1 /root/sync.log | grep -qx rc=0 && ! emerge --info 2>&1 | grep -q "profile is invalid"'; then sync_ok=1; break; fi
+  echo "sync try $t failed:"; ssh $K $G 'tail -n 15 /root/sync.log' || true
+  sleep $((t * 30))
+done
+[ "$sync_ok" = 1 ] || { echo "emerge --sync failed 4 times"; exit 1; }
 ssh $K $G 'tail -n 3 /root/sync.log; du -sh /var/db/repos/gentoo'
 ssh $K $G 'mkdir -p /root/payX /root/payY'
 tar -C /w/payload-X -c . | ssh $K $G 'tar -x -C /root/payX'
