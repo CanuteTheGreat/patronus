@@ -155,6 +155,11 @@ both cases, and the stale-pid cases, under OpenRC and systemd.
 
 ## Moving a pair from the v1 fence controller to HA v2
 
+**Stop until the conversion is published.** A package version that cannot convert a running v1 pair refuses to be installed over one
+(`pkg_pretend`: HA on, `/etc/patronus/ha-fence.site` present, `ha.v2` not on): the message says to wait for the converting version or to
+switch the failover off on both members first. `PATRONUS_ALLOW_V1_UPDATE=1 emerge ...` overrides it. Without the stop, both members of
+a lab pair ended the update without an owner of the internet line. `ci/test-ha-v1-stop.sh` runs the real function against fixture stores.
+
 The package update does it (`pkg_postinst` runs `patronus-cli ha-sync migrate-v2` on every member). It derives the gate keys
 (`ha.gate`, `ha.gate.shared_mac`, `ha.gate.secret`, `ha.gate.peer_node`) from the fence site file `/etc/patronus/ha-fence.site`
 and the peer status the v1 controller writes (`/run/patronus/ha-peer`), saves the old value of every key it touches under

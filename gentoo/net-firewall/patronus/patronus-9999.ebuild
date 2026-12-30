@@ -670,6 +670,31 @@ src_install() {
 	fperms 0700 /etc/patronus/tls
 }
 
+# A running v1 HA pair (HA on, the fence site file, HA v2 never switched on) must not be updated by a version that cannot convert it: the
+# v1 fence controller is gone from this package, and both members ended without an owner of the WAN (measured on a lab pair, 2026-12-30).
+# Refused here, before anything is merged, with the way out. PATRONUS_ALLOW_V1_UPDATE=1 overrides it (the failover was switched off, or the
+# administrator knows better). A single router, a pair that is already on v2 and a first install are never stopped. Marker: ha-v1-update-stop.
+pkg_pretend() {
+	[[ -n ${REPLACING_VERSIONS} ]] || return 0
+	[[ -z ${ROOT} || ${ROOT} == / ]] || return 0
+	[[ -z ${PATRONUS_ALLOW_V1_UPDATE} ]] || return 0
+	local db=${PATRONUS_DB:-${EPREFIX}/var/lib/patronus/config.db}
+	[[ -f ${EPREFIX}/etc/patronus/ha-fence.site && -f ${db} ]] || return 0
+	type -P sqlite3 >/dev/null || return 0
+	local en v2
+	en=$(sqlite3 "${db}" "select value from lan_settings where key='ha.enabled'" 2>/dev/null)
+	v2=$(sqlite3 "${db}" "select value from lan_settings where key='ha.v2'" 2>/dev/null)
+	case ${en} in 1|true|yes|on) ;; *) return 0 ;; esac
+	case ${v2} in 1|true|yes|on) return 0 ;; esac
+	eerror "This member runs a high-availability pair on the old failover (v1, /etc/patronus/ha-fence.site)."
+	eerror "This version cannot convert it yet: after the update neither router would own the internet line."
+	eerror "Nothing was changed. Do NOT update this pair with this version. What to do:"
+	eerror "  - wait for the version that converts a running pair (it is announced with the release notes), or"
+	eerror "  - plan an outage: switch the failover off on BOTH members (HA page, or: patronus ha-sync configure), update, set it up again as v2."
+	eerror "To update this member anyway: PATRONUS_ALLOW_V1_UPDATE=1 emerge ... (the other member keeps the WAN only if it is updated too)."
+	die "refusing to update over an active v1 HA pair"
+}
+
 pkg_preinst() {
 	# Configuration merge base (docs/UPDATING.md "Configuration files"): the defaults of the version about to be replaced are what the
 	# NEW defaults are merged against. Shell, not the old binary: it predates `config merge`. No copy = a system from before this
