@@ -136,6 +136,7 @@ def define(args):
         # nothing on 8443 unless opted in, and the process holds only the capability to bind them (not root); same on OpenRC and systemd
         m.phase("0a. boot loader: /boot and the ESP are in fstab, a kernel update changes the menu, the menu never waits for a key")
         boot_health(m, fw)
+        dir_modes(m, fw)
         m.phase("0. web UI on the standard ports")
         fw.put_file(_write_tmp(WEBPORTS_PY), "/tmp/webports.py")
         wp = fw.succeed("python3 /tmp/webports.py", timeout=90).strip()
@@ -347,6 +348,16 @@ def motd_banner(m, fw):
 
 # a version no real kernel reaches: GRUB's version sort puts it first, so "the newest installed kernel" is this one
 FAKE_KVER = "6.99.0-vmtest"
+
+
+def dir_modes(m, fw):
+    """/, /etc, /etc/ssh, /usr and /root of an installed system are not writable by group or others (and /root is 0700).
+
+    Found 2026-12-29 on both house routers: /etc and /usr were 0775 (the image build copied overlay directories out of a git checkout made
+    under umask 002), sshd refused the certificate login with "bad ownership or modes for directory /etc"."""
+    for d, want in (("/", "755"), ("/etc", "755"), ("/etc/ssh", "755"), ("/usr", "755"), ("/root", "700")):
+        got = fw.succeed(f"stat -c %a {d}").strip()
+        m.check(f"dir-mode{d.replace('/', '-') or '-root'}", got == want, f"{d} is {got}, must be {want}")
 
 
 def boot_health(m, fw):

@@ -1,5 +1,18 @@
 #!/bin/sh
 set -e
+# Directory modes first (before any early exit below): the overlay directories (project/overlay, common/overlay, the app payload)
+# come out of a git checkout, which keeps no directory modes, so they carry the build host's umask (0775 under a CI umask 002), and a
+# Docker `COPY dir/ /` puts the mode of the copied directory onto the existing /etc and /usr. sshd then refuses the certificate login
+# ("bad ownership or modes for directory /etc") and a group-writable /etc is wrong on a firewall (found on both house routers
+# 2026-12-29). Normalise the directories every login depends on and fail the build if one is still writable by group or others.
+chmod 0755 / /etc /usr
+[ ! -d /etc/ssh ] || chmod 0755 /etc/ssh
+[ ! -d /root ] || chmod 0700 /root
+for d in / /etc /etc/ssh /usr /root; do
+  [ -d "$d" ] || continue
+  m=$(stat -c %a "$d")
+  case "$d:$m" in /root:700|/root:0700) ;; /root:*) echo "image directory mode: $d is $m, must be 0700"; exit 1 ;; *:755|*:0755) ;; *) echo "image directory mode: $d is $m, must be 0755"; exit 1 ;; esac
+done
 # The product itself (binaries, init scripts, systemd units, config, PAM service, the patronus user/group and state directories) was installed by
 # Portage in /usr/libexec/project-image-packages (net-firewall/patronus + acct-user/acct-group), so it is owned by a package. Nothing is created by hand here.
 for f in /usr/bin/patronus-web /etc/init.d/patronus-dhcpc /usr/lib/systemd/system/patronus-dhcpc@.service /etc/pam.d/patronus; do
