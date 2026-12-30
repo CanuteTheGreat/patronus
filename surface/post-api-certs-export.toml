@@ -1,0 +1,7 @@
+feature = "post-api-certs-export"
+text = "Write a certificate to a file (mode 0600)"
+api = ["POST /api/certs/export"]
+page = ["templates/certificates.html"]
+command = ["cert export"]
+privilege = "system"
+status = "both"

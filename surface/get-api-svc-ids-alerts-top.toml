@@ -1,0 +1,9 @@
+feature = "get-api-svc-ids-alerts-top"
+text = ""
+api = ["GET /api/svc/ids/alerts/top"]
+page = ["templates/ids_alerts.html", "ui2/js/sys-ids.js"]
+command = []
+privilege = "services"
+status = "none-needed"
+reason = "intrusion detection alert charts and suppression for people watching the page"
+review_by = "2027-06-30"

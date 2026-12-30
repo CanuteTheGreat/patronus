@@ -1,0 +1,7 @@
+feature = "post-api-system-users-by-2fa-reset"
+text = "Turn off the second factor of an account"
+api = ["POST /api/system/users/:id/2fa/reset"]
+page = ["templates/system.html", "ui2/js/sys-access.js"]
+command = ["users reset-2fa"]
+privilege = "system"
+status = "both"

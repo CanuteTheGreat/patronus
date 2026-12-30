@@ -1,0 +1,8 @@
+feature = "get-api-packages"
+text = ""
+api = ["GET /api/packages"]
+page = ["templates/base.html", "templates/packages.html", "ui2/js/net-common.js", "ui2/js/sys-common.js", "ui2/js/sys-packages.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

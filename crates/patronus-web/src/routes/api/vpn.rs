@@ -235,32 +235,17 @@ mod wg {
         state: &AppState,
         id: i64,
     ) -> Result<(String, String), Box<Response>> {
-        let s = state.tunnels.store();
-        let peers = w::list_peers(s).await.map_err(|e| Box::new(err(ae(e))))?;
-        let peer = peers.into_iter().find(|p| p.id == id).ok_or_else(|| {
-            Box::new(error(
-                StatusCode::NOT_FOUND,
-                format!("no WireGuard peer {id}"),
-            ))
-        })?;
-        let iface = w::list_interfaces(s)
+        use w::ClientConfigError as E;
+        w::peer_client_config(state.tunnels.store(), id)
             .await
-            .map_err(|e| Box::new(err(ae(e))))?
-            .into_iter()
-            .find(|t| t.name == peer.interface)
-            .ok_or_else(|| Box::new(error(StatusCode::NOT_FOUND, "the peer's tunnel is gone")))?;
-        match w::client_config(&iface, &peer) {
-            Ok(Some(c)) => Ok((peer.name, c)),
-            Ok(None) => Err(Box::new(error(
-                StatusCode::CONFLICT,
-                format!(
-                    "{} was added with its own public key: its private key (and so its config) \
-                     only exists on that device",
-                    peer.name
-                ),
-            ))),
-            Err(e) => Err(Box::new(err(ae(e)))),
-        }
+            .map_err(|e| {
+                let code = match &e {
+                    E::NoPeer(_) | E::NoTunnel => StatusCode::NOT_FOUND,
+                    E::OwnKey(_) => StatusCode::CONFLICT,
+                    E::Other(_) => return Box::new(err(anyhow::anyhow!("{e}"))),
+                };
+                Box::new(error(code, e.to_string()))
+            })
     }
 }
 

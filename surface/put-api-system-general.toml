@@ -1,0 +1,7 @@
+feature = "put-api-system-general"
+text = "Set the host name, DNS domain and time zone"
+api = ["PUT /api/system/general"]
+page = ["templates/system.html", "ui2/js/sys-general.js"]
+command = ["host set"]
+privilege = "system"
+status = "both"

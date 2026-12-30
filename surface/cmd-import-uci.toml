@@ -1,0 +1,8 @@
+feature = "cmd-import-uci"
+text = "Read an OpenWrt configuration (file, folder or ssh)"
+api = []
+page = []
+command = ["import uci"]
+privilege = ""
+status = "cli-only"
+priority = "P2"

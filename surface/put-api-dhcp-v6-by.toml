@@ -1,0 +1,8 @@
+feature = "put-api-dhcp-v6-by"
+text = ""
+api = ["PUT /api/dhcp/v6/:id"]
+page = ["ui2/js/net-dhcp.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P1"

@@ -1,0 +1,9 @@
+feature = "post-api-network-interfaces-by-down"
+text = ""
+api = ["POST /api/network/interfaces/:name/down"]
+page = []
+command = []
+privilege = "interfaces"
+status = "none-needed"
+reason = "older second spelling of /api/interfaces (the page and `patronus interface` use /api/interfaces); kept for old API clients, retire with the next API version"
+review_by = "2027-06-30"

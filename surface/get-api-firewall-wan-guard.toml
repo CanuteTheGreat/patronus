@@ -1,0 +1,8 @@
+feature = "get-api-firewall-wan-guard"
+text = ""
+api = ["GET /api/firewall/wan-guard"]
+page = ["templates/firewall.html", "ui2/js/fw-settings.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P2"

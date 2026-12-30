@@ -1,0 +1,9 @@
+feature = "cmd-ha-identity-announce"
+text = "Announce the shared address to the LAN"
+api = []
+page = []
+command = ["ha identity announce"]
+privilege = ""
+status = "none-needed"
+reason = "run by the init system or a helper program, not typed by a person"
+review_by = "2027-06-30"

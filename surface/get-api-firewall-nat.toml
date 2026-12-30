@@ -1,0 +1,7 @@
+feature = "get-api-firewall-nat"
+text = "Show the port forwards and NAT rules"
+api = ["GET /api/firewall/nat"]
+page = ["templates/firewall.html", "ui2/js/fw-nat.js"]
+command = ["firewall nat list"]
+privilege = "firewall"
+status = "both"

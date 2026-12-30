@@ -1,0 +1,7 @@
+feature = "post-api-vpn-ipsec-apply"
+text = "Apply the stored settings to this router"
+api = ["POST /api/vpn/ipsec/apply"]
+page = ["templates/vpn.html"]
+command = ["apply"]
+privilege = "vpn"
+status = "both"

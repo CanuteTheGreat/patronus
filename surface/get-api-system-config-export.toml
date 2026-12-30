@@ -1,0 +1,7 @@
+feature = "get-api-system-config-export"
+text = "Write the configuration to a file (a backup)"
+api = ["GET /api/system/config/export"]
+page = ["templates/generations.html"]
+command = ["config export"]
+privilege = "system"
+status = "both"

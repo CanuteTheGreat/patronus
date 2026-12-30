@@ -1,0 +1,8 @@
+feature = "svc-vrf"
+text = ""
+api = ["GET /api/svc/vrf", "PUT /api/svc/vrf", "POST /api/svc/vrf/:coll", "DELETE /api/svc/vrf/:coll/:id", "PUT /api/svc/vrf/:coll/:id", "POST /api/svc/vrf/action/:name"]
+page = ["templates/svc.html", "ui2/js/net-svc.js", "ui2/js/vpn-other.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P2"

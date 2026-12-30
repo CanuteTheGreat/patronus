@@ -1,0 +1,9 @@
+feature = "get-api-status"
+text = ""
+api = ["GET /api/status"]
+page = ["static/js/charts.js"]
+command = []
+privilege = "dashboard"
+status = "none-needed"
+reason = "live status tiles of the dashboard; `patronus status` shows the services"
+review_by = "2027-06-30"

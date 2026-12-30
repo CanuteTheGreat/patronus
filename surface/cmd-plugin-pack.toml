@@ -1,0 +1,9 @@
+feature = "cmd-plugin-pack"
+text = "Pack a plugin folder into a signed bundle"
+api = []
+page = []
+command = ["plugin pack"]
+privilege = ""
+status = "none-needed"
+reason = "plugin author tools (keys, bundles); the page installs a finished plugin"
+review_by = "2027-06-30"

@@ -1,0 +1,7 @@
+feature = "post-api-certs-certs"
+text = "Issue a certificate from one of your authorities"
+api = ["POST /api/certs/certs"]
+page = ["templates/certificates.html"]
+command = ["cert issue"]
+privilege = "system"
+status = "both"

@@ -1,0 +1,9 @@
+feature = "get-api-vpn-wireguard-qrcode-by"
+text = ""
+api = ["GET /api/vpn/wireguard/qrcode/:id"]
+page = ["templates/vpn.html"]
+command = []
+privilege = "vpn"
+status = "none-needed"
+reason = "QR code image for a phone, image output by nature (the config file is a command)"
+review_by = "2027-06-30"

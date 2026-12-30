@@ -1,0 +1,7 @@
+feature = "put-api-ha-sync-settings"
+text = "Accept configuration pushed by the peer on or off"
+api = ["PUT /api/ha/sync/settings"]
+page = ["templates/ha.html", "ui2/js/sys-ha.js"]
+command = ["ha sync accept", "ha sync push", "ha sync peer"]
+privilege = "ha"
+status = "both"

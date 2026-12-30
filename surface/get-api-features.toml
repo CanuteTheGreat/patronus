@@ -1,0 +1,9 @@
+feature = "get-api-features"
+text = ""
+api = ["GET /api/features"]
+page = ["templates/base.html", "templates/dashboard.html", "templates/system.html", "templates/widgets/ap-uplink.html", "ui2/js/net-common.js", "ui2/js/sys-general.js"]
+command = []
+privilege = "system"
+status = "none-needed"
+reason = "tells the page which parts this build has; `patronus --help` shows the same for the command line"
+review_by = "2027-06-30"

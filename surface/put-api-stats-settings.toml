@@ -1,0 +1,9 @@
+feature = "put-api-stats-settings"
+text = ""
+api = ["PUT /api/stats/settings"]
+page = ["templates/monitoring.html", "ui2/js/trf-settings.js"]
+command = []
+privilege = "system"
+status = "none-needed"
+reason = "traffic charts: a picture for people"
+review_by = "2027-06-30"

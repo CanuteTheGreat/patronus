@@ -1,0 +1,8 @@
+feature = "delete-api-system-groups-by"
+text = ""
+api = ["DELETE /api/system/groups/:id"]
+page = ["templates/system.html", "ui2/js/sys-access.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

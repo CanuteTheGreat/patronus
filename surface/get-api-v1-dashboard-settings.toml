@@ -1,0 +1,9 @@
+feature = "get-api-v1-dashboard-settings"
+text = ""
+api = ["GET /api/v1/dashboard/settings"]
+page = []
+command = []
+privilege = "dashboard"
+status = "none-needed"
+reason = "live dashboard and its layout: a picture for people, no use in a shell"
+review_by = "2027-06-30"

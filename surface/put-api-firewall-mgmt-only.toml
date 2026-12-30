@@ -1,0 +1,8 @@
+feature = "put-api-firewall-mgmt-only"
+text = ""
+api = ["PUT /api/firewall/mgmt-only"]
+page = ["templates/interfaces.html", "ui2/js/fw-settings.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P2"

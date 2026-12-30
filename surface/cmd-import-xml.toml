@@ -1,0 +1,8 @@
+feature = "cmd-import-xml"
+text = "Read a pfSense or OPNsense config.xml"
+api = []
+page = []
+command = ["import xml"]
+privilege = ""
+status = "cli-only"
+priority = "P1"

@@ -1,0 +1,7 @@
+feature = "get-api-certs"
+text = "List authorities and certificates with their expiry"
+api = ["GET /api/certs"]
+page = ["templates/certificates.html"]
+command = ["cert list"]
+privilege = "system"
+status = "both"

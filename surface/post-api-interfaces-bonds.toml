@@ -1,0 +1,8 @@
+feature = "post-api-interfaces-bonds"
+text = ""
+api = ["POST /api/interfaces/bonds"]
+page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
+command = []
+privilege = "interfaces"
+status = "page-only"
+priority = "P1"

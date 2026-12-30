@@ -1,9 +1,9 @@
-apply	change
-applyd	service
 ap-wifi apply	change
 ap-wifi export	read
 ap-wifi plan	read
 ap-wifi show	read
+apply	change
+applyd	service
 autoupdate confirm	change
 autoupdate ha	read
 autoupdate health	read
@@ -46,12 +46,37 @@ cron show	read
 cron status	read
 daemon	removed
 deploy	change
+dhcp leases	read
+dhcp pool add	change
+dhcp pool delete	change
+dhcp pool list	read
+dhcp settings set	change
+dhcp settings show	read
+dhcp static add	change
+dhcp static delete	change
+dhcp static list	read
 doctor	read
 edge run	service
 edge status	read
 edge sync	change
 firewall apply	change
 firewall flush	change
+firewall nat add	change
+firewall nat delete	change
+firewall nat list	read
+firewall nat outbound set	change
+firewall nat outbound show	read
+firewall rule add	change
+firewall rule allow-above	change
+firewall rule delete	change
+firewall rule edit	change
+firewall rule list	read
+firewall rule move	change
+gateway add	change
+gateway default set	change
+gateway default show	read
+gateway delete	change
+gateway list	read
 gitops sync	change
 gitops watch	service
 guest close	change
@@ -66,70 +91,74 @@ guest voucher	change
 guest voucher-delete	change
 guest vouchers	read
 ha fence notify-script	read
-ha-fence notify-script	read
 ha fence run	service
-ha-fence run	service
 ha fence status	read
-ha-fence status	read
 ha fence wan-quiet	change
-ha-fence wan-quiet	change
 ha fence withdraw-ra	change
-ha-fence withdraw-ra	change
 ha gate	service
-ha-gate	service
 ha identity announce	change
-ha-identity announce	change
 ha identity calibrate	read
-ha-identity calibrate	read
 ha identity notify-script	read
-ha-identity notify-script	read
 ha identity prepare	change
-ha-identity prepare	change
 ha identity ra-now	change
-ha-identity ra-now	change
 ha identity render	read
-ha-identity render	read
 ha identity run	service
-ha-identity run	service
 ha identity supervise	service
-ha-identity supervise	service
 ha identity wan-mac	change
-ha-identity wan-mac	change
 ha identity wan-watch	service
-ha-identity wan-watch	service
 ha link	service
-ha-link	service
 ha sync accept	change
-ha-sync accept	change
 ha sync configure	change
-ha-sync configure	change
 ha sync gate-beat	change
-ha-sync gate-beat	change
-ha sync migrate-v2	change
-ha-sync migrate-v2	change
 ha sync maintenance	change
-ha-sync maintenance	change
 ha sync make-key	change
-ha-sync make-key	change
+ha sync migrate-v2	change
 ha sync peer	change
-ha-sync peer	change
 ha sync push	change
-ha-sync push	change
 ha sync push-now	change
-ha-sync push-now	change
 ha sync standby	change
-ha-sync standby	change
 ha sync status	read
+ha-fence notify-script	read
+ha-fence run	service
+ha-fence status	read
+ha-fence wan-quiet	change
+ha-fence withdraw-ra	change
+ha-gate	service
+ha-identity announce	change
+ha-identity calibrate	read
+ha-identity notify-script	read
+ha-identity prepare	change
+ha-identity ra-now	change
+ha-identity render	read
+ha-identity run	service
+ha-identity supervise	service
+ha-identity wan-mac	change
+ha-identity wan-watch	service
+ha-link	service
+ha-sync accept	change
+ha-sync configure	change
+ha-sync gate-beat	change
+ha-sync maintenance	change
+ha-sync make-key	change
+ha-sync migrate-v2	change
+ha-sync peer	change
+ha-sync push	change
+ha-sync push-now	change
+ha-sync standby	change
 ha-sync status	read
 import opnsense	change
-import-opnsense	change
 import pfsense	change
-import-pfsense	change
 import uci	change
-import-uci	change
 import xml	change
+import-opnsense	change
+import-pfsense	change
+import-uci	change
 import-xml	change
 init	removed
+interface down	change
+interface list	read
+interface set	change
+interface up	change
 ipdb status	read
 ipdb update	change
 kea-ddns run	service
@@ -158,6 +187,9 @@ relay host-config	change
 relay set	change
 relay show	read
 relay status	read
+route add	change
+route delete	change
+route list	read
 services	read
 site create	removed
 site delete	removed
@@ -186,13 +218,20 @@ update check	read
 update configure	change
 update set	change
 update settings	read
-update-settings	read
 update status	read
 update tracks	read
+update-settings	read
 users add-local-account	change
 users hash-password	read
 users list	read
 users reset-2fa	change
+users add	change
+users enable	change
+users disable	change
+users delete	change
+users role	change
+users set-password	change
+users group	change
 validate	read
 web	service
 wifi ap apply	change
@@ -207,3 +246,18 @@ wifi-chan run	service
 wifi-chan status	read
 wifi-event	service
 ztp	service
+api-key list	read
+api-key create	change
+api-key revoke	change
+host show	read
+host set	change
+vpn wireguard tunnel list	read
+vpn wireguard tunnel add	change
+vpn wireguard tunnel delete	change
+vpn wireguard peer list	read
+vpn wireguard peer add	change
+vpn wireguard peer delete	change
+vpn wireguard config show	read
+web-settings show	read
+web-settings set	change
+web-settings reset	change

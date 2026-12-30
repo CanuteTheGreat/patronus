@@ -1,0 +1,7 @@
+feature = "put-api-vpn-relay"
+text = "Change relay settings"
+api = ["PUT /api/vpn/relay"]
+page = ["templates/vpn.html", "ui2/js/vpn-relay.js"]
+command = ["relay set"]
+privilege = "vpn"
+status = "both"

@@ -1,0 +1,8 @@
+feature = "get-api-packages-jobs-by"
+text = ""
+api = ["GET /api/packages/jobs/:id"]
+page = ["templates/base.html", "ui2/js/net-common.js", "ui2/js/vpn-common.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P3"

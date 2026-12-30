@@ -1,0 +1,8 @@
+feature = "get-api-qos"
+text = ""
+api = ["GET /api/qos"]
+page = ["templates/qos.html", "ui2/js/net-qos.js", "ui2/js/net-svc.js"]
+command = []
+privilege = "qos"
+status = "page-only"
+priority = "P2"

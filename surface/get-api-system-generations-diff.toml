@@ -1,0 +1,7 @@
+feature = "get-api-system-generations-diff"
+text = "Compare two saved versions (or one with the live one)"
+api = ["GET /api/system/generations/diff"]
+page = ["templates/generations.html"]
+command = ["config diff"]
+privilege = "system"
+status = "both"

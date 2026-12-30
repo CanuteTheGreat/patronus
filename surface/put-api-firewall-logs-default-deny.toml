@@ -1,0 +1,8 @@
+feature = "put-api-firewall-logs-default-deny"
+text = ""
+api = ["PUT /api/firewall/logs/default-deny"]
+page = ["templates/firewall.html", "ui2/js/fw-log.js", "ui2/js/fw-settings.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P3"

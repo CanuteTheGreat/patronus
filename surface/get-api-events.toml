@@ -1,0 +1,9 @@
+feature = "get-api-events"
+text = ""
+api = ["GET /api/events"]
+page = ["templates/system.html", "ui2/js/sys-general.js", "ui2/js/sys-logs.js"]
+command = []
+privilege = "dashboard"
+status = "none-needed"
+reason = "live event feed of the page"
+review_by = "2027-06-30"

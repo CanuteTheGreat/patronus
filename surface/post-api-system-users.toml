@@ -1,0 +1,7 @@
+feature = "post-api-system-users"
+text = "Add a web UI account"
+api = ["POST /api/system/users"]
+page = ["templates/system.html", "ui2/js/sys-access.js"]
+command = ["users add"]
+privilege = "system"
+status = "both"

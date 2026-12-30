@@ -1,0 +1,8 @@
+feature = "svc-proxy"
+text = ""
+api = ["GET /api/svc/proxy", "PUT /api/svc/proxy", "POST /api/svc/proxy/:coll", "DELETE /api/svc/proxy/:coll/:id", "PUT /api/svc/proxy/:coll/:id", "POST /api/svc/proxy/action/:name"]
+page = ["templates/svc.html", "ui2/js/net-svc.js", "ui2/js/vpn-other.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P2"

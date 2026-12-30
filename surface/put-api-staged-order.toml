@@ -1,0 +1,9 @@
+feature = "put-api-staged-order"
+text = ""
+api = ["PUT /api/staged/order"]
+page = []
+command = []
+privilege = "system"
+status = "none-needed"
+reason = "review page of the staged changes; the command line path is `config pending|confirm|revert-now`"
+review_by = "2027-06-30"

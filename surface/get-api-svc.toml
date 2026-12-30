@@ -1,0 +1,9 @@
+feature = "get-api-svc"
+text = ""
+api = ["GET /api/svc"]
+page = []
+command = []
+privilege = "services"
+status = "none-needed"
+reason = "the list of service pages the page builds its menu from"
+review_by = "2027-06-30"

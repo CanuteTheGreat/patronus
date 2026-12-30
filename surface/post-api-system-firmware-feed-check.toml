@@ -1,0 +1,8 @@
+feature = "post-api-system-firmware-feed-check"
+text = ""
+api = ["POST /api/system/firmware/feed/check"]
+page = ["templates/system.html", "ui2/js/sys-updates.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P3"

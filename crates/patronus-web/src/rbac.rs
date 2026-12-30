@@ -219,33 +219,7 @@ impl RbacStore {
 
     /// Put an account in a group (or take it out with `None`).
     pub async fn set_member(&self, user_id: i64, group: Option<i64>) -> anyhow::Result<()> {
-        let pool = self.pool()?;
-        match group {
-            None => {
-                sqlx::query("DELETE FROM rbac_members WHERE user_id = ?")
-                    .bind(user_id)
-                    .execute(pool)
-                    .await?;
-            }
-            Some(gid) => {
-                let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rbac_groups WHERE id = ?")
-                    .bind(gid)
-                    .fetch_one(pool)
-                    .await?;
-                if n == 0 {
-                    anyhow::bail!("no such group");
-                }
-                sqlx::query(
-                    "INSERT INTO rbac_members (user_id, group_id) VALUES (?, ?) \
-                             ON CONFLICT(user_id) DO UPDATE SET group_id = excluded.group_id",
-                )
-                .bind(user_id)
-                .bind(gid)
-                .execute(pool)
-                .await?;
-            }
-        }
-        Ok(())
+        patronus_config::web_users::set_member(&self.store, user_id, group).await
     }
 
     pub async fn forget_user(&self, user_id: i64) {

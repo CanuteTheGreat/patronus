@@ -1,0 +1,8 @@
+feature = "cmd-update-auto-status"
+text = "Show the last result and any interrupted run"
+api = []
+page = []
+command = ["update auto status"]
+privilege = ""
+status = "cli-only"
+priority = "P3"

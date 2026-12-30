@@ -1,0 +1,9 @@
+feature = "cmd-update-auto-confirm"
+text = "Keep a new version if it is healthy, else go back"
+api = []
+page = []
+command = ["update auto confirm"]
+privilege = ""
+status = "none-needed"
+reason = "run by the init system or a helper program, not typed by a person"
+review_by = "2027-06-30"

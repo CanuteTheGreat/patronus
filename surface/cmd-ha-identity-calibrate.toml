@@ -1,0 +1,9 @@
+feature = "cmd-ha-identity-calibrate"
+text = "Measure the advert interval this machine needs"
+api = []
+page = []
+command = ["ha identity calibrate"]
+privilege = ""
+status = "none-needed"
+reason = "run by the init system or a helper program, not typed by a person"
+review_by = "2027-06-30"

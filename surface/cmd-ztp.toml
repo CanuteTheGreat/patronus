@@ -1,0 +1,9 @@
+feature = "cmd-ztp"
+text = "Fetch and apply the first configuration from a server"
+api = []
+page = []
+command = ["ztp"]
+privilege = ""
+status = "none-needed"
+reason = "first boot: fetches the first configuration before any web page is usable"
+review_by = "2027-06-30"

@@ -1,0 +1,8 @@
+feature = "delete-api-firewall-logs"
+text = ""
+api = ["DELETE /api/firewall/logs"]
+page = ["templates/firewall.html", "ui2/js/fw-log.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P3"

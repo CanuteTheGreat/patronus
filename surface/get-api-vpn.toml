@@ -1,0 +1,8 @@
+feature = "get-api-vpn"
+text = "List the WireGuard tunnels"
+api = ["GET /api/vpn"]
+page = []
+command = ["vpn wireguard tunnel list"]
+privilege = "vpn"
+status = "cli-only"
+priority = "P2"

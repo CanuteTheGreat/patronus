@@ -1,0 +1,7 @@
+feature = "post-api-dhcp-pools-by-static"
+text = "Give a device a fixed address"
+api = ["POST /api/dhcp/pools/:id/static"]
+page = ["templates/dhcp.html", "ui2/js/dev-list.js", "ui2/js/net-dhcp.js"]
+command = ["dhcp static add"]
+privilege = "services"
+status = "both"

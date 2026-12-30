@@ -1,0 +1,9 @@
+feature = "get-api-svc-ids-summary"
+text = ""
+api = ["GET /api/svc/ids/summary"]
+page = []
+command = []
+privilege = "services"
+status = "none-needed"
+reason = "intrusion detection alert charts and suppression for people watching the page"
+review_by = "2027-06-30"

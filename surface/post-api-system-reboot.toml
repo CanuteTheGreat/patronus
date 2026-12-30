@@ -1,0 +1,7 @@
+feature = "post-api-system-reboot"
+text = ""
+api = ["POST /api/system/reboot"]
+page = []
+command = []
+privilege = "system"
+status = "api-only"

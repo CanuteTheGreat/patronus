@@ -1,0 +1,7 @@
+feature = "delete-api-interfaces-pppoe-by"
+text = ""
+api = ["DELETE /api/interfaces/pppoe/:name"]
+page = []
+command = []
+privilege = "interfaces"
+status = "api-only"

@@ -1,0 +1,7 @@
+feature = "get-api-ha-maintenance"
+text = "Hand over to the peer for planned work"
+api = ["GET /api/ha/maintenance"]
+page = ["templates/ha.html", "ui2/js/sys-ha.js"]
+command = ["ha sync maintenance"]
+privilege = "ha"
+status = "both"

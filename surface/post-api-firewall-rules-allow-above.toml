@@ -1,0 +1,8 @@
+feature = "post-api-firewall-rules-allow-above"
+text = "Allow traffic with a new rule above the one that blocks it"
+api = ["POST /api/firewall/rules/allow-above"]
+page = []
+command = ["firewall rule allow-above"]
+privilege = "firewall"
+status = "cli-only"
+priority = "P1"

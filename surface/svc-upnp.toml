@@ -1,0 +1,8 @@
+feature = "svc-upnp"
+text = ""
+api = ["GET /api/svc/upnp", "PUT /api/svc/upnp", "POST /api/svc/upnp/:coll", "DELETE /api/svc/upnp/:coll/:id", "PUT /api/svc/upnp/:coll/:id", "POST /api/svc/upnp/action/:name"]
+page = ["templates/svc.html", "ui2/js/net-svc.js", "ui2/js/vpn-other.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P2"

@@ -1,0 +1,7 @@
+feature = "post-api-certs-certs-by-revoke"
+text = "Revoke a certificate and refresh the list"
+api = ["POST /api/certs/certs/:id/revoke"]
+page = ["templates/certificates.html"]
+command = ["cert revoke"]
+privilege = "system"
+status = "both"

@@ -1,0 +1,8 @@
+feature = "put-api-vpn-wireguard-peers-by"
+text = ""
+api = ["PUT /api/vpn/wireguard/peers/:id"]
+page = ["templates/vpn.html", "ui2/js/vpn-phones.js", "ui2/js/vpn-sites.js"]
+command = []
+privilege = "vpn"
+status = "page-only"
+priority = "P1"

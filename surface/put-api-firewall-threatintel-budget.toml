@@ -1,0 +1,8 @@
+feature = "put-api-firewall-threatintel-budget"
+text = ""
+api = ["PUT /api/firewall/threatintel-budget"]
+page = ["templates/firewall.html", "ui2/js/fw-lists.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P2"

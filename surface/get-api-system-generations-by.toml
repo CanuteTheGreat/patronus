@@ -1,0 +1,7 @@
+feature = "get-api-system-generations-by"
+text = "Show one saved version"
+api = ["GET /api/system/generations/:id"]
+page = ["templates/generations.html"]
+command = ["config show"]
+privilege = "system"
+status = "both"

@@ -1,0 +1,7 @@
+feature = "get-api-ha-update-mark"
+text = ""
+api = ["GET /api/ha/update-mark"]
+page = []
+command = []
+privilege = "ha"
+status = "api-only"

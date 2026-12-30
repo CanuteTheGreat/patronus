@@ -1,0 +1,8 @@
+feature = "get-api-system-packet-steering"
+text = ""
+api = ["GET /api/system/packet-steering"]
+page = ["templates/system.html", "ui2/js/sys-general.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P3"

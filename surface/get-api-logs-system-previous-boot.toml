@@ -1,0 +1,7 @@
+feature = "get-api-logs-system-previous-boot"
+text = "Show the log of the previous boot"
+api = ["GET /api/logs/system/previous-boot"]
+page = ["templates/system_log.html"]
+command = ["logs"]
+privilege = "system"
+status = "both"

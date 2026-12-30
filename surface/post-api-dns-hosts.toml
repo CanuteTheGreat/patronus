@@ -1,0 +1,8 @@
+feature = "post-api-dns-hosts"
+text = ""
+api = ["POST /api/dns/hosts"]
+page = ["templates/dns.html", "ui2/js/net-dns.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P2"

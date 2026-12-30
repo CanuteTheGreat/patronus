@@ -1,0 +1,9 @@
+feature = "cmd-users-add-local-account"
+text = "Add a login account in a container image"
+api = []
+page = []
+command = ["users add-local-account"]
+privilege = ""
+status = "none-needed"
+reason = "container image helper: no web UI runs while the image is built"
+review_by = "2027-06-30"

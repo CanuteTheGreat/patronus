@@ -1,0 +1,8 @@
+feature = "get-api-firewall-mgmt-only"
+text = ""
+api = ["GET /api/firewall/mgmt-only"]
+page = ["templates/interfaces.html", "ui2/js/fw-settings.js", "ui2/js/net-interfaces.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P2"

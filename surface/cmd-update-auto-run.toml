@@ -1,0 +1,9 @@
+feature = "cmd-update-auto-run"
+text = "Run the automatic update if it is time"
+api = []
+page = []
+command = ["update auto run"]
+privilege = ""
+status = "none-needed"
+reason = "run by the init system or a helper program, not typed by a person"
+review_by = "2027-06-30"

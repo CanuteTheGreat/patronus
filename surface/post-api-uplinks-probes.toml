@@ -1,0 +1,8 @@
+feature = "post-api-uplinks-probes"
+text = ""
+api = ["POST /api/uplinks/probes"]
+page = ["templates/insights.html", "ui2/js/trf-uplink.js"]
+command = []
+privilege = "routing"
+status = "page-only"
+priority = "P3"

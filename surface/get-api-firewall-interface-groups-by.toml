@@ -1,0 +1,8 @@
+feature = "get-api-firewall-interface-groups-by"
+text = ""
+api = ["GET /api/firewall/interface-groups/:name"]
+page = ["ui2/js/fw-settings.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P2"

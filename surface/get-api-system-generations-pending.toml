@@ -1,0 +1,7 @@
+feature = "get-api-system-generations-pending"
+text = "Show the change that waits for confirmation"
+api = ["GET /api/system/generations/pending"]
+page = ["templates/base.html", "ui2/js/shell.js"]
+command = ["config pending"]
+privilege = "system"
+status = "both"

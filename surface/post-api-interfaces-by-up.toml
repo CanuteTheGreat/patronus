@@ -1,0 +1,8 @@
+feature = "post-api-interfaces-by-up"
+text = "Switch a network port on"
+api = ["POST /api/interfaces/:name/up"]
+page = []
+command = ["interface up"]
+privilege = "interfaces"
+status = "cli-only"
+priority = "P1"

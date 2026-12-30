@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Proof that ci/feature-sync.py is red when one side changes alone (stdlib only, seconds, no build).
+
+Each case copies the inputs of the check (the pinned route table, route areas, command surface, the page
+sources, surface/) into a scratch tree, changes ONE thing, and runs the check on the copy:
+
+  1 a route without a file                     -> red        (API changed alone)
+  2 a command without a file                   -> red        (command changed alone)
+  3 a page that starts to call a command-less route -> red   (page changed alone: file out of date)
+  4 a command removed that a file still names  -> red
+  5 a new gap without a priority / above the ratchet -> red
+  6 an exception whose review_by date has passed -> red
+  7 both sides added together and linked        -> green
+  8 two branches, each adding one route, merge without a conflict and stay green
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+CHECK = HERE / "ci/feature-sync.py"
+INPUTS = [
+    "ci", "surface",
+    "crates/patronus-web/tests/golden",
+    "crates/patronus-cli/tests/golden/cli-surface.txt",
+    "crates/patronus-cli/tests/truthful.rs",
+]
+PAGES = ["templates", "ui2/js", "static", "ui-kit"]
+
+
+def tree(dst):
+    for item in INPUTS:
+        src = HERE / item
+        out = dst / item
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, out, ignore=shutil.ignore_patterns("__pycache__")) if src.is_dir() else shutil.copy(src, out)
+    for d in PAGES:
+        shutil.copytree(HERE / "crates/patronus-web" / d, dst / "crates/patronus-web" / d)
+    # the svc slugs are read from the sources: a small stand-in with the real slugs
+    stand = dst / "crates/patronus-network/src"
+    stand.mkdir(parents=True)
+    slugs = subprocess.run(
+        ["grep", "-rhoE", r'slug: "[a-z0-9-]+"', str(HERE / "crates/patronus-network/src")], capture_output=True, text=True
+    ).stdout
+    (stand / "svc.rs").write_text(slugs)
+
+
+def run(root, *args):
+    env = dict(os.environ, FEATURE_SYNC_ROOT=str(root))
+    return subprocess.run([sys.executable, str(CHECK), *args], capture_output=True, text=True, env=env)
+
+
+def edit(root, rel, fn):
+    p = root / rel
+    p.write_text(fn(p.read_text()))
+
+
+ROUTES = "crates/patronus-web/tests/golden/route-table.txt"
+SURF = "crates/patronus-cli/tests/golden/cli-surface.txt"
+NEW_CMD = "=== patronus zzz hidden=false aliases=[]\nDo the new thing\n\nUsage: patronus zzz\n\n"
+
+
+def main():
+    failures = []
+
+    def case(name, root, want_red, args=(), contains=""):
+        r = run(root, *args)
+        red = r.returncode != 0
+        ok = red == want_red and (contains in r.stderr + r.stdout)
+        print(("ok   " if ok else "FAIL ") + name + ("" if ok else f"\n  rc={r.returncode}\n{r.stdout}{r.stderr}"))
+        if not ok:
+            failures.append(name)
+        return r
+
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        base = t / "base"
+        base.mkdir()
+        tree(base)
+        r = run(base)
+        if r.returncode:
+            print("the unchanged tree is not green:\n", r.stdout, r.stderr)
+            return 1
+
+        def fresh(name):
+            d = t / name
+            shutil.copytree(base, d)
+            return d
+
+        d = fresh("1")
+        edit(d, ROUTES, lambda s: s.replace("/api/ap/uplink\tGET\n", "/api/ap/uplink\tGET\n/api/zzz/new\tGET\n"))
+        case("1 a route without a file is red", d, True, contains="get-api-zzz-new")
+
+        d = fresh("2")
+        edit(d, SURF, lambda s: s + NEW_CMD)
+        case("2 a command without a file is red", d, True, contains="cmd-zzz")
+
+        d = fresh("3")
+        # the page of an API-only route starts to call it
+        (d / "crates/patronus-web/ui2/js/zzz.js").write_text("P.api.json('/api/system/reboot', {method: 'POST'});\n")
+        case("3 a page that starts to use a route alone is red", d, True, contains="post-api-system-reboot")
+
+        d = fresh("4")
+        edit(d, SURF, lambda s: s.replace("=== patronus config export hidden=false", "=== patronus config exportx hidden=false"))
+        case("4 a command removed or renamed that a file names is red", d, True, contains="config export")
+
+        d = fresh("5")
+        edit(d, ROUTES, lambda s: s.replace("/api/ap/uplink\tGET\n", "/api/ap/uplink\tGET\n/api/zzz/new\tGET\n"))
+        (d / "crates/patronus-web/ui2/js/zzz.js").write_text("P.api.json('/api/zzz/new');\n")
+        w = run(d, "--write")
+        print(("ok   " if w.returncode and "new gaps" in w.stderr else "FAIL ") + "5a --write refuses a new gap without a priority")
+        if not (w.returncode and "new gaps" in w.stderr):
+            failures.append("5a")
+        w = run(d, "--write", "--open", "get-api-zzz-new=P2")
+        case("5b with a priority the gap is written, then the ratchet is red", d, True, contains="more than the")
+
+        d = fresh("6")
+        f = next(p for p in (d / "surface").glob("*.toml") if 'status = "none-needed"' in p.read_text())
+        f.write_text(f.read_text().replace('review_by = "2027-06-30"', 'review_by = "2026-01-01"'))
+        case("6 an exception past its review date is red", d, True, contains="has passed")
+
+        d = fresh("7")
+        edit(d, ROUTES, lambda s: s.replace("/api/ap/uplink\tGET\n", "/api/ap/uplink\tGET\n/api/zzz/new\tGET\n"))
+        (d / "crates/patronus-web/ui2/js/zzz.js").write_text("P.api.json('/api/zzz/new');\n")
+        edit(d, SURF, lambda s: s + NEW_CMD)
+        f = d / "surface/get-api-zzz-new.toml"
+        f.write_text('feature = "get-api-zzz-new"\ncommand = ["zzz"]\n')
+        w = run(d, "--write")  # the link is kept, the rest is generated
+        case("7 both sides added together and linked is green", d, False)
+        st = (d / "surface/get-api-zzz-new.toml").read_text()
+        ok = 'status = "both"' in st and "priority" not in st
+        print(("ok   " if ok else "FAIL ") + "7b the file says both")
+        if not ok:
+            failures.append("7b")
+
+        # 8 two branches, one feature each, merge cleanly
+        g = t / "git"
+        shutil.copytree(base, g)
+        sh = lambda *a: subprocess.run(a, cwd=g, check=True, capture_output=True, text=True)
+        sh("git", "init", "-q", "-b", "main")
+        sh("git", "config", "user.email", "t@example.org")
+        sh("git", "config", "user.name", "t")
+        sh("git", "add", "-A")
+        sh("git", "commit", "-qm", "base")
+        sh("git", "checkout", "-qb", "one")
+        edit(g, ROUTES, lambda s: s.replace("/api/ap/uplink\tGET\n", "/api/ap/uplink\tGET\n/api/zzz/one\tGET\n"))
+        run(g, "--write")
+        sh("git", "add", "-A")
+        sh("git", "commit", "-qm", "one")
+        sh("git", "checkout", "-q", "main")
+        sh("git", "checkout", "-qb", "two")
+        edit(g, ROUTES, lambda s: s.replace("/api/vpn\tGET\n", "/api/vpn\tGET\n/api/zzz/two\tGET\n"))
+        run(g, "--write")
+        sh("git", "add", "-A")
+        sh("git", "commit", "-qm", "two")
+        m = subprocess.run(["git", "merge", "-q", "--no-edit", "one"], cwd=g, capture_output=True, text=True)
+        merged = m.returncode == 0
+        print(("ok   " if merged else "FAIL ") + "8a two branches adding one feature each merge without a conflict\n" + ("" if merged else m.stdout + m.stderr))
+        if not merged:
+            failures.append("8a")
+        else:
+            r = run(g)
+            ok = r.returncode == 0
+            print(("ok   " if ok else "FAIL ") + "8b the merged tree is green (no shared count file to fix)\n" + ("" if ok else r.stdout + r.stderr))
+            if not ok:
+                failures.append("8b")
+    print("FAILED: " + ", ".join(failures) if failures else "all cases behave")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

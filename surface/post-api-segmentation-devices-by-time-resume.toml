@@ -1,0 +1,7 @@
+feature = "post-api-segmentation-devices-by-time-resume"
+text = ""
+api = ["POST /api/segmentation/devices/:id/time/resume"]
+page = []
+command = []
+privilege = "segmentation"
+status = "api-only"

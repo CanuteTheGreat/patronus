@@ -1,0 +1,7 @@
+feature = "delete-api-dhcp-pools-by"
+text = "Delete an IPv4 pool"
+api = ["DELETE /api/dhcp/pools/:id"]
+page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
+command = ["dhcp pool delete"]
+privilege = "services"
+status = "both"

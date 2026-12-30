@@ -1,0 +1,7 @@
+feature = "svc-guest"
+text = "Close the timed access now"
+api = ["GET /api/svc/guest", "PUT /api/svc/guest", "POST /api/svc/guest/:coll", "DELETE /api/svc/guest/:coll/:id", "PUT /api/svc/guest/:coll/:id", "POST /api/svc/guest/action/:name"]
+page = ["templates/svc.html", "ui2/js/net-svc.js", "ui2/js/vpn-other.js"]
+command = ["guest close", "guest disable", "guest enable", "guest new-password", "guest open", "guest set", "guest show", "guest status", "guest voucher", "guest voucher-delete", "guest vouchers"]
+privilege = "services"
+status = "both"

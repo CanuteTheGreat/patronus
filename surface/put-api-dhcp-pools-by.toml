@@ -1,0 +1,8 @@
+feature = "put-api-dhcp-pools-by"
+text = ""
+api = ["PUT /api/dhcp/pools/:id"]
+page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P1"

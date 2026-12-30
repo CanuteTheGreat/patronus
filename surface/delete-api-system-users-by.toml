@@ -1,0 +1,7 @@
+feature = "delete-api-system-users-by"
+text = "Delete a web UI account"
+api = ["DELETE /api/system/users/:id"]
+page = ["templates/system.html", "ui2/js/sys-access.js"]
+command = ["users delete"]
+privilege = "system"
+status = "both"

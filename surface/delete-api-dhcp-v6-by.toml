@@ -1,0 +1,8 @@
+feature = "delete-api-dhcp-v6-by"
+text = ""
+api = ["DELETE /api/dhcp/v6/:id"]
+page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P1"

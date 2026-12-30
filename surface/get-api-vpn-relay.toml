@@ -1,0 +1,7 @@
+feature = "get-api-vpn-relay"
+text = "Show the relay settings"
+api = ["GET /api/vpn/relay"]
+page = ["templates/vpn.html", "ui2/js/vpn-relay.js"]
+command = ["relay show", "relay status"]
+privilege = "vpn"
+status = "both"

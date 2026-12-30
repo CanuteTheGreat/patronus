@@ -1,0 +1,8 @@
+feature = "post-api-system-firmware-feed-download"
+text = ""
+api = ["POST /api/system/firmware/feed/download"]
+page = ["templates/system.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P3"

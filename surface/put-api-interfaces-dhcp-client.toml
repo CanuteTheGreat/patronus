@@ -1,0 +1,8 @@
+feature = "put-api-interfaces-dhcp-client"
+text = ""
+api = ["PUT /api/interfaces/dhcp-client"]
+page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
+command = []
+privilege = "interfaces"
+status = "page-only"
+priority = "P1"

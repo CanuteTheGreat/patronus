@@ -1,0 +1,9 @@
+feature = "cmd-gitops-watch"
+text = "Apply every new commit of the repository"
+api = []
+page = []
+command = ["gitops watch"]
+privilege = ""
+status = "none-needed"
+reason = "run by the init system or a helper program, not typed by a person"
+review_by = "2027-06-30"

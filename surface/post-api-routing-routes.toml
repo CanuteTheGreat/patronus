@@ -1,0 +1,7 @@
+feature = "post-api-routing-routes"
+text = "Add a static route"
+api = ["POST /api/routing/routes"]
+page = ["templates/routing.html", "ui2/js/net-routing.js"]
+command = ["route add"]
+privilege = "routing"
+status = "both"

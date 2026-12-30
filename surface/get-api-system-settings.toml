@@ -1,0 +1,8 @@
+feature = "get-api-system-settings"
+text = ""
+api = ["GET /api/system/settings"]
+page = ["ui2/js/sys-access.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

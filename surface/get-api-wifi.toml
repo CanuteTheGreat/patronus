@@ -1,0 +1,7 @@
+feature = "get-api-wifi"
+text = "Show the settings and the state of the radios"
+api = ["GET /api/wifi"]
+page = ["templates/widgets/ap-uplink.html", "templates/wifi.html", "ui2/js/net-wifi.js"]
+command = ["wifi ap show", "wifi ap plan", "wifi ap export", "wifi channel status"]
+privilege = "system"
+status = "both"

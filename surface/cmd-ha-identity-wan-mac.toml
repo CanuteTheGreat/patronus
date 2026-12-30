@@ -1,0 +1,9 @@
+feature = "cmd-ha-identity-wan-mac"
+text = "Give the WAN port the MAC address its role needs"
+api = []
+page = []
+command = ["ha identity wan-mac"]
+privilege = ""
+status = "none-needed"
+reason = "run by the init system or a helper program, not typed by a person"
+review_by = "2027-06-30"

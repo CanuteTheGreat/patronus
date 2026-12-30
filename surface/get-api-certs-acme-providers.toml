@@ -1,0 +1,8 @@
+feature = "get-api-certs-acme-providers"
+text = ""
+api = ["GET /api/certs/acme/providers"]
+page = ["templates/certificates.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

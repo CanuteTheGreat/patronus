@@ -1,0 +1,7 @@
+feature = "get-api-firewall-nat-outbound"
+text = "Show the outbound NAT mode and the ports it covers"
+api = ["GET /api/firewall/nat/outbound"]
+page = ["templates/firewall.html", "ui2/js/fw-nat.js"]
+command = ["firewall nat outbound show"]
+privilege = "firewall"
+status = "both"

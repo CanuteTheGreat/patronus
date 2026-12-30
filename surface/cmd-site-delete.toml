@@ -1,0 +1,9 @@
+feature = "cmd-site-delete"
+text = "Removed: use the SD-WAN dashboard Sites page"
+api = []
+page = []
+command = ["site delete"]
+privilege = ""
+status = "none-needed"
+reason = "removed command that only says so"
+review_by = "2027-06-30"

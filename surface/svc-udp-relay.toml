@@ -1,0 +1,7 @@
+feature = "svc-udp-relay"
+text = "Show the settings the relay would use"
+api = ["GET /api/svc/udp-relay", "PUT /api/svc/udp-relay", "POST /api/svc/udp-relay/:coll", "DELETE /api/svc/udp-relay/:coll/:id", "PUT /api/svc/udp-relay/:coll/:id", "POST /api/svc/udp-relay/action/:name"]
+page = ["templates/svc.html", "ui2/js/net-svc.js", "ui2/js/vpn-other.js"]
+command = ["udp-relay show"]
+privilege = "services"
+status = "both"

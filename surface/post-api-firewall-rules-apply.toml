@@ -1,0 +1,7 @@
+feature = "post-api-firewall-rules-apply"
+text = "Load every stored filter and NAT rule"
+api = ["POST /api/firewall/rules/apply"]
+page = ["ui2/js/fw-settings.js"]
+command = ["firewall apply"]
+privilege = "firewall"
+status = "both"

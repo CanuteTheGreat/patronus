@@ -1,0 +1,7 @@
+feature = "get-api-ha-sync-history"
+text = ""
+api = ["GET /api/ha/sync/history"]
+page = []
+command = []
+privilege = "ha"
+status = "api-only"

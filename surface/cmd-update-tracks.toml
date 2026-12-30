@@ -1,0 +1,8 @@
+feature = "cmd-update-tracks"
+text = "List the tracks this router can follow"
+api = []
+page = []
+command = ["update tracks"]
+privilege = ""
+status = "cli-only"
+priority = "P2"

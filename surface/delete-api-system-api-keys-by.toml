@@ -1,0 +1,7 @@
+feature = "delete-api-system-api-keys-by"
+text = "Revoke an API key"
+api = ["DELETE /api/system/api-keys/:id"]
+page = ["templates/system.html", "ui2/js/sys-access.js"]
+command = ["api-key revoke"]
+privilege = "system"
+status = "both"

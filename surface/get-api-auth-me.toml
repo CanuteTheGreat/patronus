@@ -1,0 +1,9 @@
+feature = "get-api-auth-me"
+text = ""
+api = ["GET /api/auth/me"]
+page = ["templates/base.html", "templates/login.html", "ui2/js/login.js", "ui2/js/sys-access.js", "ui2/js/sys-general.js", "ui2/js/sys-logs.js", "ui2/js/sys-packages.js", "ui2/js/sys-power.js"]
+command = []
+privilege = ""
+status = "none-needed"
+reason = "browser sign-in, first-run and display settings: nothing to type; recovery on the box is `users reset-2fa`"
+review_by = "2027-06-30"

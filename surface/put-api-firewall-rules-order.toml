@@ -1,0 +1,8 @@
+feature = "put-api-firewall-rules-order"
+text = ""
+api = ["PUT /api/firewall/rules/order"]
+page = ["ui2/js/fw-rules.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P1"

@@ -1,0 +1,8 @@
+feature = "post-api-segmentation-time-assign"
+text = ""
+api = ["POST /api/segmentation/time/assign"]
+page = ["templates/seg_time.html", "ui2/js/dev-list.js", "ui2/js/dev-time.js"]
+command = []
+privilege = "segmentation"
+status = "page-only"
+priority = "P2"

@@ -1,0 +1,9 @@
+feature = "cmd-ha-fence-notify-script"
+text = "Print the keepalived notify script"
+api = []
+page = []
+command = ["ha fence notify-script"]
+privilege = ""
+status = "none-needed"
+reason = "run by the init system or a helper program, not typed by a person"
+review_by = "2027-06-30"

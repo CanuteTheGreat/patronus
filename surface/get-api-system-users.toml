@@ -1,0 +1,7 @@
+feature = "get-api-system-users"
+text = "List the web UI accounts"
+api = ["GET /api/system/users"]
+page = ["templates/system.html", "ui2/js/sys-access.js"]
+command = ["users list"]
+privilege = "system"
+status = "both"

@@ -1,0 +1,8 @@
+feature = "post-api-system-diag"
+text = ""
+api = ["POST /api/system/diag"]
+page = ["templates/diagnostics.html", "ui2/js/sys-diag.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P3"

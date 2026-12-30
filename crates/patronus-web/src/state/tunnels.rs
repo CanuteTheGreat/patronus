@@ -193,39 +193,15 @@ impl TunnelsManager {
             }
         }
         let _g = self.edit.lock().await;
-        self.store
-            .snapshot("web", &format!("before {what}"))
-            .await
-            .map_err(e)?;
-        let snap = patronus_network::vpn::snapshot_tables(&self.store)
-            .await
-            .map_err(e)?;
-        let out = f(self.store.clone()).await.map_err(e)?;
-        let mut res = applier.apply(&self.store).await.map(|_| ());
-        if res.is_ok() {
-            res = self.firewall.apply(&self.store).await.map(|_| ());
-        }
-        match res {
-            Ok(()) => {
-                let _ = self
-                    .store
-                    .audit("web", "update", "vpn", Some(what), &Value::Null)
-                    .await;
-                Ok(out)
-            }
-            Err(err) => {
-                if let Err(re) = patronus_network::vpn::restore_tables(&self.store, &snap).await {
-                    tracing::error!("could not undo {what} after a failed apply: {re}");
-                }
-                if let Err(re) = applier.apply(&self.store).await {
-                    tracing::warn!("re-applying the previous VPN config: {re}");
-                }
-                if let Err(re) = self.firewall.apply(&self.store).await {
-                    tracing::warn!("re-applying the previous firewall: {re}");
-                }
-                Err(anyhow::anyhow!("{err}"))
-            }
-        }
+        patronus_network::vpn::change(
+            &self.store,
+            applier.as_ref(),
+            self.firewall.as_ref(),
+            "web",
+            what,
+            f,
+        )
+        .await
     }
 
     /// Re-run one VPN subsystem from the store.

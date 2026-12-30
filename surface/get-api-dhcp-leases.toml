@@ -1,0 +1,7 @@
+feature = "get-api-dhcp-leases"
+text = "List the current leases"
+api = ["GET /api/dhcp/leases"]
+page = ["ui2/js/net-dhcp.js", "ui2/js/net-interfaces.js"]
+command = ["dhcp leases"]
+privilege = "services"
+status = "both"

@@ -1,0 +1,9 @@
+feature = "get-api-events-kinds"
+text = ""
+api = ["GET /api/events/kinds"]
+page = []
+command = []
+privilege = "dashboard"
+status = "none-needed"
+reason = "live event feed of the page"
+review_by = "2027-06-30"

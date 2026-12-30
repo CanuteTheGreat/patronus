@@ -1,0 +1,7 @@
+feature = "delete-api-interfaces-bridges-by"
+text = ""
+api = ["DELETE /api/interfaces/bridges/:name"]
+page = []
+command = []
+privilege = "interfaces"
+status = "api-only"

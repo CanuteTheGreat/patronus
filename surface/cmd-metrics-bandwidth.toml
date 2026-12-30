@@ -1,0 +1,8 @@
+feature = "cmd-metrics-bandwidth"
+text = "Show the speed on each interface right now"
+api = []
+page = []
+command = ["metrics bandwidth"]
+privilege = ""
+status = "cli-only"
+priority = "P3"

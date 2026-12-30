@@ -1,0 +1,7 @@
+feature = "delete-api-interfaces-by-pin"
+text = "Drop the pin of a name"
+api = ["DELETE /api/interfaces/:name/pin"]
+page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
+command = ["nic-identity unpin"]
+privilege = "interfaces"
+status = "both"

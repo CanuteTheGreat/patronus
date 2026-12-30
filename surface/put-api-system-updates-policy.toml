@@ -1,0 +1,7 @@
+feature = "put-api-system-updates-policy"
+text = ""
+api = ["PUT /api/system/updates/policy"]
+page = []
+command = []
+privilege = "system"
+status = "api-only"

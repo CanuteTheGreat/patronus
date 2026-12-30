@@ -1,0 +1,8 @@
+feature = "cmd-update-auto-health"
+text = "Measure WAN, DNS, DHCP, firewall, VPN and web UI"
+api = []
+page = []
+command = ["update auto health"]
+privilege = ""
+status = "cli-only"
+priority = "P3"

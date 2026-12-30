@@ -1,0 +1,7 @@
+feature = "put-api-routing-default"
+text = "Choose the default gateway"
+api = ["PUT /api/routing/default"]
+page = ["templates/routing.html", "ui2/js/net-gateways.js"]
+command = ["gateway default set"]
+privilege = "routing"
+status = "both"

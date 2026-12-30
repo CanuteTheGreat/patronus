@@ -1,0 +1,8 @@
+feature = "get-api-firewall-logs"
+text = ""
+api = ["GET /api/firewall/logs"]
+page = ["templates/firewall.html", "ui2/js/fw-log.js", "ui2/js/fw-settings.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P3"

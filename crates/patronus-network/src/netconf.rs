@@ -26,6 +26,12 @@ fn invalid(msg: impl std::fmt::Display) -> Error {
     Error::Config(format!("Invalid {msg}"))
 }
 
+/// The IPv4 modes a person can pick (`V4Mode::parse` accepts exactly these; the web page and
+/// `patronus interface set` offer them).
+pub const V4_MODES: &[&str] = &["unmanaged", "none", "static", "dhcp"];
+/// The IPv6 modes a person can pick (`V6Mode::parse` accepts these, and `dhcpv6` for `dhcp6`).
+pub const V6_MODES: &[&str] = &["unmanaged", "none", "static", "slaac", "dhcp6"];
+
 /// IPv4 configuration of an interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -1330,6 +1336,17 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_listed_modes_are_exactly_the_ones_parse_accepts() {
+        for m in super::V4_MODES {
+            assert_eq!(super::V4Mode::parse(m).unwrap().as_str(), *m);
+        }
+        for m in super::V6_MODES {
+            assert_eq!(super::V6Mode::parse(m).unwrap().as_str(), *m);
+        }
+        assert!(super::V4Mode::parse("bogus").is_err());
+        assert!(super::V6Mode::parse("bogus").is_err());
+    }
     use super::*;
 
     fn existing() -> Vec<String> {

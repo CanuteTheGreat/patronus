@@ -1,0 +1,7 @@
+feature = "post-api-system-updates-apply"
+text = "Install the updates now"
+api = ["POST /api/system/updates/apply"]
+page = ["ui2/js/sys-updates.js"]
+command = ["update apply"]
+privilege = "system"
+status = "both"

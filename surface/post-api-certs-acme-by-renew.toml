@@ -1,0 +1,8 @@
+feature = "post-api-certs-acme-by-renew"
+text = ""
+api = ["POST /api/certs/acme/:id/renew"]
+page = ["templates/certificates.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

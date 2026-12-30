@@ -1,0 +1,7 @@
+feature = "get-api-system-api-keys"
+text = "List the API keys"
+api = ["GET /api/system/api-keys"]
+page = ["templates/system.html", "ui2/js/sys-access.js"]
+command = ["api-key list"]
+privilege = "system"
+status = "both"

@@ -1,0 +1,7 @@
+feature = "get-api-system-updates-channel"
+text = "Show or set the update channel and mirror"
+api = ["GET /api/system/updates/channel"]
+page = ["templates/system.html", "ui2/js/sys-updates.js"]
+command = ["update channel"]
+privilege = "system"
+status = "both"

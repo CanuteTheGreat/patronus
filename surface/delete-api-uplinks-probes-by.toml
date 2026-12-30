@@ -1,0 +1,8 @@
+feature = "delete-api-uplinks-probes-by"
+text = ""
+api = ["DELETE /api/uplinks/probes/:id"]
+page = ["templates/insights.html", "ui2/js/trf-uplink.js"]
+command = []
+privilege = "routing"
+status = "page-only"
+priority = "P3"

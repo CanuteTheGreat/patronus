@@ -1,0 +1,9 @@
+feature = "get-api-insights-timeline"
+text = ""
+api = ["GET /api/insights/timeline"]
+page = ["ui2/js/trf-main.js"]
+command = []
+privilege = "dashboard"
+status = "none-needed"
+reason = "charts and per-device history: a picture for people"
+review_by = "2027-06-30"

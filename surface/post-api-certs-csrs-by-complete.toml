@@ -1,0 +1,8 @@
+feature = "post-api-certs-csrs-by-complete"
+text = ""
+api = ["POST /api/certs/csrs/:id/complete"]
+page = ["templates/certificates.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

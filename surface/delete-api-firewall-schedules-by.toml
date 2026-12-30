@@ -1,0 +1,8 @@
+feature = "delete-api-firewall-schedules-by"
+text = ""
+api = ["DELETE /api/firewall/schedules/:name"]
+page = ["ui2/js/fw-lists.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P2"

@@ -1,0 +1,7 @@
+feature = "delete-api-certs-certs-by"
+text = ""
+api = ["DELETE /api/certs/certs/:id"]
+page = []
+command = []
+privilege = "system"
+status = "api-only"

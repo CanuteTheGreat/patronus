@@ -1,0 +1,7 @@
+feature = "put-api-dns-filter-settings"
+text = ""
+api = ["PUT /api/dns-filter/settings"]
+page = []
+command = []
+privilege = "system"
+status = "api-only"

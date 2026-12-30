@@ -1,0 +1,7 @@
+feature = "get-api-system-general"
+text = "Show the host name, DNS domain and time zone"
+api = ["GET /api/system/general"]
+page = ["templates/setup.html", "templates/system.html", "ui2/js/sys-general.js"]
+command = ["host show"]
+privilege = "system"
+status = "both"

@@ -1,0 +1,9 @@
+feature = "delete-api-v1-dashboard-layout"
+text = ""
+api = ["DELETE /api/v1/dashboard/layout"]
+page = ["templates/dashboard.html"]
+command = []
+privilege = "dashboard"
+status = "none-needed"
+reason = "live dashboard and its layout: a picture for people, no use in a shell"
+review_by = "2027-06-30"

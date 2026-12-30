@@ -103,7 +103,7 @@ pub async fn create_user(
     let Some(role) = UserRole::parse(&req.role) else {
         return error(
             StatusCode::BAD_REQUEST,
-            format!("Invalid role {:?}: admin, operator or readonly", req.role),
+            UserRole::parse_checked(&req.role).unwrap_err().to_string(),
         );
     };
     match state

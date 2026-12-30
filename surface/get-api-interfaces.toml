@@ -1,0 +1,7 @@
+feature = "get-api-interfaces"
+text = "Show the network ports with role, state and addresses"
+api = ["GET /api/interfaces"]
+page = ["templates/interfaces.html", "ui2/js/net-dhcp.js", "ui2/js/net-gateways.js", "ui2/js/net-interfaces.js", "ui2/js/net-ntp.js", "ui2/js/net-qos.js", "ui2/js/net-routing.js", "ui2/js/sys-diag.js"]
+command = ["interface list"]
+privilege = "interfaces"
+status = "both"

@@ -1,0 +1,8 @@
+feature = "post-api-certs-sign"
+text = ""
+api = ["POST /api/certs/sign"]
+page = ["templates/certificates.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

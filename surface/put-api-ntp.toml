@@ -1,0 +1,8 @@
+feature = "put-api-ntp"
+text = ""
+api = ["PUT /api/ntp"]
+page = ["templates/ntp.html", "ui2/js/net-ntp.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P2"

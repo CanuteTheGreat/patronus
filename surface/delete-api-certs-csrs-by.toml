@@ -1,0 +1,7 @@
+feature = "delete-api-certs-csrs-by"
+text = ""
+api = ["DELETE /api/certs/csrs/:id"]
+page = []
+command = []
+privilege = "system"
+status = "api-only"

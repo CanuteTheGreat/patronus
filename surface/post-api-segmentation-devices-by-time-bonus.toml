@@ -1,0 +1,8 @@
+feature = "post-api-segmentation-devices-by-time-bonus"
+text = ""
+api = ["POST /api/segmentation/devices/:id/time/bonus"]
+page = ["ui2/js/dev-list.js", "ui2/js/dev-time.js"]
+command = []
+privilege = "segmentation"
+status = "page-only"
+priority = "P2"

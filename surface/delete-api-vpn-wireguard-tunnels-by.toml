@@ -1,0 +1,7 @@
+feature = "delete-api-vpn-wireguard-tunnels-by"
+text = "Delete a WireGuard tunnel and its peers"
+api = ["DELETE /api/vpn/wireguard/tunnels/:name"]
+page = ["templates/vpn.html", "ui2/js/vpn-phones.js"]
+command = ["vpn wireguard tunnel delete"]
+privilege = "vpn"
+status = "both"

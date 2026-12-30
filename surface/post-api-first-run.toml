@@ -1,0 +1,9 @@
+feature = "post-api-first-run"
+text = ""
+api = ["POST /api/first-run"]
+page = ["templates/first_run.html", "ui2/js/firstrun.js"]
+command = []
+privilege = "system"
+status = "none-needed"
+reason = "browser sign-in, first-run and display settings: nothing to type; recovery on the box is `users reset-2fa`"
+review_by = "2027-06-30"

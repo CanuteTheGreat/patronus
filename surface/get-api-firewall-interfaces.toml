@@ -1,0 +1,8 @@
+feature = "get-api-firewall-interfaces"
+text = ""
+api = ["GET /api/firewall/interfaces"]
+page = ["ui2/js/fw-nat.js", "ui2/js/fw-rules.js", "ui2/js/fw-settings.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P2"

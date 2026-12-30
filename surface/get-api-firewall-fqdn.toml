@@ -1,0 +1,7 @@
+feature = "get-api-firewall-fqdn"
+text = ""
+api = ["GET /api/firewall/fqdn"]
+page = []
+command = []
+privilege = "firewall"
+status = "api-only"

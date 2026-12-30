@@ -1,0 +1,7 @@
+feature = "delete-api-routing-routes-by"
+text = "Delete a static route"
+api = ["DELETE /api/routing/routes/:id"]
+page = ["templates/routing.html", "ui2/js/net-routing.js"]
+command = ["route delete"]
+privilege = "routing"
+status = "both"

@@ -1,0 +1,8 @@
+feature = "put-api-dns-settings"
+text = ""
+api = ["PUT /api/dns/settings"]
+page = ["templates/dns.html", "ui2/js/net-dns.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P2"

@@ -1,0 +1,9 @@
+feature = "cmd-config-validate"
+text = "Check that a file would import (writes nothing)"
+api = []
+page = []
+command = ["config validate"]
+privilege = ""
+status = "none-needed"
+reason = "check of a file before importing: scripting helper"
+review_by = "2027-06-30"

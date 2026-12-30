@@ -1,0 +1,8 @@
+feature = "put-api-device-address"
+text = ""
+api = ["PUT /api/device/address"]
+page = ["templates/device.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

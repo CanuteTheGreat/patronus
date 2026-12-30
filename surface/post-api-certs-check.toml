@@ -1,0 +1,7 @@
+feature = "post-api-certs-check"
+text = "Record expiry warnings now"
+api = ["POST /api/certs/check"]
+page = ["templates/certificates.html"]
+command = ["cert check"]
+privilege = "system"
+status = "both"

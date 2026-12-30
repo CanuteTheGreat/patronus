@@ -1,0 +1,9 @@
+feature = "cmd-ha-fence-wan-quiet"
+text = "Listen on the WAN; exit 0 when the master is quiet"
+api = []
+page = []
+command = ["ha fence wan-quiet"]
+privilege = ""
+status = "none-needed"
+reason = "run by the init system or a helper program, not typed by a person"
+review_by = "2027-06-30"

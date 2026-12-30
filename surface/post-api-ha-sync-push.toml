@@ -1,0 +1,7 @@
+feature = "post-api-ha-sync-push"
+text = "Push the configuration to the peer once now"
+api = ["POST /api/ha/sync/push"]
+page = ["templates/ha.html", "ui2/js/sys-ha.js"]
+command = ["ha sync push-now"]
+privilege = "ha"
+status = "both"

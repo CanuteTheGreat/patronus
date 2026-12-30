@@ -1,0 +1,8 @@
+feature = "delete-api-routing-groups-by"
+text = ""
+api = ["DELETE /api/routing/groups/:name"]
+page = ["templates/routing.html", "ui2/js/net-gateways.js"]
+command = []
+privilege = "routing"
+status = "page-only"
+priority = "P1"

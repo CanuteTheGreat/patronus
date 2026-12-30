@@ -1,0 +1,9 @@
+feature = "get-api-v1-ui-overview"
+text = ""
+api = ["GET /api/v1/ui/overview"]
+page = ["ui2/js/overview.js", "ui2/js/trf-live.js", "ui2/js/trf-settings.js"]
+command = []
+privilege = "system"
+status = "none-needed"
+reason = "helper of the web UI that combines other routes for one screen; the same data has its own feature"
+review_by = "2027-06-30"

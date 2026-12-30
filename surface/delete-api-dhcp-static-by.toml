@@ -1,0 +1,7 @@
+feature = "delete-api-dhcp-static-by"
+text = "Delete a static mapping"
+api = ["DELETE /api/dhcp/static/:id"]
+page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
+command = ["dhcp static delete"]
+privilege = "services"
+status = "both"

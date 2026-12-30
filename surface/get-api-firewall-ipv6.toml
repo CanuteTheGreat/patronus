@@ -1,0 +1,7 @@
+feature = "get-api-firewall-ipv6"
+text = ""
+api = ["GET /api/firewall/ipv6"]
+page = []
+command = []
+privilege = "firewall"
+status = "api-only"

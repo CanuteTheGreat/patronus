@@ -1,0 +1,7 @@
+feature = "get-api-segmentation-status"
+text = ""
+api = ["GET /api/segmentation/status"]
+page = []
+command = []
+privilege = "segmentation"
+status = "api-only"

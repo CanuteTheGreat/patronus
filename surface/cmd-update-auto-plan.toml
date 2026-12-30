@@ -1,0 +1,8 @@
+feature = "cmd-update-auto-plan"
+text = "Show what an automatic update would do now"
+api = []
+page = []
+command = ["update auto plan"]
+privilege = ""
+status = "cli-only"
+priority = "P3"

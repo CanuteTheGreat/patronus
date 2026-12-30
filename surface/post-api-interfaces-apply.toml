@@ -1,0 +1,7 @@
+feature = "post-api-interfaces-apply"
+text = "Apply the stored settings to this router"
+api = ["POST /api/interfaces/apply"]
+page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
+command = ["apply"]
+privilege = "interfaces"
+status = "both"

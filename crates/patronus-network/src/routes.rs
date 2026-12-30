@@ -159,6 +159,17 @@ fn default_down() -> u32 {
 /// Upper bounds of the monitor settings.
 pub const MAX_MONITOR_IPS: usize = 8;
 pub const MAX_MONITOR_INTERVAL: u32 = 3600;
+/// Defaults of a new gateway (the web form and `patronus gateway add` start from these).
+pub const DEFAULT_MONITOR_RELIABILITY: u32 = 1;
+pub const DEFAULT_MONITOR_INTERVAL: u32 = 1;
+pub const DEFAULT_MONITOR_DOWN: u32 = DOWN_AFTER as u32;
+pub const DEFAULT_MONITOR_UP: u32 = 1;
+pub const DEFAULT_LOSS_THRESHOLD: u32 = 20;
+pub const DEFAULT_LATENCY_THRESHOLD: u32 = 500;
+/// Allowed values of a gateway's address family.
+pub const FAMILIES: &[&str] = &["inet", "inet6"];
+/// What the default gateway is set to for "no choice, let Patronus pick" (an empty name).
+pub const AUTOMATIC: &str = "automatic";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Gateway {
@@ -574,32 +585,34 @@ impl GatewayInput {
             return Err(invalid(format!("monitor IPs (at most {MAX_MONITOR_IPS})")));
         }
         let n_targets = monitor_ips.len() + usize::from(monitor_ip.is_some());
-        let monitor_reliability = self.monitor_reliability.unwrap_or(1);
+        let monitor_reliability = self
+            .monitor_reliability
+            .unwrap_or(DEFAULT_MONITOR_RELIABILITY);
         if monitor_reliability == 0 || (n_targets > 0 && monitor_reliability as usize > n_targets) {
             return Err(invalid(format!(
                 "reliability {monitor_reliability} (1-{}: how many monitor IPs must answer)",
                 n_targets.max(1)
             )));
         }
-        let monitor_interval = self.monitor_interval.unwrap_or(1);
+        let monitor_interval = self.monitor_interval.unwrap_or(DEFAULT_MONITOR_INTERVAL);
         if !(1..=MAX_MONITOR_INTERVAL).contains(&monitor_interval) {
             return Err(invalid(format!(
                 "monitor interval (1-{MAX_MONITOR_INTERVAL} seconds)"
             )));
         }
-        let monitor_down = self.monitor_down.unwrap_or(DOWN_AFTER as u32);
+        let monitor_down = self.monitor_down.unwrap_or(DEFAULT_MONITOR_DOWN);
         if !(1..=WINDOW as u32).contains(&monitor_down) {
             return Err(invalid(format!("down count (1-{WINDOW} failed rounds)")));
         }
-        let monitor_up = self.monitor_up.unwrap_or(1);
+        let monitor_up = self.monitor_up.unwrap_or(DEFAULT_MONITOR_UP);
         if !(1..=WINDOW as u32).contains(&monitor_up) {
             return Err(invalid(format!("up count (1-{WINDOW} good rounds)")));
         }
-        let loss_threshold = self.loss_threshold.unwrap_or(20);
+        let loss_threshold = self.loss_threshold.unwrap_or(DEFAULT_LOSS_THRESHOLD);
         if !(1..=100).contains(&loss_threshold) {
             return Err(invalid("loss threshold (1-100 %)"));
         }
-        let latency_threshold = self.latency_threshold.unwrap_or(500);
+        let latency_threshold = self.latency_threshold.unwrap_or(DEFAULT_LATENCY_THRESHOLD);
         if !(1..=60_000).contains(&latency_threshold) {
             return Err(invalid("latency threshold (1-60000 ms)"));
         }

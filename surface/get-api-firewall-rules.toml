@@ -1,0 +1,7 @@
+feature = "get-api-firewall-rules"
+text = "Show the firewall rules in the order they are checked"
+api = ["GET /api/firewall/rules"]
+page = ["templates/firewall.html", "ui2/js/fw-lists.js", "ui2/js/fw-log.js", "ui2/js/fw-rules.js", "ui2/js/fw-settings.js", "ui2/js/net-interfaces.js"]
+command = ["firewall rule list"]
+privilege = "firewall"
+status = "both"

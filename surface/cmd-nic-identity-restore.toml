@@ -1,0 +1,8 @@
+feature = "cmd-nic-identity-restore"
+text = "Give pinned cards their names back"
+api = []
+page = []
+command = ["nic-identity restore"]
+privilege = ""
+status = "cli-only"
+priority = "P2"

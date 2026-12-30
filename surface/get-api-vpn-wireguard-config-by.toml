@@ -1,0 +1,7 @@
+feature = "get-api-vpn-wireguard-config-by"
+text = "Show the client config of a WireGuard peer"
+api = ["GET /api/vpn/wireguard/config/:id"]
+page = ["templates/vpn.html"]
+command = ["vpn wireguard config show"]
+privilege = "vpn"
+status = "both"

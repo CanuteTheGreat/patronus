@@ -1,0 +1,7 @@
+feature = "get-api-certs-cas-by-crl-pem"
+text = "Print the revocation list of an authority"
+api = ["GET /api/certs/cas/:id/crl.pem"]
+page = ["templates/certificates.html"]
+command = ["cert crl"]
+privilege = "system"
+status = "both"

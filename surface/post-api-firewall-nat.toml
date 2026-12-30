@@ -1,0 +1,7 @@
+feature = "post-api-firewall-nat"
+text = "Add a port forward or a NAT rule"
+api = ["POST /api/firewall/nat"]
+page = ["templates/firewall.html", "ui2/js/fw-nat.js"]
+command = ["firewall nat add"]
+privilege = "firewall"
+status = "both"

@@ -1,0 +1,7 @@
+feature = "put-api-firewall-ipv6"
+text = ""
+api = ["PUT /api/firewall/ipv6"]
+page = []
+command = []
+privilege = "firewall"
+status = "api-only"

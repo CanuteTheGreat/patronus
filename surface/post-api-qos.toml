@@ -1,0 +1,8 @@
+feature = "post-api-qos"
+text = ""
+api = ["POST /api/qos"]
+page = ["templates/qos.html", "ui2/js/net-qos.js"]
+command = []
+privilege = "qos"
+status = "page-only"
+priority = "P2"

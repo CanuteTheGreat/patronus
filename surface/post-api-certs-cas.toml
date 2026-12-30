@@ -1,0 +1,7 @@
+feature = "post-api-certs-cas"
+text = "Create a certificate authority"
+api = ["POST /api/certs/cas"]
+page = ["templates/certificates.html"]
+command = ["cert ca-create"]
+privilege = "system"
+status = "both"

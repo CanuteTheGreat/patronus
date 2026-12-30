@@ -1,0 +1,7 @@
+feature = "get-api-routing"
+text = "List the static routes"
+api = ["GET /api/routing"]
+page = ["ui2/js/net-gateways.js", "ui2/js/net-routing.js"]
+command = ["route list", "gateway list", "gateway default show"]
+privilege = "routing"
+status = "both"

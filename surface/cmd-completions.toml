@@ -1,0 +1,9 @@
+feature = "cmd-completions"
+text = "Print the shell completion script"
+api = []
+page = []
+command = ["completions"]
+privilege = ""
+status = "none-needed"
+reason = "shell completion script: only a shell has a use for it"
+review_by = "2027-06-30"

@@ -1,0 +1,8 @@
+feature = "cmd-config-deploy"
+text = "Put an exported configuration into force"
+api = []
+page = []
+command = ["config deploy"]
+privilege = ""
+status = "cli-only"
+priority = "P2"

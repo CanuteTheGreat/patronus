@@ -1,0 +1,7 @@
+feature = "post-api-routing-apply"
+text = "Apply the stored settings to this router"
+api = ["POST /api/routing/apply"]
+page = ["templates/routing.html", "ui2/js/net-gateways.js", "ui2/js/net-routing.js"]
+command = ["apply"]
+privilege = "routing"
+status = "both"

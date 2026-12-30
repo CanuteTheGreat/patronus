@@ -1,0 +1,7 @@
+feature = "post-api-vpn-wireguard-peers"
+text = "Add a WireGuard peer"
+api = ["POST /api/vpn/wireguard/peers"]
+page = ["templates/vpn.html"]
+command = ["vpn wireguard peer add"]
+privilege = "vpn"
+status = "both"

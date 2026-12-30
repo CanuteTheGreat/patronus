@@ -1,0 +1,7 @@
+feature = "delete-api-dns-by-by"
+text = ""
+api = ["DELETE /api/dns/:table/:id"]
+page = []
+command = []
+privilege = "services"
+status = "api-only"

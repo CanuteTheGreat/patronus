@@ -14,16 +14,21 @@
 //! that socket exists; otherwise (root, or the container image) in-process.
 
 use patronus_config::{Applier, ConfigStore};
-use patronus_network::lan;
+use patronus_network::lan_ops::LanOps;
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::sync::Arc;
-use tokio::sync::Mutex;
 
 pub struct LanManager {
-    pub(super) store: Arc<ConfigStore>,
-    appliers: BTreeMap<&'static str, Arc<dyn Applier>>,
-    pub(super) edit: Mutex<()>,
+    ops: LanOps,
+}
+
+/// The change step (begin / commit / status / reapply and the DHCP
+/// changes) is shared with the command line: `patronus_network::lan_ops`.
+impl std::ops::Deref for LanManager {
+    type Target = LanOps;
+    fn deref(&self) -> &LanOps {
+        &self.ops
+    }
 }
 
 fn e(e: patronus_core::Error) -> anyhow::Error {
@@ -33,118 +38,24 @@ fn e(e: patronus_core::Error) -> anyhow::Error {
 impl LanManager {
     /// Real appliers: through `patronus applyd` when it runs, else local.
     pub fn new(store: Arc<ConfigStore>) -> Self {
-        let v = lan::appliers()
-            .into_iter()
-            .map(patronus_network::applyd::RemoteApplier::wrap)
-            .collect();
-        Self::with_appliers(store, v)
+        Self {
+            ops: LanOps::new(store, "web"),
+        }
     }
 
     /// Also drive the firewall after changes that need firewall rules
     /// (IGMP proxy, NAT64, L2TP, inline IDS, dynamic routing, HA): the
     /// state's firewall applier is registered as `firewall`.
     pub fn with_firewall(mut self, fw: Arc<dyn Applier>) -> Self {
-        self.appliers.insert("firewall", fw);
+        self.ops = self.ops.with_firewall(fw);
         self
     }
 
     /// Custom appliers (tests).
     pub fn with_appliers(store: Arc<ConfigStore>, v: Vec<Arc<dyn Applier>>) -> Self {
         Self {
-            store,
-            appliers: v.into_iter().map(|a| (a.name(), a)).collect(),
-            edit: Mutex::new(()),
+            ops: LanOps::with_appliers(store, v, "web"),
         }
-    }
-
-    pub fn store(&self) -> &ConfigStore {
-        &self.store
-    }
-
-    /// Live status of one subsystem (`dhcp`, `dns`, `ntp`, `ddns`).
-    pub async fn status(&self, name: &str) -> anyhow::Result<Value> {
-        match self.appliers.get(name) {
-            Some(a) => a.status(&self.store).await.map_err(e),
-            None => Ok(Value::Null),
-        }
-    }
-
-    // used by every LAN page; dead only in a build without any of them
-    #[cfg_attr(
-        not(any(
-            feature = "dhcp",
-            feature = "dns",
-            feature = "ntp",
-            feature = "segmentation"
-        )),
-        allow(dead_code)
-    )]
-    pub(super) async fn begin(&self, what: &str) -> anyhow::Result<Value> {
-        self.store
-            .snapshot("web", &format!("before {what}"))
-            .await
-            .map_err(e)?;
-        lan::snapshot_tables(&self.store).await.map_err(e)
-    }
-
-    /// Run `names` after a store write; undo the write on failure.
-    #[cfg_attr(
-        not(any(
-            feature = "dhcp",
-            feature = "dns",
-            feature = "ntp",
-            feature = "segmentation"
-        )),
-        allow(dead_code)
-    )]
-    pub(super) async fn commit(
-        &self,
-        what: &str,
-        snap: Value,
-        names: &[&str],
-    ) -> anyhow::Result<()> {
-        let mut failure = None;
-        for n in names {
-            if let Some(a) = self.appliers.get(n) {
-                if let Err(err) = a.apply(&self.store).await {
-                    failure = Some(format!("{err}"));
-                    break;
-                }
-            }
-        }
-        match failure {
-            None => {
-                let _ = self
-                    .store
-                    .audit("web", "update", "lan", Some(what), &Value::Null)
-                    .await;
-                Ok(())
-            }
-            Some(msg) => {
-                if let Err(re) = lan::restore_tables(&self.store, &snap).await {
-                    tracing::error!("could not undo {what} after a failed apply: {re}");
-                }
-                for n in names {
-                    if let Some(a) = self.appliers.get(n) {
-                        if let Err(re) = a.apply(&self.store).await {
-                            tracing::warn!("re-applying the previous {n} config: {re}");
-                        }
-                    }
-                }
-                Err(anyhow::anyhow!("{msg}"))
-            }
-        }
-    }
-
-    /// Re-apply a subsystem from the store (the "Apply" / "Update now" buttons).
-    pub async fn reapply(&self, name: &str) -> anyhow::Result<Vec<String>> {
-        let _g = self.edit.lock().await;
-        let a = self
-            .appliers
-            .get(name)
-            .ok_or_else(|| anyhow::anyhow!("{name} is not built into this binary"))?;
-        let r = a.apply(&self.store).await.map_err(e)?;
-        Ok(r.applied.into_iter().chain(r.warnings).collect())
     }
 }
 
@@ -404,180 +315,6 @@ impl LanManager {
 }
 
 // ---------------------------------------------------------------------------
-// DHCP
-// ---------------------------------------------------------------------------
-
-#[cfg(feature = "dhcp")]
-mod dhcp_impl {
-    use super::*;
-    use patronus_network::{dhcp, dhcp6, ra};
-
-    impl LanManager {
-        pub async fn dhcp_overview(&self) -> anyhow::Result<Value> {
-            let s = &*self.store;
-            let (backend, ra_backend) = dhcp::backend_settings(s).await.map_err(e)?;
-            Ok(serde_json::json!({
-                "settings": {
-                    "backend": backend,
-                    "ra_backend": ra_backend,
-                },
-                "pools": dhcp::list_pools(s).await.map_err(e)?,
-                "dhcp6": dhcp6::list(s).await.map_err(e)?,
-                "ra": ra::list(s).await.map_err(e)?,
-                "relays": dhcp::list_relays(s).await.map_err(e)?,
-                "status": self.status("dhcp").await?,
-            }))
-        }
-
-        pub async fn set_dhcp_backends(
-            &self,
-            backend: Option<String>,
-            ra_backend: Option<String>,
-        ) -> anyhow::Result<()> {
-            let b = backend
-                .map(|v| dhcp::check_backend_setting(&v, &["auto", "kea", "dnsmasq"]))
-                .transpose()
-                .map_err(e)?;
-            let r = ra_backend
-                .map(|v| dhcp::check_backend_setting(&v, &["auto", "radvd", "dnsmasq"]))
-                .transpose()
-                .map_err(e)?;
-            let _g = self.edit.lock().await;
-            let snap = self.begin("change DHCP backend").await?;
-            if let Some(b) = b {
-                lan::set_setting(&self.store, "dhcp.backend", &b)
-                    .await
-                    .map_err(e)?;
-            }
-            if let Some(r) = r {
-                lan::set_setting(&self.store, "dhcp.ra_backend", &r)
-                    .await
-                    .map_err(e)?;
-            }
-            self.commit("DHCP backend", snap, &["dhcp"]).await
-        }
-
-        pub async fn save_pool(&self, id: Option<i64>, i: dhcp::PoolInput) -> anyhow::Result<i64> {
-            let p = i.validate().map_err(e)?;
-            let _g = self.edit.lock().await;
-            let what = format!("DHCP pool on {}", p.interface);
-            let snap = self.begin(&what).await?;
-            let id = dhcp::upsert_pool(&self.store, id, &p).await.map_err(e)?;
-            // a pool also makes the router that network's resolver and opens DHCP/DNS to it in the firewall
-            self.commit(&what, snap, &["dhcp", "dns", "firewall"])
-                .await?;
-            Ok(id)
-        }
-
-        pub async fn delete_pool(&self, id: i64) -> anyhow::Result<()> {
-            let _g = self.edit.lock().await;
-            let what = format!("delete DHCP pool {id}");
-            let snap = self.begin(&what).await?;
-            dhcp::delete_pool(&self.store, id).await.map_err(e)?;
-            self.commit(&what, snap, &["dhcp", "dns", "firewall"]).await
-        }
-
-        pub async fn add_static(&self, pool_id: i64, i: dhcp::StaticInput) -> anyhow::Result<i64> {
-            let pool = dhcp::get_pool(&self.store, pool_id)
-                .await
-                .map_err(e)?
-                .ok_or_else(|| anyhow::anyhow!("DHCP pool {pool_id} not found"))?;
-            let m = i.validate(&pool).map_err(e)?;
-            let _g = self.edit.lock().await;
-            let what = format!("static mapping {} -> {}", m.mac, m.ip);
-            let snap = self.begin(&what).await?;
-            let id = dhcp::add_static(&self.store, &m).await.map_err(e)?;
-            self.commit(&what, snap, &["dhcp"]).await?;
-            Ok(id)
-        }
-
-        pub async fn save_static(&self, id: i64, i: dhcp::StaticInput) -> anyhow::Result<()> {
-            let pools = dhcp::list_pools(&self.store).await.map_err(e)?;
-            let pool = pools
-                .into_iter()
-                .find(|p| p.static_mappings.iter().any(|m| m.id == id))
-                .ok_or_else(|| anyhow::anyhow!("static mapping {id} not found"))?;
-            let m = i.validate(&pool).map_err(e)?;
-            let _g = self.edit.lock().await;
-            let what = format!("static mapping {} -> {}", m.mac, m.ip);
-            let snap = self.begin(&what).await?;
-            dhcp::update_static(&self.store, id, &m).await.map_err(e)?;
-            self.commit(&what, snap, &["dhcp"]).await
-        }
-
-        pub async fn delete_static(&self, id: i64) -> anyhow::Result<()> {
-            let _g = self.edit.lock().await;
-            let what = format!("delete static mapping {id}");
-            let snap = self.begin(&what).await?;
-            dhcp::delete_static(&self.store, id).await.map_err(e)?;
-            self.commit(&what, snap, &["dhcp"]).await
-        }
-
-        pub async fn save_dhcp6(
-            &self,
-            id: Option<i64>,
-            i: dhcp6::Dhcp6Input,
-        ) -> anyhow::Result<i64> {
-            let p = i.validate().map_err(e)?;
-            let _g = self.edit.lock().await;
-            let what = format!("DHCPv6 pool on {}", p.interface);
-            let snap = self.begin(&what).await?;
-            let id = dhcp6::upsert(&self.store, id, &p).await.map_err(e)?;
-            self.commit(&what, snap, &["dhcp"]).await?;
-            Ok(id)
-        }
-
-        pub async fn delete_dhcp6(&self, id: i64) -> anyhow::Result<()> {
-            let _g = self.edit.lock().await;
-            let what = format!("delete DHCPv6 pool {id}");
-            let snap = self.begin(&what).await?;
-            dhcp6::delete(&self.store, id).await.map_err(e)?;
-            self.commit(&what, snap, &["dhcp"]).await
-        }
-
-        pub async fn save_ra(&self, id: Option<i64>, i: ra::RaInput) -> anyhow::Result<i64> {
-            let r = i.validate().map_err(e)?;
-            let _g = self.edit.lock().await;
-            let what = format!("router advertisements on {}", r.interface);
-            let snap = self.begin(&what).await?;
-            let id = ra::upsert(&self.store, id, &r).await.map_err(e)?;
-            self.commit(&what, snap, &["dhcp"]).await?;
-            Ok(id)
-        }
-
-        pub async fn delete_ra(&self, id: i64) -> anyhow::Result<()> {
-            let _g = self.edit.lock().await;
-            let what = format!("delete RA config {id}");
-            let snap = self.begin(&what).await?;
-            ra::delete(&self.store, id).await.map_err(e)?;
-            self.commit(&what, snap, &["dhcp"]).await
-        }
-
-        pub async fn save_relay(
-            &self,
-            id: Option<i64>,
-            i: dhcp::RelayInput,
-        ) -> anyhow::Result<i64> {
-            let r = i.validate().map_err(e)?;
-            let _g = self.edit.lock().await;
-            let what = format!("DHCP relay on {}", r.interface);
-            let snap = self.begin(&what).await?;
-            let id = dhcp::upsert_relay(&self.store, id, &r).await.map_err(e)?;
-            self.commit(&what, snap, &["dhcp"]).await?;
-            Ok(id)
-        }
-
-        pub async fn delete_relay(&self, id: i64) -> anyhow::Result<()> {
-            let _g = self.edit.lock().await;
-            let what = format!("delete DHCP relay {id}");
-            let snap = self.begin(&what).await?;
-            dhcp::delete_relay(&self.store, id).await.map_err(e)?;
-            self.commit(&what, snap, &["dhcp"]).await
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // DNS + DDNS
 // ---------------------------------------------------------------------------
 
@@ -816,11 +553,13 @@ impl LanManager {
         i: patronus_network::general::GeneralInput,
     ) -> anyhow::Result<()> {
         let _g = self.edit.lock().await;
-        let snap = self.begin("change general setup").await?;
-        patronus_network::general::save_settings(&self.store, &i)
-            .await
-            .map_err(e)?;
-        self.commit("general setup", snap, &["general"]).await
+        let list: Vec<&dyn Applier> = self
+            .appliers
+            .get("general")
+            .map(|a| a.as_ref())
+            .into_iter()
+            .collect();
+        patronus_network::general::change(&self.store, "web", &list, &i).await
     }
 }
 
@@ -890,60 +629,21 @@ impl LanManager {
     /// The effective settings, what is stored, and where each value comes from
     /// is implied by the layers (store > patronus.toml > environment > built-in).
     pub async fn web_overview(&self) -> anyhow::Result<Value> {
-        use patronus_config::webui;
-        let effective = webui::resolve(Some(&self.store)).await;
-        let stored: serde_json::Map<String, Value> = webui::stored(&self.store)
-            .await
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), Value::String(v)))
-            .collect();
-        Ok(serde_json::json!({
-            "effective": effective,
-            "stored": stored,
-            "ports_open_in_firewall": effective.all_ports(),
-            "applies": "after a restart of the web UI (POST /api/system/services/patronus-web/restart)",
-        }))
+        Ok(patronus_config::webui::overview(&self.store).await)
     }
 
     /// Validate and store the `web.*` keys, then re-apply the firewall so the
     /// anti-lockout rule already opens the new ports before the web UI is
     /// restarted onto them; undo the store write when the apply fails.
     pub async fn save_web(&self, i: patronus_config::webui::WebInput) -> anyhow::Result<()> {
-        use patronus_config::webui;
         let _g = self.edit.lock().await;
-        self.store
-            .snapshot("web", "before change web UI listeners")
-            .await
-            .map_err(e)?;
-        let before = webui::save(&self.store, &i).await.map_err(e)?;
-        let mut failure = None;
-        if let Some(a) = self.appliers.get("firewall") {
-            if let Err(err) = a.apply(&self.store).await {
-                failure = Some(format!("{err}"));
-            }
-        }
-        match failure {
-            None => {
-                let _ = self
-                    .store
-                    .audit("web", "update", "web-ui", None, &Value::Null)
-                    .await;
-                Ok(())
-            }
-            Some(msg) => {
-                if let Err(re) = webui::restore(&self.store, &before).await {
-                    tracing::error!(
-                        "could not undo the web UI settings after a failed apply: {re}"
-                    );
-                }
-                if let Some(a) = self.appliers.get("firewall") {
-                    if let Err(re) = a.apply(&self.store).await {
-                        tracing::warn!("re-applying the previous firewall: {re}");
-                    }
-                }
-                Err(anyhow::anyhow!("{msg}"))
-            }
-        }
+        patronus_config::webui::change(
+            &self.store,
+            "web",
+            self.appliers.get("firewall").map(|a| a.as_ref()),
+            &i,
+        )
+        .await
     }
 }
 

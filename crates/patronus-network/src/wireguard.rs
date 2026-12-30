@@ -41,6 +41,8 @@ pub const WG_ALIAS: &str = "patronus-wg";
 pub const WG_PROTO: &str = "249";
 /// Default listen port of the first tunnel.
 pub const DEFAULT_PORT: u16 = 51820;
+/// What a tunnel's client configs route through it when none is given: everything.
+pub const DEFAULT_CLIENT_ALLOWED_IPS: &str = "0.0.0.0/0, ::/0";
 
 // ---------------------------------------------------------------------------
 // keys
@@ -378,7 +380,7 @@ pub async fn save_interface(
     let client_allowed_ips = match (&i.client_allowed_ips, &cur) {
         (Some(a), _) => check_networks("client allowed IPs", a, false)?,
         (None, Some(c)) => c.client_allowed_ips.clone(),
-        (None, None) => "0.0.0.0/0, ::/0".into(),
+        (None, None) => DEFAULT_CLIENT_ALLOWED_IPS.into(),
     };
     let description = match (&i.description, &cur) {
         (Some(d), _) => check_description(Some(d))?,
@@ -647,6 +649,57 @@ pub async fn delete_peer(store: &ConfigStore, id: i64) -> Result<bool> {
         .await
         .map_err(db_err("delete peer"))?;
     Ok(r.rows_affected() > 0)
+}
+
+/// Why a peer's client config cannot be given.
+#[derive(Debug)]
+pub enum ClientConfigError {
+    NoPeer(i64),
+    NoTunnel,
+    /// Added with its own public key: the private key only exists on that device (peer name).
+    OwnKey(String),
+    Other(Error),
+}
+
+impl std::fmt::Display for ClientConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoPeer(id) => write!(f, "no WireGuard peer {id}"),
+            Self::NoTunnel => write!(f, "the peer's tunnel is gone"),
+            Self::OwnKey(name) => write!(
+                f,
+                "{name} was added with its own public key: its private key (and so its config) \
+                 only exists on that device"
+            ),
+            Self::Other(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// (peer name, client config) of peer `id`: the one lookup behind the web page's "Config"
+/// button and `patronus vpn wireguard config show`.
+pub async fn peer_client_config(
+    store: &ConfigStore,
+    id: i64,
+) -> std::result::Result<(String, String), ClientConfigError> {
+    use ClientConfigError as E;
+    let peer = list_peers(store)
+        .await
+        .map_err(E::Other)?
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or(E::NoPeer(id))?;
+    let iface = list_interfaces(store)
+        .await
+        .map_err(E::Other)?
+        .into_iter()
+        .find(|t| t.name == peer.interface)
+        .ok_or(E::NoTunnel)?;
+    match client_config(&iface, &peer) {
+        Ok(Some(c)) => Ok((peer.name, c)),
+        Ok(None) => Err(E::OwnKey(peer.name)),
+        Err(e) => Err(E::Other(e)),
+    }
 }
 
 /// The WireGuard client config (`wg-quick` format) of a peer whose key

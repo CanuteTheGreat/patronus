@@ -1,0 +1,7 @@
+feature = "post-api-system-shutdown"
+text = ""
+api = ["POST /api/system/shutdown"]
+page = []
+command = []
+privilege = "system"
+status = "api-only"

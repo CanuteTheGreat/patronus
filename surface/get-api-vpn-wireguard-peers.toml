@@ -1,0 +1,7 @@
+feature = "get-api-vpn-wireguard-peers"
+text = "List the WireGuard peers"
+api = ["GET /api/vpn/wireguard/peers"]
+page = ["templates/vpn.html"]
+command = ["vpn wireguard peer list"]
+privilege = "vpn"
+status = "both"

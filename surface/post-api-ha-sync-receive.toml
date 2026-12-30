@@ -1,0 +1,7 @@
+feature = "post-api-ha-sync-receive"
+text = ""
+api = ["POST /api/ha/sync/receive"]
+page = []
+command = []
+privilege = "ha"
+status = "api-only"

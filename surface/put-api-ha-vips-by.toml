@@ -1,0 +1,7 @@
+feature = "put-api-ha-vips-by"
+text = ""
+api = ["PUT /api/ha/vips/:id"]
+page = []
+command = []
+privilege = "ha"
+status = "api-only"

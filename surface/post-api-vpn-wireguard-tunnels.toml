@@ -1,0 +1,7 @@
+feature = "post-api-vpn-wireguard-tunnels"
+text = "Add a WireGuard tunnel"
+api = ["POST /api/vpn/wireguard/tunnels"]
+page = ["templates/vpn.html"]
+command = ["vpn wireguard tunnel add"]
+privilege = "vpn"
+status = "both"

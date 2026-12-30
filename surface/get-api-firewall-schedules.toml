@@ -1,0 +1,8 @@
+feature = "get-api-firewall-schedules"
+text = ""
+api = ["GET /api/firewall/schedules"]
+page = ["templates/firewall.html", "ui2/js/fw-lists.js", "ui2/js/fw-rules.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P2"

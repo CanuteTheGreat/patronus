@@ -1,0 +1,9 @@
+feature = "get-api-v1-system-activity"
+text = ""
+api = ["GET /api/v1/system/activity"]
+page = ["templates/activity.html", "templates/dashboard.html", "ui2/js/sys-diag.js"]
+command = []
+privilege = "dashboard"
+status = "none-needed"
+reason = "live activity feed: a picture for people, no use in a shell"
+review_by = "2027-06-30"

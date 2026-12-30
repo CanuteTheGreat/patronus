@@ -25,109 +25,7 @@ fn status_for_apply_error(e: &anyhow::Error) -> StatusCode {
     }
 }
 
-fn yes() -> bool {
-    true
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FirewallRule {
-    pub id: Option<u32>,
-    /// Display name (defaults to `description`).
-    #[serde(default)]
-    pub name: Option<String>,
-    /// input (default), forward or output.
-    #[serde(default)]
-    pub chain: Option<String>,
-    /// accept, drop (silently discard) or reject (TCP reset / ICMP
-    /// unreachable).
-    pub action: String,
-    /// Inbound interface (outbound for the output chain): `any`, a role
-    /// (`@wan`, `@lan`, `@optN`, `@mgmt`), a device name, an interface group
-    /// (`@group:NAME`) or a comma separated list of those (`@lan,@wan,@group:trusted`).
-    pub interface: String,
-    /// Forward chain only: the outbound interface (`any` by default).
-    #[serde(default)]
-    pub interface_out: Option<String>,
-    /// Floating rules: which side of the packet `interface` names: `in` (default; the output
-    /// chain always means out), `out`, or `any` (inbound or outbound interface).
-    #[serde(default)]
-    pub direction: Option<String>,
-    #[serde(default)]
-    pub protocol: String,
-    /// IPv4/IPv6 address or CIDR, `any`, or `$alias` (host alias).
-    #[serde(default)]
-    pub source: String,
-    #[serde(default)]
-    pub destination: String,
-    /// Destination port(s): `80`, `8000-8010`, `22,443`, `$alias`, `any`.
-    #[serde(default)]
-    pub port: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default = "yes")]
-    pub enabled: bool,
-    /// Log matching packets.
-    #[serde(default)]
-    pub log: bool,
-    /// Name of a schedule; the rule is enforced only while it is active.
-    #[serde(default)]
-    pub schedule: Option<String>,
-    /// `ipv4`, `ipv6` or `any` (default: implied by the addresses).
-    #[serde(default)]
-    pub ip_version: Option<String>,
-    /// ICMP rules: `ping` (echo request), `ping-reply` (echo reply) or `any` (every message except
-    /// the ones the network needs, which a drop/reject never touches).
-    #[serde(default)]
-    pub icmp_type: Option<String>,
-    /// Policy routing: a gateway or gateway group (Routing page) that
-    /// traffic this accept rule matches is sent through.
-    #[serde(default)]
-    pub gateway: Option<String>,
-    /// Create only: place the new rule just before rule `before`.
-    #[serde(default)]
-    pub before: Option<u32>,
-    /// The rule removes itself after this long: seconds, or `30m`, `2h`, `1d`.
-    #[serde(default)]
-    pub expires_in: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NatRule {
-    pub id: Option<u32>,
-    #[serde(default)]
-    pub name: Option<String>,
-    /// MASQUERADE, SNAT, DNAT (port forward) or 1:1.
-    pub rule_type: String,
-    /// Outbound interface for MASQUERADE/SNAT; inbound interface for a
-    /// port forward or 1:1 NAT (`@wan`, a device, or `any`).
-    pub interface: String,
-    #[serde(default)]
-    pub source: String,
-    /// Port forward: the external address to match (default: any
-    /// address on the interface).
-    #[serde(default)]
-    pub destination: String,
-    /// `masquerade`, the SNAT address, the port-forward target
-    /// `address[:port]` (`[v6]:port`), or the internal address of a 1:1.
-    #[serde(default)]
-    pub target: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default = "yes")]
-    pub enabled: bool,
-    /// tcp or udp (port forwards / port-limited outbound rules).
-    #[serde(default)]
-    pub protocol: Option<String>,
-    /// Port forward: external port(s) (`8022`, `8000-8010`).
-    #[serde(default)]
-    pub external_port: Option<String>,
-    /// 1:1 NAT: the external (WAN-side) address.
-    #[serde(default)]
-    pub external_address: Option<String>,
-    /// Port forward: NAT reflection (LAN clients may use the WAN address).
-    #[serde(default)]
-    pub reflection: bool,
-}
+pub use patronus_firewall::rule_admin::{FirewallRule, NatRule};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AliasBody {
@@ -355,110 +253,15 @@ pub async fn get_rule(State(state): State<AppState>, Path(id): Path<u32>) -> Res
     }
 }
 
-/// The JSON fields a rule body may carry (the fields of [`FirewallRule`]).
-const RULE_FIELDS: &[&str] = &[
-    "id",
-    "name",
-    "chain",
-    "action",
-    "interface",
-    "interface_out",
-    "direction",
-    "protocol",
-    "source",
-    "destination",
-    "port",
-    "description",
-    "enabled",
-    "log",
-    "schedule",
-    "ip_version",
-    "icmp_type",
-    "gateway",
-    "before",
-    "expires_in",
-];
-
-/// Rule options other firewalls have and Patronus cannot enforce yet. Said by name, so the message tells the admin what to do.
-fn unsupported_option(key: &str) -> bool {
-    let k = key.to_ascii_lowercase().replace(['-', ' '], "_");
-    [
-        "tcp_flags",
-        "tcpflags",
-        "flags",
-        "icmptype",
-        "icmp_code",
-        "icmp6_type",
-        "dscp",
-        "tos",
-        "vlan_pcp",
-        "ttl",
-        "state",
-        "states",
-        "state_type",
-        "statetype",
-        "keep_state",
-        "max_states",
-        "max_src_nodes",
-        "max_src_conn",
-        "max_src_states",
-        "synproxy",
-        "sloppy",
-        "adaptive_timeouts",
-        "source_port",
-        "sport",
-        "negate",
-        "not",
-        "quick",
-    ]
-    .contains(&k.as_str())
-}
-
-/// Parse a rule body and refuse any field that is not one of ours. serde drops unknown fields silently, which stored a rule that did
-/// something other than it said: `tcp_flags: "syn"`, an ICMP type, a DSCP or state options were accepted and ignored, so the rule
-/// matched far more traffic than the admin wrote (audit 2026-12-22, FW-017/019/020).
+/// Parse a rule body (any field that is not one of ours is refused by name): 400 with the reason.
 fn strict_rule(body: serde_json::Value) -> Result<FirewallRule, Response> {
-    let bad = |msg: String| {
-        Err((
+    patronus_firewall::rule_admin::strict_rule(body).map_err(|msg| {
+        (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": msg })),
         )
-            .into_response())
-    };
-    if let Some(o) = body.as_object() {
-        let unknown: Vec<&String> = o
-            .keys()
-            .filter(|k| !RULE_FIELDS.contains(&k.as_str()))
-            .collect();
-        if !unknown.is_empty() {
-            let (opts, other): (Vec<&String>, Vec<&String>) =
-                unknown.into_iter().partition(|k| unsupported_option(k));
-            let mut msg = String::from("Invalid rule: ");
-            if !opts.is_empty() {
-                let names: Vec<&str> = opts.iter().map(|k| k.as_str()).collect();
-                msg.push_str(&format!(
-                    "the rule option{} {} {} not supported. Patronus cannot match on {} yet, so the rule would match more traffic than you wrote. Remove {}",
-                    if names.len() > 1 { "s" } else { "" },
-                    names.join(", "),
-                    if names.len() > 1 { "are" } else { "is" },
-                    if names.len() > 1 { "them" } else { "it" },
-                    if names.len() > 1 { "them" } else { "it" },
-                ));
-                msg.push_str(". ");
-            }
-            if !other.is_empty() {
-                let names: Vec<&str> = other.iter().map(|k| k.as_str()).collect();
-                msg.push_str(&format!(
-                    "unknown field{} {} (a rule has: {})",
-                    if names.len() > 1 { "s" } else { "" },
-                    names.join(", "),
-                    RULE_FIELDS.join(", ")
-                ));
-            }
-            return bad(msg.trim_end().to_string());
-        }
-    }
-    serde_json::from_value(body).or_else(|e| bad(format!("Invalid rule: {e}")))
+            .into_response()
+    })
 }
 
 /// POST /api/firewall/rules
@@ -485,29 +288,16 @@ pub async fn add_rule(
         Some(Ok(s)) => Some(s),
         None => None,
     };
-    match state.firewall.add_rule(rule).await {
-        Ok(id) => {
-            let mut at = None;
-            if let Some(secs) = secs {
-                let t = chrono::Utc::now().timestamp() + secs;
-                if let Err(e) =
-                    crate::state::fwexpiry::set(&state.config_store, u64::from(id), Some(t)).await
-                {
-                    tracing::warn!("rule {id}: could not set its expiry: {e}");
-                } else {
-                    at = Some(t);
-                }
-            }
-            (
-                StatusCode::CREATED,
-                Json(serde_json::json!({
-                    "id": id,
-                    "expires_at": at,
-                    "message": "Rule created successfully"
-                })),
-            )
-                .into_response()
-        }
+    match state.firewall.add_rule_expiring(rule, secs).await {
+        Ok((id, at)) => (
+            StatusCode::CREATED,
+            Json(serde_json::json!({
+                "id": id,
+                "expires_at": at,
+                "message": "Rule created successfully"
+            })),
+        )
+            .into_response(),
         Err(e) => {
             tracing::error!("Failed to add firewall rule: {}", e);
             (
@@ -1346,10 +1136,10 @@ pub async fn set_expiry(
         )
             .into_response();
     }
-    let at = match b.get("expires_in") {
+    let secs = match b.get("expires_in") {
         None | Some(serde_json::Value::Null) => None,
         Some(v) => match crate::state::fwexpiry::parse_duration(v) {
-            Ok(s) => Some(chrono::Utc::now().timestamp() + s),
+            Ok(s) => Some(s),
             Err(e) => {
                 return (
                     StatusCode::BAD_REQUEST,
@@ -1359,42 +1149,13 @@ pub async fn set_expiry(
             }
         },
     };
-    if let Err(e) = state
-        .config_store
-        .snapshot("web", &format!("set expiry of firewall rule {id}"))
-        .await
-    {
-        return err("Failed to set the expiry", anyhow::anyhow!("{e}"));
-    }
-    match crate::state::fwexpiry::set(&state.config_store, u64::from(id), at).await {
-        Ok(()) => Json(serde_json::json!({ "id": id, "expires_at": at })).into_response(),
-        Err(e) => err("Failed to set the expiry", anyhow::anyhow!("{e}")),
+    match state.firewall.set_expiry(id, secs).await {
+        Ok(at) => Json(serde_json::json!({ "id": id, "expires_at": at })).into_response(),
+        Err(e) => err("Failed to set the expiry", e),
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct AllowAboveBody {
-    /// The rule the new one goes just above (the rule that decides now).
-    pub above: u32,
-    #[serde(default)]
-    pub name: Option<String>,
-    /// Source address / CIDR / `$alias` (default any).
-    #[serde(default)]
-    pub source: Option<String>,
-    #[serde(default)]
-    pub destination: Option<String>,
-    #[serde(default)]
-    pub protocol: Option<String>,
-    #[serde(default)]
-    pub port: Option<String>,
-    /// Defaults to the chain / interface of rule `above`.
-    #[serde(default)]
-    pub chain: Option<String>,
-    #[serde(default)]
-    pub interface: Option<String>,
-    #[serde(default)]
-    pub expires_in: Option<serde_json::Value>,
-}
+pub use patronus_firewall::rule_admin::AllowAbove as AllowAboveBody;
 
 /// POST /api/firewall/rules/allow-above: "allow this, just above rule N". Creates an accept
 /// rule at that spot (chain and interface from rule N unless named), so it wins over rule N
@@ -1414,46 +1175,8 @@ pub async fn allow_above(State(state): State<AppState>, Json(b): Json<AllowAbove
         )
             .into_response();
     };
-    let proto = b.protocol.clone().unwrap_or_else(|| "any".into());
-    let port = b.port.clone().unwrap_or_else(|| "any".into());
-    let name = b.name.clone().unwrap_or_else(|| {
-        format!(
-            "Allow {} to {}{}",
-            b.source.as_deref().unwrap_or("any"),
-            b.destination.as_deref().unwrap_or("any"),
-            if port == "any" {
-                String::new()
-            } else {
-                format!(" port {port}")
-            }
-        )
-    });
-    let chain = b.chain.clone().unwrap_or_else(|| target.chain.clone());
-    let rule = FirewallRule {
-        id: None,
-        name: Some(name),
-        chain: Some(chain.clone()),
-        action: "accept".into(),
-        interface: b
-            .interface
-            .clone()
-            .unwrap_or_else(|| target.interface.clone()),
-        interface_out: None,
-        direction: None,
-        protocol: proto,
-        source: b.source.clone().unwrap_or_else(|| "any".into()),
-        destination: b.destination.clone().unwrap_or_else(|| "any".into()),
-        port,
-        description: format!("allowed above rule {}", b.above),
-        enabled: true,
-        log: false,
-        schedule: None,
-        ip_version: None,
-        icmp_type: None,
-        gateway: None,
-        before: Some(b.above),
-        expires_in: b.expires_in.clone(),
-    };
+    let rule = b.rule(&target);
+    let chain = rule.chain.clone().unwrap_or_default();
     let r = add_rule(
         State(state.clone()),
         Json(serde_json::to_value(&rule).unwrap_or_default()),

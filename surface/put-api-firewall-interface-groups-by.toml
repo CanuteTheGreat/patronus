@@ -1,0 +1,7 @@
+feature = "put-api-firewall-interface-groups-by"
+text = ""
+api = ["PUT /api/firewall/interface-groups/:name"]
+page = []
+command = []
+privilege = "firewall"
+status = "api-only"

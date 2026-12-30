@@ -1,5 +1,6 @@
 //! Command handlers for the Patronus CLI
 
+pub mod api_key;
 pub mod apply;
 pub mod applyd;
 #[cfg(feature = "wifi-ap")]
@@ -13,10 +14,13 @@ pub mod config_merge;
 pub mod cron;
 pub mod daemon;
 pub mod deploy;
+#[cfg(feature = "dhcp-server")]
+pub mod dhcp;
 pub mod doctor;
 pub mod edge;
 pub mod firewall;
 pub mod firstboot;
+pub mod fwrules;
 pub mod generations;
 #[cfg(feature = "gitops")]
 pub mod gitops;
@@ -28,23 +32,29 @@ pub mod hafence;
 pub mod haidentity;
 #[cfg(all(feature = "ha", feature = "web"))]
 pub mod hasync;
+pub mod host;
 #[cfg(feature = "uci-import")]
 pub mod import_uci;
 #[cfg(feature = "uci-import")]
 pub mod import_xml;
 pub mod init;
+pub mod interface;
 pub mod ipdb;
 pub mod keaddns;
 #[cfg(feature = "wifi-ap")]
 pub mod l2nudge;
 pub mod metrics;
+pub mod netout;
 pub mod nic_identity;
 pub mod offload;
+pub mod output;
 #[cfg(feature = "plugins")]
 pub mod plugin;
 pub mod policy;
 pub mod relay;
 pub mod removed;
+pub mod routing;
+pub mod secret;
 pub mod site;
 pub mod status;
 pub mod tunnel;
@@ -53,7 +63,10 @@ pub mod update;
 pub mod update_settings;
 pub mod users;
 pub mod validate;
+#[cfg(feature = "vpn-wireguard")]
+pub mod vpn;
 pub mod web;
+pub mod web_settings;
 #[cfg(feature = "wifi-ap")]
 pub mod wifi;
 pub mod ztp;

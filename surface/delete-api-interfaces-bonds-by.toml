@@ -1,0 +1,7 @@
+feature = "delete-api-interfaces-bonds-by"
+text = ""
+api = ["DELETE /api/interfaces/bonds/:name"]
+page = []
+command = []
+privilege = "interfaces"
+status = "api-only"

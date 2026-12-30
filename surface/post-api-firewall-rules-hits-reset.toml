@@ -1,0 +1,7 @@
+feature = "post-api-firewall-rules-hits-reset"
+text = ""
+api = ["POST /api/firewall/rules/hits/reset"]
+page = []
+command = []
+privilege = "firewall"
+status = "api-only"

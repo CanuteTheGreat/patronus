@@ -1,0 +1,8 @@
+feature = "get-api-segmentation-dns-log"
+text = ""
+api = ["GET /api/segmentation/dns/log"]
+page = ["templates/seg_dns.html", "ui2/js/dev-dns.js"]
+command = []
+privilege = "segmentation"
+status = "page-only"
+priority = "P3"

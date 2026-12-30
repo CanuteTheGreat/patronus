@@ -1,0 +1,8 @@
+feature = "post-api-firewall-trace"
+text = ""
+api = ["POST /api/firewall/trace"]
+page = ["ui2/js/fw-log.js", "ui2/js/fw-rules.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P3"

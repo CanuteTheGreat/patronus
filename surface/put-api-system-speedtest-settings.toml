@@ -1,0 +1,8 @@
+feature = "put-api-system-speedtest-settings"
+text = ""
+api = ["PUT /api/system/speedtest/settings"]
+page = ["templates/diagnostics.html", "ui2/js/sys-diag.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P3"

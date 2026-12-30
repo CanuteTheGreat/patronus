@@ -287,6 +287,11 @@ pub struct SystemTemplate {
     pub me_two_factor: bool,
     pub is_admin: bool,
     pub can_modify: bool,
+    /// (value, label, selected by default) of every account role and the
+    /// API key scopes: one list (`patronus_config::web_users` / `api_keys`) for the page's
+    /// selects and `patronus users add` / `patronus api-key create`.
+    pub role_options: Vec<(&'static str, &'static str, bool)>,
+    pub scope_options: Vec<(&'static str, &'static str, bool)>,
     /// USE=totp: two-factor enrolment is built in.
     pub totp_available: bool,
     pub backups: Vec<Backup>,
@@ -345,95 +350,9 @@ impl Default for SystemInfo {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct InterfaceInfo {
-    pub name: String,
-    pub state: String,
-    pub ip_address: Option<String>,
-    pub ip_addresses: Vec<String>,
-    pub mac_address: String,
-    pub rx_bytes: u64,
-    pub tx_bytes: u64,
-    pub mtu: u32,
-    pub enabled: bool,
-    pub interface_type: String,
-    // Pre-computed display strings to avoid complex template expressions
-    pub ip_display: String,
-    pub mac_display: String,
-    pub speed_display: String,
-}
+pub use patronus_network::interfaces_admin::InterfaceInfo;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FirewallRule {
-    pub id: u32,
-    pub name: String,
-    pub action: String,
-    pub interface: String,
-    pub protocol: String,
-    pub source: String,
-    pub destination: String,
-    pub port: String,
-    pub description: String,
-    pub enabled: bool,
-    pub chain: String,
-    // Pre-computed display strings to avoid complex template expressions
-    pub protocol_display: String,
-    pub source_display: String,
-    pub destination_display: String,
-    pub port_display: String,
-    /// "LAN"/"WAN"/"MGMT" for role tokens (@lan...), else the device name.
-    pub interface_display: String,
-    /// "system" (anti-lockout, not deletable), "default", "user", "gitops".
-    pub origin: String,
-    /// Forward chain: outbound interface token ("any" if none).
-    pub interface_out: String,
-    pub log: bool,
-    /// Schedule name ("" = always).
-    pub schedule: String,
-    /// ipv4 | ipv6 | any
-    pub ip_version: String,
-    /// "IPv4 + IPv6" | "IPv4 only" | "IPv6 only" (the list shows this)
-    #[serde(default)]
-    pub family_display: String,
-    /// ICMP rules: ping | ping-reply | any
-    #[serde(default)]
-    pub icmp_type: String,
-    /// An IPv4-only ICMP rule the page offers to extend to IPv6.
-    #[serde(default)]
-    pub can_add_ipv6: bool,
-    /// Policy routing: gateway or gateway group this traffic is sent
-    /// through ("" = the default route).
-    #[serde(default)]
-    pub gateway: String,
-    /// Floating rules: which side of the packet `interface` names: in | out | any.
-    #[serde(default)]
-    pub direction: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NatRule {
-    pub id: u32,
-    pub name: String,
-    /// MASQUERADE | SNAT | DNAT | 1:1
-    pub rule_type: String,
-    /// Display form of the interface (WAN / LAN / device).
-    pub interface: String,
-    /// The stored interface token (`@wan`, device, `any`), for edit forms.
-    pub interface_raw: String,
-    pub source: String,
-    pub destination: String,
-    pub target: String,
-    /// 1:1 NAT: external address.
-    pub external_address: String,
-    pub protocol: String,
-    /// Port forward: external port(s) ("any" if none).
-    pub external_port: String,
-    pub reflection: bool,
-    pub description: String,
-    pub enabled: bool,
-    /// "system", "default", "user" or "gitops".
-    pub origin: String,
-}
+pub use patronus_firewall::rule_admin::{FirewallRuleView as FirewallRule, NatRuleView as NatRule};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Alias {
@@ -645,38 +564,12 @@ pub struct LogEntry {
 }
 
 // Display implementations for template types
-impl fmt::Display for InterfaceInfo {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} ({})", self.name, self.state)
-    }
-}
-
 impl fmt::Display for Route {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
             "{} via {} dev {}",
             self.destination, self.gateway, self.interface
-        )
-    }
-}
-
-impl fmt::Display for FirewallRule {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}: {} {} -> {}",
-            self.name, self.action, self.source, self.destination
-        )
-    }
-}
-
-impl fmt::Display for NatRule {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}: {} {} -> {}",
-            self.description, self.rule_type, self.source, self.target
         )
     }
 }

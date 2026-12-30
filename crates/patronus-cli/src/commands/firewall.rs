@@ -1,4 +1,4 @@
-//! `patronus firewall apply|flush`
+//! `patronus firewall apply|flush|rule|nat` (`rule` and `nat` are in `fwrules.rs`)
 //!
 //! `apply` is `patronus apply --phase firewall`: it loads every filter and
 //! NAT rule from the config store and loads them as one atomic nftables
@@ -27,6 +27,8 @@ pub async fn handle_firewall_command(
             })
             .await
         }
+        FirewallCommands::Rule { action } => super::fwrules::rule(action, db).await,
+        FirewallCommands::Nat { action } => super::fwrules::nat(action, db).await,
         FirewallCommands::Flush => {
             let was_loaded = patronus_firewall::FirewallApplier::ruleset_loaded();
             apply::flush_firewall().await?;

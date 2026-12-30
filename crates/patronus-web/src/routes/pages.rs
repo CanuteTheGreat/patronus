@@ -448,6 +448,14 @@ pub async fn system(
         .unwrap_or_default();
     let web = patronus_config::webui::resolve(Some(state.lan.store())).await;
     let template = SystemTemplate {
+        role_options: patronus_config::web_users::role_options()
+            .into_iter()
+            .map(|(v, l)| (v, l, v == patronus_config::web_users::DEFAULT_ROLE))
+            .collect(),
+        scope_options: patronus_config::api_keys::scope_options()
+            .into_iter()
+            .map(|(v, l)| (v, l, v == patronus_config::api_keys::DEFAULT_SCOPE))
+            .collect(),
         web_listen: web.listen.join(", "),
         web_https_port: web.https_port,
         web_redirect_port: web.http_redirect_port,

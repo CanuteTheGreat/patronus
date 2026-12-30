@@ -1,0 +1,7 @@
+feature = "post-api-dhcp-apply"
+text = "Apply the stored settings to this router"
+api = ["POST /api/dhcp/apply"]
+page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
+command = ["apply"]
+privilege = "services"
+status = "both"

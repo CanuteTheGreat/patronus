@@ -1,0 +1,8 @@
+feature = "get-api-logs-system-settings"
+text = ""
+api = ["GET /api/logs/system/settings"]
+page = ["templates/system_log.html", "ui2/js/sys-logs.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P3"

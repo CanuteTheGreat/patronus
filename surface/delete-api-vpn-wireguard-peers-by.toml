@@ -1,0 +1,7 @@
+feature = "delete-api-vpn-wireguard-peers-by"
+text = "Delete a WireGuard peer"
+api = ["DELETE /api/vpn/wireguard/peers/:id"]
+page = ["templates/vpn.html"]
+command = ["vpn wireguard peer delete"]
+privilege = "vpn"
+status = "both"

@@ -1,0 +1,7 @@
+feature = "put-api-system-updates-settings"
+text = "Change the update track, policy or window"
+api = ["PUT /api/system/updates/settings"]
+page = ["ui2/js/sys-updates.js"]
+command = ["update set"]
+privilege = "system"
+status = "both"

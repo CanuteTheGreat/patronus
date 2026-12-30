@@ -1,0 +1,7 @@
+feature = "get-api-system-web"
+text = "Show the web UI addresses, ports and certificate"
+api = ["GET /api/system/web"]
+page = ["templates/system.html", "ui2/js/sys-access.js", "ui2/js/sys-certs.js"]
+command = ["web-settings show"]
+privilege = "system"
+status = "both"

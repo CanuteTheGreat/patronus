@@ -41,7 +41,10 @@ pub async fn create(
     admin: AdminUser,
     Json(req): Json<CreateKey>,
 ) -> Response {
-    let scope = req.scope.as_deref().unwrap_or("readonly");
+    let scope = req
+        .scope
+        .as_deref()
+        .unwrap_or(patronus_config::api_keys::DEFAULT_SCOPE);
     match state
         .auth
         .api_keys

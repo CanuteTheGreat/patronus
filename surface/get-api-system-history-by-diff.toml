@@ -1,0 +1,8 @@
+feature = "get-api-system-history-by-diff"
+text = ""
+api = ["GET /api/system/history/:id/diff"]
+page = ["templates/system.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P3"

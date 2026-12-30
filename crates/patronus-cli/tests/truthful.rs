@@ -275,6 +275,56 @@ const SCENARIOS: &[Sc] = &[
     ),
     sc("wifi ap apply", &["{DIR}/absent.toml"]),
     sc("users reset-2fa", &["nobody"]),
+    // web accounts: the password comes from stdin (the test feeds one)
+    ok("users add", &["truthful-alice", "--role", "operator"]),
+    ok_after(
+        "users enable",
+        &["users add truthful-bob", "users disable truthful-bob"],
+        &["truthful-bob"],
+    ),
+    ok_after(
+        "users disable",
+        &["users add truthful-bob"],
+        &["truthful-bob"],
+    ),
+    ok_after(
+        "users delete",
+        &["users add truthful-bob"],
+        &["truthful-bob"],
+    ),
+    ok_after(
+        "users role",
+        &["users add truthful-bob"],
+        &["truthful-bob", "operator"],
+    ),
+    ok_after(
+        "users set-password",
+        &["users add truthful-bob"],
+        &["truthful-bob"],
+    ),
+    sc("users group", &["nobody", "nogroup"]),
+    ok("api-key create", &["truthful-key", "--scope", "operator"]),
+    ok_after(
+        "api-key revoke",
+        &["api-key create truthful-key"],
+        &["truthful-key"],
+    ),
+    // the host name and time zone are written to the real files: in the container as root
+    sc("host set", &["--timezone", "UTC"]),
+    // the firewall follows the ports: without nftables (the test container) the change is undone and fails
+    sc(
+        "web-settings set",
+        &["--https-port", "8443", "--http-redirect-port", "0"],
+    ),
+    sc("web-settings reset", &[]),
+    // applying WireGuard needs root and wg: without them the change is undone and the command fails
+    sc(
+        "vpn wireguard tunnel add",
+        &["wg0", "--addresses", "10.99.0.1/24"],
+    ),
+    sc("vpn wireguard tunnel delete", &["wg0"]),
+    sc("vpn wireguard peer add", &["laptop", "--tunnel", "wg0"]),
+    sc("vpn wireguard peer delete", &["1"]),
     ok("users add-local-account", &["alice"]),
     // the guest network needs a LAN port with a device, which only the web page can set up: without one
     // the commands must fail (honestly), so the setup steps may fail too
@@ -290,6 +340,44 @@ const SCENARIOS: &[Sc] = &[
     sc_after("guest new-password", &["import xml {XML}"], &[]),
     sc_after("guest voucher", &["import xml {XML}"], &[]),
     sc("guest voucher-delete", &["99999"]),
+    // the DHCP server, routes and gateways: the store changes and the daemons / kernel are applied; in a
+    // container the apply may be refused, which undoes the change and fails honestly (a bad id always fails)
+    sc(
+        "dhcp pool add",
+        &[
+            "--range-start",
+            "192.168.77.100",
+            "--range-end",
+            "192.168.77.199",
+        ],
+    ),
+    sc("dhcp pool delete", &["99999"]),
+    sc_after(
+        "dhcp static add",
+        &["dhcp pool add --range-start 192.168.77.100 --range-end 192.168.77.199"],
+        &[
+            "--pool",
+            "1",
+            "--mac",
+            "aa:bb:cc:dd:ee:ff",
+            "--ip",
+            "192.168.77.50",
+        ],
+    ),
+    sc("dhcp static delete", &["99999"]),
+    sc("dhcp settings set", &["--backend", "dnsmasq"]),
+    sc(
+        "gateway add",
+        &["WAN_GW", "--interface", "@wan", "--address", "203.0.113.1"],
+    ),
+    sc("gateway delete", &["nothere"]),
+    sc_after(
+        "gateway default set",
+        &["gateway add WAN_GW --interface @wan --address 203.0.113.1"],
+        &["--ipv4", "WAN_GW"],
+    ),
+    sc("route add", &["10.20.0.0/16", "--gateway", "192.168.77.2"]),
+    sc("route delete", &["99999"]),
     // cron jobs need cronie on the machine: without it the command must fail, which it does
     sc("cron add", &["nightly", "0 3 * * *", "true"]),
     sc("cron remove", &["nightly"]),
@@ -359,6 +447,49 @@ const SCENARIOS: &[Sc] = &[
         ],
     ),
     sc("firewall apply", &[]),
+    // the rules are stored and loaded into nftables: in a container the load may fail, and then the
+    // command must undo the store change and say so (an honest failure); otherwise the rule is there
+    sc(
+        "firewall rule add",
+        &["--name", "truthful", "--action", "drop", "--chain", "forward", "--protocol", "tcp", "--port", "80"],
+    ),
+    sc_after(
+        "firewall rule edit",
+        &["firewall rule add --name t --action drop --chain forward --protocol tcp --port 80"],
+        &["1", "--port", "8080"],
+    ),
+    sc_after(
+        "firewall rule delete",
+        &["firewall rule add --name t --action drop --chain forward --protocol tcp --port 80"],
+        &["1"],
+    ),
+    sc_after(
+        "firewall rule move",
+        &[
+            "firewall rule add --name a --action drop --chain forward --protocol tcp --port 80",
+            "firewall rule add --name b --action drop --chain forward --protocol tcp --port 81",
+        ],
+        &["2", "top"],
+    ),
+    sc_after(
+        "firewall rule allow-above",
+        &["firewall rule add --name t --action drop --chain forward --protocol tcp --port 80"],
+        &["1", "--source", "192.0.2.5"],
+    ),
+    sc(
+        "firewall nat add",
+        &["--type", "DNAT", "--interface", "@wan", "--protocol", "tcp", "--external-port", "8022", "--target", "192.0.2.5:22"],
+    ),
+    sc_after(
+        "firewall nat delete",
+        &["firewall nat add --type DNAT --interface @wan --protocol tcp --external-port 8022 --target 192.0.2.5:22"],
+        &["1"],
+    ),
+    sc("firewall nat outbound set", &["manual"]),
+    // a port that does not exist: the command must refuse and say which ports there are
+    sc("interface set", &["nosuchnic0", "--role", "lan"]),
+    sc("interface up", &["nosuchnic0"]),
+    sc("interface down", &["nosuchnic0"]),
     says("firewall flush", &[], "nothing to flush"),
     sc("deploy", &["{DIR}/absent.json"]),
 ];
@@ -855,6 +986,10 @@ fn unknown_names_are_errors() {
         "cert issue --ca nothere host",
         "config show 99999",
         "guest voucher-delete 99999",
+        "dhcp pool delete 99999",
+        "dhcp static delete 99999",
+        "gateway delete nothere",
+        "route delete 99999",
         "update set --track bogus",
     ] {
         if !built_in(dir.path(), &db, line.split(' ').next().unwrap()) {

@@ -1,0 +1,8 @@
+feature = "delete-api-segmentation-wifi-networks-by"
+text = ""
+api = ["DELETE /api/segmentation/wifi/networks/:id"]
+page = ["templates/segmentation_wifi.html"]
+command = []
+privilege = "segmentation"
+status = "page-only"
+priority = "P2"

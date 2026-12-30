@@ -1,0 +1,8 @@
+feature = "put-api-segmentation-wifi-networks-by"
+text = ""
+api = ["PUT /api/segmentation/wifi/networks/:id"]
+page = ["templates/segmentation_wifi.html"]
+command = []
+privilege = "segmentation"
+status = "page-only"
+priority = "P2"

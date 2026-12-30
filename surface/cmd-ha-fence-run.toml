@@ -1,0 +1,9 @@
+feature = "cmd-ha-fence-run"
+text = "Run the controller (the service does this)"
+api = []
+page = []
+command = ["ha fence run"]
+privilege = ""
+status = "none-needed"
+reason = "run by the init system or a helper program, not typed by a person"
+review_by = "2027-06-30"

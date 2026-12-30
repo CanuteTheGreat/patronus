@@ -1,0 +1,9 @@
+feature = "post-api-v1-ui-system-diff-upload"
+text = ""
+api = ["POST /api/v1/ui/system/diff/upload"]
+page = ["ui2/js/sys-history.js"]
+command = []
+privilege = "system"
+status = "none-needed"
+reason = "helper of the web UI that combines other routes for one screen; the same data has its own feature"
+review_by = "2027-06-30"

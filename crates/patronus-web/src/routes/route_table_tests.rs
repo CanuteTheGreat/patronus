@@ -141,3 +141,43 @@ async fn route_table_is_unchanged() {
         "the route table changed; if intended run with UPDATE_GOLDEN=1\n--- got ---\n{got}"
     );
 }
+
+/// The privilege area (RBAC group area) of every route of the pinned route table, one line
+/// `path<TAB>area` (`-` = no group restriction). The CLI/web sync check (ci/feature-sync.py)
+/// reads this file for the `privilege` field of each feature, so the privilege has one source:
+/// `rbac::area_for_path`. Regenerate with `UPDATE_GOLDEN=1 cargo test -p patronus-web --lib route_areas`
+/// (it reads the golden route table, so it needs no router and no feature flags).
+#[test]
+fn route_areas_are_unchanged() {
+    let table = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/golden/route-table.txt"
+    ))
+    .unwrap();
+    let mut got = String::new();
+    let mut in_routes = false;
+    for line in table.lines() {
+        if let Some(section) = line.strip_prefix("# ") {
+            in_routes = section == "routes";
+        } else if in_routes {
+            let path = line.split('\t').next().unwrap();
+            if path.starts_with("/api") {
+                got.push_str(&format!(
+                    "{path}\t{}\n",
+                    crate::rbac::area_for_path(path).unwrap_or("-")
+                ));
+            }
+        }
+    }
+    assert!(got.lines().count() > 100, "route-table.txt parse broke");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/route-areas.txt");
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::write(path, &got).unwrap();
+        return;
+    }
+    let want = std::fs::read_to_string(path).unwrap();
+    assert!(
+        got == want,
+        "the privilege area of a route changed; if intended run with UPDATE_GOLDEN=1\n--- got ---\n{got}"
+    );
+}

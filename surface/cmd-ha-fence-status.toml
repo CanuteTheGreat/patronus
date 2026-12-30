@@ -1,0 +1,9 @@
+feature = "cmd-ha-fence-status"
+text = "Show this member's fence phase"
+api = []
+page = []
+command = ["ha fence status"]
+privilege = ""
+status = "none-needed"
+reason = "run by the init system or a helper program, not typed by a person"
+review_by = "2027-06-30"

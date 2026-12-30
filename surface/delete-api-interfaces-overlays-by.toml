@@ -1,0 +1,7 @@
+feature = "delete-api-interfaces-overlays-by"
+text = ""
+api = ["DELETE /api/interfaces/overlays/:name"]
+page = []
+command = []
+privilege = "interfaces"
+status = "api-only"

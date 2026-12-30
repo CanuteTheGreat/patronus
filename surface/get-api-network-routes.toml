@@ -1,0 +1,8 @@
+feature = "get-api-network-routes"
+text = ""
+api = ["GET /api/network/routes"]
+page = ["ui2/js/net-routing.js"]
+command = []
+privilege = "interfaces"
+status = "page-only"
+priority = "P2"

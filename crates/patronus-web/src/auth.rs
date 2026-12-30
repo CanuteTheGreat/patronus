@@ -46,12 +46,7 @@ fn hash_to_check(user: Option<&User>) -> &str {
     }
 }
 
-/// `web_users.password_hash` of an account whose password lives on an
-/// external server: not a PHC string, so no local password ever verifies.
-pub const EXTERNAL_PREFIX: &str = "!external:";
-/// Marks the row of a system (PAM/shadow) user: it has no password here, the
-/// system's password is the only one.
-pub const SYSTEM_PREFIX: &str = "!system:";
+pub use patronus_config::web_users::{EXTERNAL_PREFIX, SYSTEM_PREFIX};
 
 /// Session data stored in memory
 #[derive(Debug, Clone)]
@@ -63,49 +58,8 @@ pub struct Session {
     pub last_active: DateTime<Utc>,
 }
 
-/// User roles for authorization
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum UserRole {
-    Admin,
-    Operator,
-    ReadOnly,
-}
-
-impl UserRole {
-    pub fn can_modify(&self) -> bool {
-        matches!(self, UserRole::Admin | UserRole::Operator)
-    }
-
-    pub fn is_admin(&self) -> bool {
-        matches!(self, UserRole::Admin)
-    }
-
-    /// The stored form (`admin`, `operator`, `readonly`).
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            UserRole::Admin => "admin",
-            UserRole::Operator => "operator",
-            UserRole::ReadOnly => "readonly",
-        }
-    }
-
-    /// For display (`read-only`).
-    pub fn label(&self) -> &'static str {
-        match self {
-            UserRole::ReadOnly => "read-only",
-            r => r.as_str(),
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "admin" => Some(UserRole::Admin),
-            "operator" => Some(UserRole::Operator),
-            "readonly" | "read-only" | "read_only" => Some(UserRole::ReadOnly),
-            _ => None,
-        }
-    }
-}
+/// User roles for authorization (one enum, shared with the store and `patronus users`).
+pub use patronus_config::web_users::UserRole;
 
 /// A web account.
 #[derive(Debug, Clone)]
@@ -144,22 +98,7 @@ pub const ADMIN_PASSWORD_ENV: &str = "PATRONUS_ADMIN_PASSWORD";
 pub const ADMIN_PASSWORD_FILE_ENV: &str = "PATRONUS_ADMIN_PASSWORD_FILE";
 /// Where a per-install admin password is generated on first start.
 pub const DEFAULT_ADMIN_PASSWORD_FILE: &str = "/var/lib/patronus/initial-admin-password";
-/// Minimum accepted password length (every account).
-pub const MIN_ADMIN_PASSWORD_LEN: usize = 12;
-/// Passwords that shipped as defaults or are trivially guessable.
-const KNOWN_DEFAULT_PASSWORDS: &[&str] = &[
-    "admin",
-    "operator",
-    "password",
-    "patronus",
-    "changeme",
-    "change-me",
-    "admin123",
-    "administrator",
-    "pfsense",
-    "opnsense",
-    "123456789012",
-];
+pub use patronus_config::web_users::MIN_ADMIN_PASSWORD_LEN;
 
 /// Where the admin password came from (for the startup log line).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,42 +111,7 @@ pub enum AdminPasswordSource {
     Stored,
 }
 
-/// Reject publicly known / short admin passwords.
-pub fn check_admin_password(pw: &str) -> Result<(), String> {
-    let lower = pw.to_ascii_lowercase();
-    if KNOWN_DEFAULT_PASSWORDS.contains(&lower.as_str()) {
-        return Err("admin password is a publicly known default".to_string());
-    }
-    if pw.chars().count() < MIN_ADMIN_PASSWORD_LEN {
-        return Err(format!(
-            "admin password must be at least {} characters",
-            MIN_ADMIN_PASSWORD_LEN
-        ));
-    }
-    Ok(())
-}
-
-/// The same policy for every account ("Invalid ..." -> HTTP 400).
-pub fn check_password(pw: &str) -> anyhow::Result<()> {
-    check_admin_password(pw).map_err(|e| anyhow::anyhow!("Invalid {}", e.replacen("admin ", "", 1)))
-}
-
-/// 1-32 of `[a-z0-9._-]`, starting with a letter or digit.
-pub fn check_username(u: &str) -> anyhow::Result<String> {
-    let u = u.trim().to_ascii_lowercase();
-    let ok = !u.is_empty()
-        && u.len() <= 32
-        && u.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-        && u.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
-    if ok {
-        Ok(u)
-    } else {
-        Err(anyhow::anyhow!(
-            "Invalid username {u:?}: 1-32 letters, digits, '.', '_' or '-'"
-        ))
-    }
-}
+pub use patronus_config::web_users::{check_admin_password, check_password, check_username};
 
 fn generate_admin_password() -> String {
     use rand::Rng;
@@ -370,26 +274,7 @@ impl UserStore {
     }
 
     async fn insert(&self, username: &str, password: &str, role: UserRole) -> anyhow::Result<u32> {
-        let hash = hash_password(password)?;
-        let r = sqlx::query(
-            "INSERT INTO web_users (username, password_hash, role, enabled, created_at, updated_at)
-             VALUES (?, ?, ?, 1, ?, ?)",
-        )
-        .bind(username)
-        .bind(hash)
-        .bind(role.as_str())
-        .bind(now_ts())
-        .bind(now_ts())
-        .execute(self.pool()?)
-        .await
-        .map_err(|e| {
-            if e.to_string().contains("UNIQUE") {
-                anyhow::anyhow!("Invalid username: {username} already exists")
-            } else {
-                anyhow::anyhow!("store: {e}")
-            }
-        })?;
-        Ok(r.last_insert_rowid() as u32)
+        Ok(patronus_config::web_users::insert(&self.store, username, password, role).await? as u32)
     }
 
     /// Get a user by username
@@ -568,70 +453,28 @@ impl UserStore {
 
     /// Update a user's password (no policy check: callers check).
     pub async fn update_password(&self, username: &str, new_password: &str) -> anyhow::Result<()> {
-        if self
-            .get_user(username)
-            .await
-            .is_some_and(|u| Self::is_system(&u))
-        {
-            anyhow::bail!("a system account's password is changed on the system (passwd)");
-        }
-        let hash = hash_password(new_password)?;
-        let r = sqlx::query(
-            "UPDATE web_users SET password_hash = ?, updated_at = ? WHERE username = ?",
-        )
-        .bind(hash)
-        .bind(now_ts())
-        .bind(username)
-        .execute(self.pool()?)
-        .await?;
-        if r.rows_affected() == 0 {
-            anyhow::bail!("User not found");
-        }
-        Ok(())
-    }
-
-    async fn enabled_admins_except(&self, id: u32) -> anyhow::Result<i64> {
-        Ok(sqlx::query(
-            "SELECT COUNT(*) FROM web_users WHERE role = 'admin' AND enabled = 1 AND id != ?",
-        )
-        .bind(id as i64)
-        .fetch_one(self.pool()?)
-        .await?
-        .get(0))
+        patronus_config::web_users::set_password(&self.store, username, new_password).await
     }
 
     /// Change role / enabled / password of account `id`. The last enabled
     /// admin cannot be demoted or disabled.
     pub async fn update_user(&self, id: u32, u: &UserUpdate) -> anyhow::Result<User> {
-        let cur = self
-            .get_by_id(id)
+        use patronus_config::web_users as wu;
+        let role = u.role.as_deref().map(UserRole::parse_checked).transpose()?;
+        // the old message for an unknown account comes first
+        self.get_by_id(id)
             .await
             .ok_or_else(|| anyhow::anyhow!("no such user {id}"))?;
-        let role = match &u.role {
-            Some(r) => UserRole::parse(r).ok_or_else(|| {
-                anyhow::anyhow!("Invalid role {r:?}: admin, operator or readonly")
-            })?,
-            None => cur.role,
-        };
-        let enabled = u.enabled.unwrap_or(cur.enabled);
-        if cur.role == UserRole::Admin
-            && cur.enabled
-            && (role != UserRole::Admin || !enabled)
-            && self.enabled_admins_except(id).await? == 0
-        {
-            anyhow::bail!("Invalid change: at least one enabled admin account must remain");
-        }
-        if let Some(pw) = &u.password {
-            check_password(pw)?;
-            self.update_password(&cur.username, pw).await?;
-        }
-        sqlx::query("UPDATE web_users SET role = ?, enabled = ?, updated_at = ? WHERE id = ?")
-            .bind(role.as_str())
-            .bind(enabled as i64)
-            .bind(now_ts())
-            .bind(id as i64)
-            .execute(self.pool()?)
-            .await?;
+        wu::update(
+            &self.store,
+            id as i64,
+            &wu::Change {
+                role,
+                enabled: u.enabled,
+                password: u.password.clone(),
+            },
+        )
+        .await?;
         self.get_by_id(id)
             .await
             .ok_or_else(|| anyhow::anyhow!("no such user {id}"))
@@ -639,18 +482,7 @@ impl UserStore {
 
     /// Delete account `id` (never the last enabled admin).
     pub async fn delete_user(&self, id: u32) -> anyhow::Result<bool> {
-        let Some(cur) = self.get_by_id(id).await else {
-            return Ok(false);
-        };
-        if cur.role == UserRole::Admin && cur.enabled && self.enabled_admins_except(id).await? == 0
-        {
-            anyhow::bail!("Invalid change: at least one enabled admin account must remain");
-        }
-        sqlx::query("DELETE FROM web_users WHERE id = ?")
-            .bind(id as i64)
-            .execute(self.pool()?)
-            .await?;
-        Ok(true)
+        patronus_config::web_users::delete(&self.store, id as i64).await
     }
 
     /// Disable a user

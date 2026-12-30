@@ -113,6 +113,21 @@ pub async fn save_settings(store: &ConfigStore, i: &GeneralInput) -> Result<()> 
     Ok(())
 }
 
+/// The one write path of the System page and `patronus host set`: validate and store `i`, run
+/// `appliers` (the general applier), and put the old values back if that fails.
+pub async fn change(
+    store: &ConfigStore,
+    actor: &str,
+    appliers: &[&dyn Applier],
+    i: &GeneralInput,
+) -> anyhow::Result<()> {
+    let snap = lan::begin_change(store, actor, "change general setup").await?;
+    save_settings(store, i)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    lan::commit_change(store, actor, "general setup", snap, appliers).await
+}
+
 /// `/etc/hosts` with the Patronus block replaced (or appended).
 pub fn render_hosts(old: &str, host: &str, domain: Option<&str>) -> String {
     let mut out = String::new();

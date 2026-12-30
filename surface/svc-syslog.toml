@@ -1,0 +1,8 @@
+feature = "svc-syslog"
+text = ""
+api = ["GET /api/svc/syslog", "PUT /api/svc/syslog", "POST /api/svc/syslog/:coll", "DELETE /api/svc/syslog/:coll/:id", "PUT /api/svc/syslog/:coll/:id", "POST /api/svc/syslog/action/:name"]
+page = ["templates/svc.html", "ui2/js/net-svc.js", "ui2/js/vpn-other.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P2"

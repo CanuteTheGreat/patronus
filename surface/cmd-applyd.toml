@@ -1,0 +1,9 @@
+feature = "cmd-applyd"
+text = "Run the helper that applies changes for the web UI"
+api = []
+page = []
+command = ["applyd"]
+privilege = ""
+status = "none-needed"
+reason = "run by the init system or a helper program, not typed by a person"
+review_by = "2027-06-30"

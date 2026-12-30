@@ -50,6 +50,11 @@ pub const DEFAULT_REDIRECT_PORT: u16 = 80;
 pub const DEFAULT_EXTRA_PORTS: &[u16] = &[];
 /// Listen on every IPv4 address unless told otherwise.
 pub const DEFAULT_LISTEN: &str = "0.0.0.0";
+/// `patronus web` (the foreground server for trying the UI by hand) is NOT the service: it
+/// serves plain HTTP, no redirect and no TLS, on this address unless `--addr` says otherwise.
+/// The `patronus-web` service listens on [`DEFAULT_HTTPS_PORT`] (HTTPS) and
+/// [`DEFAULT_REDIRECT_PORT`] (HTTP redirect), or what `patronus web-settings` stored.
+pub const FOREGROUND_ADDR: &str = "0.0.0.0:8080";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebSettings {
@@ -341,6 +346,23 @@ pub async fn stored(store: &ConfigStore) -> Vec<(&'static str, String)> {
         .collect()
 }
 
+/// `GET /api/system/web` and `patronus web-settings show -o json`: the effective settings, the
+/// raw stored values and the ports the firewall keeps open.
+pub async fn overview(store: &ConfigStore) -> serde_json::Value {
+    let effective = resolve(Some(store)).await;
+    let stored: serde_json::Map<String, serde_json::Value> = stored(store)
+        .await
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), serde_json::Value::String(v)))
+        .collect();
+    serde_json::json!({
+        "effective": effective,
+        "stored": stored,
+        "ports_open_in_firewall": effective.all_ports(),
+        "applies": "after a restart of the web UI (POST /api/system/services/patronus-web/restart)",
+    })
+}
+
 /// Fields of `PUT /api/system/web`: absent = unchanged, empty string = back
 /// to the lower layers' value.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -458,6 +480,49 @@ pub async fn restore(store: &ConfigStore, before: &[(&'static str, String)]) -> 
     Ok(())
 }
 
+/// The one write path of the System page (`PUT /api/system/web`) and `patronus web-settings
+/// set`: validate and store `input`, then re-apply the firewall (`firewall`) so the
+/// anti-lockout rule already opens the new ports before the web UI is restarted onto them; the
+/// old values are put back when the apply fails. The listeners move at the next restart.
+pub async fn change(
+    store: &ConfigStore,
+    actor: &str,
+    firewall: Option<&dyn crate::Applier>,
+    input: &WebInput,
+) -> anyhow::Result<()> {
+    let e = |e: Error| anyhow::anyhow!("{e}");
+    store
+        .snapshot(actor, "before change web UI listeners")
+        .await
+        .map_err(e)?;
+    let before = save(store, input).await.map_err(e)?;
+    let mut failure = None;
+    if let Some(a) = firewall {
+        if let Err(err) = a.apply(store).await {
+            failure = Some(format!("{err}"));
+        }
+    }
+    match failure {
+        None => {
+            let _ = store
+                .audit(actor, "update", "web-ui", None, &serde_json::Value::Null)
+                .await;
+            Ok(())
+        }
+        Some(msg) => {
+            if let Err(re) = restore(store, &before).await {
+                tracing::error!("could not undo the web UI settings after a failed apply: {re}");
+            }
+            if let Some(a) = firewall {
+                if let Err(re) = a.apply(store).await {
+                    tracing::warn!("re-applying the previous firewall: {re}");
+                }
+            }
+            Err(anyhow::anyhow!("{msg}"))
+        }
+    }
+}
+
 /// The stored anti-lockout rule opens the ports it was seeded with
 /// (`22, 8443`, or the image's `22,80,443`): make a system "Anti-lockout"
 /// rule open SSH (its first port) plus every port the web UI listens on.
@@ -497,6 +562,13 @@ mod tests {
                 .find(|(n, _)| *n == k)
                 .map(|(_, v)| v.to_string())
         })
+    }
+
+    #[test]
+    fn the_foreground_server_is_not_on_a_service_port() {
+        let port: u16 = FOREGROUND_ADDR.rsplit(':').next().unwrap().parse().unwrap();
+        assert!(!WebSettings::default().all_ports().contains(&port));
+        assert!(FOREGROUND_ADDR.starts_with(DEFAULT_LISTEN));
     }
 
     #[test]

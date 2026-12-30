@@ -1,0 +1,9 @@
+feature = "cmd-ha-identity-render"
+text = "Print the keepalived.conf of a member"
+api = []
+page = []
+command = ["ha identity render"]
+privilege = ""
+status = "none-needed"
+reason = "run by the init system or a helper program, not typed by a person"
+review_by = "2027-06-30"

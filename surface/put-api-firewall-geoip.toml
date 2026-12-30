@@ -1,0 +1,8 @@
+feature = "put-api-firewall-geoip"
+text = ""
+api = ["PUT /api/firewall/geoip"]
+page = ["templates/firewall.html", "ui2/js/fw-lists.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P2"

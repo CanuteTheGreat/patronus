@@ -1,0 +1,9 @@
+feature = "put-api-insights-database"
+text = ""
+api = ["PUT /api/insights/database"]
+page = ["templates/insights.html"]
+command = []
+privilege = "dashboard"
+status = "none-needed"
+reason = "charts and per-device history: a picture for people"
+review_by = "2027-06-30"

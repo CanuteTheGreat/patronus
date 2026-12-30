@@ -1,0 +1,8 @@
+feature = "put-api-system-ssh"
+text = ""
+api = ["PUT /api/system/ssh"]
+page = ["templates/system.html", "ui2/js/sys-access.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P3"

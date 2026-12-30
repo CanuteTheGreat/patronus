@@ -1,0 +1,8 @@
+feature = "put-api-device-leds"
+text = ""
+api = ["PUT /api/device/leds"]
+page = ["templates/device.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

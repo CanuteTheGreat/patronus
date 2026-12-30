@@ -1,0 +1,8 @@
+feature = "post-api-vpn-ipsec-roadwarrior-profiles"
+text = ""
+api = ["POST /api/vpn/ipsec/roadwarrior/profiles"]
+page = ["ui2/js/vpn-other.js"]
+command = []
+privilege = "vpn"
+status = "page-only"
+priority = "P2"

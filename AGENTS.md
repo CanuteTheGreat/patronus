@@ -296,6 +296,14 @@ apply` is the firewall phase only.
   `templates/<subsystem>.html`. `tests/golden/route-table.txt` pins every path and method:
   a new route shows up there (`UPDATE_GOLDEN=1 cargo test -p patronus-web --lib route_table`).
 
+### Web page and command line stay in step (`docs/FEATURE-SYNC.md`)
+
+- A feature that a person can use lands with the API route, the page control **and** the command, from one source
+  for names, allowed values, defaults and words. `ci/feature-sync.py` (lint lane `feature-sync`) is red when one
+  side changes alone; `surface/<feature>.toml` is the one small file per feature, `surface/RATCHET` the most open
+  gaps allowed. After adding a route or a command: regenerate the two pins (route-table, cli-surface; route-areas
+  for the privilege), then `python3 ci/feature-sync.py --write`.
+
 ### Proving it
 
 CI must show the kernel/daemon state, not just API responses:

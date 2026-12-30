@@ -1,0 +1,9 @@
+feature = "cmd-deploy"
+text = "Old name of `patronus config deploy`"
+api = []
+page = []
+command = ["deploy"]
+privilege = ""
+status = "none-needed"
+reason = "old name kept for scripts"
+review_by = "2027-06-30"

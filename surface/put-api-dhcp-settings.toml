@@ -1,0 +1,7 @@
+feature = "put-api-dhcp-settings"
+text = "Choose the DHCP daemon and the RA daemon"
+api = ["PUT /api/dhcp/settings"]
+page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
+command = ["dhcp settings set"]
+privilege = "services"
+status = "both"

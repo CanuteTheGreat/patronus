@@ -7,6 +7,7 @@ use patronus_config::db::PoolWriteExt as _;
 use patronus_config::store::ConfigStore;
 use patronus_core::Result;
 use serde_json::Value;
+use std::sync::Arc;
 
 /// Every lane F table, parents first.
 pub const VPN_TABLES: &[&str] = &[
@@ -186,6 +187,56 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
     }
     tx.commit().await.map_err(db_err("commit restore"))?;
     Ok(())
+}
+
+/// Write the store with `f`, then apply the VPN subsystem (`vpn`) and the firewall (listen
+/// ports, IPsec rules); when either apply fails, put the lane's tables back, re-apply the
+/// previous state and return the error. The one write path of the web UI (`actor` "web") and
+/// of `patronus vpn` (`actor` "cli"): a change is snapshotted (config revision), validated by
+/// `f`, applied, audited and undone together.
+pub async fn change<F, Fut, T>(
+    store: &Arc<ConfigStore>,
+    vpn: &dyn patronus_config::Applier,
+    firewall: &dyn patronus_config::Applier,
+    actor: &str,
+    what: &str,
+    f: F,
+) -> anyhow::Result<T>
+where
+    F: FnOnce(Arc<ConfigStore>) -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    let e = |e: patronus_core::Error| anyhow::anyhow!("{e}");
+    store
+        .snapshot(actor, &format!("before {what}"))
+        .await
+        .map_err(e)?;
+    let snap = snapshot_tables(store).await.map_err(e)?;
+    let out = f(store.clone()).await.map_err(e)?;
+    let mut res = vpn.apply(store).await.map(|_| ());
+    if res.is_ok() {
+        res = firewall.apply(store).await.map(|_| ());
+    }
+    match res {
+        Ok(()) => {
+            let _ = store
+                .audit(actor, "update", "vpn", Some(what), &Value::Null)
+                .await;
+            Ok(out)
+        }
+        Err(err) => {
+            if let Err(re) = restore_tables(store, &snap).await {
+                tracing::error!("could not undo {what} after a failed apply: {re}");
+            }
+            if let Err(re) = vpn.apply(store).await {
+                tracing::warn!("re-applying the previous VPN config: {re}");
+            }
+            if let Err(re) = firewall.apply(store).await {
+                tracing::warn!("re-applying the previous firewall: {re}");
+            }
+            Err(anyhow::anyhow!("{err}"))
+        }
+    }
 }
 
 #[cfg(test)]

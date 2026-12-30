@@ -1,0 +1,8 @@
+feature = "cmd-metrics-health"
+text = "Show link state, speed and errors of each interface"
+api = []
+page = []
+command = ["metrics health"]
+privilege = ""
+status = "cli-only"
+priority = "P3"

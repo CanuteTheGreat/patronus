@@ -1,0 +1,7 @@
+feature = "get-api-system-updates-settings"
+text = "Show the track, the policy and the update window"
+api = ["GET /api/system/updates/settings"]
+page = ["ui2/js/sys-updates.js"]
+command = ["update settings"]
+privilege = "system"
+status = "both"

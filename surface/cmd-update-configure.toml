@@ -1,0 +1,8 @@
+feature = "cmd-update-configure"
+text = "Rewrite the package manager's update setup"
+api = []
+page = []
+command = ["update configure"]
+privilege = ""
+status = "cli-only"
+priority = "P2"

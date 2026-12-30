@@ -1,0 +1,8 @@
+feature = "delete-api-ddns-by"
+text = ""
+api = ["DELETE /api/ddns/:id"]
+page = ["templates/dns.html", "ui2/js/net-dns.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

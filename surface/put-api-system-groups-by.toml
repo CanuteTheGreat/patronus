@@ -1,0 +1,7 @@
+feature = "put-api-system-groups-by"
+text = ""
+api = ["PUT /api/system/groups/:id"]
+page = []
+command = []
+privilege = "system"
+status = "api-only"

@@ -1,0 +1,7 @@
+feature = "get-api-vpn-openvpn-tunnels"
+text = ""
+api = ["GET /api/vpn/openvpn/tunnels"]
+page = []
+command = []
+privilege = "vpn"
+status = "api-only"

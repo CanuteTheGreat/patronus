@@ -1,0 +1,9 @@
+feature = "get-api-insights-devices"
+text = ""
+api = ["GET /api/insights/devices"]
+page = ["templates/insights.html", "ui2/js/trf-settings.js"]
+command = []
+privilege = "dashboard"
+status = "none-needed"
+reason = "charts and per-device history: a picture for people"
+review_by = "2027-06-30"

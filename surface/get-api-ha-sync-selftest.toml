@@ -1,0 +1,8 @@
+feature = "get-api-ha-sync-selftest"
+text = ""
+api = ["GET /api/ha/sync/selftest"]
+page = ["templates/ha.html"]
+command = []
+privilege = "ha"
+status = "page-only"
+priority = "P2"

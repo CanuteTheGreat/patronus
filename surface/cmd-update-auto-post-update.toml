@@ -1,0 +1,9 @@
+feature = "cmd-update-auto-post-update"
+text = "Check the new kernel can start, repair it if not"
+api = []
+page = []
+command = ["update auto post-update"]
+privilege = ""
+status = "none-needed"
+reason = "run by the init system or a helper program, not typed by a person"
+review_by = "2027-06-30"

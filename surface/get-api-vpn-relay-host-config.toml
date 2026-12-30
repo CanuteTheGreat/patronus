@@ -1,0 +1,7 @@
+feature = "get-api-vpn-relay-host-config"
+text = "Print the configuration for the relay host"
+api = ["GET /api/vpn/relay/host-config"]
+page = ["templates/vpn.html", "ui2/js/vpn-relay.js"]
+command = ["relay host-config"]
+privilege = "vpn"
+status = "both"

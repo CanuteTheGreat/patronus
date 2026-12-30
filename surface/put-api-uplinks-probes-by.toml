@@ -1,0 +1,7 @@
+feature = "put-api-uplinks-probes-by"
+text = ""
+api = ["PUT /api/uplinks/probes/:id"]
+page = []
+command = []
+privilege = "routing"
+status = "api-only"

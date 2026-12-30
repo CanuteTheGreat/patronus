@@ -1,0 +1,9 @@
+feature = "get-api-v1-ui-dev-live"
+text = ""
+api = ["GET /api/v1/ui/dev/live"]
+page = ["ui2/js/dev-list.js", "ui2/js/trf-live.js"]
+command = []
+privilege = "system"
+status = "none-needed"
+reason = "helper of the web UI that combines other routes for one screen; the same data has its own feature"
+review_by = "2027-06-30"

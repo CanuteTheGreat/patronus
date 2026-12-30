@@ -1,0 +1,8 @@
+feature = "put-api-system-firmware-boot-guard"
+text = ""
+api = ["PUT /api/system/firmware/boot-guard"]
+page = ["templates/system.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

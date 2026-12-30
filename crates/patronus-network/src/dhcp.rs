@@ -33,6 +33,18 @@ pub const KEA4_CONF: &str = "/etc/kea/kea-dhcp4.conf";
 pub const KEA4_BIN: &str = "/usr/sbin/kea-dhcp4";
 pub const KEA4_LEASES: &str = "/var/lib/kea/kea-leases4.csv";
 
+/// Allowed values of `dhcp.backend` (the "DHCP daemon" setting).
+pub const BACKENDS: &[&str] = &["auto", "kea", "dnsmasq"];
+/// Allowed values of `dhcp.ra_backend` (the "RA daemon" setting).
+pub const RA_BACKENDS: &[&str] = &["auto", "radvd", "dnsmasq"];
+/// The network a new pool is for when none is given (a role, see `lan::check_iface_spec`).
+pub const DEFAULT_INTERFACE: &str = "@lan";
+/// Lease time of a pool when none is given (seconds).
+pub const DEFAULT_LEASE_TIME: u32 = 86400;
+/// Shortest and longest lease time of a pool or static mapping (seconds).
+pub const MIN_LEASE_TIME: u32 = 120;
+pub const MAX_LEASE_TIME: u32 = 31_536_000;
+
 // ---------------------------------------------------------------------------
 // model
 // ---------------------------------------------------------------------------
@@ -131,8 +143,8 @@ impl PoolInput {
         if u32::from(range_start) > u32::from(range_end) {
             return Err(invalid("range: start is after end"));
         }
-        let lease_time = self.lease_time.unwrap_or(86400);
-        if !(120..=31_536_000).contains(&lease_time) {
+        let lease_time = self.lease_time.unwrap_or(DEFAULT_LEASE_TIME);
+        if !(MIN_LEASE_TIME..=MAX_LEASE_TIME).contains(&lease_time) {
             return Err(invalid("lease time (120 s to 1 year)"));
         }
         Ok(DhcpPool {
@@ -187,7 +199,7 @@ impl StaticInput {
             description: lan::check_description(self.description.as_deref())?,
             lease_time: match self.lease_time {
                 Some(0) | None => self.lease_time,
-                Some(t) if (120..=31_536_000).contains(&t) => Some(t),
+                Some(t) if (MIN_LEASE_TIME..=MAX_LEASE_TIME).contains(&t) => Some(t),
                 Some(_) => {
                     return Err(invalid(
                         "static lease time (0 = infinite, or 120 s to 1 year)",

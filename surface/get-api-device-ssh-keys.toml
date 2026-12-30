@@ -1,0 +1,8 @@
+feature = "get-api-device-ssh-keys"
+text = ""
+api = ["GET /api/device/ssh-keys"]
+page = ["templates/device.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

@@ -1,0 +1,8 @@
+feature = "put-api-packages-plugins-by-settings"
+text = ""
+api = ["PUT /api/packages/plugins/:name/settings"]
+page = ["templates/packages.html", "ui2/js/sys-packages.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

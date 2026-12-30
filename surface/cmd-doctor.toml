@@ -1,0 +1,8 @@
+feature = "cmd-doctor"
+text = "Check the setup and show the fix for each problem"
+api = []
+page = []
+command = ["doctor"]
+privilege = ""
+status = "cli-only"
+priority = "P2"

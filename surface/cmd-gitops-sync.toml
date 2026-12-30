@@ -1,0 +1,8 @@
+feature = "cmd-gitops-sync"
+text = "Fetch the repository once and apply what changed"
+api = []
+page = []
+command = ["gitops sync"]
+privilege = ""
+status = "cli-only"
+priority = "P3"

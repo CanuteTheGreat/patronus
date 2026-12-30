@@ -1,0 +1,8 @@
+feature = "get-api-system-updates-status"
+text = "Show the last check and the running job"
+api = ["GET /api/system/updates/status"]
+page = []
+command = ["update status"]
+privilege = "system"
+status = "cli-only"
+priority = "P2"

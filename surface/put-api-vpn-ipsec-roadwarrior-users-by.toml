@@ -1,0 +1,7 @@
+feature = "put-api-vpn-ipsec-roadwarrior-users-by"
+text = ""
+api = ["PUT /api/vpn/ipsec/roadwarrior/users/:id"]
+page = []
+command = []
+privilege = "vpn"
+status = "api-only"

@@ -5,20 +5,25 @@ Usage: patronus [OPTIONS] <COMMAND>
 
 Internet and network:
   bgp             Set up BGP peers and show their routes
+  dhcp            Hand out addresses to the devices on your networks
+  gateway         Choose the routers that lead to other networks
   ha              Run two routers as a pair
+  interface       Show and change the network ports
   kea-ddns        Update DNS names from Kea DHCP leases
   metrics         Show traffic, link health and speed of interfaces
   nic-identity    Keep the names of network cards stable
   offload         Tune the speed features of a network card
+  route           Send traffic for other networks through a gateway
   udp-relay       Relay UDP broadcasts between networks
 
 Firewall:
-  firewall        Load or clear the firewall rules
+  firewall        Show and change firewall rules, port forwards and NAT
   ipdb            Keep the country and ASN databases up to date
 
 VPN:
   edge            Join an SD-WAN overlay as an edge router
   relay           Reach this router through a relay host (no public IP)
+  vpn             Set up VPN tunnels and their peers
 
 Wi-Fi:
   captive-portal  Run the sign-in page for guest Wi-Fi
@@ -26,6 +31,7 @@ Wi-Fi:
   wifi            Show and change access points and channels
 
 Users and security:
+  api-key         Make, list and revoke API keys for scripts
   cert            Make and manage certificates
   users           Recover web UI accounts on this router
 
@@ -38,9 +44,11 @@ This router:
   apply           Apply the stored settings to this router
   completions     Print the shell completion script
   doctor          Check the setup and show the fix for each problem
+  host            Show or set the host name and time zone
   logs            Show the log of the previous boot
   services        List the commands the init system runs, and old names
   status          Show which services are running
+  web-settings    Show or set the web UI ports and certificate
 
 Automation:
   cron            Run commands on a schedule
@@ -363,6 +371,237 @@ Usage: patronus nic-identity help unpin
 Show the help of a command
 
 Usage: patronus nic-identity help help
+
+=== patronus interface hidden=false aliases=[]
+Show and change the network ports
+
+Show and change the network ports: role, addresses, on or off
+
+Usage: patronus interface [OPTIONS] <COMMAND>
+
+Commands:
+  list  Show the network ports with role, state and addresses
+  set   Change the role or addresses of a network port
+  up    Switch a network port on
+  down  Switch a network port off
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface list
+  patronus interface set eth1 --role lan --ipv4-mode static --ipv4
+  192.168.1.1/24
+
+=== patronus interface list hidden=false aliases=[]
+Show the network ports with role, state and addresses
+
+List the network ports with their role, state and addresses
+
+Usage: patronus interface list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Format of the answer
+          
+          [default: table]
+          [possible values: table, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface list
+  patronus interface list -o json
+
+=== patronus interface set hidden=false aliases=[]
+Change the role or addresses of a network port
+
+Change the role, addresses or other settings of a port: only the options you
+give change
+
+Usage: patronus interface set [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Port name, as in `patronus interface list`
+
+Options:
+      --role <ROLE>
+          Used for: wan, lan, mgmt, opt1, opt2 ... (none = just a port)
+
+      --ipv4-mode <IPV4_MODE>
+          How it gets its IPv4 address: unmanaged = Patronus does not touch it,
+          static = fixed, dhcp = automatic
+          
+          [possible values: unmanaged, none, static, dhcp]
+
+      --ipv4 <CIDR>
+          Fixed IPv4 address with prefix, such as 192.168.1.1/24 (repeat for
+          more; replaces the old ones)
+
+      --gateway4 <ADDRESS>
+          IPv4 gateway for a fixed address (empty = none)
+
+      --ipv6-mode <IPV6_MODE>
+          How it gets its IPv6 address: unmanaged, none, static, slaac or dhcp6
+          (automatic DHCPv6)
+          
+          [possible values: unmanaged, none, static, slaac, dhcp6]
+
+      --ipv6 <CIDR>
+          Fixed IPv6 address with prefix (repeat for more; replaces the old
+          ones)
+
+      --gateway6 <ADDRESS>
+          IPv6 gateway for a fixed address (empty = none)
+
+      --pd-downstream <PORT>
+          DHCPv6 WAN: a port that gets a slice of the delegated prefix (repeat
+          for more; replaces the old ones)
+
+      --mtu <MTU>
+          MTU in bytes (0 = the default)
+
+      --mac <MAC>
+          MAC address to use (empty = the card's own)
+
+      --description <DESCRIPTION>
+          A note on what the port is for (empty = none)
+
+      --metric <METRIC>
+          Route metric of the DHCP default route, lower is preferred (0 = the
+          default)
+
+      --reply-to <REPLY_TO>
+          Replies leave by the uplink the request came in on: on or off
+          
+          [possible values: on, off]
+
+      --dhcp6-duid <DUID>
+          DHCPv6 client DUID to use, hex bytes such as 00:04:aa:bb (empty = the
+          default)
+
+      --dhcp6-iaid <NUMBER>
+          DHCPv6 IAID to use (the replaced router's, to keep its prefix)
+
+      --repin
+          This is a replacement card: record the card on this name now
+
+      --force
+          Apply even if it may cut off the session you are using
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface set eth0 --role wan --ipv4-mode dhcp
+
+=== patronus interface up hidden=false aliases=[]
+Switch a network port on
+
+Switch a port on (it is applied at once)
+
+Usage: patronus interface up [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Port name, as in `patronus interface list`
+
+Options:
+      --force
+          Apply even if it may cut off the session you are using
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface up eth2
+
+=== patronus interface down hidden=false aliases=[]
+Switch a network port off
+
+Switch a port off (it is applied at once)
+
+Usage: patronus interface down [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Port name, as in `patronus interface list`
+
+Options:
+      --force
+          Apply even if it may cut off the session you are using
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface down eth2
+
+=== patronus interface help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus interface help [COMMAND]
+
+Commands:
+  list  Show the network ports with role, state and addresses
+  set   Change the role or addresses of a network port
+  up    Switch a network port on
+  down  Switch a network port off
+  help  Show the help of a command
+
+=== patronus interface help list hidden=false aliases=[]
+Show the network ports with role, state and addresses
+
+Usage: patronus interface help list
+
+=== patronus interface help set hidden=false aliases=[]
+Change the role or addresses of a network port
+
+Usage: patronus interface help set
+
+=== patronus interface help up hidden=false aliases=[]
+Switch a network port on
+
+Usage: patronus interface help up
+
+=== patronus interface help down hidden=false aliases=[]
+Switch a network port off
+
+Usage: patronus interface help down
+
+=== patronus interface help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus interface help help
 
 === patronus offload hidden=false aliases=[]
 Tune the speed features of a network card
@@ -2054,6 +2293,598 @@ Show the help of a command
 
 Usage: patronus update help help
 
+=== patronus vpn hidden=false aliases=[]
+Set up VPN tunnels and their peers
+
+VPN tunnels: WireGuard tunnels, peers and client configs (VPN page)
+
+Usage: patronus vpn [OPTIONS] <COMMAND>
+
+Commands:
+  wireguard  Set up WireGuard tunnels and peers
+  help       Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard tunnel list
+
+=== patronus vpn wireguard hidden=false aliases=[]
+Set up WireGuard tunnels and peers
+
+Usage: patronus vpn wireguard [OPTIONS] <COMMAND>
+
+Commands:
+  tunnel  List, add and delete WireGuard tunnels
+  peer    List, add and delete WireGuard peers
+  config  Show the client config of a WireGuard peer
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard peer list
+
+=== patronus vpn wireguard tunnel hidden=false aliases=[]
+List, add and delete WireGuard tunnels
+
+Usage: patronus vpn wireguard tunnel [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the WireGuard tunnels
+  add     Add a WireGuard tunnel
+  delete  Delete a WireGuard tunnel and its peers
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard tunnel list
+
+=== patronus vpn wireguard tunnel list hidden=false aliases=[]
+List the WireGuard tunnels
+
+List the WireGuard tunnels (the private key is never shown)
+
+Usage: patronus vpn wireguard tunnel list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - text: Plain text for a person
+          - json: JSON for a script (stable keys)
+          
+          [default: text]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard tunnel list -o json
+
+=== patronus vpn wireguard tunnel add hidden=false aliases=[]
+Add a WireGuard tunnel
+
+Add a WireGuard tunnel with a new key pair, and apply it
+
+Usage: patronus vpn wireguard tunnel add [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]
+          Interface name, for example wg0 [default: the first free wgN]
+
+Options:
+      --listen-port <PORT>
+          Listen port, 1-65535 [default: the first free port from 51820]
+
+      --addresses <ADDRESSES>
+          Tunnel addresses, for example "10.99.0.1/24, fd00:99::1/64"
+
+      --endpoint <HOST>
+          Public endpoint for client configs, for example vpn.example.org
+
+      --client-dns <ADDRESSES>
+          DNS server(s) the clients use, for example 10.99.0.1
+
+      --client-allowed-ips <NETWORKS>
+          What clients send through the tunnel [default: 0.0.0.0/0, ::/0]
+          
+          [alias: --client-routes]
+
+      --mtu <BYTES>
+          MTU, 1280-9000 [default: 1420]
+
+      --description <TEXT>
+          A note about the tunnel
+
+      --disabled
+          Add it switched off
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard tunnel add wg0 --addresses 10.99.0.1/24 --endpoint
+  vpn.example.org
+
+=== patronus vpn wireguard tunnel delete hidden=false aliases=[]
+Delete a WireGuard tunnel and its peers
+
+Delete a WireGuard tunnel and its peers, and apply that
+
+Usage: patronus vpn wireguard tunnel delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Interface name (see `patronus vpn wireguard tunnel list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard tunnel delete wg0
+
+=== patronus vpn wireguard tunnel help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus vpn wireguard tunnel help [COMMAND]
+
+Commands:
+  list    List the WireGuard tunnels
+  add     Add a WireGuard tunnel
+  delete  Delete a WireGuard tunnel and its peers
+  help    Show the help of a command
+
+=== patronus vpn wireguard tunnel help list hidden=false aliases=[]
+List the WireGuard tunnels
+
+Usage: patronus vpn wireguard tunnel help list
+
+=== patronus vpn wireguard tunnel help add hidden=false aliases=[]
+Add a WireGuard tunnel
+
+Usage: patronus vpn wireguard tunnel help add
+
+=== patronus vpn wireguard tunnel help delete hidden=false aliases=[]
+Delete a WireGuard tunnel and its peers
+
+Usage: patronus vpn wireguard tunnel help delete
+
+=== patronus vpn wireguard tunnel help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus vpn wireguard tunnel help help
+
+=== patronus vpn wireguard peer hidden=false aliases=[]
+List, add and delete WireGuard peers
+
+WireGuard peers (phones, laptops, other sites): list, add, delete
+
+Usage: patronus vpn wireguard peer [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the WireGuard peers
+  add     Add a WireGuard peer
+  delete  Delete a WireGuard peer
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard peer list
+
+=== patronus vpn wireguard peer list hidden=false aliases=[]
+List the WireGuard peers
+
+List the WireGuard peers (keys are never shown)
+
+Usage: patronus vpn wireguard peer list [OPTIONS]
+
+Options:
+      --tunnel <NAME>
+          Only the peers of this tunnel
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - text: Plain text for a person
+          - json: JSON for a script (stable keys)
+          
+          [default: text]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard peer list --tunnel wg0 -o json
+
+=== patronus vpn wireguard peer add hidden=false aliases=[]
+Add a WireGuard peer
+
+Add a peer to a tunnel, and apply it
+
+Usage: patronus vpn wireguard peer add [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Peer name, for example laptop
+
+Options:
+      --tunnel <NAME>
+          Tunnel [default: the first tunnel]
+
+      --public-key <KEY>
+          The peer's public key [default: Patronus makes the peer's key pair]
+
+      --allowed-ips <NETWORKS>
+          Allowed IPs, for example 10.99.0.2/32 [default: the next free address]
+
+      --endpoint <HOST:PORT>
+          Endpoint of a site-to-site peer, for example 198.51.100.2:51820
+
+      --persistent-keepalive <SECONDS>
+          Keepalive in seconds, 0-65535 (0 = off)
+          
+          [alias: --keepalive]
+
+      --preshared-key
+          Make a pre-shared key for the peer
+
+      --description <TEXT>
+          A note about the peer
+
+      --disabled
+          Add it switched off
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard peer add laptop --tunnel wg0
+
+=== patronus vpn wireguard peer delete hidden=false aliases=[]
+Delete a WireGuard peer
+
+Delete a peer, and apply that
+
+Usage: patronus vpn wireguard peer delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Peer id (see `patronus vpn wireguard peer list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard peer delete 3
+
+=== patronus vpn wireguard peer help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus vpn wireguard peer help [COMMAND]
+
+Commands:
+  list    List the WireGuard peers
+  add     Add a WireGuard peer
+  delete  Delete a WireGuard peer
+  help    Show the help of a command
+
+=== patronus vpn wireguard peer help list hidden=false aliases=[]
+List the WireGuard peers
+
+Usage: patronus vpn wireguard peer help list
+
+=== patronus vpn wireguard peer help add hidden=false aliases=[]
+Add a WireGuard peer
+
+Usage: patronus vpn wireguard peer help add
+
+=== patronus vpn wireguard peer help delete hidden=false aliases=[]
+Delete a WireGuard peer
+
+Usage: patronus vpn wireguard peer help delete
+
+=== patronus vpn wireguard peer help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus vpn wireguard peer help help
+
+=== patronus vpn wireguard config hidden=false aliases=[]
+Show the client config of a WireGuard peer
+
+The client config of a peer that Patronus made the keys for
+
+Usage: patronus vpn wireguard config [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show the client config of a WireGuard peer
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard config show 3
+
+=== patronus vpn wireguard config show hidden=false aliases=[]
+Show the client config of a WireGuard peer
+
+Print the client config of a peer (it holds the peer's private key: keep it
+safe)
+
+Usage: patronus vpn wireguard config show [OPTIONS] <PEER>
+
+Arguments:
+  <PEER>
+          Peer id (see `patronus vpn wireguard peer list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard config show 3
+
+=== patronus vpn wireguard config help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus vpn wireguard config help [COMMAND]
+
+Commands:
+  show  Show the client config of a WireGuard peer
+  help  Show the help of a command
+
+=== patronus vpn wireguard config help show hidden=false aliases=[]
+Show the client config of a WireGuard peer
+
+Usage: patronus vpn wireguard config help show
+
+=== patronus vpn wireguard config help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus vpn wireguard config help help
+
+=== patronus vpn wireguard help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus vpn wireguard help [COMMAND]
+
+Commands:
+  tunnel  List, add and delete WireGuard tunnels
+  peer    List, add and delete WireGuard peers
+  config  Show the client config of a WireGuard peer
+  help    Show the help of a command
+
+=== patronus vpn wireguard help tunnel hidden=false aliases=[]
+List, add and delete WireGuard tunnels
+
+Usage: patronus vpn wireguard help tunnel [COMMAND]
+
+Commands:
+  list    List the WireGuard tunnels
+  add     Add a WireGuard tunnel
+  delete  Delete a WireGuard tunnel and its peers
+
+=== patronus vpn wireguard help tunnel list hidden=false aliases=[]
+List the WireGuard tunnels
+
+Usage: patronus vpn wireguard help tunnel list
+
+=== patronus vpn wireguard help tunnel add hidden=false aliases=[]
+Add a WireGuard tunnel
+
+Usage: patronus vpn wireguard help tunnel add
+
+=== patronus vpn wireguard help tunnel delete hidden=false aliases=[]
+Delete a WireGuard tunnel and its peers
+
+Usage: patronus vpn wireguard help tunnel delete
+
+=== patronus vpn wireguard help peer hidden=false aliases=[]
+List, add and delete WireGuard peers
+
+Usage: patronus vpn wireguard help peer [COMMAND]
+
+Commands:
+  list    List the WireGuard peers
+  add     Add a WireGuard peer
+  delete  Delete a WireGuard peer
+
+=== patronus vpn wireguard help peer list hidden=false aliases=[]
+List the WireGuard peers
+
+Usage: patronus vpn wireguard help peer list
+
+=== patronus vpn wireguard help peer add hidden=false aliases=[]
+Add a WireGuard peer
+
+Usage: patronus vpn wireguard help peer add
+
+=== patronus vpn wireguard help peer delete hidden=false aliases=[]
+Delete a WireGuard peer
+
+Usage: patronus vpn wireguard help peer delete
+
+=== patronus vpn wireguard help config hidden=false aliases=[]
+Show the client config of a WireGuard peer
+
+Usage: patronus vpn wireguard help config [COMMAND]
+
+Commands:
+  show  Show the client config of a WireGuard peer
+
+=== patronus vpn wireguard help config show hidden=false aliases=[]
+Show the client config of a WireGuard peer
+
+Usage: patronus vpn wireguard help config show
+
+=== patronus vpn wireguard help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus vpn wireguard help help
+
+=== patronus vpn help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus vpn help [COMMAND]
+
+Commands:
+  wireguard  Set up WireGuard tunnels and peers
+  help       Show the help of a command
+
+=== patronus vpn help wireguard hidden=false aliases=[]
+Set up WireGuard tunnels and peers
+
+Usage: patronus vpn help wireguard [COMMAND]
+
+Commands:
+  tunnel  List, add and delete WireGuard tunnels
+  peer    List, add and delete WireGuard peers
+  config  Show the client config of a WireGuard peer
+
+=== patronus vpn help wireguard tunnel hidden=false aliases=[]
+List, add and delete WireGuard tunnels
+
+Usage: patronus vpn help wireguard tunnel [COMMAND]
+
+Commands:
+  list    List the WireGuard tunnels
+  add     Add a WireGuard tunnel
+  delete  Delete a WireGuard tunnel and its peers
+
+=== patronus vpn help wireguard tunnel list hidden=false aliases=[]
+List the WireGuard tunnels
+
+Usage: patronus vpn help wireguard tunnel list
+
+=== patronus vpn help wireguard tunnel add hidden=false aliases=[]
+Add a WireGuard tunnel
+
+Usage: patronus vpn help wireguard tunnel add
+
+=== patronus vpn help wireguard tunnel delete hidden=false aliases=[]
+Delete a WireGuard tunnel and its peers
+
+Usage: patronus vpn help wireguard tunnel delete
+
+=== patronus vpn help wireguard peer hidden=false aliases=[]
+List, add and delete WireGuard peers
+
+Usage: patronus vpn help wireguard peer [COMMAND]
+
+Commands:
+  list    List the WireGuard peers
+  add     Add a WireGuard peer
+  delete  Delete a WireGuard peer
+
+=== patronus vpn help wireguard peer list hidden=false aliases=[]
+List the WireGuard peers
+
+Usage: patronus vpn help wireguard peer list
+
+=== patronus vpn help wireguard peer add hidden=false aliases=[]
+Add a WireGuard peer
+
+Usage: patronus vpn help wireguard peer add
+
+=== patronus vpn help wireguard peer delete hidden=false aliases=[]
+Delete a WireGuard peer
+
+Usage: patronus vpn help wireguard peer delete
+
+=== patronus vpn help wireguard config hidden=false aliases=[]
+Show the client config of a WireGuard peer
+
+Usage: patronus vpn help wireguard config [COMMAND]
+
+Commands:
+  show  Show the client config of a WireGuard peer
+
+=== patronus vpn help wireguard config show hidden=false aliases=[]
+Show the client config of a WireGuard peer
+
+Usage: patronus vpn help wireguard config show
+
+=== patronus vpn help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus vpn help help
+
 === patronus autoupdate hidden=true aliases=[]
 Old name of `patronus update auto`
 
@@ -3580,6 +4411,13 @@ Usage: patronus users [OPTIONS] <COMMAND>
 
 Commands:
   list               List the web UI accounts
+  add                Add a web UI account
+  enable             Let a web UI account log in again
+  disable            Stop a web UI account from logging in
+  delete             Delete a web UI account
+  role               Change what a web UI account may do
+  set-password       Set the password of a web UI account
+  group              Put a web UI account in a group, or take it out
   reset-2fa          Turn off the second factor of an account
   hash-password      Print the hash of a password (read from stdin)
   add-local-account  Add a login account in a container image
@@ -3605,6 +4443,15 @@ List the web UI accounts (role, enabled, two-factor)
 Usage: patronus users list [OPTIONS]
 
 Options:
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - text: Plain text for a person
+          - json: JSON for a script (stable keys)
+          
+          [default: text]
+
   -h, --help
           Show the help (-h is the short form)
 
@@ -3614,7 +4461,189 @@ Common options:
           /var/lib/patronus/config.db]
 
 Examples:
-  patronus users list
+  patronus users list -o json
+
+=== patronus users add hidden=false aliases=[]
+Add a web UI account
+
+Add a web UI account (the password is asked for, or read from stdin or a file)
+
+Usage: patronus users add [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Account name: 1-32 letters, digits, '.', '_' or '-'
+
+Options:
+      --role <ROLE>
+          What the account may do: admin (everything), operator (changes
+          settings, not accounts), readonly (only looks)
+          
+          [default: readonly]
+          [possible values: admin, operator, readonly]
+
+      --password-file <FILE>
+          Read the password (12+ characters) from the first line of this file
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus users add alice --role operator --password-file /root/alice.pw
+
+=== patronus users enable hidden=false aliases=[]
+Let a web UI account log in again
+
+Let a disabled web UI account log in again
+
+Usage: patronus users enable [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Account name
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus users enable alice
+
+=== patronus users disable hidden=false aliases=[]
+Stop a web UI account from logging in
+
+Stop a web UI account from logging in (it is kept)
+
+Usage: patronus users disable [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Account name
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus users disable alice
+
+=== patronus users delete hidden=false aliases=[]
+Delete a web UI account
+
+Delete a web UI account (never the last enabled admin)
+
+Usage: patronus users delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Account name
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus users delete alice
+
+=== patronus users role hidden=false aliases=[]
+Change what a web UI account may do
+
+Usage: patronus users role [OPTIONS] <NAME> <ROLE>
+
+Arguments:
+  <NAME>
+          Account name
+
+  <ROLE>
+          admin (everything), operator (changes settings, not accounts),
+          readonly (only looks)
+          
+          [possible values: admin, operator, readonly]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus users role alice readonly
+
+=== patronus users set-password hidden=false aliases=[]
+Set the password of a web UI account
+
+Set the password of a web UI account (asked for, or read from stdin or a file)
+
+Usage: patronus users set-password [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Account name
+
+Options:
+      --password-file <FILE>
+          Read the password (12+ characters) from the first line of this file
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  echo 'a-long-new-password' | patronus users set-password alice
+
+=== patronus users group hidden=false aliases=[]
+Put a web UI account in a group, or take it out
+
+Put a web UI account in a group (its privileges instead of its role); no GROUP
+takes it out
+
+Usage: patronus users group [OPTIONS] <NAME> [GROUP]
+
+Arguments:
+  <NAME>
+          Account name (not an admin: admins have every privilege)
+
+  [GROUP]
+          Group name (see the System page, "Groups and privileges")
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus users group alice vpn-admins
 
 === patronus users reset-2fa hidden=false aliases=[]
 Turn off the second factor of an account
@@ -3700,6 +4729,13 @@ Usage: patronus users help [COMMAND]
 
 Commands:
   list               List the web UI accounts
+  add                Add a web UI account
+  enable             Let a web UI account log in again
+  disable            Stop a web UI account from logging in
+  delete             Delete a web UI account
+  role               Change what a web UI account may do
+  set-password       Set the password of a web UI account
+  group              Put a web UI account in a group, or take it out
   reset-2fa          Turn off the second factor of an account
   hash-password      Print the hash of a password (read from stdin)
   add-local-account  Add a login account in a container image
@@ -3709,6 +4745,41 @@ Commands:
 List the web UI accounts
 
 Usage: patronus users help list
+
+=== patronus users help add hidden=false aliases=[]
+Add a web UI account
+
+Usage: patronus users help add
+
+=== patronus users help enable hidden=false aliases=[]
+Let a web UI account log in again
+
+Usage: patronus users help enable
+
+=== patronus users help disable hidden=false aliases=[]
+Stop a web UI account from logging in
+
+Usage: patronus users help disable
+
+=== patronus users help delete hidden=false aliases=[]
+Delete a web UI account
+
+Usage: patronus users help delete
+
+=== patronus users help role hidden=false aliases=[]
+Change what a web UI account may do
+
+Usage: patronus users help role
+
+=== patronus users help set-password hidden=false aliases=[]
+Set the password of a web UI account
+
+Usage: patronus users help set-password
+
+=== patronus users help group hidden=false aliases=[]
+Put a web UI account in a group, or take it out
+
+Usage: patronus users help group
 
 === patronus users help reset-2fa hidden=false aliases=[]
 Turn off the second factor of an account
@@ -3729,6 +4800,157 @@ Usage: patronus users help add-local-account
 Show the help of a command
 
 Usage: patronus users help help
+
+=== patronus api-key hidden=false aliases=[]
+Make, list and revoke API keys for scripts
+
+API keys for scripts and monitoring (System page, "API keys")
+
+Usage: patronus api-key [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the API keys
+  create  Make an API key and show its token once
+  revoke  Revoke an API key
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus api-key list
+
+=== patronus api-key list hidden=false aliases=[]
+List the API keys
+
+List the API keys (name, scope, expiry; never the token)
+
+Usage: patronus api-key list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - text: Plain text for a person
+          - json: JSON for a script (stable keys)
+          
+          [default: text]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus api-key list -o json
+
+=== patronus api-key create hidden=false aliases=[]
+Make an API key and show its token once
+
+Make an API key and show its token once (it is not stored and cannot be shown
+again)
+
+Usage: patronus api-key create [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          What the key is for, for example monitoring (letters, digits, - _ .
+          and spaces)
+
+Options:
+      --scope <SCOPE>
+          What the key may do: readonly only reads, operator also changes
+          settings
+          
+          [default: readonly]
+          [possible values: readonly, operator]
+
+      --expires-in-days <DAYS>
+          The key stops working after this many days, 1-3650 [default: never]
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - text: Plain text for a person
+          - json: JSON for a script (stable keys)
+          
+          [default: text]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus api-key create monitoring --scope readonly --expires-in-days 90
+
+=== patronus api-key revoke hidden=false aliases=[]
+Revoke an API key
+
+Revoke an API key: anything that uses it stops working at once
+
+Usage: patronus api-key revoke [OPTIONS] <KEY>
+
+Arguments:
+  <KEY>
+          The key's id or name (see `patronus api-key list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus api-key revoke monitoring
+
+=== patronus api-key help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus api-key help [COMMAND]
+
+Commands:
+  list    List the API keys
+  create  Make an API key and show its token once
+  revoke  Revoke an API key
+  help    Show the help of a command
+
+=== patronus api-key help list hidden=false aliases=[]
+List the API keys
+
+Usage: patronus api-key help list
+
+=== patronus api-key help create hidden=false aliases=[]
+Make an API key and show its token once
+
+Usage: patronus api-key help create
+
+=== patronus api-key help revoke hidden=false aliases=[]
+Revoke an API key
+
+Usage: patronus api-key help revoke
+
+=== patronus api-key help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus api-key help help
 
 === patronus init hidden=true aliases=[]
 Removed: use patronus-install or config import
@@ -3752,6 +4974,113 @@ Common options:
 
 Examples:
   patronus init --name demo
+
+=== patronus host hidden=false aliases=[]
+Show or set the host name and time zone
+
+Host name, DNS domain and time zone of this router (System page, General)
+
+Usage: patronus host [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show the host name, DNS domain and time zone
+  set   Set the host name, DNS domain and time zone
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus host show
+
+=== patronus host show hidden=false aliases=[]
+Show the host name, DNS domain and time zone
+
+Show the host name, DNS domain and time zone that are set
+
+Usage: patronus host show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - text: Plain text for a person
+          - json: JSON for a script (stable keys)
+          
+          [default: text]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus host show -o json
+
+=== patronus host set hidden=false aliases=[]
+Set the host name, DNS domain and time zone
+
+Set the host name, DNS domain and/or time zone, and apply them
+
+Usage: patronus host set [OPTIONS]
+
+Options:
+      --name <NAME>
+          Host name: one label of letters, digits and '-' (no dots)
+          
+          [alias: --hostname]
+
+      --domain <DOMAIN>
+          DNS domain, for example example.org (empty = none)
+
+      --timezone <TZ>
+          Time zone: a zoneinfo name such as Europe/Berlin or UTC
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus host set --name gw1 --timezone Europe/Berlin
+
+=== patronus host help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus host help [COMMAND]
+
+Commands:
+  show  Show the host name, DNS domain and time zone
+  set   Set the host name, DNS domain and time zone
+  help  Show the help of a command
+
+=== patronus host help show hidden=false aliases=[]
+Show the host name, DNS domain and time zone
+
+Usage: patronus host help show
+
+=== patronus host help set hidden=false aliases=[]
+Set the host name, DNS domain and time zone
+
+Usage: patronus host help set
+
+=== patronus host help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus host help help
 
 === patronus site hidden=true aliases=[]
 Removed: use the SD-WAN dashboard Sites page
@@ -7883,16 +9212,18 @@ Show the help of a command
 Usage: patronus bgp help help
 
 === patronus web hidden=true aliases=[]
-Run the web UI server
+Run the web UI in the foreground on plain HTTP
 
-Start the web management interface (what patronus-web.service's ExecStart
-actually invokes)
+Run the web management interface in the foreground, on plain HTTP (no HTTPS, no
+redirect), until stopped. This is not what the patronus-web service runs: that
+is /usr/bin/patronus-web, on HTTPS 443 and HTTP 80 (redirect) unless `patronus
+web-settings` says otherwise
 
 Usage: patronus web [OPTIONS]
 
 Options:
   -a, --addr <ADDR>
-          Bind address
+          Address and port to serve plain HTTP on
           
           [default: 0.0.0.0:8080]
 
@@ -7905,16 +9236,21 @@ Common options:
           /var/lib/patronus/config.db]
 
 Examples:
-  patronus web --addr 0.0.0.0:8443
+  patronus web --addr 127.0.0.1:8080
 
-=== patronus firewall hidden=false aliases=[]
-Load or clear the firewall rules
+=== patronus web-settings hidden=false aliases=[]
+Show or set the web UI ports and certificate
 
-Usage: patronus firewall [OPTIONS] <COMMAND>
+Where the web UI answers: addresses, ports and certificate (System page, "Web UI
+addresses and ports"). Not `patronus web`, which runs a plain-HTTP server in the
+foreground
+
+Usage: patronus web-settings [OPTIONS] <COMMAND>
 
 Commands:
-  apply  Load every stored filter and NAT rule
-  flush  Remove all rules Patronus loaded
+  show   Show the web UI addresses, ports and certificate
+  set    Save new web UI addresses, ports or certificate
+  reset  Go back to the default web UI ports
   help   Show the help of a command
 
 Options:
@@ -7927,7 +9263,155 @@ Common options:
           /var/lib/patronus/config.db]
 
 Examples:
-  patronus firewall apply --dry-run
+  patronus web-settings show
+
+=== patronus web-settings show hidden=false aliases=[]
+Show the web UI addresses, ports and certificate
+
+Show the addresses, ports and certificate the web UI uses
+
+Usage: patronus web-settings show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - text: Plain text for a person
+          - json: JSON for a script (stable keys)
+          
+          [default: text]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus web-settings show -o json
+
+=== patronus web-settings set hidden=false aliases=[]
+Save new web UI addresses, ports or certificate
+
+Save new web UI addresses, ports or certificate (only the given ones) and open
+the firewall for them; the web UI moves when it is restarted
+
+Usage: patronus web-settings set [OPTIONS]
+
+Options:
+      --https-port <PORT>
+          HTTPS port [default: 443]
+
+      --http-redirect-port <PORT>
+          HTTP redirect port: plain HTTP that only sends the browser to HTTPS (0
+          = off) [default: 80]
+
+      --extra-https-ports <PORTS>
+          Extra HTTPS ports, comma separated ("none" = no extra port; empty =
+          back to the default)
+
+      --listen <ADDRESSES>
+          Listen addresses (IP addresses, comma separated) [default: 0.0.0.0]
+
+      --tls-cert <FILE>
+          TLS certificate file, an absolute path (empty = the generated
+          self-signed one)
+
+      --tls-key <FILE>
+          TLS key file, an absolute path (empty = the generated self-signed one)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus web-settings set --https-port 8443 --http-redirect-port 0
+
+=== patronus web-settings reset hidden=false aliases=[]
+Go back to the default web UI ports
+
+Forget the saved web UI settings and go back to the defaults (HTTPS 443, HTTP 80
+redirect)
+
+Usage: patronus web-settings reset [OPTIONS]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus web-settings reset
+
+=== patronus web-settings help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus web-settings help [COMMAND]
+
+Commands:
+  show   Show the web UI addresses, ports and certificate
+  set    Save new web UI addresses, ports or certificate
+  reset  Go back to the default web UI ports
+  help   Show the help of a command
+
+=== patronus web-settings help show hidden=false aliases=[]
+Show the web UI addresses, ports and certificate
+
+Usage: patronus web-settings help show
+
+=== patronus web-settings help set hidden=false aliases=[]
+Save new web UI addresses, ports or certificate
+
+Usage: patronus web-settings help set
+
+=== patronus web-settings help reset hidden=false aliases=[]
+Go back to the default web UI ports
+
+Usage: patronus web-settings help reset
+
+=== patronus web-settings help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus web-settings help help
+
+=== patronus firewall hidden=false aliases=[]
+Show and change firewall rules, port forwards and NAT
+
+Load, clear and edit the firewall rules, port forwards and NAT (`apply` and
+`flush` are what patronus-firewall.service runs)
+
+Usage: patronus firewall [OPTIONS] <COMMAND>
+
+Commands:
+  apply  Load every stored filter and NAT rule
+  flush  Remove all rules Patronus loaded
+  rule   Show and change the firewall rules
+  nat    Show and change port forwards and NAT
+  help   Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall rule list
+  patronus firewall nat list
 
 === patronus firewall apply hidden=false aliases=[]
 Load every stored filter and NAT rule
@@ -7972,6 +9456,716 @@ Common options:
 Examples:
   patronus firewall flush
 
+=== patronus firewall rule hidden=false aliases=[]
+Show and change the firewall rules
+
+List, add, change, move and delete firewall rules (the Firewall page, Rules)
+
+Usage: patronus firewall rule [OPTIONS] <COMMAND>
+
+Commands:
+  list         Show the firewall rules in the order they are checked
+  add          Add a firewall rule
+  edit         Change a firewall rule
+  delete       Delete a firewall rule
+  move         Move a firewall rule in the list
+  allow-above  Allow traffic with a new rule above the one that blocks it
+  help         Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall rule list
+
+=== patronus firewall rule list hidden=false aliases=[]
+Show the firewall rules in the order they are checked
+
+List the rules in the order they are checked
+
+Usage: patronus firewall rule list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Format of the answer
+          
+          [default: table]
+          [possible values: table, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall rule list
+  patronus firewall rule list -o json
+
+=== patronus firewall rule add hidden=false aliases=[]
+Add a firewall rule
+
+Add a rule: it is stored and loaded at once
+
+Usage: patronus firewall rule add [OPTIONS] --name <NAME> --action <ACTION>
+
+Options:
+      --name <NAME>
+          What is this rule for? (the name shown in the list)
+
+      --action <ACTION>
+          What should happen: accept = allow, drop = block silently, reject =
+          tell the sender
+          
+          [possible values: accept, drop, reject]
+
+      --chain <CHAIN>
+          Which traffic: to the router (input), through it (forward) or from it
+          (output)
+          
+          [default: input]
+          [possible values: input, forward, output]
+
+      --interface <INTERFACE>
+          Where the traffic comes from: any, @wan, @lan, @optN, @mgmt, a port
+          name or @group:NAME (comma list)
+          
+          [default: any]
+
+      --interface-out <INTERFACE>
+          Forward chain: where the traffic goes out
+
+      --direction <DIRECTION>
+          Which side of the packet --interface names: in, out or any
+          
+          [possible values: in, out, any]
+
+      --protocol <PROTOCOL>
+          Protocol of the traffic
+          
+          [default: any]
+          [possible values: tcp, udp, icmp, any]
+
+      --source <SOURCE>
+          From: any, an address, a network such as 192.168.10.0/24, or an alias
+          starting with $
+          
+          [default: any]
+
+      --destination <DESTINATION>
+          To: any, an address, a network, or an alias starting with $
+          
+          [default: any]
+
+      --port <PORT>
+          Port: one port, a range 8000-8010, a list 22,443, or a port alias
+          starting with $
+          
+          [default: any]
+
+      --description <DESCRIPTION>
+          A longer note on what the rule is for
+          
+          [default: ""]
+
+      --disabled
+          Add the rule switched off
+
+      --log
+          Write a line to the live log when this matches
+
+      --schedule <SCHEDULE>
+          Name of a schedule: the rule works only while it is active
+
+      --ip-version <IP_VERSION>
+          IP family: ipv4, ipv6 or any (default: from the addresses)
+          
+          [possible values: ipv4, ipv6, any]
+
+      --icmp-type <ICMP_TYPE>
+          ICMP rules: ping, ping-reply or any
+          
+          [possible values: ping, ping-reply, any]
+
+      --gateway <GATEWAY>
+          Send matching traffic through this gateway or group (accept rules
+          only)
+
+      --before <ID>
+          Put the rule just above this rule (default: at the end)
+
+      --expires-in <TIME>
+          The rule deletes itself after this long: seconds, or 30m, 2h, 1d (the
+          web service removes it)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall rule add --name "Kids can reach the printer" --action accept
+  --chain forward --interface @lan --protocol tcp --port 631 --destination
+  192.168.10.20
+
+=== patronus firewall rule edit hidden=false aliases=[]
+Change a firewall rule
+
+Change a rule: only the options you give are changed
+
+Usage: patronus firewall rule edit [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Rule id (see `patronus firewall rule list`)
+
+Options:
+      --name <NAME>
+          New name
+
+      --action <ACTION>
+          accept = allow, drop = block silently, reject = tell the sender
+          
+          [possible values: accept, drop, reject]
+
+      --chain <CHAIN>
+          input (to the router), forward (through it) or output (from it)
+          
+          [possible values: input, forward, output]
+
+      --interface <INTERFACE>
+          Where the traffic comes from: any, @wan, @lan, @optN, @mgmt, a port
+          name or @group:NAME (comma list)
+
+      --interface-out <INTERFACE>
+          Forward chain: where the traffic goes out (any = every port)
+
+      --direction <DIRECTION>
+          Which side of the packet --interface names: in, out or any
+          
+          [possible values: in, out, any]
+
+      --protocol <PROTOCOL>
+          Protocol of the traffic
+          
+          [possible values: tcp, udp, icmp, any]
+
+      --source <SOURCE>
+          From: any, an address, a network, or an alias starting with $
+
+      --destination <DESTINATION>
+          To: any, an address, a network, or an alias starting with $
+
+      --port <PORT>
+          Port: one port, a range 8000-8010, a list 22,443, or a port alias
+          starting with $
+
+      --description <DESCRIPTION>
+          A longer note on what the rule is for
+
+      --enable
+          Switch the rule on
+
+      --disable
+          Switch the rule off
+
+      --log
+          Write a line to the live log when this matches
+
+      --no-log
+          Stop writing a line to the live log
+
+      --schedule <SCHEDULE>
+          Name of a schedule (always = no schedule)
+
+      --ip-version <IP_VERSION>
+          IP family: ipv4, ipv6 or any
+          
+          [possible values: ipv4, ipv6, any]
+
+      --icmp-type <ICMP_TYPE>
+          ICMP rules: ping, ping-reply or any
+          
+          [possible values: ping, ping-reply, any]
+
+      --gateway <GATEWAY>
+          Send matching traffic through this gateway or group (empty = the
+          default route)
+
+      --expires-in <TIME>
+          The rule deletes itself after this long: seconds, or 30m, 2h, 1d (the
+          web service removes it)
+
+      --no-expiry
+          Keep the rule: remove its timer
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall rule edit 12 --port 8080
+  patronus firewall rule edit 12 --disable
+
+=== patronus firewall rule delete hidden=false aliases=[]
+Delete a firewall rule
+
+Usage: patronus firewall rule delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Rule id (see `patronus firewall rule list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall rule delete 12
+
+=== patronus firewall rule move hidden=false aliases=[]
+Move a firewall rule in the list
+
+Move a rule up, down, to the top or to the bottom, or just above another rule
+
+Usage: patronus firewall rule move [OPTIONS] <ID> [TO]
+
+Arguments:
+  <ID>
+          Rule id (see `patronus firewall rule list`)
+
+  [TO]
+          Where to
+          
+          [possible values: up, down, top, bottom]
+
+Options:
+      --above <ID>
+          Put the rule just above this rule instead
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall rule move 12 top
+  patronus firewall rule move 12 --above 5
+
+=== patronus firewall rule allow-above hidden=false aliases=[]
+Allow traffic with a new rule above the one that blocks it
+
+Allow some traffic by adding an accept rule just above the rule that decides now
+
+Usage: patronus firewall rule allow-above [OPTIONS] <ABOVE>
+
+Arguments:
+  <ABOVE>
+          The rule the new one goes just above (see `patronus firewall rule
+          list`)
+
+Options:
+      --name <NAME>
+          Name of the new rule (default: Allow SOURCE to DESTINATION)
+
+      --source <SOURCE>
+          From: any, an address, a network, or an alias starting with $
+
+      --destination <DESTINATION>
+          To: any, an address, a network, or an alias starting with $
+
+      --protocol <PROTOCOL>
+          Protocol of the traffic
+          
+          [possible values: tcp, udp, icmp, any]
+
+      --port <PORT>
+          Port: one port, a range 8000-8010, a list 22,443, or a port alias
+          starting with $
+
+      --chain <CHAIN>
+          input, forward or output (default: the chain of the rule above)
+          
+          [possible values: input, forward, output]
+
+      --interface <INTERFACE>
+          Where the traffic comes from (default: the one of the rule above)
+
+      --expires-in <TIME>
+          The rule deletes itself after this long: seconds, or 30m, 2h, 1d
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall rule allow-above 7 --source 192.168.10.20 --expires-in 2h
+
+=== patronus firewall rule help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall rule help [COMMAND]
+
+Commands:
+  list         Show the firewall rules in the order they are checked
+  add          Add a firewall rule
+  edit         Change a firewall rule
+  delete       Delete a firewall rule
+  move         Move a firewall rule in the list
+  allow-above  Allow traffic with a new rule above the one that blocks it
+  help         Show the help of a command
+
+=== patronus firewall rule help list hidden=false aliases=[]
+Show the firewall rules in the order they are checked
+
+Usage: patronus firewall rule help list
+
+=== patronus firewall rule help add hidden=false aliases=[]
+Add a firewall rule
+
+Usage: patronus firewall rule help add
+
+=== patronus firewall rule help edit hidden=false aliases=[]
+Change a firewall rule
+
+Usage: patronus firewall rule help edit
+
+=== patronus firewall rule help delete hidden=false aliases=[]
+Delete a firewall rule
+
+Usage: patronus firewall rule help delete
+
+=== patronus firewall rule help move hidden=false aliases=[]
+Move a firewall rule in the list
+
+Usage: patronus firewall rule help move
+
+=== patronus firewall rule help allow-above hidden=false aliases=[]
+Allow traffic with a new rule above the one that blocks it
+
+Usage: patronus firewall rule help allow-above
+
+=== patronus firewall rule help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall rule help help
+
+=== patronus firewall nat hidden=false aliases=[]
+Show and change port forwards and NAT
+
+List, add and delete port forwards and NAT rules (the Firewall page, NAT)
+
+Usage: patronus firewall nat [OPTIONS] <COMMAND>
+
+Commands:
+  list      Show the port forwards and NAT rules
+  add       Add a port forward or a NAT rule
+  delete    Delete a port forward or a NAT rule
+  outbound  Show or set how outbound NAT works
+  help      Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall nat list
+
+=== patronus firewall nat list hidden=false aliases=[]
+Show the port forwards and NAT rules
+
+List the port forwards and NAT rules
+
+Usage: patronus firewall nat list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Format of the answer
+          
+          [default: table]
+          [possible values: table, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall nat list
+  patronus firewall nat list -o json
+
+=== patronus firewall nat add hidden=false aliases=[]
+Add a port forward or a NAT rule
+
+Add a port forward or a NAT rule: it is stored and loaded at once
+
+Usage: patronus firewall nat add [OPTIONS] --type <TYPE>
+
+Options:
+      --type <TYPE>
+          Kind: DNAT is a port forward
+          
+          [possible values: MASQUERADE, SNAT, DNAT, 1:1, NPTv6]
+
+      --target <TARGET>
+          Port forward: the inside address[:port] it goes to. SNAT: the address.
+          1:1: the inside address
+
+      --interface <INTERFACE>
+          Port forward and 1:1: the port the traffic comes in on. Outbound: the
+          port the traffic leaves by: any, @wan, @lan or a port name
+          
+          [default: any]
+
+      --name <NAME>
+          Name of the rule (default: the description)
+
+      --description <DESCRIPTION>
+          A longer note on what the rule is for
+          
+          [default: ""]
+
+      --source <SOURCE>
+          From: any, an address or a network
+          
+          [default: any]
+
+      --destination <DESTINATION>
+          Port forward: the outside address to match (any = every address on the
+          port)
+          
+          [default: any]
+
+      --protocol <PROTOCOL>
+          Protocol of a port forward
+          
+          [possible values: tcp, udp, any]
+
+      --external-port <PORT>
+          Port forward: the outside port or range, such as 8022 or 8000-8010
+
+      --external-address <ADDRESS>
+          1:1 NAT: the outside address
+
+      --reflection
+          Port forward: let inside clients use the outside address too
+
+      --disabled
+          Add the rule switched off
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall nat add --type DNAT --interface @wan --protocol tcp
+  --external-port 8022 --target 192.168.10.5:22
+
+=== patronus firewall nat delete hidden=false aliases=[]
+Delete a port forward or a NAT rule
+
+Usage: patronus firewall nat delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          NAT rule id (see `patronus firewall nat list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall nat delete 3
+
+=== patronus firewall nat outbound hidden=false aliases=[]
+Show or set how outbound NAT works
+
+Usage: patronus firewall nat outbound [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show the outbound NAT mode and the ports it covers
+  set   Set the outbound NAT mode
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall nat outbound show
+
+=== patronus firewall nat outbound show hidden=false aliases=[]
+Show the outbound NAT mode and the ports it covers
+
+Usage: patronus firewall nat outbound show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Format of the answer
+          
+          [default: table]
+          [possible values: table, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall nat outbound show
+  patronus firewall nat outbound show -o json
+
+=== patronus firewall nat outbound set hidden=false aliases=[]
+Set the outbound NAT mode
+
+Usage: patronus firewall nat outbound set [OPTIONS] <MODE>
+
+Arguments:
+  <MODE>
+          automatic, hybrid (rules you add plus automatic), manual or disabled
+          
+          [possible values: automatic, hybrid, manual, disabled]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall nat outbound set hybrid
+
+=== patronus firewall nat outbound help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall nat outbound help [COMMAND]
+
+Commands:
+  show  Show the outbound NAT mode and the ports it covers
+  set   Set the outbound NAT mode
+  help  Show the help of a command
+
+=== patronus firewall nat outbound help show hidden=false aliases=[]
+Show the outbound NAT mode and the ports it covers
+
+Usage: patronus firewall nat outbound help show
+
+=== patronus firewall nat outbound help set hidden=false aliases=[]
+Set the outbound NAT mode
+
+Usage: patronus firewall nat outbound help set
+
+=== patronus firewall nat outbound help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall nat outbound help help
+
+=== patronus firewall nat help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall nat help [COMMAND]
+
+Commands:
+  list      Show the port forwards and NAT rules
+  add       Add a port forward or a NAT rule
+  delete    Delete a port forward or a NAT rule
+  outbound  Show or set how outbound NAT works
+  help      Show the help of a command
+
+=== patronus firewall nat help list hidden=false aliases=[]
+Show the port forwards and NAT rules
+
+Usage: patronus firewall nat help list
+
+=== patronus firewall nat help add hidden=false aliases=[]
+Add a port forward or a NAT rule
+
+Usage: patronus firewall nat help add
+
+=== patronus firewall nat help delete hidden=false aliases=[]
+Delete a port forward or a NAT rule
+
+Usage: patronus firewall nat help delete
+
+=== patronus firewall nat help outbound hidden=false aliases=[]
+Show or set how outbound NAT works
+
+Usage: patronus firewall nat help outbound [COMMAND]
+
+Commands:
+  show  Show the outbound NAT mode and the ports it covers
+  set   Set the outbound NAT mode
+
+=== patronus firewall nat help outbound show hidden=false aliases=[]
+Show the outbound NAT mode and the ports it covers
+
+Usage: patronus firewall nat help outbound show
+
+=== patronus firewall nat help outbound set hidden=false aliases=[]
+Set the outbound NAT mode
+
+Usage: patronus firewall nat help outbound set
+
+=== patronus firewall nat help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall nat help help
+
 === patronus firewall help hidden=false aliases=[]
 Show the help of a command
 
@@ -7980,6 +10174,8 @@ Usage: patronus firewall help [COMMAND]
 Commands:
   apply  Load every stored filter and NAT rule
   flush  Remove all rules Patronus loaded
+  rule   Show and change the firewall rules
+  nat    Show and change port forwards and NAT
   help   Show the help of a command
 
 === patronus firewall help apply hidden=false aliases=[]
@@ -7991,6 +10187,94 @@ Usage: patronus firewall help apply
 Remove all rules Patronus loaded
 
 Usage: patronus firewall help flush
+
+=== patronus firewall help rule hidden=false aliases=[]
+Show and change the firewall rules
+
+Usage: patronus firewall help rule [COMMAND]
+
+Commands:
+  list         Show the firewall rules in the order they are checked
+  add          Add a firewall rule
+  edit         Change a firewall rule
+  delete       Delete a firewall rule
+  move         Move a firewall rule in the list
+  allow-above  Allow traffic with a new rule above the one that blocks it
+
+=== patronus firewall help rule list hidden=false aliases=[]
+Show the firewall rules in the order they are checked
+
+Usage: patronus firewall help rule list
+
+=== patronus firewall help rule add hidden=false aliases=[]
+Add a firewall rule
+
+Usage: patronus firewall help rule add
+
+=== patronus firewall help rule edit hidden=false aliases=[]
+Change a firewall rule
+
+Usage: patronus firewall help rule edit
+
+=== patronus firewall help rule delete hidden=false aliases=[]
+Delete a firewall rule
+
+Usage: patronus firewall help rule delete
+
+=== patronus firewall help rule move hidden=false aliases=[]
+Move a firewall rule in the list
+
+Usage: patronus firewall help rule move
+
+=== patronus firewall help rule allow-above hidden=false aliases=[]
+Allow traffic with a new rule above the one that blocks it
+
+Usage: patronus firewall help rule allow-above
+
+=== patronus firewall help nat hidden=false aliases=[]
+Show and change port forwards and NAT
+
+Usage: patronus firewall help nat [COMMAND]
+
+Commands:
+  list      Show the port forwards and NAT rules
+  add       Add a port forward or a NAT rule
+  delete    Delete a port forward or a NAT rule
+  outbound  Show or set how outbound NAT works
+
+=== patronus firewall help nat list hidden=false aliases=[]
+Show the port forwards and NAT rules
+
+Usage: patronus firewall help nat list
+
+=== patronus firewall help nat add hidden=false aliases=[]
+Add a port forward or a NAT rule
+
+Usage: patronus firewall help nat add
+
+=== patronus firewall help nat delete hidden=false aliases=[]
+Delete a port forward or a NAT rule
+
+Usage: patronus firewall help nat delete
+
+=== patronus firewall help nat outbound hidden=false aliases=[]
+Show or set how outbound NAT works
+
+Usage: patronus firewall help nat outbound [COMMAND]
+
+Commands:
+  show  Show the outbound NAT mode and the ports it covers
+  set   Set the outbound NAT mode
+
+=== patronus firewall help nat outbound show hidden=false aliases=[]
+Show the outbound NAT mode and the ports it covers
+
+Usage: patronus firewall help nat outbound show
+
+=== patronus firewall help nat outbound set hidden=false aliases=[]
+Set the outbound NAT mode
+
+Usage: patronus firewall help nat outbound set
 
 === patronus firewall help help hidden=false aliases=[]
 Show the help of a command
@@ -8257,6 +10541,1008 @@ Show the help of a command
 
 Usage: patronus metrics help help
 
+=== patronus dhcp hidden=false aliases=[]
+Hand out addresses to the devices on your networks
+
+DHCP server: address pools, fixed addresses, leases and the daemon
+
+Usage: patronus dhcp [OPTIONS] <COMMAND>
+
+Commands:
+  pool      Work with the IPv4 address pools
+  static    Work with fixed addresses for single devices
+  settings  Show or choose the DHCP and RA daemons
+  leases    List the current leases
+  help      Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp pool list
+  patronus dhcp leases
+
+=== patronus dhcp pool hidden=false aliases=[]
+Work with the IPv4 address pools
+
+IPv4 pools: the address ranges the server hands out
+
+Usage: patronus dhcp pool [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the IPv4 pools
+  add     Add an IPv4 pool
+  delete  Delete an IPv4 pool
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp pool list
+
+=== patronus dhcp pool list hidden=false aliases=[]
+List the IPv4 pools
+
+List the IPv4 pools (each with its static mappings in json)
+
+Usage: patronus dhcp pool list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp pool list -o json
+
+=== patronus dhcp pool add hidden=false aliases=[]
+Add an IPv4 pool
+
+Add an IPv4 pool on a network and apply it
+
+Usage: patronus dhcp pool add [OPTIONS] --range-start <RANGE_START> --range-end
+       <RANGE_END>
+
+Options:
+      --interface <INTERFACE>
+          @lan, @optN or a device name
+          
+          [default: @lan]
+
+      --range-start <RANGE_START>
+          First address of the range
+
+      --range-end <RANGE_END>
+          Last address of the range
+
+      --lease-time <LEASE_TIME>
+          Lease time in seconds (120 to 31536000)
+          
+          [default: 86400]
+
+      --gateway <GATEWAY>
+          Gateway handed to clients [default: the router]
+
+      --dns-servers <DNS_SERVERS>
+          DNS servers, comma separated [default: the router]
+
+      --domain <DOMAIN>
+          Domain name handed to clients
+
+      --ntp-servers <NTP_SERVERS>
+          NTP servers, comma separated [default: the router if NTP is on]
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --enabled <ENABLED>
+          Hand out addresses from this pool (true or false)
+          
+          [default: true]
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp pool add --range-start 192.168.1.100 --range-end 192.168.1.199
+
+=== patronus dhcp pool delete hidden=false aliases=[]
+Delete an IPv4 pool
+
+Delete a pool and its static mappings, and apply
+
+Usage: patronus dhcp pool delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Pool id (see `patronus dhcp pool list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp pool delete 1
+
+=== patronus dhcp pool help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp pool help [COMMAND]
+
+Commands:
+  list    List the IPv4 pools
+  add     Add an IPv4 pool
+  delete  Delete an IPv4 pool
+  help    Show the help of a command
+
+=== patronus dhcp pool help list hidden=false aliases=[]
+List the IPv4 pools
+
+Usage: patronus dhcp pool help list
+
+=== patronus dhcp pool help add hidden=false aliases=[]
+Add an IPv4 pool
+
+Usage: patronus dhcp pool help add
+
+=== patronus dhcp pool help delete hidden=false aliases=[]
+Delete an IPv4 pool
+
+Usage: patronus dhcp pool help delete
+
+=== patronus dhcp pool help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp pool help help
+
+=== patronus dhcp static hidden=false aliases=[]
+Work with fixed addresses for single devices
+
+Static mappings: a fixed address for one device (by MAC)
+
+Usage: patronus dhcp static [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the static mappings
+  add     Give a device a fixed address
+  delete  Delete a static mapping
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp static list
+
+=== patronus dhcp static list hidden=false aliases=[]
+List the static mappings
+
+Usage: patronus dhcp static list [OPTIONS]
+
+Options:
+      --pool <POOL>
+          Only this pool (see `patronus dhcp pool list`)
+
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp static list --pool 1
+
+=== patronus dhcp static add hidden=false aliases=[]
+Give a device a fixed address
+
+Add a static mapping to a pool and apply it
+
+Usage: patronus dhcp static add [OPTIONS] --pool <POOL> --mac <MAC> --ip <IP>
+
+Options:
+      --pool <POOL>
+          Pool id (see `patronus dhcp pool list`)
+
+      --mac <MAC>
+          MAC address of the device
+
+      --ip <IP>
+          IPv4 address to give it
+
+      --hostname <HOSTNAME>
+          Hostname of the device
+
+      --lease-time <LEASE_TIME>
+          Lease time in seconds, 0 = infinite [default: the pool's]
+
+      --dns-record
+          Publish hostname.local-domain in DNS even while the device is offline
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp static add --pool 1 --mac aa:bb:cc:dd:ee:ff --ip 192.168.1.50
+  --hostname printer
+
+=== patronus dhcp static delete hidden=false aliases=[]
+Delete a static mapping
+
+Delete a static mapping and apply
+
+Usage: patronus dhcp static delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Mapping id (see `patronus dhcp static list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp static delete 3
+
+=== patronus dhcp static help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp static help [COMMAND]
+
+Commands:
+  list    List the static mappings
+  add     Give a device a fixed address
+  delete  Delete a static mapping
+  help    Show the help of a command
+
+=== patronus dhcp static help list hidden=false aliases=[]
+List the static mappings
+
+Usage: patronus dhcp static help list
+
+=== patronus dhcp static help add hidden=false aliases=[]
+Give a device a fixed address
+
+Usage: patronus dhcp static help add
+
+=== patronus dhcp static help delete hidden=false aliases=[]
+Delete a static mapping
+
+Usage: patronus dhcp static help delete
+
+=== patronus dhcp static help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp static help help
+
+=== patronus dhcp settings hidden=false aliases=[]
+Show or choose the DHCP and RA daemons
+
+The DHCP daemon and the RA daemon
+
+Usage: patronus dhcp settings [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show the DHCP daemon and the RA daemon
+  set   Choose the DHCP daemon and the RA daemon
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp settings show
+
+=== patronus dhcp settings show hidden=false aliases=[]
+Show the DHCP daemon and the RA daemon
+
+Usage: patronus dhcp settings show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp settings show -o json
+
+=== patronus dhcp settings set hidden=false aliases=[]
+Choose the DHCP daemon and the RA daemon
+
+Choose the DHCP daemon and the RA daemon, and apply
+
+Usage: patronus dhcp settings set [OPTIONS] <--backend <BACKEND>|--ra-backend
+       <RA_BACKEND>>
+
+Options:
+      --backend <BACKEND>
+          DHCP daemon: auto picks Kea if installed
+          
+          [possible values: auto, kea, dnsmasq]
+
+      --ra-backend <RA_BACKEND>
+          RA daemon (router advertisements)
+          
+          [possible values: auto, radvd, dnsmasq]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp settings set --backend kea
+
+=== patronus dhcp settings help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp settings help [COMMAND]
+
+Commands:
+  show  Show the DHCP daemon and the RA daemon
+  set   Choose the DHCP daemon and the RA daemon
+  help  Show the help of a command
+
+=== patronus dhcp settings help show hidden=false aliases=[]
+Show the DHCP daemon and the RA daemon
+
+Usage: patronus dhcp settings help show
+
+=== patronus dhcp settings help set hidden=false aliases=[]
+Choose the DHCP daemon and the RA daemon
+
+Usage: patronus dhcp settings help set
+
+=== patronus dhcp settings help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp settings help help
+
+=== patronus dhcp leases hidden=false aliases=[]
+List the current leases
+
+Usage: patronus dhcp leases [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp leases -o json
+
+=== patronus dhcp help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp help [COMMAND]
+
+Commands:
+  pool      Work with the IPv4 address pools
+  static    Work with fixed addresses for single devices
+  settings  Show or choose the DHCP and RA daemons
+  leases    List the current leases
+  help      Show the help of a command
+
+=== patronus dhcp help pool hidden=false aliases=[]
+Work with the IPv4 address pools
+
+Usage: patronus dhcp help pool [COMMAND]
+
+Commands:
+  list    List the IPv4 pools
+  add     Add an IPv4 pool
+  delete  Delete an IPv4 pool
+
+=== patronus dhcp help pool list hidden=false aliases=[]
+List the IPv4 pools
+
+Usage: patronus dhcp help pool list
+
+=== patronus dhcp help pool add hidden=false aliases=[]
+Add an IPv4 pool
+
+Usage: patronus dhcp help pool add
+
+=== patronus dhcp help pool delete hidden=false aliases=[]
+Delete an IPv4 pool
+
+Usage: patronus dhcp help pool delete
+
+=== patronus dhcp help static hidden=false aliases=[]
+Work with fixed addresses for single devices
+
+Usage: patronus dhcp help static [COMMAND]
+
+Commands:
+  list    List the static mappings
+  add     Give a device a fixed address
+  delete  Delete a static mapping
+
+=== patronus dhcp help static list hidden=false aliases=[]
+List the static mappings
+
+Usage: patronus dhcp help static list
+
+=== patronus dhcp help static add hidden=false aliases=[]
+Give a device a fixed address
+
+Usage: patronus dhcp help static add
+
+=== patronus dhcp help static delete hidden=false aliases=[]
+Delete a static mapping
+
+Usage: patronus dhcp help static delete
+
+=== patronus dhcp help settings hidden=false aliases=[]
+Show or choose the DHCP and RA daemons
+
+Usage: patronus dhcp help settings [COMMAND]
+
+Commands:
+  show  Show the DHCP daemon and the RA daemon
+  set   Choose the DHCP daemon and the RA daemon
+
+=== patronus dhcp help settings show hidden=false aliases=[]
+Show the DHCP daemon and the RA daemon
+
+Usage: patronus dhcp help settings show
+
+=== patronus dhcp help settings set hidden=false aliases=[]
+Choose the DHCP daemon and the RA daemon
+
+Usage: patronus dhcp help settings set
+
+=== patronus dhcp help leases hidden=false aliases=[]
+List the current leases
+
+Usage: patronus dhcp help leases
+
+=== patronus dhcp help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp help help
+
+=== patronus route hidden=false aliases=[]
+Send traffic for other networks through a gateway
+
+Static routes: networks that are reached through a gateway or an interface
+
+Usage: patronus route [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the static routes
+  add     Add a static route
+  delete  Delete a static route
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus route list
+  patronus route add 10.20.0.0/16 --gateway 192.168.1.2
+
+=== patronus route list hidden=false aliases=[]
+List the static routes
+
+Usage: patronus route list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus route list -o json
+
+=== patronus route add hidden=false aliases=[]
+Add a static route
+
+Add a static route and apply it
+
+Usage: patronus route add [OPTIONS] <DESTINATION>
+
+Arguments:
+  <DESTINATION>
+          Network, for example 10.20.0.0/16
+
+Options:
+      --gateway <GATEWAY>
+          IP address or name of a gateway (see `patronus gateway list`)
+
+      --interface <INTERFACE>
+          @lan, @optN or a device name
+
+      --metric <METRIC>
+          Route metric (0 to 1000000)
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --enabled <ENABLED>
+          Use the route (true or false)
+          
+          [default: true]
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus route add 10.20.0.0/16 --gateway 192.168.1.2 --metric 10
+
+=== patronus route delete hidden=false aliases=[]
+Delete a static route
+
+Delete a static route and apply
+
+Usage: patronus route delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Route id (see `patronus route list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus route delete 2
+
+=== patronus route help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus route help [COMMAND]
+
+Commands:
+  list    List the static routes
+  add     Add a static route
+  delete  Delete a static route
+  help    Show the help of a command
+
+=== patronus route help list hidden=false aliases=[]
+List the static routes
+
+Usage: patronus route help list
+
+=== patronus route help add hidden=false aliases=[]
+Add a static route
+
+Usage: patronus route help add
+
+=== patronus route help delete hidden=false aliases=[]
+Delete a static route
+
+Usage: patronus route help delete
+
+=== patronus route help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus route help help
+
+=== patronus gateway hidden=false aliases=[]
+Choose the routers that lead to other networks
+
+Gateways: the routers that lead to other networks, and the default one
+
+Usage: patronus gateway [OPTIONS] <COMMAND>
+
+Commands:
+  list     List the gateways with their state
+  add      Add a gateway
+  delete   Delete a gateway
+  default  Show or choose the default gateway
+  help     Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus gateway list
+  patronus gateway default show
+
+=== patronus gateway list hidden=false aliases=[]
+List the gateways with their state
+
+Usage: patronus gateway list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus gateway list -o json
+
+=== patronus gateway add hidden=false aliases=[]
+Add a gateway
+
+Add a gateway and apply it
+
+Usage: patronus gateway add [OPTIONS] --interface <INTERFACE> <NAME>
+
+Arguments:
+  <NAME>
+          Name, for example WAN_GW (letters, digits, - and _)
+
+Options:
+      --interface <INTERFACE>
+          @wan, @lan, @optN or a device name
+
+      --family <FAMILY>
+          Address family
+          
+          [possible values: inet, inet6]
+
+      --address <ADDRESS>
+          Gateway address [default: dynamic, learned from the interface]
+
+      --monitor-ip <MONITOR_IP>
+          Monitor IP [default: the gateway]
+
+      --monitor-ips <MONITOR_IPS>
+          More monitor IPs, comma separated
+
+      --reliability <RELIABILITY>
+          How many monitor IPs must answer
+          
+          [default: 1]
+
+      --interval <INTERVAL>
+          Seconds between probe rounds
+          
+          [default: 1]
+
+      --down <DOWN>
+          Failed rounds before the gateway counts as down
+          
+          [default: 5]
+
+      --up <UP>
+          Good rounds before a down gateway counts as up
+          
+          [default: 1]
+
+      --monitor <MONITOR>
+          Watch the gateway (true or false)
+          
+          [default: true]
+          [possible values: true, false]
+
+      --loss-threshold <LOSS_THRESHOLD>
+          Loss threshold in percent
+          
+          [default: 20]
+
+      --latency-threshold <LATENCY_THRESHOLD>
+          Latency threshold in milliseconds
+          
+          [default: 500]
+
+      --failback-delay <FAILBACK_DELAY>
+          Seconds a recovered gateway must stay healthy (0 = at once)
+          
+          [default: 0]
+
+      --failback-ramp <FAILBACK_RAMP>
+          Seconds to move traffic back to a recovered gateway (0 = at once)
+          
+          [default: 0]
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus gateway add WAN_GW --interface @wan --monitor-ip 9.9.9.9
+
+=== patronus gateway delete hidden=false aliases=[]
+Delete a gateway
+
+Usage: patronus gateway delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Gateway name (see `patronus gateway list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus gateway delete WAN_GW
+
+=== patronus gateway default hidden=false aliases=[]
+Show or choose the default gateway
+
+The default gateway for IPv4 and IPv6
+
+Usage: patronus gateway default [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show the default gateway for IPv4 and IPv6
+  set   Choose the default gateway
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus gateway default show
+
+=== patronus gateway default show hidden=false aliases=[]
+Show the default gateway for IPv4 and IPv6
+
+Usage: patronus gateway default show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus gateway default show -o json
+
+=== patronus gateway default set hidden=false aliases=[]
+Choose the default gateway
+
+Choose the default gateway and apply
+
+Usage: patronus gateway default set [OPTIONS] <--ipv4 <IPV4>|--ipv6 <IPV6>>
+
+Options:
+      --ipv4 <IPV4>
+          Gateway or group name for IPv4, or `automatic`
+
+      --ipv6 <IPV6>
+          Gateway or group name for IPv6, or `automatic`
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus gateway default set --ipv4 WAN_GW
+
+=== patronus gateway default help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus gateway default help [COMMAND]
+
+Commands:
+  show  Show the default gateway for IPv4 and IPv6
+  set   Choose the default gateway
+  help  Show the help of a command
+
+=== patronus gateway default help show hidden=false aliases=[]
+Show the default gateway for IPv4 and IPv6
+
+Usage: patronus gateway default help show
+
+=== patronus gateway default help set hidden=false aliases=[]
+Choose the default gateway
+
+Usage: patronus gateway default help set
+
+=== patronus gateway default help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus gateway default help help
+
+=== patronus gateway help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus gateway help [COMMAND]
+
+Commands:
+  list     List the gateways with their state
+  add      Add a gateway
+  delete   Delete a gateway
+  default  Show or choose the default gateway
+  help     Show the help of a command
+
+=== patronus gateway help list hidden=false aliases=[]
+List the gateways with their state
+
+Usage: patronus gateway help list
+
+=== patronus gateway help add hidden=false aliases=[]
+Add a gateway
+
+Usage: patronus gateway help add
+
+=== patronus gateway help delete hidden=false aliases=[]
+Delete a gateway
+
+Usage: patronus gateway help delete
+
+=== patronus gateway help default hidden=false aliases=[]
+Show or choose the default gateway
+
+Usage: patronus gateway help default [COMMAND]
+
+Commands:
+  show  Show the default gateway for IPv4 and IPv6
+  set   Choose the default gateway
+
+=== patronus gateway help default show hidden=false aliases=[]
+Show the default gateway for IPv4 and IPv6
+
+Usage: patronus gateway help default show
+
+=== patronus gateway help default set hidden=false aliases=[]
+Choose the default gateway
+
+Usage: patronus gateway help default set
+
+=== patronus gateway help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus gateway help help
+
 === patronus help hidden=false aliases=[]
 Print this message or the help of the given subcommand(s)
 
@@ -8269,17 +11555,21 @@ Commands:
   services        List the commands the init system runs, and old names
   completions     Print the shell completion script
   nic-identity    Keep the names of network cards stable
+  interface       Show and change the network ports
   offload         Tune the speed features of a network card
   import          Take over the settings of another router
   ztp             Fetch and apply the first configuration from a server
   relay           Reach this router through a relay host (no public IP)
   ipdb            Keep the country and ASN databases up to date
   update          Check for updates and install them
+  vpn             Set up VPN tunnels and their peers
   config          Back up, compare and roll back the configuration
   gitops          Apply settings that are kept in a git repository
   plugin          Make and check signed plugins
   wifi            Show and change access points and channels
   users           Recover web UI accounts on this router
+  api-key         Make, list and revoke API keys for scripts
+  host            Show or set the host name and time zone
   guest           Run a separate network for visitors
   cron            Run commands on a schedule
   kea-ddns        Update DNS names from Kea DHCP leases
@@ -8288,10 +11578,14 @@ Commands:
   ha              Run two routers as a pair
   cert            Make and manage certificates
   bgp             Set up BGP peers and show their routes
-  firewall        Load or clear the firewall rules
+  web-settings    Show or set the web UI ports and certificate
+  firewall        Show and change firewall rules, port forwards and NAT
   captive-portal  Run the sign-in page for guest Wi-Fi
   status          Show which services are running
   metrics         Show traffic, link health and speed of interfaces
+  dhcp            Hand out addresses to the devices on your networks
+  route           Send traffic for other networks through a gateway
+  gateway         Choose the routers that lead to other networks
   help            Show the help of a command
 
 === patronus help logs hidden=false aliases=[]
@@ -8349,6 +11643,37 @@ Usage: patronus help nic-identity pin
 Drop the pin of a name
 
 Usage: patronus help nic-identity unpin
+
+=== patronus help interface hidden=false aliases=[]
+Show and change the network ports
+
+Usage: patronus help interface [COMMAND]
+
+Commands:
+  list  Show the network ports with role, state and addresses
+  set   Change the role or addresses of a network port
+  up    Switch a network port on
+  down  Switch a network port off
+
+=== patronus help interface list hidden=false aliases=[]
+Show the network ports with role, state and addresses
+
+Usage: patronus help interface list
+
+=== patronus help interface set hidden=false aliases=[]
+Change the role or addresses of a network port
+
+Usage: patronus help interface set
+
+=== patronus help interface up hidden=false aliases=[]
+Switch a network port on
+
+Usage: patronus help interface up
+
+=== patronus help interface down hidden=false aliases=[]
+Switch a network port off
+
+Usage: patronus help interface down
 
 === patronus help offload hidden=false aliases=[]
 Tune the speed features of a network card
@@ -8643,6 +11968,87 @@ Set how a pair of routers updates one after the other
 
 Usage: patronus help update auto ha
 
+=== patronus help vpn hidden=false aliases=[]
+Set up VPN tunnels and their peers
+
+Usage: patronus help vpn [COMMAND]
+
+Commands:
+  wireguard  Set up WireGuard tunnels and peers
+
+=== patronus help vpn wireguard hidden=false aliases=[]
+Set up WireGuard tunnels and peers
+
+Usage: patronus help vpn wireguard [COMMAND]
+
+Commands:
+  tunnel  List, add and delete WireGuard tunnels
+  peer    List, add and delete WireGuard peers
+  config  Show the client config of a WireGuard peer
+
+=== patronus help vpn wireguard tunnel hidden=false aliases=[]
+List, add and delete WireGuard tunnels
+
+Usage: patronus help vpn wireguard tunnel [COMMAND]
+
+Commands:
+  list    List the WireGuard tunnels
+  add     Add a WireGuard tunnel
+  delete  Delete a WireGuard tunnel and its peers
+
+=== patronus help vpn wireguard tunnel list hidden=false aliases=[]
+List the WireGuard tunnels
+
+Usage: patronus help vpn wireguard tunnel list
+
+=== patronus help vpn wireguard tunnel add hidden=false aliases=[]
+Add a WireGuard tunnel
+
+Usage: patronus help vpn wireguard tunnel add
+
+=== patronus help vpn wireguard tunnel delete hidden=false aliases=[]
+Delete a WireGuard tunnel and its peers
+
+Usage: patronus help vpn wireguard tunnel delete
+
+=== patronus help vpn wireguard peer hidden=false aliases=[]
+List, add and delete WireGuard peers
+
+Usage: patronus help vpn wireguard peer [COMMAND]
+
+Commands:
+  list    List the WireGuard peers
+  add     Add a WireGuard peer
+  delete  Delete a WireGuard peer
+
+=== patronus help vpn wireguard peer list hidden=false aliases=[]
+List the WireGuard peers
+
+Usage: patronus help vpn wireguard peer list
+
+=== patronus help vpn wireguard peer add hidden=false aliases=[]
+Add a WireGuard peer
+
+Usage: patronus help vpn wireguard peer add
+
+=== patronus help vpn wireguard peer delete hidden=false aliases=[]
+Delete a WireGuard peer
+
+Usage: patronus help vpn wireguard peer delete
+
+=== patronus help vpn wireguard config hidden=false aliases=[]
+Show the client config of a WireGuard peer
+
+Usage: patronus help vpn wireguard config [COMMAND]
+
+Commands:
+  show  Show the client config of a WireGuard peer
+
+=== patronus help vpn wireguard config show hidden=false aliases=[]
+Show the client config of a WireGuard peer
+
+Usage: patronus help vpn wireguard config show
+
 === patronus help autoupdate hidden=true aliases=[]
 Old name of `patronus update auto`
 
@@ -8930,6 +12336,13 @@ Usage: patronus help users [COMMAND]
 
 Commands:
   list               List the web UI accounts
+  add                Add a web UI account
+  enable             Let a web UI account log in again
+  disable            Stop a web UI account from logging in
+  delete             Delete a web UI account
+  role               Change what a web UI account may do
+  set-password       Set the password of a web UI account
+  group              Put a web UI account in a group, or take it out
   reset-2fa          Turn off the second factor of an account
   hash-password      Print the hash of a password (read from stdin)
   add-local-account  Add a login account in a container image
@@ -8938,6 +12351,41 @@ Commands:
 List the web UI accounts
 
 Usage: patronus help users list
+
+=== patronus help users add hidden=false aliases=[]
+Add a web UI account
+
+Usage: patronus help users add
+
+=== patronus help users enable hidden=false aliases=[]
+Let a web UI account log in again
+
+Usage: patronus help users enable
+
+=== patronus help users disable hidden=false aliases=[]
+Stop a web UI account from logging in
+
+Usage: patronus help users disable
+
+=== patronus help users delete hidden=false aliases=[]
+Delete a web UI account
+
+Usage: patronus help users delete
+
+=== patronus help users role hidden=false aliases=[]
+Change what a web UI account may do
+
+Usage: patronus help users role
+
+=== patronus help users set-password hidden=false aliases=[]
+Set the password of a web UI account
+
+Usage: patronus help users set-password
+
+=== patronus help users group hidden=false aliases=[]
+Put a web UI account in a group, or take it out
+
+Usage: patronus help users group
 
 === patronus help users reset-2fa hidden=false aliases=[]
 Turn off the second factor of an account
@@ -8954,10 +12402,54 @@ Add a login account in a container image
 
 Usage: patronus help users add-local-account
 
+=== patronus help api-key hidden=false aliases=[]
+Make, list and revoke API keys for scripts
+
+Usage: patronus help api-key [COMMAND]
+
+Commands:
+  list    List the API keys
+  create  Make an API key and show its token once
+  revoke  Revoke an API key
+
+=== patronus help api-key list hidden=false aliases=[]
+List the API keys
+
+Usage: patronus help api-key list
+
+=== patronus help api-key create hidden=false aliases=[]
+Make an API key and show its token once
+
+Usage: patronus help api-key create
+
+=== patronus help api-key revoke hidden=false aliases=[]
+Revoke an API key
+
+Usage: patronus help api-key revoke
+
 === patronus help init hidden=true aliases=[]
 Removed: use patronus-install or config import
 
 Usage: patronus help init
+
+=== patronus help host hidden=false aliases=[]
+Show or set the host name and time zone
+
+Usage: patronus help host [COMMAND]
+
+Commands:
+  show  Show the host name, DNS domain and time zone
+  set   Set the host name, DNS domain and time zone
+
+=== patronus help host show hidden=false aliases=[]
+Show the host name, DNS domain and time zone
+
+Usage: patronus help host show
+
+=== patronus help host set hidden=false aliases=[]
+Set the host name, DNS domain and time zone
+
+Usage: patronus help host set
 
 === patronus help site hidden=true aliases=[]
 Removed: use the SD-WAN dashboard Sites page
@@ -9710,18 +13202,45 @@ Show the routes learned by BGP
 Usage: patronus help bgp routes
 
 === patronus help web hidden=true aliases=[]
-Run the web UI server
+Run the web UI in the foreground on plain HTTP
 
 Usage: patronus help web
 
+=== patronus help web-settings hidden=false aliases=[]
+Show or set the web UI ports and certificate
+
+Usage: patronus help web-settings [COMMAND]
+
+Commands:
+  show   Show the web UI addresses, ports and certificate
+  set    Save new web UI addresses, ports or certificate
+  reset  Go back to the default web UI ports
+
+=== patronus help web-settings show hidden=false aliases=[]
+Show the web UI addresses, ports and certificate
+
+Usage: patronus help web-settings show
+
+=== patronus help web-settings set hidden=false aliases=[]
+Save new web UI addresses, ports or certificate
+
+Usage: patronus help web-settings set
+
+=== patronus help web-settings reset hidden=false aliases=[]
+Go back to the default web UI ports
+
+Usage: patronus help web-settings reset
+
 === patronus help firewall hidden=false aliases=[]
-Load or clear the firewall rules
+Show and change firewall rules, port forwards and NAT
 
 Usage: patronus help firewall [COMMAND]
 
 Commands:
   apply  Load every stored filter and NAT rule
   flush  Remove all rules Patronus loaded
+  rule   Show and change the firewall rules
+  nat    Show and change port forwards and NAT
 
 === patronus help firewall apply hidden=false aliases=[]
 Load every stored filter and NAT rule
@@ -9732,6 +13251,94 @@ Usage: patronus help firewall apply
 Remove all rules Patronus loaded
 
 Usage: patronus help firewall flush
+
+=== patronus help firewall rule hidden=false aliases=[]
+Show and change the firewall rules
+
+Usage: patronus help firewall rule [COMMAND]
+
+Commands:
+  list         Show the firewall rules in the order they are checked
+  add          Add a firewall rule
+  edit         Change a firewall rule
+  delete       Delete a firewall rule
+  move         Move a firewall rule in the list
+  allow-above  Allow traffic with a new rule above the one that blocks it
+
+=== patronus help firewall rule list hidden=false aliases=[]
+Show the firewall rules in the order they are checked
+
+Usage: patronus help firewall rule list
+
+=== patronus help firewall rule add hidden=false aliases=[]
+Add a firewall rule
+
+Usage: patronus help firewall rule add
+
+=== patronus help firewall rule edit hidden=false aliases=[]
+Change a firewall rule
+
+Usage: patronus help firewall rule edit
+
+=== patronus help firewall rule delete hidden=false aliases=[]
+Delete a firewall rule
+
+Usage: patronus help firewall rule delete
+
+=== patronus help firewall rule move hidden=false aliases=[]
+Move a firewall rule in the list
+
+Usage: patronus help firewall rule move
+
+=== patronus help firewall rule allow-above hidden=false aliases=[]
+Allow traffic with a new rule above the one that blocks it
+
+Usage: patronus help firewall rule allow-above
+
+=== patronus help firewall nat hidden=false aliases=[]
+Show and change port forwards and NAT
+
+Usage: patronus help firewall nat [COMMAND]
+
+Commands:
+  list      Show the port forwards and NAT rules
+  add       Add a port forward or a NAT rule
+  delete    Delete a port forward or a NAT rule
+  outbound  Show or set how outbound NAT works
+
+=== patronus help firewall nat list hidden=false aliases=[]
+Show the port forwards and NAT rules
+
+Usage: patronus help firewall nat list
+
+=== patronus help firewall nat add hidden=false aliases=[]
+Add a port forward or a NAT rule
+
+Usage: patronus help firewall nat add
+
+=== patronus help firewall nat delete hidden=false aliases=[]
+Delete a port forward or a NAT rule
+
+Usage: patronus help firewall nat delete
+
+=== patronus help firewall nat outbound hidden=false aliases=[]
+Show or set how outbound NAT works
+
+Usage: patronus help firewall nat outbound [COMMAND]
+
+Commands:
+  show  Show the outbound NAT mode and the ports it covers
+  set   Set the outbound NAT mode
+
+=== patronus help firewall nat outbound show hidden=false aliases=[]
+Show the outbound NAT mode and the ports it covers
+
+Usage: patronus help firewall nat outbound show
+
+=== patronus help firewall nat outbound set hidden=false aliases=[]
+Set the outbound NAT mode
+
+Usage: patronus help firewall nat outbound set
 
 === patronus help captive-portal hidden=false aliases=[]
 Run the sign-in page for guest Wi-Fi
@@ -9790,6 +13397,161 @@ Usage: patronus help metrics health
 Show the speed on each interface right now
 
 Usage: patronus help metrics bandwidth
+
+=== patronus help dhcp hidden=false aliases=[]
+Hand out addresses to the devices on your networks
+
+Usage: patronus help dhcp [COMMAND]
+
+Commands:
+  pool      Work with the IPv4 address pools
+  static    Work with fixed addresses for single devices
+  settings  Show or choose the DHCP and RA daemons
+  leases    List the current leases
+
+=== patronus help dhcp pool hidden=false aliases=[]
+Work with the IPv4 address pools
+
+Usage: patronus help dhcp pool [COMMAND]
+
+Commands:
+  list    List the IPv4 pools
+  add     Add an IPv4 pool
+  delete  Delete an IPv4 pool
+
+=== patronus help dhcp pool list hidden=false aliases=[]
+List the IPv4 pools
+
+Usage: patronus help dhcp pool list
+
+=== patronus help dhcp pool add hidden=false aliases=[]
+Add an IPv4 pool
+
+Usage: patronus help dhcp pool add
+
+=== patronus help dhcp pool delete hidden=false aliases=[]
+Delete an IPv4 pool
+
+Usage: patronus help dhcp pool delete
+
+=== patronus help dhcp static hidden=false aliases=[]
+Work with fixed addresses for single devices
+
+Usage: patronus help dhcp static [COMMAND]
+
+Commands:
+  list    List the static mappings
+  add     Give a device a fixed address
+  delete  Delete a static mapping
+
+=== patronus help dhcp static list hidden=false aliases=[]
+List the static mappings
+
+Usage: patronus help dhcp static list
+
+=== patronus help dhcp static add hidden=false aliases=[]
+Give a device a fixed address
+
+Usage: patronus help dhcp static add
+
+=== patronus help dhcp static delete hidden=false aliases=[]
+Delete a static mapping
+
+Usage: patronus help dhcp static delete
+
+=== patronus help dhcp settings hidden=false aliases=[]
+Show or choose the DHCP and RA daemons
+
+Usage: patronus help dhcp settings [COMMAND]
+
+Commands:
+  show  Show the DHCP daemon and the RA daemon
+  set   Choose the DHCP daemon and the RA daemon
+
+=== patronus help dhcp settings show hidden=false aliases=[]
+Show the DHCP daemon and the RA daemon
+
+Usage: patronus help dhcp settings show
+
+=== patronus help dhcp settings set hidden=false aliases=[]
+Choose the DHCP daemon and the RA daemon
+
+Usage: patronus help dhcp settings set
+
+=== patronus help dhcp leases hidden=false aliases=[]
+List the current leases
+
+Usage: patronus help dhcp leases
+
+=== patronus help route hidden=false aliases=[]
+Send traffic for other networks through a gateway
+
+Usage: patronus help route [COMMAND]
+
+Commands:
+  list    List the static routes
+  add     Add a static route
+  delete  Delete a static route
+
+=== patronus help route list hidden=false aliases=[]
+List the static routes
+
+Usage: patronus help route list
+
+=== patronus help route add hidden=false aliases=[]
+Add a static route
+
+Usage: patronus help route add
+
+=== patronus help route delete hidden=false aliases=[]
+Delete a static route
+
+Usage: patronus help route delete
+
+=== patronus help gateway hidden=false aliases=[]
+Choose the routers that lead to other networks
+
+Usage: patronus help gateway [COMMAND]
+
+Commands:
+  list     List the gateways with their state
+  add      Add a gateway
+  delete   Delete a gateway
+  default  Show or choose the default gateway
+
+=== patronus help gateway list hidden=false aliases=[]
+List the gateways with their state
+
+Usage: patronus help gateway list
+
+=== patronus help gateway add hidden=false aliases=[]
+Add a gateway
+
+Usage: patronus help gateway add
+
+=== patronus help gateway delete hidden=false aliases=[]
+Delete a gateway
+
+Usage: patronus help gateway delete
+
+=== patronus help gateway default hidden=false aliases=[]
+Show or choose the default gateway
+
+Usage: patronus help gateway default [COMMAND]
+
+Commands:
+  show  Show the default gateway for IPv4 and IPv6
+  set   Choose the default gateway
+
+=== patronus help gateway default show hidden=false aliases=[]
+Show the default gateway for IPv4 and IPv6
+
+Usage: patronus help gateway default show
+
+=== patronus help gateway default set hidden=false aliases=[]
+Choose the default gateway
+
+Usage: patronus help gateway default set
 
 === patronus help help hidden=false aliases=[]
 Show the help of a command

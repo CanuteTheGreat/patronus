@@ -9,249 +9,17 @@
 //! shows. Alias edits are the exception to "run the applier": they only
 //! swap the elements of the alias's nftables sets (no ruleset reload).
 
-use patronus_config::{Applier, ConfigStore, RuleOrigin};
-use patronus_core::types::{
-    ChainType, FirewallAction, FirewallRule as CoreFirewallRule, IpVersion, NatRule as CoreNatRule,
-    NatType, PortSpec, Protocol,
-};
+use patronus_config::{Applier, ConfigStore};
 use patronus_firewall::aliases::{self, Alias};
-use patronus_firewall::applier::{outbound_nat_mode, set_outbound_nat_mode, OutboundNatMode};
-use patronus_firewall::nftables::NatContext;
+use patronus_firewall::applier::OutboundNatMode;
 use patronus_firewall::schedule::{self, Schedule};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use crate::routes::api::firewall::{
-    AliasBody, FirewallRule as ApiFirewallRule, NatRule as ApiNatRule, ScheduleBody,
-};
+use crate::routes::api::firewall::{AliasBody, ScheduleBody};
 use crate::templates;
 
-fn parse_addr_port(s: &str) -> anyhow::Result<(std::net::IpAddr, Option<u16>)> {
-    let bad = || anyhow::anyhow!("Invalid NAT target {s:?} (address or address:port)");
-    if let Ok(a) = s.parse::<std::net::IpAddr>() {
-        return Ok((a, None));
-    }
-    if let Some(rest) = s.strip_prefix('[') {
-        let (a, p) = rest.split_once("]:").ok_or_else(bad)?;
-        let port = p.parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(bad)?;
-        return Ok((a.parse().map_err(|_| bad())?, Some(port)));
-    }
-    let (a, p) = s.rsplit_once(':').ok_or_else(bad)?;
-    let port = p.parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(bad)?;
-    Ok((
-        a.parse::<std::net::Ipv4Addr>().map_err(|_| bad())?.into(),
-        Some(port),
-    ))
-}
-
-/// Interpret the `rule_type`/`target` fields of an incoming `NatRule` API
-/// payload into a typed `NatType`. `target` holds the literal
-/// "masquerade", an `address[:port]` (`[v6]:port`), or the internal
-/// address of a 1:1 NAT. This never splices the raw string into an
-/// nftables script itself (the injection-safety checks live in
-/// `patronus_firewall::nftables`, which still runs on the typed rule).
-pub(crate) fn parse_nat_type(
-    rule_type: &str,
-    target: &str,
-    external: Option<&str>,
-) -> anyhow::Result<NatType> {
-    let t = target.trim();
-    let kind = rule_type
-        .trim()
-        .to_ascii_uppercase()
-        .replace(['-', ' '], "_");
-    if t.eq_ignore_ascii_case("masquerade") || kind == "MASQUERADE" || kind == "NAT" {
-        return Ok(NatType::Masquerade);
-    }
-    if matches!(kind.as_str(), "NPT" | "NPTV6" | "NPT_V6") {
-        let ext = external
-            .map(str::trim)
-            .filter(|e| !e.is_empty())
-            .ok_or_else(|| {
-                anyhow::anyhow!("Invalid NPTv6 rule: the external prefix is required")
-            })?;
-        patronus_firewall::nftables::npt_prefix(ext).map_err(|e| anyhow::anyhow!("{e}"))?;
-        patronus_firewall::nftables::npt_prefix(t).map_err(|e| anyhow::anyhow!("{e}"))?;
-        return Ok(NatType::Npt {
-            external: ext.to_string(),
-            internal: t.to_string(),
-        });
-    }
-    let (to_address, to_port) = parse_addr_port(t)?;
-    match kind.as_str() {
-        "DNAT" | "PORT_FORWARD" | "PORTFORWARD" | "RDR" => Ok(NatType::Dnat {
-            to_address,
-            to_port,
-        }),
-        "1:1" | "ONE_TO_ONE" | "ONETOONE" | "BINAT" => {
-            if to_port.is_some() {
-                anyhow::bail!("Invalid 1:1 NAT: the internal address takes no port");
-            }
-            let ext = external
-                .map(str::trim)
-                .filter(|e| !e.is_empty())
-                .ok_or_else(|| anyhow::anyhow!("Invalid 1:1 NAT: external_address is required"))?;
-            Ok(NatType::OneToOne {
-                external: ext
-                    .parse()
-                    .map_err(|_| anyhow::anyhow!("Invalid 1:1 external address {ext:?}"))?,
-                internal: to_address,
-            })
-        }
-        "SNAT" => {
-            if to_port.is_some() {
-                anyhow::bail!("Invalid SNAT target {target:?}: no port");
-            }
-            Ok(NatType::Snat { to_address })
-        }
-        other => {
-            anyhow::bail!("Invalid NAT type {other:?} (MASQUERADE, SNAT, DNAT/port forward or 1:1)")
-        }
-    }
-}
-
-fn any_or(s: &str) -> Option<String> {
-    let t = s.trim();
-    if t.is_empty() || t.eq_ignore_ascii_case("any") || t.eq_ignore_ascii_case("all") {
-        None
-    } else {
-        Some(t.to_string())
-    }
-}
-
-/// Validate an interface field: "any", a role token (`@wan`, `@lan`, `@optN`, `@mgmt`), a device
-/// name (checked again by the nft layer), an interface group (`@group:NAME`) or a comma separated
-/// list of those (`@lan,@wan,eth3`). Whether a named group exists is checked by
-/// [`FirewallManager::check_groups`].
-fn interface_field(s: &str) -> anyhow::Result<Option<String>> {
-    patronus_firewall::ifgroups::check_field(s).map_err(|e| match e {
-        patronus_core::Error::Config(m) => anyhow::anyhow!("{m}"),
-        e => anyhow::anyhow!("{e}"),
-    })
-}
-
-fn display_one(v: &str) -> String {
-    if let Some(g) = patronus_firewall::ifgroups::group_of(v) {
-        return format!("group {g}");
-    }
-    match v.strip_prefix('@') {
-        Some(r) => r.to_uppercase(),
-        None => v.to_string(),
-    }
-}
-
-fn display_iface(v: Option<&str>) -> String {
-    match v {
-        None => "any".into(),
-        Some(l) => patronus_firewall::ifgroups::tokens(l)
-            .iter()
-            .map(|t| display_one(t))
-            .collect::<Vec<_>>()
-            .join(", "),
-    }
-}
-
-/// An interface field as the nft probe renders it: any role / group / list stands for one
-/// device.
-fn probe_iface(f: &mut Option<String>) {
-    if f.as_deref()
-        .is_some_and(|v| v.contains('@') || v.contains(','))
-    {
-        *f = Some("probe0".into());
-    }
-}
-
-fn parse_protocol(s: &str) -> anyhow::Result<Option<Protocol>> {
-    Ok(match s.trim().to_ascii_lowercase().as_str() {
-        "tcp" => Some(Protocol::Tcp),
-        "udp" => Some(Protocol::Udp),
-        "icmp" | "icmpv6" | "ipv6-icmp" => Some(Protocol::Icmp),
-        "any" | "all" | "" => None,
-        other => anyhow::bail!("Invalid protocol {other:?} (tcp, udp, icmp or any)"),
-    })
-}
-
-/// The ICMP message of a rule, by plain name (`patronus_core::types::ICMP_TYPES`); the protocol's
-/// own type names are accepted too. `None` = every message.
-fn parse_icmp_type(s: Option<&str>) -> anyhow::Result<Option<String>> {
-    Ok(match s.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        None | Some("") | Some("any") | Some("all") => None,
-        Some("ping" | "echo-request" | "echo" | "ping-request") => Some("ping".into()),
-        Some("ping-reply" | "pong" | "echo-reply") => Some("ping-reply".into()),
-        Some(o) => anyhow::bail!("Invalid icmp_type {o:?} (ping, ping-reply or any)"),
-    })
-}
-
-/// "80", "8000-8010", "22,443", "$alias", "any" -> PortSpec.
-fn parse_ports(port: &str) -> anyhow::Result<Option<PortSpec>> {
-    let port = port.trim();
-    if port.is_empty() || port.eq_ignore_ascii_case("any") {
-        return Ok(None);
-    }
-    if let Some(a) = port.strip_prefix('$') {
-        if !patronus_firewall::nftables::is_valid_alias_name(a) {
-            anyhow::bail!("Invalid port alias {port:?}");
-        }
-        return Ok(Some(PortSpec::Alias(a.to_string())));
-    }
-    let parse = |p: &str| {
-        p.trim()
-            .parse::<u16>()
-            .ok()
-            .filter(|n| *n != 0)
-            .ok_or_else(|| anyhow::anyhow!("Invalid port {port:?}"))
-    };
-    Ok(Some(if let Some((lo, hi)) = port.split_once('-') {
-        let (lo, hi) = (parse(lo)?, parse(hi)?);
-        if lo > hi {
-            anyhow::bail!("Invalid port range {port:?}");
-        }
-        PortSpec::Range(lo, hi)
-    } else if port.contains(',') {
-        PortSpec::Multiple(port.split(',').map(parse).collect::<anyhow::Result<_>>()?)
-    } else {
-        PortSpec::Single(parse(port)?)
-    }))
-}
-
-fn port_display(p: Option<&PortSpec>) -> String {
-    p.map(|p| {
-        p.to_string()
-            .trim_matches(|c| c == '{' || c == '}')
-            .to_string()
-    })
-    .unwrap_or_else(|| "any".into())
-}
-
-fn parse_ip_version(s: Option<&str>) -> anyhow::Result<Option<IpVersion>> {
-    Ok(match s.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        None | Some("") | Some("any") | Some("both") => None,
-        Some("ipv4") | Some("inet4") | Some("4") | Some("v4") => Some(IpVersion::V4),
-        Some("ipv6") | Some("inet6") | Some("6") | Some("v6") => Some(IpVersion::V6),
-        Some(o) => anyhow::bail!("Invalid ip_version {o:?} (ipv4, ipv6 or any)"),
-    })
-}
-
-/// Where to move a rule.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Move {
-    Up,
-    Down,
-    Top,
-    Bottom,
-}
-
-impl Move {
-    pub fn parse(s: &str) -> anyhow::Result<Self> {
-        Ok(match s.trim().to_ascii_lowercase().as_str() {
-            "up" => Move::Up,
-            "down" => Move::Down,
-            "top" => Move::Top,
-            "bottom" => Move::Bottom,
-            o => anyhow::bail!("Invalid direction {o:?} (up, down, top, bottom)"),
-        })
-    }
-}
+pub use patronus_firewall::rule_admin::*;
 
 /// Firewall management operations
 pub struct FirewallManager {
@@ -283,330 +51,9 @@ impl FirewallManager {
         anyhow::anyhow!("{e}")
     }
 
-    async fn alias_map(&self) -> anyhow::Result<patronus_firewall::nftables::AliasMap> {
-        Ok(aliases::alias_map(
-            &aliases::load_aliases(&self.store).await.map_err(Self::e)?,
-        ))
-    }
-
-    /// Strictly translate an API rule into the typed rule nftables gets.
-    /// Unknown values are rejected ("Invalid ..." -> 400) instead of being
-    /// silently widened or flipped.
-    pub(crate) fn rule_to_core(
-        id: Option<u64>,
-        rule: &ApiFirewallRule,
-    ) -> anyhow::Result<CoreFirewallRule> {
-        let protocol = parse_protocol(&rule.protocol)?;
-        // "icmpv6" names the IPv6 half by itself
-        let proto_v6 = matches!(
-            rule.protocol.trim().to_ascii_lowercase().as_str(),
-            "icmpv6" | "ipv6-icmp"
-        );
-        let mut ip_version = parse_ip_version(rule.ip_version.as_deref())?;
-        if proto_v6 {
-            match ip_version {
-                None => ip_version = Some(IpVersion::V6),
-                Some(IpVersion::V4) => {
-                    anyhow::bail!("Invalid rule: icmpv6 is IPv6, the rule says IPv4")
-                }
-                Some(IpVersion::V6) => {}
-            }
-        }
-        let icmp_type = parse_icmp_type(rule.icmp_type.as_deref())?;
-        if icmp_type.is_some() && protocol != Some(Protocol::Icmp) {
-            anyhow::bail!("Invalid rule: an ICMP type needs protocol icmp");
-        }
-        let dport = parse_ports(&rule.port)?;
-        if dport.is_some() && !matches!(protocol, Some(Protocol::Tcp | Protocol::Udp)) {
-            anyhow::bail!("Invalid rule: a port needs protocol tcp or udp");
-        }
-        let action = match rule.action.trim().to_ascii_lowercase().as_str() {
-            "accept" | "allow" | "pass" => FirewallAction::Accept,
-            "drop" | "deny" | "block" => FirewallAction::Drop,
-            "reject" => FirewallAction::Reject,
-            other => anyhow::bail!("Invalid action {other:?} (accept, drop or reject)"),
-        };
-        let chain = match rule
-            .chain
-            .as_deref()
-            .unwrap_or("input")
-            .trim()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "input" | "" => ChainType::Input,
-            "forward" => ChainType::Forward,
-            "output" => ChainType::Output,
-            other => anyhow::bail!("Invalid chain {other:?} (input, forward or output)"),
-        };
-        let iface = interface_field(&rule.interface)?;
-        // direction: which side of the packet the interface list names (floating rules)
-        let direction = match rule
-            .direction
-            .as_deref()
-            .map(|d| d.trim().to_ascii_lowercase())
-            .as_deref()
-        {
-            None | Some("") => None,
-            Some("in" | "inbound") => Some("in"),
-            Some("out" | "outbound") => Some("out"),
-            Some("any" | "either" | "both") => Some("any"),
-            Some(o) => anyhow::bail!("Invalid direction {o:?} (in, out or any)"),
-        };
-        let mut either = false;
-        let (interface_in, mut interface_out) = match (chain.clone(), direction) {
-            (ChainType::Output, None | Some("out" | "any")) => (None, iface),
-            (ChainType::Output, Some("in")) => {
-                anyhow::bail!("Invalid direction: the output chain has no inbound interface")
-            }
-            (ChainType::Input, Some("out")) => {
-                anyhow::bail!("Invalid direction: the input chain has no outbound interface")
-            }
-            (ChainType::Forward, Some("out")) => (None, iface),
-            (ChainType::Forward, Some("any")) => {
-                either = iface.is_some();
-                (iface, None)
-            }
-            _ => (iface, None),
-        };
-        if chain == ChainType::Forward && direction != Some("out") {
-            if let Some(o) = rule.interface_out.as_deref() {
-                interface_out = interface_field(o)?;
-                if either && interface_out.is_some() {
-                    anyhow::bail!(
-                        "Invalid direction: 'any' matches the interface list on either side, so \
-                         it cannot be combined with an outbound interface"
-                    );
-                }
-            }
-        }
-        let name = rule
-            .name
-            .clone()
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| rule.description.clone());
-        if name.trim().is_empty() {
-            anyhow::bail!("Invalid rule: a name or description is required");
-        }
-        let schedule = rule
-            .schedule
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("always"))
-            .map(str::to_string);
-        Ok(CoreFirewallRule {
-            id,
-            name,
-            enabled: rule.enabled,
-            chain,
-            action,
-            source: any_or(&rule.source),
-            destination: any_or(&rule.destination),
-            protocol,
-            sport: None,
-            dport,
-            interface_in,
-            interface_out,
-            comment: Some(rule.description.clone()).filter(|d| !d.is_empty()),
-            log: rule.log,
-            schedule,
-            ip_version,
-            icmp_type,
-            gateway: rule
-                .gateway
-                .as_deref()
-                .map(str::trim)
-                .filter(|g| !g.is_empty())
-                .map(str::to_string),
-            either,
-        })
-    }
-
-    /// Every `@group:NAME` an interface field names must exist.
-    async fn check_groups(&self, fields: Vec<Option<String>>) -> anyhow::Result<()> {
-        for f in fields.iter().flatten() {
-            patronus_firewall::ifgroups::check_field_in(&self.store, f)
-                .await
-                .map_err(|e| match e {
-                    patronus_core::Error::Config(m) => anyhow::anyhow!("{m}"),
-                    e => anyhow::anyhow!("{e}"),
-                })?;
-        }
-        Ok(())
-    }
-
-    /// Run the applier's own validation (injection-safe address, interface,
-    /// family, alias and l4 checks) so a bad rule is a 400 before it is
-    /// stored, and check the schedule exists.
-    async fn check_rule(&self, core: &CoreFirewallRule) -> anyhow::Result<()> {
-        self.check_groups(vec![core.interface_in.clone(), core.interface_out.clone()])
-            .await?;
-        let mut probe = core.clone();
-        for f in [&mut probe.interface_in, &mut probe.interface_out] {
-            probe_iface(f);
-        }
-        probe.enabled = true;
-        patronus_firewall::nftables::render_filter_rule(&probe, &self.alias_map().await?)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        if let Some(g) = &core.gateway {
-            if !patronus_config::policy::policy_marks(&self.store)
-                .await
-                .map_err(Self::e)?
-                .contains_key(g)
-            {
-                anyhow::bail!("Invalid rule: gateway {g:?} does not exist (Routing page)");
-            }
-            patronus_firewall::nftables::render_policy_rule(&probe, &self.alias_map().await?, 1)
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
-        }
-        if let Some(s) = &core.schedule {
-            let all = schedule::load_schedules(&self.store)
-                .await
-                .map_err(Self::e)?;
-            if !all.iter().any(|x| &x.name == s) {
-                anyhow::bail!("Invalid rule: schedule {s:?} does not exist");
-            }
-        }
-        Ok(())
-    }
-
-    fn core_to_template(r: &CoreFirewallRule, origin: RuleOrigin) -> templates::FirewallRule {
-        let protocol = r
-            .protocol
-            .as_ref()
-            .map(|p| p.to_string())
-            .unwrap_or_else(|| "any".into());
-        let port = port_display(r.dport.as_ref());
-        let source = r.source.clone().unwrap_or_else(|| "any".into());
-        let destination = r.destination.clone().unwrap_or_else(|| "any".into());
-        let direction = if r.either {
-            "any"
-        } else if r.chain == ChainType::Output
-            || (r.chain == ChainType::Forward
-                && r.interface_in.is_none()
-                && r.interface_out.is_some())
-        {
-            "out"
-        } else {
-            "in"
-        };
-        let iface = if direction == "out" {
-            r.interface_out.as_deref()
-        } else {
-            r.interface_in.as_deref().or(r.interface_out.as_deref())
-        };
-        let action = r.action.to_string();
-        templates::FirewallRule {
-            id: r.id.unwrap_or(0) as u32,
-            name: r.name.clone(),
-            action: format!("{}{}", action[..1].to_uppercase(), &action[1..]),
-            interface: iface.unwrap_or("any").to_string(),
-            interface_out: r
-                .interface_out
-                .clone()
-                .filter(|_| r.chain == ChainType::Forward && direction == "in")
-                .unwrap_or_else(|| "any".into()),
-            direction: direction.to_string(),
-            protocol: protocol.clone(),
-            source: source.clone(),
-            destination: destination.clone(),
-            port: port.clone(),
-            description: r.comment.clone().unwrap_or_default(),
-            enabled: r.enabled,
-            chain: r.chain.to_string(),
-            protocol_display: if protocol == "any" {
-                "Any".into()
-            } else {
-                protocol.to_uppercase()
-            },
-            source_display: if source == "any" {
-                "Any".into()
-            } else {
-                source
-            },
-            destination_display: format!(
-                "{}:{}",
-                if destination == "any" {
-                    "Any"
-                } else {
-                    &destination
-                },
-                port
-            ),
-            port_display: port,
-            interface_display: display_iface(iface),
-            origin: origin.as_str().to_string(),
-            log: r.log,
-            schedule: r.schedule.clone().unwrap_or_default(),
-            gateway: r.gateway.clone().unwrap_or_default(),
-            ip_version: r
-                .ip_version
-                .map(|v| v.to_string())
-                .unwrap_or_else(|| "any".into()),
-            family_display: match r.ip_version {
-                None => "IPv4 + IPv6",
-                Some(IpVersion::V4) => "IPv4 only",
-                Some(IpVersion::V6) => "IPv6 only",
-            }
-            .into(),
-            icmp_type: r.icmp_type.clone().unwrap_or_else(|| "any".into()),
-            // an ICMP rule that only covers IPv4 (made that way, or by an older version): the
-            // page offers "also IPv6" (never done by itself: it would widen an accept rule)
-            can_add_ipv6: r.protocol == Some(Protocol::Icmp)
-                && r.ip_version == Some(IpVersion::V4)
-                && !r.source.as_deref().is_some_and(|a| a.contains(':'))
-                && !r.destination.as_deref().is_some_and(|a| a.contains(':')),
-        }
-    }
-
-    fn nat_to_template(r: &CoreNatRule, origin: RuleOrigin) -> templates::NatRule {
-        let (rule_type, target, external) = match &r.nat_type {
-            NatType::Masquerade => ("MASQUERADE", "masquerade".to_string(), String::new()),
-            NatType::Snat { to_address } => ("SNAT", to_address.to_string(), String::new()),
-            NatType::Dnat {
-                to_address,
-                to_port,
-            } => (
-                "DNAT",
-                match (to_address, to_port) {
-                    (std::net::IpAddr::V6(a), Some(p)) => format!("[{a}]:{p}"),
-                    (a, Some(p)) => format!("{a}:{p}"),
-                    (a, None) => a.to_string(),
-                },
-                String::new(),
-            ),
-            NatType::OneToOne { external, internal } => {
-                ("1:1", internal.to_string(), external.to_string())
-            }
-            NatType::Npt { external, internal } => ("NPTv6", internal.clone(), external.clone()),
-        };
-        let iface = match &r.nat_type {
-            NatType::Dnat { .. } | NatType::OneToOne { .. } | NatType::Npt { .. } => {
-                r.interface_in.as_deref().or(r.interface_out.as_deref())
-            }
-            _ => r.interface_out.as_deref(),
-        };
-        templates::NatRule {
-            id: r.id.unwrap_or(0) as u32,
-            name: r.name.clone(),
-            rule_type: rule_type.to_string(),
-            interface: display_iface(iface),
-            interface_raw: iface.unwrap_or("any").to_string(),
-            source: r.source.clone().unwrap_or_else(|| "any".into()),
-            destination: r.destination.clone().unwrap_or_else(|| "any".into()),
-            target,
-            external_address: external,
-            protocol: r
-                .protocol
-                .as_ref()
-                .map(|p| p.to_string())
-                .unwrap_or_else(|| "any".into()),
-            external_port: port_display(r.dport.as_ref()),
-            reflection: r.reflection,
-            description: r.comment.clone().unwrap_or_else(|| r.name.clone()),
-            enabled: r.enabled,
-            origin: origin.as_str().to_string(),
-        }
+    /// The shared rule administration over this manager's store and applier.
+    fn admin(&self) -> RuleAdmin<'_> {
+        RuleAdmin::new(&self.store, self.applier.as_ref(), "web")
     }
 
     /// Record the pre-change configuration (config history / rollback).
@@ -632,12 +79,12 @@ impl FirewallManager {
     }
 
     pub(crate) async fn push(&self) -> anyhow::Result<()> {
-        self.applier
-            .apply(&self.store)
-            .await
-            .map(|_| ())
-            .map_err(|e| anyhow::anyhow!("failed to apply firewall to nftables: {e}"))?;
-        // the kernel now reflects the schedules as of this apply
+        self.admin().push().await?;
+        self.note_pushed().await
+    }
+
+    /// The kernel now reflects the schedules as of the last apply.
+    async fn note_pushed(&self) -> anyhow::Result<()> {
         let states = schedule::scheduled_rule_states(&self.store, schedule::now())
             .await
             .map_err(Self::e)?;
@@ -646,164 +93,52 @@ impl FirewallManager {
     }
 
     // ---------------------------------------------------------------
-    // filter rules
+    // filter rules (the work is `patronus_firewall::rule_admin`, shared with the command line)
     // ---------------------------------------------------------------
 
     pub async fn list_rules(&self) -> anyhow::Result<Vec<templates::FirewallRule>> {
-        // the anti-lockout rule shows the ports it really opens (SSH and
-        // the web UI listeners), as the applier renders it
-        let ssh = patronus_config::defaults::ssh_port(&self.store).await;
-        let web = patronus_config::webui::resolve(Some(&self.store)).await;
-        Ok(self
-            .store
-            .load_firewall_rules_with_origin()
-            .await
-            .map_err(Self::e)?
-            .into_iter()
-            .map(|(mut r, o)| {
-                patronus_config::defaults::follow_ssh_port(&mut r, o, ssh);
-                patronus_config::webui::follow_web_ports(&mut r, o, &web);
-                patronus_config::mgmt::follow_upstream_ports(&mut r, o, ssh, &web);
-                Self::core_to_template(&r, o)
-            })
-            .collect())
+        self.admin().list_rules().await
     }
 
     pub async fn get_rule(&self, id: u32) -> anyhow::Result<Option<templates::FirewallRule>> {
-        Ok(self
-            .store
-            .get_firewall_rule(id as u64)
-            .await
-            .map_err(Self::e)?
-            .map(|(r, o)| Self::core_to_template(&r, o)))
+        self.admin().get_rule(id).await
     }
 
-    async fn order_ids(&self) -> anyhow::Result<Vec<u64>> {
-        Ok(self
-            .store
-            .firewall_rule_order()
-            .await
-            .map_err(Self::e)?
-            .into_iter()
-            .filter(|(_, o)| *o != RuleOrigin::System)
-            .map(|(i, _)| i)
-            .collect())
-    }
-
-    pub async fn add_rule(&self, rule: ApiFirewallRule) -> anyhow::Result<u32> {
-        let core = Self::rule_to_core(None, &rule)?;
-        self.check_rule(&core).await?;
+    pub async fn add_rule(&self, rule: FirewallRule) -> anyhow::Result<u32> {
         let _g = self.edit.lock().await;
-        self.snapshot(format!("create firewall rule {}", core.name))
-            .await?;
-        let id = self
-            .store
-            .save_firewall_rule(&core)
-            .await
-            .map_err(Self::e)? as u64;
-        // optional explicit placement: before another rule
-        if let Some(before) = rule.before {
-            let mut ids = self.order_ids().await?;
-            ids.retain(|i| *i != id);
-            let at = ids.iter().position(|i| *i == before as u64).ok_or_else(|| {
-                anyhow::anyhow!("Invalid placement: rule {before} is not a movable rule")
-            });
-            match at {
-                Ok(at) => {
-                    ids.insert(at, id);
-                    self.store
-                        .set_firewall_rule_order(&ids)
-                        .await
-                        .map_err(Self::e)?;
-                }
-                Err(e) => {
-                    let _ = self.store.delete_firewall_rule(id).await;
-                    return Err(e);
-                }
-            }
-        }
-        if let Err(e) = self.push().await {
-            let _ = self.store.delete_firewall_rule(id).await;
-            return Err(e);
-        }
-        self.audit(
-            "create",
-            "firewall_rule",
-            &id.to_string(),
-            serde_json::to_value(&core).unwrap_or_default(),
-        )
-        .await;
-        Ok(id as u32)
+        let id = self.admin().add_rule(rule).await?;
+        self.note_pushed().await?;
+        Ok(id)
+    }
+
+    /// Create a rule that removes itself after `secs` seconds; returns the id and that time.
+    pub async fn add_rule_expiring(
+        &self,
+        rule: FirewallRule,
+        secs: Option<i64>,
+    ) -> anyhow::Result<(u32, Option<i64>)> {
+        let _g = self.edit.lock().await;
+        let r = self.admin().add_rule_expiring(rule, secs).await?;
+        self.note_pushed().await?;
+        Ok(r)
+    }
+
+    /// Set or clear the time a rule removes itself; returns that time.
+    pub async fn set_expiry(&self, id: u32, secs: Option<i64>) -> anyhow::Result<Option<i64>> {
+        self.admin().set_expiry(id, secs).await
     }
 
     /// Update a rule in the store and nftables together.
-    pub async fn update_rule(&self, id: u32, rule: ApiFirewallRule) -> anyhow::Result<()> {
-        let core = Self::rule_to_core(Some(id as u64), &rule)?;
+    pub async fn update_rule(&self, id: u32, rule: FirewallRule) -> anyhow::Result<()> {
         let _g = self.edit.lock().await;
-        let Some((old, _)) = self
-            .store
-            .get_firewall_rule(id as u64)
-            .await
-            .map_err(Self::e)?
-        else {
-            anyhow::bail!("Rule {id} not found");
-        };
-        self.check_rule(&core).await?;
-        self.snapshot(format!("update firewall rule {id} {}", old.name))
-            .await?;
-        self.store
-            .update_firewall_rule(id as u64, &core)
-            .await
-            .map_err(Self::e)?;
-        if let Err(e) = self.push().await {
-            let _ = self.store.update_firewall_rule(id as u64, &old).await;
-            return Err(e);
-        }
-        self.audit(
-            "update",
-            "firewall_rule",
-            &id.to_string(),
-            serde_json::to_value(&core).unwrap_or_default(),
-        )
-        .await;
-        Ok(())
+        self.admin().update_rule(id, rule).await?;
+        self.note_pushed().await
     }
 
     pub async fn delete_rule(&self, id: u32) -> anyhow::Result<()> {
         let _g = self.edit.lock().await;
-        let Some((old, origin)) = self
-            .store
-            .get_firewall_rule(id as u64)
-            .await
-            .map_err(Self::e)?
-        else {
-            anyhow::bail!("Rule {id} not found");
-        };
-        if origin == RuleOrigin::System {
-            anyhow::bail!(
-                "Invalid request: rule {id} is a system rule (anti-lockout) and cannot be deleted"
-            );
-        }
-        let order = self.order_ids().await?;
-        self.snapshot(format!("delete firewall rule {id} {}", old.name))
-            .await?;
-        self.store
-            .delete_firewall_rule(id as u64)
-            .await
-            .map_err(Self::e)?;
-        if let Err(e) = self.push().await {
-            let _ = self.store.insert_firewall_rule(&old, origin).await;
-            let _ = self.store.set_firewall_rule_order(&order).await;
-            return Err(e);
-        }
-        self.audit(
-            "delete",
-            "firewall_rule",
-            &id.to_string(),
-            serde_json::Value::Null,
-        )
-        .await;
-        Ok(())
+        self.admin().delete_rule(id).await?;
+        self.note_pushed().await
     }
 
     /// Move a rule one step / to the top / to the bottom. System rules
@@ -811,56 +146,15 @@ impl FirewallManager {
     /// can be moved above them.
     pub async fn move_rule(&self, id: u32, dir: Move) -> anyhow::Result<()> {
         let _g = self.edit.lock().await;
-        let ids = self.order_ids().await?;
-        let Some(pos) = ids.iter().position(|i| *i == id as u64) else {
-            match self
-                .store
-                .get_firewall_rule(id as u64)
-                .await
-                .map_err(Self::e)?
-            {
-                Some((_, RuleOrigin::System)) => anyhow::bail!(
-                    "Invalid request: rule {id} is a system rule (anti-lockout), pinned first"
-                ),
-                _ => anyhow::bail!("Rule {id} not found"),
-            }
-        };
-        let mut new = ids.clone();
-        let r = new.remove(pos);
-        let to = match dir {
-            Move::Up => pos.saturating_sub(1),
-            Move::Down => (pos + 1).min(new.len()),
-            Move::Top => 0,
-            Move::Bottom => new.len(),
-        };
-        new.insert(to, r);
-        if new == ids {
-            return Ok(());
-        }
-        self.apply_order(&ids, &new, &format!("move firewall rule {id} {dir:?}"))
-            .await
+        self.admin().move_rule(id, dir).await?;
+        self.note_pushed().await
     }
 
     /// Set the full order of the movable (non-system) rules.
     pub async fn reorder(&self, new: Vec<u64>) -> anyhow::Result<()> {
         let _g = self.edit.lock().await;
-        let ids = self.order_ids().await?;
-        self.apply_order(&ids, &new, "reorder firewall rules").await
-    }
-
-    async fn apply_order(&self, old: &[u64], new: &[u64], what: &str) -> anyhow::Result<()> {
-        self.snapshot(what.to_string()).await?;
-        self.store
-            .set_firewall_rule_order(new)
-            .await
-            .map_err(Self::e)?;
-        if let Err(e) = self.push().await {
-            let _ = self.store.set_firewall_rule_order(old).await;
-            return Err(e);
-        }
-        self.audit("reorder", "firewall_rule", "*", serde_json::json!(new))
-            .await;
-        Ok(())
+        self.admin().reorder(new).await?;
+        self.note_pushed().await
     }
 
     /// Re-apply everything from the store.
@@ -870,14 +164,7 @@ impl FirewallManager {
     }
 
     pub async fn count_active_rules(&self) -> anyhow::Result<usize> {
-        Ok(self
-            .store
-            .load_firewall_rules()
-            .await
-            .map_err(Self::e)?
-            .iter()
-            .filter(|r| r.enabled)
-            .count())
+        self.admin().count_active_rules().await
     }
 
     // ---------------------------------------------------------------
@@ -885,178 +172,46 @@ impl FirewallManager {
     // ---------------------------------------------------------------
 
     pub async fn list_nat_rules(&self) -> anyhow::Result<Vec<templates::NatRule>> {
-        Ok(self
-            .store
-            .load_nat_rules_with_origin()
-            .await
-            .map_err(Self::e)?
-            .iter()
-            .map(|(r, o)| Self::nat_to_template(r, *o))
-            .collect())
+        self.admin().list_nat_rules().await
     }
 
     pub async fn get_nat_rule(&self, id: u32) -> anyhow::Result<Option<templates::NatRule>> {
-        Ok(self
-            .store
-            .get_nat_rule(id as u64)
-            .await
-            .map_err(Self::e)?
-            .map(|(r, o)| Self::nat_to_template(&r, o)))
+        self.admin().get_nat_rule(id).await
     }
 
-    async fn nat_to_core(&self, id: Option<u64>, rule: &ApiNatRule) -> anyhow::Result<CoreNatRule> {
-        let nat_type = parse_nat_type(
-            &rule.rule_type,
-            &rule.target,
-            rule.external_address.as_deref(),
-        )
-        .map_err(|e| {
-            let m = e.to_string();
-            if m.starts_with("Invalid") {
-                e
-            } else {
-                anyhow::anyhow!("Invalid NAT rule: {m}")
-            }
-        })?;
-        let iface = interface_field(&rule.interface)?;
-        let protocol = parse_protocol(rule.protocol.as_deref().unwrap_or(""))?;
-        let dport = parse_ports(rule.external_port.as_deref().unwrap_or(""))?;
-        if dport.is_some() && !matches!(protocol, Some(Protocol::Tcp | Protocol::Udp)) {
-            anyhow::bail!("Invalid NAT rule: a port needs protocol tcp or udp");
-        }
-        let (interface_in, interface_out) = match &nat_type {
-            NatType::Dnat { .. } => (iface, None),
-            NatType::OneToOne { .. } | NatType::Npt { .. } => (iface.clone(), iface),
-            _ => (None, iface),
-        };
-        if rule.reflection && !matches!(nat_type, NatType::Dnat { .. }) {
-            anyhow::bail!("Invalid NAT rule: reflection applies to port forwards only");
-        }
-        if let NatType::Dnat {
-            to_port: Some(_), ..
-        } = nat_type
-        {
-            if dport.is_none() {
-                anyhow::bail!("Invalid port forward: a target port needs an external port");
-            }
-        }
-        let name = rule
-            .name
-            .clone()
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| rule.description.clone());
-        let core = CoreNatRule {
-            id,
-            name: if name.trim().is_empty() {
-                format!("{} rule", rule.rule_type)
-            } else {
-                name
-            },
-            enabled: rule.enabled,
-            nat_type,
-            source: any_or(&rule.source),
-            destination: any_or(&rule.destination),
-            protocol,
-            dport,
-            interface_out,
-            interface_in,
-            reflection: rule.reflection,
-            comment: Some(rule.description.clone()).filter(|d| !d.is_empty()),
-        };
-        self.check_groups(vec![core.interface_in.clone(), core.interface_out.clone()])
-            .await?;
-        let mut probe = core.clone();
-        for f in [&mut probe.interface_in, &mut probe.interface_out] {
-            probe_iface(f);
-        }
-        probe.enabled = true;
-        patronus_firewall::nftables::render_nat_rule(
-            &probe,
-            &self.alias_map().await?,
-            &NatContext::default(),
-        )
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-        Ok(core)
-    }
-
-    pub async fn add_nat_rule(&self, rule: ApiNatRule) -> anyhow::Result<u32> {
-        let core = self.nat_to_core(None, &rule).await?;
+    pub async fn add_nat_rule(&self, rule: NatRule) -> anyhow::Result<u32> {
         let _g = self.edit.lock().await;
-        self.snapshot(format!("create NAT rule {}", core.name))
-            .await?;
-        let id = self.store.save_nat_rule(&core).await.map_err(Self::e)? as u64;
-        if let Err(e) = self.push().await {
-            let _ = self.store.delete_nat_rule(id).await;
-            return Err(e);
-        }
-        self.audit(
-            "create",
-            "nat_rule",
-            &id.to_string(),
-            serde_json::to_value(&core).unwrap_or_default(),
-        )
-        .await;
-        Ok(id as u32)
+        let id = self.admin().add_nat_rule(rule).await?;
+        self.note_pushed().await?;
+        Ok(id)
     }
 
-    pub async fn update_nat_rule(&self, id: u32, rule: ApiNatRule) -> anyhow::Result<()> {
-        let core = self.nat_to_core(Some(id as u64), &rule).await?;
+    pub async fn update_nat_rule(&self, id: u32, rule: NatRule) -> anyhow::Result<()> {
         let _g = self.edit.lock().await;
-        let Some((old, _)) = self.store.get_nat_rule(id as u64).await.map_err(Self::e)? else {
-            anyhow::bail!("NAT rule {id} not found");
-        };
-        self.snapshot(format!("update NAT rule {id} {}", old.name))
-            .await?;
-        self.store
-            .update_nat_rule(id as u64, &core)
-            .await
-            .map_err(Self::e)?;
-        if let Err(e) = self.push().await {
-            let _ = self.store.update_nat_rule(id as u64, &old).await;
-            return Err(e);
-        }
-        self.audit(
-            "update",
-            "nat_rule",
-            &id.to_string(),
-            serde_json::to_value(&core).unwrap_or_default(),
-        )
-        .await;
-        Ok(())
+        self.admin().update_nat_rule(id, rule).await?;
+        self.note_pushed().await
     }
 
     pub async fn delete_nat_rule(&self, id: u32) -> anyhow::Result<()> {
         let _g = self.edit.lock().await;
-        let Some((old, origin)) = self.store.get_nat_rule(id as u64).await.map_err(Self::e)? else {
-            anyhow::bail!("NAT rule {id} not found");
-        };
-        if origin == RuleOrigin::System {
-            anyhow::bail!("Invalid request: NAT rule {id} is a system rule and cannot be deleted");
-        }
-        // Every other edit records a revision; deleting a NAT rule did not,
-        // so it could not be rolled back from the config history.
-        self.snapshot(format!("delete NAT rule {id} {}", old.name))
-            .await?;
-        self.store
-            .delete_nat_rule(id as u64)
-            .await
-            .map_err(Self::e)?;
-        if let Err(e) = self.push().await {
-            let _ = self.store.insert_nat_rule(&old, origin).await;
-            return Err(e);
-        }
-        self.audit(
-            "delete",
-            "nat_rule",
-            &id.to_string(),
-            serde_json::Value::Null,
-        )
-        .await;
-        Ok(())
+        self.admin().delete_nat_rule(id).await?;
+        self.note_pushed().await
     }
 
     pub async fn outbound_mode(&self) -> anyhow::Result<OutboundNatMode> {
-        outbound_nat_mode(&self.store).await.map_err(Self::e)
+        self.admin().outbound_mode().await
+    }
+
+    pub async fn set_outbound_mode(&self, mode: &str) -> anyhow::Result<()> {
+        let _g = self.edit.lock().await;
+        self.admin().set_outbound_mode(mode).await?;
+        self.note_pushed().await
+    }
+
+    /// Interfaces the automatic outbound NAT covers: the WAN role plus
+    /// every interface an IPv4 gateway sits behind (Routing page).
+    pub async fn auto_nat_interfaces(&self) -> anyhow::Result<Vec<String>> {
+        self.admin().auto_nat_interfaces().await
     }
 
     /// `firewall.mgmt_only`: with a management network (role `mgmt`), SSH and
@@ -1110,37 +265,6 @@ impl FirewallManager {
         self.audit("update", "ipv6_allow", txt(on), serde_json::Value::Null)
             .await;
         Ok(())
-    }
-
-    pub async fn set_outbound_mode(&self, mode: &str) -> anyhow::Result<()> {
-        let mode = OutboundNatMode::parse(mode).map_err(Self::e)?;
-        let _g = self.edit.lock().await;
-        let old = self.outbound_mode().await?;
-        self.snapshot(format!("set outbound NAT mode {}", mode.as_str()))
-            .await?;
-        set_outbound_nat_mode(&self.store, mode)
-            .await
-            .map_err(Self::e)?;
-        if let Err(e) = self.push().await {
-            let _ = set_outbound_nat_mode(&self.store, old).await;
-            return Err(e);
-        }
-        self.audit(
-            "update",
-            "outbound_nat_mode",
-            mode.as_str(),
-            serde_json::Value::Null,
-        )
-        .await;
-        Ok(())
-    }
-
-    /// Interfaces the automatic outbound NAT covers: the WAN role plus
-    /// every interface an IPv4 gateway sits behind (Routing page).
-    pub async fn auto_nat_interfaces(&self) -> anyhow::Result<Vec<String>> {
-        patronus_firewall::applier::auto_nat_devices(&self.store)
-            .await
-            .map_err(Self::e)
     }
 
     // ---------------------------------------------------------------
@@ -1744,6 +868,11 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use patronus_config::applier::{ApplyReport, Phase};
+    use patronus_config::RuleOrigin;
+    use patronus_core::types::{
+        ChainType, FirewallAction, FirewallRule as CoreFirewallRule, IpVersion, NatType, PortSpec,
+        Protocol,
+    };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     #[derive(Default)]
@@ -1772,8 +901,8 @@ mod tests {
         }
     }
 
-    pub(crate) fn sample_rule(source: &str) -> ApiFirewallRule {
-        ApiFirewallRule {
+    pub(crate) fn sample_rule(source: &str) -> FirewallRule {
+        FirewallRule {
             id: None,
             name: None,
             chain: None,
@@ -1797,8 +926,8 @@ mod tests {
         }
     }
 
-    fn sample_nat_rule(rule_type: &str, source: &str, target: &str) -> ApiNatRule {
-        ApiNatRule {
+    fn sample_nat_rule(rule_type: &str, source: &str, target: &str) -> NatRule {
+        NatRule {
             id: None,
             name: None,
             rule_type: rule_type.to_string(),
@@ -2195,7 +1324,7 @@ mod tests {
             r.action = action.into();
             r.protocol = proto.into();
             r.port = port.into();
-            FirewallManager::rule_to_core(Some(9), &r)
+            RuleAdmin::rule_to_core(Some(9), &r)
         };
         let c = t("accept", "tcp", "8080").unwrap();
         assert!(matches!(c.action, FirewallAction::Accept));
@@ -2231,7 +1360,7 @@ mod tests {
         r.interface_out = Some("@wan".into());
         r.ip_version = Some("ipv6".into());
         r.schedule = Some("work".into());
-        let c = FirewallManager::rule_to_core(None, &r).unwrap();
+        let c = RuleAdmin::rule_to_core(None, &r).unwrap();
         assert_eq!(c.chain, ChainType::Forward);
         assert_eq!(c.interface_in.as_deref(), Some("@lan"));
         assert_eq!(c.interface_out.as_deref(), Some("@wan"));
@@ -2239,9 +1368,9 @@ mod tests {
         assert_eq!(c.schedule.as_deref(), Some("work"));
         assert_eq!(c.source, None);
         r.interface = "@dmz".into();
-        assert!(FirewallManager::rule_to_core(None, &r).is_err());
+        assert!(RuleAdmin::rule_to_core(None, &r).is_err());
         r.interface = "eth0\" accept #".into();
-        assert!(FirewallManager::rule_to_core(None, &r).is_err());
+        assert!(RuleAdmin::rule_to_core(None, &r).is_err());
     }
 
     #[test]
@@ -2252,7 +1381,7 @@ mod tests {
             r.port = "any".into();
             r.ip_version = fam.map(str::to_string);
             r.icmp_type = ty.map(str::to_string);
-            FirewallManager::rule_to_core(None, &r)
+            RuleAdmin::rule_to_core(None, &r)
         };
         // the page's defaults: family any, type any -> both families, every message
         let c = mk("icmp", Some("any"), Some("any")).unwrap();
@@ -2289,7 +1418,7 @@ mod tests {
         let mut r = CoreFirewallRule::new("p".into(), ChainType::Input, FirewallAction::Drop);
         r.id = Some(3);
         r.protocol = Some(Protocol::Icmp);
-        let show = |r: &CoreFirewallRule| FirewallManager::core_to_template(r, RuleOrigin::User);
+        let show = |r: &CoreFirewallRule| RuleAdmin::core_to_view(r, RuleOrigin::User);
         let t = show(&r);
         assert_eq!(
             (

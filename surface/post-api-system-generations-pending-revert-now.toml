@@ -1,0 +1,7 @@
+feature = "post-api-system-generations-pending-revert-now"
+text = "Undo a change that waits for confirmation"
+api = ["POST /api/system/generations/pending/revert-now"]
+page = ["templates/base.html", "ui2/js/shell.js"]
+command = ["config revert-now"]
+privilege = "system"
+status = "both"

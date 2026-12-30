@@ -1,0 +1,9 @@
+feature = "get-api-ap-uplink"
+text = ""
+api = ["GET /api/ap/uplink"]
+page = ["templates/widgets/ap-uplink.html"]
+command = []
+privilege = "system"
+status = "none-needed"
+reason = "access-point status tile of the page"
+review_by = "2027-06-30"

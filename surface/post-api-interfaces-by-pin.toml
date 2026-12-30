@@ -1,0 +1,7 @@
+feature = "post-api-interfaces-by-pin"
+text = "Pin a name to the card that has it now"
+api = ["POST /api/interfaces/:name/pin"]
+page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
+command = ["nic-identity pin"]
+privilege = "interfaces"
+status = "both"

@@ -1,0 +1,9 @@
+feature = "cmd-plugin-verify"
+text = "Check a bundle against a public key"
+api = []
+page = []
+command = ["plugin verify"]
+privilege = ""
+status = "none-needed"
+reason = "plugin author tools (keys, bundles); the page installs a finished plugin"
+review_by = "2027-06-30"

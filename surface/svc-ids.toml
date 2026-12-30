@@ -1,0 +1,8 @@
+feature = "svc-ids"
+text = ""
+api = ["GET /api/svc/ids", "PUT /api/svc/ids", "POST /api/svc/ids/:coll", "DELETE /api/svc/ids/:coll/:id", "PUT /api/svc/ids/:coll/:id", "POST /api/svc/ids/action/:name"]
+page = ["templates/svc.html", "ui2/js/net-svc.js", "ui2/js/vpn-other.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P3"

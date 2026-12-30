@@ -1,0 +1,7 @@
+feature = "svc-offload"
+text = "Make the cards match the stored settings"
+api = ["GET /api/svc/offload", "PUT /api/svc/offload", "POST /api/svc/offload/:coll", "DELETE /api/svc/offload/:coll/:id", "PUT /api/svc/offload/:coll/:id", "POST /api/svc/offload/action/:name"]
+page = ["templates/svc.html", "ui2/js/net-svc.js", "ui2/js/vpn-other.js"]
+command = ["offload apply", "offload set", "offload show", "offload unset"]
+privilege = "services"
+status = "both"

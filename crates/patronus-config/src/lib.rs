@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod accounts;
+pub mod api_keys;
 pub mod applier;
 pub mod apply;
 pub mod config_merge;
@@ -31,6 +32,7 @@ pub mod settings;
 pub mod store;
 pub mod update_policy;
 pub mod updates;
+pub mod web_users;
 pub mod webui;
 
 pub use applier::{

@@ -1,0 +1,8 @@
+feature = "get-api-system-build"
+text = ""
+api = ["GET /api/system/build"]
+page = ["templates/system.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P3"

@@ -1,0 +1,7 @@
+feature = "svc-kea-ddns"
+text = "Show the DDNS settings in use (the secret is hidden)"
+api = ["GET /api/svc/kea-ddns", "PUT /api/svc/kea-ddns", "POST /api/svc/kea-ddns/:coll", "DELETE /api/svc/kea-ddns/:coll/:id", "PUT /api/svc/kea-ddns/:coll/:id", "POST /api/svc/kea-ddns/action/:name"]
+page = ["templates/svc.html", "ui2/js/net-svc.js", "ui2/js/vpn-other.js"]
+command = ["kea-ddns show"]
+privilege = "services"
+status = "both"

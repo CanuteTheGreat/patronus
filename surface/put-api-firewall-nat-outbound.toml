@@ -1,0 +1,7 @@
+feature = "put-api-firewall-nat-outbound"
+text = "Set the outbound NAT mode"
+api = ["PUT /api/firewall/nat/outbound"]
+page = ["templates/firewall.html", "ui2/js/fw-nat.js"]
+command = ["firewall nat outbound set"]
+privilege = "firewall"
+status = "both"

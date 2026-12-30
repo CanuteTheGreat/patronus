@@ -1,0 +1,8 @@
+feature = "post-api-system-backup-targets-by-run"
+text = ""
+api = ["POST /api/system/backup-targets/:id/run"]
+page = ["templates/system.html", "ui2/js/sys-history.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

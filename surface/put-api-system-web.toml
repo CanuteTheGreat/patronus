@@ -1,0 +1,7 @@
+feature = "put-api-system-web"
+text = "Save new web UI addresses, ports or certificate"
+api = ["PUT /api/system/web"]
+page = ["templates/system.html", "ui2/js/sys-access.js", "ui2/js/sys-certs.js"]
+command = ["web-settings set", "web-settings reset"]
+privilege = "system"
+status = "both"

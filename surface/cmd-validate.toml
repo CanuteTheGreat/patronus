@@ -1,0 +1,8 @@
+feature = "cmd-validate"
+text = "Old name of `patronus config validate`"
+api = []
+page = []
+command = ["validate"]
+privilege = ""
+status = "cli-only"
+priority = "P2"

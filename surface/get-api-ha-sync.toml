@@ -1,0 +1,7 @@
+feature = "get-api-ha-sync"
+text = "Show settings, last push and receive, standby mode"
+api = ["GET /api/ha/sync"]
+page = ["templates/ha.html", "ui2/js/sys-ha.js"]
+command = ["ha sync status"]
+privilege = "ha"
+status = "both"

@@ -1,0 +1,7 @@
+feature = "delete-api-firewall-rules-by"
+text = "Delete a firewall rule"
+api = ["DELETE /api/firewall/rules/:id"]
+page = ["templates/firewall.html", "ui2/js/fw-rules.js"]
+command = ["firewall rule delete"]
+privilege = "firewall"
+status = "both"

@@ -1,0 +1,8 @@
+feature = "get-api-segmentation-wifi"
+text = ""
+api = ["GET /api/segmentation/wifi"]
+page = ["templates/segmentation_wifi.html"]
+command = []
+privilege = "segmentation"
+status = "page-only"
+priority = "P2"

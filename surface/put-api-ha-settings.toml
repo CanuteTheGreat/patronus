@@ -1,0 +1,7 @@
+feature = "put-api-ha-settings"
+text = "Set interfaces, virtual IPs and HA settings from a file"
+api = ["PUT /api/ha/settings"]
+page = ["templates/ha.html", "ui2/js/sys-ha.js"]
+command = ["ha sync configure", "ha sync standby", "ha sync gate-beat"]
+privilege = "ha"
+status = "both"

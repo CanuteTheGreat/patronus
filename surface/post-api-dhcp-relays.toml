@@ -1,0 +1,8 @@
+feature = "post-api-dhcp-relays"
+text = ""
+api = ["POST /api/dhcp/relays"]
+page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P1"

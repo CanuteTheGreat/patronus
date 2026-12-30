@@ -1,15 +1,10 @@
-//! Web command handler
+//! `patronus web`: the web UI in the foreground.
 //!
-//! Wires the `patronus web` subcommand to the real `patronus-web` crate's
-//! HTTP server. Before this, `patronus-web.service`'s
-//! `ExecStart=/usr/bin/patronus web --addr 0.0.0.0:8080` referenced a CLI
-//! subcommand that simply did not exist in `patronus-cli`'s `Commands` enum
-//! -- any fresh systemd start of that unit would fail immediately with a
-//! clap "unrecognized subcommand" error. This builds the same
-//! store-backed `AppState` startup `patronus-web`'s own `main.rs` uses, and serves plain HTTP on the given `--addr` (matching
-//! what the systemd unit actually invokes; `patronus-web`'s own standalone
-//! binary defaults to self-signed HTTPS on :8443, which is a separate,
-//! still-valid way to run the same router).
+//! Builds the same store-backed `AppState` startup as `patronus-web`'s own `main.rs` and serves
+//! plain HTTP on `--addr` (default [`patronus_config::webui::FOREGROUND_ADDR`]). It is for trying
+//! the UI by hand. The `patronus-web` service (unit `ExecStart=/usr/bin/patronus-web`) is a
+//! different way to run the same router: HTTPS on 443 and HTTP on 80 that redirects to HTTPS,
+//! or the ports stored with `patronus web-settings`.
 
 #[cfg(feature = "web")]
 use colored::Colorize;

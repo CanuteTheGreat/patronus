@@ -1,0 +1,8 @@
+feature = "post-api-system-hooks"
+text = ""
+api = ["POST /api/system/hooks"]
+page = ["templates/system.html", "ui2/js/sys-general.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P3"

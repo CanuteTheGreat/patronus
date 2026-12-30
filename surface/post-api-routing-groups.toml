@@ -1,0 +1,8 @@
+feature = "post-api-routing-groups"
+text = ""
+api = ["POST /api/routing/groups"]
+page = ["templates/routing.html", "ui2/js/net-gateways.js"]
+command = []
+privilege = "routing"
+status = "page-only"
+priority = "P1"

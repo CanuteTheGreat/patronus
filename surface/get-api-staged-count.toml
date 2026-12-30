@@ -1,0 +1,9 @@
+feature = "get-api-staged-count"
+text = ""
+api = ["GET /api/staged/count"]
+page = ["ui2/js/fw-common.js"]
+command = []
+privilege = "system"
+status = "none-needed"
+reason = "review page of the staged changes; the command line path is `config pending|confirm|revert-now`"
+review_by = "2027-06-30"

@@ -1,0 +1,8 @@
+feature = "post-api-interfaces-by-down"
+text = "Switch a network port off"
+api = ["POST /api/interfaces/:name/down"]
+page = []
+command = ["interface down"]
+privilege = "interfaces"
+status = "cli-only"
+priority = "P1"

@@ -1,0 +1,8 @@
+feature = "cmd-metrics-traffic"
+text = "Show how much each interface has sent and received"
+api = []
+page = []
+command = ["metrics traffic"]
+privilege = ""
+status = "cli-only"
+priority = "P3"

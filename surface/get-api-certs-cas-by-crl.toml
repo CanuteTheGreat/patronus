@@ -1,0 +1,7 @@
+feature = "get-api-certs-cas-by-crl"
+text = ""
+api = ["GET /api/certs/cas/:id/crl"]
+page = []
+command = []
+privilege = "system"
+status = "api-only"

@@ -1,0 +1,8 @@
+feature = "cmd-wifi-channel-recheck"
+text = "Check the channel of one network now"
+api = []
+page = []
+command = ["wifi channel recheck"]
+privilege = ""
+status = "cli-only"
+priority = "P2"

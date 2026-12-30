@@ -1,0 +1,8 @@
+feature = "get-api-wifi-survey"
+text = ""
+api = ["GET /api/wifi/survey"]
+page = ["templates/wifi.html", "ui2/js/net-wifi.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P3"

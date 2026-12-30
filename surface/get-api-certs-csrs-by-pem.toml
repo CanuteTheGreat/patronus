@@ -1,0 +1,8 @@
+feature = "get-api-certs-csrs-by-pem"
+text = ""
+api = ["GET /api/certs/csrs/:id/pem"]
+page = ["templates/certificates.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

@@ -20,6 +20,8 @@ sqlx.workspace = true
 chrono.workspace = true
 uuid.workspace = true
 sha2 = "0.10"
+rand = "0.8"
+patronus-secrets = { path = "../patronus-secrets" }
 
 [dev-dependencies]
 tempfile = "3.10"

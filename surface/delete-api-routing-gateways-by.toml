@@ -1,0 +1,7 @@
+feature = "delete-api-routing-gateways-by"
+text = "Delete a gateway"
+api = ["DELETE /api/routing/gateways/:name"]
+page = ["templates/routing.html", "ui2/js/net-gateways.js"]
+command = ["gateway delete"]
+privilege = "routing"
+status = "both"

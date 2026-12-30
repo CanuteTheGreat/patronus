@@ -1,0 +1,8 @@
+feature = "cmd-ipdb-status"
+text = "Show the database files, their age and the last result"
+api = []
+page = []
+command = ["ipdb status"]
+privilege = ""
+status = "cli-only"
+priority = "P2"

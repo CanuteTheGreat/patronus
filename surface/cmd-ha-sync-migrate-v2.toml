@@ -1,0 +1,9 @@
+feature = "cmd-ha-sync-migrate-v2"
+text = "Move this member from the v1 fence controller to HA v2"
+api = []
+page = []
+command = ["ha sync migrate-v2"]
+privilege = ""
+status = "none-needed"
+reason = "one-time step of the update, run by the update"
+review_by = "2027-06-30"

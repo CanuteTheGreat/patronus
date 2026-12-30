@@ -1,0 +1,8 @@
+feature = "cmd-update-auto-ha"
+text = "Set how a pair of routers updates one after the other"
+api = []
+page = []
+command = ["update auto ha"]
+privilege = ""
+status = "cli-only"
+priority = "P3"

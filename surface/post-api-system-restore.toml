@@ -1,0 +1,8 @@
+feature = "post-api-system-restore"
+text = ""
+api = ["POST /api/system/restore"]
+page = ["templates/system.html", "ui2/js/sys-history.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

@@ -1,0 +1,7 @@
+feature = "post-api-system-updates-check"
+text = "Look for updates (syncs the trees first)"
+api = ["POST /api/system/updates/check"]
+page = ["ui2/js/sys-updates.js"]
+command = ["update check"]
+privilege = "system"
+status = "both"

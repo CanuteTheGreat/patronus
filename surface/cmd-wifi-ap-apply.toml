@@ -1,0 +1,8 @@
+feature = "cmd-wifi-ap-apply"
+text = "Apply a document and check every network"
+api = []
+page = []
+command = ["wifi ap apply"]
+privilege = ""
+status = "cli-only"
+priority = "P2"

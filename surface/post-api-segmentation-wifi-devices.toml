@@ -1,0 +1,8 @@
+feature = "post-api-segmentation-wifi-devices"
+text = ""
+api = ["POST /api/segmentation/wifi/devices"]
+page = ["templates/segmentation_wifi.html"]
+command = []
+privilege = "segmentation"
+status = "page-only"
+priority = "P2"

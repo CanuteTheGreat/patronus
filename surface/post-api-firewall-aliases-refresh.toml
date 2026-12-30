@@ -1,0 +1,8 @@
+feature = "post-api-firewall-aliases-refresh"
+text = ""
+api = ["POST /api/firewall/aliases/refresh"]
+page = ["templates/firewall.html", "ui2/js/fw-lists.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P2"

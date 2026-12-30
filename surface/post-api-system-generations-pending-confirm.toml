@@ -1,0 +1,7 @@
+feature = "post-api-system-generations-pending-confirm"
+text = "Keep a change that waits for confirmation"
+api = ["POST /api/system/generations/pending/confirm"]
+page = ["templates/base.html", "ui2/js/shell.js"]
+command = ["config confirm"]
+privilege = "system"
+status = "both"

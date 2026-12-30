@@ -1,0 +1,9 @@
+feature = "post-api-setup-complete"
+text = ""
+api = ["POST /api/setup/complete"]
+page = ["templates/setup.html", "ui2/js/wizard.js"]
+command = []
+privilege = "system"
+status = "none-needed"
+reason = "first-run wizard of the browser; the installer and `config import` cover a scripted setup"
+review_by = "2027-06-30"

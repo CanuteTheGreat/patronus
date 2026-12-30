@@ -1,0 +1,7 @@
+feature = "put-api-firewall-rules-by"
+text = "Change a firewall rule"
+api = ["PUT /api/firewall/rules/:id"]
+page = ["templates/firewall.html", "ui2/js/fw-rules.js"]
+command = ["firewall rule edit"]
+privilege = "firewall"
+status = "both"

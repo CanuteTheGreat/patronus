@@ -1,0 +1,8 @@
+feature = "put-api-routing-gateways-by"
+text = ""
+api = ["PUT /api/routing/gateways/:name"]
+page = ["templates/routing.html", "ui2/js/net-gateways.js"]
+command = []
+privilege = "routing"
+status = "page-only"
+priority = "P1"

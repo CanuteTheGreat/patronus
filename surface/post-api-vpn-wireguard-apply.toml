@@ -1,0 +1,7 @@
+feature = "post-api-vpn-wireguard-apply"
+text = "Apply the stored settings to this router"
+api = ["POST /api/vpn/wireguard/apply"]
+page = ["templates/vpn.html", "ui2/js/vpn-phones.js"]
+command = ["apply"]
+privilege = "vpn"
+status = "both"

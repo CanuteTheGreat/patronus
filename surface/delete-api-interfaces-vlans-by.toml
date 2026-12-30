@@ -1,0 +1,8 @@
+feature = "delete-api-interfaces-vlans-by"
+text = ""
+api = ["DELETE /api/interfaces/vlans/:name"]
+page = ["ui2/js/net-interfaces.js"]
+command = []
+privilege = "interfaces"
+status = "page-only"
+priority = "P1"

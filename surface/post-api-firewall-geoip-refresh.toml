@@ -1,0 +1,7 @@
+feature = "post-api-firewall-geoip-refresh"
+text = "Download the databases when they are due"
+api = ["POST /api/firewall/geoip/refresh"]
+page = ["templates/firewall.html", "ui2/js/fw-lists.js"]
+command = ["ipdb update"]
+privilege = "firewall"
+status = "both"

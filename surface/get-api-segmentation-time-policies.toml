@@ -1,0 +1,8 @@
+feature = "get-api-segmentation-time-policies"
+text = ""
+api = ["GET /api/segmentation/time/policies"]
+page = ["templates/seg_time.html", "ui2/js/dev-list.js", "ui2/js/dev-time.js"]
+command = []
+privilege = "segmentation"
+status = "page-only"
+priority = "P2"

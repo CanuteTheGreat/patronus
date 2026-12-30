@@ -1,0 +1,8 @@
+feature = "delete-api-firewall-aliases-by"
+text = ""
+api = ["DELETE /api/firewall/aliases/:name"]
+page = ["ui2/js/fw-lists.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P2"

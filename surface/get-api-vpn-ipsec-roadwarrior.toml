@@ -1,0 +1,8 @@
+feature = "get-api-vpn-ipsec-roadwarrior"
+text = ""
+api = ["GET /api/vpn/ipsec/roadwarrior"]
+page = ["templates/vpn.html", "ui2/js/vpn-other.js"]
+command = []
+privilege = "vpn"
+status = "page-only"
+priority = "P2"

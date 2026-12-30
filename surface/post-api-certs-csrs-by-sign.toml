@@ -1,0 +1,8 @@
+feature = "post-api-certs-csrs-by-sign"
+text = ""
+api = ["POST /api/certs/csrs/:id/sign"]
+page = ["templates/certificates.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

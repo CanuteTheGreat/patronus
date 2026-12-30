@@ -1,0 +1,9 @@
+feature = "post-api-auth-login"
+text = ""
+api = ["POST /api/auth/login"]
+page = ["templates/login.html", "ui2/js/login.js"]
+command = []
+privilege = ""
+status = "none-needed"
+reason = "browser sign-in, first-run and display settings: nothing to type; recovery on the box is `users reset-2fa`"
+review_by = "2027-06-30"

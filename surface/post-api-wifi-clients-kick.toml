@@ -1,0 +1,8 @@
+feature = "post-api-wifi-clients-kick"
+text = ""
+api = ["POST /api/wifi/clients/kick"]
+page = ["templates/wifi.html", "ui2/js/net-wifi.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

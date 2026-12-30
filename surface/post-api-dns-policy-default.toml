@@ -1,0 +1,8 @@
+feature = "post-api-dns-policy-default"
+text = ""
+api = ["POST /api/dns-policy/default"]
+page = ["ui2/js/dev-dns.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

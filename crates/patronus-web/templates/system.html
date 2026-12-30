@@ -387,7 +387,7 @@ async function fwFeedDownload() {
             <td>{{ user.last_login_display }}</td>
             <td>{% if is_admin %}
                 <select aria-label="Change role of {{ user.username }}" onchange="if (this.value) call('PUT', '/api/system/users/{{ user.id }}', {role: this.value})">
-                    <option value="">role...</option><option value="admin">admin</option><option value="operator">operator</option><option value="readonly">read-only</option>
+                    <option value="">role...</option>{% for (value, label, _sel) in role_options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
                 </select>
                 {% if user.is_active %}<button class="btn btn-sm btn-secondary" onclick="call('PUT', '/api/system/users/{{ user.id }}', {enabled: false})">Disable</button>
                 {% else %}<button class="btn btn-sm btn-success" onclick="call('PUT', '/api/system/users/{{ user.id }}', {enabled: true})">Enable</button>{% endif %}
@@ -404,7 +404,7 @@ async function fwFeedDownload() {
     <form class="lan-form" id="user-form" onsubmit="return submitJson(event, 'POST', '/api/system/users')">
         <label>Username <input name="username" required></label>
         <label>Password (12+ characters) <input name="password" type="password" autocomplete="new-password" required></label>
-        <label>Role <select name="role"><option value="readonly">read-only</option><option value="operator">operator</option><option value="admin">admin</option></select></label>
+        <label>Role <select name="role">{% for (value, label, sel) in role_options %}<option value="{{ value }}"{% if sel %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
         <button class="btn btn-primary btn-sm" type="submit">Add account</button>
     </form>
     {% endif %}
@@ -460,7 +460,7 @@ async function fwFeedDownload() {
     {% if is_admin %}
     <form class="lan-form" id="api-key-form" onsubmit="return createApiKey(event)">
         <label>Name <input name="name" required></label>
-        <label>Scope <select name="scope"><option value="readonly">read-only</option><option value="operator">operator</option></select></label>
+        <label>Scope <select name="scope">{% for (value, label, sel) in scope_options %}<option value="{{ value }}"{% if sel %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
         <label>Expires in days (empty = never) <input name="expires_in_days" type="number" min="1" max="3650"></label>
         <button class="btn btn-primary btn-sm" type="submit">Create key</button>
     </form>

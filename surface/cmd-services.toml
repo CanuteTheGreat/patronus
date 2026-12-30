@@ -1,0 +1,9 @@
+feature = "cmd-services"
+text = "List the commands the init system runs, and old names"
+api = []
+page = []
+command = ["services"]
+privilege = ""
+status = "none-needed"
+reason = "lists the init system commands: reference text of the command line"
+review_by = "2027-06-30"

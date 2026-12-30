@@ -1,0 +1,9 @@
+feature = "cmd-ha-sync-make-key"
+text = "Make an API key for the peer (shown once)"
+api = []
+page = []
+command = ["ha sync make-key"]
+privilege = ""
+status = "none-needed"
+reason = "run once on the box to pair two routers"
+review_by = "2027-06-30"

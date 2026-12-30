@@ -1,0 +1,7 @@
+feature = "post-api-system-api-keys"
+text = "Make an API key and show its token once"
+api = ["POST /api/system/api-keys"]
+page = ["templates/system.html", "ui2/js/sys-access.js"]
+command = ["api-key create"]
+privilege = "system"
+status = "both"

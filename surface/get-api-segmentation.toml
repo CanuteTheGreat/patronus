@@ -1,0 +1,8 @@
+feature = "get-api-segmentation"
+text = ""
+api = ["GET /api/segmentation"]
+page = ["templates/seg_dns.html", "templates/seg_time.html", "templates/segmentation.html", "ui2/js/dev-groups.js", "ui2/js/dev-list.js"]
+command = []
+privilege = "segmentation"
+status = "page-only"
+priority = "P2"

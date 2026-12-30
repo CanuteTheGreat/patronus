@@ -1,0 +1,7 @@
+feature = "svc-cron"
+text = "Add a job"
+api = ["GET /api/svc/cron", "PUT /api/svc/cron", "POST /api/svc/cron/:coll", "DELETE /api/svc/cron/:coll/:id", "PUT /api/svc/cron/:coll/:id", "POST /api/svc/cron/action/:name"]
+page = ["templates/svc.html", "ui2/js/net-svc.js", "ui2/js/vpn-other.js"]
+command = ["cron add", "cron disable", "cron enable", "cron list", "cron remove", "cron show", "cron status"]
+privilege = "services"
+status = "both"

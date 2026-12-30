@@ -1,0 +1,8 @@
+feature = "get-api-ddns"
+text = ""
+api = ["GET /api/ddns"]
+page = ["templates/dns.html", "ui2/js/net-dns.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

@@ -1,0 +1,7 @@
+feature = "get-api-system-updates-policy"
+text = ""
+api = ["GET /api/system/updates/policy"]
+page = []
+command = []
+privilege = "system"
+status = "api-only"

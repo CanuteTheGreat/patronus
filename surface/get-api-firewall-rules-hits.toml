@@ -1,0 +1,8 @@
+feature = "get-api-firewall-rules-hits"
+text = ""
+api = ["GET /api/firewall/rules/hits"]
+page = ["ui2/js/fw-common.js", "ui2/js/fw-rules.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P1"

@@ -1,0 +1,7 @@
+feature = "post-api-system-config-import"
+text = "Replace the configuration with a backup file"
+api = ["POST /api/system/config/import"]
+page = ["templates/generations.html"]
+command = ["config import"]
+privilege = "system"
+status = "both"

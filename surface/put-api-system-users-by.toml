@@ -1,0 +1,7 @@
+feature = "put-api-system-users-by"
+text = "Let a web UI account log in again"
+api = ["PUT /api/system/users/:id"]
+page = ["templates/system.html", "ui2/js/sys-access.js"]
+command = ["users enable", "users disable", "users role", "users set-password"]
+privilege = "system"
+status = "both"

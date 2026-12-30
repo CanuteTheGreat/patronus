@@ -1,0 +1,9 @@
+feature = "get-api-insights"
+text = ""
+api = ["GET /api/insights"]
+page = ["templates/insights.html", "ui2/js/trf-live.js"]
+command = []
+privilege = "dashboard"
+status = "none-needed"
+reason = "charts and per-device history: a picture for people"
+review_by = "2027-06-30"

@@ -1,0 +1,8 @@
+feature = "cmd-firewall-flush"
+text = "Remove all rules Patronus loaded"
+api = []
+page = []
+command = ["firewall flush"]
+privilege = ""
+status = "cli-only"
+priority = "P3"

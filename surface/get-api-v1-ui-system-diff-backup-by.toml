@@ -1,0 +1,9 @@
+feature = "get-api-v1-ui-system-diff-backup-by"
+text = ""
+api = ["GET /api/v1/ui/system/diff/backup/:name"]
+page = ["ui2/js/sys-history.js"]
+command = []
+privilege = "system"
+status = "none-needed"
+reason = "helper of the web UI that combines other routes for one screen; the same data has its own feature"
+review_by = "2027-06-30"

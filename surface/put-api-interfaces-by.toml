@@ -1,0 +1,7 @@
+feature = "put-api-interfaces-by"
+text = "Change the role or addresses of a network port"
+api = ["PUT /api/interfaces/:name"]
+page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
+command = ["interface set"]
+privilege = "interfaces"
+status = "both"

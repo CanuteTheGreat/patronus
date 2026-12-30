@@ -1,0 +1,7 @@
+feature = "post-api-routing-gateways"
+text = "Add a gateway"
+api = ["POST /api/routing/gateways"]
+page = ["templates/routing.html", "ui2/js/net-gateways.js"]
+command = ["gateway add"]
+privilege = "routing"
+status = "both"

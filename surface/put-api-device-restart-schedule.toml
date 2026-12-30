@@ -1,0 +1,8 @@
+feature = "put-api-device-restart-schedule"
+text = ""
+api = ["PUT /api/device/restart-schedule"]
+page = ["templates/device.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

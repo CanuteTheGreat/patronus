@@ -1,0 +1,7 @@
+feature = "put-api-certs-acme-by"
+text = ""
+api = ["PUT /api/certs/acme/:id"]
+page = []
+command = []
+privilege = "system"
+status = "api-only"

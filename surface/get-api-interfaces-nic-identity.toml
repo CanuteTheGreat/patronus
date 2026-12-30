@@ -1,0 +1,8 @@
+feature = "get-api-interfaces-nic-identity"
+text = "Show the pinned names and the cards present"
+api = ["GET /api/interfaces/nic-identity"]
+page = []
+command = ["nic-identity status"]
+privilege = "interfaces"
+status = "cli-only"
+priority = "P1"

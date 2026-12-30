@@ -1,0 +1,7 @@
+feature = "put-api-system-users-by-group"
+text = "Put a web UI account in a group, or take it out"
+api = ["PUT /api/system/users/:id/group"]
+page = ["ui2/js/sys-access.js"]
+command = ["users group"]
+privilege = "system"
+status = "both"

@@ -1,0 +1,8 @@
+feature = "get-api-device-leds"
+text = ""
+api = ["GET /api/device/leds"]
+page = ["templates/device.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

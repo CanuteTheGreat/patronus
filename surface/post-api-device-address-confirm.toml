@@ -1,0 +1,8 @@
+feature = "post-api-device-address-confirm"
+text = ""
+api = ["POST /api/device/address/confirm"]
+page = ["templates/device.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

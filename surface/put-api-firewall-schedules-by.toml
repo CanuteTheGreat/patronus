@@ -1,0 +1,8 @@
+feature = "put-api-firewall-schedules-by"
+text = ""
+api = ["PUT /api/firewall/schedules/:name"]
+page = ["templates/firewall.html"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P2"

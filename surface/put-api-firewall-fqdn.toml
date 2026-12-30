@@ -1,0 +1,7 @@
+feature = "put-api-firewall-fqdn"
+text = ""
+api = ["PUT /api/firewall/fqdn"]
+page = []
+command = []
+privilege = "firewall"
+status = "api-only"

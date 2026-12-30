@@ -1021,6 +1021,56 @@ pub async fn restore_tables(store: &ConfigStore, snap: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Start a change of the LAN-lane settings (the web UI's `begin` and the command line's): a
+/// config revision "before `what`" and a copy of the lane's tables for the undo.
+pub async fn begin_change(store: &ConfigStore, actor: &str, what: &str) -> anyhow::Result<Value> {
+    store
+        .snapshot(actor, &format!("before {what}"))
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    snapshot_tables(store)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// End a change: run `appliers` in order; the first failure puts the lane's tables back from
+/// `snap`, re-runs the appliers on the old state and returns the failure. On success the change
+/// is audited (`actor`, `what`).
+pub async fn commit_change(
+    store: &ConfigStore,
+    actor: &str,
+    what: &str,
+    snap: Value,
+    appliers: &[&dyn patronus_config::Applier],
+) -> anyhow::Result<()> {
+    let mut failure = None;
+    for a in appliers {
+        if let Err(err) = a.apply(store).await {
+            failure = Some(format!("{err}"));
+            break;
+        }
+    }
+    match failure {
+        None => {
+            let _ = store
+                .audit(actor, "update", "lan", Some(what), &Value::Null)
+                .await;
+            Ok(())
+        }
+        Some(msg) => {
+            if let Err(re) = restore_tables(store, &snap).await {
+                tracing::error!("could not undo {what} after a failed apply: {re}");
+            }
+            for a in appliers {
+                if let Err(re) = a.apply(store).await {
+                    tracing::warn!("re-applying the previous {} config: {re}", a.name());
+                }
+            }
+            Err(anyhow::anyhow!("{msg}"))
+        }
+    }
+}
+
 /// Every LAN-service applier compiled into this build, in apply order
 /// (`patronus apply` registers these in the services phase).
 pub fn appliers() -> Vec<Arc<dyn patronus_config::Applier>> {

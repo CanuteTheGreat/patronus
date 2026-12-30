@@ -1,0 +1,9 @@
+feature = "cmd-tunnel-start"
+text = "Removed: use the web page VPN > WireGuard"
+api = []
+page = []
+command = ["tunnel start"]
+privilege = ""
+status = "none-needed"
+reason = "removed command that only says so"
+review_by = "2027-06-30"

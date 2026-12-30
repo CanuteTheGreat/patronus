@@ -1,0 +1,8 @@
+feature = "delete-api-dns-filter-lists-by"
+text = ""
+api = ["DELETE /api/dns-filter/lists/:id"]
+page = ["ui2/js/net-dns.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

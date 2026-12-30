@@ -1,0 +1,7 @@
+feature = "get-api-dhcp"
+text = "List the IPv4 pools"
+api = ["GET /api/dhcp"]
+page = ["ui2/js/dev-list.js", "ui2/js/net-dhcp.js", "ui2/js/net-interfaces.js"]
+command = ["dhcp pool list", "dhcp static list", "dhcp settings show"]
+privilege = "services"
+status = "both"

@@ -1,0 +1,8 @@
+feature = "post-api-firewall-interface-groups"
+text = ""
+api = ["POST /api/firewall/interface-groups"]
+page = ["ui2/js/fw-settings.js"]
+command = []
+privilege = "firewall"
+status = "page-only"
+priority = "P2"

@@ -1,0 +1,9 @@
+feature = "cmd-init"
+text = "Removed: use patronus-install or config import"
+api = []
+page = []
+command = ["init"]
+privilege = ""
+status = "none-needed"
+reason = "removed command that only says so"
+review_by = "2027-06-30"

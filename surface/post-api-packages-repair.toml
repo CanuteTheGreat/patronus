@@ -1,0 +1,8 @@
+feature = "post-api-packages-repair"
+text = ""
+api = ["POST /api/packages/repair"]
+page = ["templates/packages.html", "ui2/js/sys-packages.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

@@ -1,0 +1,9 @@
+feature = "cmd-daemon"
+text = "Removed: it started nothing"
+api = []
+page = []
+command = ["daemon"]
+privilege = ""
+status = "none-needed"
+reason = "removed command that only says so"
+review_by = "2027-06-30"

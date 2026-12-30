@@ -1,0 +1,9 @@
+feature = "cmd-plugin-keygen"
+text = "Make a signing key pair"
+api = []
+page = []
+command = ["plugin keygen"]
+privilege = ""
+status = "none-needed"
+reason = "plugin author tools (keys, bundles); the page installs a finished plugin"
+review_by = "2027-06-30"

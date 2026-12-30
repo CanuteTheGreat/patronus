@@ -1,0 +1,7 @@
+feature = "get-api-system-config-merge"
+text = "Add new defaults of a package to /etc/patronus/*.toml"
+api = ["GET /api/system/config-merge"]
+page = ["templates/system.html", "ui2/js/sys-updates.js"]
+command = ["config merge"]
+privilege = "system"
+status = "both"

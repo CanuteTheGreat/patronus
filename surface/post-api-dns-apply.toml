@@ -1,0 +1,7 @@
+feature = "post-api-dns-apply"
+text = "Apply the stored settings to this router"
+api = ["POST /api/dns/apply"]
+page = ["templates/dns.html", "ui2/js/net-dns.js"]
+command = ["apply"]
+privilege = "services"
+status = "both"

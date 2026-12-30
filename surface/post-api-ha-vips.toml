@@ -1,0 +1,8 @@
+feature = "post-api-ha-vips"
+text = ""
+api = ["POST /api/ha/vips"]
+page = ["templates/ha.html", "ui2/js/sys-ha.js"]
+command = []
+privilege = "ha"
+status = "page-only"
+priority = "P2"

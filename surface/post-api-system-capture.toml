@@ -1,0 +1,8 @@
+feature = "post-api-system-capture"
+text = ""
+api = ["POST /api/system/capture"]
+page = ["templates/system.html", "ui2/js/sys-diag.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P3"

@@ -1,0 +1,7 @@
+feature = "post-api-system-generations-by-pin"
+text = "Keep a saved version from being cleaned up"
+api = ["POST /api/system/generations/:id/pin"]
+page = ["templates/generations.html"]
+command = ["config pin"]
+privilege = "system"
+status = "both"

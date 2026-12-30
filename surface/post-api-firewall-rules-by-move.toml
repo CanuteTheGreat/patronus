@@ -1,0 +1,7 @@
+feature = "post-api-firewall-rules-by-move"
+text = "Move a firewall rule in the list"
+api = ["POST /api/firewall/rules/:id/move"]
+page = ["templates/firewall.html"]
+command = ["firewall rule move"]
+privilege = "firewall"
+status = "both"

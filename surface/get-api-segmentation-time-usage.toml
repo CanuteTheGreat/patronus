@@ -1,0 +1,7 @@
+feature = "get-api-segmentation-time-usage"
+text = ""
+api = ["GET /api/segmentation/time/usage"]
+page = []
+command = []
+privilege = "segmentation"
+status = "api-only"

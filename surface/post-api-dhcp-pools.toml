@@ -1,0 +1,7 @@
+feature = "post-api-dhcp-pools"
+text = "Add an IPv4 pool"
+api = ["POST /api/dhcp/pools"]
+page = ["templates/dhcp.html", "ui2/js/net-dhcp.js", "ui2/js/net-interfaces.js"]
+command = ["dhcp pool add"]
+privilege = "services"
+status = "both"

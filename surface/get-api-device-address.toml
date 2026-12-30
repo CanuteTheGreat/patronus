@@ -1,0 +1,8 @@
+feature = "get-api-device-address"
+text = ""
+api = ["GET /api/device/address"]
+page = ["templates/device.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

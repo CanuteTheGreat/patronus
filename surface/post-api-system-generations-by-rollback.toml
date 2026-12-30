@@ -1,0 +1,7 @@
+feature = "post-api-system-generations-by-rollback"
+text = "Go back to a saved version"
+api = ["POST /api/system/generations/:id/rollback"]
+page = ["templates/generations.html"]
+command = ["config rollback"]
+privilege = "system"
+status = "both"

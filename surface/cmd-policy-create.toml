@@ -1,0 +1,9 @@
+feature = "cmd-policy-create"
+text = "Removed: use the web page Firewall and Routing"
+api = []
+page = []
+command = ["policy create"]
+privilege = ""
+status = "none-needed"
+reason = "removed command that only says so"
+review_by = "2027-06-30"

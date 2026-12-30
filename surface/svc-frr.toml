@@ -1,0 +1,7 @@
+feature = "svc-frr"
+text = "Add or change a BGP peer"
+api = ["GET /api/svc/frr", "PUT /api/svc/frr", "POST /api/svc/frr/:coll", "DELETE /api/svc/frr/:coll/:id", "PUT /api/svc/frr/:coll/:id", "POST /api/svc/frr/action/:name"]
+page = ["templates/svc.html", "ui2/js/net-svc.js", "ui2/js/vpn-other.js"]
+command = ["bgp peer", "bgp routes", "bgp status"]
+privilege = "services"
+status = "both"

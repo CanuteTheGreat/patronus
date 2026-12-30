@@ -1,0 +1,8 @@
+feature = "get-api-ntp"
+text = ""
+api = ["GET /api/ntp"]
+page = ["templates/ntp.html", "templates/setup.html", "ui2/js/net-ntp.js", "ui2/js/net-svc.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P2"

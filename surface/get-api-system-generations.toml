@@ -1,0 +1,7 @@
+feature = "get-api-system-generations"
+text = "List every saved version of the configuration"
+api = ["GET /api/system/generations"]
+page = ["templates/generations.html"]
+command = ["config generations"]
+privilege = "system"
+status = "both"

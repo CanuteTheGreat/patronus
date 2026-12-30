@@ -1,0 +1,8 @@
+feature = "put-api-ddns-by"
+text = ""
+api = ["PUT /api/ddns/:id"]
+page = ["ui2/js/net-dns.js"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

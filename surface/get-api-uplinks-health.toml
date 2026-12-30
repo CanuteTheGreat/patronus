@@ -1,0 +1,8 @@
+feature = "get-api-uplinks-health"
+text = ""
+api = ["GET /api/uplinks/health"]
+page = ["templates/insights.html", "ui2/js/trf-uplink.js"]
+command = []
+privilege = "routing"
+status = "page-only"
+priority = "P3"

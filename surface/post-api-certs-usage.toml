@@ -1,0 +1,8 @@
+feature = "post-api-certs-usage"
+text = ""
+api = ["POST /api/certs/usage"]
+page = ["templates/certificates.html"]
+command = []
+privilege = "system"
+status = "page-only"
+priority = "P2"

@@ -1,0 +1,9 @@
+feature = "get-api-stats-history"
+text = ""
+api = ["GET /api/stats/history"]
+page = ["templates/monitoring.html", "ui2/js/trf-live.js"]
+command = []
+privilege = "system"
+status = "none-needed"
+reason = "traffic charts: a picture for people"
+review_by = "2027-06-30"

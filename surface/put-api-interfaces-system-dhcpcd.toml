@@ -1,0 +1,8 @@
+feature = "put-api-interfaces-system-dhcpcd"
+text = ""
+api = ["PUT /api/interfaces/system-dhcpcd"]
+page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
+command = []
+privilege = "interfaces"
+status = "page-only"
+priority = "P1"

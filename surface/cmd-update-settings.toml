@@ -1,0 +1,9 @@
+feature = "cmd-update-settings"
+text = "Print the update settings as KEY=VALUE lines"
+api = []
+page = []
+command = ["update-settings"]
+privilege = ""
+status = "none-needed"
+reason = "scripting helper: update settings as KEY=VALUE lines"
+review_by = "2027-06-30"

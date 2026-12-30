@@ -1,0 +1,8 @@
+feature = "delete-api-dhcp-relays-by"
+text = ""
+api = ["DELETE /api/dhcp/relays/:id"]
+page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
+command = []
+privilege = "services"
+status = "page-only"
+priority = "P1"

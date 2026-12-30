@@ -1,0 +1,7 @@
+feature = "svc-edge"
+text = "Show what the agent did last"
+api = ["GET /api/svc/edge", "PUT /api/svc/edge", "POST /api/svc/edge/:coll", "DELETE /api/svc/edge/:coll/:id", "PUT /api/svc/edge/:coll/:id", "POST /api/svc/edge/action/:name"]
+page = ["templates/svc.html", "ui2/js/net-svc.js", "ui2/js/vpn-other.js"]
+command = ["edge status", "edge sync"]
+privilege = "services"
+status = "both"

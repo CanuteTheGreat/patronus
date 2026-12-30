@@ -1,0 +1,7 @@
+feature = "get-api-system-updates"
+text = "Show the last check and the running job"
+api = ["GET /api/system/updates"]
+page = ["templates/system.html", "ui2/js/sys-updates.js"]
+command = ["update status"]
+privilege = "system"
+status = "both"
