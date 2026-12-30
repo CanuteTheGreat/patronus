@@ -207,8 +207,9 @@ table ip6 isp_src {
     chain post { type nat hook postrouting priority 100; ip6 saddr fe80::/10 udp sport 547 udp dport 546 snat to $net::1; }
 }
 table ip6 isp_bcp38 {
+    set bad { type ipv6_addr; flags dynamic; size 64; }
     chain bcp { type filter hook forward priority 0; policy accept;
-        iifname "$dev" ip6 saddr != { $pd::/40, $net::/64 } counter drop comment "bcp38"; }
+        iifname "$dev" ip6 saddr != { $pd::/40, $net::/64 } add @bad { ip6 saddr } counter drop comment "bcp38"; }
 }
 NFT
   ip netns exec $ns nft -f "$NL_T/isp$n.nft" || nl_fail "ISP $n: filter and source rewrite"
@@ -222,6 +223,18 @@ isp1_up() {
 }
 bcp38_drops() { # NS -> packets the provider's source filter dropped
   ip netns exec "$1" nft list table ip6 isp_bcp38 | sed -n 's/.*counter packets \([0-9]*\) .*/\1/p' | head -1
+}
+# the sources the provider's filter dropped (diagnosis: a failure names the offending address)
+bcp38_sources() { ip netns exec "$1" nft list set ip6 isp_bcp38 bad 2>&1 | tr -s ' \t\n' ' '; }
+# wait until the provider's filter has been quiet for $2 s (default 10): the tail of connections started before the move (a closed socket
+# retransmits its FIN/SYN from the old address with growing gaps) must be over before the counter is the reference for NEW connections;
+# returns when quiet, or after 90 s (then the comparison below still decides, and names the sources)
+bcp38_quiet() { local ns=$1 q=${2:-10} last cur still=0 i=0
+  last=$(bcp38_drops "$ns"); last=${last:-0}
+  while [ "$still" -lt "$q" ] && [ "$i" -lt 90 ]; do
+    sleep 1; i=$((i+1)); cur=$(bcp38_drops "$ns"); cur=${cur:-0}
+    if [ "$cur" = "$last" ]; then still=$((still+1)); else still=0; last=$cur; fi
+  done
 }
 
 # --- helpers on the LAN ----------------------------------------------------
@@ -308,6 +321,7 @@ scenario() { # BACKEND: failover, withdrawn prefix, failback
   client_p1_deprecated() { local a; a=$(C ip -6 -o addr show dev lan0 scope global | grep "inet6 $P1:") || return 1; grep -Eq 'deprecated|preferred_lft 0sec' <<<"$a"; }
   wait_for "[${be}] the client's address of the lost prefix is deprecated (stays unused)" 10 client_p1_deprecated
   # settled: more connections never carry the wrong source into the backup's provider filter
+  bcp38_quiet nl-isp2 10
   d1=$(bcp38_drops nl-isp2); d1=${d1:-0}
   # a connection that gets no answer at all (one 3 s curl timeout on a loaded shared runner, run 8862 dnsmasq) is retried up to 3 times;
   # a connection that DOES arrive from any source other than the backup's prefix fails at once, and the provider's source-filter drop
@@ -318,7 +332,7 @@ scenario() { # BACKEND: failover, withdrawn prefix, failback
     [ -n "$s" ] || fail "[${be}] connection through the backup failed (no answer after 3 tries)"
     case "$s" in "$P2"*) ;; *) fail "[${be}] connection through the backup came from $s, not the backup's prefix" ;; esac
   done
-  [ "$(bcp38_drops nl-isp2)" = "$d1" ] || fail "[${be}] the backup's provider dropped packets with a foreign source after the prefix had moved"
+  [ "$(bcp38_drops nl-isp2)" = "$d1" ] || fail "[${be}] the backup's provider dropped packets with a foreign source after the prefix had moved (counter $d1 -> $(bcp38_drops nl-isp2); sources: $(bcp38_sources nl-isp2))"
   nl_ok "[${be}] six more connections: all from the backup's prefix, none dropped by the provider's source filter"
 
   # the line is back
