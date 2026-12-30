@@ -35,7 +35,25 @@ permissions:
   contents: read
 
 jobs:
+  gate:
+    # PM 2026-12-30: the big VM workflows are spaced. ci/kvm-gate.py says why a run is skipped; nothing is dropped (see its header).
+    runs-on: linux-any
+    container: catthehacker/ubuntu:act-26.04
+    timeout-minutes: 15
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+      leg: ${{ steps.g.outputs.leg }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: g
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/kvm-gate.py --workflow vmtest.yml --job 'build the product' --gap-h 6 --schedule-always
   product:
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.outputs.run != 'false' }}
     # THE product of this commit, built ONCE per run and handed to every scenario job below: they install the PUBLISHED image (up to a week old now that
     # images are built once a week) and put these binaries on top, as an update would (tools/vmtest/vmtest/payload.py). No image build.
     name: build the product of this commit (patronus-cli, patronus-web)
