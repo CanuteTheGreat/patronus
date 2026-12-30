@@ -495,8 +495,8 @@ fn db_dump(path: &Path) -> String {
         .build()
         .unwrap();
     rt.block_on(async {
-        let mut conn = match sqlx::sqlite::SqliteConnectOptions::new()
-            .filename(path)
+        let mut conn = match patronus_config::db::connect_options(path)
+            .create_if_missing(false)
             .read_only(true)
             .connect()
             .await
