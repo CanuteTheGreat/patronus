@@ -1484,6 +1484,9 @@ impl<'a> Engine<'a> {
 
     /// Safe-swap mode switched on (default off).
     async fn safe_swap(&self) -> bool {
+        if self.manual_pair() {
+            return true;
+        }
         self.store
             .load_system_config(K_SAFE_SWAP)
             .await
@@ -1777,9 +1780,17 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------------------------ the entry
 
+    fn manual_pair(&self) -> bool {
+        self.force && std::env::var("PATRONUS_HA_MANUAL").as_deref() == Ok("1")
+    }
+
     /// One trigger. Safe to call every hour.
     pub async fn run_once(&mut self) -> Report {
-        let cfg = update_policy::load(&self.store).await;
+        let mut cfg = update_policy::load(&self.store).await;
+        if self.manual_pair() && !cfg.policy.automatic() {
+            // A deliberate request for one in-series update. Do not enable the timer.
+            cfg.policy = Policy::InSeries;
+        }
         let journal_there = self.paths.journal().exists();
         if !cfg.policy.automatic() && !journal_there {
             // policy None: nothing is locked, written, checked or contacted
@@ -1817,6 +1828,9 @@ impl<'a> Engine<'a> {
         };
         // 2. the pair: keep our mark fresh every hour (cheap, local), whatever the time of day
         let ha_view = self.ha.view(&self.store).await;
+        if self.manual_pair() && (!ha_view.configured || ha_view.role == HaRole::Unknown) {
+            return Report::rec("skipped", "The paired router role is unknown.");
+        }
         if ha_view.configured {
             self.refresh_mark().await;
         }

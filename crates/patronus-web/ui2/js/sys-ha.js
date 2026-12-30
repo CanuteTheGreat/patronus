@@ -76,8 +76,35 @@
       standbyReport(role) + SYS.kvs([['This router’s certificate pin', S.own_pin || 'not available (no certificate file)'], ['Sections shared', (S.sections || []).filter(function (x) { return x.enabled; }).map(function (x) { return x.label; }).join(', ') || 'none']]),
       SYS.canEdit ? '<button class="btn sm" data-a="sset" data-testid="sync-settings">Sync settings…</button>' + (role === 'push' ? '<button class="btn sm pri" data-a="spush" data-testid="sync-push">Push now</button>' : '') : '', 'sync-card');
   }
+  function pairing() {
+    if (!SYS.canEdit) return '';
+    var status = '<p role="status">' + esc(S.pair_status || '') + '</p>';
+    if (S.paired && S.settings.push) {
+      return SYS.card('refresh', 'Failover', '', status, '<button class="btn pri" data-a="update">Update both</button> <button class="btn" data-a="disable">Switch off failover</button>', 'ha-pair');
+    }
+    if (S.settings.push || S.settings.accept) return status;
+    return SYS.card('refresh', 'Pair routers', '', status +
+      '<p>Connect the dedicated sync ports using private /30 or /31 addresses. Set the shared gateway on the owner first.</p>',
+      '<button class="btn" data-a="offer">Show pairing code on this standby</button> <button class="btn pri" data-a="join">Pair and enable failover</button>', 'ha-pair');
+  }
+  function offer() {
+    P.confirm({ title: 'Use this router as the standby?', body: 'The owner will replace the shared configuration on this router.', ok: 'Show code' }).then(function (ok) {
+      if (!ok) return;
+      SYS.send('POST', '/api/ha/pair', { action: 'offer' }, 'pairing').then(function (j) {
+        var dialog = SYS.drawer('Code for the owner', '<p>Enter this code on the other router. It expires in two minutes or after one attempt.</p><output class="mono" data-testid="ha-code">' + esc(j.code) + '</output>', null, null);
+        setTimeout(function () { dialog.el.querySelector('output').textContent = 'Expired'; }, j.expires_in * 1000);
+      }, SYS.fail);
+    });
+  }
+  function join() {
+    var dialog = SYS.drawer('Pair and enable failover', SYS.field('Code from the standby', '<input class="in" id="ha-code-input" inputmode="numeric" maxlength="8" autocomplete="off">', 'The standby will receive this router’s configuration.', 'ha-code-input'), 'Pair', function () {
+      var code = SYS.val(dialog.el, 'ha-code-input');
+      if (!/^[0-9]{8}$/.test(code)) return Promise.reject(new Error('Enter all eight digits.'));
+      return SYS.send('POST', '/api/ha/pair', { action: 'join', code: code }, 'pairing').then(load);
+    });
+  }
   function draw() {
-    root.innerHTML = SYS.head('High availability', 'Two routers that share addresses, so one can take over when the other stops.') + SYS.denyNote() + hero() + vips() + sync();
+    root.innerHTML = SYS.head('High availability', 'Two routers that share addresses, so one can take over when the other stops.') + SYS.denyNote() + hero() + pairing() + vips() + sync();
     SYS.need($('#ha-need'), 'keepalived');
     var m = $('#ha-maint'); if (m) m.onclick = maint; var st = $('#ha-set'); if (st) st.onclick = settings;
   }
@@ -128,7 +155,17 @@
   }
   root.addEventListener('click', function (e) {
     var b = e.target.closest('[data-a]'); if (!b) return; var a = b.dataset.a;
-    if (a === 'sset') syncSettings();
+    if (a === 'update' || a === 'disable') {
+      var perform = function () {
+        b.disabled = true;
+        SYS.send('POST', '/api/ha/pair', { action: a }, 'failover').then(load, function (error) { b.disabled = false; SYS.fail(error); });
+      };
+      if (a === 'disable') P.confirm({ title: 'Switch off failover?', body: 'The active router will keep serving clients. The standby will disconnect.', ok: 'Switch off failover', danger: true }).then(function (ok) { if (ok) perform(); });
+      else perform();
+    }
+    else if (a === 'offer') offer();
+    else if (a === 'join') join();
+    else if (a === 'sset') syncSettings();
     else if (a === 'spush') SYS.send('POST', '/api/ha/sync/push', null, 'the push').then(function (j) { P.toast('Pushed. ' + ((j && j.message) || '')); load(); }, function (er) { SYS.fail(er, 'Push failed'); load(); });
     else if (a === 'vdel') P.confirm({ title: 'Delete shared address ' + b.dataset.n + '?', body: 'Devices using it as their gateway lose it.', danger: true, ok: 'Delete' }).then(function (y) { if (y) SYS.send('DELETE', '/api/ha/vips/' + encodeURIComponent(b.dataset.id), null, 'the delete').then(function () { P.toast('Deleted'); load(); }, SYS.fail); });
     else if (a === 'vadd') {

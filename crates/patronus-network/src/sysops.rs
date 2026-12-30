@@ -820,6 +820,22 @@ pub fn handle_in(dir: &Path, action: &str, params: &Value) -> Result<Value> {
             })?;
             crate::update_channel::apply(&s, &crate::update_channel::PortagePaths::default())
         }
+        #[cfg(feature = "ha")]
+        "ha_update_member" => {
+            if !has_portage() {
+                return Err(Error::Service(
+                    "This router has no Portage installation".into(),
+                ));
+            }
+            // No arguments from the request. Use the journaled updater and
+            // the same detached job as ordinary package updates.
+            spawn_job(
+                dir,
+                "ha-update",
+                "patronus",
+                "PATRONUS_HA_MANUAL=1 patronus autoupdate run --now",
+            )
+        }
         "update_check" | "update_apply" => {
             if !has_portage() {
                 return Err(Error::Service(

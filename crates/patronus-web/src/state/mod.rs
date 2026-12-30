@@ -35,6 +35,8 @@ pub mod fwtrace;
 #[cfg(feature = "ha")]
 pub mod ha_maint;
 #[cfg(feature = "ha")]
+pub mod ha_pair;
+#[cfg(feature = "ha")]
 pub mod ha_sync;
 pub mod host;
 pub mod insight;

@@ -1369,10 +1369,12 @@ impl Applier for HaApplier {
         let s = settings(store).await?;
         let (carp, alias, _) = resolve_vips(store).await?;
         let addrs = self.env.addrs().unwrap_or_default();
+        let v2 = crate::ha_v2::enabled(store).await;
         let present = |v: &ResolvedVip| {
-            addrs
-                .iter()
-                .any(|a| a.ifname == v.dev && a.addr == v.net.ip())
+            let identity = crate::ha_identity::vmac_ifname(v.vrid, v.net.ip().is_ipv6());
+            addrs.iter().any(|a| {
+                (a.ifname == v.dev || (v2 && a.ifname == identity)) && a.addr == v.net.ip()
+            })
         };
         let (state, since) = read_state(&self.env);
         let running = self.env.services.is_running("keepalived");

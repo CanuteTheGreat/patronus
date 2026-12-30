@@ -46,6 +46,23 @@ fn safe_dev(d: &str) -> bool {
 /// `add rule ...` lines for the input chain.
 pub async fn ha_rules(store: &ConfigStore) -> Result<Vec<String>> {
     let mut out = Vec::new();
+    // Pairing precedes HA. The one-use listener binds only this local
+    // address, and closes before any credentials are exchanged.
+    if let Some(invitation) = setting(store, "ha.pair.invite").await? {
+        let fields: Vec<_> = invitation.split_whitespace().collect();
+        if let [dev, local, peer] = fields.as_slice() {
+            if let (Ok(local), Ok(peer)) = (
+                local.parse::<std::net::Ipv4Addr>(),
+                peer.parse::<std::net::Ipv4Addr>(),
+            ) {
+                if safe_dev(dev) && local.is_private() && peer.is_private() && local != peer {
+                    out.push(format!(
+                        "add rule {TABLE} input iifname \"{dev}\" ip saddr {peer} ip daddr {local} tcp dport 7004 accept comment \"HA pairing\""
+                    ));
+                }
+            }
+        }
+    }
     if !setting(store, "ha.enabled")
         .await?
         .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"))
@@ -115,6 +132,24 @@ mod tests {
             .execute(s.pool().unwrap())
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn invite_is_only_for_the_direct_peer_before_ha_is_enabled() {
+        let s = ConfigStore::open_in_memory().await.unwrap();
+        put(&s, "ha.pair.invite", "eth2 10.0.0.2 10.0.0.1").await;
+        let rules = ha_rules(&s).await.unwrap();
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0].contains(
+            r#"iifname "eth2" ip saddr 10.0.0.1 ip daddr 10.0.0.2 tcp dport 7004 accept"#
+        ));
+        sqlx::query(
+            "UPDATE lan_settings SET value='bad; 10.0.0.2 10.0.0.1' WHERE key='ha.pair.invite'",
+        )
+        .execute(s.pool().unwrap())
+        .await
+        .unwrap();
+        assert!(ha_rules(&s).await.unwrap().is_empty());
     }
 
     #[tokio::test]

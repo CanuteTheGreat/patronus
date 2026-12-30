@@ -120,6 +120,8 @@
 /api/first-run	POST
 /api/ha	GET
 /api/ha/maintenance	GET,POST
+/api/ha/member	POST
+/api/ha/pair	POST
 /api/ha/settings	PUT
 /api/ha/sync	GET
 /api/ha/sync/history	GET

@@ -488,6 +488,40 @@ impl Applier for HaV2Applier {
 
     async fn apply(&self, store: &ConfigStore) -> Result<ApplyReport> {
         let mut rep = ApplyReport::default();
+        if lan::get_setting(store, "ha.pair.retire").await?.as_deref() == Some("1") {
+            // The other member keeps the shared identity. This machine must
+            // remain fenced across a reboot, even if retirement is interrupted.
+            if crate::ha_standby::v2_is_master(&self.env) {
+                return Err(Error::Service("Refusing to retire the owner".into()));
+            }
+            for unit in [
+                GATE_UNIT,
+                "keepalived",
+                LINK_UNIT,
+                "conntrackd",
+                IDENTITY_UNIT,
+            ] {
+                self.env.services.disable(unit)?;
+                if self.env.services.is_running(unit) {
+                    self.env.services.stop(unit)?;
+                }
+            }
+            for path in [
+                GATE_ARGS_FILE,
+                GATE_SECRET_FILE,
+                crate::ha_link_run::ARGS_FILE,
+                crate::ha_link_run::SECRET_FILE,
+                id::CONF_FILE,
+            ] {
+                match std::fs::remove_file(self.env.path(path)) {
+                    Ok(()) => (),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(e) => return Err(Error::Service(format!("remove {path}: {e}"))),
+                }
+            }
+            rep.applied("Retired standby. The WAN gate remains closed.");
+            return Ok(rep);
+        }
         if !enabled(store).await {
             // v2 is off: nothing of ours exists, nothing to do. The identity unit is retired only if we ever installed its conf.
             if lan::is_managed(&self.env, id::CONF_FILE) {
@@ -641,6 +675,17 @@ impl Applier for HaV2Applier {
                 }
             }
             Err(e) => rep.warn(format!("{e}")),
+        }
+        // Only after confirmed retirement. The stopped gate otherwise
+        // leaves a closed egress filter on the surviving standalone router.
+        if kv.get("ha.pair.solo").is_some_and(|v| lan::flag(v))
+            && !s.sync
+            && s.peer.is_none()
+            && self.env.root == std::path::Path::new("/")
+            && !self.env.services.is_running(GATE_UNIT)
+        {
+            crate::ha_gate_run::remove_solo_gate().map_err(Error::Service)?;
+            lan::delete_setting(store, "ha.pair.solo").await?;
         }
         // 1c. the lease sync link: the owner's DHCP leases reach the standby, which turns them into reservations for its own dnsmasq
         // the lease sync runs on the sync link when the pair has one (the firewall opens 7003 there, from the peer only)

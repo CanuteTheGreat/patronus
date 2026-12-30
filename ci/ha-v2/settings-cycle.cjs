@@ -1,0 +1,124 @@
+// One live cycle in the isolated habench LAN, fresh overlays per invocation.
+// The client observes the kernel gateway identity. All router writes happen
+// through visible controls. No command execution or SSH client on a router.
+const { firefox } = require('playwright');
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const net = require('node:net');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const hosts = ['10.66.69.8', '10.66.69.9'];
+const failure = process.argv.includes('--failed-self-test');
+function sshClosed(host, port) {
+    return new Promise((resolve, reject) => {
+        const s = net.createConnection({ host, port });
+        s.setTimeout(2500);
+        s.on('timeout', () => { s.destroy(); resolve(); });
+        s.on('error', e => e.code === 'ECONNREFUSED' ? resolve() : reject(e));
+        s.on('connect', () => { s.destroy(); reject(new Error('SSH reachable on ' + host)); });
+    });
+}
+function identity() {
+    const ip = (...args) => JSON.parse(execFileSync('ip', ['-j', ...args], { encoding: 'utf8' }));
+    const routers = ['-4', '-6'].map(f => {
+        const route = ip(f, 'route', 'show', 'default')[0];
+        assert.ok(route?.gateway, 'client lost its default route');
+        const neigh = ip(f, 'neigh', 'show', 'to', route.gateway, 'dev', route.dev)[0];
+        assert.ok(neigh?.lladdr, 'gateway neighbour missing');
+        return [route.gateway, neigh.lladdr];
+    });
+    assert.equal(routers[0][0], '10.66.69.1');
+    assert.equal(routers[1][0], 'fe80::1');
+    return JSON.stringify(routers);
+}
+async function login(browser, host) {
+    const page = await browser.newPage({ ignoreHTTPSErrors: true });
+    await page.goto('https://' + host + '/?ui=2');
+    await page.locator('#u').fill('pxadmin');
+    await page.locator('#p').fill(process.env.HA_LAB_PASSWORD);
+    await page.locator('#go').click();
+    await page.locator('#rail a').first().waitFor();
+    await page.goto('https://' + host + '/system/ha');
+    await page.getByTestId('ha-hero').waitFor();
+    return page;
+}
+async function read(page, path) {
+    const r = await page.request.get(new URL('/api/ha' + path, page.url()).href).catch(() => null);
+    if (!r || r.status() >= 500) return null;
+    assert.ok(r.ok(), path + ' HTTP ' + r.status());
+    return r.json();
+}
+async function waitState(name, readState, accept) {
+    let last;
+    for (;;) {
+        const state = await readState();
+        const detail = JSON.stringify(state);
+        if (detail !== last) { console.error(name, detail); last = detail; }
+        if (accept(state)) return state;
+        await delay(1000);
+    }
+}
+async function pair(a, b) {
+    await b.locator('[data-a=offer]').click();
+    await b.getByRole('button', {name:'Show code',exact:true}).click();
+    const code = await b.getByTestId('ha-code').innerText();
+    assert.match(code,/^\d{8}$/);
+    await a.locator('[data-a=join]').click();
+    await a.locator('#ha-code-input').fill(code);
+    await a.getByTestId('drawer-ok').click();
+    await waitState('pair',async () => {
+        const s = await read(a, '/sync');
+        const t = await read(b, '/sync');
+        const error = await a.locator('.formerr.show').first().textContent({timeout:100}).catch(()=>null);
+        if (error) throw new Error(error);
+        return [s?.paired,t?.paired,s?.v2?.peer_selftest_state,t?.v2?.selftest_state,
+            (await read(a,''))?.status.state,(await read(b,''))?.status.state];
+    },s=>s.join() === 'true,true,ok,ok,MASTER,BACKUP');
+}
+async function cycle() {
+    assert.equal(process.env.HA_SETTINGS_ISOLATED_LAB, 'yes');
+    assert.ok(process.env.HA_LAB_PASSWORD && process.env.HA_FROM && process.env.HA_TO);
+    assert.notEqual(process.env.HA_FROM,process.env.HA_TO);
+    const blocked = () => Promise.all(hosts.flatMap(h => [22,2222].map(p=>sshClosed(h,p))));
+    await blocked();
+    const baseline = identity();
+    let samples=0, changes=0;
+    const monitor = setInterval(() => {
+        samples++;
+        try { if (identity() !== baseline) changes++; } catch { changes++; }
+    },250);
+    const browser = await firefox.launch({ executablePath: process.env.FIREFOX_PATH });
+    try {
+        let [a,b] = await Promise.all(hosts.map(h=>login(browser,h)));
+        await pair(a,b);
+        await a.locator('[data-a=update]').click();
+        const result = await waitState('update',async ()=>{
+            const x = await read(a,'/update-mark'), y = await read(b,'/update-mark');
+            const status = (await read(a,'/sync'))?.pair_status;
+            const role = (await read(a,''))?.status.state;
+            if (failure) {
+                assert.equal(role,'MASTER');
+                assert.equal(x?.mark.version,process.env.HA_FROM);
+                assert.notEqual(x?.mark.state,'updating');
+            }
+            if (!failure && status?.startsWith('Update stopped')) throw new Error(status);
+            return [x?.mark.version,x?.mark.state,y?.mark.version,y?.mark.state,role,status];
+        },s=>failure ? s[3]==='rolled-back' && s[2]===process.env.HA_FROM && s[5]?.startsWith('Update stopped') :
+            s[0]===process.env.HA_TO && s[2]===s[0] && s[1]==='updated' && s[3]==='updated' && s[4]==='BACKUP');
+        await blocked();
+        await a.reload();
+        await a.locator('[data-a=disable]').click();
+        await a.getByRole('button',{name:'Switch off failover',exact:true}).last().click();
+        await waitState('off',async()=>Promise.all([a,b].map(async p=>(await read(p,'/sync'))?.paired)),s=>s.every(x=>x===false));
+        await Promise.all([a.reload(),b.reload()]);
+        await (failure ? pair(a,b) : pair(b,a));
+        await blocked();
+        assert.equal(changes,0);
+        assert.ok(samples>0);
+        console.log(JSON.stringify({failure, result, samples, client_visible_changes:changes,ssh_blocked:true}));
+    } finally {
+        clearInterval(monitor);
+        await browser.close();
+    }
+}
+cycle().catch(e=>{console.error(e);process.exitCode=1;});

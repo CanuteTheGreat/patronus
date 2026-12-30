@@ -158,6 +158,62 @@ mod built {
         Json(crate::state::ha_maint::progress()).into_response()
     }
 
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+    enum PairAction {
+        Offer,
+        Update,
+        Disable,
+        Join { code: String },
+    }
+
+    async fn pair(
+        State(state): State<AppState>,
+        _admin: crate::auth::AdminUser,
+        Json(action): Json<PairAction>,
+    ) -> Response {
+        use crate::state::ha_pair;
+        let result = match action {
+            PairAction::Disable => ha_pair::disable(&state).await,
+            PairAction::Update => ha_pair::rolling::start(state),
+            PairAction::Offer => ha_pair::offer(state).await,
+            PairAction::Join { code } => ha_pair::join(&state, &code).await,
+        };
+        let mut response = match result {
+            Ok(body) => Json(body).into_response(),
+            Err(e) => (StatusCode::CONFLICT, Json(json!({"error":e.to_string()}))).into_response(),
+        };
+        response.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
+        response
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct MemberAction {
+        action: String,
+    }
+
+    async fn member(
+        State(state): State<AppState>,
+        principal: Option<axum::Extension<crate::apikeys::ApiKeyPrincipal>>,
+        Json(request): Json<MemberAction>,
+    ) -> Response {
+        use crate::state::ha_pair::rolling;
+        let Some(axum::Extension(crate::apikeys::ApiKeyPrincipal(key))) = principal else {
+            return StatusCode::FORBIDDEN.into_response();
+        };
+        if key.scope != "operator" || rolling::paired(&state).await.ok() != Some(key.id) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        match rolling::member(&state, &request.action).await {
+            Ok(body) => Json(body).into_response(),
+            Err(e) => (StatusCode::CONFLICT, Json(json!({"error":e.to_string()}))).into_response(),
+        }
+    }
+
     /// GET /api/ha/sync -- configuration sync: settings (the API key is never returned), the
     /// sections, the last pushes / receives and this node's own TLS pin.
     async fn sync_overview(State(state): State<AppState>) -> Response {
@@ -174,6 +230,8 @@ mod built {
         };
         Json(json!({
             "settings": s,
+            "paired": s.v2 && (s.push || s.accept) && crate::state::ha_pair::rolling::paired(&state).await.is_ok(),
+            "pair_status": crate::state::ha_pair::status(),
             "api_key_set": !s.api_key.is_empty(),
             "peer_base": ha_sync::peer_base(&s, hs.peer.as_deref()),
             "sections": SECTIONS.iter().map(|x| json!({
@@ -362,6 +420,8 @@ mod built {
         use axum::routing::{get, post, put};
         axum::Router::new()
             .route("/ha", get(overview))
+            .route("/ha/member", post(member))
+            .route("/ha/pair", post(pair))
             .route("/ha/settings", put(put_settings))
             .route(
                 "/ha/maintenance",

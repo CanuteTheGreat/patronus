@@ -218,12 +218,12 @@ pub fn interpret(code: u16, text: &str) -> Reply {
     ))
 }
 
-fn quote(s: &str) -> String {
+pub(super) fn quote(s: &str) -> String {
     crate::state::telemetry::curl_quote(s)
 }
 
 /// curl with the config on stdin; returns (HTTP status, body).
-async fn curl(cfg: String) -> anyhow::Result<(u16, String)> {
+pub(super) async fn curl(cfg: String) -> anyhow::Result<(u16, String)> {
     use tokio::io::AsyncWriteExt;
     let mut child = tokio::process::Command::new("curl")
         .args(["-K", "-"])

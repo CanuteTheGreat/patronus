@@ -14,6 +14,25 @@
         with different priorities; the node with the higher priority carries the addresses.</p>
 </div>
 
+{% if can_modify %}
+<div class="card" id="ha-pair-card">
+    <div class="card-header"><h2 class="card-title">Pair routers</h2></div>
+    <p id="ha-pair-status" role="status"></p>
+    <div id="ha-pair-actions" hidden>
+        <button type="button" class="btn btn-primary" onclick="pairAction(this,'update')">Update both</button>
+        <button type="button" class="btn btn-secondary" onclick="pairAction(this,'disable')">Switch off failover</button>
+    </div>
+    <div id="ha-pair-setup" hidden>
+        <p>Connect the dedicated sync ports. Each needs a private /30 or /31 address. Set the shared gateway on the owner first.</p>
+        <button class="btn btn-secondary" type="button" id="ha-offer" onclick="offerPair(this)">Show pairing code on this standby</button>
+        <output id="ha-code" aria-live="polite"></output>
+        <form onsubmit="joinPair(event)">
+            <label>Code from the standby <input name="code" inputmode="numeric" autocomplete="off" pattern="[0-9]{8}" maxlength="8" required></label>
+            <button class="btn btn-primary" type="submit">Pair and enable failover</button>
+        </form>
+    </div>
+</div>
+{% endif %}
 <div class="card" id="ha-status-card">
     <div class="card-header"><h2 class="card-title">State</h2></div>
     <p id="ha-state" class="text-sm">Loading...</p>
@@ -121,6 +140,37 @@
         if (!r.ok) { alert('Not applied: ' + (j.error || r.status)); return null; }
         return j;
     }
+    async function pairAction(button, action) {
+        if (action === 'disable' && !confirm('Keep the active router serving clients and disconnect the standby?')) return;
+        button.disabled = true;
+        try {
+            const j = await api('POST', '/api/ha/pair', {action});
+            if (j && action === 'update') document.getElementById('ha-pair-status').textContent = 'Checking both routers…';
+        } finally { button.disabled = false; loadHa(); loadSync(); }
+    }
+    async function offerPair(button) {
+        if (!confirm('Allow the owner to replace this router’s shared configuration?')) return;
+        button.disabled = true;
+        try {
+            const j = await api('POST', '/api/ha/pair', {action: 'offer'});
+            if (!j) return;
+            const out = document.getElementById('ha-code');
+            out.textContent = j.code + ' · valid for two minutes, one attempt';
+            setTimeout(() => { out.textContent = ''; button.disabled = false; }, j.expires_in * 1000);
+        } finally {
+            if (!document.getElementById('ha-code').textContent) button.disabled = false;
+        }
+    }
+    async function joinPair(event) {
+        event.preventDefault();
+        const form = event.target, button = form.querySelector('button');
+        const code = form.elements.code.value;
+        form.reset();
+        button.disabled = true;
+        try {
+            await api('POST', '/api/ha/pair', {action:'join', code});
+        } finally { button.disabled = false; loadSync(); loadHa(); }
+    }
     async function loadHa() {
         const r = await fetch('/api/ha', {credentials: 'same-origin'});
         if (!r.ok) return;
@@ -188,6 +238,14 @@
         const r = await fetch('/api/ha/sync', {credentials: 'same-origin'});
         if (!r.ok) return;
         const d = await r.json(), s = d.settings, st = d.status || {};
+        const setup = document.getElementById('ha-pair-setup');
+        if (setup) {
+            setup.hidden = s.push || s.accept;
+            document.getElementById('ha-pair-actions').hidden = !(s.v2 && s.push && d.paired);
+            document.getElementById('ha-pair-card').hidden = setup.hidden && !d.paired;
+            if (setup.hidden) document.getElementById('ha-code').textContent = '';
+            document.getElementById('ha-pair-status').textContent = d.pair_status || '';
+        }
         const f = document.getElementById('sync-form').elements;
         if (!document.getElementById('sync-form').contains(document.activeElement)) {
             f['role'].value = s.push ? 'push' : (s.accept ? 'accept' : 'off');

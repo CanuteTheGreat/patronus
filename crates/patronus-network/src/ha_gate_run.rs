@@ -487,6 +487,13 @@ fn nft(script: &str) -> Result<(), String> {
     }
 }
 
+/// Remove only the gate owned by Patronus after a confirmed pair dissolution.
+pub(crate) fn remove_solo_gate() -> Result<(), String> {
+    nft(&format!(
+        "add table netdev {GATE_TABLE}\ndelete table netdev {GATE_TABLE}\n"
+    ))
+}
+
 /// Load the closed gate. One nft transaction: `add` makes sure the table exists, `delete` removes it
 /// with whatever lease element it holds, then it is defined again. There is no instant at which the
 /// device has no gate, so installing (or re-installing after a crash) never opens the WAN. The

@@ -452,6 +452,19 @@ async fn require_session(
             )
                 .into_response();
         };
+        // Keys exchanged during pairing are never general-purpose operator
+        // credentials. Keep this restriction even on a build without HA.
+        if key.created_by == "HA pairing"
+            && !matches!(
+                (&parts.method, path.as_str()),
+                (
+                    &Method::GET,
+                    "/api/ha/sync/selftest" | "/api/ha/update-mark"
+                ) | (&Method::POST, "/api/ha/member" | "/api/ha/sync/receive")
+            )
+        {
+            return StatusCode::FORBIDDEN.into_response();
+        }
         // keys automate configuration; accounts, their own credentials and
         // key management are for people
         let people_only = (path.starts_with("/api/auth/") && path != "/api/auth/me")

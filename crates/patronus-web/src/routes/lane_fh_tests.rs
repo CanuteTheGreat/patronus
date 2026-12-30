@@ -3985,3 +3985,62 @@ async fn host_alias_takes_host_names_and_shows_their_addresses() {
         .await;
     assert_eq!(s, StatusCode::OK);
 }
+
+#[cfg(feature = "ha")]
+#[tokio::test]
+async fn ha_pair_credentials_cannot_administer_the_router() {
+    let t = setup().await;
+    let (_, token) = t
+        .state
+        .auth
+        .api_keys
+        .create("HA peer", "operator", None, "HA pairing")
+        .await
+        .unwrap();
+    for path in [
+        "/api/firewall/rules",
+        "/api/ha/pair",
+        "/api/ha/settings",
+        "/api/ha/member",
+    ] {
+        let (s, _) = t
+            .with_header(
+                Method::POST,
+                path,
+                "x-api-key",
+                &token,
+                Some(json!({"action":"update"})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{path}");
+    }
+    let (s, _) = t
+        .with_header(
+            Method::GET,
+            "/api/ha/sync/selftest",
+            "x-api-key",
+            &token,
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, ordinary) = t
+        .state
+        .auth
+        .api_keys
+        .create("ordinary", "operator", None, "admin")
+        .await
+        .unwrap();
+    for path in ["/api/ha/pair", "/api/ha/member"] {
+        let (s, _) = t
+            .with_header(
+                Method::POST,
+                path,
+                "x-api-key",
+                &ordinary,
+                Some(json!({"action":"update"})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{path}");
+    }
+}
