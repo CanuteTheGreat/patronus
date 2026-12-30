@@ -65,6 +65,8 @@ sh "$HERE/fetch-kmods.sh" virt "$W/r" "${KMOD_CACHE:-/cache/kmods}" || exit 1
 depmod -b "$W/r" "$KV"; : > "$W/r/etc/patronus/qemu-kmods"
 [ -x "$W/r/usr/sbin/patronus-pkg" ] || { echo "FAIL: this image has no patronus-pkg"; exit 1; }
 gpg --homedir "$W/g-bh" --batch --export > "$W/r/usr/share/openpgp-keys/ctg-binhost.gpg"
+# GATE_PKG_FROM_TREE=1: iterate on patronus-pkg without a new image (the final run uses the image as built)
+[ "${GATE_PKG_FROM_TREE:-0}" = 1 ] && { install -m755 "$HERE/../../embedded-common/patronus-pkg" "$W/r/usr/libexec/patronus/patronus-pkg"; install -m644 "$HERE/../../embedded-common/pkg-index.awk" "$W/r/usr/libexec/patronus/pkg-index.awk"; echo "pkg-gate: NOTE patronus-pkg taken from the source tree, not the image"; }
 printf '#!/bin/sh\necho 1.0 > /run/pkgdemo.ver\nexec sleep 100000\n' > "$W/r/usr/bin/pkgdemo-run"; chmod 755 "$W/r/usr/bin/pkgdemo-run"
 cat > "$W/r/etc/init.d/pkgdemo" <<'EOF'
 #!/sbin/openrc-run
@@ -101,7 +103,8 @@ boot() {
     [ $(( $(date +%s) - t0 )) -gt "$TMO" ] && { fail "boot $N: no ssh after ${TMO}s"; return 1; }
     sleep 8
   done
-  sleep 25   # services settle (the demo service starts late on TCG)
+  t1=$(date +%s); until [ -n "$(R 'cat /run/pkgdemo.ver 2>/dev/null' 2>/dev/null)" ]; do [ $(( $(date +%s) - t1 )) -gt 240 ] && break; sleep 5; done   # services settle (the demo service starts last, late on TCG)
+  sleep 5
 }
 cut_power() { kill -9 $QP 2>/dev/null; wait $QP 2>/dev/null; QP=; }
 stop() { R sync >/dev/null 2>&1; kill $QP 2>/dev/null; wait $QP 2>/dev/null; QP=; }
@@ -135,6 +138,7 @@ R 'rm -f /data/fill.bin; sync'
 serve good11; before=$(R 'cat /proc/uptime | cut -d. -f1')
 out=$(R 'patronus-pkg update' 2>&1); rc=$?; after=$(R 'cat /proc/uptime | cut -d. -f1')
 eq "one_package: exit code" "$rc" 0
+[ "$rc" = 0 ] || echo "$out" | tail -12 | sed "s/^/    | /" | tee -a "$RES/results.txt"
 eq "one_package: the service runs the new version" "$(ver)" 1.1
 eq "one_package: generation 1" "$(gens)" 1
 [ "$after" -ge "$before" ] && pass "one_package: no reboot" || fail "one_package: the device rebooted"
