@@ -306,11 +306,14 @@ repo_warn=$(guest 'portageq get_repos / 2>&1 >/dev/null; emerge --info 2>&1 >/de
 check 'Portage repository configuration is clean after the update (no nonexistent repos.conf location)'
 guest bash -s -- "$new_kernel" "$old_kernel" <<'GUEST'
 set -eu
+rc=0
 for kernel in "$@"; do
-    test -s "/boot/vmlinuz-$kernel"
-    test -s "/boot/initramfs-$kernel.img"
-    grep -Fq "$kernel" /boot/grub/grub.cfg
+    test -s "/boot/vmlinuz-$kernel" || { echo "missing or empty /boot/vmlinuz-$kernel" >&2; rc=1; }
+    test -s "/boot/initramfs-$kernel.img" || { echo "missing or empty /boot/initramfs-$kernel.img" >&2; rc=1; }
+    grep -Fq "$kernel" /boot/grub/grub.cfg || { echo "grub.cfg does not mention $kernel" >&2; rc=1; }
 done
+if [ "$rc" != 0 ]; then ls -l /boot /boot/grub >&2 || true; grep -n 'menuentry\|linux ' /boot/grub/grub.cfg >&2 || true; fi
+exit "$rc"
 GUEST
 check 'installkernel and GRUB retained a bootable pair for both kernels'
 
