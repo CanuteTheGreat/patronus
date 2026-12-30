@@ -65,6 +65,7 @@ if [ "$UPD" = 1 ]; then
   for h in "$GU" "$GF"; do gpg --homedir "$h" --batch --pinentry-mode loopback --passphrase '' --quick-generate-key "patronus gate release <gate@invalid.example>" ed25519 sign never >/dev/null 2>&1; done
   UFPR=$(gpg --homedir "$GU" --with-colons --fingerprint 2>/dev/null | awk -F: '/^fpr:/ {print $10; exit}')
   gpg --homedir "$GU" --export > "$W/r/usr/share/openpgp-keys/errantsolutions.gpg"
+  UKSUM=$(sha256sum < "$W/r/usr/share/openpgp-keys/errantsolutions.gpg" | cut -c1-16)
   printf 'UPDATE_INDEX_URL=http://10.0.2.2:%s/update-index.json\n' "$UPORT" > "$W/r/etc/patronus/update.env"
 fi
 cat > "$W/r/etc/patronus/boot-guard.board" <<EOF
@@ -353,7 +354,7 @@ done
 #     (trial file + the kernel file), the harness plays upgrade-install's stage 2 (patronus-guard arm + the kernel volume only, the root stays),
 #     then the board's guard decides: a good kernel package confirms (kernel version checked), a package whose kernel does not boot is put back
 #     by the bootloader and the package generation is dropped at the next start.
-if [ "$KPKG" = 1 ] && [ "$UPD" = 1 ]; then
+if [ "$KPKG" = 1 ] && [ "$UPD" = 1 ] && [ -z "${MIGRATE_FROM:-}" ]; then   # (with MIGRATE_FROM good2 is the OLDER root: no package updater there)
   echo "== kernel packages"
   KTS=1900000000
   krepo() { # name version kernel-file
@@ -365,7 +366,7 @@ if [ "$KPKG" = 1 ] && [ "$UPD" = 1 ]; then
   kserve() { mkdir -p "$W/uw/k"; rm -rf "$W/uw/k"/*; cp -a "$W/kr-$1/." "$W/uw/k/"; : > "$W/uhttp.log"; }
   has_() { case "$2" in *"$3"*) pass "$1";; *) fail "$1 (no '$3' in: $(echo "$2" | tail -4 | tr '\n' '|'))";; esac; }
   boot
-  if wait_ssh && wait_guard '"state":"ok"' >/dev/null && ssh_settled; then
+  if wait_ssh && wait_guard '"installed":true' >/dev/null && ssh_settled; then
     KVER=$(R uname -r); note "kernel packages: running kernel $KVER"
     krepo kgood 2.0 "$K"; krepo kbad 3.0 "$W/badkernel.k" || fail "kernel package repo"
     # --- the kernel package alone
@@ -394,7 +395,7 @@ if [ "$KPKG" = 1 ] && [ "$UPD" = 1 ]; then
     stop; CUR=good2; CURK=$W/kstaged.k
     # --- a kernel package whose kernel does not boot: the bootloader puts the old kernel back, the package generation is dropped
     boot
-    if wait_ssh && wait_guard '"state":"ok"' >/dev/null && ssh_settled; then
+    if wait_ssh && wait_guard '"installed":true' >/dev/null && ssh_settled; then
       kserve kbad
       o=$(RT 'patronus-pkg update' 2>&1); rc=$?
       [ $rc = 0 ] && R 'test -f /data/pkg/trial' && pass "broken_kernel: the broken kernel package was staged (trial armed)" || { fail "broken_kernel: staging rc=$rc"; echo "$o" | tail -5 | sed 's/^/    | /'; }
@@ -475,7 +476,7 @@ chmod +x /tmp/fk/guard'
       R 'cat /data/.upgrade/root' > "$W/updgood.staged" 2>/dev/null
       cmp -s "$W/updgood.staged" "$W/updgood.sq" && pass "updater: the staged root is byte for byte the image the index signed" || fail "staged root differs"
       R 'rm -rf /data/.upgrade; sync'
-    else fail "updater: install did not stage (rc=$rc): $o"; note "$(umsg)"; echo "--- guest serial $SER: $(wc -l < "$SER" 2>/dev/null) lines; boots/guard/rollback/reboot lines:"; grep -nE "Linux version|U-Boot|Booting|patronus-guard|rollback|trial|reboot|Rebooting|Restarting|reset|BUILD=|patronus-update|patronus-flash|upgrade" "$SER" 2>/dev/null | sed "s/\x1b\[[0-9;]*m//g" | cut -c1-220 | tail -80; echo "--- guest serial tail:"; tail -30 "$SER" 2>/dev/null | cut -c1-200; echo "--- harness view: pat_state=$(E pat_state 2>/dev/null) pat_boots=$(E pat_boots 2>/dev/null) N=$N"; echo "--- guest state:"; kill -0 "$QP" 2>/dev/null && echo "qemu alive" || echo "qemu gone"; R "free -m; df -m /tmp /data; uptime; ps w | tail -15" 2>&1 | tail -30; fi
+    else fail "updater: install did not stage (rc=$rc): $o"; note "$(umsg)"; note "diag: host key sum $UKSUM; guest: $(R 'sha256sum /usr/share/openpgp-keys/errantsolutions.gpg | cut -c1-16; ls -l /usr/share/openpgp-keys | tr "\n" "|"; date -u +%s; cat /etc/patronus/update.env' | tr "\n" "|")"; note "host date $(date -u +%s) fpr $UFPR"; echo "--- guest serial $SER: $(wc -l < "$SER" 2>/dev/null) lines; boots/guard/rollback/reboot lines:"; grep -nE "Linux version|U-Boot|Booting|patronus-guard|rollback|trial|reboot|Rebooting|Restarting|reset|BUILD=|patronus-update|patronus-flash|upgrade" "$SER" 2>/dev/null | sed "s/\x1b\[[0-9;]*m//g" | cut -c1-220 | tail -80; echo "--- guest serial tail:"; tail -30 "$SER" 2>/dev/null | cut -c1-200; echo "--- harness view: pat_state=$(E pat_state 2>/dev/null) pat_boots=$(E pat_boots 2>/dev/null) N=$N"; echo "--- guest state:"; kill -0 "$QP" 2>/dev/null && echo "qemu alive" || echo "qemu gone"; R "free -m; df -m /tmp /data; uptime; ps w | tail -15" 2>&1 | tail -30; fi
   else fail "updater: first boot"; tail -15 "$SER"; fi
   stop
   # --- the good release: trial boot, health passes, kept
