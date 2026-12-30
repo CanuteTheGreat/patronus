@@ -5,7 +5,7 @@ name: Patronus Power cut in the middle of an update
 # first boot on a disk that loses everything the guest never flushed. Each time nobody touches the machine: it has to boot by itself, route traffic, log in to
 # the web page, keep its configuration, be on X or Y complete, and take the next update. Then three bad versions (never boots, boots without network, fails its
 # own self-test) have to be taken back by themselves.
-# This is the small nightly version: one combo a night (systemd; ZFS on odd days, XFS on even days), three cuts, three bad versions. The full campaign
+# This is the small nightly version: one combo a night (systemd; ZFS on odd days, XFS on even days), six cuts, three bad versions. The full campaign
 # (30 cuts per combo, OpenRC and systemd, ZFS and XFS) is run by hand: ci/powercut/README.md.
 # Schedule only: 11:47 UTC, after the upgrade-path test (05:37) and before the image nightlies of the evening. Runs on the kvm-x86_64 lane (docker, /dev/kvm).
 on:
