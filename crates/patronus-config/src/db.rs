@@ -62,13 +62,17 @@ const JOURNAL_SIZE_LIMIT: i64 = 8 * 1024 * 1024;
 
 /// Connection options for the store file at `path`: the one shared recipe.
 pub fn connect_options(path: &Path) -> SqliteConnectOptions {
+    connect_options_with(path, busy_timeout())
+}
+
+fn connect_options_with(path: &Path, busy: Duration) -> SqliteConnectOptions {
     SqliteConnectOptions::new()
         .filename(path)
         .create_if_missing(true)
         .foreign_keys(true)
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Full)
-        .busy_timeout(busy_timeout())
+        .busy_timeout(busy)
         .pragma("journal_size_limit", JOURNAL_SIZE_LIMIT.to_string())
 }
 
@@ -76,9 +80,18 @@ pub fn connect_options(path: &Path) -> SqliteConnectOptions {
 /// [`crate::store::ConfigStore::init`]). `max_connections` is [`MAX_CONNECTIONS`] except for
 /// tests that need one.
 pub async fn open_pool(path: &Path, max_connections: u32) -> Result<SqlitePool> {
+    open_pool_with_busy(path, max_connections, busy_timeout()).await
+}
+
+/// [`open_pool`] with an explicit busy timeout (tests that must not wait 20 s for a lock).
+pub async fn open_pool_with_busy(
+    path: &Path,
+    max_connections: u32,
+    busy: Duration,
+) -> Result<SqlitePool> {
     // Switching an existing store to WAL needs a moment with no other connection open (an
     // older binary may still be running during an update): wait for it, bounded.
-    let opts = connect_options(path);
+    let opts = connect_options_with(path, busy);
     let mut last = None;
     for attempt in 0..RETRY_ATTEMPTS {
         match crate::db_trace::install(

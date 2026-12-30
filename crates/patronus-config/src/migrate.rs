@@ -56,7 +56,54 @@ async fn is_applied(conn: &mut sqlx::SqliteConnection, version: u32) -> Result<b
 
 /// Apply every migration that has not been applied yet. Returns the
 /// versions applied by this call.
+///
+/// Several processes opening one fresh store at the same moment (applyd, web and the CLI after
+/// a first boot or a factory reset) is normal, and on slow flash the first one needs seconds. So:
+///
+/// * everything pending is applied in ONE write transaction (one commit, a handful of fsyncs,
+///   instead of one commit per migration: a fresh store has dozens of them, and on a busy disk
+///   each commit took seconds and let the other openers starve between two of them);
+/// * the others wait for that transaction for as long as [`crate::db::apply_patience`]
+///   (`PATRONUS_STORE_LOCK_WAIT_SECS`, 60 s), not for one busy timeout, and then find nothing left
+///   to do;
+/// * if the store is still held after that, the error says what happened and what to do.
 pub async fn run(pool: &SqlitePool) -> Result<Vec<u32>> {
+    run_waiting(pool, crate::db::apply_patience()).await
+}
+
+/// [`run`] with an explicit patience.
+async fn run_waiting(pool: &SqlitePool, patience: std::time::Duration) -> Result<Vec<u32>> {
+    let start = std::time::Instant::now();
+    let mut attempt = 0u32;
+    loop {
+        match run_once(pool).await {
+            Err(Error::Config(m)) if patronus_core::error::is_store_busy(&m) => {
+                if start.elapsed() >= patience {
+                    return Err(Error::Config(format!(
+                        "{}: another process (patronus-web, applyd or the command line) has had the configuration store locked for {} s while it prepared the store, and this device's storage may be very slow. Nothing was changed. Check that no other patronus process is stuck, then try again (the wait can be raised with PATRONUS_STORE_LOCK_WAIT_SECS)",
+                        patronus_core::error::STORE_BUSY_PHRASE,
+                        start.elapsed().as_secs()
+                    )));
+                }
+                if attempt == 0 {
+                    tracing::info!(
+                        "another process is preparing the configuration store; waiting for it (up to {} s)",
+                        patience.as_secs()
+                    );
+                }
+                attempt += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    (100 * u64::from(attempt)).min(1000),
+                ))
+                .await;
+            }
+            r => return r,
+        }
+    }
+}
+
+/// One attempt of [`run`]; safe to repeat (it commits everything or nothing).
+async fn run_once(pool: &SqlitePool) -> Result<Vec<u32>> {
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
              version INTEGER PRIMARY KEY,
@@ -66,30 +113,30 @@ pub async fn run(pool: &SqlitePool) -> Result<Vec<u32>> {
     )
     .execute(pool)
     .await
-    .map_err(|e| Error::Config(format!("create schema_migrations: {e}")))?;
+    .map_err(|e| Error::Config(crate::db::describe("create schema_migrations", &e)))?;
 
     let applied: Vec<u32> = sqlx::query("SELECT version FROM schema_migrations")
         .fetch_all(pool)
         .await
-        .map_err(|e| Error::Config(format!("read schema_migrations: {e}")))?
+        .map_err(|e| Error::Config(crate::db::describe("read schema_migrations", &e)))?
         .iter()
         .map(|r| r.get::<i64, _>(0) as u32)
         .collect();
+    if MIGRATIONS.iter().all(|m| applied.contains(&m.version)) {
+        return Ok(Vec::new());
+    }
 
+    // BEGIN IMMEDIATE takes the write lock up front, so a second process
+    // opening the same fresh store (web + applyd + CLI after a factory
+    // reset) waits here instead of racing to INSERT the same version
+    // ("UNIQUE constraint failed: schema_migrations.version").
+    let mut tx = crate::db::begin_write(pool)
+        .await
+        .map_err(|e| Error::Config(crate::db::describe("begin migration", &e)))?;
     let mut done = Vec::new();
     for m in MIGRATIONS {
-        if applied.contains(&m.version) {
-            continue;
-        }
-        // BEGIN IMMEDIATE takes the write lock up front, so a second process
-        // opening the same fresh store (web + applyd + CLI after a factory
-        // reset) waits here instead of racing to INSERT the same version
-        // ("UNIQUE constraint failed: schema_migrations.version").
-        let mut tx = crate::db::begin_write(pool)
-            .await
-            .map_err(|e| Error::Config(format!("begin migration {}: {e}", m.version)))?;
         if is_applied(&mut tx, m.version).await? {
-            // another process applied it while we waited for the lock
+            // applied before, or by another process while we waited for the lock
             continue;
         }
         sqlx::raw_sql(m.sql).execute(&mut *tx).await.map_err(|e| {
@@ -102,11 +149,13 @@ pub async fn run(pool: &SqlitePool) -> Result<Vec<u32>> {
             .execute(&mut *tx)
             .await
             .map_err(|e| Error::Config(format!("record migration {}: {e}", m.version)))?;
-        tx.commit()
-            .await
-            .map_err(|e| Error::Config(format!("commit migration {}: {e}", m.version)))?;
-        tracing::info!("applied config migration {:04}_{}", m.version, m.name);
         done.push(m.version);
+    }
+    tx.commit()
+        .await
+        .map_err(|e| Error::Config(crate::db::describe("commit migrations", &e)))?;
+    for m in MIGRATIONS.iter().filter(|m| done.contains(&m.version)) {
+        tracing::info!("applied config migration {:04}_{}", m.version, m.name);
     }
     Ok(done)
 }
@@ -177,6 +226,51 @@ mod tests {
             .unwrap();
         assert!(is_applied(&mut conn, 7).await.unwrap());
         assert!(!is_applied(&mut conn, 8).await.unwrap());
+    }
+
+    /// A store another process keeps locked: the opener waits for the patience, then says so in
+    /// words (who, how long, what to do) instead of SQLite's `(code: 5) database is locked`.
+    #[tokio::test]
+    async fn a_store_held_for_too_long_is_reported_in_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("held.db");
+        // the other process: holds the write lock
+        let holder = crate::db::open_pool(&path, 1).await.unwrap();
+        sqlx::query("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)")
+            .execute(&holder)
+            .await
+            .unwrap();
+        let mut tx = crate::db::begin_write(&holder).await.unwrap();
+        sqlx::query("INSERT INTO schema_migrations VALUES (999999, 'other', 0)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        // this process: short busy timeout so the test does not need 20 s
+        let pool = crate::db::open_pool_with_busy(&path, 1, std::time::Duration::from_millis(100))
+            .await
+            .unwrap();
+        let t = std::time::Instant::now();
+        let err = run_waiting(&pool, std::time::Duration::from_millis(800))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            t.elapsed() >= std::time::Duration::from_millis(800),
+            "it waited: {err}"
+        );
+        assert!(
+            err.contains(patronus_core::error::STORE_BUSY_PHRASE)
+                && err.contains("Nothing was changed")
+                && err.contains("PATRONUS_STORE_LOCK_WAIT_SECS"),
+            "{err}"
+        );
+        assert!(!err.contains("code: 5"), "no raw SQLite jargon: {err}");
+        // and when the other one lets go, the same open goes through
+        tx.commit().await.unwrap();
+        let done = run_waiting(&pool, std::time::Duration::from_secs(30))
+            .await
+            .unwrap();
+        assert_eq!(done.len(), MIGRATIONS.len());
     }
 
     #[test]

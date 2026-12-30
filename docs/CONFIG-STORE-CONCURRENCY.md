@@ -41,6 +41,16 @@ slower flash than the busy runner.
 5. **A text a person understands** (`db::describe`): "the configuration store is busy: ... Nothing
    was changed. Wait a few seconds and try again". The web layer answers it `503` + `Retry-After: 5`
    (code `store_busy`); the same words appear in the CLI and logs.
+6. **The first open waits for the other first opens.** At the first start applyd, patronus-web and the
+   command line open the not yet existing store within the same second. `migrate::run` applies every
+   pending migration in ONE write transaction (one commit, about 10 fsyncs for a whole fresh store, not
+   one commit per migration: that was 78 fsyncs, and on a slow disk another opener starved between two
+   of them and ended with `create schema_migrations: ... (code: 5) database is locked`, rust-ci run
+   70583). The others wait for it for the apply patience (`PATRONUS_STORE_LOCK_WAIT_SECS`, 60 s), not
+   for one busy timeout, and find nothing left to do. When the store is still held after that, the
+   error names who and how long and says what to do. Tests: `tests/store_open_slow_disk.rs` (several
+   processes at a start gate, every fsync slowed by `tests/support/slowfsync.c`),
+   `patronus-cli/tests/slow_disk_open.rs`, `migrate::tests::a_store_held_for_too_long_is_reported_in_words`.
 
 ## WAL and the shared file (root boot unit + `patronus` user)
 

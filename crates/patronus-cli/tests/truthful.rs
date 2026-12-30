@@ -527,6 +527,28 @@ struct Run {
     err: String,
 }
 
+/// A command with no CPU time and no read/write for this long is stuck, whatever the disk does.
+const STALL_FLOOR: Duration = Duration::from_secs(120);
+/// The last resort for a command that keeps making progress for ever.
+const HARD_CAP: Duration = Duration::from_secs(30 * 60);
+
+/// What a process has used so far: CPU ticks plus bytes read and written (Linux `/proc`). It changes
+/// while the process works, also on a slow disk; where `/proc` is not there it is `None` for ever,
+/// which leaves only [`HARD_CAP`].
+fn progress_marker(pid: u32) -> Option<(u64, u64)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after = stat.rsplit_once(')')?.1;
+    let f: Vec<&str> = after.split_whitespace().collect();
+    let cpu = f.get(11)?.parse::<u64>().ok()? + f.get(12)?.parse::<u64>().ok()?;
+    let io = std::fs::read_to_string(format!("/proc/{pid}/io")).unwrap_or_default();
+    let bytes = io
+        .lines()
+        .filter(|l| l.starts_with("rchar:") || l.starts_with("wchar:"))
+        .filter_map(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .sum();
+    Some((cpu, bytes))
+}
+
 fn run(dir: &Path, db: &Path, line: &[String], timeout: Duration) -> Run {
     let _ = std::fs::create_dir_all(dir.join("auth-etc"));
     let mut cmd = Command::new(BIN);
@@ -547,13 +569,24 @@ fn run(dir: &Path, db: &Path, line: &[String], timeout: Duration) -> Run {
         let mut si = child.stdin.take().unwrap();
         let _ = si.write_all(b"truthful-test-password-123\n");
     }
+    // The event is the process ending. A fixed time cut healthy commands on a busy build host (a
+    // first open of the store took longer than 60 s there, rust-ci run 70583), so the command is
+    // only given up on when it STALLS: `timeout` (at least STALL_FLOOR) without any CPU time or
+    // read/write by it, or when it runs past HARD_CAP. The product has its own bounded waits
+    // (store busy timeout 20 s, PATRONUS_STORE_LOCK_WAIT_SECS 60 s) and then says so in words.
+    let stall_limit = timeout.max(STALL_FLOOR);
     let t0 = Instant::now();
+    let mut last_progress = (progress_marker(child.id()), Instant::now());
     let mut killed = false;
     let status = loop {
         if let Some(s) = child.try_wait().unwrap() {
             break s;
         }
-        if t0.elapsed() > timeout {
+        let now = progress_marker(child.id());
+        if now != last_progress.0 {
+            last_progress = (now, Instant::now());
+        }
+        if last_progress.1.elapsed() > stall_limit || t0.elapsed() > HARD_CAP {
             let _ = child.kill();
             killed = true;
         }
