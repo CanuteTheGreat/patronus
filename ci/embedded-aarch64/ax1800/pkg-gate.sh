@@ -169,16 +169,19 @@ eq "reboot: generation 1 still current" "$(gens)" 1
 i=2
 for step in download unpack gen mount restart current; do
   i=$((i + 1)); nv=1.$i; repo pc$i bh $nv; serve pc$i
-  R "PKG_CRASH_AT=$step patronus-pkg update" >/dev/null 2>&1; true
   prev=$(ver)
+  R "PKG_CRASH_AT=$step patronus-pkg update" >/dev/null 2>&1; true
+  echo "  .. $step: before the cut the demo service ran '$prev', generation $(gens)" | tee -a "$RES/results.txt"
   cut_power; boot || break
   got=$(ver)
   case $step in
     restart|current) { [ "$got" = "$prev" ] || [ "$got" = "$nv" ]; } && pass "power_cut at $step: healthy boot, demo service runs $got" || fail "power_cut at $step: demo version '$got'";;
     *) eq "power_cut at $step: healthy boot with the old set" "$got" "$prev";;
   esac
-  R 'patronus-pkg update' >/dev/null 2>&1
+  R 'patronus-pkg update' > "$W/rerun.out" 2>&1; rrc=$?
+  for t in 1 2 3 4 5 6; do [ "$(ver)" = "$nv" ] && break; sleep 5; done
   eq "power_cut at $step: a rerun reaches $nv" "$(ver)" "$nv"
+  [ "$(ver)" = "$nv" ] || { echo "    rerun rc=$rrc: $(tail -5 "$W/rerun.out" | tr '\n' '|') events: $(R 'patronus-pkg events | tail -4' | tr '\n' '|')" | tee -a "$RES/results.txt"; }
 done
 stop
 echo

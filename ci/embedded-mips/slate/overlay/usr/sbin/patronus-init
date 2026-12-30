@@ -7,6 +7,9 @@
 # checks pass. From the third unconfirmed attempt on (fifth for a root that was proven before: a few power flickers are not
 # an image fault), the previous PATRONUS root is put back; stock OpenWrt only as the last resort.
 /usr/libexec/patronus/early
+# package updates (docs 14): stack the current generation of package layers over the read-only base before any service starts
+# (not on the 16 MiB NOR variant: it has no patronus-pkg)
+[ -x /usr/sbin/patronus-pkg ] && /usr/sbin/patronus-pkg mount >>/tmp/pkg-mount.log 2>&1
 . /etc/patronus-init
 case "$INIT" in
   openrc)  INIT_BIN=/sbin/openrc-init ;;
