@@ -154,23 +154,24 @@ gh release view v1.0.0
 ### Available Images
 
 ```bash
-# Latest stable
-docker pull ghcr.io/patronus/patronus-sdwan:latest
+# Newest build of main
+docker pull git.canutethegreat.com/canutethegreat/patronus:latest
 
-# Specific version
-docker pull ghcr.io/patronus/patronus-sdwan:v1.0.0
-
-# Major version
-docker pull ghcr.io/patronus/patronus-sdwan:1
-
-# Development
-docker pull ghcr.io/patronus/patronus-sdwan:develop
+# One exact build (the commit it was built from)
+docker pull git.canutethegreat.com/canutethegreat/patronus:<commit-sha>
 ```
+
+Only `latest` and the newest three commit tags are kept in the registry. Releases are listed at
+https://github.com/CanuteTheGreat/patronus/releases .
 
 ### Image Tags
 
 | Tag | Description | Update Frequency |
 |-----|-------------|------------------|
+| `latest` | Newest build of main | On every push to main |
+| `<commit-sha>` | One exact build | Never (the newest three are kept) |
+
+-----|-------------|------------------|
 | `latest` | Latest stable release | On release |
 | `v1.0.0` | Specific version | Never (immutable) |
 | `1` | Latest 1.x | On 1.x release |
@@ -228,7 +229,7 @@ cargo watch -x "test health_monitor"
 
 ```bash
 # 1. Download release
-wget https://github.com/patronus/patronus/releases/download/v1.0.0/patronus-linux-x86_64.tar.gz
+wget https://github.com/CanuteTheGreat/patronus/releases/download/v1.0.0/patronus-linux-x86_64.tar.gz
 
 # 2. Extract
 tar xzf patronus-linux-x86_64.tar.gz
@@ -250,7 +251,7 @@ sudo systemctl enable --now patronus-dashboard
 
 ```bash
 # Using docker-compose
-git clone https://github.com/patronus/patronus
+git clone https://github.com/CanuteTheGreat/patronus
 cd patronus
 cp config.example.yaml config/config.yaml
 vim config/config.yaml
@@ -324,8 +325,8 @@ jobs:
 Add to README.md:
 
 ```markdown
-![CI](https://github.com/patronus/patronus/workflows/CI/badge.svg)
-![Release](https://github.com/patronus/patronus/workflows/Release/badge.svg)
+![CI](https://github.com/CanuteTheGreat/patronus/workflows/CI/badge.svg)
+![Release](https://github.com/CanuteTheGreat/patronus/workflows/Release/badge.svg)
 [![codecov](https://codecov.io/gh/patronus/patronus/branch/main/graph/badge.svg)](https://codecov.io/gh/patronus/patronus)
 ```
 

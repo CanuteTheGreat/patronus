@@ -637,7 +637,7 @@ Planned for future releases:
 
 - **Documentation**: https://docs.patronus.dev/bgp
 - **Examples**: See `examples/bgp/` directory
-- **Issues**: https://github.com/patronus/patronus/issues
+- **Issues**: https://github.com/CanuteTheGreat/patronus/issues
 
 ---
 

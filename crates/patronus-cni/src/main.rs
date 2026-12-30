@@ -8,21 +8,61 @@ use std::io::{self, Read};
 use std::sync::Arc;
 use tracing::{error, info};
 
+/// One `KEY=value` of CNI_ARGS (`K8S_POD_NAME=web-1;K8S_POD_NAMESPACE=prod;...`); empty if absent.
+fn cni_arg(args: Option<&str>, key: &str) -> String {
+    args.unwrap_or_default()
+        .split(';')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v.to_string())
+        .unwrap_or_default()
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // Initialize logging
-    tracing_subscriber::fmt::init();
+    // the CNI result is JSON on stdout: logs must never go there
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .init();
 
-    // Parse CNI command from environment
-    let command = env::var("CNI_COMMAND").unwrap_or_else(|_| "VERSION".to_string());
+    if matches!(
+        env::args().nth(1).as_deref(),
+        Some("--help" | "-h" | "help")
+    ) {
+        println!(
+            "patronus-cni: the Patronus Kubernetes CNI plugin.\n\n\
+             The container runtime calls it; a person does not. It reads CNI_COMMAND\n\
+             (ADD, DEL, CHECK or VERSION) and the other CNI_* variables from the environment,\n\
+             and the network configuration as JSON on stdin.\n\n\
+             Example:\n  CNI_COMMAND=VERSION patronus-cni"
+        );
+        return Ok(());
+    }
+
+    // Parse CNI command from environment; no or an unknown command is an error answer
+    // (CNI spec: error code 4 "unsupported", JSON on stdout, non-zero exit)
+    let command = env::var("CNI_COMMAND").unwrap_or_default();
     let command = match command.as_str() {
         "ADD" => CniCommand::Add,
         "DEL" => CniCommand::Del,
         "CHECK" => CniCommand::Check,
         "VERSION" => CniCommand::Version,
         _ => {
-            error!("Unknown CNI command: {}", command);
-            return Ok(());
+            let msg = if command.is_empty() {
+                "CNI_COMMAND is not set (use ADD, DEL, CHECK or VERSION)".to_string()
+            } else {
+                format!("unknown CNI_COMMAND '{command}' (use ADD, DEL, CHECK or VERSION)")
+            };
+            error!("{msg}");
+            let err = patronus_cni::CniError {
+                cni_version: patronus_cni::cni_plugin::CNI_VERSION.to_string(),
+                code: 4,
+                msg,
+                details: None,
+            };
+            println!("{}", serde_json::to_string_pretty(&err)?);
+            std::process::exit(1);
         }
     };
 
@@ -64,8 +104,11 @@ async fn main() -> Result<()> {
 
                             // Create pod endpoint
                             let endpoint = patronus_cni::PodEndpoint {
-                                pod_name: "pod".to_string(),      // Would be extracted from args
-                                namespace: "default".to_string(), // Would be extracted from args
+                                pod_name: cni_arg(plugin.runtime.args.as_deref(), "K8S_POD_NAME"),
+                                namespace: cni_arg(
+                                    plugin.runtime.args.as_deref(),
+                                    "K8S_POD_NAMESPACE",
+                                ),
                                 pod_ip: result.ips[0]
                                     .address
                                     .parse()

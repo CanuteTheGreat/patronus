@@ -12,7 +12,7 @@ tags:
   - networking
   - security
   - patronus
-repository: https://github.com/patronus/ansible-collection-patronus
+repository: https://github.com/CanuteTheGreat/patronus/tree/main/ansible-collection-patronus
 documentation: https://patronus.errant.solutions/
 homepage: https://patronus.firewall
-issues: https://github.com/patronus/ansible-collection-patronus/issues
+issues: https://github.com/CanuteTheGreat/patronus/issues

@@ -605,7 +605,7 @@ kubectl scale deployment patronus-operator -n patronus-system --replicas=3
 
 **Documentation:** https://docs.patronus.dev/operator
 
-**Issues:** https://github.com/patronus/patronus/issues
+**Issues:** https://github.com/CanuteTheGreat/patronus/issues
 
 **Slack:** https://patronus-dev.slack.com
 

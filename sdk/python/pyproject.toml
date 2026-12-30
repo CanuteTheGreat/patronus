@@ -40,10 +40,10 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/patronus/patronus"
+Homepage = "https://github.com/CanuteTheGreat/patronus"
 Documentation = "https://docs.patronus.io"
-Repository = "https://github.com/patronus/patronus.git"
-Issues = "https://github.com/patronus/patronus/issues"
+Repository = "https://github.com/CanuteTheGreat/patronus.git"
+Issues = "https://github.com/CanuteTheGreat/patronus/issues"
 
 [tool.black]
 line-length = 88

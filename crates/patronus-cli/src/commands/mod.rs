@@ -44,6 +44,7 @@ pub mod offload;
 pub mod plugin;
 pub mod policy;
 pub mod relay;
+pub mod removed;
 pub mod site;
 pub mod status;
 pub mod tunnel;

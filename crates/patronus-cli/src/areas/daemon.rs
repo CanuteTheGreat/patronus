@@ -26,5 +26,5 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
 
 /// Help texts and examples of this area's commands (see src/help.rs).
 pub const HELP: &[crate::help::H] = &[
-    crate::help::H("daemon", crate::help::SAMPLES, "Print a sample control plane start banner", "patronus daemon --bind 0.0.0.0:8080"),
+    crate::help::H("daemon", crate::help::SAMPLES, "Removed: it started nothing", "patronus daemon --bind 0.0.0.0:8080"),
 ];

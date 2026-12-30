@@ -1,6 +1,6 @@
-//! Firewall rule performance benchmarking
+//! Result type only: `report` still reads results written by older builds. The benchmark that
+//! wrote them was removed because it printed fixed numbers.
 
-use anyhow::Result;
 use colored::*;
 use serde::{Deserialize, Serialize};
 
@@ -25,27 +25,5 @@ impl FirewallRuleResult {
             self.throughput_impact_percent
         );
         println!();
-    }
-}
-
-pub struct FirewallRuleBench {
-    rules: u32,
-    throughput_test: bool,
-}
-
-impl FirewallRuleBench {
-    pub fn new(rules: u32, throughput_test: bool) -> Self {
-        Self {
-            rules,
-            throughput_test,
-        }
-    }
-
-    pub async fn run(&self) -> Result<FirewallRuleResult> {
-        Ok(FirewallRuleResult {
-            rule_count: self.rules,
-            lookup_time_ns: 125.0,
-            throughput_impact_percent: 2.5,
-        })
     }
 }

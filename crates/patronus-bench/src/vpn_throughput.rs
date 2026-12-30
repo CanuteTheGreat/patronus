@@ -1,6 +1,6 @@
-//! VPN throughput benchmarking
+//! Result type only: `report` still reads results written by older builds. The benchmark that
+//! wrote them was removed because it printed fixed numbers.
 
-use anyhow::Result;
 use colored::*;
 use serde::{Deserialize, Serialize};
 
@@ -25,35 +25,5 @@ impl VpnResult {
         println!("Latency Overhead:       {:.1} μs", self.latency_overhead_us);
         println!("CPU Overhead:           {:.1}%", self.cpu_overhead_percent);
         println!();
-    }
-}
-
-pub struct VpnBench {
-    vpn_type: String,
-    duration_secs: u64,
-}
-
-impl VpnBench {
-    pub fn new(vpn_type: &str, duration_secs: u64) -> Self {
-        Self {
-            vpn_type: vpn_type.to_string(),
-            duration_secs,
-        }
-    }
-
-    pub async fn run(&self) -> Result<VpnResult> {
-        let (throughput, latency, cpu) = match self.vpn_type.as_str() {
-            "wireguard" => (9200.0, 15.0, 8.5),
-            "openvpn" => (650.0, 125.0, 45.0),
-            "ipsec" => (4500.0, 35.0, 18.0),
-            _ => (1000.0, 50.0, 25.0),
-        };
-
-        Ok(VpnResult {
-            vpn_type: self.vpn_type.clone(),
-            throughput_mbps: throughput,
-            latency_overhead_us: latency,
-            cpu_overhead_percent: cpu,
-        })
     }
 }

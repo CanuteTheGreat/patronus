@@ -14,7 +14,7 @@ setup(
     description="Python SDK for Patronus SD-WAN Platform",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    url="https://github.com/patronus/patronus",
+    url="https://github.com/CanuteTheGreat/patronus",
     packages=find_packages(where="src"),
     package_dir={"": "src"},
     classifiers=[

@@ -60,7 +60,7 @@ pub fn draw(frame: &mut Frame, app: &InstallerApp) {
         Line::from("  Username: admin"),
         Line::from("  Password: (set on first login)"),
         Line::from(""),
-        Line::from("Documentation: https://docs.patronus.dev"),
+        Line::from("Documentation: https://github.com/CanuteTheGreat/patronus/tree/main/docs"),
     ];
     let para = Paragraph::new(next_steps);
     frame.render_widget(para, chunks[1]);

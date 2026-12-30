@@ -32,5 +32,5 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
 
 /// Help texts and examples of this area's commands (see src/help.rs).
 pub const HELP: &[crate::help::H] = &[
-    crate::help::H("init", crate::help::SAMPLES, "Write a sample SD-WAN settings file", "patronus init --name demo"),
+    crate::help::H("init", crate::help::SAMPLES, "Removed: use patronus-install or config import", "patronus init --name demo"),
 ];

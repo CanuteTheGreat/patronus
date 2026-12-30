@@ -40,38 +40,54 @@ impl LatencyResult {
 pub struct LatencyBench {
     count: usize,
     packet_size: usize,
+    target: Option<String>,
 }
 
 impl LatencyBench {
-    pub fn new(count: usize, packet_size: usize) -> Self {
-        Self { count, packet_size }
+    pub fn new(count: usize, packet_size: usize, target: Option<String>) -> Self {
+        Self {
+            count,
+            packet_size,
+            target,
+        }
     }
 
+    /// Measured: the time to send `packet_size` bytes to an echo server over TCP and read them
+    /// back (a TCP round trip). With no target a local echo server on 127.0.0.1 is used, so
+    /// the number is this machine's TCP stack, with no router in the path.
     pub async fn run(&self) -> Result<LatencyResult> {
-        println!("Starting latency benchmark...");
-        println!("  Packet count: {}", self.count);
-        println!("  Packet size: {} bytes", self.packet_size);
-        println!();
-
-        let mut latencies: Vec<f64> = Vec::with_capacity(self.count);
-
-        for i in 0..self.count {
-            let start = Instant::now();
-
-            // Simulate packet round-trip
-            // In real implementation, would send ICMP echo request and wait for reply
-            tokio::time::sleep(Duration::from_micros(50 + (i % 10) as u64)).await;
-
-            let elapsed = start.elapsed().as_micros() as f64;
-            latencies.push(elapsed);
-
-            if (i + 1) % 100 == 0 {
-                print!("\r  Progress: {}/{}", i + 1, self.count);
-                use std::io::{self, Write};
-                io::stdout().flush().unwrap();
-            }
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        anyhow::ensure!(self.count > 0, "--count must be at least 1");
+        anyhow::ensure!(self.packet_size > 0, "--size must be at least 1");
+        let addr = match &self.target {
+            Some(t) => t.clone(),
+            None => crate::net::spawn_echo().await?.to_string(),
+        };
+        println!("Starting latency benchmark (TCP round trip to {addr})...");
+        println!("  Count: {}", self.count);
+        println!("  Size: {} bytes", self.packet_size);
+        if self.target.is_none() {
+            println!("  (local echo server: no router in the path; use --target HOST:PORT of an echo server)");
         }
         println!();
+
+        let mut stream = tokio::net::TcpStream::connect(&addr)
+            .await
+            .map_err(|e| anyhow::anyhow!("cannot connect to {addr}: {e}"))?;
+        stream.set_nodelay(true)?;
+        let out = vec![0x50u8; self.packet_size];
+        let mut back = vec![0u8; self.packet_size];
+        let mut latencies: Vec<f64> = Vec::with_capacity(self.count);
+        for _ in 0..self.count {
+            let start = Instant::now();
+            stream.write_all(&out).await?;
+            tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut back))
+                .await
+                .map_err(|_| {
+                    anyhow::anyhow!("no answer from {addr} within 5 s (is it an echo server?)")
+                })??;
+            latencies.push(start.elapsed().as_secs_f64() * 1e6);
+        }
 
         // Calculate statistics
         latencies.sort_by(|a, b| a.partial_cmp(b).unwrap());
