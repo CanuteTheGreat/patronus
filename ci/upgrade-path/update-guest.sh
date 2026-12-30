@@ -209,8 +209,26 @@ while read -r cp <&3; do
     lag_note="$lag_note ${published} (binhost lags the overlay)"
     lag_masks="$lag_masks>${published}"$'\n'
 done 3< <(sed -nE 's/^\[ebuild[^]]*\] +(net-firewall\/patronus[a-z-]*)-[0-9][^ ]*::patronus.*/\1/p' "$work/plan.log")
-if [[ -n $lag_note ]]; then
-    echo "::notice::binhost lag, updating to the newest published binaries:$lag_note"
+# The same lag exists for ::gentoo: the guest's tree is newer than the official binhost (vim bumps daily, the binhost builds
+# weekly), so Portage plans [ebuild U] of a version with no binary yet (run 12885: vim 9.2.1616 vs published 9.2.1342). A plain
+# update gets the published binary until the binhost catches up; mask only versions ABOVE the newest published binary (or above
+# the installed one when no binary exists), and note it. A package with NO published binary and nothing installed stays a failure.
+gentoo_lag=
+while read -r cp <&3; do
+    [[ -n $cp ]] || continue
+    published=$(guest "NOCOLOR=true emerge --color=n --pretend --nodeps --update --usepkgonly --getbinpkgonly $cp 2>/dev/null" |
+        awk -v atom="$cp" '/^\[binary / { for (i = 1; i <= NF; i++) if (index($i, atom "-") == 1 && substr($i, length(atom) + 2, 1) ~ /[0-9]/) { c = $i; sub(/:.*/, "", c); sub(/-[0-9]+$/, "", c); print c; exit } }')
+    [[ -n $published ]] || published=$(guest "portageq best_version / $cp")
+    [[ -n $published ]] || continue
+    guest "mkdir -p /etc/portage/package.mask && printf '>%s\n' '$published' >> /etc/portage/package.mask/upgrade-qa-binhost-lag"
+    gentoo_lag="$gentoo_lag ${published}"
+    lag_masks="$lag_masks>${published}"$'\n'
+done 3< <(sed -nE 's/^\[ebuild +[NU][^]]*\] +([a-z0-9-]+\/[A-Za-z0-9_+-]+)-[0-9][^ ]*::gentoo .*/\1/p' "$work/plan.log")
+if [[ -n $gentoo_lag ]]; then
+    echo "::notice::binhost lag for ::gentoo (tree newer than the binhost), updating to the newest published binaries:$gentoo_lag"
+fi
+if [[ -n $lag_note || -n $gentoo_lag ]]; then
+    [[ -z $lag_note ]] || echo "::notice::binhost lag, updating to the newest published binaries:$lag_note"
     guest 'NOCOLOR=true emerge --color=n --pretend --verbose --update --deep --newuse --with-bdeps=y --getbinpkg @world' \
         > "$work/plan.log" 2>&1
     ! grep -Eq '\[blocks|masked or don.t exist|changes are necessary' "$work/plan.log" || {
