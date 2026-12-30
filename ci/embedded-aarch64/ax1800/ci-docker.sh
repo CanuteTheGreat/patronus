@@ -43,9 +43,15 @@ rollback)
 pkg)
   docker exec -e VIRT_KERNEL=/out/stock/virt-kernel.bin -e UNIT_DIR=/out/unit -e RESULTS=/out/pkg-$V "$C" \
     sh -c "bash /w/src/$H/pkg-gate.sh $V \$(ls -d /out/images/$V/*/ | head -1)" ;;
+lane)   # the LIVE lane (not part of the nightly: it needs the internet and an image one version older than the lane): service update, GitHub fallback
+  docker exec -e VIRT_KERNEL=/out/stock/virt-kernel.bin -e UNIT_DIR=/out/unit -e RESULTS=/out/lane-$V "$C" \
+    sh -c "bash /w/src/$H/lane-gate.sh $V \$(ls -d /out/images/$V/*/ | head -1)" ;;
+lanekernel)   # the kernel package of the LIVE lane under the real U-Boot (LIVE_KVER: the kver of the lane's kernel package; LIVE_HOSTS: lines for the guest's /etc/hosts)
+  docker exec -e LIVE=1 -e LIVE_KVER="${LIVE_KVER:?LIVE_KVER}" -e LIVE_HOSTS="${LIVE_HOSTS:-}" -e LIVE_EXPECT_SOURCE="${LIVE_EXPECT_SOURCE:-}" -e VIRT_KERNEL=/out/stock/virt-kernel.bin -e UNIT_DIR=/out/unit -e RESULTS=/out/rb-live-$V "$C" \
+    sh -c "bash /w/src/$H/rollback-gate.sh $V \$(ls -d /out/images/$V/*/ | head -1)" ;;
 down)
   mkdir -p ci-out
-  docker exec "$C" sh -c 'cd /out && tar cf - summary.txt images/*/*/sizes.txt images/*/*/nand-budget.txt images/*/*/sha256sums images/*/*/sha256sums.asc images/*/*/patronus-*-sysupgrade.tar images/*/*/patronus-*-sysupgrade.tar.asc qemu-* resilience-*/results.txt resilience-*/*/serial-* resilience-*/*/hub.log rb-*/results.txt rb-*/serial-* build-patronus-cli.log 2>/dev/null' | tar xf - -C ci-out 2>/dev/null || true
+  docker exec "$C" sh -c 'cd /out && tar cf - summary.txt images/*/*/sizes.txt images/*/*/nand-budget.txt images/*/*/sha256sums images/*/*/sha256sums.asc images/*/*/patronus-*-sysupgrade.tar images/*/*/patronus-*-sysupgrade.tar.asc pack/patronus-cli qemu-* resilience-*/results.txt resilience-*/*/serial-* resilience-*/*/hub.log rb-*/results.txt rb-*/serial-* build-patronus-cli.log 2>/dev/null' | tar xf - -C ci-out 2>/dev/null || true
   docker rm -f "$C" >/dev/null 2>&1 || true
   ls -R ci-out | head -40 ;;
 *) echo "unknown command $CMD"; exit 2 ;;

@@ -86,13 +86,16 @@ else
   # NAND tier: kernel, modules and the packages the updater keeps current come from the board's binhost lane (mips-ar750s): pkg-lane.py takes the
   # signed lane (home binhost, then the GitHub mirror), unpacks the closure of the world list into the root and writes /etc/patronus/pkg/world,
   # base-installed and contents/ from it, so image and lane agree on versions and ABI. The uImage goes to the sysupgrade tar's kernel (not into the
-  # root). If the lane cannot be reached the build STOPS: no image ships the updater without a world list.
+  # root). If the lane cannot be reached the build uses the lists stored in the repository (lane-lists/) and the stored kernel tar, and says so; without stored lists it STOPS: no image ships the updater without a world list.
   LANE_UIMAGE=$(mktemp "${TMPDIR:-/tmp}/ar750s-uimage.XXXXXX")
   python3 -I "$HERE/../../embedded-common/pkg-lane.py" install --root "$R" --lane mips-ar750s --chost mips-unknown-linux-musl --key "$HERE/../../../keys/ctg-binhost.asc" \
     --provided dev-libs/libnl --world "sys-kernel/patronus-kernel-ar750s net-wireless/hostapd" --cache "${LANE_CACHE:-$OUT_DIR/.lane-cache}" \
+    --lists-dir "$HERE/lane-lists" --fallback-tar "sys-kernel/patronus-kernel-ar750s=https://git.canutethegreat.com/api/packages/CanuteTheGreat/generic/patronus-kernel-ar750s/{ver}/patronus-kernel-ar750s-{ver}.tar.xz" \
     --extract-out "usr/share/patronus/kernel/ar750s.uImage=$LANE_UIMAGE" || { echo "assemble.sh: the lane mips-ar750s could not be used: no image without it"; exit 1; }
   mkdir -p "$R/etc/modules.d"; cp -a "$R"/usr/share/patronus/kernel/modules.d/. "$R/etc/modules.d/"; rm -rf "$R/usr/share/patronus/kernel/modules.d"
   [ -n "$(ls "$R/lib/modules")" ] || { echo "assemble.sh: the lane's kernel package has no modules"; exit 1; }
+  . "$HERE/../../buildinfo.sh"   # commit time -> the version of the program package
+  if PV=$(bash "$HERE/../../embedded-common/router-payload.sh" version 2>/dev/null); then bash "$HERE/../../embedded-common/router-payload.sh" lists "$R" "$PV"; else echo "assemble.sh: NOTE: no commit time for this source: the program is not recorded as a package (no update of it through the lane)"; fi
 fi
 cp -a "$S/lib/firmware" "$R/lib/"
 # 5 GHz radio driver (wifi5.pin): OpenWrt's kmod-ath10k + linux-firmware QCA9887 firmware instead of the stock root's ath10k-ct

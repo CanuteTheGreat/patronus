@@ -1,7 +1,7 @@
 name: Embedded images nightly (router/AP firmware + tier images)
 
 # THE build of every full router/AP firmware image of this repo, now ONCE A WEEK (Ron 2026-12-26: changes are collected, one build of the set per week, like
-# the live ISOs in live-iso-nightly.yml; before: once a day since 2026-12-07). A firmware image carries the whole program, so there is no package path for it:
+# the live ISOs in live-iso-nightly.yml; before: once a day since 2026-12-07). The program is ALSO a package of the board lane (docs 14.8: net-firewall/patronus, published by the ax1800-openrc job below on main), so a device updates it without an image; this build is still the way to get a first install or a rescue image:
 # a trial image of ONE sha for an AP rollout is still one dispatch away (see ON DEMAND). One scheduled run builds main HEAD for ALL image variants:
 #   ax1800-openrc  ax1800-systemd   GL-AX1800 (IPQ6018 aarch64) AP image: userland + assemble (release-signed) + NAND budget + QEMU gate + boot rollback gate
 #   slate-nor                        GL-AR750S / NOR tier (MIPS BE): router rootfs for OpenRC + systemd, release-signed, flash budget
@@ -81,6 +81,17 @@ jobs:
           UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: bash ci/update-publish.sh ci-out/images/openrc/*/patronus-*-sysupgrade.tar
+      - name: Publish the program as the package of the board lane (main only; nothing when the publish secret is not set; docs 14.8)
+        # The gated binary of this image becomes net-firewall/patronus of the lane arm64/ax1800: Forgejo generic package patronus-router-ax1800 + current/VERSION,
+        # which the lane watcher (gentoo-binhost inputs hash) sees and the lane rebuilds from. A failed publish never fails the image build.
+        if: ${{ github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        env:
+          UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
+        run: |
+          bash ci/embedded-common/router-payload.sh version >/dev/null
+          v=$(bash ci/embedded-common/router-payload.sh pack ax1800 ci-out/pack/patronus-cli ci-out/router-payload)
+          bash ci/embedded-common/router-payload.sh publish ax1800 ci-out/router-payload/patronus-router-ax1800-$v.tar.xz "$v"
 
   ax1800-systemd:
     name: GL-AX1800 systemd image (build, NAND budget, QEMU gate)

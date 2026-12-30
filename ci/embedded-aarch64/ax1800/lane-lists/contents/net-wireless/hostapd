@@ -1,0 +1,3 @@
+usr/bin/hostapd_cli
+usr/sbin/hostapd
+usr/share/patronus/pkg/hostapd.meta

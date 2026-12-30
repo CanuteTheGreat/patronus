@@ -14,7 +14,7 @@ so the image and the lane agree on versions and ABI. --extract-out MEMBER=FILE p
 it is still listed in contents. If no source can be reached or verified, the build STOPS with the reasons: an image that ships the updater without a
 world list would do nothing on the device.  Exit 0 = done, 1 = refused. Standard library + gpg + xz.
 """
-import argparse, hashlib, io, os, re, subprocess, sys, tarfile, tempfile, urllib.parse, urllib.request
+import argparse, hashlib, io, os, shutil, re, subprocess, sys, tarfile, tempfile, urllib.parse, urllib.request
 
 PROVIDED = ("sys-libs/musl", "sys-libs/glibc", "virtual/libc", "sys-kernel/linux-headers", "virtual/os-headers", "sys-devel/gcc", "sys-libs/libgcc",
             "sys-libs/libucontext", "virtual/libcrypt", "net-wireless/wireless-regdb", "dev-libs/openssl")  # (openssl: the Alpine userland of the AX1800 has libssl3) what the base image brings itself (not part of any lane)
@@ -70,11 +70,45 @@ def dep_atoms(rdepend):
     return out
 
 
+def fallback(a, why, home):
+    """The lane does not answer: use the lists stored in the repository, and the kernel tar of the stored kernel version (the file the
+    package's ebuild repackages). The other packages are what the image build staged itself (the same sources); the image says so."""
+    print("pkg-lane: NOTE: " + why)
+    print("pkg-lane: NOTE: using the LISTS STORED IN THE REPOSITORY (%s), not the lane. The image's package lists may be behind the lane." % a.lists_dir)
+    root = os.path.abspath(a.root); extract = dict(x.split("=", 1) for x in a.extract_out)
+    stored = [l.split() for l in open(os.path.join(a.lists_dir, "base-installed")).read().splitlines() if l.strip()]
+    tars = dict(x.split("=", 1) for x in a.fallback_tar)
+    for cp, ver, build in stored:
+        if cp not in tars: continue
+        blob = get(tars[cp].replace("{ver}", ver))
+        raw = subprocess.run(["xz", "-dc"], input=blob, check=True, capture_output=True).stdout
+        tf = tarfile.open(fileobj=io.BytesIO(raw))
+        for m in tf.getmembers():
+            n = m.name[2:] if m.name.startswith("./") else m.name
+            if not n or n == ".": continue
+            if not re.match(r"^(usr|bin|sbin|lib)(/|$)", n) or ".." in n.split("/"): die("%s: path outside /usr /bin /sbin /lib: %s" % (cp, m.name))
+            if n in extract: open(extract[n], "wb").write(tf.extractfile(m).read()); continue
+            tf.extract(m, root, filter="fully_trusted") if sys.version_info >= (3, 12) else tf.extract(m, root)
+        print("pkg-lane: %s %s from its stored kernel tar" % (cp, ver))
+    for n, dest in extract.items():
+        if not os.path.exists(dest): die("--extract-out %s: not in the stored kernel tar either (%s)" % (n, why))
+    os.makedirs(os.path.join(root, "etc/patronus/pkg"), exist_ok=True); os.makedirs(os.path.join(root, "usr/share/patronus/pkg"), exist_ok=True)
+    shutil.copy(os.path.join(a.lists_dir, "world"), os.path.join(root, "etc/patronus/pkg/world"))
+    shutil.copy(os.path.join(a.lists_dir, "base-installed"), os.path.join(root, "usr/share/patronus/pkg/base-installed"))
+    cd = os.path.join(a.lists_dir, "contents")
+    if os.path.isdir(cd): shutil.copytree(cd, os.path.join(root, "usr/share/patronus/pkg/contents"), dirs_exist_ok=True)
+    open(os.path.join(root, "usr/share/patronus/pkg/lane-source"), "w").write("stored lists of the repository (the lane %s was not reachable at build time: %s)\n" % (a.lane, why[:300]))
+    print("pkg-lane: lists from the repository written (the image says so in usr/share/patronus/pkg/lane-source)")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["install"]); ap.add_argument("--root", required=True); ap.add_argument("--lane", required=True)
     ap.add_argument("--chost", required=True); ap.add_argument("--key", required=True); ap.add_argument("--world", required=True)
     ap.add_argument("--cache"); ap.add_argument("--provided", action="append", default=[]); ap.add_argument("--extract-out", action="append", default=[])
+    ap.add_argument("--lists-dir", help="lists stored in the repository (world, base-installed, contents/): used when the lane cannot be read, compared with the lane when it can")
+    ap.add_argument("--fallback-tar", action="append", default=[], help="CAT/PN=URL-template ({ver}): the kernel tar that the package's ebuild repackages, used with the stored lists")
+    ap.add_argument("--write-lists", action="store_true", help="write the lists of this run into --lists-dir")
     a = ap.parse_args()
     arch, board = a.lane.split("-", 1)
     sources = os.environ.get("PKG_LANE_SOURCES", "").split() or ["https://binhost.errant.solutions/%s/%s" % (arch, board),
@@ -97,9 +131,10 @@ def main():
             reasons.append("%s: the lane is for CHOST %s, this image is %s" % (s, hdr.get("CHOST"), a.chost)); continue
         idx, base = (hdr, ents), s; break
     if idx is None:
-        die("the lane %s cannot be read (%s). An image built without the lane's packages would ship the package updater with no world list, "
-            "so it would never update anything. Reachability: https://binhost.errant.solutions/%s/%s/Packages and the GitHub mirror release %s. "
-            "Nothing was built." % (a.lane, "; ".join(reasons), arch, board, a.lane))
+        msg = ("the lane %s cannot be read (%s). Reachability: https://binhost.errant.solutions/%s/%s/Packages and the GitHub mirror release %s."
+               % (a.lane, "; ".join(reasons), arch, board, a.lane))
+        if a.lists_dir and os.path.exists(os.path.join(a.lists_dir, "base-installed")): return fallback(a, msg, home)
+        die(msg + " An image built without the lane's packages would ship the package updater with no world list, so it would never update anything. Nothing was built.")
     hdr, ents = idx
     best = {}
     for e in ents:
@@ -162,6 +197,17 @@ def main():
     open(os.path.join(root, "etc/patronus/pkg/world"), "w").write("\n".join(sorted(world_out)) + "\n")
     open(os.path.join(root, "usr/share/patronus/pkg/base-installed"), "w").write("\n".join(sorted(base_installed)) + "\n")
     print("pkg-lane: world list (%d packages) and base list written" % len(world_out))
+    if a.lists_dir:
+        new = {"world": "\n".join(sorted(world_out)) + "\n", "base-installed": "\n".join(sorted(base_installed)) + "\n"}
+        if a.write_lists:
+            os.makedirs(a.lists_dir, exist_ok=True)
+            for k, v in new.items(): open(os.path.join(a.lists_dir, k), "w").write(v)
+            shutil.copytree(os.path.join(root, "usr/share/patronus/pkg/contents"), os.path.join(a.lists_dir, "contents"), dirs_exist_ok=True)
+            print("pkg-lane: stored lists in %s updated" % a.lists_dir)
+        else:
+            for k, v in new.items():
+                f = os.path.join(a.lists_dir, k)
+                if not os.path.exists(f) or open(f).read() != v: print("pkg-lane: NOTE: the stored list %s differs from the lane: commit the lists written by `--write-lists` (%s)" % (k, f))
 
 
 main()

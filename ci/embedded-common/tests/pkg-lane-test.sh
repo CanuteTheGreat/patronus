@@ -48,4 +48,17 @@ python3 "$D/tests/mkrepo.py" "$W/lane-nodep" --gnupg "$W/gpg-bh" --key "$FPR" --
 SRC="file://$W/lane-nodep"; out=$(WORLD=net-wireless/hostapd run); [ $? != 0 ] && has "a dependency the lane does not carry: refused" "$out" "does not carry" || no "missing dependency accepted"
 # the first source down, the second one used
 SRC="file://$W/nowhere file://$W/lane"; rm -rf "$W/root"; mkdir -p "$W/root"; out=$(run --extract-out usr/share/patronus/kernel/ax1800.fit="$W/o2"); [ $? = 0 ] && ok "first source down: the second is used" || no "fallback failed: $out"
+# stored lists: written from the lane, used when the lane does not answer (with the stored kernel tar), and said so
+SRC="file://$W/lane"; rm -rf "$W/root" "$W/lists"; mkdir -p "$W/root"
+out=$(run --lists-dir "$W/lists" --write-lists --extract-out usr/share/patronus/kernel/ax1800.fit="$W/o3"); [ $? = 0 ] && [ -s "$W/lists/world" ] && [ -s "$W/lists/contents/net-wireless/hostapd" ] && ok "--write-lists stores world, base list and contents" || no "write-lists: $out"
+mkdir -p "$W/kt/usr/share/patronus/kernel" "$W/kt/lib/modules/6.12.123"; printf FITBYTES > "$W/kt/usr/share/patronus/kernel/ax1800.fit"; echo x > "$W/kt/lib/modules/6.12.123/modules.dep"
+tar cJf "$W/kt.tar.xz" -C "$W/kt" .
+SRC="file://$W/nowhere"; rm -rf "$W/root" "$W/o4"; mkdir -p "$W/root"
+out=$(run --lists-dir "$W/lists" --fallback-tar "sys-kernel/patronus-kernel-ax1800=file://$W/kt.tar.xz" --extract-out usr/share/patronus/kernel/ax1800.fit="$W/o4"); rc=$?
+[ $rc = 0 ] && ok "lane unreachable: the stored lists are used" || no "fallback failed: $out"
+has "the fallback says so in the log" "$out" "LISTS STORED IN THE REPOSITORY"
+[ "$(cat "$W/o4" 2>/dev/null)" = FITBYTES ] && [ -f "$W/root/lib/modules/6.12.123/modules.dep" ] && ok "kernel file and modules come from the stored kernel tar" || no "fallback kernel"
+[ -s "$W/root/etc/patronus/pkg/world" ] && grep -q hostapd "$W/root/usr/share/patronus/pkg/base-installed" && ok "world and base list are the stored ones" || no "fallback lists"
+has "the image records the source of its lists" "$(cat "$W/root/usr/share/patronus/pkg/lane-source" 2>/dev/null)" "stored lists of the repository"
+rm -rf "$W/root" "$W/lists-none"; mkdir -p "$W/root"; out=$(run --lists-dir "$W/lists-none"); [ $? != 0 ] && has "no stored lists and no lane: refused" "$out" "Nothing was built" || no "no lists accepted"
 echo "pkg-lane-test: $pass passed, $failn failed"; [ "$failn" = 0 ]

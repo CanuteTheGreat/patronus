@@ -43,7 +43,8 @@ ln -sf patronus-cli "$R/usr/bin/patronus-web"          # multi-call build
 # Kernel + modules + the packages the updater keeps current come from the board's binhost lane (arm64-ax1800), not from files this script
 # picks itself: pkg-lane.py takes the signed lane (home binhost first, GitHub mirror second, as the device does), unpacks the closure of
 # the world list into the root and writes /etc/patronus/pkg/world, base-installed and contents/, so a fresh image and the lane agree on versions and
-# ABI. The FIT kernel goes to the kernel volume of the sysupgrade tar (not into the root squashfs). If the lane cannot be reached the build STOPS.
+# ABI. The FIT kernel goes to the kernel volume of the sysupgrade tar (not into the root squashfs). If the lane cannot be reached the build does NOT stop: it uses the lists stored in the repository (lane-lists/) and the kernel tar of the stored kernel version, and says so
+# (log line "LISTS STORED IN THE REPOSITORY", usr/share/patronus/pkg/lane-source in the image). Without stored lists it stops.
 # The OpenWrt Wi-Fi firmware and board data stay in the base (they are not packages; a unit's calibration data is made on the device).
 REPO=$(cd "$HERE/../../.." && pwd)
 S=$STOCK_ROOT
@@ -51,7 +52,11 @@ cp -a "$S/lib/firmware" "$R/lib/"
 FIT=$(mktemp "${TMPDIR:-/tmp}/ax1800-fit.XXXXXX")
 python3 -I "$HERE/../../embedded-common/pkg-lane.py" install --root "$R" --lane arm64-ax1800 --chost aarch64-unknown-linux-musl --key "$REPO/keys/ctg-binhost.asc" \
   --world "sys-kernel/patronus-kernel-ax1800 net-wireless/hostapd" --cache "${LANE_CACHE:-$OUT_DIR/.lane-cache}" \
+  --lists-dir "$HERE/lane-lists" --fallback-tar "sys-kernel/patronus-kernel-ax1800=https://git.canutethegreat.com/api/packages/CanuteTheGreat/generic/patronus-kernel-ax1800/{ver}/patronus-kernel-ax1800-{ver}.tar.xz" \
   --extract-out "usr/share/patronus/kernel/ax1800.fit=$FIT" || { echo "assemble.sh: the lane arm64-ax1800 could not be used: no image without it"; exit 1; }
+# the program itself is a package of the lane too (docs 14.8): this image carries the binary of this build as net-firewall/patronus <version>; the lane gets the same file from the gated build
+. "$REPO/ci/buildinfo.sh"   # PATRONUS_BUILD_EPOCH = commit time: the package version is the version of the payload built from this source
+if PV=$(bash "$HERE/../../embedded-common/router-payload.sh" version 2>/dev/null); then bash "$HERE/../../embedded-common/router-payload.sh" lists "$R" "$PV"; else echo "assemble.sh: NOTE: no commit time for this source: the program is not recorded as a package (no update of it through the lane)"; fi
 KV=$(ls "$R/lib/modules"); [ -n "$KV" ] || { echo "assemble.sh: the lane's kernel package has no modules"; exit 1; }
 mkdir -p "$R/etc/modules.d"; cp -a "$R"/usr/share/patronus/kernel/modules.d/. "$R/etc/modules.d/"
 [ ! -d "$R/usr/share/patronus/kernel/modules-boot.d" ] || { mkdir -p "$R/etc/modules-boot.d"; cp -a "$R"/usr/share/patronus/kernel/modules-boot.d/. "$R/etc/modules-boot.d/"; }
