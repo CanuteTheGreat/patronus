@@ -15,6 +15,9 @@ cleanup() {
   trap - EXIT
   # the evidence first (the box may still be there after a stall kill)
   ev=${POWERCUT_EVIDENCE:-$PWD/powercut-evidence}; mkdir -p "$ev"
+  # what the box printed (run 70435: 30 silent minutes in the job log and an exit 1; the container's own log is the second copy)
+  docker logs "$box" > "$ev/box.log" 2>&1 || true
+  echo "::group::box output, last 120 lines"; tail -n 120 "$ev/box.log"; echo "::endgroup::"
   docker cp "$box:/w/out/." "$ev/" >/dev/null 2>&1 || true
   find "$ev" -type f \( -name '*.raw' -o -name '*.qcow2' -o -name '*.img' -o -name '*.fd' -o -size +20M \) -delete 2>/dev/null || true
   docker rm -f -v "$box" "$stage" >/dev/null 2>&1 || true

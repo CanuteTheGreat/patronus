@@ -46,7 +46,7 @@ jobs:
         run: |
           cd powercut-evidence 2>/dev/null || { echo "no evidence"; exit 0; }
           for f in */campaign/summary.json */scenarios/scenario-*.json; do [ -f "$f" ] && { echo "== $f"; head -c 2500 "$f"; echo; }; done
-          for f in */install.log; do [ -f "$f" ] && { echo "== tail $f"; tail -n 30 "$f"; }; done
+          for f in */install.log */*.log; do [ -f "$f" ] && { echo "== tail $f"; tail -n 15 "$f"; }; done 2>/dev/null | head -400
           true
       - name: Job stall guard report
         if: always()
