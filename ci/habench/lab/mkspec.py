@@ -39,6 +39,13 @@ if kind == "spec":
         "ha": {"enabled": True, "priority": 150 if m == "a" else 100, "preempt": False, "peer": own[other], "sync": True,
                "sync_interface": syn, "sync_peer": sync_ip[other].split("/")[0]},
     }
+    if E.get("HA_SETTINGS") == "1":
+        # the settings-page lab: member a is a lone owner of the shared identity (HA v2, no peer yet); member b is a plain router
+        # that the pairing on the settings page turns into the standby (it gets the shared addresses and the HA settings from the pairing)
+        if m == "a":
+            spec["ha"] = {"enabled": True, "priority": 150, "preempt": False, "sync": False}
+        else:
+            spec.pop("ha"); spec.pop("vips")
     if V1:
         spec["interfaces"][2]["mac"] = E["SHARED_WAN_MAC"]   # the old failover clones it by hook; v2 (>= s11) puts it on the owner's port itself
         spec["ha"]["standby"] = "vrrp"
@@ -79,6 +86,18 @@ if ! grep -q '^nameserver' /etc/resolv.conf 2>/dev/null; then
 fi
 true""")
 else:
+    if E.get("HA_SETTINGS") == "1":
+        kv = {"ha.v2": "true"} if m == "a" else {}
+        for k, v in kv.items():
+            print("INSERT OR REPLACE INTO lan_settings (key, value, updated_at) VALUES ('%s', '%s', strftime('%%s','now'));" % (k, v))
+        lp = E["GW_VIP4"].rsplit(".", 1)[0]
+        if m == "a":
+            print("INSERT OR REPLACE INTO dhcp_pools (interface, enabled, range_start, range_end, lease_time, gateway, dns_servers, description, updated_at) "
+                  "VALUES ('%s', 1, '%s.120', '%s.199', 3600, '%s', '%s', 'habench lab', strftime('%%s','now'));" % (E["LAN_DEV"], lp, lp, E["GW_VIP4"], E["GW_VIP4"]))
+        # lab only: no 30 minute soak of the updated standby before the hand-off (the unit tests and the product default keep 30)
+        for k, v in (("update.ha_soak_min", "0"), ("update.track", "daily")):   # the lab mirrors offer _p builds (daily track); the owner's page never changes the track
+            print("INSERT OR REPLACE INTO system_config (key, value, updated_at) VALUES ('%s', '%s', strftime('%%s','now'));" % (k, v))
+        sys.exit(0)
     kv = {"ha.v2": "true", "ha.gate": "true", "ha.gate.shared_mac": E["SHARED_WAN_MAC"], "ha.gate.peer_node": E["MEMBER_NAME_" + other.upper()],
           "ha.gate.secret": E["PAIR_SECRET"], "ha.gate.sync_local": sync_ip[m].split("/")[0] + ":7001", "ha.gate.sync_peer": sync_ip[other].split("/")[0] + ":7001"}   # ip:port: the gate binds the value as a socket address
     if E.get("ADVERT_MS"):

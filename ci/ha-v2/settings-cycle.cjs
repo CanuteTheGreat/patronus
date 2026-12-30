@@ -23,6 +23,8 @@ function identity() {
     const routers = ['-4', '-6'].map(f => {
         const route = ip(f, 'route', 'show', 'default')[0];
         assert.ok(route?.gateway, 'client lost its default route');
+        // the entry of an idle client expires: one probe makes the kernel (re)learn the gateway's link-layer address, as any traffic of the client does
+        execFileSync('ping', [f, '-c1', '-W1', route.gateway + (f === '-6' ? '%' + route.dev : '')], { stdio: 'ignore' });
         const neigh = ip(f, 'neigh', 'show', 'to', route.gateway, 'dev', route.dev)[0];
         assert.ok(neigh?.lladdr, 'gateway neighbour missing');
         return [route.gateway, neigh.lladdr];
@@ -44,7 +46,7 @@ async function login(browser, host) {
 }
 async function read(page, path) {
     const r = await page.request.get(new URL('/api/ha' + path, page.url()).href).catch(() => null);
-    if (!r || r.status() >= 500) return null;
+    if (!r || r.status() >= 500 || r.status() === 404) return null;   // 404: the node has not published an update mark yet
     assert.ok(r.ok(), path + ' HTTP ' + r.status());
     return r.json();
 }

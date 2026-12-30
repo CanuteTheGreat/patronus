@@ -99,9 +99,9 @@ link_op(){ local op=$1 m=$2 l=$3 t; t=$(tap_of $m $l); local tbl=hb_cut_${m}_$l
   if [[ $op = down ]]; then ns nft delete table bridge $tbl 2>/dev/null
     ns nft -f - <<N
 table bridge $tbl {
-	chain fwd { type filter hook forward priority -310; policy accept; iifname "$t" drop; oifname "$t" drop; }
-	chain inp { type filter hook input priority -310; policy accept; iifname "$t" drop; }
-	chain out { type filter hook output priority -310; policy accept; oifname "$t" drop; }
+	chain cfwd { type filter hook forward priority -310; policy accept; iifname "$t" drop; oifname "$t" drop; }
+	chain cinp { type filter hook input priority -310; policy accept; iifname "$t" drop; }
+	chain cout { type filter hook output priority -310; policy accept; oifname "$t" drop; }
 }
 N
   else ns nft delete table bridge $tbl 2>/dev/null; true; fi; }
@@ -143,7 +143,7 @@ ha_op(){ case $1 in
   esac; }
 pair_secrets(){ [[ -s $RUN/pair.secret ]] || { head -c 48 /dev/urandom | base64 | tr -d '/+=\n' | head -c 40 >"$RUN/pair.secret"; head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | head -c 8 >"$RUN/vrrp.pass"; }; }
 member_env(){ # the lab.env facts mkspec.py needs, exported
-  export LANP LAN_DEV WAN_DEV SYNC_DEV ALPHA_LAN_IP BRAVO_LAN_IP SYNC_ALPHA SYNC_BRAVO GW_VIP4 GW_VIP6 WAN_DUID WAN_IAID SHARED_WAN_MAC MEMBER_NAME_A MEMBER_NAME_B ADVERT_MS ALPHA_LAN_MAC BRAVO_LAN_MAC
+  export LANP LAN_DEV WAN_DEV SYNC_DEV ALPHA_LAN_IP BRAVO_LAN_IP SYNC_ALPHA SYNC_BRAVO GW_VIP4 GW_VIP6 WAN_DUID WAN_IAID SHARED_WAN_MAC MEMBER_NAME_A MEMBER_NAME_B ADVERT_MS ALPHA_LAN_MAC BRAVO_LAN_MAC HA_SETTINGS
   PAIR_SECRET=$(cat "$RUN/pair.secret"); export PAIR_SECRET; }
 # prep_member a|b: a fresh member answers at the image's own LAN address; give it its lab name and configuration (typed store functions + the ha.v2 settings),
 # apply detached (the apply moves the LAN address), then follow it to its new address.
@@ -160,7 +160,7 @@ prep_member(){ local x=$1 n; n=MEMBER_NAME_${x^^}; pair_secrets; member_env
     python3 "$L/mkspec.py" v1wanup $x | "${first[@]}" 'install -m 0700 /dev/stdin /etc/patronus/ha-wan-up.sh' || return 1
     python3 "$L/mkspec.py" v1wandown $x | "${first[@]}" 'install -m 0700 /dev/stdin /etc/patronus/ha-wan-down.sh' || return 1
   else
-    python3 "$L/mkspec.py" sql $x | "${first[@]}" 'cat >/root/ha-v2.sql && chmod 600 /root/ha-v2.sql' || return 1; sqlcmd='sqlite3 /var/lib/patronus/config.db </root/ha-v2.sql'
+    python3 "$L/mkspec.py" sql $x | "${first[@]}" 'cat >/root/ha-v2.sql && chmod 600 /root/ha-v2.sql' || return 1; sqlcmd='sqlite3 -cmd ".timeout 60000" /var/lib/patronus/config.db </root/ha-v2.sql'
   fi
   "${first[@]}" "echo ${!n} >/etc/hostname; hostname ${!n}; patronus ha-sync configure --spec /root/ha-spec.json --password-stdin && $sqlcmd" <"$RUN/vrrp.pass" || { echo "member $x: configure failed"; return 1; }
   "${first[@]}" 'setsid nohup sh -c "timeout 300 patronus apply >/var/log/patronus-ha-enable.log 2>&1" >/dev/null 2>&1 </dev/null &' || true
@@ -177,14 +177,36 @@ wait_ssh(){ local x=$1 t=${2:-180} e=$((SECONDS+${2:-180})); while ((SECONDS<e))
 update_op(){ local m=$1; msh $m 'qlist -Iv net-firewall/patronus | head -1; cat /usr/lib/patronus-release | grep -E "COMMIT|PACKAGE"'; }
 
 # ---- up / down -------------------------------------------------------------------------------------------------------------------------
-up(){ local noha=0 noclients=0 fresh=0 a
-  for a in "$@"; do case $a in --no-ha) noha=1;; --no-clients) noclients=1;; --fresh) fresh=1;; esac; done
+up(){ local noha=0 noclients=0 fresh=0 settings=0 a
+  for a in "$@"; do case $a in --no-ha) noha=1;; --no-clients) noclients=1;; --fresh) fresh=1;; --settings) settings=1;; esac; done
   echo "${HA_MODE:-v2}" >"$RUN/ha-mode"
   [[ -s $IMG/base.qcow2 ]] || { echo "no base image $IMG/base.qcow2: run mkbase.sh"; return 1; }
   ensure_tools || return 1
   ns_up || return 1; modem_start; far_up
   if [[ $fresh = 1 || ! -s $RUN/a.qcow2 || ! -s $RUN/b.qcow2 ]]; then vm_kill a; vm_kill b; mk_overlay a; mk_overlay b; fi
   pair_secrets
+  if [[ $settings = 1 ]]; then
+    # the settings-page lab (ci/ha-v2/settings-lab.sh): a is a lone owner of the shared identity, b a plain router; the PAIRING is done in the browser
+    export HA_SETTINGS=1; vm_start a; prep_member a || return 1
+    # the standby's internet cable is not plugged in before it is paired (the provider binds one device; a second one asking for a lease takes the first one's away).
+    # The harness plugs it in (`link up b wan`) when the pairing has installed the standby's WAN gate: settings-run.sh
+    link_op down b wan; vm_start b; prep_member b || return 1
+    modem_op resetleases; sleep 2; msh a "rc-service patronus-dhcpc.$WAN_DEV restart >/dev/null 2>&1; true" >/dev/null 2>&1
+    local e=$((SECONDS+240)); while ((SECONDS<e)); do [[ $(owner_now) = a ]] && break; sleep 3; done
+    ns ip netns exec client sh -c "ip route replace default via $GW_VIP4" 2>/dev/null
+    # the browser test has no shell on the routers: nothing from the client's port of the LAN bridge reaches an ssh port (the product's own anti-lockout rule keeps ssh open
+    # from the LAN for the owner, so the lab drops it in front of the members; the lab's own ssh comes from the workstation stand-in, not through this port)
+    ns nft delete table bridge hs_nossh 2>/dev/null
+    ns nft -f - <<N
+table bridge hs_nossh {
+	chain nossh { type filter hook forward priority -320; policy accept;
+		iifname "cl1" ip protocol tcp tcp dport { 22, 2222 } drop
+		iifname "cl1" ip6 nexthdr tcp tcp dport { 22, 2222 } drop
+	}
+}
+N
+    echo "owner=$(owner_now)"; return 0
+  fi
   if [[ $noha = 1 ]]; then vm_start a; vm_start b; for m in a b; do wait_ssh $m 240 || { echo "member $m did not boot"; return 1; }; done; return 0; fi
   # one member at a time: a fresh member answers at the image's own LAN address until prep_member has moved it
   vm_start a; prep_member a || return 1
@@ -199,8 +221,20 @@ up(){ local noha=0 noclients=0 fresh=0 a
   msh a "rc-service patronus-dhcpc.$WAN_DEV restart >/dev/null 2>&1; true" >/dev/null 2>&1
   say "waiting for v4 and v6 internet through the pair"; local e0=$((SECONDS+240)); while ((SECONDS<e0)); do ns ip netns exec client sh -c 'ping -c1 -W2 1.1.1.1 >/dev/null 2>&1 && ping -6 -c1 -W2 2606:4700:4700::1111 >/dev/null 2>&1' && break; sleep 3; done
   echo "owner=$(owner_now)"; }
-down(){ "$L/clients.sh" down 2>/dev/null; owner_stop 2>/dev/null; vm_kill a; vm_kill b; modem_stop; ns_alive && ns bash "$L/far.sh" "$W" down 2>/dev/null; ns_killall; echo down; }
+down(){ mirror_op stop 2>/dev/null; "$L/clients.sh" down 2>/dev/null; owner_stop 2>/dev/null; vm_kill a; vm_kill b; modem_stop; ns_alive && ns bash "$L/far.sh" "$W" down 2>/dev/null; ns_killall; echo down; }
 reset(){ vm_kill a; vm_kill b; mk_overlay a; mk_overlay b; rm -f "$RUN/pair.secret" "$RUN/vrrp.pass"; echo "overlays reset (members stopped)"; }
+
+# ---- mirrors of the settings-page lab: the overlay (git://WS_IP/overlay.git) and the binhost (http://WS_IP:8080/binhost) the members update from ($W/mirror, made by ci/ha-v2/settings-base.sh)
+mirror_op(){ local k
+  case ${1:-} in
+   start) mirror_op stop; [[ -d $W/mirror/overlay-good.git ]] || { echo "no $W/mirror (run ci/ha-v2/settings-base.sh)"; return 1; }
+     ln -sfn overlay-good.git "$W/mirror/overlay.git"
+     ns bash -c "setsid nohup git daemon --export-all --reuseaddr --base-path=$W/mirror --listen=$WS_IP --port=9418 $W/mirror >$RUN/gitd.log 2>&1 </dev/null & echo \$! >$RUN/gitd.pid
+       setsid nohup python3 -m http.server 8080 --bind $WS_IP --directory $W/mirror >$RUN/httpd.log 2>&1 </dev/null & echo \$! >$RUN/httpd.pid"; sleep 1;;
+   stop) for k in gitd httpd; do [[ -s $RUN/$k.pid ]] && ns kill "$(cat "$RUN/$k.pid")" 2>/dev/null; rm -f "$RUN/$k.pid"; done; true;;
+   use) [[ ${2:-} = good || ${2:-} = bad ]] || { echo "mirror use good|bad"; return 2; }; ln -sfn "overlay-$2.git" "$W/mirror/overlay.git";;
+   *) echo "mirror start|stop|use good|bad"; return 2;;
+  esac; }
 
 # ---- owner tap, capture ------------------------------------------------------------------------------------------------------------------
 owner_start(){ local d=$1; mkdir -p "$d"; owner_stop
@@ -290,6 +324,7 @@ case $op in
  sshto) sshto "$@";;
  ssh) x=$1; shift; msh "$x" "$@";;
  initfix) x=$1; tar -C "$L/initfix" -cf - . | msh "$x" 'd=$(mktemp -d); tar -C $d -xf -; install -m755 $d/keepalived.init /etc/init.d/keepalived; install -m644 $d/keepalived.conf.d /etc/conf.d/keepalived; install -m755 $d/conntrackd.init /etc/init.d/conntrackd; install -m644 $d/conntrackd.conf.d /etc/conf.d/conntrackd; rm -rf $d';;
+ mirror) mirror_op "$@";;
  cap) cap_op "$@";;
  probe) probe_op "$@";;
  load) load_op;;
