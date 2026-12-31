@@ -1171,6 +1171,7 @@ complete -c patronus -n '__fish_seen_subcommand_from ha' -s h
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync' -a 'status' -d 'Show settings, last push and receive, standby mode'
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync' -a 'accept' -d 'Accept configuration pushed by the peer on or off'
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync' -a 'maintenance' -d 'Hand over to the peer for planned work'
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync' -a 'retire-v1' -d 'Retire what the old failover (v1) left on this member'
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync' -a 'gate-beat' -d 'Show or set the WAN gate beat, 20-100 ms'
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync' -a 'standby' -d 'Set the standby mode: passive, vrrp or off'
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync' -a 'make-key' -d 'Make an API key for the peer (shown once)'
@@ -1192,6 +1193,9 @@ complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcomm
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync; and __fish_seen_subcommand_from maintenance' -l db
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync; and __fish_seen_subcommand_from maintenance' -l help
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync; and __fish_seen_subcommand_from maintenance' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync; and __fish_seen_subcommand_from retire-v1' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync; and __fish_seen_subcommand_from retire-v1' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync; and __fish_seen_subcommand_from retire-v1' -s h
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync; and __fish_seen_subcommand_from gate-beat' -l db
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync; and __fish_seen_subcommand_from gate-beat' -l help
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync; and __fish_seen_subcommand_from gate-beat' -s h
@@ -1438,6 +1442,7 @@ complete -c patronus -n '__fish_seen_subcommand_from ha-identity; and __fish_see
 complete -c patronus -n '__fish_seen_subcommand_from ha-sync' -a 'status' -d 'Show settings, last push and receive, standby mode'
 complete -c patronus -n '__fish_seen_subcommand_from ha-sync' -a 'accept' -d 'Accept configuration pushed by the peer on or off'
 complete -c patronus -n '__fish_seen_subcommand_from ha-sync' -a 'maintenance' -d 'Hand over to the peer for planned work'
+complete -c patronus -n '__fish_seen_subcommand_from ha-sync' -a 'retire-v1' -d 'Retire what the old failover (v1) left on this member'
 complete -c patronus -n '__fish_seen_subcommand_from ha-sync' -a 'gate-beat' -d 'Show or set the WAN gate beat, 20-100 ms'
 complete -c patronus -n '__fish_seen_subcommand_from ha-sync' -a 'standby' -d 'Set the standby mode: passive, vrrp or off'
 complete -c patronus -n '__fish_seen_subcommand_from ha-sync' -a 'make-key' -d 'Make an API key for the peer (shown once)'
@@ -1459,6 +1464,9 @@ complete -c patronus -n '__fish_seen_subcommand_from ha-sync; and __fish_seen_su
 complete -c patronus -n '__fish_seen_subcommand_from ha-sync; and __fish_seen_subcommand_from maintenance' -l db
 complete -c patronus -n '__fish_seen_subcommand_from ha-sync; and __fish_seen_subcommand_from maintenance' -l help
 complete -c patronus -n '__fish_seen_subcommand_from ha-sync; and __fish_seen_subcommand_from maintenance' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ha-sync; and __fish_seen_subcommand_from retire-v1' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ha-sync; and __fish_seen_subcommand_from retire-v1' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ha-sync; and __fish_seen_subcommand_from retire-v1' -s h
 complete -c patronus -n '__fish_seen_subcommand_from ha-sync; and __fish_seen_subcommand_from gate-beat' -l db
 complete -c patronus -n '__fish_seen_subcommand_from ha-sync; and __fish_seen_subcommand_from gate-beat' -l help
 complete -c patronus -n '__fish_seen_subcommand_from ha-sync; and __fish_seen_subcommand_from gate-beat' -s h
