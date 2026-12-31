@@ -24,6 +24,10 @@ pub const RADVD_BIN: &str = "/usr/sbin/radvd";
 pub const RADVD_CONFD: &str = "/etc/conf.d/radvd";
 
 pub const MODES: &[&str] = &["slaac", "stateless", "managed", "assisted"];
+/// Defaults of a new router advertisement (the page form, the API and `patronus dhcp ra add` start from these).
+pub const DEFAULT_MODE: &str = "slaac";
+pub const DEFAULT_MIN_INTERVAL: u32 = 200;
+pub const DEFAULT_MAX_INTERVAL: u32 = 600;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RaConfig {
@@ -69,7 +73,7 @@ impl RaInput {
             .as_deref()
             .map(str::trim)
             .filter(|m| !m.is_empty())
-            .unwrap_or("slaac")
+            .unwrap_or(DEFAULT_MODE)
             .to_ascii_lowercase();
         if !MODES.contains(&mode.as_str()) {
             return Err(invalid(format!(
@@ -99,8 +103,8 @@ impl RaInput {
                 "RDNSS: router advertisements carry IPv6 DNS servers only",
             ));
         }
-        let min_interval = self.min_interval.unwrap_or(200);
-        let max_interval = self.max_interval.unwrap_or(600);
+        let min_interval = self.min_interval.unwrap_or(DEFAULT_MIN_INTERVAL);
+        let max_interval = self.max_interval.unwrap_or(DEFAULT_MAX_INTERVAL);
         // RFC 4861 6.2.1; widened so a huge `min_interval` from the API
         // cannot wrap `* 4` (u32) past the 0.75 x max bound.
         if !(4..=1800).contains(&max_interval)
@@ -122,6 +126,22 @@ impl RaInput {
             max_interval,
             description: lan::check_description(self.description.as_deref())?,
         })
+    }
+}
+
+impl RaConfig {
+    /// The input that would save exactly this config (the edit commands change single fields of it).
+    pub fn to_input(&self) -> RaInput {
+        RaInput {
+            interface: self.interface.clone(),
+            enabled: self.enabled,
+            mode: Some(self.mode.clone()),
+            prefix: self.prefix.clone(),
+            dns_servers: lan::join_ips(&self.dns_servers),
+            min_interval: Some(self.min_interval),
+            max_interval: Some(self.max_interval),
+            description: self.description.clone(),
+        }
     }
 }
 
