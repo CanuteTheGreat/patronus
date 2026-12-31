@@ -88,7 +88,7 @@ them by field name (`--lease-time` is `lease_time`). A difference is red: decide
 does and correct the other side. A placeholder is a hint, not a default; a name that two forms of one page fill
 with different values is not compared; a default only mentioned in an option's help sentence is not a parser
 default. `--write` regenerates `surface/DEFAULTS` (feature, command, option, both defaults, page file) so a
-reviewer sees what was compared; the check is red when the list is out of date. Forms that build their fields in
+reviewer sees what was compared; a list that is out of date is only a note (so two branches that each add a default merge green), every difference is red. Forms that build their fields in
 script (not as `name=` tags) are not seen: the scan only covers what it can read.
 
 ## What the scan cannot see

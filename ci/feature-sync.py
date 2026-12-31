@@ -426,8 +426,7 @@ def main(argv=None):
     rows = compare_defaults(feats)
     errors += default_errors(rows)
     want = defaults_text(rows)
-    if not DEFAULTS_FILE.exists() or DEFAULTS_FILE.read_text() != want:
-        errors.append("surface/DEFAULTS is out of date: a form or a command default appeared or went away (run ci/feature-sync.py --write)")
+    defaults_stale = not DEFAULTS_FILE.exists() or DEFAULTS_FILE.read_text() != want  # a note, not an error: two branches that each add a default must merge green
     ceiling = core.read_ratchet(SURFACE / "RATCHET") if (SURFACE / "RATCHET").exists() else {}
     r_err, lower = core.judge_ratchet(c, ceiling)
     errors += r_err
@@ -438,6 +437,8 @@ def main(argv=None):
         + f"; open gaps P1 {c['P1']} P2 {c['P2']} P3 {c['P3']}"
         + f"; {len(rows)} form defaults compared with the commands"
     )
+    if defaults_stale and not errors:
+        print("note: surface/DEFAULTS does not list the compared defaults as they are now: ci/feature-sync.py --write (the differences themselves are checked either way)")
     if lower and not errors:
         print("note: fewer open gaps than surface/RATCHET allows, lower it: ci/feature-sync.py --ratchet")
     for e in errors[:60]:
