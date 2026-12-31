@@ -267,6 +267,12 @@ class Bench:
         except Exception as e:  # noqa: BLE001  evidence only: never decides a fault
             log(f'probe {what}: {e!r}')
 
+    def capture(self, tag, fd):
+        try:
+            self.lab.run('capture', tag, fd, timeout=90)
+        except Exception as e:  # noqa: BLE001  evidence only: never decides a fault
+            log(f'capture {tag}: {e!r}')
+
     def one_fault(self, f):
         i = f['idx']
         fd = os.path.join(self.out, 'faults', f'{i:04d}')
@@ -288,6 +294,7 @@ class Bench:
             raise StartStateBad(i, bad)
         self.wait_quiet_roles()
         pre = self.snapshot()
+        self.capture('pre', fd)  # invalid-drop counters, conntrack -S / entries, role logs of both members, client routes / neighbours / retransmits
         l0 = self.load_sample()
         self.probe('start', fd)  # members: the gate's owner set every 100 ms + a capture of the shared MAC's frames, for 90 s
         t0 = now()
@@ -298,6 +305,7 @@ class Bench:
         except Exception as e:  # noqa: BLE001
             tgt, err = None, repr(e)
         t_end = now()
+        self.capture('thaw', fd)  # right after the injector returned (the pause fault: after the resume)
         mid_views = self.mid or self.snapshot()
         rec_s = self.wait_green(RECOVER_S)
         recovered = rec_s is not None
@@ -305,6 +313,7 @@ class Bench:
         time.sleep(3)
         time.sleep(max(0.0, 62 - (now() - t0)))  # the probe window is 60 s after the fault
         self.probe('fetch', fd)
+        self.capture('end', fd)
         l1 = self.load_sample()
         pause_rule = f['fault'] == J.PAUSE_FAULT and getattr(self.a, 'pause_conn_steal', None)  # fault 17 only: see judge.pause_steal_rule
         void, void_why, load_n = self.load_verdict(l0, l1, max(1.0, now() - t0), getattr(self.a, 'max_psi', 10.0),

@@ -67,5 +67,17 @@ class PauseRule(unittest.TestCase):
         self.assertFalse(J.pause_proof(loud + quiet + [self.rec(1.0), self.rec(7.0, ['tcp_lost'])])['proof'])
 
 
+class Captures(unittest.TestCase):
+    def test_every_fault_captures_pre_thaw_end_and_the_lab_op_is_valid_shell(self):
+        import subprocess, re
+        src = open(os.path.join(os.path.dirname(__file__), '..', 'bench.py')).read()
+        self.assertEqual(sorted(re.findall(r"self\.capture\('(\w+)', fd\)", src)), ['end', 'pre', 'thaw'])
+        lab = os.path.join(os.path.dirname(__file__), '..', 'lab', 'labctl.sh')
+        self.assertEqual(subprocess.run(['bash', '-n', lab]).returncode, 0)
+        text = open(lab).read()
+        self.assertIn('ct state invalid', text)
+        self.assertIn('conntrack -S', text)
+
+
 if __name__ == '__main__':
     unittest.main()

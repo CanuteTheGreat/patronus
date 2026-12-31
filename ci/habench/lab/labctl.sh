@@ -218,6 +218,18 @@ probe_op(){ # probe start|fetch DIR : both members sample the gate's owner set e
      msh $m 'echo now $(date +%s.%N); echo boot $(uptime -s); echo uptime_s $(cut -d. -f1 /proc/uptime); rc-status -a 2>&1 | grep -E "gate|keepalived|firewall|identity|dhcpc|ha-wan|started|stopped|crashed" | head -30; echo == gate.log; tail -60 /var/log/patronus/ha-gate.log 2>&1; echo == notify.log; tail -30 /run/patronus/ha-v2-notify.log 2>&1; echo == wan-watch.log; tail -20 /run/patronus/ha-wan-watch.log 2>&1; echo == boot-apply.log; tail -20 /var/log/patronus/boot-apply.log 2>&1; echo == tables; nft list tables 2>&1; echo == messages; tail -60 /var/log/messages 2>&1' > "$2/units-$m.txt" 2>&1; done;;
    *) echo "probe start|fetch DIR"; exit 2;;
   esac; }
+capture_op(){ # capture TAG DIR : the connection-table / invalid-drop / role evidence of BOTH members and the client side at one moment (TAG = pre | thaw | end).
+  # A counting rule in its own table (hbcount, after conntrack, before the product's filter chains) counts and logs (rate limited, "hbinv") the packets the product's
+  # `ct state invalid drop` sees: the product's rule has no counter. Evidence only; it never decides a fault.
+  local m c tag=$1 dir=$2; mkdir -p "$dir"
+  for m in a b; do ( msh $m "echo now \$(date +%s.%N); nft list table inet hbcount >/dev/null 2>&1 || nft -f - <<'E'
+table inet hbcount {
+ chain pre { type filter hook prerouting priority -190; policy accept; ct state invalid limit rate 50/second counter log prefix \"hbinv \" flags all comment \"hb-invalid-limited\"; ct state invalid counter comment \"hb-invalid\"; }
+}
+E
+echo == hbcount; nft list table inet hbcount 2>&1; echo == nft invalid rules; nft list ruleset 2>&1 | grep -n 'ct state invalid'; echo == conntrack -S; conntrack -S 2>&1; echo == stat; cat /proc/net/stat/nf_conntrack 2>&1; echo == conntrack -C; conntrack -C 2>&1; echo == tcp entries; conntrack -L -p tcp 2>&1; echo == conntrackd -s; conntrackd -s 2>&1; echo == conntrackd -s network; conntrackd -s network 2>&1; echo == resync.log; cat /run/patronus/ha-ct-resync.log 2>&1; echo == notify.log; tail -25 /run/patronus/ha-v2-notify.log 2>&1; echo == gate.log; tail -40 /var/log/patronus/ha-gate.log 2>&1; echo == messages keepalived/hbinv; grep -E 'Keepalived|VRRP|hbinv|conntrackd' /var/log/messages 2>&1 | tail -80" > "$dir/ct-$tag-$m.txt" 2>&1 ) & done
+  for c in cl_k cl_nd cl_nm cl_nmra; do ( "$L/clients.sh" exec $c sh -c "echo now \$(date +%s.%N); echo == route4; ip -4 route; echo == route6; ip -6 route; echo == neigh4; ip -4 neigh; echo == neigh6; ip -6 neigh; echo == ss; ss -tin 2>&1; echo == nstat; nstat -az TcpRetransSegs TcpExtTCPTimeouts TcpExtTCPLostRetransmit TcpAttemptFails TcpEstabResets 2>&1" > "$dir/client-$tag-$c.txt" 2>&1 ) & done
+  wait; }
 cap_op(){ # router advertisements and the modem side: control traffic only (RA/ND, DHCP, ARP, VRRP, gate beacons), never the probe bulk. Rotating files (200 MB x 40 per capture).
   local CTRL="arp or ether proto 0x88b5 or ip proto 112 or udp port 67 or udp port 68 or udp port 546 or udp port 547 or (icmp6 and ip6[40] != 128 and ip6[40] != 129)"
   case $1 in
@@ -292,6 +304,7 @@ case $op in
  initfix) x=$1; tar -C "$L/initfix" -cf - . | msh "$x" 'd=$(mktemp -d); tar -C $d -xf -; install -m755 $d/keepalived.init /etc/init.d/keepalived; install -m644 $d/keepalived.conf.d /etc/conf.d/keepalived; install -m755 $d/conntrackd.init /etc/init.d/conntrackd; install -m644 $d/conntrackd.conf.d /etc/conf.d/conntrackd; rm -rf $d';;
  cap) cap_op "$@";;
  probe) probe_op "$@";;
+ capture) capture_op "$@";;
  load) load_op;;
  *) sed -n 2,8p "$0"; exit 2;;
 esac
