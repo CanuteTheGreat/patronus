@@ -167,6 +167,17 @@ def main():
             print(("ok   " if ok else "FAIL ") + "8b the merged tree is green (no shared count file to fix)\n" + ("" if ok else r.stdout + r.stderr))
             if not ok:
                 failures.append("8b")
+        # 9 the page builds one URL for two routes: prefix + name + (cond ? '/off' : '/on')
+        d = fresh("9")
+        edit(d, ROUTES, lambda s: s.replace("/api/ap/uplink\tGET\n", "/api/ap/uplink\tGET\n/api/zzz/:name/off\tPOST\n/api/zzz/:name/on\tPOST\n"))
+        (d / "crates/patronus-web/ui2/js/zzz.js").write_text(
+            "N.save('x', '/api/zzz/' + encodeURIComponent(n) + (up ? '/off' : '/on'), 'POST', {});\n")
+        w = run(d, "--write", "--open", "post-api-zzz-by-on=P2", "--open", "post-api-zzz-by-off=P2")
+        ok = all('status = "page-only"' in (d / f"surface/post-api-zzz-by-{x}.toml").read_text() for x in ("on", "off")) if w.returncode == 0 else False
+        print(("ok   " if ok else "FAIL ") + "9 the page's (cond ? '/off' : '/on') URL is read as both routes\n" + ("" if ok else w.stdout + w.stderr))
+        if not ok:
+            failures.append("9")
+
     print("FAILED: " + ", ".join(failures) if failures else "all cases behave")
     return 1 if failures else 0
 
