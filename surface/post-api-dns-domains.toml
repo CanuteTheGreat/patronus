@@ -1,8 +1,7 @@
 feature = "post-api-dns-domains"
-text = ""
+text = "Send the questions for a domain to another server"
 api = ["POST /api/dns/domains"]
 page = ["templates/dns.html", "ui2/js/net-dns.js"]
-command = []
+command = ["dns domain add"]
 privilege = "services"
-status = "page-only"
-priority = "P2"
+status = "both"

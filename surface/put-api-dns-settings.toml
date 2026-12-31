@@ -1,8 +1,7 @@
 feature = "put-api-dns-settings"
-text = ""
+text = "Change the DNS settings"
 api = ["PUT /api/dns/settings"]
 page = ["templates/dns.html", "ui2/js/net-dns.js"]
-command = []
+command = ["dns set"]
 privilege = "services"
-status = "page-only"
-priority = "P2"
+status = "both"

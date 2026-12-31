@@ -1,8 +1,7 @@
 feature = "post-api-ddns-update"
-text = ""
+text = "Send the current address to every provider now"
 api = ["POST /api/ddns/update"]
 page = ["templates/dns.html", "ui2/js/net-dns.js"]
-command = []
+command = ["ddns update"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

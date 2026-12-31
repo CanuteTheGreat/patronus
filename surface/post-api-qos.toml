@@ -1,8 +1,7 @@
 feature = "post-api-qos"
-text = ""
+text = "Shape the traffic leaving a network"
 api = ["POST /api/qos"]
 page = ["templates/qos.html", "ui2/js/net-qos.js"]
-command = []
+command = ["qos add"]
 privilege = "qos"
-status = "page-only"
-priority = "P2"
+status = "both"

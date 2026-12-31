@@ -1,8 +1,7 @@
 feature = "get-api-ntp"
-text = ""
+text = "Show the time settings and whether the service runs"
 api = ["GET /api/ntp"]
 page = ["templates/ntp.html", "templates/setup.html", "ui2/js/net-ntp.js", "ui2/js/net-svc.js"]
-command = []
+command = ["ntp show"]
 privilege = "services"
-status = "page-only"
-priority = "P2"
+status = "both"

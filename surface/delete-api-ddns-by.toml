@@ -1,8 +1,7 @@
 feature = "delete-api-ddns-by"
-text = ""
+text = "Delete a dynamic DNS entry"
 api = ["DELETE /api/ddns/:id"]
 page = ["templates/dns.html", "ui2/js/net-dns.js"]
-command = []
+command = ["ddns delete"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

@@ -1,8 +1,7 @@
 feature = "put-api-qos-by"
-text = ""
+text = "Change a shaper"
 api = ["PUT /api/qos/:id"]
 page = ["ui2/js/net-qos.js"]
-command = []
+command = ["qos set"]
 privilege = "qos"
-status = "page-only"
-priority = "P2"
+status = "both"

@@ -1,8 +1,7 @@
 feature = "delete-api-dns-filter-log"
-text = ""
+text = "Delete the recorded questions"
 api = ["DELETE /api/dns-filter/log"]
 page = ["ui2/js/net-dns.js"]
-command = []
+command = ["dns filter log clear"]
 privilege = "system"
-status = "page-only"
-priority = "P3"
+status = "both"

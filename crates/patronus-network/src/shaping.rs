@@ -22,6 +22,8 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use std::sync::Arc;
 
+/// The shaping methods.
+pub const MODES: &[&str] = &["cake", "fq_codel", "limit"];
 pub const MIN_KBIT: u32 = 64;
 pub const MAX_KBIT: u32 = 100_000_000;
 const TRACK_FILE: &str = "/var/lib/patronus/qos-devices";
@@ -93,8 +95,8 @@ pub async fn save(store: &ConfigStore, id: Option<i64>, i: &ShaperInput) -> Resu
         return Err(invalid(format!("shaper: {interface} already has one")));
     }
     let mode = match (i.mode.as_deref(), &cur) {
-        (Some(m @ ("cake" | "fq_codel" | "limit")), _) => m.to_string(),
-        (Some(m), _) => return Err(invalid(format!("mode {m:?}: cake, fq_codel or limit"))),
+        (Some(m), _) if MODES.contains(&m) => m.to_string(),
+        (Some(m), _) => return Err(invalid(format!("mode {m:?}: {}", MODES.join(", ")))),
         (None, Some(c)) => c.mode.clone(),
         (None, None) => {
             return Err(invalid(

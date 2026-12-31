@@ -1,8 +1,7 @@
 feature = "get-api-dns"
-text = ""
+text = "Show the DNS settings, your own names and blocked names"
 api = ["GET /api/dns"]
 page = ["ui2/js/net-dns.js"]
-command = []
+command = ["dns show"]
 privilege = "services"
-status = "page-only"
-priority = "P2"
+status = "both"

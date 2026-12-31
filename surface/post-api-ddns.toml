@@ -1,8 +1,7 @@
 feature = "post-api-ddns"
-text = ""
+text = "Keep a public name up to date with this address"
 api = ["POST /api/ddns"]
 page = ["templates/dns.html", "ui2/js/net-dns.js"]
-command = []
+command = ["ddns add"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

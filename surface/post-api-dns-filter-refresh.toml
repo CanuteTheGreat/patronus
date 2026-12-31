@@ -1,8 +1,7 @@
 feature = "post-api-dns-filter-refresh"
-text = ""
+text = "Download the block lists now"
 api = ["POST /api/dns-filter/refresh"]
 page = ["ui2/js/net-dns.js"]
-command = []
+command = ["dns filter refresh"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

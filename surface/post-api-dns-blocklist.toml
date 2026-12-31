@@ -1,8 +1,7 @@
 feature = "post-api-dns-blocklist"
-text = ""
+text = "Never answer a name"
 api = ["POST /api/dns/blocklist"]
 page = ["templates/dns.html", "templates/dns_filter.html", "ui2/js/net-dns.js"]
-command = []
+command = ["dns block add"]
 privilege = "services"
-status = "page-only"
-priority = "P2"
+status = "both"

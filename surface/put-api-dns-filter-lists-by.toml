@@ -1,8 +1,7 @@
 feature = "put-api-dns-filter-lists-by"
-text = ""
+text = "Change a block list"
 api = ["PUT /api/dns-filter/lists/:id"]
 page = ["ui2/js/net-dns.js"]
-command = []
+command = ["dns filter list set"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

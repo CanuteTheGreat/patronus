@@ -1,8 +1,7 @@
 feature = "get-api-ddns"
-text = ""
+text = "List the dynamic DNS entries and their last result"
 api = ["GET /api/ddns"]
 page = ["templates/dns.html", "ui2/js/net-dns.js"]
-command = []
+command = ["ddns list"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

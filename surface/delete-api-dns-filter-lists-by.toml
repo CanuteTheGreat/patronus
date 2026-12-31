@@ -1,8 +1,7 @@
 feature = "delete-api-dns-filter-lists-by"
-text = ""
+text = "Unsubscribe from a block list"
 api = ["DELETE /api/dns-filter/lists/:id"]
 page = ["ui2/js/net-dns.js"]
-command = []
+command = ["dns filter list delete"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"
