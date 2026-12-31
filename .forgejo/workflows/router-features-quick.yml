@@ -1,0 +1,50 @@
+name: Router feature set on a branch (patronus-cli unit tests, small-router features)
+
+# Why: embedded-router-guards.yml runs only on main and train/**, so a work branch that changes the command line could
+# land with commands that fail in the small-router build (2026-12-31: `patronus service` tests, run 71703). A plain branch
+# push that touches crates/patronus-cli (or the service tables it reads) now also runs the unit tests of the two small-router
+# feature sets here. Unit tests only (bin), no clippy, no image tooling; the full lane stays in embedded-router-guards.yml.
+on:
+  push:
+    branches-ignore: [main, 'train/**']
+    paths:
+      - 'crates/patronus-cli/**'
+      - 'crates/patronus-network/src/svc.rs'
+      - 'crates/patronus-network/src/lan_ops.rs'
+      - 'crates/patronus-network/Cargo.toml'
+      - '.forgejo/workflows/router-features-quick.yml'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+concurrency:
+  group: "latest:${{ github.workflow }}@${{ github.ref }}"
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  router-features-quick:
+    name: Router feature sets, patronus-cli unit tests
+    runs-on: linux-any
+    timeout-minutes: 40
+    container:
+      image: catthehacker/ubuntu:act-latest
+      options: --memory 6g --memory-swap 6g --cpus 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: bash ci/install-rust.sh
+      - name: Install dependencies
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/*ppa*.list /etc/apt/sources.list.d/*ppa*.sources
+          bash ci/apt-install.sh build-essential libmnl-dev libnftnl-dev libssl-dev pkg-config libelf-dev zlib1g-dev protobuf-compiler
+      - name: Build env (mold linker, no incremental)
+        run: CI_NO_SCCACHE=1 CI_RUST_ENV_EXPORT=1 . ci/ci-rust-env.sh
+      - name: Tests (router feature set, then the router image with web and certificates)
+        run: |
+          cargo test -p patronus-cli --no-default-features --features nftables,cli,dhcp-server,dns-server,uci-import --bin patronus-cli
+          cargo test -p patronus-cli --no-default-features --features nftables,cli,dhcp-server,dns-server,uci-import,web-multicall,certs --bin patronus-cli
