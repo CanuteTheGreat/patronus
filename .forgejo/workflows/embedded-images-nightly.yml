@@ -98,6 +98,51 @@ jobs:
           v=$(bash ci/embedded-common/router-payload.sh pack ax1800 ci-out/pack/patronus-cli ci-out/router-payload)
           bash ci/embedded-common/router-payload.sh publish ax1800 ci-out/router-payload/patronus-router-ax1800-$v.tar.xz "$v"
 
+  ax1800-lane-proof:
+    name: GL-AX1800 against the LIVE lane (image one version older, service + kernel package, GitHub fallback; docs 14.8)
+    # only on request (only=ax1800-lane-proof): the image is built from the lists STORED in the repository (the lane is declared unreachable for this build, which is also the
+    # proof that an image build does not need the lane), then its updater talks to the real binhost lane and, with the first source blocked, to the GitHub mirror.
+    if: ${{ contains(github.event.inputs.only, 'ax1800-lane-proof') }}
+    runs-on: arm64
+    timeout-minutes: 1440
+    container:
+      image: catthehacker/ubuntu:act-latest
+    env:
+      ISO_STALL_MIN: '90'
+      ISO_STALL_PROBE: docker stats --no-stream --format '{{.CPUPerc}}' pax1800-${{ github.run_id }}-${{ github.run_attempt }}-openrc | awk '{sub(/%/,""); exit !($1+0>5)}'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Builder container
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh up openrc
+      - name: Image from the stored lists (lane declared unreachable)
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          PKG_LANE_SOURCES: https://127.0.0.1:9/arm64/ax1800
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh build openrc
+      - name: Live lane, service package (home binhost, then GitHub with the first blocked)
+        run: |
+          rc=0; bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh lane openrc || rc=$?
+          docker exec pax1800-${{ github.run_id }}-${{ github.run_attempt }}-openrc sh -c 'cat /out/lane-openrc/results.txt' || true
+          exit $rc
+      - name: Live lane, kernel package under the real U-Boot (home binhost)
+        if: always()
+        run: |
+          KV=$(curl -fsSL https://binhost.errant.solutions/arm64/ax1800/Packages | grep '^CPV: sys-kernel/patronus-kernel-ax1800-' | sed 's/.*ax1800-//; s/-r[0-9]*$//' | sort -V | tail -1)
+          echo "lane kernel version $KV"
+          rc=0; LIVE_KVER=$KV bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh lanekernel openrc || rc=$?
+          docker exec pax1800-${{ github.run_id }}-${{ github.run_attempt }}-openrc sh -c 'cat /out/rb-live-openrc/results.txt' || true
+          exit $rc
+      - name: Live lane, kernel package with the first source blocked (GitHub mirror)
+        if: always()
+        run: |
+          KV=$(curl -fsSL https://binhost.errant.solutions/arm64/ax1800/Packages | grep '^CPV: sys-kernel/patronus-kernel-ax1800-' | sed 's/.*ax1800-//; s/-r[0-9]*$//' | sort -V | tail -1)
+          rc=0; LIVE_KVER=$KV LIVE_HOSTS="127.0.0.1 binhost.errant.solutions" LIVE_EXPECT_SOURCE=github bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh lanekernel openrc || rc=$?
+          docker exec pax1800-${{ github.run_id }}-${{ github.run_attempt }}-openrc sh -c 'cat /out/rb-live-openrc/results.txt' || true
+          exit $rc
+      - name: Cleanup
+        if: always()
+        run: docker rm -f pax1800-${{ github.run_id }}-${{ github.run_attempt }}-openrc >/dev/null 2>&1 || true
+
   ax1800-systemd:
     name: GL-AX1800 systemd image (build, NAND budget, QEMU gate)
     if: ${{ github.event_name == 'schedule' || github.event.inputs.only == '' || contains(github.event.inputs.only, 'ax1800-systemd') }}

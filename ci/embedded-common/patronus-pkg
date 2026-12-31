@@ -438,6 +438,7 @@ write_plan_json() {
     while IFS='|' read -r atom iv ver act path size sha build; do
         # what the package says about itself: changes and how it is activated (from the NEW layer after a download; before, from the index only)
         ch=; rs=service
+        case "${atom##*/}" in patronus-kernel-*) rs=restart;; esac   # a kernel package is known by its name before anything is downloaded (the meta is only in the layer)
         lay=${atom%%/*}/${atom##*/}-$ver-$build
         if [ -f "$D/layers/$lay/usr/share/patronus/pkg/${atom##*/}.meta" ]; then
             mf=$D/layers/$lay/usr/share/patronus/pkg/${atom##*/}.meta; ch=$(meta_of "$mf" changes)

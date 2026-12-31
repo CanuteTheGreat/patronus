@@ -323,6 +323,11 @@ with `channel=release` on a release tag lists the image on the **stable** track.
 identity, so a house device with a baked per-unit identity stays on policy None and is updated by hand.
 
 Details, the privacy statement and what is and is not proven: [embedded-routers.md section 13](embedded-routers.md).
+**Package lanes (what is published, what is not).** The packages `patronus-pkg` updates come from two signed binhost lanes, `arm64/ax1800` and `mips/ar750s`
+(home binhost first, the GitHub mirror releases `arm64-ax1800` / `mips-ar750s` second). A lane holds the board kernel package, hostapd with the Patronus patch and the libraries
+hostapd needs that the image does not bring. It never holds the product binary (`patronus`, it ships in the image), a unit's calibration data, the private packages
+(`etphonehome-bin`, `rustinion-agent`) or anything that may not be redistributed. A device updates only what is in its world list, which the image build writes from the lane.
+Details: [embedded-routers.md section 14.8](embedded-routers.md).
 <!-- END small routers -->
 
 ## Updates that can always be undone (`update.safe_swap`, off by default)

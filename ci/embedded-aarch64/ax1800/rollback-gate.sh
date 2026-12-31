@@ -37,7 +37,8 @@ INIT=${1:?usage: rollback-gate.sh <openrc|systemd> <image-dir>}; I=$(readlink -f
 K=${VIRT_KERNEL:?VIRT_KERNEL}; KEY=${UNIT_DIR:?UNIT_DIR}/ci_ed25519
 RES=${RESULTS:-/out/rollback-$INIT}; mkdir -p "$RES"; : > "$RES/results.txt"
 TMO=${BOOT_TIMEOUT:-900}; WIN=${GUARD_WINDOW:-120}; ATT=${GUARD_ATTEMPTS:-2}
-SCEN=${SCENARIOS:-panic nonet webdead hostapddead badkernel}
+LIVE=${LIVE:-0}   # LIVE=1: only the kernel package step, from the LIVE lane (docs 14.8): see "LIVE" below
+SCEN=${SCENARIOS:-panic nonet webdead hostapddead badkernel}; [ "$LIVE" = 1 ] && SCEN=""
 UB=${UBOOT_BIN:-/usr/share/u-boot/qemu_arm64/u-boot.bin}
 SQ=$(ls "$I"/root.squashfs)
 W=$(mktemp -d "${TMPDIR:-/tmp}/ax-rb.XXXX"); QP=; trap 'kill $QP 2>/dev/null; rm -rf "$W"' EXIT
@@ -95,7 +96,20 @@ EOF
 # binhost key, the host as the package source, and a stand-in for the board's kernel hook (the harness plays upgrade-install's stage 2 as for
 # every image here, so the hook only hands the staged kernel file to the harness; the UBI write is proven on nandsim)
 KPKG=${KPKG:-1}; KCHOST=aarch64-unknown-linux-musl
-if [ "$KPKG" = 1 ] && [ -x "$W/r/usr/sbin/patronus-pkg" ]; then
+if [ "$LIVE" = 1 ] && [ -x "$W/r/usr/sbin/patronus-pkg" ]; then
+  # LIVE: the shipped key, sources (the home binhost, then GitHub) and base list stay as the image has them; the world list is cut to the kernel package
+  # (the service package is the lane-gate's part). Two stand-ins, both stated in the results: the board's kernel hook only hands the staged kernel to
+  # the harness (as above), and `uname -r` for the package's version check answers LIVE_KVER, because the harness boots the virt kernel: the real FIT of the lane
+  # cannot boot in QEMU.
+  : "${LIVE_KVER:?LIVE=1 needs LIVE_KVER (the kver of the kernel package of the lane)}"
+  grep 'patronus-kernel' "$W/r/etc/patronus/pkg/world" > "$W/world.k" && cp "$W/world.k" "$W/r/etc/patronus/pkg/world" || { echo "no kernel package in the image's world list"; exit 1; }
+  printf '#!/bin/sh\n# rollback-gate stand-in for pkg-kernel-hook: hand the staged kernel to the harness (it plays stage 2)\ncp "$2" /data/kpkg.staged && sync\n' > "$W/r/usr/libexec/patronus/pkg-kernel-hook-gate"
+  chmod 755 "$W/r/usr/libexec/patronus/pkg-kernel-hook-gate"
+  sed -i '/^PKG_KERNEL_HOOK=/d;/^PKG_UNAME=/d' "$W/r/etc/patronus/pkg/pkg.conf"
+  printf 'PKG_KERNEL_HOOK=/usr/libexec/patronus/pkg-kernel-hook-gate\nPKG_UNAME="echo %s"\n' "$LIVE_KVER" >> "$W/r/etc/patronus/pkg/pkg.conf"
+  KPKG=1; KCHOST=aarch64-unknown-linux-musl
+  [ -n "${LIVE_HOSTS:-}" ] && echo "$LIVE_HOSTS" >> "$W/r/etc/hosts"
+elif [ "$KPKG" = 1 ] && [ -x "$W/r/usr/sbin/patronus-pkg" ]; then
   mkdir -m700 "$W/gk"; gpg --homedir "$W/gk" --batch --pinentry-mode loopback --passphrase '' --quick-generate-key "patronus gate binhost <gate@invalid.example>" ed25519 sign never >/dev/null 2>&1
   KFPR=$(gpg --homedir "$W/gk" --with-colons --fingerprint 2>/dev/null | awk -F: '/^fpr:/ {print $10; exit}')
   gpg --homedir "$W/gk" --export > "$W/r/usr/share/openpgp-keys/ctg-binhost.gpg"
@@ -354,7 +368,53 @@ done
 #     (trial file + the kernel file), the harness plays upgrade-install's stage 2 (patronus-guard arm + the kernel volume only, the root stays),
 #     then the board's guard decides: a good kernel package confirms (kernel version checked), a package whose kernel does not boot is put back
 #     by the bootloader and the package generation is dropped at the next start.
-if [ "$KPKG" = 1 ] && [ "$UPD" = 1 ] && [ -z "${MIGRATE_FROM:-}" ]; then   # (with MIGRATE_FROM good2 is the OLDER root: no package updater there)
+# 3c-LIVE. the kernel package from the LIVE lane (LIVE=1, docs/embedded-routers.md 14.8): the guest's own `patronus-pkg update` fetches the lane's newer kernel
+#     package from the sources in the image's pkg.conf (the home binhost, or GitHub when LIVE_HOSTS blocks the first), checks index and package, and stages
+#     it. The harness checks the staged kernel against the FIT inside the lane's own gpkg (downloaded here independently), then plays upgrade-install's
+#     stage 2 as everywhere in this file, BUT with the virt kernel in the kernel volume (the lane's FIT is an IPQ6018 image: it cannot boot in QEMU; the package
+#     check of the running kernel's version is answered by PKG_UNAME). The trial, the counters, the guard's confirm and the package generation are real.
+if [ "$LIVE" = 1 ] && [ "$KPKG" = 1 ]; then
+  echo "== kernel package from the live lane"
+  has_() { case "$2" in *"$3"*) pass "$1";; *) fail "$1 (no '$3' in: $(echo "$2" | tail -4 | tr '\n' '|'))";; esac; }
+  LURL=${LIVE_URL:-https://binhost.errant.solutions/arm64/ax1800}
+  boot
+  if wait_ssh && wait_guard '"installed":true' >/dev/null && ssh_settled; then
+    base=$(R 'patronus-pkg list'); echo "GATEMETRIC live kernel: installed before: $(echo "$base" | tr '\n' ';')" | tee -a "$RES/results.txt"
+    has_ "live_kernel: the image lists the kernel package it was built from" "$base" "sys-kernel/patronus-kernel-ax1800"
+    o=$(RT 'patronus-pkg update' 2>&1); rc=$?
+    [ $rc = 0 ] && pass "live_kernel: patronus-pkg update staged the lane's kernel package (rc 0)" || { fail "live_kernel: update rc=$rc"; echo "$o" | tail -6 | sed 's/^/    | /'; }
+    R 'test -f /data/pkg/trial' && pass "live_kernel: the package trial is armed" || fail "live_kernel: no package trial"
+    has_ "live_kernel: the table says it needs a restart of the router" "$(R 'patronus-pkg table')" "a restart of the router"
+    [ "$(R 'patronus-pkg list')" = "$base" ] && pass "live_kernel: nothing is active before the restart" || fail "live_kernel: installed list changed before the restart"
+    src=$(R 'grep -o "\"source\":\"[^\"]*\"" /var/lib/patronus/pkg/status.json | head -1'); echo "GATEMETRIC live kernel: source $src" | tee -a "$RES/results.txt"
+    case "${LIVE_EXPECT_SOURCE:-}" in "") :;; *) has_ "live_kernel: the package came from ${LIVE_EXPECT_SOURCE}" "$src" "$LIVE_EXPECT_SOURCE";; esac
+    R 'cat /data/kpkg.staged' > "$W/kstaged.k" 2>/dev/null
+    # the lane's own FIT, taken from the gpkg on the public lane by the host (not through the device)
+    mkdir -p "$W/lk"; gp=$(curl -fsS -m 60 "$LURL/Packages" | awk -v RS= '/CPV: sys-kernel\/patronus-kernel-ax1800-/ { for (i=1;i<=NF;i++) if ($i=="PATH:") print $(i+1) }' | tail -1)
+    if [ -n "$gp" ] && curl -fsS -m 300 "$LURL/$gp" -o "$W/lk/k.gpkg"; then
+      tar -C "$W/lk" -xOf "$W/lk/k.gpkg" --wildcards '*/image.tar.xz' | tar -C "$W/lk" -xJ --wildcards '*usr/share/patronus/kernel/ax1800.fit' 2>/dev/null
+      lfit=$(find "$W/lk" -name ax1800.fit | head -1)
+      [ -n "$lfit" ] && [ "$(sha256sum < "$lfit" | cut -d' ' -f1)" = "$(sha256sum < "$W/kstaged.k" | cut -d' ' -f1)" ] && pass "live_kernel: the kernel handed to the board is byte for byte the FIT in the lane's package ($gp)" || fail "live_kernel: staged kernel differs from the lane's FIT"
+      echo "GATEMETRIC live kernel: package $gp $(stat -c %s "$W/lk/k.gpkg") bytes, FIT $(stat -c %s "$W/kstaged.k") bytes" | tee -a "$RES/results.txt"
+    else fail "live_kernel: could not read the lane's kernel package ($gp)"; fi
+    stop
+    if upgrade good2 "$K"; then
+      boot
+      if wait_ssh && s=$(wait_guard '"state":"ok"'); then
+        pass "live_kernel: the new kernel booted once and the guard confirmed it (virt kernel as the stand-in, see above)"
+        R 'grep -o "patronus.trial=[0-9]*" /proc/cmdline' | grep 'patronus.trial=1' >/dev/null && pass "live_kernel: it was a trial boot (bootloader counted)" || fail "live_kernel: no trial boot"
+        [ "$(R 'cat /data/pkg/current')" = 1 ] && ! R 'test -f /data/pkg/trial' && pass "live_kernel: package generation 1 is current, trial closed" || fail "live_kernel: package state after confirm: $(R 'cat /data/pkg/current; ls /data/pkg')"
+        now=$(R 'patronus-pkg list'); echo "GATEMETRIC live kernel: installed after: $(echo "$now" | tr '\n' ';')" | tee -a "$RES/results.txt"
+        [ "$now" != "$base" ] && pass "live_kernel: the installed list shows the new kernel package" || fail "live_kernel: installed list unchanged"
+        { [ "$(E pat_state)" = ok ] || [ "$(E pat_state)" = idle ]; } && pass "live_kernel: bootloader state $(E pat_state)" || fail "live_kernel: bootloader state $(E pat_state)"
+        [ "$(sha "$W/rootfs.img" "$W/good2.sq")" = "$(sha256sum < "$W/good2.sq" | cut -d' ' -f1)" ] && pass "live_kernel: the root volume was not touched" || fail "live_kernel: root volume changed"
+      else fail "live_kernel: did not confirm"; note "$s"; tail -20 "$SER" | sed 's/^/    /'; fi
+    else fail "live_kernel: arm"; fi
+  else fail "live_kernel: first boot"; tail -15 "$SER"; fi
+  stop
+fi
+
+if [ "$LIVE" != 1 ] && [ "$KPKG" = 1 ] && [ "$UPD" = 1 ] && [ -z "${MIGRATE_FROM:-}" ]; then   # (with MIGRATE_FROM good2 is the OLDER root: no package updater there)
   echo "== kernel packages"
   KTS=1900000000
   krepo() { # name version kernel-file
@@ -427,7 +487,7 @@ fi
 # 3a. the updater end to end (UPD=1): the guest's own patronus-update fetches a newer signed image from the host's index server,
 #     verifies and stages it with the real patronus-flash; the harness plays upgrade-install's stage 2 as in every scenario here
 #     (the UBI side is proven on nandsim); then the board's guard decides: a good release stays, a signed but broken one is put back
-if [ "$UPD" = 1 ]; then
+if [ "$UPD" = 1 ] && [ "$LIVE" != 1 ]; then
   echo "== updater end to end"
   GFAKES='mkdir -p /tmp/fk && printf "glinet,gl-ax1800\0qcom,ipq6018\0" > /tmp/fk/compat && cat > /tmp/fk/ubinfo <<"EOF"
 #!/bin/sh

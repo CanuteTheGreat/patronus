@@ -2378,24 +2378,54 @@ The package layout is part of the image (`/usr/sbin/patronus-pkg`, key, `pkg.con
 whole-image update (the `patronus-update`/`patronus-flash` path with its trial and guard, settings on `/data` kept); after its first boot the package
 path is active. Package updates are refused until then (the tool is not there).
 
-### 14.8 Board lanes in the binhost (PLAN: not built yet)
+### 14.8 Board lanes in the binhost (as built 2026-12-30)
 
-Two lanes in `gentoo-binhost`, published like the present ones (`https://binhost.errant.solutions/<arch>/<board>`, mirror release `<arch>-<board>`):
-`arm64/ax1800` (aarch64 musl) and `mips/ar750s` (mips32r2 big-endian musl). Facts found while planning (skill gentoo-binhost-ops):
+Two lanes in `gentoo-binhost`, published through the same path as the present ones (`ci-lane.sh`: restore, build, `prune.py`, signed index, rsync to the home origin, `status.json`;
+mirror job `bh-gh-mirror`): `https://binhost.errant.solutions/arm64/ax1800` (aarch64 musl) and `.../mips/ar750s` (mips32r2 big-endian soft-float musl), GitHub mirror releases `arm64-ax1800`
+and `mips-ar750s` of `CanuteTheGreat/ctg-binhost-mirror`. Same signing key, same pruning (only superseded packages of the lane itself), no second mechanism.
 
-- Build: AX1800 natively on arm64 in `gentoo/stage3:arm64-musl-openrc` (exists on Docker Hub); AR750S with crossdev (`mips-unknown-linux-musl`; no mips stage3 exists).
-  Both `BINPKG_COMPRESS=xz` (the boards have `unxz`, no zstd; the present lanes use zstd) and a lane-only `config/portage-<arch>-<board>/`.
-- Edit list in the binhost repo (one commit per lane): `scripts/ci-lane.sh` (STAGE image and runner), `scripts/build-lane.sh`/`expand-sets.sh` (own set
-  files with their own tier regex, as `t2`/`surface`/`gnome`), `.forgejo/workflows/binhost.yml` (matrix entry), `scripts/watch.py` LANES,
-  `scripts/gh-mirror.py` LANES, `scripts/outside-check.py` EXTRA, `scripts/restore.py`, `scripts/set-coverage.py`, `scripts/inputs-hash.sh`.
-- Runner: NOT `arm64`, `linux-any`, `landing` (merge jobs need those) and not the shared `nightly-arm64`; a dedicated label for the board lanes.
-- Packages: `patronus-kernel-<board>` (the pinned OpenWrt FIT + board kmods as one gpkg; its ebuild repackages the pinned files, `kmods.pin`),
-  `hostapd` (Alpine 2.11 + `patronus-xbss.diff`), trimmed `openssh`, `patronus` (the multi-call binary), busybox/firewall/userland, `ath11k` firmware only if
-  redistributable. Calibration data of a unit is never packaged. `RESTRICT=bindist` stays out of the public lanes (`prune.py`); the device keeps its copy.
-- Private packages (`etphonehome-bin`, `rustinion-agent`) are not in these lanes.
-- The image build writes the world list and the base lists (`/etc/patronus/pkg/world`, `/usr/share/patronus/pkg/base-installed`, `contents/`) from
-  the lane's own packages, so base and lane agree on versions and ABI; without them the updater refuses ("no world list") and changes nothing.
-  **Until the lanes exist the shipped updater is inert on a real device.**
+- **Build.** `scripts/board-lane.sh` (called by `build-lane.sh` for `INIT=ax1800|ar750s`). AX1800: natively in `gentoo/stage3:arm64-musl-openrc`. AR750S: crossdev `mips-unknown-linux-musl`,
+  taken from the Slate CI builder image `pembed-slate-img:ci` (building gcc needs more memory than the 2 GiB the build hosts allow a container). `BINPKG_COMPRESS=xz` (the boards have `unxz`),
+  `PKG_INSTALL_MASK` keeps /etc, /var, headers and docs out of the packages (the device accepts only /usr /bin /sbin /lib). Own overlay `overlay-boards/` (repo `patronus-boards`).
+  Edit list: `ci-lane.sh`, `build-lane.sh`, `binhost.yml` (matrix entries, runner label `embedded-mips-arm64`, NOT `arm64`/`linux-any`/`landing`/`nightly-arm64`), `watch.py`, `inputs-hash.sh`,
+  `set-coverage.py`, `gh-mirror.py`, `outside-check.py`, `sync-projects.sh` (copies the hostapd patch and APKBUILD from this repo), `board-verify.py` (verify mode of the lane).
+- **What is in a lane.** `sys-kernel/patronus-kernel-<board>` (the pinned OpenWrt kernel image and the board modules as ONE package; its ebuild repackages the tar that `ci/.../kernel-tar.sh`
+  makes from the pins and that is stored as a Forgejo generic package, hash in the ebuild Manifest), `net-wireless/hostapd` 2.11 (Alpine's build configuration plus `patronus-xbss.diff`; the AR750S
+  one with internal TLS, no SAE/DPP, as before) and what hostapd needs that the base does not bring (libnl on the AX1800; the AR750S base has libnl, openssl comes from the Alpine userland of the AX1800).
+  The hostapd package revision follows `pkgrel` of the APKBUILD in this repo, so a change of the patch or of `pkgrel` on main re-inputs the lane (the watcher sees it in the inputs hash).
+- **What is NOT in a lane.** The `patronus` multi-call binary (it is part of the image and changes with it, not a package), busybox/OpenRC/userland (base image), `ath11k` firmware and
+  calibration data (a unit's calibration is never packaged; firmware stays in the image), the private packages `etphonehome-bin` and `rustinion-agent` (`board-verify.py` fails the lane if one appears),
+  and anything `RESTRICT=bindist` or not redistributable (`prune.py` removes it from public lanes; none is wanted by these two lanes).
+- **Image build.** `ci/embedded-common/pkg-lane.py install` (called by both `assemble.sh`) reads the lane (home first, then GitHub), verifies the signed index and CHOST, resolves the closure of
+  the world atoms through the index, checks SIZE/SHA1 and the gpkg Manifest, and writes `/etc/patronus/pkg/world`, `base-installed` and `contents/` from the lane's own packages, plus the kernel
+  and modules. If the lane cannot be read the image build STOPS with a message naming the lane and says nothing was built; no image ships the updater without a world list.
+  Host test: `ci/embedded-common/tests/pkg-lane-test.sh` (17 checks).
+- **The program is a package.** `net-firewall/patronus` (the multi-call binary `usr/bin/patronus-cli` and its links `patronus`, `patronus-web`) is in both lanes once a payload exists:
+  `ci/embedded-common/router-payload.sh` packs the gated binary of an image build into a tar, publishes it as the Forgejo generic package `patronus-router-<board>` (version
+  `X.Y.Z_pYYYYMMDDHHMM`: the Cargo version and the COMMIT time of the source, so it IS the payload version) and sets `current/VERSION`; the lane's inputs hash contains that file, so the watcher
+  rebuilds the lane by itself, and `board-lane.sh` makes the ebuild and its Manifest for exactly that version. The image records its own binary as the same package and version (world list,
+  base list, contents), so a device offered the same version sees "up to date". Updating it restarts `patronus-web` and `patronus-applyd` only (meta `restart=`), no reboot.
+  Today the payload is published by the `ax1800-openrc` job of `embedded-images-nightly.yml` on main (weekly with the images, or by dispatch), so a new Patronus version reaches the AX1800 lane
+  with that run's cadence, not on every commit. The AR750S NAND tier has no scheduled image job (only the NOR tier is built nightly, and it has no updater), so its payload is published by running
+  `router-payload.sh pack/publish ar750s` on the NAND build (`qemu-bundle.sh` with `NOR_CI_NAND=1`) by hand: not automated.
+- **Per component: package, or whole image only.** Package = changes through `patronus-pkg` without flashing:
+  | Component | AX1800 | AR750S (NAND) | Why |
+  |---|---|---|---|
+  | kernel and its modules | package | package (uImage in NOR through the bootloader trial) | 14.9, 14.10 |
+  | Patronus program (CLI, web UI, apply daemon) | package | package (payload published by hand) | above |
+  | hostapd (Patronus patch) | package | package | 14.8 |
+  | libnl (for hostapd) | package | in the base image | the Slate base brings it |
+  | OpenSSH | image only | image only (dropbear) | built from a pinned tarball in the image build with the image's host-key and config handling; no lane build of it exists yet |
+  | OpenSSL / libssl, musl, libnl in the AX1800 base, busybox, dnsmasq, nftables, OpenRC, kernel firmware, Wi-Fi firmware and calibration | image only | image only | the AX1800 userland is Alpine's apks and the Slate's is a Gentoo cross root: a lane build of the same libraries would replace shared files under running services, which the package gates do not prove (they prove service-level packages); busybox is the shell `patronus-pkg` itself runs under; firmware and calibration are unit data |
+  A security fix in an "image only" component needs a new image today; this document does not promise more.
+- **Image build and a lane that does not answer.** The image build never stops for an unreachable lane when lists are stored in the repository: `ci/embedded-<arch>/<board>/lane-lists/`
+  (world, base-installed, contents/ of the last lane the lists were taken from, written by `pkg-lane.py --write-lists`; the build prints when they differ from the live lane). It then uses those
+  lists and the kernel tar of the stored kernel version (the file the kernel ebuild repackages), prints `LISTS STORED IN THE REPOSITORY` and writes `usr/share/patronus/pkg/lane-source`
+  into the image. Without stored lists, or without the kernel tar, it stops with a message naming the lane and says nothing was built; an image never ships the updater without a world list.
+- **What a user can update today** (2026-12-30; a device is only updated by hand, nothing was rolled out): on a GL-AX1800 image built from this tree: hostapd and the kernel (with modules) from the
+  lane `arm64/ax1800`, and the program once a main image run has published a payload. The GL-AR750S NAND tier: the same, once its lane is live. Everything else in the table needs a new image.
+- **State.** `arm64/ax1800` is published (libnl 3.12.0, hostapd 2.11-r105, kernel 6.12.123-r1). `mips/ar750s` was dispatched; see the run result. QEMU proofs against the live lanes: see the
+  last paragraph of 14.9/14.10 for what has actually run.
 
 ### 14.9 Proven in QEMU on the AX1800 image (nightly: `ci-docker.sh pkg openrc`, `rollback-gate.sh`)
 
@@ -2408,6 +2438,9 @@ untouched), a broken kernel package (the bootloader puts the old kernel back aft
 (`kernel-write`, nandsim), a real different-version kernel. The GL-AR750S is in 14.10.
 
 ### 14.10 The GL-AR750S (NAND tier) as built and proven (2026-12-30)
+
+> Live lane (14.8): the kernel step of the NAND tier with the package of the live lane is `nor-kernel-test.sh` with `LIVE_URL=https://binhost.errant.solutions/mips/ar750s` and `LIVE_BASE=<the image's kernel version>`.
+> It runs against GL's U-Boot **simulator** (`uboot-sim`), not a Slate and not a real U-Boot; it has not been run yet.
 
 Built the same way as the AX1800: `assemble.sh` installs `patronus-pkg` (`NOR_PROFILE` unset), the board kernel hook and the revert test are in the
 overlay (`pkg-kernel-hook`, `pkg-reverted`). What is different from the AX1800 is the kernel, which lives in NOR and is changed only through the

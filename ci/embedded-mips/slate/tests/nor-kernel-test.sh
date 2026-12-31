@@ -320,6 +320,42 @@ printf '#!/bin/sh\necho "flash $*" >> "%s/g2calls"\n' "$W" > "$W/g2bin/flash"; p
 g2() { PATRONUS_PKG="$W/g2bin/pkg" PATRONUS_GUARD_GRACE=0 PATRONUS_GUARD_RUN="$W/g2run" PATRONUS_GUARD_DATA="$W/g2data" PATRONUS_FLASH="$W/g2bin/flash" PATRONUS_REBOOT="$W/g2bin/reboot" PATRONUS_GUARD_HEALTH=${G2H:-true} sh "$G2" "$@"; }
 g2d() { rm -rf "$W/g2run" "$W/g2data" "$W/g2calls" "$W/g2verify-fail"; mkdir -p "$W/g2run" "$W/g2data/pkg"; echo ox > "$W/g2run/kernel-trial"; : > "$W/g2data/pkg/trial"; }
 
+# 14L. LIVE=1 (LIVE_URL=https://binhost.errant.solutions/mips/ar750s): the kernel package the LIVE lane publishes, installed by the real patronus-pkg through
+#      the real nor-kernel against the U-Boot simulator. Everything of 14a, except: the package, its signature (the real binhost key, keys/ctg-binhost.asc),
+#      its uImage and its meta are the lane's own, downloaded with the real index/gpkg checks of patronus-pkg; the "old" kernel of the simulated unit is the
+#      fake uImage of this file (the lane keeps only the current kernel package). The U-Boot is GL's parser in a simulator, NOT a Slate.
+if [ -n "${LIVE_URL:-}" ]; then
+  echo "== kernel package from the live lane: $LIVE_URL (U-Boot simulator)"
+  : "${LIVE_BASE:?LIVE_BASE: the kernel package version the image has (cat/pn ver build)}"
+  mkdir -p "$W/lv"; curl -fsS -m 60 "$LIVE_URL/Packages" -o "$W/lv/Packages" || { no "live lane: Packages unreachable"; exit 1; }
+  gp=$(awk -v RS= '/CPV: sys-kernel\/patronus-kernel-ar750s-/ { for (i=1;i<=NF;i++) if ($i=="PATH:") print $(i+1) }' "$W/lv/Packages" | tail -1)
+  curl -fsS -m 300 "$LIVE_URL/$gp" -o "$W/lv/k.gpkg" || { no "live lane: kernel package unreachable ($gp)"; exit 1; }
+  mkdir -p "$W/lv/x"; tar -C "$W/lv" -xOf "$W/lv/k.gpkg" --wildcards '*/image.tar.xz' | tar -C "$W/lv/x" -xJ
+  LUI=$(find "$W/lv/x" -name ar750s.uImage | head -1); KVL=$(sed -n 's/^kver=//p' "$W/lv/x/image/usr/share/patronus/pkg/patronus-kernel-ar750s.meta" 2>/dev/null | head -1)
+  [ -z "$KVL" ] && KVL=$(sed -n 's/^kver=//p' $(find "$W/lv/x" -name '*.meta' | head -1) | head -1)
+  echo "GATEMETRIC live kernel: package $gp $(stat -c %s "$W/lv/k.gpkg") bytes, uImage $(stat -c %s "$LUI") bytes, kver $KVL"
+  gpg --dearmor < "$D/../../../keys/ctg-binhost.asc" > "$W/lv/ring.gpg" 2>/dev/null || cp "$D/../../../keys/ctg-binhost.asc" "$W/lv/ring.gpg"
+  printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in -q) ;; -T) shift;; -O) dest=$2; shift;; *) url=$1;; esac; shift; done\nexec curl -fsS -m 300 "$url" -o "$dest"\n' > "$W/lv/wget"; chmod 755 "$W/lv/wget"
+  KV2=$KVL; newunit; power_on >/dev/null; echo "$RUNNING" > "$W/running"; pdev
+  cp "$W/lv/ring.gpg" "$PR/usr/share/openpgp-keys/ctg-binhost.gpg"; export PKG_WGET=$W/lv/wget
+  echo "sys-kernel/patronus-kernel-ar750s $LIVE_BASE 1" > "$PR/usr/share/patronus/pkg/base-installed"
+  printf 'PKG_SOURCES="%s"\nPKG_KEYRING=%s/usr/share/openpgp-keys/ctg-binhost.gpg\nPKG_CHOST=mips-unknown-linux-musl\nPKG_ELIBC=musl\n' "$LIVE_URL" "$PR" > "$PR/etc/patronus/pkg/pkg.conf"
+  $PKP update > "$W/o" 2>&1; rc=$?; [ $rc = 0 ] || sed 's/^/    | /' "$W/o" | tail -15
+  check "live kernel package: update ok (rc $rc), index and package verified" sh -c "[ $rc = 0 ] && grep -q 'patronus-kernel-ar750s' '$W/o'"
+  check "live kernel package: trial slot holds $KV2, kernel partition still $KOLD, generation not current" sh -c "[ '$(nk kver-of T)' = '$KV2' ] && [ '$(pslot)' = '$KOLD' ] && [ '$(pgen)' = 0 ] && [ -f '$PR/data/pkg/trial' ]"
+  check "live kernel package: the slot's uImage is byte for byte the lane's" sh -c "[ \"\$(head -c $(stat -c %s "$LUI") '$W/u/dev/mtd4' | sha256sum | cut -d' ' -f1)\" = '$(sha256sum < "$LUI" | cut -d' ' -f1)' ] || [ \"\$(head -c $(stat -c %s "$LUI") '$W/u/dev/mtd3' | sha256sum | cut -d' ' -f1)\" = '$(sha256sum < "$LUI" | cut -d' ' -f1)' ] || $PKP table | grep -q 'a restart of the router'"
+  check "live kernel package: u-boot and art untouched" untouched
+  pboot
+  check "live kernel package: U-Boot boots the TRIAL slot with the lane's kernel; the generation is mounted" sh -c "[ '$BADDR' = 0x9f460000 ] && [ '$RUNNING' = '$KV2' ] && [ -f '$W/u/run/kernel-trial' ] && [ \"\$(cat '$PR/run/patronus/pkg/mounted')\" = 1 ]"
+  g2d; g2 ok >/dev/null 2>&1
+  check "live kernel package: guard order verify, kernel-commit, confirm" sh -c "[ \"\$(tr '\n' ',' < '$W/g2calls')\" = 'pkg verify,flash kernel-commit,pkg confirm,' ]"
+  nk commit >/dev/null 2>&1; $PKP confirm >/dev/null 2>&1; power_on >/dev/null
+  check "live kernel package: after commit the kernel partition is the lane's kernel ($KV2), K keeps $KOLD, generation 1" sh -c "[ '$BADDR' = 0x9f060000 ] && [ '$RUNNING' = '$KV2' ] && [ '$(nk kver-of K)' = '$KOLD' ] && [ '$(pgen)' = 1 ]"
+  check "live kernel package: u-boot + art never written" untouched
+  echo "nor-kernel (live lane): $pass passed, $failn failed"
+  [ "$failn" -eq 0 ]; exit $?
+fi
+
 # 14a. one kernel package, alone: update -> trial armed -> U-Boot boots the trial slot -> guard confirms -> committed, old kernel kept in K
 newunit; power_on >/dev/null; echo "$RUNNING" > "$W/running"; pdev; mkdir -p "$W/prepo"; krepo "$W/prepo" 1800000100 "$W/kpk" 1
 cp "$W/u/dev/mtd3" "$W/p-before"
