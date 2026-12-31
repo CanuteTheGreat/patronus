@@ -7305,6 +7305,10 @@ Options:
       --vrid <VRID>
           VRRP router id (1-255)
 
+      --vip <VIPS>
+          virtual address ADDRESS/LEN (repeatable): with a v4 one the script
+          asks the kernel what keepalived did, as in the product
+
   -h, --help
           Show the help (-h is the short form)
 
@@ -8162,6 +8166,10 @@ Usage: patronus ha-identity notify-script [OPTIONS] --vrid <VRID>
 Options:
       --vrid <VRID>
           VRRP router id (1-255)
+
+      --vip <VIPS>
+          virtual address ADDRESS/LEN (repeatable): with a v4 one the script
+          asks the kernel what keepalived did, as in the product
 
   -h, --help
           Show the help (-h is the short form)

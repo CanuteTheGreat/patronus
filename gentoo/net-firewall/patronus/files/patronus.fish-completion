@@ -1110,6 +1110,7 @@ complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcomm
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from identity; and __fish_seen_subcommand_from wan-mac' -l help
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from identity; and __fish_seen_subcommand_from wan-mac' -s h
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from identity; and __fish_seen_subcommand_from notify-script' -l vrid
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from identity; and __fish_seen_subcommand_from notify-script' -l vip
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from identity; and __fish_seen_subcommand_from notify-script' -l db
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from identity; and __fish_seen_subcommand_from notify-script' -l help
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from identity; and __fish_seen_subcommand_from notify-script' -s h
@@ -1216,6 +1217,7 @@ complete -c patronus -n '__fish_seen_subcommand_from ha-identity; and __fish_see
 complete -c patronus -n '__fish_seen_subcommand_from ha-identity; and __fish_seen_subcommand_from wan-mac' -l help
 complete -c patronus -n '__fish_seen_subcommand_from ha-identity; and __fish_seen_subcommand_from wan-mac' -s h
 complete -c patronus -n '__fish_seen_subcommand_from ha-identity; and __fish_seen_subcommand_from notify-script' -l vrid
+complete -c patronus -n '__fish_seen_subcommand_from ha-identity; and __fish_seen_subcommand_from notify-script' -l vip
 complete -c patronus -n '__fish_seen_subcommand_from ha-identity; and __fish_seen_subcommand_from notify-script' -l db
 complete -c patronus -n '__fish_seen_subcommand_from ha-identity; and __fish_seen_subcommand_from notify-script' -l help
 complete -c patronus -n '__fish_seen_subcommand_from ha-identity; and __fish_seen_subcommand_from notify-script' -s h

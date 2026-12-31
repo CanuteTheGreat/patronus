@@ -540,7 +540,7 @@ _patronus() {
         "ha identity render") words="--advert-ms --base --db --help --no-preempt --notify-script --priority --router-id --unicast-peer --unicast-src --vip --vrid -h" ;;
         "ha identity wan-watch") words="--db --gate-status --help --restart-first --wan -h" ;;
         "ha identity wan-mac") words="--db --help --own --shared --state --wan -h" ;;
-        "ha identity notify-script") words="--db --help --vrid -h" ;;
+        "ha identity notify-script") words="--db --help --vip --vrid -h" ;;
         "ha identity prepare") words="--base --db --help --vrid -h" ;;
         "ha identity announce") words="--db --help --repeat -h" ;;
         "ha identity ra-now") words="--db --help -h" ;;
@@ -559,7 +559,7 @@ _patronus() {
         "ha-identity render") words="--advert-ms --base --db --help --no-preempt --notify-script --priority --router-id --unicast-peer --unicast-src --vip --vrid -h" ;;
         "ha-identity wan-watch") words="--db --gate-status --help --restart-first --wan -h" ;;
         "ha-identity wan-mac") words="--db --help --own --shared --state --wan -h" ;;
-        "ha-identity notify-script") words="--db --help --vrid -h" ;;
+        "ha-identity notify-script") words="--db --help --vip --vrid -h" ;;
         "ha-identity prepare") words="--base --db --help --vrid -h" ;;
         "ha-identity announce") words="--db --help --repeat -h" ;;
         "ha-identity ra-now") words="--db --help -h" ;;
