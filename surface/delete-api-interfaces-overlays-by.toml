@@ -1,7 +1,7 @@
 feature = "delete-api-interfaces-overlays-by"
-text = ""
+text = "Remove a tunnel link"
 api = ["DELETE /api/interfaces/overlays/:name"]
-page = []
-command = []
+page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
+command = ["interface overlay remove"]
 privilege = "interfaces"
-status = "api-only"
+status = "both"

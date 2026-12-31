@@ -821,11 +821,18 @@ Show and change the network ports: role, addresses, on or off
 Usage: patronus interface [OPTIONS] <COMMAND>
 
 Commands:
-  list  Show the network ports with role, state and addresses
-  set   Change the role or addresses of a network port
-  up    Switch a network port on
-  down  Switch a network port off
-  help  Show the help of a command
+  list               Show the network ports with role, state and addresses
+  set                Change the role or addresses of a network port
+  up                 Switch a network port on
+  down               Switch a network port off
+  vlan               Add or remove a VLAN on a port
+  bond               Add or remove a bond of several ports
+  bridge             Add or remove a bridge
+  overlay            Add or remove a tunnel link to another router
+  pppoe              Set up or remove a PPPoE line
+  dhcp-client        Choose the program that gets addresses by DHCP
+  installer-network  Choose what happens to the installer's DHCP client
+  help               Show the help of a command
 
 Options:
   -h, --help
@@ -1007,17 +1014,704 @@ Common options:
 Examples:
   patronus interface down eth2
 
+=== patronus interface vlan hidden=false aliases=[]
+Add or remove a VLAN on a port
+
+Add or remove a VLAN: a tagged network on top of a port
+
+Usage: patronus interface vlan [OPTIONS] <COMMAND>
+
+Commands:
+  add     Add a VLAN on a port
+  remove  Remove a VLAN
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface vlan add eth1 --vlan-id 20
+
+=== patronus interface vlan add hidden=false aliases=[]
+Add a VLAN on a port
+
+Add a VLAN on a port (or change the one with the same name)
+
+Usage: patronus interface vlan add [OPTIONS] --vlan-id <NUMBER> <PARENT>
+
+Arguments:
+  <PARENT>
+          Parent port the VLAN sits on, as in `patronus interface list`
+
+Options:
+      --vlan-id <NUMBER>
+          VLAN number, 1 to 4094
+
+      --type <protocol>
+          Type: 802.1q (normal) or 802.1ad (QinQ)
+          
+          [default: 802.1q]
+          [possible values: 802.1q, 802.1ad]
+
+      --name <NAME>
+          Name of the new port (empty = PARENT.NUMBER)
+
+      --description <DESCRIPTION>
+          A note on what it is for
+
+      --force
+          Apply even if it may cut off the session you are using
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface vlan add eth1 --vlan-id 20
+  patronus interface vlan add eth1 --vlan-id 30 --name guests --description
+  "Guest WLAN"
+
+=== patronus interface vlan remove hidden=false aliases=[]
+Remove a VLAN
+
+Usage: patronus interface vlan remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name, as in `patronus interface list`
+
+Options:
+      --force
+          Apply even if it may cut off the session you are using
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface vlan remove eth1.20
+
+=== patronus interface vlan help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus interface vlan help [COMMAND]
+
+Commands:
+  add     Add a VLAN on a port
+  remove  Remove a VLAN
+  help    Show the help of a command
+
+=== patronus interface vlan help add hidden=false aliases=[]
+Add a VLAN on a port
+
+Usage: patronus interface vlan help add
+
+=== patronus interface vlan help remove hidden=false aliases=[]
+Remove a VLAN
+
+Usage: patronus interface vlan help remove
+
+=== patronus interface vlan help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus interface vlan help help
+
+=== patronus interface bond hidden=false aliases=[]
+Add or remove a bond of several ports
+
+Add or remove a bond: several cables used as one faster, safer link
+
+Usage: patronus interface bond [OPTIONS] <COMMAND>
+
+Commands:
+  add     Add a bond that joins ports into one link
+  remove  Remove a bond
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface bond add bond0 --port eth1 --port eth2
+
+=== patronus interface bond add hidden=false aliases=[]
+Add a bond that joins ports into one link
+
+Add a bond of ports (or change the one with the same name)
+
+Usage: patronus interface bond add [OPTIONS] --port <PORT> <NAME>
+
+Arguments:
+  <NAME>
+          Name of the bond, such as bond0
+
+Options:
+      --port <PORT>
+          A port in the bond (repeat for more, at least one)
+
+      --mode <MODE>
+          How the cables share the work (802.3ad needs a switch that supports
+          LACP)
+          
+          [default: active-backup]
+          [possible values: active-backup, 802.3ad, balance-rr, balance-xor,
+          broadcast, balance-tlb, balance-alb]
+
+      --primary <PORT>
+          Preferred port (one of the ports in the bond)
+
+      --miimon <MS>
+          Link check every this many milliseconds
+          
+          [default: 100]
+
+      --lacp-rate <LACP_RATE>
+          LACP rate (802.3ad only): slow or fast
+          
+          [possible values: slow, fast]
+
+      --hash-policy <HASH_POLICY>
+          Hash policy that picks the cable for a connection (802.3ad and
+          balance-xor)
+          
+          [possible values: layer2, layer2+3, layer3+4, encap2+3, encap3+4,
+          vlan+srcmac]
+
+      --description <DESCRIPTION>
+          A note on what it is for
+
+      --force
+          Apply even if it may cut off the session you are using
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface bond add bond0 --port eth1 --port eth2 --mode 802.3ad
+
+=== patronus interface bond remove hidden=false aliases=[]
+Remove a bond
+
+Usage: patronus interface bond remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name, as in `patronus interface list`
+
+Options:
+      --force
+          Apply even if it may cut off the session you are using
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface bond remove bond0
+
+=== patronus interface bond help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus interface bond help [COMMAND]
+
+Commands:
+  add     Add a bond that joins ports into one link
+  remove  Remove a bond
+  help    Show the help of a command
+
+=== patronus interface bond help add hidden=false aliases=[]
+Add a bond that joins ports into one link
+
+Usage: patronus interface bond help add
+
+=== patronus interface bond help remove hidden=false aliases=[]
+Remove a bond
+
+Usage: patronus interface bond help remove
+
+=== patronus interface bond help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus interface bond help help
+
+=== patronus interface bridge hidden=false aliases=[]
+Add or remove a bridge
+
+Add or remove a bridge: ports and VLANs joined into one network segment
+
+Usage: patronus interface bridge [OPTIONS] <COMMAND>
+
+Commands:
+  add     Add a bridge that joins ports into one network
+  remove  Remove a bridge
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface bridge add br0 --port eth1 --port eth2
+
+=== patronus interface bridge add hidden=false aliases=[]
+Add a bridge that joins ports into one network
+
+Add a bridge (or change the one with the same name)
+
+Usage: patronus interface bridge add [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the bridge, such as br0
+
+Options:
+      --port <PORT>
+          A port or VLAN in the bridge (repeat for more)
+
+      --stp
+          Spanning tree: prevents loops if you plug two cables into the same
+          switch
+
+      --description <DESCRIPTION>
+          A note on what it is for
+
+      --force
+          Apply even if it may cut off the session you are using
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface bridge add br0 --port eth1 --port eth2 --stp
+
+=== patronus interface bridge remove hidden=false aliases=[]
+Remove a bridge
+
+Usage: patronus interface bridge remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name, as in `patronus interface list`
+
+Options:
+      --force
+          Apply even if it may cut off the session you are using
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface bridge remove br0
+
+=== patronus interface bridge help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus interface bridge help [COMMAND]
+
+Commands:
+  add     Add a bridge that joins ports into one network
+  remove  Remove a bridge
+  help    Show the help of a command
+
+=== patronus interface bridge help add hidden=false aliases=[]
+Add a bridge that joins ports into one network
+
+Usage: patronus interface bridge help add
+
+=== patronus interface bridge help remove hidden=false aliases=[]
+Remove a bridge
+
+Usage: patronus interface bridge help remove
+
+=== patronus interface bridge help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus interface bridge help help
+
+=== patronus interface overlay hidden=false aliases=[]
+Add or remove a tunnel link to another router
+
+Add or remove a tunnel link (GRE, GRE-TAP or VXLAN) to another router
+
+Usage: patronus interface overlay [OPTIONS] <COMMAND>
+
+Commands:
+  add     Add a tunnel link to another router
+  remove  Remove a tunnel link
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface overlay add gre0 --kind gre --remote 203.0.113.9
+
+=== patronus interface overlay add hidden=false aliases=[]
+Add a tunnel link to another router
+
+Add a tunnel link (or change the one with the same name)
+
+Usage: patronus interface overlay add [OPTIONS] --kind <KIND> --remote <ADDRESS>
+       <NAME>
+
+Arguments:
+  <NAME>
+          Name of the tunnel link, such as gre0
+
+Options:
+      --kind <KIND>
+          Kind of tunnel
+          
+          [possible values: gre, gretap, vxlan]
+
+      --remote <ADDRESS>
+          Address of the other end
+
+      --local <ADDRESS>
+          Address of this end (empty = the one the route to the other end uses)
+
+      --key <NUMBER>
+          GRE key, or the VXLAN network number (needed for vxlan)
+
+      --description <DESCRIPTION>
+          A note on what it is for
+
+      --force
+          Apply even if it may cut off the session you are using
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface overlay add vx0 --kind vxlan --remote 203.0.113.9 --key 100
+
+=== patronus interface overlay remove hidden=false aliases=[]
+Remove a tunnel link
+
+Usage: patronus interface overlay remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name, as in `patronus interface list`
+
+Options:
+      --force
+          Apply even if it may cut off the session you are using
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface overlay remove gre0
+
+=== patronus interface overlay help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus interface overlay help [COMMAND]
+
+Commands:
+  add     Add a tunnel link to another router
+  remove  Remove a tunnel link
+  help    Show the help of a command
+
+=== patronus interface overlay help add hidden=false aliases=[]
+Add a tunnel link to another router
+
+Usage: patronus interface overlay help add
+
+=== patronus interface overlay help remove hidden=false aliases=[]
+Remove a tunnel link
+
+Usage: patronus interface overlay help remove
+
+=== patronus interface overlay help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus interface overlay help help
+
+=== patronus interface pppoe hidden=false aliases=[]
+Set up or remove a PPPoE line
+
+Set up or remove a PPPoE line: a DSL or fibre line that needs a user name and
+password
+
+Usage: patronus interface pppoe [OPTIONS] <COMMAND>
+
+Commands:
+  set     Set up a PPPoE line (DSL or fibre)
+  remove  Remove a PPPoE line
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface pppoe set ppp0 --port eth0 --username me@isp
+  --password-file /root/pppoe.pw
+
+=== patronus interface pppoe set hidden=false aliases=[]
+Set up a PPPoE line (DSL or fibre)
+
+Set up a PPPoE line (or change the one with the same name)
+
+Usage: patronus interface pppoe set [OPTIONS] --port <PORT> --username
+       <USERNAME> <NAME>
+
+Arguments:
+  <NAME>
+          Name of the PPPoE link, such as ppp0
+
+Options:
+      --port <PORT>
+          Port the line is plugged into, as in `patronus interface list`
+
+      --username <USERNAME>
+          User name from your provider
+
+      --password-file <FILE>
+          Read the password from this file (first line); without it the password
+          comes from standard input or a prompt, and a link that already exists
+          keeps its password
+
+      --service-name <SERVICE_NAME>
+          Service name the provider asks for (empty = none)
+
+      --mtu <MTU>
+          MTU in bytes
+          
+          [default: 1492]
+
+      --default-route <DEFAULT_ROUTE>
+          Use it as the way to the internet: on or off
+          
+          [default: on]
+          [possible values: on, off]
+
+      --use-peer-dns <USE_PEER_DNS>
+          Use the provider's DNS servers: on or off
+          
+          [default: on]
+          [possible values: on, off]
+
+      --ipv6
+          Also IPv6
+
+      --description <DESCRIPTION>
+          A note on what it is for
+
+      --force
+          Apply even if it may cut off the session you are using
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface pppoe set ppp0 --port eth0 --username me@isp
+  --password-file /root/pppoe.pw
+
+=== patronus interface pppoe remove hidden=false aliases=[]
+Remove a PPPoE line
+
+Usage: patronus interface pppoe remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name, as in `patronus interface list`
+
+Options:
+      --force
+          Apply even if it may cut off the session you are using
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface pppoe remove ppp0
+
+=== patronus interface pppoe help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus interface pppoe help [COMMAND]
+
+Commands:
+  set     Set up a PPPoE line (DSL or fibre)
+  remove  Remove a PPPoE line
+  help    Show the help of a command
+
+=== patronus interface pppoe help set hidden=false aliases=[]
+Set up a PPPoE line (DSL or fibre)
+
+Usage: patronus interface pppoe help set
+
+=== patronus interface pppoe help remove hidden=false aliases=[]
+Remove a PPPoE line
+
+Usage: patronus interface pppoe help remove
+
+=== patronus interface pppoe help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus interface pppoe help help
+
+=== patronus interface dhcp-client hidden=false aliases=[]
+Choose the program that gets addresses by DHCP
+
+Choose the program that gets addresses by DHCP: auto (the build's choice),
+dhcpcd or udhcpc
+
+Usage: patronus interface dhcp-client [OPTIONS] <CLIENT>
+
+Arguments:
+  <CLIENT>
+          auto, dhcpcd or udhcpc
+          
+          [possible values: auto, dhcpcd, udhcpc]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface dhcp-client dhcpcd
+  patronus interface dhcp-client auto
+
+=== patronus interface installer-network hidden=false aliases=[]
+Choose what happens to the installer's DHCP client
+
+Choose what happens to the installer's own DHCP client: release its ports to
+Patronus or leave it
+
+Usage: patronus interface installer-network [OPTIONS] <MODE>
+
+Arguments:
+  <MODE>
+          release = keep the installer's DHCP client off the ports Patronus sets
+          up; leave = do not touch it
+          
+          [possible values: release, leave]
+
+Options:
+      --conf <FILE>
+          Config file of the installer's DHCP client (empty = the default)
+          
+          [default: ""]
+
+      --run-dir <DIR>
+          Run directory of the installer's DHCP client (empty = the default)
+          
+          [default: ""]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus interface installer-network release
+  patronus interface installer-network leave
+
 === patronus interface help hidden=false aliases=[]
 Show the help of a command
 
 Usage: patronus interface help [COMMAND]
 
 Commands:
-  list  Show the network ports with role, state and addresses
-  set   Change the role or addresses of a network port
-  up    Switch a network port on
-  down  Switch a network port off
-  help  Show the help of a command
+  list               Show the network ports with role, state and addresses
+  set                Change the role or addresses of a network port
+  up                 Switch a network port on
+  down               Switch a network port off
+  vlan               Add or remove a VLAN on a port
+  bond               Add or remove a bond of several ports
+  bridge             Add or remove a bridge
+  overlay            Add or remove a tunnel link to another router
+  pppoe              Set up or remove a PPPoE line
+  dhcp-client        Choose the program that gets addresses by DHCP
+  installer-network  Choose what happens to the installer's DHCP client
+  help               Show the help of a command
 
 === patronus interface help list hidden=false aliases=[]
 Show the network ports with role, state and addresses
@@ -1038,6 +1732,111 @@ Usage: patronus interface help up
 Switch a network port off
 
 Usage: patronus interface help down
+
+=== patronus interface help vlan hidden=false aliases=[]
+Add or remove a VLAN on a port
+
+Usage: patronus interface help vlan [COMMAND]
+
+Commands:
+  add     Add a VLAN on a port
+  remove  Remove a VLAN
+
+=== patronus interface help vlan add hidden=false aliases=[]
+Add a VLAN on a port
+
+Usage: patronus interface help vlan add
+
+=== patronus interface help vlan remove hidden=false aliases=[]
+Remove a VLAN
+
+Usage: patronus interface help vlan remove
+
+=== patronus interface help bond hidden=false aliases=[]
+Add or remove a bond of several ports
+
+Usage: patronus interface help bond [COMMAND]
+
+Commands:
+  add     Add a bond that joins ports into one link
+  remove  Remove a bond
+
+=== patronus interface help bond add hidden=false aliases=[]
+Add a bond that joins ports into one link
+
+Usage: patronus interface help bond add
+
+=== patronus interface help bond remove hidden=false aliases=[]
+Remove a bond
+
+Usage: patronus interface help bond remove
+
+=== patronus interface help bridge hidden=false aliases=[]
+Add or remove a bridge
+
+Usage: patronus interface help bridge [COMMAND]
+
+Commands:
+  add     Add a bridge that joins ports into one network
+  remove  Remove a bridge
+
+=== patronus interface help bridge add hidden=false aliases=[]
+Add a bridge that joins ports into one network
+
+Usage: patronus interface help bridge add
+
+=== patronus interface help bridge remove hidden=false aliases=[]
+Remove a bridge
+
+Usage: patronus interface help bridge remove
+
+=== patronus interface help overlay hidden=false aliases=[]
+Add or remove a tunnel link to another router
+
+Usage: patronus interface help overlay [COMMAND]
+
+Commands:
+  add     Add a tunnel link to another router
+  remove  Remove a tunnel link
+
+=== patronus interface help overlay add hidden=false aliases=[]
+Add a tunnel link to another router
+
+Usage: patronus interface help overlay add
+
+=== patronus interface help overlay remove hidden=false aliases=[]
+Remove a tunnel link
+
+Usage: patronus interface help overlay remove
+
+=== patronus interface help pppoe hidden=false aliases=[]
+Set up or remove a PPPoE line
+
+Usage: patronus interface help pppoe [COMMAND]
+
+Commands:
+  set     Set up a PPPoE line (DSL or fibre)
+  remove  Remove a PPPoE line
+
+=== patronus interface help pppoe set hidden=false aliases=[]
+Set up a PPPoE line (DSL or fibre)
+
+Usage: patronus interface help pppoe set
+
+=== patronus interface help pppoe remove hidden=false aliases=[]
+Remove a PPPoE line
+
+Usage: patronus interface help pppoe remove
+
+=== patronus interface help dhcp-client hidden=false aliases=[]
+Choose the program that gets addresses by DHCP
+
+Usage: patronus interface help dhcp-client
+
+=== patronus interface help installer-network hidden=false aliases=[]
+Choose what happens to the installer's DHCP client
+
+Usage: patronus interface help installer-network
 
 === patronus interface help help hidden=false aliases=[]
 Show the help of a command
@@ -13297,10 +14096,17 @@ Show and change the network ports
 Usage: patronus help interface [COMMAND]
 
 Commands:
-  list  Show the network ports with role, state and addresses
-  set   Change the role or addresses of a network port
-  up    Switch a network port on
-  down  Switch a network port off
+  list               Show the network ports with role, state and addresses
+  set                Change the role or addresses of a network port
+  up                 Switch a network port on
+  down               Switch a network port off
+  vlan               Add or remove a VLAN on a port
+  bond               Add or remove a bond of several ports
+  bridge             Add or remove a bridge
+  overlay            Add or remove a tunnel link to another router
+  pppoe              Set up or remove a PPPoE line
+  dhcp-client        Choose the program that gets addresses by DHCP
+  installer-network  Choose what happens to the installer's DHCP client
 
 === patronus help interface list hidden=false aliases=[]
 Show the network ports with role, state and addresses
@@ -13321,6 +14127,111 @@ Usage: patronus help interface up
 Switch a network port off
 
 Usage: patronus help interface down
+
+=== patronus help interface vlan hidden=false aliases=[]
+Add or remove a VLAN on a port
+
+Usage: patronus help interface vlan [COMMAND]
+
+Commands:
+  add     Add a VLAN on a port
+  remove  Remove a VLAN
+
+=== patronus help interface vlan add hidden=false aliases=[]
+Add a VLAN on a port
+
+Usage: patronus help interface vlan add
+
+=== patronus help interface vlan remove hidden=false aliases=[]
+Remove a VLAN
+
+Usage: patronus help interface vlan remove
+
+=== patronus help interface bond hidden=false aliases=[]
+Add or remove a bond of several ports
+
+Usage: patronus help interface bond [COMMAND]
+
+Commands:
+  add     Add a bond that joins ports into one link
+  remove  Remove a bond
+
+=== patronus help interface bond add hidden=false aliases=[]
+Add a bond that joins ports into one link
+
+Usage: patronus help interface bond add
+
+=== patronus help interface bond remove hidden=false aliases=[]
+Remove a bond
+
+Usage: patronus help interface bond remove
+
+=== patronus help interface bridge hidden=false aliases=[]
+Add or remove a bridge
+
+Usage: patronus help interface bridge [COMMAND]
+
+Commands:
+  add     Add a bridge that joins ports into one network
+  remove  Remove a bridge
+
+=== patronus help interface bridge add hidden=false aliases=[]
+Add a bridge that joins ports into one network
+
+Usage: patronus help interface bridge add
+
+=== patronus help interface bridge remove hidden=false aliases=[]
+Remove a bridge
+
+Usage: patronus help interface bridge remove
+
+=== patronus help interface overlay hidden=false aliases=[]
+Add or remove a tunnel link to another router
+
+Usage: patronus help interface overlay [COMMAND]
+
+Commands:
+  add     Add a tunnel link to another router
+  remove  Remove a tunnel link
+
+=== patronus help interface overlay add hidden=false aliases=[]
+Add a tunnel link to another router
+
+Usage: patronus help interface overlay add
+
+=== patronus help interface overlay remove hidden=false aliases=[]
+Remove a tunnel link
+
+Usage: patronus help interface overlay remove
+
+=== patronus help interface pppoe hidden=false aliases=[]
+Set up or remove a PPPoE line
+
+Usage: patronus help interface pppoe [COMMAND]
+
+Commands:
+  set     Set up a PPPoE line (DSL or fibre)
+  remove  Remove a PPPoE line
+
+=== patronus help interface pppoe set hidden=false aliases=[]
+Set up a PPPoE line (DSL or fibre)
+
+Usage: patronus help interface pppoe set
+
+=== patronus help interface pppoe remove hidden=false aliases=[]
+Remove a PPPoE line
+
+Usage: patronus help interface pppoe remove
+
+=== patronus help interface dhcp-client hidden=false aliases=[]
+Choose the program that gets addresses by DHCP
+
+Usage: patronus help interface dhcp-client
+
+=== patronus help interface installer-network hidden=false aliases=[]
+Choose what happens to the installer's DHCP client
+
+Usage: patronus help interface installer-network
 
 === patronus help offload hidden=false aliases=[]
 Tune the speed features of a network card

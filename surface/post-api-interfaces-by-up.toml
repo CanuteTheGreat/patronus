@@ -1,8 +1,7 @@
 feature = "post-api-interfaces-by-up"
 text = "Switch a network port on"
 api = ["POST /api/interfaces/:name/up"]
-page = []
+page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
 command = ["interface up"]
 privilege = "interfaces"
-status = "cli-only"
-priority = "P1"
+status = "both"
