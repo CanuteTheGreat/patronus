@@ -7884,6 +7884,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  retire-v1    Retire what the old failover (v1) left on this member
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -7980,6 +7981,28 @@ Common options:
 
 Examples:
   patronus ha sync maintenance on
+
+=== patronus ha sync retire-v1 hidden=false aliases=[]
+Retire what the old failover (v1) left on this member
+
+For a member whose old failover was switched off and that was updated: stops the
+old controller's processes (they outlive the package replace), removes its guard
+tables, its site file, virtual IPs and settings. Refused while failover is on.
+Run by the package update.
+
+Usage: patronus ha sync retire-v1 [OPTIONS]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha sync retire-v1
 
 === patronus ha sync gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
@@ -8170,6 +8193,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  retire-v1    Retire what the old failover (v1) left on this member
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -8193,6 +8217,11 @@ Usage: patronus ha sync help accept
 Hand over to the peer for planned work
 
 Usage: patronus ha sync help maintenance
+
+=== patronus ha sync help retire-v1 hidden=false aliases=[]
+Retire what the old failover (v1) left on this member
+
+Usage: patronus ha sync help retire-v1
 
 === patronus ha sync help gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
@@ -8915,6 +8944,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  retire-v1    Retire what the old failover (v1) left on this member
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -8937,6 +8967,11 @@ Usage: patronus ha help sync accept
 Hand over to the peer for planned work
 
 Usage: patronus ha help sync maintenance
+
+=== patronus ha help sync retire-v1 hidden=false aliases=[]
+Retire what the old failover (v1) left on this member
+
+Usage: patronus ha help sync retire-v1
 
 === patronus ha help sync gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
@@ -9760,6 +9795,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  retire-v1    Retire what the old failover (v1) left on this member
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -9856,6 +9892,28 @@ Common options:
 
 Examples:
   patronus ha sync maintenance on
+
+=== patronus ha-sync retire-v1 hidden=false aliases=[]
+Retire what the old failover (v1) left on this member
+
+For a member whose old failover was switched off and that was updated: stops the
+old controller's processes (they outlive the package replace), removes its guard
+tables, its site file, virtual IPs and settings. Refused while failover is on.
+Run by the package update.
+
+Usage: patronus ha-sync retire-v1 [OPTIONS]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha sync retire-v1
 
 === patronus ha-sync gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
@@ -10046,6 +10104,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  retire-v1    Retire what the old failover (v1) left on this member
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -10069,6 +10128,11 @@ Usage: patronus ha-sync help accept
 Hand over to the peer for planned work
 
 Usage: patronus ha-sync help maintenance
+
+=== patronus ha-sync help retire-v1 hidden=false aliases=[]
+Retire what the old failover (v1) left on this member
+
+Usage: patronus ha-sync help retire-v1
 
 === patronus ha-sync help gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
@@ -15514,6 +15578,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  retire-v1    Retire what the old failover (v1) left on this member
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -15536,6 +15601,11 @@ Usage: patronus help ha sync accept
 Hand over to the peer for planned work
 
 Usage: patronus help ha sync maintenance
+
+=== patronus help ha sync retire-v1 hidden=false aliases=[]
+Retire what the old failover (v1) left on this member
+
+Usage: patronus help ha sync retire-v1
 
 === patronus help ha sync gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
@@ -15809,6 +15879,7 @@ Commands:
   status       Show settings, last push and receive, standby mode
   accept       Accept configuration pushed by the peer on or off
   maintenance  Hand over to the peer for planned work
+  retire-v1    Retire what the old failover (v1) left on this member
   gate-beat    Show or set the WAN gate beat, 20-100 ms
   standby      Set the standby mode: passive, vrrp or off
   make-key     Make an API key for the peer (shown once)
@@ -15831,6 +15902,11 @@ Usage: patronus help ha-sync accept
 Hand over to the peer for planned work
 
 Usage: patronus help ha-sync maintenance
+
+=== patronus help ha-sync retire-v1 hidden=false aliases=[]
+Retire what the old failover (v1) left on this member
+
+Usage: patronus help ha-sync retire-v1
 
 === patronus help ha-sync gate-beat hidden=false aliases=[]
 Show or set the WAN gate beat, 20-100 ms
