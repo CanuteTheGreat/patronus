@@ -8,9 +8,10 @@
 
 use super::apply::open_store;
 use crate::areas::firewall::{
-    NatAdd, NatCommands, OutboundCommands, RuleAdd, RuleCommands, RuleEdit,
+    NatAdd, NatCommands, NatEdit, OutboundCommands, RuleAdd, RuleCommands, RuleEdit,
 };
 use patronus_config::{Applier, ConfigStore, DryGuard, RuleOrigin};
+use patronus_firewall::hit_store;
 use patronus_firewall::rule_admin::{
     self as ra, AllowAbove, FirewallRule, FirewallRuleView, Move, NatRule, NatRuleView, RuleAdmin,
 };
@@ -149,6 +150,7 @@ pub async fn rule_on(
             Ok(())
         }
         RuleCommands::Move { id, to, above } => rule_move(&admin, id, to, above).await,
+        RuleCommands::Hits { output } => rule_hits(&admin, store, &output).await,
         RuleCommands::AllowAbove(a) => {
             let secs = a.expires_in.as_deref().map(parse_expiry).transpose()?;
             let Some(target) = admin
@@ -448,6 +450,135 @@ async fn rule_move(
     Ok(())
 }
 
+/// `firewall rule hits`: the counters the web page shows in its Hits column (same stored numbers).
+async fn rule_hits(admin: &RuleAdmin<'_>, store: &ConfigStore, output: &str) -> anyhow::Result<()> {
+    let all = hit_store::read(store).await?;
+    let since = all.values().map(|h| h.since).min();
+    if output == OUTPUT_JSON {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "since": since, "rules": all }))?
+        );
+        return Ok(());
+    }
+    let rules = admin.list_rules().await?;
+    let nat = admin.list_nat_rules().await?;
+    if all.is_empty() {
+        println!(
+            "No hit counts yet: they are collected while the web service runs. \
+             Start it with `patronus web`, or look again in a minute."
+        );
+        return Ok(());
+    }
+    println!(
+        "Hit counts are totals{}.",
+        since
+            .map(|s| format!(" since {}", when(s)))
+            .unwrap_or_default()
+    );
+    println!(
+        "{:>5}  {:>12}  {:>14}  {:<24}  NAME",
+        "RULE", "MATCHED", "BYTES", "LAST MATCH"
+    );
+    let line = |label: String, name: &str, h: Option<hit_store::Hit>| {
+        let (p, b, last) = match h {
+            Some(h) => (
+                h.packets.to_string(),
+                h.bytes.to_string(),
+                h.last_hit.map(when).unwrap_or_else(|| "never".into()),
+            ),
+            None => ("-".into(), "-".into(), "-".into()),
+        };
+        println!("{label:>5}  {p:>12}  {b:>14}  {last:<24}  {name}");
+    };
+    for r in &rules {
+        line(
+            r.id.to_string(),
+            &r.name,
+            hit_store::for_rule(&all, u64::from(r.id), false),
+        );
+    }
+    for r in &nat {
+        line(
+            format!("nat {}", r.id),
+            &r.name,
+            hit_store::for_rule(&all, u64::from(r.id), true),
+        );
+    }
+    Ok(())
+}
+
+async fn nat_edit(admin: &RuleAdmin<'_>, e: NatEdit) -> anyhow::Result<()> {
+    let id = e.id;
+    let Some(old) = admin.get_nat_rule(id).await? else {
+        anyhow::bail!("NAT rule {id} not found. See `patronus firewall nat list` for the ids");
+    };
+    let old_spec = old.to_spec();
+    let mut spec = old_spec.clone();
+    if let Some(v) = e.name {
+        spec.name = Some(v);
+    }
+    if let Some(v) = e.target {
+        spec.target = v;
+    }
+    if let Some(v) = e.interface {
+        spec.interface = v;
+    }
+    if let Some(v) = e.description {
+        spec.description = v;
+    }
+    if let Some(v) = e.source {
+        spec.source = v;
+    }
+    if let Some(v) = e.destination {
+        spec.destination = v;
+    }
+    if let Some(v) = e.protocol {
+        spec.protocol = Some(v);
+    }
+    if let Some(v) = e.external_port {
+        spec.external_port = Some(v);
+    }
+    if let Some(v) = e.external_address {
+        spec.external_address = Some(v);
+    }
+    if e.reflection {
+        spec.reflection = true;
+    }
+    if e.no_reflection {
+        spec.reflection = false;
+    }
+    if e.enable {
+        spec.enabled = true;
+    }
+    if e.disable {
+        spec.enabled = false;
+    }
+    // compare through the same translation the store gets: a spelling that stores the same thing is no change
+    let new_core = admin
+        .nat_to_core(Some(u64::from(id)), &spec)
+        .await
+        .map_err(|e| explain(e, "nat"))?;
+    let old_core = admin.nat_to_core(Some(u64::from(id)), &old_spec).await?;
+    if serde_json::to_value(&new_core)? == serde_json::to_value(&old_core)? {
+        println!("NAT rule {id} already has these settings: nothing changed");
+        return Ok(());
+    }
+    admin
+        .update_nat_rule(id, spec)
+        .await
+        .map_err(|e| explain(e, "nat"))?;
+    let new = admin
+        .get_nat_rule(id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("NAT rule {id} vanished after the change"))?;
+    println!("NAT rule {id} changed and the firewall reloaded:");
+    for c in changes(&serde_json::to_value(&old)?, &serde_json::to_value(&new)?) {
+        println!("  {c}");
+    }
+    Ok(())
+}
+
 pub async fn nat(action: NatCommands, db: Option<PathBuf>) -> anyhow::Result<()> {
     let store = open_store(db.as_deref()).await?;
     nat_on(action, &store, firewall_applier().as_ref()).await
@@ -463,6 +594,7 @@ pub async fn nat_on(
     match action {
         NatCommands::List { output } => nat_list(&admin, &output).await,
         NatCommands::Add(a) => nat_add(&admin, a).await,
+        NatCommands::Edit(e) => nat_edit(&admin, e).await,
         NatCommands::Delete { id } => {
             let Some(old) = admin.get_nat_rule(id).await? else {
                 anyhow::bail!(
@@ -912,5 +1044,122 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(admin.outbound_mode().await.unwrap().as_str(), "manual");
+    }
+
+    fn nat_edit_args(id: u32) -> NatEdit {
+        NatEdit {
+            id,
+            name: None,
+            target: None,
+            interface: None,
+            description: None,
+            source: None,
+            destination: None,
+            protocol: None,
+            external_port: None,
+            external_address: None,
+            reflection: false,
+            no_reflection: false,
+            enable: false,
+            disable: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn nat_edit_changes_only_what_is_given_and_a_repeat_changes_nothing() {
+        let store = ConfigStore::open_in_memory().await.unwrap();
+        let fake = Fake::default();
+        let admin = RuleAdmin::new(&store, &fake, "cli");
+        nat_on(
+            NatCommands::Add(nat_add("DNAT", Some("192.0.2.5:22"))),
+            &store,
+            &fake,
+        )
+        .await
+        .unwrap();
+        let id = admin.list_nat_rules().await.unwrap()[0].id;
+
+        let mut e = nat_edit_args(id);
+        e.target = Some("192.0.2.6:2222".into());
+        e.disable = true;
+        nat_on(NatCommands::Edit(e), &store, &fake).await.unwrap();
+        let r = admin.get_nat_rule(id).await.unwrap().unwrap();
+        assert_eq!(r.target, "192.0.2.6:2222");
+        assert!(!r.enabled);
+        // what was not given stays
+        assert_eq!(
+            (r.protocol.as_str(), r.external_port.as_str()),
+            ("tcp", "8022")
+        );
+        assert_eq!(r.interface_raw, "@wan");
+
+        // the same edit again stores the same thing: nothing is rewritten
+        let before = serde_json::to_value(&r).unwrap();
+        let mut e = nat_edit_args(id);
+        e.target = Some("192.0.2.6:2222".into());
+        nat_on(NatCommands::Edit(e), &store, &fake).await.unwrap();
+        let after = serde_json::to_value(admin.get_nat_rule(id).await.unwrap().unwrap()).unwrap();
+        assert_eq!(before, after);
+
+        // a bad value is refused, the rule stays as it was
+        let mut e = nat_edit_args(id);
+        e.target = Some("not an address".into());
+        assert!(nat_on(NatCommands::Edit(e), &store, &fake).await.is_err());
+        assert_eq!(
+            admin.get_nat_rule(id).await.unwrap().unwrap().target,
+            "192.0.2.6:2222"
+        );
+
+        // an unknown id says what to do
+        let e = nat_on(NatCommands::Edit(nat_edit_args(99)), &store, &fake)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("not found") && e.contains("patronus firewall nat list"),
+            "{e}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rule_hits_reads_the_stored_counters_of_the_web_page() {
+        use patronus_firewall::hits::{Count, Tag};
+        let store = ConfigStore::open_in_memory().await.unwrap();
+        let fake = Fake::default();
+        rule_on(RuleCommands::Add(add("a", "80")), &store, &fake)
+            .await
+            .unwrap();
+        let id = ids(&store, &fake).await[0].0;
+        let mut totals = std::collections::BTreeMap::new();
+        totals.insert(
+            Tag::Rule(u64::from(id)),
+            Count {
+                packets: 7,
+                bytes: 700,
+            },
+        );
+        hit_store::record(&store, &totals, 1_000).await.unwrap();
+        let all = hit_store::read(&store).await.unwrap();
+        assert_eq!(
+            hit_store::for_rule(&all, u64::from(id), false).map(|h| h.packets),
+            Some(7)
+        );
+        // both formats run on the stored numbers; an empty store says what to do
+        for o in [OUTPUT_TABLE, OUTPUT_JSON] {
+            rule_on(RuleCommands::Hits { output: o.into() }, &store, &fake)
+                .await
+                .unwrap();
+        }
+        hit_store::reset(&store).await.unwrap();
+        assert!(hit_store::read(&store).await.unwrap().is_empty());
+        rule_on(
+            RuleCommands::Hits {
+                output: OUTPUT_TABLE.into(),
+            },
+            &store,
+            &fake,
+        )
+        .await
+        .unwrap();
     }
 }

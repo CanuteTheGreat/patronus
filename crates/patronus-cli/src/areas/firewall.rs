@@ -1,10 +1,10 @@
 // area-order: 350
 //! `patronus firewall`: command definitions and dispatch (registered by build.rs).
 
+use crate::commands::{firewall, fwrules};
+use crate::Ctx;
 use clap::builder::PossibleValuesParser;
 use clap::{Args, Subcommand};
-use crate::Ctx;
-use crate::commands::{firewall, fwrules};
 use patronus_firewall::rule_admin as ra;
 use std::path::PathBuf;
 
@@ -85,6 +85,12 @@ pub enum RuleCommands {
     /// Allow some traffic by adding an accept rule just above the rule that decides now
     #[command(name = "allow-above")]
     AllowAbove(RuleAllowAbove),
+    /// Show how many times each rule matched traffic, and when it last did
+    Hits {
+        /// Format of the answer
+        #[arg(short, long, value_parser = one_of(fwrules::OUTPUT_FORMATS), default_value = fwrules::OUTPUT_TABLE)]
+        output: String,
+    },
 }
 
 /// Options of `firewall rule add`: the fields of the Add a rule form, with the same defaults.
@@ -261,6 +267,8 @@ pub enum NatCommands {
     },
     /// Add a port forward or a NAT rule: it is stored and loaded at once
     Add(NatAdd),
+    /// Change a port forward or a NAT rule: only the options you give are changed
+    Edit(NatEdit),
     /// Delete a port forward or a NAT rule
     Delete {
         /// NAT rule id (see `patronus firewall nat list`)
@@ -314,6 +322,52 @@ pub struct NatAdd {
     pub disabled: bool,
 }
 
+/// Options of `firewall nat edit`: the ones you give replace the stored value.
+#[derive(Args)]
+pub struct NatEdit {
+    /// NAT rule id (see `patronus firewall nat list`)
+    pub id: u32,
+    /// New name of the rule
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Port forward: the inside address[:port] it goes to. SNAT: the address. 1:1: the inside address
+    #[arg(long)]
+    pub target: Option<String>,
+    /// Port forward and 1:1: the port the traffic comes in on. Outbound: the port the traffic leaves by: any, @wan, @lan or a port name
+    #[arg(long)]
+    pub interface: Option<String>,
+    /// A longer note on what the rule is for
+    #[arg(long)]
+    pub description: Option<String>,
+    /// From: any, an address or a network
+    #[arg(long)]
+    pub source: Option<String>,
+    /// Port forward: the outside address to match (any = every address on the port)
+    #[arg(long)]
+    pub destination: Option<String>,
+    /// Protocol of a port forward
+    #[arg(long, value_parser = one_of(ra::NAT_PROTOCOLS))]
+    pub protocol: Option<String>,
+    /// Port forward: the outside port or range, such as 8022 or 8000-8010
+    #[arg(long, value_name = "PORT")]
+    pub external_port: Option<String>,
+    /// 1:1 NAT: the outside address
+    #[arg(long, value_name = "ADDRESS")]
+    pub external_address: Option<String>,
+    /// Port forward: let inside clients use the outside address too
+    #[arg(long, conflicts_with = "no_reflection")]
+    pub reflection: bool,
+    /// Port forward: do not let inside clients use the outside address
+    #[arg(long)]
+    pub no_reflection: bool,
+    /// Switch the rule on
+    #[arg(long, conflicts_with = "disable")]
+    pub enable: bool,
+    /// Switch the rule off
+    #[arg(long)]
+    pub disable: bool,
+}
+
 #[derive(Subcommand)]
 pub enum OutboundCommands {
     /// Show the outbound NAT mode and the ports it covers
@@ -351,9 +405,11 @@ pub const HELP: &[crate::help::H] = &[
     crate::help::H("firewall rule delete", "", "Delete a firewall rule", "patronus firewall rule delete 12"),
     crate::help::H("firewall rule move", "", "Move a firewall rule in the list", "patronus firewall rule move 12 top\npatronus firewall rule move 12 --above 5"),
     crate::help::H("firewall rule allow-above", "", "Allow traffic with a new rule above the one that blocks it", "patronus firewall rule allow-above 7 --source 192.168.10.20 --expires-in 2h"),
+    crate::help::H("firewall rule hits", "", "Show how many times each rule matched traffic", "patronus firewall rule hits\npatronus firewall rule hits -o json"),
     crate::help::H("firewall nat", "", "Show and change port forwards and NAT", "patronus firewall nat list"),
     crate::help::H("firewall nat list", "", "Show the port forwards and NAT rules", "patronus firewall nat list\npatronus firewall nat list -o json"),
     crate::help::H("firewall nat add", "", "Add a port forward or a NAT rule", "patronus firewall nat add --type DNAT --interface @wan --protocol tcp --external-port 8022 --target 192.168.10.5:22"),
+    crate::help::H("firewall nat edit", "", "Change a port forward or a NAT rule", "patronus firewall nat edit 3 --target 192.168.10.6:22\npatronus firewall nat edit 3 --disable"),
     crate::help::H("firewall nat delete", "", "Delete a port forward or a NAT rule", "patronus firewall nat delete 3"),
     crate::help::H("firewall nat outbound", "", "Show or set how outbound NAT works", "patronus firewall nat outbound show"),
     crate::help::H("firewall nat outbound show", "", "Show the outbound NAT mode and the ports it covers", "patronus firewall nat outbound show\npatronus firewall nat outbound show -o json"),

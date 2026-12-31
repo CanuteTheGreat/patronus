@@ -74,6 +74,41 @@ pub async fn run(cmd: Cmd, db: Option<PathBuf>) -> anyhow::Result<()> {
                 println!("{}", tunnel_add(&store, &env, input).await?);
                 Ok(())
             }
+            TunnelCommands::Edit {
+                name,
+                new_name,
+                listen_port,
+                addresses,
+                endpoint,
+                client_dns,
+                client_allowed_ips,
+                mtu,
+                description,
+                enable,
+                disable,
+                new_key,
+            } => {
+                let input = w::InterfaceInput {
+                    name: new_name,
+                    enabled: if enable {
+                        Some(true)
+                    } else if disable {
+                        Some(false)
+                    } else {
+                        None
+                    },
+                    listen_port,
+                    addresses,
+                    mtu,
+                    endpoint,
+                    client_dns,
+                    client_allowed_ips,
+                    description,
+                    regenerate_key: new_key.then_some(true),
+                };
+                println!("{}", tunnel_edit(&store, &env, &name, input).await?);
+                Ok(())
+            }
             TunnelCommands::Delete { name } => {
                 println!("{}", tunnel_delete(&store, &env, &name).await?);
                 Ok(())
@@ -106,6 +141,46 @@ pub async fn run(cmd: Cmd, db: Option<PathBuf>) -> anyhow::Result<()> {
                     description,
                 };
                 println!("{}", peer_add(&store, &env, input).await?);
+                Ok(())
+            }
+            PeerCommands::Edit {
+                id,
+                name,
+                tunnel,
+                public_key,
+                allowed_ips,
+                endpoint,
+                persistent_keepalive,
+                preshared_key,
+                no_preshared_key,
+                description,
+                enable,
+                disable,
+            } => {
+                let input = w::PeerInput {
+                    interface: tunnel,
+                    name,
+                    enabled: if enable {
+                        Some(true)
+                    } else if disable {
+                        Some(false)
+                    } else {
+                        None
+                    },
+                    public_key,
+                    allowed_ips,
+                    endpoint,
+                    persistent_keepalive,
+                    preshared_key: if preshared_key {
+                        Some(true)
+                    } else if no_preshared_key {
+                        Some(false)
+                    } else {
+                        None
+                    },
+                    description,
+                };
+                println!("{}", peer_edit(&store, &env, id, input).await?);
                 Ok(())
             }
             PeerCommands::Delete { id } => {
@@ -202,6 +277,96 @@ pub async fn tunnel_add(
         )
         }
         None => format!("added WireGuard tunnel {name} and applied it"),
+    })
+}
+
+/// What differs between two listings of the same object, one `field: old -> new` per line.
+fn differences(old: &serde_json::Value, new: &serde_json::Value) -> Vec<String> {
+    let (Some(o), Some(n)) = (old.as_object(), new.as_object()) else {
+        return Vec::new();
+    };
+    n.iter()
+        .filter(|(k, v)| o.get(*k) != Some(v))
+        .map(|(k, v)| {
+            let was = o.get(k).cloned().unwrap_or_default();
+            format!("  {k}: {was} -> {v}")
+        })
+        .collect()
+}
+
+/// Change a tunnel: the options that are `Some` replace the stored value (the same merge the page's
+/// PUT does). Says what changed, or that the tunnel already had these settings.
+pub async fn tunnel_edit(
+    store: &Arc<ConfigStore>,
+    env: &Appliers<'_>,
+    name: &str,
+    input: w::InterfaceInput,
+) -> anyhow::Result<String> {
+    let find = |all: Vec<w::WgInterface>, n: &str| all.into_iter().find(|t| t.name == n);
+    let Some(old) = find(w::list_interfaces(store).await.map_err(plain)?, name) else {
+        anyhow::bail!("no WireGuard tunnel {name:?} (see `patronus vpn wireguard tunnel list`)");
+    };
+    let n = name.to_string();
+    let new_name = patronus_network::vpn::change(
+        store,
+        env.wireguard,
+        env.firewall,
+        "cli",
+        "edit WireGuard tunnel",
+        |s| async move { w::save_interface(&s, Some(&n), &input).await },
+    )
+    .await
+    .map_err(strip)?;
+    let Some(new) = find(w::list_interfaces(store).await.map_err(plain)?, &new_name) else {
+        anyhow::bail!("WireGuard tunnel {new_name} vanished after the change");
+    };
+    let diff = differences(&serde_json::to_value(&old)?, &serde_json::to_value(&new)?);
+    Ok(if diff.is_empty() {
+        format!("WireGuard tunnel {name} already has these settings: nothing changed")
+    } else {
+        format!(
+            "changed WireGuard tunnel {name} and applied it:\n{}",
+            diff.join("\n")
+        )
+    })
+}
+
+/// Change a peer, same merge as the page's PUT.
+pub async fn peer_edit(
+    store: &Arc<ConfigStore>,
+    env: &Appliers<'_>,
+    id: i64,
+    input: w::PeerInput,
+) -> anyhow::Result<String> {
+    let find = |all: Vec<w::WgPeer>| all.into_iter().find(|p| p.id == id);
+    let Some(old) = find(w::list_peers(store).await.map_err(plain)?) else {
+        anyhow::bail!("no WireGuard peer {id} (see `patronus vpn wireguard peer list`)");
+    };
+    patronus_network::vpn::change(
+        store,
+        env.wireguard,
+        env.firewall,
+        "cli",
+        "edit WireGuard peer",
+        |s| async move { w::save_peer(&s, Some(id), &input).await },
+    )
+    .await
+    .map_err(strip)?;
+    let Some(new) = find(w::list_peers(store).await.map_err(plain)?) else {
+        anyhow::bail!("WireGuard peer {id} vanished after the change");
+    };
+    let diff = differences(&serde_json::to_value(&old)?, &serde_json::to_value(&new)?);
+    Ok(if diff.is_empty() {
+        format!(
+            "WireGuard peer {} (id {id}) already has these settings: nothing changed",
+            old.name
+        )
+    } else {
+        format!(
+            "changed WireGuard peer {} (id {id}) and applied it:\n{}",
+            old.name,
+            diff.join("\n")
+        )
     })
 }
 
@@ -561,6 +726,158 @@ mod tests {
         assert!(
             w::list_interfaces(&s).await.unwrap().is_empty(),
             "the failed change must be undone"
+        );
+    }
+
+    #[tokio::test]
+    async fn tunnel_and_peer_edits_change_only_what_is_given_and_are_applied() {
+        let s = store().await;
+        let (vpn, fw) = (Fake::new(false), Fake::new(false));
+        let env = Appliers {
+            wireguard: &vpn,
+            firewall: &fw,
+        };
+        tunnel_add(&s, &env, tun("wg0")).await.unwrap();
+        peer_add(&s, &env, peer("laptop", "wg0")).await.unwrap();
+        let t0 = w::list_interfaces(&s).await.unwrap().remove(0);
+        let runs = vpn.runs.load(Ordering::SeqCst);
+
+        // tunnel: the options given change, the rest (and the key) stay; it is applied again
+        let m = tunnel_edit(
+            &s,
+            &env,
+            "wg0",
+            w::InterfaceInput {
+                mtu: Some(1400),
+                endpoint: Some("vpn2.example.org".into()),
+                enabled: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            m.contains("mtu") && m.contains("endpoint") && m.contains("enabled"),
+            "{m}"
+        );
+        let t1 = w::list_interfaces(&s).await.unwrap().remove(0);
+        assert_eq!(
+            (t1.mtu, t1.endpoint.as_deref(), t1.enabled),
+            (Some(1400), Some("vpn2.example.org"), false)
+        );
+        assert_eq!(
+            (&t1.addresses, t1.listen_port, &t1.public_key),
+            (&t0.addresses, t0.listen_port, &t0.public_key)
+        );
+        assert!(
+            vpn.runs.load(Ordering::SeqCst) > runs,
+            "the change is applied"
+        );
+
+        // the same edit again: nothing changes and it says so
+        let m = tunnel_edit(
+            &s,
+            &env,
+            "wg0",
+            w::InterfaceInput {
+                mtu: Some(1400),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(m.contains("already has these settings"), "{m}");
+
+        // a bad value and an unknown tunnel are refused, nothing is stored
+        let e = tunnel_edit(
+            &s,
+            &env,
+            "wg0",
+            w::InterfaceInput {
+                listen_port: Some(0),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("listen port"), "{e}");
+        let e = tunnel_edit(&s, &env, "wg9", w::InterfaceInput::default())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("no WireGuard tunnel") && e.contains("tunnel list"),
+            "{e}"
+        );
+        assert_eq!(w::list_interfaces(&s).await.unwrap()[0].mtu, Some(1400));
+
+        // peer
+        let p0 = w::list_peers(&s).await.unwrap().remove(0);
+        let m = peer_edit(
+            &s,
+            &env,
+            p0.id,
+            w::PeerInput {
+                persistent_keepalive: Some(25),
+                enabled: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            m.contains("persistent_keepalive") && m.contains("enabled"),
+            "{m}"
+        );
+        let p1 = w::list_peers(&s).await.unwrap().remove(0);
+        assert_eq!((p1.persistent_keepalive, p1.enabled), (Some(25), false));
+        assert_eq!(
+            (&p1.allowed_ips, &p1.public_key),
+            (&p0.allowed_ips, &p0.public_key)
+        );
+        let m = peer_edit(
+            &s,
+            &env,
+            p0.id,
+            w::PeerInput {
+                persistent_keepalive: Some(25),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(m.contains("already has these settings"), "{m}");
+        let e = peer_edit(&s, &env, 99, w::PeerInput::default())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("no WireGuard peer 99") && e.contains("peer list"),
+            "{e}"
+        );
+        // an apply that fails puts the old value back
+        let broken = Fake::new(true);
+        let benv = Appliers {
+            wireguard: &broken,
+            firewall: &fw,
+        };
+        let e = peer_edit(
+            &s,
+            &benv,
+            p0.id,
+            w::PeerInput {
+                persistent_keepalive: Some(40),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("operation not permitted"), "{e}");
+        assert_eq!(
+            w::list_peers(&s).await.unwrap()[0].persistent_keepalive,
+            Some(25)
         );
     }
 }

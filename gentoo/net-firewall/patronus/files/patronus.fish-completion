@@ -439,14 +439,15 @@ complete -c patronus -n '__fish_seen_subcommand_from vpn' -a 'wireguard' -d 'Set
 complete -c patronus -n '__fish_seen_subcommand_from vpn' -l db
 complete -c patronus -n '__fish_seen_subcommand_from vpn' -l help
 complete -c patronus -n '__fish_seen_subcommand_from vpn' -s h
-complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard' -a 'tunnel' -d 'List, add and delete WireGuard tunnels'
-complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard' -a 'peer' -d 'List, add and delete WireGuard peers'
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard' -a 'tunnel' -d 'List, add, change and delete WireGuard tunnels'
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard' -a 'peer' -d 'List, add, change and delete WireGuard peers'
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard' -a 'config' -d 'Show the client config of a WireGuard peer'
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard' -l db
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard' -l help
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard' -s h
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel' -a 'list' -d 'List the WireGuard tunnels'
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel' -a 'add' -d 'Add a WireGuard tunnel'
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel' -a 'edit' -d 'Change a WireGuard tunnel'
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel' -a 'delete' -d 'Delete a WireGuard tunnel and its peers'
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel' -l db
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel' -l help
@@ -467,11 +468,26 @@ complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcom
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from add' -l db
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from add' -l help
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -l new-name
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -l listen-port
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -l addresses
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -l endpoint
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -l client-dns
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -l client-allowed-ips
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -l mtu
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -l description
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -l enable
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -l disable
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -l new-key
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -l db
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -l help
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from edit' -s h
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from tunnel; and __fish_seen_subcommand_from delete' -s h
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer' -a 'list' -d 'List the WireGuard peers'
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer' -a 'add' -d 'Add a WireGuard peer'
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer' -a 'edit' -d 'Change a WireGuard peer'
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer' -a 'delete' -d 'Delete a WireGuard peer'
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer' -l db
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer' -l help
@@ -493,6 +509,20 @@ complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcom
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from add' -l db
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from add' -l help
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -l name
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -l tunnel
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -l public-key
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -l allowed-ips
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -l endpoint
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -l persistent-keepalive
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -l preshared-key
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -l no-preshared-key
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -l description
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -l enable
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -l disable
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -l db
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -l help
+complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from edit' -s h
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from peer; and __fish_seen_subcommand_from delete' -s h
@@ -1467,6 +1497,7 @@ complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_s
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule' -a 'delete' -d 'Delete a firewall rule'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule' -a 'move' -d 'Move a firewall rule in the list'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule' -a 'allow-above' -d 'Allow traffic with a new rule above the one that blocks it'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule' -a 'hits' -d 'Show how many times each rule matched traffic'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule' -l db
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule' -l help
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule' -s h
@@ -1539,8 +1570,14 @@ complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_s
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule; and __fish_seen_subcommand_from allow-above' -l db
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule; and __fish_seen_subcommand_from allow-above' -l help
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule; and __fish_seen_subcommand_from allow-above' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule; and __fish_seen_subcommand_from hits' -l output
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule; and __fish_seen_subcommand_from hits' -s o
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule; and __fish_seen_subcommand_from hits' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule; and __fish_seen_subcommand_from hits' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from rule; and __fish_seen_subcommand_from hits' -s h
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat' -a 'list' -d 'Show the port forwards and NAT rules'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat' -a 'add' -d 'Add a port forward or a NAT rule'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat' -a 'edit' -d 'Change a port forward or a NAT rule'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat' -a 'delete' -d 'Delete a port forward or a NAT rule'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat' -a 'outbound' -d 'Show or set how outbound NAT works'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat' -l db
@@ -1566,6 +1603,22 @@ complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_s
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from add' -l db
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from add' -l help
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l name
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l target
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l description
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l source
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l destination
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l protocol
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l external-port
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l external-address
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l reflection
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l no-reflection
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l enable
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l disable
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from edit' -s h
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from nat; and __fish_seen_subcommand_from delete' -s h

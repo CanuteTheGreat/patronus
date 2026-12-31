@@ -1,8 +1,7 @@
 feature = "get-api-firewall-rules-hits"
-text = ""
+text = "Show how many times each rule matched traffic"
 api = ["GET /api/firewall/rules/hits"]
 page = ["ui2/js/fw-common.js", "ui2/js/fw-rules.js"]
-command = []
+command = ["firewall rule hits"]
 privilege = "firewall"
-status = "page-only"
-priority = "P1"
+status = "both"

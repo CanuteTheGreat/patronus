@@ -1,8 +1,7 @@
 feature = "put-api-vpn-wireguard-tunnels-by"
-text = ""
+text = "Change a WireGuard tunnel"
 api = ["PUT /api/vpn/wireguard/tunnels/:name"]
 page = ["templates/vpn.html", "ui2/js/vpn-phones.js"]
-command = []
+command = ["vpn wireguard tunnel edit"]
 privilege = "vpn"
-status = "page-only"
-priority = "P1"
+status = "both"

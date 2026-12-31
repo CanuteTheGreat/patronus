@@ -1,8 +1,7 @@
 feature = "put-api-firewall-rules-order"
-text = ""
+text = "Move a firewall rule in the list"
 api = ["PUT /api/firewall/rules/order"]
 page = ["ui2/js/fw-rules.js"]
-command = []
+command = ["firewall rule move"]
 privilege = "firewall"
-status = "page-only"
-priority = "P1"
+status = "both"

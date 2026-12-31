@@ -164,6 +164,29 @@
     return '<div class="row wrap" id="' + id + '" role="group" aria-label="Interfaces">' + l.map(function (o) { var on = want.indexOf(o[0]) >= 0; return '<label class="chip ' + (on ? 'on' : '') + '" style="cursor:pointer"><input type="checkbox" value="' + esc(o[0]) + '"' + (on ? ' checked' : '') + ' style="display:none">' + esc(o[1]) + '</label>'; }).join('') + '</div>';
   }
   var readBoxes = function (el, id) { var v = $$('#' + id + ' input:checked', el).map(function (c) { return c.value; }); return v.length ? v.join(',') : 'any'; };
+  var EXPIRY_CHOICES = [['', 'Never'], ['1h', 'After 1 hour'], ['1d', 'After 1 day'], ['7d', 'After 7 days']];
+  /* "Remove it by itself" on a rule that exists: PUT the timer, or clear it */
+  function putExpiry(r, v) { return FW.save({ method: 'PUT', path: '/firewall/rules/' + r.id + '/expiry', body: { expires_in: v || null }, what: 'the timer' }); }
+  /* "Allow traffic above this rule": a new Allow rule just above the rule that blocks it */
+  function allowAbove(r) {
+    var body = FW.field('What is this rule for?', '<input class="in full" id="aa-name" maxlength="80" placeholder="Example: Allow the printer" data-testid="aa-name">') +
+      '<div class="grid g2">' + FW.field('From (address, network or alias)', '<input class="in full mono" id="aa-src" placeholder="any" data-testid="aa-src">') + FW.field('To', '<input class="in full mono" id="aa-dst" placeholder="any" data-testid="aa-dst">') +
+      FW.field('Protocol', '<select class="in full" id="aa-proto">' + FW.opts([['any', 'Any'], ['tcp', 'TCP'], ['udp', 'UDP'], ['icmp', 'ICMP (ping)']], 'any') + '</select>') + FW.field('Port', '<input class="in full mono" id="aa-port" placeholder="any">') + '</div>' +
+      (FW.caps.hits ? FW.field('Remove it by itself', '<select class="in full" id="aa-exp">' + FW.opts(EXPIRY_CHOICES, '') + '</select>', 'Good for “let me try something”.') : '') +
+      '<div class="hint">The new rule goes just above rule ' + pos(r) + ' and uses its ports and kind of traffic, so it wins over rule ' + pos(r) + '.</div>' +
+      '<div class="formerr" id="aa-err" role="alert"><span></span><div><b>Could not add</b> <span id="aa-errt"></span></div></div>';
+    var d = FW.drawer('Allow traffic above rule ' + pos(r), r.name || '', body, '<span class="sp"></span><button class="btn" data-close>Cancel</button><button class="btn pri" data-go data-testid="aa-go">Add the allow rule</button>', { testid: 'allow-above' });
+    var g = function (i) { return $('#' + i, d.el); };
+    $('[data-go]', d.el).onclick = function (ev) {
+      var b = { above: r.id }, put = function (k, id) { var v = g(id).value.trim(); if (v && v !== 'any') b[k] = v; };
+      put('name', 'aa-name'); put('source', 'aa-src'); put('destination', 'aa-dst'); put('protocol', 'aa-proto'); put('port', 'aa-port');
+      var ex = g('aa-exp'); if (ex && ex.value) b.expires_in = ex.value;
+      FW.busy(ev.currentTarget, function () { return FW.save({ method: 'POST', path: '/firewall/rules/allow-above', body: b, what: 'the allow rule' }); }).then(function (res) {
+        d.close(); FW.saved(res, 'allowed, just above rule ' + pos(r)); return load();
+      }, function (e) { g('aa-errt').textContent = e.message; g('aa-err').classList.add('show'); });
+    };
+    return d;
+  }
   function editor(r, o) {
     o = o || {}; var isNew = !r; r = r || { name: '', action: 'accept', chain: 'forward', interface: '@lan', interface_out: 'any', ip_version: 'any', protocol: 'any', source: 'any', destination: 'any', port: 'any', schedule: '', description: '', gateway: '', log: false, enabled: true };
     if (o.prefill) Object.keys(o.prefill).forEach(function (k) { r[k] = o.prefill[k]; });
@@ -184,7 +207,8 @@
       '<label class="row" style="margin:6px 0"><input type="checkbox" id="rf-log"' + (r.log ? ' checked' : '') + '> Write a line to the live log when this matches</label>' +
       '<label class="row" style="margin:6px 0"><input type="checkbox" id="rf-on"' + (r.enabled ? ' checked' : '') + '> Rule is on</label>' +
       (isNew ? FW.field('Where in the list', '<select class="in full" id="rf-before"><option value="">At the end</option>' + others2.map(function (x) { return '<option value="' + x.id + '"' + (o.before === x.id ? ' selected' : '') + '>Above rule ' + pos(x) + ': ' + esc((x.name || '').slice(0, 40)) + '</option>'; }).join('') + '</select>', 'The first matching rule wins, so a rule only works if nothing above it already decides.') : '') +
-      (isNew && FW.caps.hits ? FW.field('Remove it by itself', '<select class="in full" id="rf-exp">' + FW.opts([['', 'Never'], ['1h', 'After 1 hour'], ['1d', 'After 1 day'], ['7d', 'After 7 days']], '') + '</select>', 'Good for “let me try something”.') : '') +
+      (isNew && FW.caps.hits ? FW.field('Remove it by itself', '<select class="in full" id="rf-exp">' + FW.opts(EXPIRY_CHOICES, '') + '</select>', 'Good for “let me try something”.') : '') +
+      (!isNew && FW.caps.hits ? FW.field('Remove it by itself', '<select class="in full" id="rf-exp" data-testid="rf-exp">' + FW.opts([['keep', r.expires_at ? 'Keep the timer (ends ' + FW.when(r.expires_at) + ')' : 'Never (as now)']].concat(r.expires_at ? [['', 'Never: remove the timer']] : [], EXPIRY_CHOICES.slice(1).map(function (c) { return [c[0], c[1].replace('After', 'Starting now: after')]; })), 'keep') + '</select>', 'Good for “let me try something”. A new time counts from now.') : '') +
       '<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">More options</summary><div class="grid g2" style="margin-top:10px">' +
       FW.field('Leaving on (through the router only)', '<select class="in full" id="rf-out">' + FW.opts(ifaceOpts(r.interface_out), r.interface_out || 'any') + '</select>') +
       FW.field('The ports above are where traffic', '<select class="in full" id="rf-dir" data-testid="rf-dir">' + FW.opts([['in', 'arrives'], ['out', 'leaves'], ['any', 'arrives or leaves']], r.direction || 'in') + '</select>', 'For rules that act on either side (floating rules).') +
@@ -192,7 +216,7 @@
       FW.field('Send matching traffic through this gateway', '<input class="in full" id="rf-gw" value="' + esc(r.gateway || '') + '" placeholder="default route">', 'Policy routing: a gateway or group from Network, Routing. Allow rules only.') +
       FW.field('Notes', '<textarea class="in full" id="rf-desc" rows="2">' + esc(r.description || '') + '</textarea>') + '</details>' +
       '<div class="formerr" id="rf-err" role="alert"><span></span><div><b>Could not save</b> <span id="rf-errt"></span></div></div>';
-    var foot = (isNew ? '' : '<button class="btn danger" data-del>' + ic('trash', 'sm') + 'Delete</button>') + '<span class="sp"></span><button class="btn" data-close>Cancel</button><button class="btn pri" data-save data-testid="rf-save">' + (isNew ? 'Add rule' : 'Save') + '</button>';
+    var foot = (isNew ? '' : '<button class="btn danger" data-del>' + ic('trash', 'sm') + 'Delete</button>' + (act === 'accept' ? '' : '<button class="btn" data-allow data-testid="rf-allow-above">Allow traffic above this rule</button>')) + '<span class="sp"></span><button class="btn" data-close>Cancel</button><button class="btn pri" data-save data-testid="rf-save">' + (isNew ? 'Add rule' : 'Save') + '</button>';
     var d = FW.drawer(isNew ? 'Add a rule' : 'Rule ' + pos(r), isNew ? 'Say what should happen, in a sentence.' : (r.name || ''), body, foot, { testid: 'rule-editor' }), el = d.el, cur = act;
     var g = function (id) { return $('#' + id, el); };
     var read = function () {
@@ -209,11 +233,13 @@
       var btn = ev.currentTarget, b = read(), er = g('rf-err');
       er.classList.remove('show'); if (!b.name) { b.name = b.description || ''; }
       if (isNew) { var bf = g('rf-before').value; if (bf) b.before = +bf; var ex = g('rf-exp'); if (ex && ex.value) b.expires_in = ex.value; }
-      FW.busy(btn, function () { return FW.save({ method: isNew ? 'POST' : 'PUT', path: '/firewall/rules' + (isNew ? '' : '/' + r.id), body: b, what: 'the rule' }); }).then(function (res) {
+      var exp = isNew ? null : g('rf-exp');
+      FW.busy(btn, function () { return FW.save({ method: isNew ? 'POST' : 'PUT', path: '/firewall/rules' + (isNew ? '' : '/' + r.id), body: b, what: 'the rule' }).then(function (res) { return exp && exp.value !== 'keep' ? putExpiry(r, exp.value).then(function () { return res; }) : res; }); }).then(function (res) {
         d.close(); FW.saved(res, (isNew ? 'added' : 'saved') + ' rule “' + (b.name || 'unnamed') + '”'); return load();
       }, function (e) { g('rf-errt').textContent = e.message; er.classList.add('show'); });
     };
     var db = $('[data-del]', el); if (db) db.onclick = function () { d.close(); del(r); };
+    var ab = $('[data-allow]', el); if (ab) ab.onclick = function () { d.close(); allowAbove(r); };
     return d;
   }
 

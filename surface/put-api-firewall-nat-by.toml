@@ -1,8 +1,7 @@
 feature = "put-api-firewall-nat-by"
-text = ""
+text = "Change a port forward or a NAT rule"
 api = ["PUT /api/firewall/nat/:id"]
 page = ["templates/firewall.html", "ui2/js/fw-nat.js"]
-command = []
+command = ["firewall nat edit"]
 privilege = "firewall"
-status = "page-only"
-priority = "P1"
+status = "both"

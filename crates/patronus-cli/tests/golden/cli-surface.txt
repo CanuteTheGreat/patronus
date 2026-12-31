@@ -2763,8 +2763,8 @@ Set up WireGuard tunnels and peers
 Usage: patronus vpn wireguard [OPTIONS] <COMMAND>
 
 Commands:
-  tunnel  List, add and delete WireGuard tunnels
-  peer    List, add and delete WireGuard peers
+  tunnel  List, add, change and delete WireGuard tunnels
+  peer    List, add, change and delete WireGuard peers
   config  Show the client config of a WireGuard peer
   help    Show the help of a command
 
@@ -2781,13 +2781,16 @@ Examples:
   patronus vpn wireguard peer list
 
 === patronus vpn wireguard tunnel hidden=false aliases=[]
-List, add and delete WireGuard tunnels
+List, add, change and delete WireGuard tunnels
+
+WireGuard tunnels: list, add, change, delete
 
 Usage: patronus vpn wireguard tunnel [OPTIONS] <COMMAND>
 
 Commands:
   list    List the WireGuard tunnels
   add     Add a WireGuard tunnel
+  edit    Change a WireGuard tunnel
   delete  Delete a WireGuard tunnel and its peers
   help    Show the help of a command
 
@@ -2881,6 +2884,69 @@ Examples:
   patronus vpn wireguard tunnel add wg0 --addresses 10.99.0.1/24 --endpoint
   vpn.example.org
 
+=== patronus vpn wireguard tunnel edit hidden=false aliases=[]
+Change a WireGuard tunnel
+
+Change a WireGuard tunnel: only the options you give are changed, and it is
+applied
+
+Usage: patronus vpn wireguard tunnel edit [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Interface name (see `patronus vpn wireguard tunnel list`)
+
+Options:
+      --new-name <NAME>
+          Give the tunnel another interface name
+
+      --listen-port <PORT>
+          Listen port, 1-65535
+
+      --addresses <ADDRESSES>
+          Tunnel addresses, for example "10.99.0.1/24, fd00:99::1/64" ("" =
+          none)
+
+      --endpoint <HOST>
+          Public endpoint for client configs, for example vpn.example.org ("" =
+          none)
+
+      --client-dns <ADDRESSES>
+          DNS server(s) the clients use, for example 10.99.0.1 ("" = none)
+
+      --client-allowed-ips <NETWORKS>
+          What clients send through the tunnel
+          
+          [alias: --client-routes]
+
+      --mtu <BYTES>
+          MTU, 1280-9000 (0 = the default 1420)
+
+      --description <TEXT>
+          A note about the tunnel
+
+      --enable
+          Switch the tunnel on
+
+      --disable
+          Switch the tunnel off
+
+      --new-key
+          Make a new key pair for the tunnel (every peer needs the new public
+          key)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard tunnel edit wg0 --endpoint vpn2.example.org
+  patronus vpn wireguard tunnel edit wg0 --disable
+
 === patronus vpn wireguard tunnel delete hidden=false aliases=[]
 Delete a WireGuard tunnel and its peers
 
@@ -2912,6 +2978,7 @@ Usage: patronus vpn wireguard tunnel help [COMMAND]
 Commands:
   list    List the WireGuard tunnels
   add     Add a WireGuard tunnel
+  edit    Change a WireGuard tunnel
   delete  Delete a WireGuard tunnel and its peers
   help    Show the help of a command
 
@@ -2925,6 +2992,11 @@ Add a WireGuard tunnel
 
 Usage: patronus vpn wireguard tunnel help add
 
+=== patronus vpn wireguard tunnel help edit hidden=false aliases=[]
+Change a WireGuard tunnel
+
+Usage: patronus vpn wireguard tunnel help edit
+
 === patronus vpn wireguard tunnel help delete hidden=false aliases=[]
 Delete a WireGuard tunnel and its peers
 
@@ -2936,15 +3008,16 @@ Show the help of a command
 Usage: patronus vpn wireguard tunnel help help
 
 === patronus vpn wireguard peer hidden=false aliases=[]
-List, add and delete WireGuard peers
+List, add, change and delete WireGuard peers
 
-WireGuard peers (phones, laptops, other sites): list, add, delete
+WireGuard peers (phones, laptops, other sites): list, add, change, delete
 
 Usage: patronus vpn wireguard peer [OPTIONS] <COMMAND>
 
 Commands:
   list    List the WireGuard peers
   add     Add a WireGuard peer
+  edit    Change a WireGuard peer
   delete  Delete a WireGuard peer
   help    Show the help of a command
 
@@ -3040,6 +3113,66 @@ Common options:
 Examples:
   patronus vpn wireguard peer add laptop --tunnel wg0
 
+=== patronus vpn wireguard peer edit hidden=false aliases=[]
+Change a WireGuard peer
+
+Change a peer: only the options you give are changed, and it is applied
+
+Usage: patronus vpn wireguard peer edit [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Peer id (see `patronus vpn wireguard peer list`)
+
+Options:
+      --name <NAME>
+          New name of the peer
+
+      --tunnel <NAME>
+          Move the peer to another tunnel
+
+      --public-key <KEY>
+          The peer's public key
+
+      --allowed-ips <NETWORKS>
+          Allowed IPs, for example 10.99.0.2/32
+
+      --endpoint <HOST:PORT>
+          Endpoint of a site-to-site peer, for example 198.51.100.2:51820 ("" =
+          none)
+
+      --persistent-keepalive <SECONDS>
+          Keepalive in seconds, 0-65535 (0 = off)
+          
+          [alias: --keepalive]
+
+      --preshared-key
+          Make a pre-shared key for the peer
+
+      --no-preshared-key
+          Remove the peer's pre-shared key
+
+      --description <TEXT>
+          A note about the peer
+
+      --enable
+          Switch the peer on
+
+      --disable
+          Switch the peer off
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus vpn wireguard peer edit 3 --allowed-ips 10.99.0.9/32
+  patronus vpn wireguard peer edit 3 --disable
+
 === patronus vpn wireguard peer delete hidden=false aliases=[]
 Delete a WireGuard peer
 
@@ -3071,6 +3204,7 @@ Usage: patronus vpn wireguard peer help [COMMAND]
 Commands:
   list    List the WireGuard peers
   add     Add a WireGuard peer
+  edit    Change a WireGuard peer
   delete  Delete a WireGuard peer
   help    Show the help of a command
 
@@ -3083,6 +3217,11 @@ Usage: patronus vpn wireguard peer help list
 Add a WireGuard peer
 
 Usage: patronus vpn wireguard peer help add
+
+=== patronus vpn wireguard peer help edit hidden=false aliases=[]
+Change a WireGuard peer
+
+Usage: patronus vpn wireguard peer help edit
 
 === patronus vpn wireguard peer help delete hidden=false aliases=[]
 Delete a WireGuard peer
@@ -3166,19 +3305,20 @@ Show the help of a command
 Usage: patronus vpn wireguard help [COMMAND]
 
 Commands:
-  tunnel  List, add and delete WireGuard tunnels
-  peer    List, add and delete WireGuard peers
+  tunnel  List, add, change and delete WireGuard tunnels
+  peer    List, add, change and delete WireGuard peers
   config  Show the client config of a WireGuard peer
   help    Show the help of a command
 
 === patronus vpn wireguard help tunnel hidden=false aliases=[]
-List, add and delete WireGuard tunnels
+List, add, change and delete WireGuard tunnels
 
 Usage: patronus vpn wireguard help tunnel [COMMAND]
 
 Commands:
   list    List the WireGuard tunnels
   add     Add a WireGuard tunnel
+  edit    Change a WireGuard tunnel
   delete  Delete a WireGuard tunnel and its peers
 
 === patronus vpn wireguard help tunnel list hidden=false aliases=[]
@@ -3191,19 +3331,25 @@ Add a WireGuard tunnel
 
 Usage: patronus vpn wireguard help tunnel add
 
+=== patronus vpn wireguard help tunnel edit hidden=false aliases=[]
+Change a WireGuard tunnel
+
+Usage: patronus vpn wireguard help tunnel edit
+
 === patronus vpn wireguard help tunnel delete hidden=false aliases=[]
 Delete a WireGuard tunnel and its peers
 
 Usage: patronus vpn wireguard help tunnel delete
 
 === patronus vpn wireguard help peer hidden=false aliases=[]
-List, add and delete WireGuard peers
+List, add, change and delete WireGuard peers
 
 Usage: patronus vpn wireguard help peer [COMMAND]
 
 Commands:
   list    List the WireGuard peers
   add     Add a WireGuard peer
+  edit    Change a WireGuard peer
   delete  Delete a WireGuard peer
 
 === patronus vpn wireguard help peer list hidden=false aliases=[]
@@ -3215,6 +3361,11 @@ Usage: patronus vpn wireguard help peer list
 Add a WireGuard peer
 
 Usage: patronus vpn wireguard help peer add
+
+=== patronus vpn wireguard help peer edit hidden=false aliases=[]
+Change a WireGuard peer
+
+Usage: patronus vpn wireguard help peer edit
 
 === patronus vpn wireguard help peer delete hidden=false aliases=[]
 Delete a WireGuard peer
@@ -3254,18 +3405,19 @@ Set up WireGuard tunnels and peers
 Usage: patronus vpn help wireguard [COMMAND]
 
 Commands:
-  tunnel  List, add and delete WireGuard tunnels
-  peer    List, add and delete WireGuard peers
+  tunnel  List, add, change and delete WireGuard tunnels
+  peer    List, add, change and delete WireGuard peers
   config  Show the client config of a WireGuard peer
 
 === patronus vpn help wireguard tunnel hidden=false aliases=[]
-List, add and delete WireGuard tunnels
+List, add, change and delete WireGuard tunnels
 
 Usage: patronus vpn help wireguard tunnel [COMMAND]
 
 Commands:
   list    List the WireGuard tunnels
   add     Add a WireGuard tunnel
+  edit    Change a WireGuard tunnel
   delete  Delete a WireGuard tunnel and its peers
 
 === patronus vpn help wireguard tunnel list hidden=false aliases=[]
@@ -3278,19 +3430,25 @@ Add a WireGuard tunnel
 
 Usage: patronus vpn help wireguard tunnel add
 
+=== patronus vpn help wireguard tunnel edit hidden=false aliases=[]
+Change a WireGuard tunnel
+
+Usage: patronus vpn help wireguard tunnel edit
+
 === patronus vpn help wireguard tunnel delete hidden=false aliases=[]
 Delete a WireGuard tunnel and its peers
 
 Usage: patronus vpn help wireguard tunnel delete
 
 === patronus vpn help wireguard peer hidden=false aliases=[]
-List, add and delete WireGuard peers
+List, add, change and delete WireGuard peers
 
 Usage: patronus vpn help wireguard peer [COMMAND]
 
 Commands:
   list    List the WireGuard peers
   add     Add a WireGuard peer
+  edit    Change a WireGuard peer
   delete  Delete a WireGuard peer
 
 === patronus vpn help wireguard peer list hidden=false aliases=[]
@@ -3302,6 +3460,11 @@ Usage: patronus vpn help wireguard peer list
 Add a WireGuard peer
 
 Usage: patronus vpn help wireguard peer add
+
+=== patronus vpn help wireguard peer edit hidden=false aliases=[]
+Change a WireGuard peer
+
+Usage: patronus vpn help wireguard peer edit
 
 === patronus vpn help wireguard peer delete hidden=false aliases=[]
 Delete a WireGuard peer
@@ -9839,6 +10002,7 @@ Commands:
   delete       Delete a firewall rule
   move         Move a firewall rule in the list
   allow-above  Allow traffic with a new rule above the one that blocks it
+  hits         Show how many times each rule matched traffic
   help         Show the help of a command
 
 Options:
@@ -10197,6 +10361,32 @@ Common options:
 Examples:
   patronus firewall rule allow-above 7 --source 192.168.10.20 --expires-in 2h
 
+=== patronus firewall rule hits hidden=false aliases=[]
+Show how many times each rule matched traffic
+
+Show how many times each rule matched traffic, and when it last did
+
+Usage: patronus firewall rule hits [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Format of the answer
+          
+          [default: table]
+          [possible values: table, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall rule hits
+  patronus firewall rule hits -o json
+
 === patronus firewall rule help hidden=false aliases=[]
 Show the help of a command
 
@@ -10209,6 +10399,7 @@ Commands:
   delete       Delete a firewall rule
   move         Move a firewall rule in the list
   allow-above  Allow traffic with a new rule above the one that blocks it
+  hits         Show how many times each rule matched traffic
   help         Show the help of a command
 
 === patronus firewall rule help list hidden=false aliases=[]
@@ -10241,6 +10432,11 @@ Allow traffic with a new rule above the one that blocks it
 
 Usage: patronus firewall rule help allow-above
 
+=== patronus firewall rule help hits hidden=false aliases=[]
+Show how many times each rule matched traffic
+
+Usage: patronus firewall rule help hits
+
 === patronus firewall rule help help hidden=false aliases=[]
 Show the help of a command
 
@@ -10256,6 +10452,7 @@ Usage: patronus firewall nat [OPTIONS] <COMMAND>
 Commands:
   list      Show the port forwards and NAT rules
   add       Add a port forward or a NAT rule
+  edit      Change a port forward or a NAT rule
   delete    Delete a port forward or a NAT rule
   outbound  Show or set how outbound NAT works
   help      Show the help of a command
@@ -10368,6 +10565,74 @@ Common options:
 Examples:
   patronus firewall nat add --type DNAT --interface @wan --protocol tcp
   --external-port 8022 --target 192.168.10.5:22
+
+=== patronus firewall nat edit hidden=false aliases=[]
+Change a port forward or a NAT rule
+
+Change a port forward or a NAT rule: only the options you give are changed
+
+Usage: patronus firewall nat edit [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          NAT rule id (see `patronus firewall nat list`)
+
+Options:
+      --name <NAME>
+          New name of the rule
+
+      --target <TARGET>
+          Port forward: the inside address[:port] it goes to. SNAT: the address.
+          1:1: the inside address
+
+      --interface <INTERFACE>
+          Port forward and 1:1: the port the traffic comes in on. Outbound: the
+          port the traffic leaves by: any, @wan, @lan or a port name
+
+      --description <DESCRIPTION>
+          A longer note on what the rule is for
+
+      --source <SOURCE>
+          From: any, an address or a network
+
+      --destination <DESTINATION>
+          Port forward: the outside address to match (any = every address on the
+          port)
+
+      --protocol <PROTOCOL>
+          Protocol of a port forward
+          
+          [possible values: tcp, udp, any]
+
+      --external-port <PORT>
+          Port forward: the outside port or range, such as 8022 or 8000-8010
+
+      --external-address <ADDRESS>
+          1:1 NAT: the outside address
+
+      --reflection
+          Port forward: let inside clients use the outside address too
+
+      --no-reflection
+          Port forward: do not let inside clients use the outside address
+
+      --enable
+          Switch the rule on
+
+      --disable
+          Switch the rule off
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall nat edit 3 --target 192.168.10.6:22
+  patronus firewall nat edit 3 --disable
 
 === patronus firewall nat delete hidden=false aliases=[]
 Delete a port forward or a NAT rule
@@ -10492,6 +10757,7 @@ Usage: patronus firewall nat help [COMMAND]
 Commands:
   list      Show the port forwards and NAT rules
   add       Add a port forward or a NAT rule
+  edit      Change a port forward or a NAT rule
   delete    Delete a port forward or a NAT rule
   outbound  Show or set how outbound NAT works
   help      Show the help of a command
@@ -10505,6 +10771,11 @@ Usage: patronus firewall nat help list
 Add a port forward or a NAT rule
 
 Usage: patronus firewall nat help add
+
+=== patronus firewall nat help edit hidden=false aliases=[]
+Change a port forward or a NAT rule
+
+Usage: patronus firewall nat help edit
 
 === patronus firewall nat help delete hidden=false aliases=[]
 Delete a port forward or a NAT rule
@@ -10569,6 +10840,7 @@ Commands:
   delete       Delete a firewall rule
   move         Move a firewall rule in the list
   allow-above  Allow traffic with a new rule above the one that blocks it
+  hits         Show how many times each rule matched traffic
 
 === patronus firewall help rule list hidden=false aliases=[]
 Show the firewall rules in the order they are checked
@@ -10600,6 +10872,11 @@ Allow traffic with a new rule above the one that blocks it
 
 Usage: patronus firewall help rule allow-above
 
+=== patronus firewall help rule hits hidden=false aliases=[]
+Show how many times each rule matched traffic
+
+Usage: patronus firewall help rule hits
+
 === patronus firewall help nat hidden=false aliases=[]
 Show and change port forwards and NAT
 
@@ -10608,6 +10885,7 @@ Usage: patronus firewall help nat [COMMAND]
 Commands:
   list      Show the port forwards and NAT rules
   add       Add a port forward or a NAT rule
+  edit      Change a port forward or a NAT rule
   delete    Delete a port forward or a NAT rule
   outbound  Show or set how outbound NAT works
 
@@ -10620,6 +10898,11 @@ Usage: patronus firewall help nat list
 Add a port forward or a NAT rule
 
 Usage: patronus firewall help nat add
+
+=== patronus firewall help nat edit hidden=false aliases=[]
+Change a port forward or a NAT rule
+
+Usage: patronus firewall help nat edit
 
 === patronus firewall help nat delete hidden=false aliases=[]
 Delete a port forward or a NAT rule
@@ -13557,18 +13840,19 @@ Set up WireGuard tunnels and peers
 Usage: patronus help vpn wireguard [COMMAND]
 
 Commands:
-  tunnel  List, add and delete WireGuard tunnels
-  peer    List, add and delete WireGuard peers
+  tunnel  List, add, change and delete WireGuard tunnels
+  peer    List, add, change and delete WireGuard peers
   config  Show the client config of a WireGuard peer
 
 === patronus help vpn wireguard tunnel hidden=false aliases=[]
-List, add and delete WireGuard tunnels
+List, add, change and delete WireGuard tunnels
 
 Usage: patronus help vpn wireguard tunnel [COMMAND]
 
 Commands:
   list    List the WireGuard tunnels
   add     Add a WireGuard tunnel
+  edit    Change a WireGuard tunnel
   delete  Delete a WireGuard tunnel and its peers
 
 === patronus help vpn wireguard tunnel list hidden=false aliases=[]
@@ -13581,19 +13865,25 @@ Add a WireGuard tunnel
 
 Usage: patronus help vpn wireguard tunnel add
 
+=== patronus help vpn wireguard tunnel edit hidden=false aliases=[]
+Change a WireGuard tunnel
+
+Usage: patronus help vpn wireguard tunnel edit
+
 === patronus help vpn wireguard tunnel delete hidden=false aliases=[]
 Delete a WireGuard tunnel and its peers
 
 Usage: patronus help vpn wireguard tunnel delete
 
 === patronus help vpn wireguard peer hidden=false aliases=[]
-List, add and delete WireGuard peers
+List, add, change and delete WireGuard peers
 
 Usage: patronus help vpn wireguard peer [COMMAND]
 
 Commands:
   list    List the WireGuard peers
   add     Add a WireGuard peer
+  edit    Change a WireGuard peer
   delete  Delete a WireGuard peer
 
 === patronus help vpn wireguard peer list hidden=false aliases=[]
@@ -13605,6 +13895,11 @@ Usage: patronus help vpn wireguard peer list
 Add a WireGuard peer
 
 Usage: patronus help vpn wireguard peer add
+
+=== patronus help vpn wireguard peer edit hidden=false aliases=[]
+Change a WireGuard peer
+
+Usage: patronus help vpn wireguard peer edit
 
 === patronus help vpn wireguard peer delete hidden=false aliases=[]
 Delete a WireGuard peer
@@ -14827,6 +15122,7 @@ Commands:
   delete       Delete a firewall rule
   move         Move a firewall rule in the list
   allow-above  Allow traffic with a new rule above the one that blocks it
+  hits         Show how many times each rule matched traffic
 
 === patronus help firewall rule list hidden=false aliases=[]
 Show the firewall rules in the order they are checked
@@ -14858,6 +15154,11 @@ Allow traffic with a new rule above the one that blocks it
 
 Usage: patronus help firewall rule allow-above
 
+=== patronus help firewall rule hits hidden=false aliases=[]
+Show how many times each rule matched traffic
+
+Usage: patronus help firewall rule hits
+
 === patronus help firewall nat hidden=false aliases=[]
 Show and change port forwards and NAT
 
@@ -14866,6 +15167,7 @@ Usage: patronus help firewall nat [COMMAND]
 Commands:
   list      Show the port forwards and NAT rules
   add       Add a port forward or a NAT rule
+  edit      Change a port forward or a NAT rule
   delete    Delete a port forward or a NAT rule
   outbound  Show or set how outbound NAT works
 
@@ -14878,6 +15180,11 @@ Usage: patronus help firewall nat list
 Add a port forward or a NAT rule
 
 Usage: patronus help firewall nat add
+
+=== patronus help firewall nat edit hidden=false aliases=[]
+Change a port forward or a NAT rule
+
+Usage: patronus help firewall nat edit
 
 === patronus help firewall nat delete hidden=false aliases=[]
 Delete a port forward or a NAT rule

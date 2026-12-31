@@ -366,6 +366,28 @@ impl FirewallRuleView {
     }
 }
 
+impl NatRuleView {
+    /// The NAT rule as the editor sends it back (what `patronus firewall nat edit` starts from).
+    pub fn to_spec(&self) -> NatRule {
+        let none_if_any = |v: &str| Some(v.to_string()).filter(|v| v != ANY && !v.is_empty());
+        NatRule {
+            id: Some(self.id),
+            name: Some(self.name.clone()),
+            rule_type: self.rule_type.clone(),
+            interface: self.interface_raw.clone(),
+            source: self.source.clone(),
+            destination: self.destination.clone(),
+            target: self.target.clone(),
+            description: self.description.clone(),
+            enabled: self.enabled,
+            protocol: none_if_any(&self.protocol),
+            external_port: none_if_any(&self.external_port),
+            external_address: Some(self.external_address.clone()).filter(|v| !v.is_empty()),
+            reflection: self.reflection,
+        }
+    }
+}
+
 impl std::fmt::Display for FirewallRuleView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(

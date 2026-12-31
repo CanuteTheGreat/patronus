@@ -13,6 +13,7 @@ pub mod feeds;
 pub mod fqdn;
 pub mod ha_rules;
 pub mod hardening;
+pub mod hit_store;
 pub mod hits;
 pub mod ifgroups;
 pub mod ipv6;

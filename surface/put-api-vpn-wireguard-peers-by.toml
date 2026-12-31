@@ -1,8 +1,7 @@
 feature = "put-api-vpn-wireguard-peers-by"
-text = ""
+text = "Change a WireGuard peer"
 api = ["PUT /api/vpn/wireguard/peers/:id"]
 page = ["templates/vpn.html", "ui2/js/vpn-phones.js", "ui2/js/vpn-sites.js"]
-command = []
+command = ["vpn wireguard peer edit"]
 privilege = "vpn"
-status = "page-only"
-priority = "P1"
+status = "both"

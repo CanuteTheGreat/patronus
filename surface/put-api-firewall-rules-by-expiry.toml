@@ -1,8 +1,7 @@
 feature = "put-api-firewall-rules-by-expiry"
 text = "Change a firewall rule"
 api = ["PUT /api/firewall/rules/:id/expiry"]
-page = []
+page = ["ui2/js/fw-rules.js"]
 command = ["firewall rule edit"]
 privilege = "firewall"
-status = "cli-only"
-priority = "P1"
+status = "both"

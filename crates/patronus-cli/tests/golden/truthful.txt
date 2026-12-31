@@ -76,6 +76,7 @@ firewall apply	change
 firewall flush	change
 firewall nat add	change
 firewall nat delete	change
+firewall nat edit	change
 firewall nat list	read
 firewall nat outbound set	change
 firewall nat outbound show	read
@@ -83,6 +84,7 @@ firewall rule add	change
 firewall rule allow-above	change
 firewall rule delete	change
 firewall rule edit	change
+firewall rule hits	read
 firewall rule list	read
 firewall rule move	change
 gateway add	change
@@ -281,9 +283,11 @@ host show	read
 host set	change
 vpn wireguard tunnel list	read
 vpn wireguard tunnel add	change
+vpn wireguard tunnel edit	change
 vpn wireguard tunnel delete	change
 vpn wireguard peer list	read
 vpn wireguard peer add	change
+vpn wireguard peer edit	change
 vpn wireguard peer delete	change
 vpn wireguard config show	read
 web-settings show	read
