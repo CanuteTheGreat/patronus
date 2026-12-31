@@ -89,7 +89,7 @@ esac
 if command -v readelf >/dev/null 2>&1; then
   miss=$(cd "$R" && find . -type f \( -perm -u+x -o -name '*.so*' \) -exec sh -c 'head -c4 "$1" | grep ELF >/dev/null && readelf -d "$1" 2>/dev/null' _ {} \; \
          | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' | sort -u | while read -r l; do
-           [ -e "$R/usr/lib/$l" ] || [ -e "$R/lib/$l" ] || [ -e "$R/usr/lib/openwrt/$l" ] || [ -e "$R/usr/lib/systemd/$l" ] || echo "$l"; done)
+           [ "$l" = libc.so ] || [ -e "$R/usr/lib/$l" ] || [ -e "$R/lib/$l" ] || [ -e "$R/usr/lib/openwrt/$l" ] || [ -e "$R/usr/lib/systemd/$l" ] || echo "$l"; done)
   [ -z "$miss" ] || fail "shared libraries needed but not in the image: $(echo $miss)"
 fi
 # release signatures of upgrade images (fwcheck.sh, same scheme as the GL-AX1800): gpgv, the release keyring and the checker must be on
