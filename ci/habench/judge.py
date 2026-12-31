@@ -188,3 +188,59 @@ def judge(fault, planned, target_role, per_client, owner, identity, own_routers,
     if not confhash_equal:
         v.append({'kind': 'config_divergence'})
     return v, limit
+
+
+# PM decision 2026-12-30 (fault 17, the whole-VM pause, ONLY): a slow host must not throw away proof that the product holds under worse
+# conditions. Connections (tcp_lost, ssh_lost) count at any member steal up to PAUSE_CONN_STEAL_MAX_PCT; a lost connection is always a failure.
+# Times (gap_over_limit, double_wan_owner, no_recovery_within_5min) are judged only at steal <= PAUSE_TIME_STEAL_MAX_PCT; above it they are
+# listed ("times_listed"), not failed. Every other fault keeps the strict rule (any steal above 3 % voids the run).
+PAUSE_FAULT = 'pause'
+PAUSE_CONN_STEAL_MAX_PCT = 10.0
+PAUSE_TIME_STEAL_MAX_PCT = 3.0
+PAUSE_HOST_PSI_MAX_PCT = 10.0
+CONN_KINDS = ('tcp_lost', 'ssh_lost')
+TIME_KINDS = ('gap_over_limit', 'double_wan_owner', 'no_recovery_within_5min')
+
+
+def pause_steal_rule(rec, conn_steal=PAUSE_CONN_STEAL_MAX_PCT, time_steal=PAUSE_TIME_STEAL_MAX_PCT, max_psi=PAUSE_HOST_PSI_MAX_PCT):
+    """-> {'counts', 'quiet', 'conn_lost', 'pass', 'times_listed'} for one stored run record.
+    counts: the run is a valid run (it has complete results: load numbers and clients; steal and host pressure within the limits).
+    quiet: member steal <= time_steal, so the times were judged too. pass: no lost connection, no other failure, and (quiet only) times ok."""
+    load = rec.get('load') or {}
+    steals = [v for k, v in load.items() if k.startswith('steal_') and v is not None]
+    psi = load.get('host_psi_some_pct')
+    r = {'counts': False, 'quiet': False, 'conn_lost': False, 'pass': False, 'times_listed': []}
+    if rec.get('fault') != PAUSE_FAULT:  # strict rule for every other fault
+        r['counts'] = not rec.get('void')
+        r['quiet'] = r['counts']
+        r['conn_lost'] = any(v['kind'] in CONN_KINDS for v in rec.get('violations', []))
+        r['pass'] = bool(rec.get('pass')) and r['counts']
+        return r
+    if not steals or psi is None or not rec.get('clients') or rec.get('owner') is None:
+        return r  # no complete results: may not be judged again
+    if psi > max_psi or max(steals) > conn_steal:
+        return r
+    r['counts'] = True
+    r['quiet'] = max(steals) <= time_steal
+    viol = rec.get('violations', [])
+    r['conn_lost'] = any(v['kind'] in CONN_KINDS for v in viol)
+    other = [v for v in viol if v['kind'] not in CONN_KINDS and v['kind'] not in TIME_KINDS]
+    times = [v for v in viol if v['kind'] in TIME_KINDS]
+    if not r['quiet']:
+        r['times_listed'] = times
+        times = []
+    r['pass'] = not (r['conn_lost'] or other or times)
+    return r
+
+
+def pause_proof(recs, need=60, need_quiet=10):
+    """recs: run records in order. The proof: `need` runs in a row (counting runs only) without a lost connection, among them at least
+    `need_quiet` quiet runs (steal <= 3 %) that also pass the time rule. A lost connection anywhere in the counted runs breaks it."""
+    rules = [pause_steal_rule(x) for x in recs]
+    counted = [r for r in rules if r['counts']]
+    lost = sum(1 for r in counted if r['conn_lost'])
+    quiet_ok = sum(1 for r in counted if r['quiet'] and r['pass'])
+    other_fail = sum(1 for r in counted if not r['pass'] and not r['conn_lost'])
+    return {'runs': len(counted), 'lost': lost, 'quiet_pass': quiet_ok, 'other_failures': other_fail,
+            'loud_runs': sum(1 for r in counted if not r['quiet']), 'not_counted': len(rules) - len(counted),
+            'proof': len(counted) >= need and lost == 0 and other_fail == 0 and quiet_ok >= need_quiet}

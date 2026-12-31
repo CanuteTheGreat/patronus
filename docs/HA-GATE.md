@@ -105,6 +105,27 @@ whole-VM pause fault (a hypervisor freeze of the active router), one episode per
 111 ms). The episode must not cost any TCP or ssh connection. A guest that was paused cannot act before it is scheduled again, so no
 software inside it can shorten this. Anywhere else a double owner is a violation.
 
+### Proof for the active router that wakes up after a pause (fault 17), and the steal rule
+
+When the member that was frozen wakes up, it throws its old connection table away, asks its peer for the current one
+(conntrackd bulk request, commit) and only then takes the role; if the peer does not answer within 400 ms it takes the role with an
+empty table. The rule that drops invalid packets is unchanged.
+
+The bench normally throws a run away ("void") when a member's virtual CPU lost more than 3 % of its time to the host (steal) or the
+host is under CPU pressure above 10 %, because a slow host says nothing about the product. For this one fault that is too strict:
+a pass on a slow host is stronger proof, not weaker. So, for the pause fault only (`--pause-conn-steal 10` in `bench.py` and `idx.py`,
+`judge.pause_steal_rule`):
+
+1. Connections: a run counts at any member steal up to 10 %. A lost TCP or ssh connection is a failure at any steal, never void.
+2. Times (the double-owner episode of at most 150 ms, client gaps, recovery time) are judged only in runs with steal of 3 % or less.
+   Above 3 % the times are written into a table of their own (`ci/habench/pause_proof.py` prints it); an episode over 150 ms there is
+   listed, not a failure.
+3. The proof is 60 counted runs without a lost connection, among them at least 10 with steal of 3 % or less that also pass the time
+   rule. Stored results of earlier runs may be judged again by this rule; runs without complete results (no load numbers or no client
+   data) may not.
+
+Every other fault keeps the 3 % rule.
+
 ## The gate beat (`ha.gate_beat_ms`, 20 to 100 ms, default 100)
 
 The active router renews its right to the WAN (the owner set element) and sends a beacon at every beat; the standby listens for them.

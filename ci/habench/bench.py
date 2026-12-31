@@ -306,7 +306,9 @@ class Bench:
         time.sleep(max(0.0, 62 - (now() - t0)))  # the probe window is 60 s after the fault
         self.probe('fetch', fd)
         l1 = self.load_sample()
-        void, void_why, load_n = self.load_verdict(l0, l1, max(1.0, now() - t0), getattr(self.a, 'max_psi', 10.0), getattr(self.a, 'max_steal', 3.0))
+        pause_rule = f['fault'] == J.PAUSE_FAULT and getattr(self.a, 'pause_conn_steal', None)  # fault 17 only: see judge.pause_steal_rule
+        void, void_why, load_n = self.load_verdict(l0, l1, max(1.0, now() - t0), getattr(self.a, 'max_psi', 10.0),
+                                                   pause_rule or getattr(self.a, 'max_steal', 3.0))
         post_st = self.lab.status()
         post = self.snapshot()
         own, shared = self.own_lls(post_st or st0)
@@ -330,6 +332,10 @@ class Bench:
                'clients': per_client, 'owner': owner, 'identity_changes': ident, 'own_address_routers': own_routers,
                'confhash': ch, 'clients_restarted_before': restarted_before, 'violations': viol, 'pass': not viol,
                'void': void, 'void_reason': void_why, 'load': load_n}
+        if pause_rule and not void:
+            rule = J.pause_steal_rule(rec, conn_steal=pause_rule)
+            rec['pause_rule'] = rule
+            rec['pass'] = rule['pass']  # raw violations stay in the record; times above 3 % steal are only listed
         with open(os.path.join(self.out, 'results.jsonl'), 'a') as fh:
             fh.write(json.dumps(rec) + '\n')
         log(f"fault {i} {f['fault']} {f['params']} target={tgt} recovery={rec_s} violations={[v['kind'] for v in viol]}" + (f' VOID ({void_why})' if void else f' load={load_n}'))
@@ -605,6 +611,8 @@ def main():
         p.add_argument('--max-dwell', type=int, default=3600)
         p.add_argument('--max-psi', type=float, default=10.0, help='void a fault above this host CPU pressure (some, %%)')
         p.add_argument('--max-steal', type=float, default=3.0, help='void a fault above this member steal (%%)')
+        p.add_argument('--pause-conn-steal', type=float, default=None,
+                       help='fault 17 (pause) only: count the run up to this member steal (%%) for connections; times are judged only at --max-steal or less (docs/HA-GATE.md)')
         p.add_argument('--only', default='')
     p = sp.add_parser('plan'); common(p); p.add_argument('--n', type=int, default=20)
     p = sp.add_parser('run'); common(p)

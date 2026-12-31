@@ -27,6 +27,7 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--max-psi', type=float, default=10.0, help='void a fault when the host CPU pressure (some, %%) over it exceeds this')
     ap.add_argument('--max-steal', type=float, default=3.0, help='void a fault when a member VM stole more than this %% of its CPU time')
+    ap.add_argument('--pause-conn-steal', type=float, default=None, help='fault 17 (pause) only: count runs up to this member steal %% for connections; times judged at --max-steal or less')
     ap.add_argument('--void-retries', type=int, default=3)
     ap.add_argument('--labctl', default=os.path.join(HERE, 'lab', 'labctl.sh'))
     a = ap.parse_args()
