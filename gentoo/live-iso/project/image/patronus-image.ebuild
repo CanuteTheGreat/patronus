@@ -195,10 +195,10 @@ pkg_pretend() {
 	[[ -z ${PATRONUS_ALLOW_V1_UPDATE} ]] || return 0
 	local db=${PATRONUS_DB:-${EPREFIX}/var/lib/patronus/config.db}
 	[[ -f ${EPREFIX}/etc/patronus/ha-fence.site && -f ${db} ]] || return 0
-	type -P sqlite3 >/dev/null || return 0
+	type -P sqlite3 >/dev/null || return 0 # lint-store-open: allow the package step only tests for the program
 	local en v2
-	en=$(sqlite3 "${db}" "select value from lan_settings where key='ha.enabled'" 2>/dev/null)
-	v2=$(sqlite3 "${db}" "select value from lan_settings where key='ha.v2'" 2>/dev/null)
+	en=$(sqlite3 -readonly -cmd '.timeout 5000' "${db}" "select value from lan_settings where key='ha.enabled'" 2>/dev/null) # lint-store-open: allow read-only with a busy timeout
+	v2=$(sqlite3 -readonly -cmd '.timeout 5000' "${db}" "select value from lan_settings where key='ha.v2'" 2>/dev/null) # lint-store-open: allow read-only with a busy timeout
 	case ${en} in 1|true|yes|on) ;; *) return 0 ;; esac
 	case ${v2} in 1|true|yes|on) return 0 ;; esac
 	eerror "This member runs a high-availability pair on the old failover (v1, /etc/patronus/ha-fence.site)."

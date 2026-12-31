@@ -10,6 +10,10 @@ mkdir -p "$t/bin" "$t/root/etc/patronus" "$t/root/var/lib/patronus"
 cat > "$t/bin/sqlite3" <<'PY'
 #!/usr/bin/env python3
 import sqlite3, sys
+args = [a for a in sys.argv[1:]]
+while args and args[0].startswith("-"):
+    args = args[2:] if args[0] == "-cmd" else args[1:]
+sys.argv = [sys.argv[0]] + args
 c = sqlite3.connect(sys.argv[1])
 for r in c.execute(sys.argv[2]).fetchall():
     print("|".join(map(str, r)))
