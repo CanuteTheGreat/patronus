@@ -1,8 +1,7 @@
 feature = "put-api-dhcp-static-by"
-text = ""
+text = "Change a static mapping"
 api = ["PUT /api/dhcp/static/:id"]
 page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
-command = []
+command = ["dhcp static edit"]
 privilege = "services"
-status = "page-only"
-priority = "P1"
+status = "both"

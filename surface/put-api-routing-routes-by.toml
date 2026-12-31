@@ -1,8 +1,7 @@
 feature = "put-api-routing-routes-by"
-text = ""
+text = "Change a static route"
 api = ["PUT /api/routing/routes/:id"]
 page = ["templates/routing.html", "ui2/js/net-routing.js"]
-command = []
+command = ["route edit"]
 privilege = "routing"
-status = "page-only"
-priority = "P1"
+status = "both"

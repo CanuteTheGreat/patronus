@@ -1,8 +1,7 @@
 feature = "delete-api-dhcp-relays-by"
-text = ""
+text = "Delete a DHCP relay"
 api = ["DELETE /api/dhcp/relays/:id"]
 page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
-command = []
+command = ["dhcp relay delete"]
 privilege = "services"
-status = "page-only"
-priority = "P1"
+status = "both"

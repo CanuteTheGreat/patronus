@@ -2,6 +2,6 @@ feature = "get-api-dhcp"
 text = "List the IPv4 pools"
 api = ["GET /api/dhcp"]
 page = ["ui2/js/dev-list.js", "ui2/js/net-dhcp.js", "ui2/js/net-interfaces.js"]
-command = ["dhcp pool list", "dhcp static list", "dhcp settings show"]
+command = ["dhcp pool list", "dhcp static list", "dhcp settings show", "dhcp v6 list", "dhcp ra list", "dhcp relay list"]
 privilege = "services"
 status = "both"
