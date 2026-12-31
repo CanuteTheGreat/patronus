@@ -346,11 +346,90 @@ def dhcp_loop(tr, out, ifname, renew_cmd, trigger):
         trigger.clear()
 
 
+def _opts(b):
+    o, i = {}, 0
+    while i < len(b) and b[i] != 255:
+        if b[i] == 0:
+            i += 1
+            continue
+        if i + 1 >= len(b):
+            break
+        o[b[i]] = b[i + 2:i + 2 + b[i + 1]]
+        i += 2 + b[i + 1]
+    return o
+
+
+MT = {1: 'DISCOVER', 2: 'OFFER', 3: 'REQUEST', 4: 'DECLINE', 5: 'ACK', 6: 'NAK', 7: 'RELEASE', 8: 'INFORM'}
+
+
+def parse_dhcp(f, mac):
+    """Ethernet frame -> dict of a DHCP message whose chaddr is `mac` (the client's OWN hardware address), else None"""
+    if len(f) < 14 + 20 + 8 + 240 or f[12:14] != b'\x08\x00' or f[23] != 17:
+        return None
+    ihl = (f[14] & 15) * 4
+    u = 14 + ihl
+    sp, dp = struct.unpack('!HH', f[u:u + 4])
+    if (sp, dp) not in ((68, 67), (67, 68)):
+        return None
+    b = f[u + 8:]
+    if len(b) < 240 or b[28:34] != mac or b[236:240] != b'\x63\x82\x53\x63':
+        return None
+    t = _opts(b[240:]).get(53, b'\0')[0]
+    return {'mt': MT.get(t, str(t)), 'xid': struct.unpack('!I', b[4:8])[0], 'ciaddr': socket.inet_ntoa(b[12:16]), 'yiaddr': socket.inet_ntoa(b[16:20])}
+
+
+def dhcp_sniff(out, ifname, seen):
+    """RENEW_ASSERT: every DHCP frame (both directions) that carries the client's own MAC becomes a dhcp_msg event: the client's own lease evidence"""
+    while True:
+        try:
+            sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800))
+            sock.bind((ifname, 0x0800))
+            mac = sock.getsockname()[4][:6]
+            while True:
+                f = sock.recv(2048)
+                m = parse_dhcp(f, mac)
+                if m:
+                    out.w(ev='dhcp_msg', t=round(time.time(), 3), **m)
+                    seen.append(m['mt'])
+        except OSError as e:
+            out.w(ev='dhcp_sock_error', t=round(time.time(), 3), why='sniff ' + str(e)[:60])
+            time.sleep(1)
+
+
+def v4_addr(ifname):
+    try:
+        r = subprocess.run(['ip', '-4', '-o', 'addr', 'show', 'dev', ifname, 'scope', 'global'], capture_output=True, text=True, timeout=5).stdout.split()
+        return r[r.index('inet') + 1].split('/')[0] if 'inet' in r else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def renew_loop(out, ifname, renew_cmd, trig, seen, wait_s=20.0):
+    """RENEW_ASSERT: on SIGUSR2 run the renew command ONCE and write renew_try (command start/end, rc, lease address before and after).
+    The ACK is not decided here: judge.renewal_check reads it from the dhcp_msg events."""
+    out.w(ev='renew_cfg', t=round(time.time(), 3), supported=bool(renew_cmd), cmd=renew_cmd or None)
+    while renew_cmd:
+        trig.wait()
+        trig.clear()
+        before, t0, n0 = v4_addr(ifname), time.time(), len(seen)
+        try:
+            rc = subprocess.run(renew_cmd, shell=True, timeout=20, capture_output=True).returncode
+        except subprocess.TimeoutExpired:
+            rc = 124
+        t1 = time.time()
+        end = time.time() + (wait_s if rc == 0 else 0.0)   # the lease address is read after the server's answer (ACK or NAK) had its chance
+        while time.time() < end and not {'ACK', 'NAK'} & set(seen[n0:]):
+            time.sleep(0.2)
+        time.sleep(0.5)
+        out.w(ev='renew_try', t0=round(t0, 3), t1=round(t1, 3), rc=rc, before=before, after=v4_addr(ifname))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--name', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--env', help='file with KEY=VALUE lines overriding the defaults')
+    ap.add_argument('--renew-assert', action='store_true', help='opt-in: record the client\'s own DHCP frames and renew once per SIGUSR2 (bench --assert-renew)')
     a = ap.parse_args()
     env = dict(ENV)
     env.update({k: v for k, v in os.environ.items() if k in ENV})
@@ -382,7 +461,13 @@ def main():
     if env['NO_SSH'] != '1':
         th.append(threading.Thread(target=ssh_loop, args=(tr, out, d4[1 % len(d4)], int(env['SSH_PORT']), env['SSH_USER'], env['SSH_KEY']), daemon=True))
     if env['NO_DHCP'] != '1' and env['DHCP_IF']:
-        th.append(threading.Thread(target=dhcp_loop, args=(tr, out, env['DHCP_IF'], env['RENEW_CMD'], trig), daemon=True))
+        th.append(threading.Thread(target=dhcp_loop, args=(tr, out, env['DHCP_IF'], '' if a.renew_assert else env['RENEW_CMD'], trig), daemon=True))   # assert mode: the one triggered renewal is the only one
+    if a.renew_assert and env['DHCP_IF']:
+        rtrig, seen = threading.Event(), []
+        signal.signal(signal.SIGUSR2, lambda *_: rtrig.set())
+        th += [threading.Thread(target=renew_loop, args=(out, env['DHCP_IF'], env['RENEW_CMD'], rtrig, seen), daemon=True)]
+        if env['RENEW_CMD']:
+            th.append(threading.Thread(target=dhcp_sniff, args=(out, env['DHCP_IF'], seen), daemon=True))
     for t in th:
         t.start()
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))

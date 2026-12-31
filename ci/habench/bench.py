@@ -86,6 +86,8 @@ class Bench:
         self.lab = Lab(a.labctl)
         self.names = []
         self.err_classes = {}
+        self.assert_renew = bool(getattr(a, 'assert_renew', False))
+        self.renew_ok, self.renew_fired = {}, None
 
     # ---- clients and the owner tap -------------------------------------------------------
     def start_probes(self):
@@ -98,10 +100,41 @@ class Bench:
             cmd = [self.a.labctl, 'client', 'exec', n, 'python3', probe, '--name', n, '--out', d]
             if os.path.exists(envf):
                 cmd += ['--env', envf]
+            self.renew_ok[n] = self.has_renew_cmd(envf)
+            if self.assert_renew:
+                cmd.append('--renew-assert')
             subprocess.Popen(cmd, stdout=open(os.path.join(d, 'probe.out'), 'a'), stderr=subprocess.STDOUT, start_new_session=True)
         os.makedirs(os.path.join(self.out, 'owner'), exist_ok=True)
         self.lab.run('owner', 'start', os.path.join(self.out, 'owner'))
         log('probes started on', self.names)
+
+    @staticmethod
+    def has_renew_cmd(envf):
+        """does this client have a renew command (clients/NAME.env RENEW_CMD=...)? Without one it can not be asked to renew: 'unsupported'"""
+        try:
+            return any(l.strip().startswith('RENEW_CMD=') and l.split('=', 1)[1].strip().strip('"') for l in open(envf))
+        except OSError:
+            return False
+
+    def trigger_renew(self, delay):
+        """opt-in (--assert-renew): ask every supporting client for ONE renewal `delay` s from now (SIGUSR2 to its probe); returns the timer"""
+        def go():
+            for n in self.names:
+                if self.renew_ok.get(n):
+                    self.lab.run('client', 'exec', n, 'sh', '-c', "pkill -USR2 -f '[p]robe.py --name %s '" % n)
+            self.renew_fired = now()
+        t = threading.Timer(delay, go)
+        t.start()
+        return t
+
+    def wait_renew_try(self, since, timeout=60):
+        """every supporting client has written its renew_try for the trigger (the try ends after the server answered or after 20 s)"""
+        end = now() + timeout
+        while now() < end:
+            if all(any(e.get('ev') == 'renew_try' and e['t0'] >= since for e in self.events(n)) for n in self.names if self.renew_ok.get(n)):
+                return True
+            time.sleep(1)
+        return False
 
     def stop_probes(self):
         self.lab.run('owner', 'stop')
@@ -300,6 +333,7 @@ class Bench:
         t0 = now()
         self.mid = None
         err = None
+        timer = self.trigger_renew(getattr(self.a, 'renew_at', 0.5)) if self.assert_renew else None
         try:
             tgt = self.inject(f, st0)
         except Exception as e:  # noqa: BLE001
@@ -321,14 +355,20 @@ class Bench:
         post_st = self.lab.status()
         post = self.snapshot()
         own, shared = self.own_lls(post_st or st0)
+        renewal = None
+        if self.assert_renew:   # opt-in: the DHCP renewal at the switch (design 5.3), judged from each client's own trace
+            timer.join()
+            self.wait_renew_try(t0)
         events = {n: self.events(n) for n in self.names}
+        if self.assert_renew:
+            renewal = {n: J.renewal_check(events[n], t0, t1 + 1, bool(self.renew_ok.get(n))) for n in self.names}
         per_client = {n: J.client_summary(events[n], t0 - 1, t1 + 1) for n in self.names}
         owner = J.owner_analysis(J.load_owner(os.path.join(self.out, 'owner', 'owner.log')), t0 - 1, t1 + 1)
         ident = J.identity_change(pre, post) + [dict(x, when='during') for x in J.identity_change(pre, mid_views)]
         own_routers = J.own_address_routers({k: v for k, v in list(post.items()) + [(k + '@mid', v) for k, v in mid_views.items()]}, own, shared)
         ch = self.confhash()
         equal = True if not ch else (ch.get('a') == ch.get('b') and ch.get('a') is not None)
-        viol, limit = J.judge(f['fault'], f['planned'], f['params']['role'], per_client, owner, ident, own_routers, recovered, rec_s or RECOVER_S, equal)
+        viol, limit = J.judge(f['fault'], f['planned'], f['params']['role'], per_client, owner, ident, own_routers, recovered, rec_s or RECOVER_S, equal, renewal=renewal)
         if err:
             viol.append({'kind': 'injector_error', 'error': err})
         if pre_wait is None and not green(st0):
@@ -341,6 +381,8 @@ class Bench:
                'clients': per_client, 'owner': owner, 'identity_changes': ident, 'own_address_routers': own_routers,
                'confhash': ch, 'clients_restarted_before': restarted_before, 'violations': viol, 'pass': not viol,
                'void': void, 'void_reason': void_why, 'load': load_n}
+        if renewal is not None:   # only a run that was asked carries the key: results of ordinary runs keep their exact shape
+            rec['renewal'] = renewal
         if pause_rule and not void:
             rule = J.pause_steal_rule(rec, conn_steal=pause_rule)
             rec['pause_rule'] = rule
@@ -623,6 +665,8 @@ def main():
         p.add_argument('--pause-conn-steal', type=float, default=None,
                        help='fault 17 (pause) only: count the run up to this member steal (%%) for connections; times are judged only at --max-steal or less (docs/HA-GATE.md)')
         p.add_argument('--only', default='')
+        p.add_argument('--assert-renew', action='store_true', help='opt-in: also ask each client that has a renew command for one DHCP renewal at the start of every fault and judge it (design 5.3)')
+        p.add_argument('--renew-at', type=float, default=0.5, help='seconds after the fault starts that the renewal is triggered')
     p = sp.add_parser('plan'); common(p); p.add_argument('--n', type=int, default=20)
     p = sp.add_parser('run'); common(p)
     p.add_argument('--hours', type=float, default=0); p.add_argument('--faults', type=int, default=0)
@@ -633,6 +677,7 @@ def main():
     p = sp.add_parser('compare'); p.add_argument('dir'); p.add_argument('baseline')
     p = sp.add_parser('baseline'); p.add_argument('dir')
     p = sp.add_parser('control'); p.add_argument('--kind', required=True, choices=sorted(CONTROLS)); p.add_argument('--out', required=True)
+    p.add_argument('--assert-renew', action='store_true'); p.add_argument('--renew-at', type=float, default=0.5)
     p.add_argument('--labctl', default=os.path.join(HERE, 'lab', 'labctl.sh'))
     a = ap.parse_args()
     if a.cmd == 'plan':

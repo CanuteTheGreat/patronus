@@ -16,3 +16,11 @@ The bench does not care which Patronus package is in the two router VMs; it only
 10. **Clean up.** `lab/labctl.sh down`, stop your `systemd-run` unit, `agent-workdir done`. VMs only as `system.slice` units (labctl does it).
 
 Windows: an image exists (docker volumes `hxc-win-img` and `hxc-win-iso` on rw-man-02; the HA build worker is trying a copy). The bench does NOT copy it. If it boots there, add it as client `cl_win` in `lab/clients.sh` (a NIC on the `lan` bridge, probe.py has no Windows port: use item 5 of REAL-DEVICES.md (`Get-NetRoute -AddressFamily IPv6`, `Get-NetNeighbor`, `ping -t`) and read the router side with the owner tap).
+
+## DHCP renewal at the switch (opt-in, design 5.3)
+
+`bench.py run ... --assert-renew` (also `control`) asks every client that has a renew command (`RENEW_CMD` in `lab/clients/NAME.env`: today only `cl_nd`, `networkctl renew`) for ONE renewal `--renew-at` s (default 0.5) after each fault starts, and judges it from the client's own trace:
+the command must succeed (`renew_command_failed`), a REQUEST and an ACK of the same xid must be on the client's wire (`renew_no_ack`, `renew_nak`), and the address in the ACK and the lease address afterwards must be the one it held (`renew_address_changed`);
+no renewal in the window is `renew_not_triggered`. Clients without a renew command (`cl_k`, `cl_nm`, `cl_nmra`) are listed as `unsupported` in `results.jsonl` (`renewal`), neither pass nor fail; a run in which no client could be asked fails (`renew_assert_vacuous`).
+Without the option nothing changes: the probe writes no extra events, the judge gets no renewal argument, `results.jsonl` has no `renewal` key. `renew_fail` events of the old periodic renew stay informational.
+Use `--only handoff` for the planned hand-over. Offline: `python3 -I -m unittest discover -s ci/habench/tests`.

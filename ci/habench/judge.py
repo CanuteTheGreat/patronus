@@ -156,7 +156,64 @@ def own_address_routers(views, own_lls, shared_ll=None):
     return [{'client': n, 'router': r} for n, v in views.items() for r in sorted(routers(v) & own)]
 
 
-def judge(fault, planned, target_role, per_client, owner, identity, own_routers, recovered, recovery_s, confhash_equal=True, limit_override=None):
+# ---- DHCP renewal at the switch (design HA-DESIGN-V2 5.3, opt-in: bench.py --assert-renew) ----------------------------------------------------
+# probe.py (RENEW_ASSERT) writes, for a client that has a renew command:
+#   {"ev":"renew_try","t0":T,"t1":T,"rc":RC,"before":"IPV4"|null,"after":"IPV4"|null}   one per triggered renewal (command start/end, lease address)
+#   {"ev":"dhcp_msg","t":T,"mt":"REQUEST"|"ACK"|"NAK"|...,"xid":N,"ciaddr":A,"yiaddr":A}  every DHCP frame carrying the client's OWN hardware address
+# A client without a renew command says so ({"ev":"renew_cfg","supported":false}) and is reported 'unsupported': neither pass nor fail.
+# The verdict is made from the trace only: command result, a REQUEST and the ACK of the SAME xid, and the address in the ACK = the address held.
+RENEW_ACK_WAIT_S = 20.0   # a REQUEST during the switch may need retransmits until the new owner answers
+
+
+def renewal_check(events, t0, t1, supported=True, ack_wait=RENEW_ACK_WAIT_S):
+    """events of ONE client, switch window [t0, t1] (fault start .. end of recovery) -> {'status', 'tries': [...], 'problems': [kind, ...]}
+    status: 'unsupported' | 'pass' | 'fail'. A try counts when it STARTED inside the window."""
+    if not supported:
+        return {'status': 'unsupported', 'tries': [], 'problems': []}
+    tries = [e for e in events if e.get('ev') == 'renew_try' and t0 <= e.get('t0', -1) <= t1]
+    msgs = [e for e in events if e.get('ev') == 'dhcp_msg']
+    out, problems = [], []
+    if not tries:
+        problems.append('renew_not_triggered')   # nothing happened in the window, or no probe evidence at all
+    for tr in tries:
+        p, held = [], tr.get('before')
+        if tr.get('rc') != 0:
+            p.append('renew_command_failed')
+        req = [m for m in msgs if m.get('mt') == 'REQUEST' and tr['t0'] - 0.05 <= m['t'] <= tr['t0'] + ack_wait]
+        rep = {}
+        for m in msgs:
+            if m.get('mt') in ('ACK', 'NAK') and tr['t0'] <= m['t'] <= tr['t0'] + ack_wait:
+                rep.setdefault(m.get('xid'), []).append(m)
+        pair = None
+        for r in req:
+            for m in rep.get(r.get('xid'), []):
+                if m['t'] >= r['t'] and pair is None:
+                    pair = (r, m)
+        if pair is None:
+            p.append('renew_no_ack')           # no REQUEST/ACK pair of one xid on the client's wire
+        elif pair[1]['mt'] == 'NAK':
+            p.append('renew_nak')
+        elif not held or pair[1].get('yiaddr') != held or (pair[0].get('ciaddr') not in (None, '', '0.0.0.0', held)):
+            p.append('renew_address_changed' if held else 'renew_no_lease_evidence')
+        if held and tr.get('after') != held and 'renew_address_changed' not in p:
+            p.append('renew_address_changed')
+        problems += [x for x in p if x not in problems]
+        out.append({'t0': tr['t0'], 'rc': tr.get('rc'), 'before': held, 'after': tr.get('after'),
+                    'request_t': pair[0]['t'] if pair else None, 'ack_t': pair[1]['t'] if pair else None, 'ack_yiaddr': pair[1].get('yiaddr') if pair else None,
+                    'xid': pair[0].get('xid') if pair else None, 'problems': p})
+    return {'status': 'fail' if problems else 'pass', 'tries': out, 'problems': problems}
+
+
+def renewal_violations(per_client_renewal):
+    """{client: renewal_check result} -> violations. At least one client must actually have been judged: a run in which every client is
+    'unsupported' would otherwise pass an assertion nobody made."""
+    v = [{'kind': k, 'client': n, 'tries': r['tries']} for n, r in sorted(per_client_renewal.items()) for k in r['problems']]
+    if not any(r['status'] != 'unsupported' for r in per_client_renewal.values()):
+        v.append({'kind': 'renew_assert_vacuous', 'clients': sorted(per_client_renewal)})
+    return v
+
+
+def judge(fault, planned, target_role, per_client, owner, identity, own_routers, recovered, recovery_s, confhash_equal=True, limit_override=None, renewal=None):
     """-> (violations [{'kind', ...}], limit_s)"""
     if limit_override is not None:
         limit = limit_override
@@ -187,6 +244,8 @@ def judge(fault, planned, target_role, per_client, owner, identity, own_routers,
         v.append({'kind': 'no_recovery_within_5min', 'after_s': recovery_s})
     if not confhash_equal:
         v.append({'kind': 'config_divergence'})
+    if renewal is not None:   # opt-in (bench --assert-renew): the verdicts of renewal_check; None = the run was not asked, nothing changes
+        v.extend(renewal_violations(renewal))
     return v, limit
 
 
