@@ -14,7 +14,7 @@ sources, surface/) into a scratch tree, changes ONE thing, and runs the check on
   8 two branches, each adding one route, merge without a conflict and stay green
   9 a page form whose default differs from the command's default -> red   (defaults compared, both directions)
  10 a command default changed alone                             -> red
- 11 a form that gains a default the list does not know          -> red (surface/DEFAULTS is generated)
+ 11 a form that gains a default the list does not know          -> green, only a note (surface/DEFAULTS is the reviewer list, generated)
 """
 import os
 import shutil
@@ -185,7 +185,7 @@ def main():
         case("11a a form edit that keeps the defaults stays green", d, False)
         f = d / "surface/DEFAULTS"
         f.write_text("\n".join(l for l in f.read_text().splitlines() if "--lease-time" not in l) + "\n")
-        case("11b a compared default missing from surface/DEFAULTS is red", d, True, contains="DEFAULTS")
+        case("11b a default missing from the list surface/DEFAULTS is a note, not red (branches that add defaults merge green)", d, False)
 
     print("FAILED: " + ", ".join(failures) if failures else "all cases behave")
     return 1 if failures else 0
