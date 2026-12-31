@@ -21,7 +21,7 @@ sleep 30
 sync_ok=0
 for t in 1 2 3 4; do
   ssh $K $G 'emerge --sync > /root/sync.log 2>&1; echo rc=$? >> /root/sync.log' || true
-  if ssh $K $G 'tail -n 1 /root/sync.log | grep -qx rc=0 && ! emerge --info 2>&1 | grep -q "profile is invalid"'; then sync_ok=1; break; fi
+  if ssh $K $G '[ "$(tail -n 1 /root/sync.log)" = rc=0 ] && ! emerge --info 2>&1 | grep "profile is invalid" >/dev/null'; then sync_ok=1; break; fi
   echo "sync try $t failed:"; ssh $K $G 'tail -n 15 /root/sync.log' || true
   sleep $((t * 30))
 done
