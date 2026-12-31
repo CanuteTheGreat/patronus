@@ -84,7 +84,8 @@ def define(args):
         _, vl = m.fw.execute("ip -d link show | grep -c 'vlan protocol' || true")
         m.check("dry-run-wrote-nothing", before == after and vl.strip().splitlines()[-1] == "0", f"{before} -> {after}")
         wrong = m.fw.execute(f"patronus {OTHER[flavor]} /root/config.xml {maps} 2>&1", timeout=60)
-        m.check("wrong-flavor-refused", wrong[0] != 0 and "config.xml but --flavor" in wrong[1], wrong[1].strip()[:120])
+        # the wording may change; what must hold: refused, and the message names both products and the option that is wrong
+        m.check("wrong-flavor-refused", wrong[0] != 0 and "pfSense" in wrong[1] and "OPNsense" in wrong[1] and "--flavor" in wrong[1], wrong[1].strip()[:120])
         evil = "<?xml version=\"1.0\"?><!DOCTYPE x [<!ENTITY a SYSTEM \"file:///etc/passwd\">]><pfsense>&a;</pfsense>"
         m.fw.succeed(f"printf '%s' '{evil}' > /root/evil.xml")
         rc, out = m.fw.execute(f"patronus import-xml /root/evil.xml 2>&1", timeout=60)

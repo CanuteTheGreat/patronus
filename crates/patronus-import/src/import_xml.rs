@@ -1883,11 +1883,17 @@ pub fn read_xml(path: &Path) -> Result<Node> {
 }
 
 /// The product of a parsed file: the one asked for, or the one the root element says. A file of
-/// the other product than the one asked for is refused. `what` names the file in the message.
-pub fn choose_flavor(root: &Node, asked: Option<Flavor>, what: &str) -> Result<Flavor> {
+/// the other product than the one asked for is refused. `what` names the file in the message and
+/// `option` how the asker called the choice: `--flavor` on the command line, `the flavor` on the page.
+pub fn choose_flavor(
+    root: &Node,
+    asked: Option<Flavor>,
+    what: &str,
+    option: &str,
+) -> Result<Flavor> {
     match (asked, detect(root)) {
         (Some(f), Some(d)) if f != d => bail!(
-            "{what} is a {} config.xml but the flavor {} was given",
+            "{what} is a {} config.xml but {option} {} was given",
             d.name(),
             f.name()
         ),
@@ -1932,6 +1938,26 @@ mod tests {
 
     const PF: &str = include_str!("../../../ci/fixtures/config-xml/pfsense-ce-sanitized.xml");
     const OPN: &str = include_str!("../../../ci/fixtures/config-xml/opnsense-26.7-sanitized.xml");
+
+    #[test]
+    fn the_wrong_flavor_is_refused_and_names_both_products_and_the_option() {
+        let pf = parse_xml(PF).unwrap();
+        let e = choose_flavor(&pf, Some(Flavor::Opnsense), "x.xml", "--flavor")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("pfSense") && e.contains("OPNsense") && e.contains("--flavor"),
+            "{e}"
+        );
+        let e = choose_flavor(&pf, Some(Flavor::Opnsense), "the file", "the flavor")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("the flavor OPNsense was given"), "{e}");
+        assert_eq!(
+            choose_flavor(&pf, None, "x.xml", "--flavor").unwrap(),
+            Flavor::Pfsense
+        );
+    }
 
     #[test]
     fn icmp_in_a_config_xml_rule_keeps_its_family_and_only_ping_types_are_taken() {

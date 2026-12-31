@@ -437,7 +437,7 @@ pub async fn import_xml(
     let dry = q.dry_run.unwrap_or(false);
     let built = (|| {
         let root = ix::parse_upload(text)?;
-        let flavor = ix::choose_flavor(&root, flavor, "the file")?;
+        let flavor = ix::choose_flavor(&root, flavor, "the file", "the flavor")?;
         let maps = import_uci::parse_maps(&maps)?;
         Ok::<_, anyhow::Error>((flavor, ix::build_plan(&root, flavor, &maps)?))
     })();

@@ -23,7 +23,7 @@ pub struct Options {
 
 pub async fn run(o: Options) -> Result<()> {
     let root = read_xml(&o.input)?;
-    let flavor = choose_flavor(&root, o.flavor, &o.input.display().to_string())?;
+    let flavor = choose_flavor(&root, o.flavor, &o.input.display().to_string(), "--flavor")?;
     let maps = import_uci::parse_maps(&o.maps)?;
     let plan = build_plan(&root, flavor, &maps)?;
     let write = o.apply || o.stage;
