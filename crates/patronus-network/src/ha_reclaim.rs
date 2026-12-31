@@ -257,11 +257,48 @@ pub fn burst_reason(seen_foreign: bool, took_over: bool) -> Option<Why> {
     }
 }
 
+/// What the watch remembers between rounds. A foreign frame that arrives while no burst may start (the pause after the last burst) or while a burst
+/// runs is NOT dropped: it starts a burst as soon as one may. Before, such a frame was ignored and the switch kept the virtual MAC on the other
+/// speaker's port until that speaker sent again (browser series B, run 12: the gateway silent for 41 s during the standby's update, the
+/// owner's bursts had ended 1.5 s before the last foreign frame).
+#[derive(Default)]
+pub struct Reclaim {
+    last: Option<Instant>,
+    pending: bool,
+    /// the last burst was started by frames that arrived at its end: one more such round is allowed, no endless chain (an echo of our own announcements)
+    chained: bool,
+}
+
+impl Reclaim {
+    /// One round: `seen` = a foreign frame arrived while idle, `took_over` = held now and not before.
+    pub fn tick(&mut self, seen: bool, took_over: bool, now: Instant) -> Option<Why> {
+        if seen {
+            self.pending = true;
+            self.chained = false;
+        }
+        let why = burst_reason(self.pending && burst_allowed(self.last, now), took_over)?;
+        if why == Why::OtherSpeaker {
+            self.pending = false;
+        }
+        self.last = Some(now);
+        Some(why)
+    }
+
+    /// A burst has ended at `now`; `late` = foreign frames arrived while it ran or right after its last announcement.
+    pub fn burst_done(&mut self, now: Instant, late: bool) {
+        self.last = Some(now);
+        if late && !self.chained {
+            self.pending = true;
+            self.chained = true;
+        }
+    }
+}
+
 /// Thread body: never returns. Waits for the virtual interfaces, then watches.
 pub fn watch(vrid: u8) -> ! {
     let h6 = vmac_ifname(vrid, true);
     let mut fd: Option<RawFd> = None;
-    let mut last: Option<Instant> = None;
+    let mut state = Reclaim::default();
     let mut held_before = holds(vrid);
     let mut buf = [0u8; 256];
     loop {
@@ -294,14 +331,9 @@ pub fn watch(vrid: u8) -> ! {
         let took_over = held && !held_before;
         held_before = held;
         let now = Instant::now();
-        let Some(why) = burst_reason(seen, took_over) else {
+        let Some(why) = state.tick(seen, took_over, now) else {
             continue;
         };
-        // a take-over always announces; the rate limit is for the foreign-speaker trigger
-        if why == Why::OtherSpeaker && !burst_allowed(last, now) {
-            continue;
-        }
-        last = Some(now);
         let mut prev = 0;
         for at in REANNOUNCE_AT_MS {
             std::thread::sleep(Duration::from_millis(at - prev));
@@ -312,16 +344,19 @@ pub fn watch(vrid: u8) -> ! {
         }
         eprintln!("ha-identity: announced the virtual MACs again ({why:?})");
         held_before = holds(vrid);
+        // frames that arrived while we announced: kept (see `Reclaim`), not thrown away
+        let mut late = false;
         if let Some(f) = fd {
-            // frames that arrived while we announced are the echo of that or the same flap
             loop {
                 // SAFETY: as above
                 let r = unsafe { libc::recv(f, buf.as_mut_ptr() as *mut _, buf.len(), 0) };
                 if r <= 0 {
                     break;
                 }
+                late |= is_vmac_source(&buf[..r as usize], vrid);
             }
         }
+        state.burst_done(Instant::now(), late);
     }
 }
 
@@ -388,6 +423,54 @@ mod tests {
         assert!(burst_allowed(None, t));
         assert!(!burst_allowed(Some(t), t + Duration::from_millis(500)));
         assert!(burst_allowed(Some(t), t + Duration::from_millis(1600)));
+    }
+
+    #[test]
+    fn a_foreign_frame_in_the_pause_is_not_lost() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        let mut r = Reclaim::default();
+        assert_eq!(r.tick(true, false, ms(0)), Some(Why::OtherSpeaker));
+        r.burst_done(ms(1400), false);
+        // the run-12 case: the other speaker sends once more, 0.5 s after our last announcement
+        assert_eq!(r.tick(true, false, ms(1900)), None, "inside the pause");
+        assert_eq!(
+            r.tick(false, false, ms(2500)),
+            None,
+            "still inside the pause"
+        );
+        assert_eq!(
+            r.tick(false, false, ms(2950)),
+            Some(Why::OtherSpeaker),
+            "the pause is over: the remembered frame starts a burst"
+        );
+        assert_eq!(r.tick(false, false, ms(9000)), None, "and only one");
+    }
+
+    #[test]
+    fn frames_at_the_end_of_a_burst_start_one_more_burst_not_a_chain() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        let mut r = Reclaim::default();
+        assert_eq!(r.tick(true, false, ms(0)), Some(Why::OtherSpeaker));
+        r.burst_done(ms(1400), true);
+        assert_eq!(r.tick(false, false, ms(3000)), Some(Why::OtherSpeaker));
+        r.burst_done(ms(4400), true); // an echo of our own announcements, again: no third round
+        assert_eq!(r.tick(false, false, ms(9000)), None);
+        // a frame that arrives while idle starts over
+        assert_eq!(r.tick(true, false, ms(9500)), Some(Why::OtherSpeaker));
+    }
+
+    #[test]
+    fn a_take_over_announces_in_the_pause() {
+        let t = Instant::now();
+        let mut r = Reclaim::default();
+        assert_eq!(r.tick(true, false, t), Some(Why::OtherSpeaker));
+        r.burst_done(t + Duration::from_millis(1400), false);
+        assert_eq!(
+            r.tick(false, true, t + Duration::from_millis(1500)),
+            Some(Why::TookOver)
+        );
     }
 
     #[test]
