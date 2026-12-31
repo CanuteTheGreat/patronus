@@ -153,6 +153,12 @@ pub fn render_keepalived(p: &Params) -> Result<String, String> {
             // took over meanwhile: no second hand-over in the middle of the first one (bench s13 idx 28)
             o.push_str(&format!("    preempt_delay {PREEMPT_DELAY_S}\n"));
         }
+        // A MASTER that hears an advert of a LOWER priority is a member that was frozen as a whole (a VM pause, a stall) while its peer took
+        // over: it never changed state itself, so no MASTER notify runs for it, but its connection table is old. This hook resyncs it.
+        o.push_str(&format!(
+            "    notify_master_rx_lower_pri \"{} rxlower\"\n",
+            p.notify_script
+        ));
         if v6 {
             o.push_str("    native_ipv6\n");
         } else if let Some((src, peer)) = p.unicast {
@@ -352,6 +358,26 @@ pub fn render_notify(p: &Params) -> String {
     // keepalived runs this with its own umask (077 in practice): everything written here is read by the unprivileged gate and
     // identity units, so the mode is set explicitly (a gate that cannot read `want` stays closed forever)
     o.push_str("umask 022\nSTATE=\"$1\"\nmkdir -p /run/patronus\n");
+    // A member that takes the role has an OLD connection table whenever it was the owner before (a whole-VM pause, a stall, a reboot of
+    // conntrackd): the flows the peer carried meanwhile have other states and sequence numbers there, and `ct state invalid drop`
+    // discards their packets (bench fault 17: 5 of 54 runs lost a connection at the hand-back). So, BEFORE the WAN, the guard or the
+    // identity move: throw the kernel table away, ask the peer for its current one (bulk request), wait for it for a short limit, commit
+    // what the external cache then holds. A peer that does not answer (it is dead: an unplanned take-over) leaves the cache as the peer's
+    // last updates made it; nothing of this member's own old table survives. Only when state sync is configured.
+    // A thawed owner never changes state (its own clock stood still), so no MASTER notify runs for it: keepalived's
+    // notify_master_rx_lower_pri ("rxlower") runs the same function the moment it hears the peer that took over.
+    o.push_str(&format!(
+        "CTB=/usr/sbin/conntrackd\nCTC=/etc/conntrackd/conntrackd.conf\n\
+ctrecv() {{ $CTB -C $CTC -s network 2>/dev/null | sed -n 's/.*[^0-9]\\([0-9][0-9]*\\) Pckts recv.*/\\1/p' | head -1; }}\n\
+ctresync() {{\n  [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null || return 0\n\
+  CT0=$(ctrecv)\n  $CTB -C $CTC -F >/dev/null 2>&1\n  $CTB -C $CTC -n >/dev/null 2>&1\n\
+  CTP=$CT0; CTN=0\n  while [ $CTN -lt {polls} ]; do\n    sleep 0.05; CTN=$((CTN+1)); CTC1=$(ctrecv)\n\
+    if [ \"$CTC1\" != \"$CT0\" ] && [ \"$CTC1\" = \"$CTP\" ]; then break; fi\n    CTP=$CTC1\n  done\n\
+  printf '%s %s conntrack resync polls=%s recv=%s>%s\\n' \"$(date +%s.%N)\" \"$1\" \"$CTN\" \"$CT0\" \"$CTC1\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n\
+  $CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B\n}}\n",
+        polls = CT_RESYNC_POLLS
+    ));
+    o.push_str("if [ \"$STATE\" = rxlower ]; then\n  exec 8>/run/patronus/ha-rxlower.lock; flock 8 2>/dev/null\n  NOW=$(date +%s); LAST=$(cat /run/patronus/ha-rxlower.ts 2>/dev/null)\n  if [ -z \"$LAST\" ] || [ $((NOW-LAST)) -ge 3 ] 2>/dev/null; then echo \"$NOW\" > /run/patronus/ha-rxlower.ts; ctresync rxlower; fi\n  exit 0\nfi\n");
     // keepalived forks one notify per instance of the sync group, within milliseconds of each other (master, then backup): the slower
     // one (master moves the MAC first) used to finish LAST and leave `want=1` on a member that is BACKUP (bench, a returning member
     // opened its gate next to the owner: a 24 s hole). One at a time, and a run that started before the last applied one does nothing.
@@ -381,23 +407,7 @@ pub fn render_notify(p: &Params) -> String {
     o.push_str("printf '%s %s %s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n");
     // the state file the warm standby reads (ha_standby::v2_is_master): owner-only publishers (DDNS, UPnP) follow it
     o.push_str("U=$(printf '%s' \"$STATE\" | tr a-z A-Z)\nHS=${PATRONUS_HA_STATE:-/run/patronus/ha-state}\nprintf '%s %s\\n' \"$U\" \"$(date +%s)\" > \"$HS.tmp\" 2>/dev/null && mv \"$HS.tmp\" \"$HS\" 2>/dev/null\n");
-    // A member that takes the role has an OLD connection table whenever it was the owner before (a whole-VM pause, a stall, a reboot of
-    // conntrackd): the flows the peer carried meanwhile have other states and sequence numbers there, and `ct state invalid drop`
-    // discards their packets (bench fault 17: 5 of 54 runs lost a connection at the hand-back). So, BEFORE the WAN, the guard or the
-    // identity move: throw the kernel table away, ask the peer for its current one (bulk request), wait for it for a short limit, commit
-    // what the external cache then holds. A peer that does not answer (it is dead: an unplanned take-over) leaves the cache as the peer's
-    // last updates made it; nothing of this member's own old table survives. Only when state sync is configured.
-    o.push_str(&format!(
-        "CTB=/usr/sbin/conntrackd\nCTC=/etc/conntrackd/conntrackd.conf\n\
-ctrecv() {{ $CTB -C $CTC -s network 2>/dev/null | sed -n 's/.*[^0-9]\\([0-9][0-9]*\\) Pckts recv.*/\\1/p' | head -1; }}\n\
-if [ \"$STATE\" = master ] && [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null; then\n\
-  CT0=$(ctrecv)\n  $CTB -C $CTC -F >/dev/null 2>&1\n  $CTB -C $CTC -n >/dev/null 2>&1\n\
-  CTP=$CT0; CTN=0\n  while [ $CTN -lt {polls} ]; do\n    sleep 0.05; CTN=$((CTN+1)); CTC1=$(ctrecv)\n\
-    if [ \"$CTC1\" != \"$CT0\" ] && [ \"$CTC1\" = \"$CTP\" ]; then break; fi\n    CTP=$CTC1\n  done\n\
-  printf '%s master conntrack resync polls=%s recv=%s>%s\\n' \"$(date +%s.%N)\" \"$CTN\" \"$CT0\" \"$CTC1\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n\
-  $CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B\nfi\n",
-        polls = CT_RESYNC_POLLS
-    ));
+    o.push_str("if [ \"$STATE\" = master ]; then ctresync master; fi\n");
     // The WAN MAC: the provider binds its lease to ONE MAC, so only the owner carries the shared one. MASTER takes it BEFORE the gate
     // may open (the gate needs a listen and a probe window first); every other state gives it back AFTER the gate was told to close.
     o.push_str(&format!(
@@ -1567,18 +1577,37 @@ mod tests {
         let ask = at("$CTB -C $CTC -n >/dev/null");
         let commit = at("$CTB -C $CTC -c;");
         assert!(flush < ask && ask < commit, "drop, ask, commit in that order");
+        // the call for a MASTER comes before the WAN MAC, the gate, the watcher and the guard
+        let call = at("if [ \"$STATE\" = master ]; then ctresync master; fi");
         for later in [
             "patronus ha-identity wan-mac",
             "want.tmp",
             "ha-identity wan-watch",
             "nft add element",
         ] {
-            assert!(commit < at(later), "the table is committed before: {later}");
+            assert!(call < at(later), "the table is committed before: {later}");
         }
-        // only a MASTER does it, and only with state sync configured
-        assert!(n.contains("if [ \"$STATE\" = master ] && [ -x $CTB ] && grep -q '^Sync' $CTC"));
-        // the wait is bounded
+        // the wait is bounded and only with state sync configured
         assert!(n.contains(&format!("-lt {CT_RESYNC_POLLS} ]")));
+        assert!(n.contains("[ -x $CTB ] && grep -q '^Sync' $CTC"));
+    }
+
+    /// A thawed owner never changes state, so no MASTER notify runs for it: keepalived's notify_master_rx_lower_pri resyncs it, before
+    /// the notify script touches the role files (a resync is not a role change).
+    #[test]
+    fn a_master_that_hears_a_lower_priority_peer_resyncs_without_a_role_change() {
+        let k = render_keepalived(&params()).unwrap();
+        assert_eq!(
+            k.matches("notify_master_rx_lower_pri \"/usr/libexec/patronus/ha-v2-notify rxlower\"")
+                .count(),
+            2,
+            "both instances: {k}"
+        );
+        let n = render_notify(&params());
+        let rx = n.find("if [ \"$STATE\" = rxlower ]").expect("rxlower branch");
+        assert!(rx < n.find("ha-notify.ts").unwrap(), "before the role bookkeeping");
+        assert!(rx < n.find("ha-state").unwrap());
+        assert!(n[rx..].contains("ctresync rxlower; fi\n  exit 0"), "{n}");
     }
 
     #[test]
