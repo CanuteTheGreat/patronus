@@ -10559,6 +10559,9 @@ Usage: patronus dhcp [OPTIONS] <COMMAND>
 Commands:
   pool      Work with the IPv4 address pools
   static    Work with fixed addresses for single devices
+  v6        Work with the IPv6 address pools
+  ra        Work with router advertisements (IPv6 prefix and route)
+  relay     Work with DHCP relays (forward requests to another server)
   settings  Show or choose the DHCP and RA daemons
   leases    List the current leases
   help      Show the help of a command
@@ -10586,6 +10589,7 @@ Usage: patronus dhcp pool [OPTIONS] <COMMAND>
 Commands:
   list    List the IPv4 pools
   add     Add an IPv4 pool
+  edit    Change an IPv4 pool
   delete  Delete an IPv4 pool
   help    Show the help of a command
 
@@ -10683,6 +10687,61 @@ Common options:
 Examples:
   patronus dhcp pool add --range-start 192.168.1.100 --range-end 192.168.1.199
 
+=== patronus dhcp pool edit hidden=false aliases=[]
+Change an IPv4 pool
+
+Change an IPv4 pool and apply it
+
+Usage: patronus dhcp pool edit [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Pool id (see `patronus dhcp pool list`)
+
+Options:
+      --interface <INTERFACE>
+          @lan, @optN or a device name
+
+      --range-start <RANGE_START>
+          First address of the range
+
+      --range-end <RANGE_END>
+          Last address of the range
+
+      --lease-time <LEASE_TIME>
+          Lease time in seconds (120 to 31536000)
+
+      --gateway <GATEWAY>
+          Gateway handed to clients ("" = the router)
+
+      --dns-servers <DNS_SERVERS>
+          DNS servers, comma separated ("" = the router)
+
+      --domain <DOMAIN>
+          Domain name handed to clients ("" = none)
+
+      --ntp-servers <NTP_SERVERS>
+          NTP servers, comma separated ("" = the router if NTP is on)
+
+      --description <DESCRIPTION>
+          Free text shown in the list ("" = none)
+
+      --enabled <ENABLED>
+          Hand out addresses from this pool (true or false)
+          
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp pool edit 1 --lease-time 7200 --gateway 192.168.1.2
+
 === patronus dhcp pool delete hidden=false aliases=[]
 Delete an IPv4 pool
 
@@ -10714,6 +10773,7 @@ Usage: patronus dhcp pool help [COMMAND]
 Commands:
   list    List the IPv4 pools
   add     Add an IPv4 pool
+  edit    Change an IPv4 pool
   delete  Delete an IPv4 pool
   help    Show the help of a command
 
@@ -10726,6 +10786,11 @@ Usage: patronus dhcp pool help list
 Add an IPv4 pool
 
 Usage: patronus dhcp pool help add
+
+=== patronus dhcp pool help edit hidden=false aliases=[]
+Change an IPv4 pool
+
+Usage: patronus dhcp pool help edit
 
 === patronus dhcp pool help delete hidden=false aliases=[]
 Delete an IPv4 pool
@@ -10747,6 +10812,7 @@ Usage: patronus dhcp static [OPTIONS] <COMMAND>
 Commands:
   list    List the static mappings
   add     Give a device a fixed address
+  edit    Change a static mapping
   delete  Delete a static mapping
   help    Show the help of a command
 
@@ -10829,6 +10895,53 @@ Examples:
   patronus dhcp static add --pool 1 --mac aa:bb:cc:dd:ee:ff --ip 192.168.1.50
   --hostname printer
 
+=== patronus dhcp static edit hidden=false aliases=[]
+Change a static mapping
+
+Change a static mapping and apply it
+
+Usage: patronus dhcp static edit [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Mapping id (see `patronus dhcp static list`)
+
+Options:
+      --mac <MAC>
+          MAC address of the device
+
+      --ip <IP>
+          IPv4 address to give it
+
+      --hostname <HOSTNAME>
+          Hostname of the device ("" = none)
+
+      --lease-time <LEASE_TIME>
+          Lease time in seconds, 0 = infinite
+
+      --pool-lease-time
+          Use the pool's lease time again
+
+      --dns-record <DNS_RECORD>
+          Publish hostname.local-domain in DNS even while the device is offline
+          (true or false)
+          
+          [possible values: true, false]
+
+      --description <DESCRIPTION>
+          Free text shown in the list ("" = none)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp static edit 3 --ip 192.168.1.51 --hostname printer2
+
 === patronus dhcp static delete hidden=false aliases=[]
 Delete a static mapping
 
@@ -10860,6 +10973,7 @@ Usage: patronus dhcp static help [COMMAND]
 Commands:
   list    List the static mappings
   add     Give a device a fixed address
+  edit    Change a static mapping
   delete  Delete a static mapping
   help    Show the help of a command
 
@@ -10873,6 +10987,11 @@ Give a device a fixed address
 
 Usage: patronus dhcp static help add
 
+=== patronus dhcp static help edit hidden=false aliases=[]
+Change a static mapping
+
+Usage: patronus dhcp static help edit
+
 === patronus dhcp static help delete hidden=false aliases=[]
 Delete a static mapping
 
@@ -10882,6 +11001,571 @@ Usage: patronus dhcp static help delete
 Show the help of a command
 
 Usage: patronus dhcp static help help
+
+=== patronus dhcp v6 hidden=false aliases=[]
+Work with the IPv6 address pools
+
+IPv6 address pools (DHCPv6): the addresses the server hands out over IPv6
+
+Usage: patronus dhcp v6 [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the IPv6 pools
+  add     Add an IPv6 pool
+  edit    Change an IPv6 pool
+  delete  Delete an IPv6 pool
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp v6 list
+
+=== patronus dhcp v6 list hidden=false aliases=[]
+List the IPv6 pools
+
+Usage: patronus dhcp v6 list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp v6 list -o json
+
+=== patronus dhcp v6 add hidden=false aliases=[]
+Add an IPv6 pool
+
+Add an IPv6 pool on a network and apply it
+
+Usage: patronus dhcp v6 add [OPTIONS] --range-start <RANGE_START> --range-end
+       <RANGE_END>
+
+Options:
+      --interface <INTERFACE>
+          @lan, @optN or a device name
+          
+          [default: @lan]
+
+      --range-start <RANGE_START>
+          First address of the range (::1000 follows a delegated prefix)
+
+      --range-end <RANGE_END>
+          Last address of the range
+
+      --prefix-len <PREFIX_LEN>
+          Prefix length (48 to 128)
+          
+          [default: 64]
+
+      --lease-time <LEASE_TIME>
+          Lease time in seconds (120 to 31536000)
+          
+          [default: 86400]
+
+      --dns-servers <DNS_SERVERS>
+          DNS servers, comma separated [default: the router]
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --enabled <ENABLED>
+          Hand out addresses from this pool (true or false)
+          
+          [default: true]
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp v6 add --range-start fd00::100 --range-end fd00::1ff
+
+=== patronus dhcp v6 edit hidden=false aliases=[]
+Change an IPv6 pool
+
+Change an IPv6 pool and apply it
+
+Usage: patronus dhcp v6 edit [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Pool id (see `patronus dhcp v6 list`)
+
+Options:
+      --interface <INTERFACE>
+          @lan, @optN or a device name
+
+      --range-start <RANGE_START>
+          First address of the range
+
+      --range-end <RANGE_END>
+          Last address of the range
+
+      --prefix-len <PREFIX_LEN>
+          Prefix length (48 to 128)
+
+      --lease-time <LEASE_TIME>
+          Lease time in seconds (120 to 31536000)
+
+      --dns-servers <DNS_SERVERS>
+          DNS servers, comma separated ("" = the router)
+
+      --description <DESCRIPTION>
+          Free text shown in the list ("" = none)
+
+      --enabled <ENABLED>
+          Hand out addresses from this pool (true or false)
+          
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp v6 edit 1 --lease-time 7200
+
+=== patronus dhcp v6 delete hidden=false aliases=[]
+Delete an IPv6 pool
+
+Delete an IPv6 pool and apply
+
+Usage: patronus dhcp v6 delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Pool id (see `patronus dhcp v6 list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp v6 delete 1
+
+=== patronus dhcp v6 help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp v6 help [COMMAND]
+
+Commands:
+  list    List the IPv6 pools
+  add     Add an IPv6 pool
+  edit    Change an IPv6 pool
+  delete  Delete an IPv6 pool
+  help    Show the help of a command
+
+=== patronus dhcp v6 help list hidden=false aliases=[]
+List the IPv6 pools
+
+Usage: patronus dhcp v6 help list
+
+=== patronus dhcp v6 help add hidden=false aliases=[]
+Add an IPv6 pool
+
+Usage: patronus dhcp v6 help add
+
+=== patronus dhcp v6 help edit hidden=false aliases=[]
+Change an IPv6 pool
+
+Usage: patronus dhcp v6 help edit
+
+=== patronus dhcp v6 help delete hidden=false aliases=[]
+Delete an IPv6 pool
+
+Usage: patronus dhcp v6 help delete
+
+=== patronus dhcp v6 help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp v6 help help
+
+=== patronus dhcp ra hidden=false aliases=[]
+Work with router advertisements (IPv6 prefix and route)
+
+Router advertisements: how devices get an IPv6 prefix and default route
+
+Usage: patronus dhcp ra [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the router advertisements
+  add     Start router advertisements on a network
+  edit    Change router advertisements
+  delete  Stop router advertisements on a network
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp ra list
+
+=== patronus dhcp ra list hidden=false aliases=[]
+List the router advertisements
+
+Usage: patronus dhcp ra list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp ra list -o json
+
+=== patronus dhcp ra add hidden=false aliases=[]
+Start router advertisements on a network
+
+Start router advertisements on a network and apply
+
+Usage: patronus dhcp ra add [OPTIONS]
+
+Options:
+      --interface <INTERFACE>
+          @lan, @optN or a device name
+          
+          [default: @lan]
+
+      --mode <MODE>
+          How devices get their address: slaac (they pick it), stateless,
+          managed (DHCPv6 only) or assisted
+          
+          [default: slaac]
+          [possible values: slaac, stateless, managed, assisted]
+
+      --prefix <PREFIX>
+          Prefix to announce, a /64 [default: every /64 on the network]
+
+      --dns-servers <DNS_SERVERS>
+          IPv6 DNS servers, comma separated [default: the router]
+
+      --min-interval <MIN_INTERVAL>
+          Shortest seconds between advertisements (at least 3)
+          
+          [default: 200]
+
+      --max-interval <MAX_INTERVAL>
+          Longest seconds between advertisements (4 to 1800)
+          
+          [default: 600]
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --enabled <ENABLED>
+          Send advertisements (true or false)
+          
+          [default: true]
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp ra add --mode slaac
+
+=== patronus dhcp ra edit hidden=false aliases=[]
+Change router advertisements and apply
+
+Only the options you give change. An empty value ("") clears a text option.
+
+Usage: patronus dhcp ra edit [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Id (see `patronus dhcp ra list`)
+
+Options:
+      --interface <INTERFACE>
+          @lan, @optN or a device name
+
+      --mode <MODE>
+          slaac, stateless, managed or assisted
+          
+          [possible values: slaac, stateless, managed, assisted]
+
+      --prefix <PREFIX>
+          Prefix to announce, a /64 ("" = every /64 on the network)
+
+      --dns-servers <DNS_SERVERS>
+          IPv6 DNS servers, comma separated ("" = the router)
+
+      --min-interval <MIN_INTERVAL>
+          Shortest seconds between advertisements (at least 3)
+
+      --max-interval <MAX_INTERVAL>
+          Longest seconds between advertisements (4 to 1800)
+
+      --description <DESCRIPTION>
+          Free text shown in the list ("" = none)
+
+      --enabled <ENABLED>
+          Send advertisements (true or false)
+          
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp ra edit 1 --mode assisted
+
+=== patronus dhcp ra delete hidden=false aliases=[]
+Stop router advertisements on a network
+
+Stop router advertisements on a network and apply
+
+Usage: patronus dhcp ra delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Id (see `patronus dhcp ra list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp ra delete 1
+
+=== patronus dhcp ra help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp ra help [COMMAND]
+
+Commands:
+  list    List the router advertisements
+  add     Start router advertisements on a network
+  edit    Change router advertisements
+  delete  Stop router advertisements on a network
+  help    Show the help of a command
+
+=== patronus dhcp ra help list hidden=false aliases=[]
+List the router advertisements
+
+Usage: patronus dhcp ra help list
+
+=== patronus dhcp ra help add hidden=false aliases=[]
+Start router advertisements on a network
+
+Usage: patronus dhcp ra help add
+
+=== patronus dhcp ra help edit hidden=false aliases=[]
+Change router advertisements
+
+Usage: patronus dhcp ra help edit
+
+=== patronus dhcp ra help delete hidden=false aliases=[]
+Stop router advertisements on a network
+
+Usage: patronus dhcp ra help delete
+
+=== patronus dhcp ra help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp ra help help
+
+=== patronus dhcp relay hidden=false aliases=[]
+Work with DHCP relays (forward requests to another server)
+
+DHCP relays: forward requests from a network to a DHCP server elsewhere
+
+Usage: patronus dhcp relay [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the DHCP relays
+  add     Forward a network's DHCP requests to another server
+  delete  Delete a DHCP relay
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp relay list
+
+=== patronus dhcp relay list hidden=false aliases=[]
+List the DHCP relays
+
+Usage: patronus dhcp relay list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp relay list -o json
+
+=== patronus dhcp relay add hidden=false aliases=[]
+Forward a network's DHCP requests to another server
+
+Forward the DHCP requests of a network to a DHCP server elsewhere, and apply
+
+Usage: patronus dhcp relay add [OPTIONS] --servers <SERVERS>
+
+Options:
+      --interface <INTERFACE>
+          @lan, @optN or a device name (it cannot also have a local pool)
+          
+          [default: @lan]
+
+      --servers <SERVERS>
+          Address of the DHCP server, several separated by commas
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --enabled <ENABLED>
+          Forward requests (true or false)
+          
+          [default: true]
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp relay add --interface @opt1 --servers 10.9.9.9
+
+=== patronus dhcp relay delete hidden=false aliases=[]
+Delete a DHCP relay
+
+Delete a DHCP relay and apply
+
+Usage: patronus dhcp relay delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Relay id (see `patronus dhcp relay list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dhcp relay delete 1
+
+=== patronus dhcp relay help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp relay help [COMMAND]
+
+Commands:
+  list    List the DHCP relays
+  add     Forward a network's DHCP requests to another server
+  delete  Delete a DHCP relay
+  help    Show the help of a command
+
+=== patronus dhcp relay help list hidden=false aliases=[]
+List the DHCP relays
+
+Usage: patronus dhcp relay help list
+
+=== patronus dhcp relay help add hidden=false aliases=[]
+Forward a network's DHCP requests to another server
+
+Usage: patronus dhcp relay help add
+
+=== patronus dhcp relay help delete hidden=false aliases=[]
+Delete a DHCP relay
+
+Usage: patronus dhcp relay help delete
+
+=== patronus dhcp relay help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dhcp relay help help
 
 === patronus dhcp settings hidden=false aliases=[]
 Show or choose the DHCP and RA daemons
@@ -11016,6 +11700,9 @@ Usage: patronus dhcp help [COMMAND]
 Commands:
   pool      Work with the IPv4 address pools
   static    Work with fixed addresses for single devices
+  v6        Work with the IPv6 address pools
+  ra        Work with router advertisements (IPv6 prefix and route)
+  relay     Work with DHCP relays (forward requests to another server)
   settings  Show or choose the DHCP and RA daemons
   leases    List the current leases
   help      Show the help of a command
@@ -11028,6 +11715,7 @@ Usage: patronus dhcp help pool [COMMAND]
 Commands:
   list    List the IPv4 pools
   add     Add an IPv4 pool
+  edit    Change an IPv4 pool
   delete  Delete an IPv4 pool
 
 === patronus dhcp help pool list hidden=false aliases=[]
@@ -11039,6 +11727,11 @@ Usage: patronus dhcp help pool list
 Add an IPv4 pool
 
 Usage: patronus dhcp help pool add
+
+=== patronus dhcp help pool edit hidden=false aliases=[]
+Change an IPv4 pool
+
+Usage: patronus dhcp help pool edit
 
 === patronus dhcp help pool delete hidden=false aliases=[]
 Delete an IPv4 pool
@@ -11053,6 +11746,7 @@ Usage: patronus dhcp help static [COMMAND]
 Commands:
   list    List the static mappings
   add     Give a device a fixed address
+  edit    Change a static mapping
   delete  Delete a static mapping
 
 === patronus dhcp help static list hidden=false aliases=[]
@@ -11065,10 +11759,102 @@ Give a device a fixed address
 
 Usage: patronus dhcp help static add
 
+=== patronus dhcp help static edit hidden=false aliases=[]
+Change a static mapping
+
+Usage: patronus dhcp help static edit
+
 === patronus dhcp help static delete hidden=false aliases=[]
 Delete a static mapping
 
 Usage: patronus dhcp help static delete
+
+=== patronus dhcp help v6 hidden=false aliases=[]
+Work with the IPv6 address pools
+
+Usage: patronus dhcp help v6 [COMMAND]
+
+Commands:
+  list    List the IPv6 pools
+  add     Add an IPv6 pool
+  edit    Change an IPv6 pool
+  delete  Delete an IPv6 pool
+
+=== patronus dhcp help v6 list hidden=false aliases=[]
+List the IPv6 pools
+
+Usage: patronus dhcp help v6 list
+
+=== patronus dhcp help v6 add hidden=false aliases=[]
+Add an IPv6 pool
+
+Usage: patronus dhcp help v6 add
+
+=== patronus dhcp help v6 edit hidden=false aliases=[]
+Change an IPv6 pool
+
+Usage: patronus dhcp help v6 edit
+
+=== patronus dhcp help v6 delete hidden=false aliases=[]
+Delete an IPv6 pool
+
+Usage: patronus dhcp help v6 delete
+
+=== patronus dhcp help ra hidden=false aliases=[]
+Work with router advertisements (IPv6 prefix and route)
+
+Usage: patronus dhcp help ra [COMMAND]
+
+Commands:
+  list    List the router advertisements
+  add     Start router advertisements on a network
+  edit    Change router advertisements
+  delete  Stop router advertisements on a network
+
+=== patronus dhcp help ra list hidden=false aliases=[]
+List the router advertisements
+
+Usage: patronus dhcp help ra list
+
+=== patronus dhcp help ra add hidden=false aliases=[]
+Start router advertisements on a network
+
+Usage: patronus dhcp help ra add
+
+=== patronus dhcp help ra edit hidden=false aliases=[]
+Change router advertisements
+
+Usage: patronus dhcp help ra edit
+
+=== patronus dhcp help ra delete hidden=false aliases=[]
+Stop router advertisements on a network
+
+Usage: patronus dhcp help ra delete
+
+=== patronus dhcp help relay hidden=false aliases=[]
+Work with DHCP relays (forward requests to another server)
+
+Usage: patronus dhcp help relay [COMMAND]
+
+Commands:
+  list    List the DHCP relays
+  add     Forward a network's DHCP requests to another server
+  delete  Delete a DHCP relay
+
+=== patronus dhcp help relay list hidden=false aliases=[]
+List the DHCP relays
+
+Usage: patronus dhcp help relay list
+
+=== patronus dhcp help relay add hidden=false aliases=[]
+Forward a network's DHCP requests to another server
+
+Usage: patronus dhcp help relay add
+
+=== patronus dhcp help relay delete hidden=false aliases=[]
+Delete a DHCP relay
+
+Usage: patronus dhcp help relay delete
 
 === patronus dhcp help settings hidden=false aliases=[]
 Show or choose the DHCP and RA daemons
@@ -11109,7 +11895,9 @@ Usage: patronus route [OPTIONS] <COMMAND>
 Commands:
   list    List the static routes
   add     Add a static route
+  edit    Change a static route
   delete  Delete a static route
+  group   Work with gateway groups (failover, load balancing)
   help    Show the help of a command
 
 Options:
@@ -11189,6 +11977,52 @@ Common options:
 Examples:
   patronus route add 10.20.0.0/16 --gateway 192.168.1.2 --metric 10
 
+=== patronus route edit hidden=false aliases=[]
+Change a static route
+
+Change a static route and apply it
+
+Usage: patronus route edit [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Route id (see `patronus route list`)
+
+Options:
+      --destination <DESTINATION>
+          Network, for example 10.20.0.0/16
+
+      --gateway <GATEWAY>
+          IP address or name of a gateway ("" = none)
+
+      --interface <INTERFACE>
+          @lan, @optN or a device name ("" = none)
+
+      --metric <METRIC>
+          Route metric (0 to 1000000)
+
+      --no-metric
+          Remove the metric
+
+      --description <DESCRIPTION>
+          Free text shown in the list ("" = none)
+
+      --enabled <ENABLED>
+          Use the route (true or false)
+          
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus route edit 2 --gateway 192.168.1.3 --metric 20
+
 === patronus route delete hidden=false aliases=[]
 Delete a static route
 
@@ -11212,6 +12046,187 @@ Common options:
 Examples:
   patronus route delete 2
 
+=== patronus route group hidden=false aliases=[]
+Work with gateway groups (failover, load balancing)
+
+Gateway groups: failover and load balancing over several gateways
+
+Usage: patronus route group [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the gateway groups
+  add     Add a gateway group
+  edit    Change a gateway group
+  delete  Delete a gateway group
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus route group list
+
+=== patronus route group list hidden=false aliases=[]
+List the gateway groups
+
+List the gateway groups with the state of their members
+
+Usage: patronus route group list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus route group list -o json
+
+=== patronus route group add hidden=false aliases=[]
+Add a gateway group
+
+Add a gateway group and apply it
+
+Usage: patronus route group add [OPTIONS] --members <MEMBERS> <NAME>
+
+Arguments:
+  <NAME>
+          Name, for example WAN_FAILOVER (letters, digits, - and _)
+
+Options:
+      --members <MEMBERS>
+          Members as GATEWAY:TIER[:WEIGHT], comma separated (tier 1-5, weight
+          1-100)
+
+      --trigger <TRIGGER>
+          What makes a member unusable
+          
+          [default: down]
+          [possible values: down, loss, latency, loss_latency]
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus route group add WAN_FAILOVER --members WAN_GW:1,BACKUP_GW:2
+
+=== patronus route group edit hidden=false aliases=[]
+Change a gateway group
+
+Change a gateway group and apply it
+
+Usage: patronus route group edit [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Group name (see `patronus route group list`)
+
+Options:
+      --members <MEMBERS>
+          Members as GATEWAY:TIER[:WEIGHT], comma separated
+
+      --trigger <TRIGGER>
+          What makes a member unusable
+          
+          [possible values: down, loss, latency, loss_latency]
+
+      --description <DESCRIPTION>
+          Free text shown in the list ("" = none)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus route group edit WAN_FAILOVER --trigger loss
+
+=== patronus route group delete hidden=false aliases=[]
+Delete a gateway group
+
+Delete a gateway group and apply (the gateways stay)
+
+Usage: patronus route group delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Group name (see `patronus route group list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus route group delete WAN_FAILOVER
+
+=== patronus route group help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus route group help [COMMAND]
+
+Commands:
+  list    List the gateway groups
+  add     Add a gateway group
+  edit    Change a gateway group
+  delete  Delete a gateway group
+  help    Show the help of a command
+
+=== patronus route group help list hidden=false aliases=[]
+List the gateway groups
+
+Usage: patronus route group help list
+
+=== patronus route group help add hidden=false aliases=[]
+Add a gateway group
+
+Usage: patronus route group help add
+
+=== patronus route group help edit hidden=false aliases=[]
+Change a gateway group
+
+Usage: patronus route group help edit
+
+=== patronus route group help delete hidden=false aliases=[]
+Delete a gateway group
+
+Usage: patronus route group help delete
+
+=== patronus route group help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus route group help help
+
 === patronus route help hidden=false aliases=[]
 Show the help of a command
 
@@ -11220,7 +12235,9 @@ Usage: patronus route help [COMMAND]
 Commands:
   list    List the static routes
   add     Add a static route
+  edit    Change a static route
   delete  Delete a static route
+  group   Work with gateway groups (failover, load balancing)
   help    Show the help of a command
 
 === patronus route help list hidden=false aliases=[]
@@ -11233,10 +12250,46 @@ Add a static route
 
 Usage: patronus route help add
 
+=== patronus route help edit hidden=false aliases=[]
+Change a static route
+
+Usage: patronus route help edit
+
 === patronus route help delete hidden=false aliases=[]
 Delete a static route
 
 Usage: patronus route help delete
+
+=== patronus route help group hidden=false aliases=[]
+Work with gateway groups (failover, load balancing)
+
+Usage: patronus route help group [COMMAND]
+
+Commands:
+  list    List the gateway groups
+  add     Add a gateway group
+  edit    Change a gateway group
+  delete  Delete a gateway group
+
+=== patronus route help group list hidden=false aliases=[]
+List the gateway groups
+
+Usage: patronus route help group list
+
+=== patronus route help group add hidden=false aliases=[]
+Add a gateway group
+
+Usage: patronus route help group add
+
+=== patronus route help group edit hidden=false aliases=[]
+Change a gateway group
+
+Usage: patronus route help group edit
+
+=== patronus route help group delete hidden=false aliases=[]
+Delete a gateway group
+
+Usage: patronus route help group delete
 
 === patronus route help help hidden=false aliases=[]
 Show the help of a command
@@ -11253,6 +12306,7 @@ Usage: patronus gateway [OPTIONS] <COMMAND>
 Commands:
   list     List the gateways with their state
   add      Add a gateway
+  edit     Change a gateway
   delete   Delete a gateway
   default  Show or choose the default gateway
   help     Show the help of a command
@@ -11382,6 +12436,78 @@ Common options:
 Examples:
   patronus gateway add WAN_GW --interface @wan --monitor-ip 9.9.9.9
 
+=== patronus gateway edit hidden=false aliases=[]
+Change a gateway
+
+Change a gateway and apply it
+
+Usage: patronus gateway edit [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Gateway name (see `patronus gateway list`)
+
+Options:
+      --interface <INTERFACE>
+          @wan, @lan, @optN or a device name
+
+      --family <FAMILY>
+          Address family
+          
+          [possible values: inet, inet6]
+
+      --address <ADDRESS>
+          Gateway address ("" = dynamic, learned from the interface)
+
+      --monitor-ip <MONITOR_IP>
+          Monitor IP ("" = the gateway)
+
+      --monitor-ips <MONITOR_IPS>
+          More monitor IPs, comma separated ("" = none)
+
+      --reliability <RELIABILITY>
+          How many monitor IPs must answer
+
+      --interval <INTERVAL>
+          Seconds between probe rounds
+
+      --down <DOWN>
+          Failed rounds before the gateway counts as down
+
+      --up <UP>
+          Good rounds before a down gateway counts as up
+
+      --monitor <MONITOR>
+          Watch the gateway (true or false)
+          
+          [possible values: true, false]
+
+      --loss-threshold <LOSS_THRESHOLD>
+          Loss threshold in percent
+
+      --latency-threshold <LATENCY_THRESHOLD>
+          Latency threshold in milliseconds
+
+      --failback-delay <FAILBACK_DELAY>
+          Seconds a recovered gateway must stay healthy (0 = at once)
+
+      --failback-ramp <FAILBACK_RAMP>
+          Seconds to move traffic back to a recovered gateway (0 = at once)
+
+      --description <DESCRIPTION>
+          Free text shown in the list ("" = none)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus gateway edit WAN_GW --monitor-ip 1.1.1.1 --interval 5
+
 === patronus gateway delete hidden=false aliases=[]
 Delete a gateway
 
@@ -11508,6 +12634,7 @@ Usage: patronus gateway help [COMMAND]
 Commands:
   list     List the gateways with their state
   add      Add a gateway
+  edit     Change a gateway
   delete   Delete a gateway
   default  Show or choose the default gateway
   help     Show the help of a command
@@ -11521,6 +12648,11 @@ Usage: patronus gateway help list
 Add a gateway
 
 Usage: patronus gateway help add
+
+=== patronus gateway help edit hidden=false aliases=[]
+Change a gateway
+
+Usage: patronus gateway help edit
 
 === patronus gateway help delete hidden=false aliases=[]
 Delete a gateway
@@ -13414,6 +14546,9 @@ Usage: patronus help dhcp [COMMAND]
 Commands:
   pool      Work with the IPv4 address pools
   static    Work with fixed addresses for single devices
+  v6        Work with the IPv6 address pools
+  ra        Work with router advertisements (IPv6 prefix and route)
+  relay     Work with DHCP relays (forward requests to another server)
   settings  Show or choose the DHCP and RA daemons
   leases    List the current leases
 
@@ -13425,6 +14560,7 @@ Usage: patronus help dhcp pool [COMMAND]
 Commands:
   list    List the IPv4 pools
   add     Add an IPv4 pool
+  edit    Change an IPv4 pool
   delete  Delete an IPv4 pool
 
 === patronus help dhcp pool list hidden=false aliases=[]
@@ -13436,6 +14572,11 @@ Usage: patronus help dhcp pool list
 Add an IPv4 pool
 
 Usage: patronus help dhcp pool add
+
+=== patronus help dhcp pool edit hidden=false aliases=[]
+Change an IPv4 pool
+
+Usage: patronus help dhcp pool edit
 
 === patronus help dhcp pool delete hidden=false aliases=[]
 Delete an IPv4 pool
@@ -13450,6 +14591,7 @@ Usage: patronus help dhcp static [COMMAND]
 Commands:
   list    List the static mappings
   add     Give a device a fixed address
+  edit    Change a static mapping
   delete  Delete a static mapping
 
 === patronus help dhcp static list hidden=false aliases=[]
@@ -13462,10 +14604,102 @@ Give a device a fixed address
 
 Usage: patronus help dhcp static add
 
+=== patronus help dhcp static edit hidden=false aliases=[]
+Change a static mapping
+
+Usage: patronus help dhcp static edit
+
 === patronus help dhcp static delete hidden=false aliases=[]
 Delete a static mapping
 
 Usage: patronus help dhcp static delete
+
+=== patronus help dhcp v6 hidden=false aliases=[]
+Work with the IPv6 address pools
+
+Usage: patronus help dhcp v6 [COMMAND]
+
+Commands:
+  list    List the IPv6 pools
+  add     Add an IPv6 pool
+  edit    Change an IPv6 pool
+  delete  Delete an IPv6 pool
+
+=== patronus help dhcp v6 list hidden=false aliases=[]
+List the IPv6 pools
+
+Usage: patronus help dhcp v6 list
+
+=== patronus help dhcp v6 add hidden=false aliases=[]
+Add an IPv6 pool
+
+Usage: patronus help dhcp v6 add
+
+=== patronus help dhcp v6 edit hidden=false aliases=[]
+Change an IPv6 pool
+
+Usage: patronus help dhcp v6 edit
+
+=== patronus help dhcp v6 delete hidden=false aliases=[]
+Delete an IPv6 pool
+
+Usage: patronus help dhcp v6 delete
+
+=== patronus help dhcp ra hidden=false aliases=[]
+Work with router advertisements (IPv6 prefix and route)
+
+Usage: patronus help dhcp ra [COMMAND]
+
+Commands:
+  list    List the router advertisements
+  add     Start router advertisements on a network
+  edit    Change router advertisements
+  delete  Stop router advertisements on a network
+
+=== patronus help dhcp ra list hidden=false aliases=[]
+List the router advertisements
+
+Usage: patronus help dhcp ra list
+
+=== patronus help dhcp ra add hidden=false aliases=[]
+Start router advertisements on a network
+
+Usage: patronus help dhcp ra add
+
+=== patronus help dhcp ra edit hidden=false aliases=[]
+Change router advertisements
+
+Usage: patronus help dhcp ra edit
+
+=== patronus help dhcp ra delete hidden=false aliases=[]
+Stop router advertisements on a network
+
+Usage: patronus help dhcp ra delete
+
+=== patronus help dhcp relay hidden=false aliases=[]
+Work with DHCP relays (forward requests to another server)
+
+Usage: patronus help dhcp relay [COMMAND]
+
+Commands:
+  list    List the DHCP relays
+  add     Forward a network's DHCP requests to another server
+  delete  Delete a DHCP relay
+
+=== patronus help dhcp relay list hidden=false aliases=[]
+List the DHCP relays
+
+Usage: patronus help dhcp relay list
+
+=== patronus help dhcp relay add hidden=false aliases=[]
+Forward a network's DHCP requests to another server
+
+Usage: patronus help dhcp relay add
+
+=== patronus help dhcp relay delete hidden=false aliases=[]
+Delete a DHCP relay
+
+Usage: patronus help dhcp relay delete
 
 === patronus help dhcp settings hidden=false aliases=[]
 Show or choose the DHCP and RA daemons
@@ -13499,7 +14733,9 @@ Usage: patronus help route [COMMAND]
 Commands:
   list    List the static routes
   add     Add a static route
+  edit    Change a static route
   delete  Delete a static route
+  group   Work with gateway groups (failover, load balancing)
 
 === patronus help route list hidden=false aliases=[]
 List the static routes
@@ -13511,10 +14747,46 @@ Add a static route
 
 Usage: patronus help route add
 
+=== patronus help route edit hidden=false aliases=[]
+Change a static route
+
+Usage: patronus help route edit
+
 === patronus help route delete hidden=false aliases=[]
 Delete a static route
 
 Usage: patronus help route delete
+
+=== patronus help route group hidden=false aliases=[]
+Work with gateway groups (failover, load balancing)
+
+Usage: patronus help route group [COMMAND]
+
+Commands:
+  list    List the gateway groups
+  add     Add a gateway group
+  edit    Change a gateway group
+  delete  Delete a gateway group
+
+=== patronus help route group list hidden=false aliases=[]
+List the gateway groups
+
+Usage: patronus help route group list
+
+=== patronus help route group add hidden=false aliases=[]
+Add a gateway group
+
+Usage: patronus help route group add
+
+=== patronus help route group edit hidden=false aliases=[]
+Change a gateway group
+
+Usage: patronus help route group edit
+
+=== patronus help route group delete hidden=false aliases=[]
+Delete a gateway group
+
+Usage: patronus help route group delete
 
 === patronus help gateway hidden=false aliases=[]
 Choose the routers that lead to other networks
@@ -13524,6 +14796,7 @@ Usage: patronus help gateway [COMMAND]
 Commands:
   list     List the gateways with their state
   add      Add a gateway
+  edit     Change a gateway
   delete   Delete a gateway
   default  Show or choose the default gateway
 
@@ -13536,6 +14809,11 @@ Usage: patronus help gateway list
 Add a gateway
 
 Usage: patronus help gateway add
+
+=== patronus help gateway edit hidden=false aliases=[]
+Change a gateway
+
+Usage: patronus help gateway edit
 
 === patronus help gateway delete hidden=false aliases=[]
 Delete a gateway

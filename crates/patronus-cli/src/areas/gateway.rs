@@ -74,6 +74,59 @@ pub enum GatewayCommands {
         #[arg(long)]
         description: Option<String>,
     },
+    /// Change a gateway and apply it
+    ///
+    /// Only the options you give change. An empty value ("") clears address
+    /// (dynamic), monitor IPs or description.
+    Edit {
+        /// Gateway name (see `patronus gateway list`)
+        name: String,
+        /// @wan, @lan, @optN or a device name
+        #[arg(long)]
+        interface: Option<String>,
+        /// Address family
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(routes::FAMILIES))]
+        family: Option<String>,
+        /// Gateway address ("" = dynamic, learned from the interface)
+        #[arg(long)]
+        address: Option<String>,
+        /// Monitor IP ("" = the gateway)
+        #[arg(long)]
+        monitor_ip: Option<String>,
+        /// More monitor IPs, comma separated ("" = none)
+        #[arg(long)]
+        monitor_ips: Option<String>,
+        /// How many monitor IPs must answer
+        #[arg(long)]
+        reliability: Option<u32>,
+        /// Seconds between probe rounds
+        #[arg(long)]
+        interval: Option<u32>,
+        /// Failed rounds before the gateway counts as down
+        #[arg(long)]
+        down: Option<u32>,
+        /// Good rounds before a down gateway counts as up
+        #[arg(long)]
+        up: Option<u32>,
+        /// Watch the gateway (true or false)
+        #[arg(long, action = ArgAction::Set)]
+        monitor: Option<bool>,
+        /// Loss threshold in percent
+        #[arg(long)]
+        loss_threshold: Option<u32>,
+        /// Latency threshold in milliseconds
+        #[arg(long)]
+        latency_threshold: Option<u32>,
+        /// Seconds a recovered gateway must stay healthy (0 = at once)
+        #[arg(long)]
+        failback_delay: Option<u32>,
+        /// Seconds to move traffic back to a recovered gateway (0 = at once)
+        #[arg(long)]
+        failback_ramp: Option<u32>,
+        /// Free text shown in the list ("" = none)
+        #[arg(long)]
+        description: Option<String>,
+    },
     /// Delete a gateway and apply
     Delete {
         /// Gateway name (see `patronus gateway list`)
@@ -117,6 +170,7 @@ pub const HELP: &[crate::help::H] = &[
     crate::help::H("gateway", crate::help::NET, "Choose the routers that lead to other networks", "patronus gateway list\npatronus gateway default show"),
     crate::help::H("gateway list", "", "List the gateways with their state", "patronus gateway list -o json"),
     crate::help::H("gateway add", "", "Add a gateway", "patronus gateway add WAN_GW --interface @wan --monitor-ip 9.9.9.9"),
+    crate::help::H("gateway edit", "", "Change a gateway", "patronus gateway edit WAN_GW --monitor-ip 1.1.1.1 --interval 5"),
     crate::help::H("gateway delete", "", "Delete a gateway", "patronus gateway delete WAN_GW"),
     crate::help::H("gateway default", "", "Show or choose the default gateway", "patronus gateway default show"),
     crate::help::H("gateway default show", "", "Show the default gateway for IPv4 and IPv6", "patronus gateway default show -o json"),

@@ -1584,6 +1584,9 @@ complete -c patronus -n '__fish_seen_subcommand_from metrics; and __fish_seen_su
 complete -c patronus -n '__fish_seen_subcommand_from metrics; and __fish_seen_subcommand_from bandwidth' -s h
 complete -c patronus -n '__fish_seen_subcommand_from dhcp' -a 'pool' -d 'Work with the IPv4 address pools'
 complete -c patronus -n '__fish_seen_subcommand_from dhcp' -a 'static' -d 'Work with fixed addresses for single devices'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp' -a 'v6' -d 'Work with the IPv6 address pools'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp' -a 'ra' -d 'Work with router advertisements (IPv6 prefix and route)'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp' -a 'relay' -d 'Work with DHCP relays (forward requests to another server)'
 complete -c patronus -n '__fish_seen_subcommand_from dhcp' -a 'settings' -d 'Show or choose the DHCP and RA daemons'
 complete -c patronus -n '__fish_seen_subcommand_from dhcp' -a 'leases' -d 'List the current leases'
 complete -c patronus -n '__fish_seen_subcommand_from dhcp' -l db
@@ -1591,6 +1594,7 @@ complete -c patronus -n '__fish_seen_subcommand_from dhcp' -l help
 complete -c patronus -n '__fish_seen_subcommand_from dhcp' -s h
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool' -a 'list' -d 'List the IPv4 pools'
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool' -a 'add' -d 'Add an IPv4 pool'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool' -a 'edit' -d 'Change an IPv4 pool'
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool' -a 'delete' -d 'Delete an IPv4 pool'
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool' -l db
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool' -l help
@@ -1613,11 +1617,25 @@ complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subco
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from add' -l db
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from add' -l help
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from edit' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from edit' -l range-start
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from edit' -l range-end
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from edit' -l lease-time
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from edit' -l gateway
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from edit' -l dns-servers
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from edit' -l domain
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from edit' -l ntp-servers
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from edit' -l description
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from edit' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from edit' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from edit' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from edit' -s h
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from pool; and __fish_seen_subcommand_from delete' -s h
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static' -a 'list' -d 'List the static mappings'
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static' -a 'add' -d 'Give a device a fixed address'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static' -a 'edit' -d 'Change a static mapping'
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static' -a 'delete' -d 'Delete a static mapping'
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static' -l db
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static' -l help
@@ -1638,9 +1656,114 @@ complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subco
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from add' -l db
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from add' -l help
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from edit' -l mac
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from edit' -l ip
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from edit' -l hostname
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from edit' -l lease-time
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from edit' -l pool-lease-time
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from edit' -l dns-record
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from edit' -l description
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from edit' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from edit' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from edit' -s h
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from static; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6' -a 'list' -d 'List the IPv6 pools'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6' -a 'add' -d 'Add an IPv6 pool'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6' -a 'edit' -d 'Change an IPv6 pool'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6' -a 'delete' -d 'Delete an IPv6 pool'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from add' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from add' -l range-start
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from add' -l range-end
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from add' -l prefix-len
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from add' -l lease-time
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from add' -l dns-servers
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from add' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from edit' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from edit' -l range-start
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from edit' -l range-end
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from edit' -l prefix-len
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from edit' -l lease-time
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from edit' -l dns-servers
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from edit' -l description
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from edit' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from edit' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from edit' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from edit' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from v6; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra' -a 'list' -d 'List the router advertisements'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra' -a 'add' -d 'Start router advertisements on a network'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra' -a 'edit' -d 'Change router advertisements'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra' -a 'delete' -d 'Stop router advertisements on a network'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from add' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from add' -l mode
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from add' -l prefix
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from add' -l dns-servers
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from add' -l min-interval
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from add' -l max-interval
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from add' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from edit' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from edit' -l mode
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from edit' -l prefix
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from edit' -l dns-servers
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from edit' -l min-interval
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from edit' -l max-interval
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from edit' -l description
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from edit' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from edit' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from edit' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from edit' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from ra; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay' -a 'list' -d 'List the DHCP relays'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay' -a 'add' -d 'Forward a networks DHCP requests to another server'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay' -a 'delete' -d 'Delete a DHCP relay'
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from add' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from add' -l servers
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from add' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from relay; and __fish_seen_subcommand_from delete' -s h
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from settings' -a 'show' -d 'Show the DHCP daemon and the RA daemon'
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from settings' -a 'set' -d 'Choose the DHCP daemon and the RA daemon'
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from settings' -l db
@@ -1663,7 +1786,9 @@ complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subco
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from leases' -s h
 complete -c patronus -n '__fish_seen_subcommand_from route' -a 'list' -d 'List the static routes'
 complete -c patronus -n '__fish_seen_subcommand_from route' -a 'add' -d 'Add a static route'
+complete -c patronus -n '__fish_seen_subcommand_from route' -a 'edit' -d 'Change a static route'
 complete -c patronus -n '__fish_seen_subcommand_from route' -a 'delete' -d 'Delete a static route'
+complete -c patronus -n '__fish_seen_subcommand_from route' -a 'group' -d 'Work with gateway groups (failover, load balancing)'
 complete -c patronus -n '__fish_seen_subcommand_from route' -l db
 complete -c patronus -n '__fish_seen_subcommand_from route' -l help
 complete -c patronus -n '__fish_seen_subcommand_from route' -s h
@@ -1680,11 +1805,49 @@ complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subc
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from add' -l db
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from add' -l help
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from edit' -l destination
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from edit' -l gateway
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from edit' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from edit' -l metric
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from edit' -l no-metric
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from edit' -l description
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from edit' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from edit' -l db
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from edit' -l help
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from edit' -s h
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group' -a 'list' -d 'List the gateway groups'
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group' -a 'add' -d 'Add a gateway group'
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group' -a 'edit' -d 'Change a gateway group'
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group' -a 'delete' -d 'Delete a gateway group'
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group' -l db
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group' -l help
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group' -s h
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from add' -l members
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from add' -l trigger
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from edit' -l members
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from edit' -l trigger
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from edit' -l description
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from edit' -l db
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from edit' -l help
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from edit' -s h
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from delete' -s h
 complete -c patronus -n '__fish_seen_subcommand_from gateway' -a 'list' -d 'List the gateways with their state'
 complete -c patronus -n '__fish_seen_subcommand_from gateway' -a 'add' -d 'Add a gateway'
+complete -c patronus -n '__fish_seen_subcommand_from gateway' -a 'edit' -d 'Change a gateway'
 complete -c patronus -n '__fish_seen_subcommand_from gateway' -a 'delete' -d 'Delete a gateway'
 complete -c patronus -n '__fish_seen_subcommand_from gateway' -a 'default' -d 'Show or choose the default gateway'
 complete -c patronus -n '__fish_seen_subcommand_from gateway' -l db
@@ -1713,6 +1876,24 @@ complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_su
 complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from add' -l db
 complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from add' -l help
 complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l family
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l address
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l monitor-ip
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l monitor-ips
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l reliability
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l interval
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l down
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l up
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l monitor
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l loss-threshold
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l latency-threshold
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l failback-delay
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l failback-ramp
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l description
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l db
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -l help
+complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from edit' -s h
 complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from delete' -s h
