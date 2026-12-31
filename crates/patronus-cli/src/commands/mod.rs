@@ -55,6 +55,8 @@ pub mod relay;
 pub mod removed;
 pub mod routing;
 pub mod secret;
+#[cfg(feature = "segmentation")]
+pub mod segmentation;
 pub mod service;
 pub mod site;
 pub mod status;

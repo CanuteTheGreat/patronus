@@ -14,6 +14,7 @@ Internet and network:
   nic-identity    Keep the names of network cards stable
   offload         Tune the speed features of a network card
   route           Send traffic for other networks through a gateway
+  segmentation    Keep groups of devices apart on your networks
   service         Set up IGMP, NAT64, UPnP, syslog and similar services
   udp-relay       Relay UDP broadcasts between networks
 
@@ -14161,6 +14162,3049 @@ Show the help of a command
 
 Usage: patronus gateway help help
 
+=== patronus segmentation hidden=false aliases=[]
+Keep groups of devices apart on your networks
+
+Device groups: who may talk to whom on your networks
+
+Usage: patronus segmentation [OPTIONS] <COMMAND>
+
+Commands:
+  show     Show groups, devices, links, services and what is enforced
+  preview  Show the firewall rules without loading them
+  segment  Switch isolation on or off for one network
+  group    Work with groups of devices
+  link     Work with links between two groups
+  service  Work with one-way service rules
+  device   Work with devices
+  dns      Work with DNS policies
+  time     Work with time limits
+  wifi     Work with Wi-Fi networks and device passphrases
+  help     Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation show
+  patronus segmentation group list
+
+=== patronus segmentation show hidden=false aliases=[]
+Show groups, devices, links, services and what is enforced
+
+Usage: patronus segmentation show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation show
+
+=== patronus segmentation preview hidden=false aliases=[]
+Show the firewall rules without loading them
+
+Show the firewall rules that device groups would load (nothing is applied)
+
+Usage: patronus segmentation preview [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation preview
+
+=== patronus segmentation segment hidden=false aliases=[]
+Switch isolation on or off for one network
+
+Usage: patronus segmentation segment [OPTIONS] <COMMAND>
+
+Commands:
+  set   Switch isolation on or off for one network
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation segment set @lan --enabled true
+
+=== patronus segmentation segment set hidden=false aliases=[]
+Switch isolation on or off for one network
+
+Switch isolation on or off for a network (on adopts today's devices into home)
+
+Usage: patronus segmentation segment set [OPTIONS] --enabled <ENABLED> <SEGMENT>
+
+Arguments:
+  <SEGMENT>
+          @lan, @optN or a device name (see `patronus segmentation show`)
+
+Options:
+      --enabled <ENABLED>
+          Isolate the devices on the network from each other (true or false)
+          
+          [possible values: true, false]
+
+      --no-adopt
+          Switching on: do not put the devices already on the network into the
+          group home
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation segment set @lan --enabled true
+
+=== patronus segmentation segment help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation segment help [COMMAND]
+
+Commands:
+  set   Switch isolation on or off for one network
+  help  Show the help of a command
+
+=== patronus segmentation segment help set hidden=false aliases=[]
+Switch isolation on or off for one network
+
+Usage: patronus segmentation segment help set
+
+=== patronus segmentation segment help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation segment help help
+
+=== patronus segmentation group hidden=false aliases=[]
+Work with groups of devices
+
+Groups of devices (home, quarantine and your own)
+
+Usage: patronus segmentation group [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the groups
+  add     Add a group
+  edit    Change a group
+  delete  Delete a group
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation group list
+
+=== patronus segmentation group list hidden=false aliases=[]
+List the groups
+
+Usage: patronus segmentation group list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation group list
+
+=== patronus segmentation group add hidden=false aliases=[]
+Add a group
+
+Add a group and apply it
+
+Usage: patronus segmentation group add [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Group name: a-z 0-9 _ - (at most 32)
+
+Options:
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --intra <INTRA>
+          Devices of the group may talk to each other (true or false)
+          
+          [default: true]
+          [possible values: true, false]
+
+      --internet <INTERNET>
+          Internet access of the group
+          
+          [default: allow]
+          [possible values: allow, deny]
+
+      --quarantine <QUARANTINE>
+          Devices of the group reach only DHCP, DNS and ping (true or false)
+          
+          [default: false]
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation group add kids --internet deny
+
+=== patronus segmentation group edit hidden=false aliases=[]
+Change a group
+
+Change a group and apply it
+
+Usage: patronus segmentation group edit [OPTIONS] <--name <NAME>|--description
+       <DESCRIPTION>|--intra <INTRA>|--internet <INTERNET>|--quarantine
+       <QUARANTINE>> <ID>
+
+Arguments:
+  <ID>
+          Group id (see `patronus segmentation group list`)
+
+Options:
+      --name <NAME>
+          New name
+
+      --description <DESCRIPTION>
+          Free text shown in the list ("" = none)
+
+      --intra <INTRA>
+          Devices of the group may talk to each other (true or false)
+          
+          [possible values: true, false]
+
+      --internet <INTERNET>
+          Internet access of the group
+          
+          [possible values: allow, deny]
+
+      --quarantine <QUARANTINE>
+          Devices of the group reach only DHCP, DNS and ping (true or false)
+          
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation group edit 3 --internet allow
+
+=== patronus segmentation group delete hidden=false aliases=[]
+Delete a group
+
+Usage: patronus segmentation group delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Group id (see `patronus segmentation group list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation group delete 3
+
+=== patronus segmentation group help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation group help [COMMAND]
+
+Commands:
+  list    List the groups
+  add     Add a group
+  edit    Change a group
+  delete  Delete a group
+  help    Show the help of a command
+
+=== patronus segmentation group help list hidden=false aliases=[]
+List the groups
+
+Usage: patronus segmentation group help list
+
+=== patronus segmentation group help add hidden=false aliases=[]
+Add a group
+
+Usage: patronus segmentation group help add
+
+=== patronus segmentation group help edit hidden=false aliases=[]
+Change a group
+
+Usage: patronus segmentation group help edit
+
+=== patronus segmentation group help delete hidden=false aliases=[]
+Delete a group
+
+Usage: patronus segmentation group help delete
+
+=== patronus segmentation group help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation group help help
+
+=== patronus segmentation link hidden=false aliases=[]
+Work with links between two groups
+
+Links: two groups that may talk to each other
+
+Usage: patronus segmentation link [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the links
+  add     Let two groups talk to each other
+  delete  Remove a link
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation link list
+
+=== patronus segmentation link list hidden=false aliases=[]
+List the links
+
+Usage: patronus segmentation link list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation link list
+
+=== patronus segmentation link add hidden=false aliases=[]
+Let two groups talk to each other
+
+Let two groups talk to each other and apply
+
+Usage: patronus segmentation link add [OPTIONS] <A> <B>
+
+Arguments:
+  <A>
+          First group name
+
+  <B>
+          Second group name
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation link add home guests
+
+=== patronus segmentation link delete hidden=false aliases=[]
+Remove a link
+
+Usage: patronus segmentation link delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Link id (see `patronus segmentation link list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation link delete 2
+
+=== patronus segmentation link help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation link help [COMMAND]
+
+Commands:
+  list    List the links
+  add     Let two groups talk to each other
+  delete  Remove a link
+  help    Show the help of a command
+
+=== patronus segmentation link help list hidden=false aliases=[]
+List the links
+
+Usage: patronus segmentation link help list
+
+=== patronus segmentation link help add hidden=false aliases=[]
+Let two groups talk to each other
+
+Usage: patronus segmentation link help add
+
+=== patronus segmentation link help delete hidden=false aliases=[]
+Remove a link
+
+Usage: patronus segmentation link help delete
+
+=== patronus segmentation link help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation link help help
+
+=== patronus segmentation service hidden=false aliases=[]
+Work with one-way service rules
+
+Services: one-way rules that let one group or device reach another
+
+Usage: patronus segmentation service [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the services
+  add     Let one group or device reach a port of another
+  delete  Delete a service
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation service list
+
+=== patronus segmentation service list hidden=false aliases=[]
+List the services
+
+Usage: patronus segmentation service list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation service list
+
+=== patronus segmentation service add hidden=false aliases=[]
+Let one group or device reach a port of another
+
+Let one group or device reach a port of another, one way, and apply
+
+Usage: patronus segmentation service add [OPTIONS] --from <FROM> --to <TO>
+       --proto <PROTO> --ports <PORTS> <NAME>
+
+Arguments:
+  <NAME>
+          Service name: a-z 0-9 _ - (at most 32)
+
+Options:
+      --from <FROM>
+          Who connects: group:<name> or device:<name>
+
+      --to <TO>
+          Who is reached: group:<name> or device:<name>
+
+      --proto <PROTO>
+          Protocol
+          
+          [possible values: tcp, udp]
+
+      --ports <PORTS>
+          Ports, for example 443 or 80,8000-8010
+
+      --enabled <ENABLED>
+          Switch the rule on (true or false)
+          
+          [default: true]
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation service add printing --from group:home --to
+  device:printer --proto tcp --ports 631,9100
+
+=== patronus segmentation service delete hidden=false aliases=[]
+Delete a service
+
+Usage: patronus segmentation service delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Service id (see `patronus segmentation service list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation service delete 4
+
+=== patronus segmentation service help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation service help [COMMAND]
+
+Commands:
+  list    List the services
+  add     Let one group or device reach a port of another
+  delete  Delete a service
+  help    Show the help of a command
+
+=== patronus segmentation service help list hidden=false aliases=[]
+List the services
+
+Usage: patronus segmentation service help list
+
+=== patronus segmentation service help add hidden=false aliases=[]
+Let one group or device reach a port of another
+
+Usage: patronus segmentation service help add
+
+=== patronus segmentation service help delete hidden=false aliases=[]
+Delete a service
+
+Usage: patronus segmentation service help delete
+
+=== patronus segmentation service help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation service help help
+
+=== patronus segmentation device hidden=false aliases=[]
+Work with devices
+
+Devices: enrol, move, revoke, give time
+
+Usage: patronus segmentation device [OPTIONS] <COMMAND>
+
+Commands:
+  list        List the devices
+  add         Enrol a device
+  edit        Rename a device, move it or change its note
+  revoke      Cut a device off at once
+  delete      Delete a device
+  discovered  List the hosts on the network that are not devices yet
+  adopt       Make a host seen on the network a device
+  bonus       Give a device more time today
+  help        Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation device list
+
+=== patronus segmentation device list hidden=false aliases=[]
+List the devices
+
+Usage: patronus segmentation device list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation device list
+
+=== patronus segmentation device add hidden=false aliases=[]
+Enrol a device
+
+Enrol a device and apply it
+
+Usage: patronus segmentation device add [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Device name: a-z 0-9 _ - (at most 32)
+
+Options:
+      --mac <MAC>
+          MAC address, aa:bb:cc:dd:ee:ff
+
+      --group <GROUP>
+          Group of the device
+          
+          [default: home]
+
+      --kind <KIND>
+          How the device is connected
+          
+          [default: wired]
+          [possible values: wifi, wired, vpn]
+
+      --segment <SEGMENT>
+          @lan, @optN or a device name of the network it is on
+          
+          [default: @lan]
+
+      --ip4 <IP4>
+          Fixed IPv4 address [default: one is chosen]
+
+      --note <NOTE>
+          Free text shown in the list
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation device add tv --mac aa:bb:cc:00:11:22 --group home
+
+=== patronus segmentation device edit hidden=false aliases=[]
+Rename a device, move it or change its note
+
+Rename a device, move it to another group or change its note, and apply
+
+Usage: patronus segmentation device edit [OPTIONS] <--name <NAME>|--group
+       <GROUP>|--note <NOTE>> <ID>
+
+Arguments:
+  <ID>
+          Device id (see `patronus segmentation device list`)
+
+Options:
+      --name <NAME>
+          New name
+
+      --group <GROUP>
+          New group
+
+      --note <NOTE>
+          New note
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation device edit 5 --group kids
+
+=== patronus segmentation device revoke hidden=false aliases=[]
+Cut a device off at once
+
+Cut a device off at once (it keeps its record) and apply
+
+Usage: patronus segmentation device revoke [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Device id (see `patronus segmentation device list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation device revoke 5
+
+=== patronus segmentation device delete hidden=false aliases=[]
+Delete a device
+
+Usage: patronus segmentation device delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Device id (see `patronus segmentation device list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation device delete 5
+
+=== patronus segmentation device discovered hidden=false aliases=[]
+List the hosts on the network that are not devices yet
+
+List the hosts seen on the network that are not devices yet
+
+Usage: patronus segmentation device discovered [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation device discovered
+
+=== patronus segmentation device adopt hidden=false aliases=[]
+Make a host seen on the network a device
+
+Make a host seen on the network a device, and apply
+
+Usage: patronus segmentation device adopt [OPTIONS] <MAC>
+
+Arguments:
+  <MAC>
+          MAC address of the host (see `patronus segmentation device
+          discovered`)
+
+Options:
+      --name <NAME>
+          Device name [default: its host name]
+
+      --group <GROUP>
+          Group of the device
+          
+          [default: home]
+
+      --segment <SEGMENT>
+          @lan, @optN or a device name [default: the network its address is on]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation device adopt aa:bb:cc:00:11:22 --name tv
+
+=== patronus segmentation device bonus hidden=false aliases=[]
+Give a device more time today
+
+Give a device more time today (its time limit must be set)
+
+Usage: patronus segmentation device bonus [OPTIONS] <ID> <MINUTES>
+
+Arguments:
+  <ID>
+          Device id (see `patronus segmentation device list`)
+
+  <MINUTES>
+          Extra minutes today (1 to 1440)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation device bonus 5 30
+
+=== patronus segmentation device help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation device help [COMMAND]
+
+Commands:
+  list        List the devices
+  add         Enrol a device
+  edit        Rename a device, move it or change its note
+  revoke      Cut a device off at once
+  delete      Delete a device
+  discovered  List the hosts on the network that are not devices yet
+  adopt       Make a host seen on the network a device
+  bonus       Give a device more time today
+  help        Show the help of a command
+
+=== patronus segmentation device help list hidden=false aliases=[]
+List the devices
+
+Usage: patronus segmentation device help list
+
+=== patronus segmentation device help add hidden=false aliases=[]
+Enrol a device
+
+Usage: patronus segmentation device help add
+
+=== patronus segmentation device help edit hidden=false aliases=[]
+Rename a device, move it or change its note
+
+Usage: patronus segmentation device help edit
+
+=== patronus segmentation device help revoke hidden=false aliases=[]
+Cut a device off at once
+
+Usage: patronus segmentation device help revoke
+
+=== patronus segmentation device help delete hidden=false aliases=[]
+Delete a device
+
+Usage: patronus segmentation device help delete
+
+=== patronus segmentation device help discovered hidden=false aliases=[]
+List the hosts on the network that are not devices yet
+
+Usage: patronus segmentation device help discovered
+
+=== patronus segmentation device help adopt hidden=false aliases=[]
+Make a host seen on the network a device
+
+Usage: patronus segmentation device help adopt
+
+=== patronus segmentation device help bonus hidden=false aliases=[]
+Give a device more time today
+
+Usage: patronus segmentation device help bonus
+
+=== patronus segmentation device help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation device help help
+
+=== patronus segmentation dns hidden=false aliases=[]
+Work with DNS policies
+
+DNS policies: filter the names a device or group may look up
+
+Usage: patronus segmentation dns [OPTIONS] <COMMAND>
+
+Commands:
+  policy     Work with the policies
+  rule       Work with the rules of a policy
+  assign     Attach a DNS policy to a group or a device
+  status     Show the query log file and the filtered devices
+  log        Show the logged DNS queries
+  log-clear  Delete the logged DNS queries
+  help       Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation dns policy list
+
+=== patronus segmentation dns policy hidden=false aliases=[]
+Work with the policies
+
+Policies: what names are blocked, allowed or answered differently
+
+Usage: patronus segmentation dns policy [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the policies with their rules and users
+  add     Add a DNS policy
+  edit    Change a DNS policy
+  delete  Delete a DNS policy
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation dns policy list
+
+=== patronus segmentation dns policy list hidden=false aliases=[]
+List the policies with their rules and users
+
+List the policies with their rules and who uses them
+
+Usage: patronus segmentation dns policy list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation dns policy list
+
+=== patronus segmentation dns policy add hidden=false aliases=[]
+Add a DNS policy
+
+Add a policy and apply it
+
+Usage: patronus segmentation dns policy add [OPTIONS]
+
+Options:
+      --name <NAME>
+          Policy name: a-z 0-9 _ - (at most 32) [required when adding]
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --block-mode <BLOCK_MODE>
+          What a blocked name answers
+          
+          [possible values: nxdomain, null]
+
+      --blocklist-urls <BLOCKLIST_URLS>
+          Extra block lists (addresses of lists), separated by commas or spaces
+
+      --family <FAMILY>
+          Family filter: adult sites blocked, safe search on (true or false)
+          
+          [possible values: true, false]
+
+      --log-queries <LOG_QUERIES>
+          Log the queries of the devices (true or false)
+          
+          [possible values: true, false]
+
+      --log-retention-days <LOG_RETENTION_DAYS>
+          Days to keep the log (1 to 365)
+
+      --lists-mode <LISTS_MODE>
+          Which lists apply: global (the Filter lists selection), none or custom
+          
+          [possible values: global, none, custom]
+
+      --use-allow <USE_ALLOW>
+          The global allow list applies (true or false)
+          
+          [possible values: true, false]
+
+      --lists <LISTS>
+          Names of the lists of a custom policy, separated by commas
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation dns policy add --name kids --family true
+
+=== patronus segmentation dns policy edit hidden=false aliases=[]
+Change a DNS policy
+
+Change a policy and apply it
+
+Usage: patronus segmentation dns policy edit [OPTIONS] <--name
+       <NAME>|--description <DESCRIPTION>|--block-mode
+       <BLOCK_MODE>|--blocklist-urls <BLOCKLIST_URLS>|--family
+       <FAMILY>|--log-queries <LOG_QUERIES>|--log-retention-days
+       <LOG_RETENTION_DAYS>|--lists-mode <LISTS_MODE>|--use-allow
+       <USE_ALLOW>|--lists <LISTS>> <ID>
+
+Arguments:
+  <ID>
+          Policy id (see `patronus segmentation dns policy list`)
+
+Options:
+      --name <NAME>
+          Policy name: a-z 0-9 _ - (at most 32) [required when adding]
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --block-mode <BLOCK_MODE>
+          What a blocked name answers
+          
+          [possible values: nxdomain, null]
+
+      --blocklist-urls <BLOCKLIST_URLS>
+          Extra block lists (addresses of lists), separated by commas or spaces
+
+      --family <FAMILY>
+          Family filter: adult sites blocked, safe search on (true or false)
+          
+          [possible values: true, false]
+
+      --log-queries <LOG_QUERIES>
+          Log the queries of the devices (true or false)
+          
+          [possible values: true, false]
+
+      --log-retention-days <LOG_RETENTION_DAYS>
+          Days to keep the log (1 to 365)
+
+      --lists-mode <LISTS_MODE>
+          Which lists apply: global (the Filter lists selection), none or custom
+          
+          [possible values: global, none, custom]
+
+      --use-allow <USE_ALLOW>
+          The global allow list applies (true or false)
+          
+          [possible values: true, false]
+
+      --lists <LISTS>
+          Names of the lists of a custom policy, separated by commas
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation dns policy edit 4 --log-queries true
+
+=== patronus segmentation dns policy delete hidden=false aliases=[]
+Delete a DNS policy
+
+Delete a policy (devices that used it lose it) and apply
+
+Usage: patronus segmentation dns policy delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Policy id (see `patronus segmentation dns policy list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation dns policy delete 4
+
+=== patronus segmentation dns policy help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation dns policy help [COMMAND]
+
+Commands:
+  list    List the policies with their rules and users
+  add     Add a DNS policy
+  edit    Change a DNS policy
+  delete  Delete a DNS policy
+  help    Show the help of a command
+
+=== patronus segmentation dns policy help list hidden=false aliases=[]
+List the policies with their rules and users
+
+Usage: patronus segmentation dns policy help list
+
+=== patronus segmentation dns policy help add hidden=false aliases=[]
+Add a DNS policy
+
+Usage: patronus segmentation dns policy help add
+
+=== patronus segmentation dns policy help edit hidden=false aliases=[]
+Change a DNS policy
+
+Usage: patronus segmentation dns policy help edit
+
+=== patronus segmentation dns policy help delete hidden=false aliases=[]
+Delete a DNS policy
+
+Usage: patronus segmentation dns policy help delete
+
+=== patronus segmentation dns policy help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation dns policy help help
+
+=== patronus segmentation dns rule hidden=false aliases=[]
+Work with the rules of a policy
+
+Rules of a policy: one name blocked, allowed or answered with an address
+
+Usage: patronus segmentation dns rule [OPTIONS] <COMMAND>
+
+Commands:
+  add     Block, allow or redirect one name in a policy
+  delete  Delete a rule of a policy
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation dns rule add 4 block ads.example.com
+
+=== patronus segmentation dns rule add hidden=false aliases=[]
+Block, allow or redirect one name in a policy
+
+Add a rule to a policy and apply it
+
+Usage: patronus segmentation dns rule add [OPTIONS] <POLICY> <ACTION> <DOMAIN>
+
+Arguments:
+  <POLICY>
+          Policy id (see `patronus segmentation dns policy list`)
+
+  <ACTION>
+          What the rule does
+          
+          [possible values: block, allow, override]
+
+  <DOMAIN>
+          The name, for example ads.example.com
+
+Options:
+      --address <ADDRESS>
+          The address to answer with (override only)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation dns rule add 4 block ads.example.com
+
+=== patronus segmentation dns rule delete hidden=false aliases=[]
+Delete a rule of a policy
+
+Delete a rule from a policy and apply
+
+Usage: patronus segmentation dns rule delete [OPTIONS] <POLICY> <RULE>
+
+Arguments:
+  <POLICY>
+          Policy id (see `patronus segmentation dns policy list`)
+
+  <RULE>
+          Rule id (see `patronus segmentation dns policy list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation dns rule delete 4 9
+
+=== patronus segmentation dns rule help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation dns rule help [COMMAND]
+
+Commands:
+  add     Block, allow or redirect one name in a policy
+  delete  Delete a rule of a policy
+  help    Show the help of a command
+
+=== patronus segmentation dns rule help add hidden=false aliases=[]
+Block, allow or redirect one name in a policy
+
+Usage: patronus segmentation dns rule help add
+
+=== patronus segmentation dns rule help delete hidden=false aliases=[]
+Delete a rule of a policy
+
+Usage: patronus segmentation dns rule help delete
+
+=== patronus segmentation dns rule help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation dns rule help help
+
+=== patronus segmentation dns assign hidden=false aliases=[]
+Attach a DNS policy to a group or a device
+
+Attach a policy to a group or a device (or take it off)
+
+Usage: patronus segmentation dns assign [OPTIONS] <KIND> <ID>
+
+Arguments:
+  <KIND>
+          group or device
+          
+          [possible values: group, device]
+
+  <ID>
+          Id of the group or device
+
+Options:
+      --policy <POLICY>
+          Policy id (see `patronus segmentation dns policy list`)
+
+      --none
+          Take the policy off
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation dns assign group 3 --policy 4
+
+=== patronus segmentation dns status hidden=false aliases=[]
+Show the query log file and the filtered devices
+
+Show the query log file, the devices that are filtered and the resolver
+
+Usage: patronus segmentation dns status [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation dns status
+
+=== patronus segmentation dns log hidden=false aliases=[]
+Show the logged DNS queries
+
+Show the logged DNS queries of the devices that have logging on
+
+Usage: patronus segmentation dns log [OPTIONS]
+
+Options:
+      --device <DEVICE>
+          Only this device id
+
+      --query <QUERY>
+          Only names that contain this text
+
+      --blocked
+          Only blocked queries
+
+      --limit <LIMIT>
+          Newest first, at most this many
+          
+          [default: 100]
+
+  -o, --output <OUTPUT>
+          text (default), json or csv
+          
+          [default: text]
+          [possible values: text, json, csv]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation dns log --blocked --limit 20
+
+=== patronus segmentation dns log-clear hidden=false aliases=[]
+Delete the logged DNS queries
+
+Usage: patronus segmentation dns log-clear [OPTIONS]
+
+Options:
+      --device <DEVICE>
+          Only this device id [default: every device]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation dns log-clear --device 5
+
+=== patronus segmentation dns help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation dns help [COMMAND]
+
+Commands:
+  policy     Work with the policies
+  rule       Work with the rules of a policy
+  assign     Attach a DNS policy to a group or a device
+  status     Show the query log file and the filtered devices
+  log        Show the logged DNS queries
+  log-clear  Delete the logged DNS queries
+  help       Show the help of a command
+
+=== patronus segmentation dns help policy hidden=false aliases=[]
+Work with the policies
+
+Usage: patronus segmentation dns help policy [COMMAND]
+
+Commands:
+  list    List the policies with their rules and users
+  add     Add a DNS policy
+  edit    Change a DNS policy
+  delete  Delete a DNS policy
+
+=== patronus segmentation dns help policy list hidden=false aliases=[]
+List the policies with their rules and users
+
+Usage: patronus segmentation dns help policy list
+
+=== patronus segmentation dns help policy add hidden=false aliases=[]
+Add a DNS policy
+
+Usage: patronus segmentation dns help policy add
+
+=== patronus segmentation dns help policy edit hidden=false aliases=[]
+Change a DNS policy
+
+Usage: patronus segmentation dns help policy edit
+
+=== patronus segmentation dns help policy delete hidden=false aliases=[]
+Delete a DNS policy
+
+Usage: patronus segmentation dns help policy delete
+
+=== patronus segmentation dns help rule hidden=false aliases=[]
+Work with the rules of a policy
+
+Usage: patronus segmentation dns help rule [COMMAND]
+
+Commands:
+  add     Block, allow or redirect one name in a policy
+  delete  Delete a rule of a policy
+
+=== patronus segmentation dns help rule add hidden=false aliases=[]
+Block, allow or redirect one name in a policy
+
+Usage: patronus segmentation dns help rule add
+
+=== patronus segmentation dns help rule delete hidden=false aliases=[]
+Delete a rule of a policy
+
+Usage: patronus segmentation dns help rule delete
+
+=== patronus segmentation dns help assign hidden=false aliases=[]
+Attach a DNS policy to a group or a device
+
+Usage: patronus segmentation dns help assign
+
+=== patronus segmentation dns help status hidden=false aliases=[]
+Show the query log file and the filtered devices
+
+Usage: patronus segmentation dns help status
+
+=== patronus segmentation dns help log hidden=false aliases=[]
+Show the logged DNS queries
+
+Usage: patronus segmentation dns help log
+
+=== patronus segmentation dns help log-clear hidden=false aliases=[]
+Delete the logged DNS queries
+
+Usage: patronus segmentation dns help log-clear
+
+=== patronus segmentation dns help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation dns help help
+
+=== patronus segmentation time hidden=false aliases=[]
+Work with time limits
+
+Time limits: daily minutes and weekly windows for devices or groups
+
+Usage: patronus segmentation time [OPTIONS] <COMMAND>
+
+Commands:
+  policy  Work with the policies
+  assign  Attach a time policy to a group or a device
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation time policy list
+
+=== patronus segmentation time policy hidden=false aliases=[]
+Work with the policies
+
+Policies: daily minutes and the hours of the week a device may be online
+
+Usage: patronus segmentation time policy [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the time policies and their users
+  add     Add a time policy
+  edit    Change a time policy
+  delete  Delete a time policy
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation time policy list
+
+=== patronus segmentation time policy list hidden=false aliases=[]
+List the time policies and their users
+
+List the policies, who uses them and the time each limited device has used today
+
+Usage: patronus segmentation time policy list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation time policy list
+
+=== patronus segmentation time policy add hidden=false aliases=[]
+Add a time policy
+
+Add a policy and apply it
+
+Usage: patronus segmentation time policy add [OPTIONS]
+
+Options:
+      --name <NAME>
+          Policy name: a-z 0-9 _ - (at most 32) [required when adding]
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --daily-limit-minutes <DAILY_LIMIT_MINUTES>
+          Minutes online per day (1 to 1440, 0 = no limit)
+
+      --reset-hour <RESET_HOUR>
+          Hour of the day (0 to 23) when the day's minutes start again [default:
+          6]
+
+      --active-bytes-per-min <ACTIVE_BYTES_PER_MIN>
+          Bytes per minute that count as being online [default: 20000]
+
+      --allow-dns <ALLOW_DNS>
+          Names can still be looked up when the time is up (true or false)
+          
+          [possible values: true, false]
+
+      --grace-minutes <GRACE_MINUTES>
+          Minutes of warning before the time is up (0 to 120) [default: 5]
+
+      --window <WINDOWS>
+          An allowed window: days@HH:MM-HH:MM, e.g. mon,tue,wed@15:00-19:00
+          (repeat for more)
+
+      --clear-windows
+          Remove every window (the device may be online at any hour)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation time policy add --name school --daily-limit-minutes 120
+  --window mon,tue,wed,thu,fri@15:00-20:00
+
+=== patronus segmentation time policy edit hidden=false aliases=[]
+Change a time policy
+
+Change a policy and apply it
+
+Usage: patronus segmentation time policy edit [OPTIONS] <--name
+       <NAME>|--description <DESCRIPTION>|--daily-limit-minutes
+       <DAILY_LIMIT_MINUTES>|--reset-hour <RESET_HOUR>|--active-bytes-per-min
+       <ACTIVE_BYTES_PER_MIN>|--allow-dns <ALLOW_DNS>|--grace-minutes
+       <GRACE_MINUTES>|--window <WINDOWS>|--clear-windows> <ID>
+
+Arguments:
+  <ID>
+          Policy id (see `patronus segmentation time policy list`)
+
+Options:
+      --name <NAME>
+          Policy name: a-z 0-9 _ - (at most 32) [required when adding]
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --daily-limit-minutes <DAILY_LIMIT_MINUTES>
+          Minutes online per day (1 to 1440, 0 = no limit)
+
+      --reset-hour <RESET_HOUR>
+          Hour of the day (0 to 23) when the day's minutes start again [default:
+          6]
+
+      --active-bytes-per-min <ACTIVE_BYTES_PER_MIN>
+          Bytes per minute that count as being online [default: 20000]
+
+      --allow-dns <ALLOW_DNS>
+          Names can still be looked up when the time is up (true or false)
+          
+          [possible values: true, false]
+
+      --grace-minutes <GRACE_MINUTES>
+          Minutes of warning before the time is up (0 to 120) [default: 5]
+
+      --window <WINDOWS>
+          An allowed window: days@HH:MM-HH:MM, e.g. mon,tue,wed@15:00-19:00
+          (repeat for more)
+
+      --clear-windows
+          Remove every window (the device may be online at any hour)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation time policy edit 2 --daily-limit-minutes 90
+
+=== patronus segmentation time policy delete hidden=false aliases=[]
+Delete a time policy
+
+Delete a policy (its devices become unlimited) and apply
+
+Usage: patronus segmentation time policy delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Policy id (see `patronus segmentation time policy list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation time policy delete 2
+
+=== patronus segmentation time policy help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation time policy help [COMMAND]
+
+Commands:
+  list    List the time policies and their users
+  add     Add a time policy
+  edit    Change a time policy
+  delete  Delete a time policy
+  help    Show the help of a command
+
+=== patronus segmentation time policy help list hidden=false aliases=[]
+List the time policies and their users
+
+Usage: patronus segmentation time policy help list
+
+=== patronus segmentation time policy help add hidden=false aliases=[]
+Add a time policy
+
+Usage: patronus segmentation time policy help add
+
+=== patronus segmentation time policy help edit hidden=false aliases=[]
+Change a time policy
+
+Usage: patronus segmentation time policy help edit
+
+=== patronus segmentation time policy help delete hidden=false aliases=[]
+Delete a time policy
+
+Usage: patronus segmentation time policy help delete
+
+=== patronus segmentation time policy help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation time policy help help
+
+=== patronus segmentation time assign hidden=false aliases=[]
+Attach a time policy to a group or a device
+
+Attach a policy to a group or a device (or take it off)
+
+Usage: patronus segmentation time assign [OPTIONS] <KIND> <ID>
+
+Arguments:
+  <KIND>
+          group or device
+          
+          [possible values: group, device]
+
+  <ID>
+          Id of the group or device
+
+Options:
+      --policy <POLICY>
+          Policy id (see `patronus segmentation time policy list`)
+
+      --none
+          Take the policy off
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation time assign device 5 --policy 2
+
+=== patronus segmentation time help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation time help [COMMAND]
+
+Commands:
+  policy  Work with the policies
+  assign  Attach a time policy to a group or a device
+  help    Show the help of a command
+
+=== patronus segmentation time help policy hidden=false aliases=[]
+Work with the policies
+
+Usage: patronus segmentation time help policy [COMMAND]
+
+Commands:
+  list    List the time policies and their users
+  add     Add a time policy
+  edit    Change a time policy
+  delete  Delete a time policy
+
+=== patronus segmentation time help policy list hidden=false aliases=[]
+List the time policies and their users
+
+Usage: patronus segmentation time help policy list
+
+=== patronus segmentation time help policy add hidden=false aliases=[]
+Add a time policy
+
+Usage: patronus segmentation time help policy add
+
+=== patronus segmentation time help policy edit hidden=false aliases=[]
+Change a time policy
+
+Usage: patronus segmentation time help policy edit
+
+=== patronus segmentation time help policy delete hidden=false aliases=[]
+Delete a time policy
+
+Usage: patronus segmentation time help policy delete
+
+=== patronus segmentation time help assign hidden=false aliases=[]
+Attach a time policy to a group or a device
+
+Usage: patronus segmentation time help assign
+
+=== patronus segmentation time help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation time help help
+
+=== patronus segmentation wifi hidden=false aliases=[]
+Work with Wi-Fi networks and device passphrases
+
+Wi-Fi networks and a private passphrase for each device
+
+Usage: patronus segmentation wifi [OPTIONS] <COMMAND>
+
+Commands:
+  show        Show the Wi-Fi networks, passphrases and radios
+  stations    Show the devices connected to the Wi-Fi now
+  network     Work with Wi-Fi networks
+  device      Work with devices that have their own passphrase
+  credential  Work with the passphrase of one device
+  help        Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi show
+
+=== patronus segmentation wifi show hidden=false aliases=[]
+Show the Wi-Fi networks, passphrases and radios
+
+Show the Wi-Fi networks, the device passphrases and the radios
+
+Usage: patronus segmentation wifi show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi show
+
+=== patronus segmentation wifi stations hidden=false aliases=[]
+Show the devices connected to the Wi-Fi now
+
+Show the devices connected to the Wi-Fi right now
+
+Usage: patronus segmentation wifi stations [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi stations
+
+=== patronus segmentation wifi network hidden=false aliases=[]
+Work with Wi-Fi networks
+
+Wi-Fi networks that give each device its own passphrase
+
+Usage: patronus segmentation wifi network [OPTIONS] <COMMAND>
+
+Commands:
+  add              Add a Wi-Fi network
+  edit             Change a Wi-Fi network
+  delete           Delete a Wi-Fi network
+  recheck-channel  Check the automatic channel again now
+  enrol-secret     Work with the shared secret of a network
+  help             Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi show
+
+=== patronus segmentation wifi network add hidden=false aliases=[]
+Add a Wi-Fi network
+
+Add a Wi-Fi network and apply it
+
+Usage: patronus segmentation wifi network add [OPTIONS]
+
+Options:
+      --name <NAME>
+          Network name: a-z 0-9 _ - (at most 32) [required when adding]
+
+      --interface <INTERFACE>
+          The radio, for example wlan0 [required when adding]
+
+      --ssid <SSID>
+          The name devices see when they look for the network [required when
+          adding]
+
+      --band <BAND>
+          Radio band
+          
+          [possible values: 2g, 5g]
+
+      --channel <CHANNEL>
+          A channel number, or auto (measured and re-checked every night)
+          [default: auto]
+
+      --country <COUNTRY>
+          Country code, two capital letters [default: US]
+
+      --security <SECURITY>
+          Passphrase kind of the devices
+          
+          [possible values: wpa2, wpa2_wpa3, wpa3]
+
+      --segment <SEGMENT>
+          @lan, @optN or a device name that the Wi-Fi joins
+
+      --unknown-policy <UNKNOWN_POLICY>
+          A device that joins without being known: refused, or quarantined
+          behind a shared secret
+          
+          [possible values: reject, enrol]
+
+      --enabled <ENABLED>
+          Switch the network on (true or false)
+          
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi network add --name home --interface wlan0 --ssid
+  HomeNet
+
+=== patronus segmentation wifi network edit hidden=false aliases=[]
+Change a Wi-Fi network
+
+Change a Wi-Fi network and apply it
+
+Usage: patronus segmentation wifi network edit [OPTIONS] <--name
+       <NAME>|--interface <INTERFACE>|--ssid <SSID>|--band <BAND>|--channel
+       <CHANNEL>|--country <COUNTRY>|--security <SECURITY>|--segment
+       <SEGMENT>|--unknown-policy <UNKNOWN_POLICY>|--enabled <ENABLED>> <ID>
+
+Arguments:
+  <ID>
+          Network id (see `patronus segmentation wifi show`)
+
+Options:
+      --name <NAME>
+          Network name: a-z 0-9 _ - (at most 32) [required when adding]
+
+      --interface <INTERFACE>
+          The radio, for example wlan0 [required when adding]
+
+      --ssid <SSID>
+          The name devices see when they look for the network [required when
+          adding]
+
+      --band <BAND>
+          Radio band
+          
+          [possible values: 2g, 5g]
+
+      --channel <CHANNEL>
+          A channel number, or auto (measured and re-checked every night)
+          [default: auto]
+
+      --country <COUNTRY>
+          Country code, two capital letters [default: US]
+
+      --security <SECURITY>
+          Passphrase kind of the devices
+          
+          [possible values: wpa2, wpa2_wpa3, wpa3]
+
+      --segment <SEGMENT>
+          @lan, @optN or a device name that the Wi-Fi joins
+
+      --unknown-policy <UNKNOWN_POLICY>
+          A device that joins without being known: refused, or quarantined
+          behind a shared secret
+          
+          [possible values: reject, enrol]
+
+      --enabled <ENABLED>
+          Switch the network on (true or false)
+          
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi network edit 1 --channel 36 --band 5g
+
+=== patronus segmentation wifi network delete hidden=false aliases=[]
+Delete a Wi-Fi network
+
+Delete a Wi-Fi network and apply
+
+Usage: patronus segmentation wifi network delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Network id (see `patronus segmentation wifi show`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi network delete 1
+
+=== patronus segmentation wifi network recheck-channel hidden=false aliases=[]
+Check the automatic channel again now
+
+Check the automatic channel of a network again now
+
+Usage: patronus segmentation wifi network recheck-channel [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Network id (see `patronus segmentation wifi show`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi network recheck-channel 1
+
+=== patronus segmentation wifi network enrol-secret hidden=false aliases=[]
+Work with the shared secret of a network
+
+The shared secret that unknown devices use to join a network that enrols them
+
+Usage: patronus segmentation wifi network enrol-secret [OPTIONS] <COMMAND>
+
+Commands:
+  reveal  Show the shared secret of a network
+  rotate  Make a new shared secret and print it once
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi network enrol-secret rotate 1
+
+=== patronus segmentation wifi network enrol-secret reveal hidden=false aliases=[]
+Show the shared secret of a network
+
+Show the shared secret of a network (it is written to the audit log)
+
+Usage: patronus segmentation wifi network enrol-secret reveal [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Network id (see `patronus segmentation wifi show`)
+
+Options:
+      --show
+          Print the secret (without it the command only says whether there is
+          one)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi network enrol-secret reveal 1 --show
+
+=== patronus segmentation wifi network enrol-secret rotate hidden=false aliases=[]
+Make a new shared secret and print it once
+
+Make a new shared secret (the old one stops working) and print it once
+
+Usage: patronus segmentation wifi network enrol-secret rotate [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Network id (see `patronus segmentation wifi show`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi network enrol-secret rotate 1
+
+=== patronus segmentation wifi network enrol-secret help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation wifi network enrol-secret help [COMMAND]
+
+Commands:
+  reveal  Show the shared secret of a network
+  rotate  Make a new shared secret and print it once
+  help    Show the help of a command
+
+=== patronus segmentation wifi network enrol-secret help reveal hidden=false aliases=[]
+Show the shared secret of a network
+
+Usage: patronus segmentation wifi network enrol-secret help reveal
+
+=== patronus segmentation wifi network enrol-secret help rotate hidden=false aliases=[]
+Make a new shared secret and print it once
+
+Usage: patronus segmentation wifi network enrol-secret help rotate
+
+=== patronus segmentation wifi network enrol-secret help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation wifi network enrol-secret help help
+
+=== patronus segmentation wifi network help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation wifi network help [COMMAND]
+
+Commands:
+  add              Add a Wi-Fi network
+  edit             Change a Wi-Fi network
+  delete           Delete a Wi-Fi network
+  recheck-channel  Check the automatic channel again now
+  enrol-secret     Work with the shared secret of a network
+  help             Show the help of a command
+
+=== patronus segmentation wifi network help add hidden=false aliases=[]
+Add a Wi-Fi network
+
+Usage: patronus segmentation wifi network help add
+
+=== patronus segmentation wifi network help edit hidden=false aliases=[]
+Change a Wi-Fi network
+
+Usage: patronus segmentation wifi network help edit
+
+=== patronus segmentation wifi network help delete hidden=false aliases=[]
+Delete a Wi-Fi network
+
+Usage: patronus segmentation wifi network help delete
+
+=== patronus segmentation wifi network help recheck-channel hidden=false aliases=[]
+Check the automatic channel again now
+
+Usage: patronus segmentation wifi network help recheck-channel
+
+=== patronus segmentation wifi network help enrol-secret hidden=false aliases=[]
+Work with the shared secret of a network
+
+Usage: patronus segmentation wifi network help enrol-secret [COMMAND]
+
+Commands:
+  reveal  Show the shared secret of a network
+  rotate  Make a new shared secret and print it once
+
+=== patronus segmentation wifi network help enrol-secret reveal hidden=false aliases=[]
+Show the shared secret of a network
+
+Usage: patronus segmentation wifi network help enrol-secret reveal
+
+=== patronus segmentation wifi network help enrol-secret rotate hidden=false aliases=[]
+Make a new shared secret and print it once
+
+Usage: patronus segmentation wifi network help enrol-secret rotate
+
+=== patronus segmentation wifi network help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation wifi network help help
+
+=== patronus segmentation wifi device hidden=false aliases=[]
+Work with devices that have their own passphrase
+
+Devices with their own Wi-Fi passphrase
+
+Usage: patronus segmentation wifi device [OPTIONS] <COMMAND>
+
+Commands:
+  add     Enrol a device and print its passphrase once
+  rotate  Give a device a new passphrase and print it once
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi device add phone --network home
+
+=== patronus segmentation wifi device add hidden=false aliases=[]
+Enrol a device and print its passphrase once
+
+Enrol a device with its own passphrase and print the passphrase once
+
+Usage: patronus segmentation wifi device add [OPTIONS] --network <NETWORK>
+       <NAME>
+
+Arguments:
+  <NAME>
+          Device name: a-z 0-9 _ - (at most 32)
+
+Options:
+      --network <NETWORK>
+          Wi-Fi network name (see `patronus segmentation wifi show`)
+
+      --mac <MAC>
+          MAC address [default: learned when the device first joins]
+
+      --group <GROUP>
+          Group of the device
+          
+          [default: home]
+
+      --ip4 <IP4>
+          Fixed IPv4 address [default: one is chosen]
+
+      --note <NOTE>
+          Free text shown in the list
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi device add phone --network home
+
+=== patronus segmentation wifi device rotate hidden=false aliases=[]
+Give a device a new passphrase and print it once
+
+Usage: patronus segmentation wifi device rotate [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Device id (see `patronus segmentation device list`)
+
+Options:
+      --grace-minutes <GRACE_MINUTES>
+          Minutes the old passphrase keeps working (0 to 10080)
+          
+          [default: 0]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi device rotate 5 --grace-minutes 10
+
+=== patronus segmentation wifi device help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation wifi device help [COMMAND]
+
+Commands:
+  add     Enrol a device and print its passphrase once
+  rotate  Give a device a new passphrase and print it once
+  help    Show the help of a command
+
+=== patronus segmentation wifi device help add hidden=false aliases=[]
+Enrol a device and print its passphrase once
+
+Usage: patronus segmentation wifi device help add
+
+=== patronus segmentation wifi device help rotate hidden=false aliases=[]
+Give a device a new passphrase and print it once
+
+Usage: patronus segmentation wifi device help rotate
+
+=== patronus segmentation wifi device help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation wifi device help help
+
+=== patronus segmentation wifi credential hidden=false aliases=[]
+Work with the passphrase of one device
+
+The passphrase of one device on one network
+
+Usage: patronus segmentation wifi credential [OPTIONS] <COMMAND>
+
+Commands:
+  revoke  Stop a passphrase from working
+  reveal  Show a stored passphrase
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi credential revoke 3
+
+=== patronus segmentation wifi credential revoke hidden=false aliases=[]
+Stop a passphrase from working
+
+Stop a passphrase from working and apply
+
+Usage: patronus segmentation wifi credential revoke [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Credential id (see `patronus segmentation wifi show`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi credential revoke 3
+
+=== patronus segmentation wifi credential reveal hidden=false aliases=[]
+Show a stored passphrase
+
+Show a stored passphrase (it is written to the audit log)
+
+Usage: patronus segmentation wifi credential reveal [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Credential id (see `patronus segmentation wifi show`)
+
+Options:
+      --show
+          Print the passphrase
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus segmentation wifi credential reveal 3 --show
+
+=== patronus segmentation wifi credential help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation wifi credential help [COMMAND]
+
+Commands:
+  revoke  Stop a passphrase from working
+  reveal  Show a stored passphrase
+  help    Show the help of a command
+
+=== patronus segmentation wifi credential help revoke hidden=false aliases=[]
+Stop a passphrase from working
+
+Usage: patronus segmentation wifi credential help revoke
+
+=== patronus segmentation wifi credential help reveal hidden=false aliases=[]
+Show a stored passphrase
+
+Usage: patronus segmentation wifi credential help reveal
+
+=== patronus segmentation wifi credential help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation wifi credential help help
+
+=== patronus segmentation wifi help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation wifi help [COMMAND]
+
+Commands:
+  show        Show the Wi-Fi networks, passphrases and radios
+  stations    Show the devices connected to the Wi-Fi now
+  network     Work with Wi-Fi networks
+  device      Work with devices that have their own passphrase
+  credential  Work with the passphrase of one device
+  help        Show the help of a command
+
+=== patronus segmentation wifi help show hidden=false aliases=[]
+Show the Wi-Fi networks, passphrases and radios
+
+Usage: patronus segmentation wifi help show
+
+=== patronus segmentation wifi help stations hidden=false aliases=[]
+Show the devices connected to the Wi-Fi now
+
+Usage: patronus segmentation wifi help stations
+
+=== patronus segmentation wifi help network hidden=false aliases=[]
+Work with Wi-Fi networks
+
+Usage: patronus segmentation wifi help network [COMMAND]
+
+Commands:
+  add              Add a Wi-Fi network
+  edit             Change a Wi-Fi network
+  delete           Delete a Wi-Fi network
+  recheck-channel  Check the automatic channel again now
+  enrol-secret     Work with the shared secret of a network
+
+=== patronus segmentation wifi help network add hidden=false aliases=[]
+Add a Wi-Fi network
+
+Usage: patronus segmentation wifi help network add
+
+=== patronus segmentation wifi help network edit hidden=false aliases=[]
+Change a Wi-Fi network
+
+Usage: patronus segmentation wifi help network edit
+
+=== patronus segmentation wifi help network delete hidden=false aliases=[]
+Delete a Wi-Fi network
+
+Usage: patronus segmentation wifi help network delete
+
+=== patronus segmentation wifi help network recheck-channel hidden=false aliases=[]
+Check the automatic channel again now
+
+Usage: patronus segmentation wifi help network recheck-channel
+
+=== patronus segmentation wifi help network enrol-secret hidden=false aliases=[]
+Work with the shared secret of a network
+
+Usage: patronus segmentation wifi help network enrol-secret [COMMAND]
+
+Commands:
+  reveal  Show the shared secret of a network
+  rotate  Make a new shared secret and print it once
+
+=== patronus segmentation wifi help network enrol-secret reveal hidden=false aliases=[]
+Show the shared secret of a network
+
+Usage: patronus segmentation wifi help network enrol-secret reveal
+
+=== patronus segmentation wifi help network enrol-secret rotate hidden=false aliases=[]
+Make a new shared secret and print it once
+
+Usage: patronus segmentation wifi help network enrol-secret rotate
+
+=== patronus segmentation wifi help device hidden=false aliases=[]
+Work with devices that have their own passphrase
+
+Usage: patronus segmentation wifi help device [COMMAND]
+
+Commands:
+  add     Enrol a device and print its passphrase once
+  rotate  Give a device a new passphrase and print it once
+
+=== patronus segmentation wifi help device add hidden=false aliases=[]
+Enrol a device and print its passphrase once
+
+Usage: patronus segmentation wifi help device add
+
+=== patronus segmentation wifi help device rotate hidden=false aliases=[]
+Give a device a new passphrase and print it once
+
+Usage: patronus segmentation wifi help device rotate
+
+=== patronus segmentation wifi help credential hidden=false aliases=[]
+Work with the passphrase of one device
+
+Usage: patronus segmentation wifi help credential [COMMAND]
+
+Commands:
+  revoke  Stop a passphrase from working
+  reveal  Show a stored passphrase
+
+=== patronus segmentation wifi help credential revoke hidden=false aliases=[]
+Stop a passphrase from working
+
+Usage: patronus segmentation wifi help credential revoke
+
+=== patronus segmentation wifi help credential reveal hidden=false aliases=[]
+Show a stored passphrase
+
+Usage: patronus segmentation wifi help credential reveal
+
+=== patronus segmentation wifi help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation wifi help help
+
+=== patronus segmentation help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation help [COMMAND]
+
+Commands:
+  show     Show groups, devices, links, services and what is enforced
+  preview  Show the firewall rules without loading them
+  segment  Switch isolation on or off for one network
+  group    Work with groups of devices
+  link     Work with links between two groups
+  service  Work with one-way service rules
+  device   Work with devices
+  dns      Work with DNS policies
+  time     Work with time limits
+  wifi     Work with Wi-Fi networks and device passphrases
+  help     Show the help of a command
+
+=== patronus segmentation help show hidden=false aliases=[]
+Show groups, devices, links, services and what is enforced
+
+Usage: patronus segmentation help show
+
+=== patronus segmentation help preview hidden=false aliases=[]
+Show the firewall rules without loading them
+
+Usage: patronus segmentation help preview
+
+=== patronus segmentation help segment hidden=false aliases=[]
+Switch isolation on or off for one network
+
+Usage: patronus segmentation help segment [COMMAND]
+
+Commands:
+  set  Switch isolation on or off for one network
+
+=== patronus segmentation help segment set hidden=false aliases=[]
+Switch isolation on or off for one network
+
+Usage: patronus segmentation help segment set
+
+=== patronus segmentation help group hidden=false aliases=[]
+Work with groups of devices
+
+Usage: patronus segmentation help group [COMMAND]
+
+Commands:
+  list    List the groups
+  add     Add a group
+  edit    Change a group
+  delete  Delete a group
+
+=== patronus segmentation help group list hidden=false aliases=[]
+List the groups
+
+Usage: patronus segmentation help group list
+
+=== patronus segmentation help group add hidden=false aliases=[]
+Add a group
+
+Usage: patronus segmentation help group add
+
+=== patronus segmentation help group edit hidden=false aliases=[]
+Change a group
+
+Usage: patronus segmentation help group edit
+
+=== patronus segmentation help group delete hidden=false aliases=[]
+Delete a group
+
+Usage: patronus segmentation help group delete
+
+=== patronus segmentation help link hidden=false aliases=[]
+Work with links between two groups
+
+Usage: patronus segmentation help link [COMMAND]
+
+Commands:
+  list    List the links
+  add     Let two groups talk to each other
+  delete  Remove a link
+
+=== patronus segmentation help link list hidden=false aliases=[]
+List the links
+
+Usage: patronus segmentation help link list
+
+=== patronus segmentation help link add hidden=false aliases=[]
+Let two groups talk to each other
+
+Usage: patronus segmentation help link add
+
+=== patronus segmentation help link delete hidden=false aliases=[]
+Remove a link
+
+Usage: patronus segmentation help link delete
+
+=== patronus segmentation help service hidden=false aliases=[]
+Work with one-way service rules
+
+Usage: patronus segmentation help service [COMMAND]
+
+Commands:
+  list    List the services
+  add     Let one group or device reach a port of another
+  delete  Delete a service
+
+=== patronus segmentation help service list hidden=false aliases=[]
+List the services
+
+Usage: patronus segmentation help service list
+
+=== patronus segmentation help service add hidden=false aliases=[]
+Let one group or device reach a port of another
+
+Usage: patronus segmentation help service add
+
+=== patronus segmentation help service delete hidden=false aliases=[]
+Delete a service
+
+Usage: patronus segmentation help service delete
+
+=== patronus segmentation help device hidden=false aliases=[]
+Work with devices
+
+Usage: patronus segmentation help device [COMMAND]
+
+Commands:
+  list        List the devices
+  add         Enrol a device
+  edit        Rename a device, move it or change its note
+  revoke      Cut a device off at once
+  delete      Delete a device
+  discovered  List the hosts on the network that are not devices yet
+  adopt       Make a host seen on the network a device
+  bonus       Give a device more time today
+
+=== patronus segmentation help device list hidden=false aliases=[]
+List the devices
+
+Usage: patronus segmentation help device list
+
+=== patronus segmentation help device add hidden=false aliases=[]
+Enrol a device
+
+Usage: patronus segmentation help device add
+
+=== patronus segmentation help device edit hidden=false aliases=[]
+Rename a device, move it or change its note
+
+Usage: patronus segmentation help device edit
+
+=== patronus segmentation help device revoke hidden=false aliases=[]
+Cut a device off at once
+
+Usage: patronus segmentation help device revoke
+
+=== patronus segmentation help device delete hidden=false aliases=[]
+Delete a device
+
+Usage: patronus segmentation help device delete
+
+=== patronus segmentation help device discovered hidden=false aliases=[]
+List the hosts on the network that are not devices yet
+
+Usage: patronus segmentation help device discovered
+
+=== patronus segmentation help device adopt hidden=false aliases=[]
+Make a host seen on the network a device
+
+Usage: patronus segmentation help device adopt
+
+=== patronus segmentation help device bonus hidden=false aliases=[]
+Give a device more time today
+
+Usage: patronus segmentation help device bonus
+
+=== patronus segmentation help dns hidden=false aliases=[]
+Work with DNS policies
+
+Usage: patronus segmentation help dns [COMMAND]
+
+Commands:
+  policy     Work with the policies
+  rule       Work with the rules of a policy
+  assign     Attach a DNS policy to a group or a device
+  status     Show the query log file and the filtered devices
+  log        Show the logged DNS queries
+  log-clear  Delete the logged DNS queries
+
+=== patronus segmentation help dns policy hidden=false aliases=[]
+Work with the policies
+
+Usage: patronus segmentation help dns policy [COMMAND]
+
+Commands:
+  list    List the policies with their rules and users
+  add     Add a DNS policy
+  edit    Change a DNS policy
+  delete  Delete a DNS policy
+
+=== patronus segmentation help dns policy list hidden=false aliases=[]
+List the policies with their rules and users
+
+Usage: patronus segmentation help dns policy list
+
+=== patronus segmentation help dns policy add hidden=false aliases=[]
+Add a DNS policy
+
+Usage: patronus segmentation help dns policy add
+
+=== patronus segmentation help dns policy edit hidden=false aliases=[]
+Change a DNS policy
+
+Usage: patronus segmentation help dns policy edit
+
+=== patronus segmentation help dns policy delete hidden=false aliases=[]
+Delete a DNS policy
+
+Usage: patronus segmentation help dns policy delete
+
+=== patronus segmentation help dns rule hidden=false aliases=[]
+Work with the rules of a policy
+
+Usage: patronus segmentation help dns rule [COMMAND]
+
+Commands:
+  add     Block, allow or redirect one name in a policy
+  delete  Delete a rule of a policy
+
+=== patronus segmentation help dns rule add hidden=false aliases=[]
+Block, allow or redirect one name in a policy
+
+Usage: patronus segmentation help dns rule add
+
+=== patronus segmentation help dns rule delete hidden=false aliases=[]
+Delete a rule of a policy
+
+Usage: patronus segmentation help dns rule delete
+
+=== patronus segmentation help dns assign hidden=false aliases=[]
+Attach a DNS policy to a group or a device
+
+Usage: patronus segmentation help dns assign
+
+=== patronus segmentation help dns status hidden=false aliases=[]
+Show the query log file and the filtered devices
+
+Usage: patronus segmentation help dns status
+
+=== patronus segmentation help dns log hidden=false aliases=[]
+Show the logged DNS queries
+
+Usage: patronus segmentation help dns log
+
+=== patronus segmentation help dns log-clear hidden=false aliases=[]
+Delete the logged DNS queries
+
+Usage: patronus segmentation help dns log-clear
+
+=== patronus segmentation help time hidden=false aliases=[]
+Work with time limits
+
+Usage: patronus segmentation help time [COMMAND]
+
+Commands:
+  policy  Work with the policies
+  assign  Attach a time policy to a group or a device
+
+=== patronus segmentation help time policy hidden=false aliases=[]
+Work with the policies
+
+Usage: patronus segmentation help time policy [COMMAND]
+
+Commands:
+  list    List the time policies and their users
+  add     Add a time policy
+  edit    Change a time policy
+  delete  Delete a time policy
+
+=== patronus segmentation help time policy list hidden=false aliases=[]
+List the time policies and their users
+
+Usage: patronus segmentation help time policy list
+
+=== patronus segmentation help time policy add hidden=false aliases=[]
+Add a time policy
+
+Usage: patronus segmentation help time policy add
+
+=== patronus segmentation help time policy edit hidden=false aliases=[]
+Change a time policy
+
+Usage: patronus segmentation help time policy edit
+
+=== patronus segmentation help time policy delete hidden=false aliases=[]
+Delete a time policy
+
+Usage: patronus segmentation help time policy delete
+
+=== patronus segmentation help time assign hidden=false aliases=[]
+Attach a time policy to a group or a device
+
+Usage: patronus segmentation help time assign
+
+=== patronus segmentation help wifi hidden=false aliases=[]
+Work with Wi-Fi networks and device passphrases
+
+Usage: patronus segmentation help wifi [COMMAND]
+
+Commands:
+  show        Show the Wi-Fi networks, passphrases and radios
+  stations    Show the devices connected to the Wi-Fi now
+  network     Work with Wi-Fi networks
+  device      Work with devices that have their own passphrase
+  credential  Work with the passphrase of one device
+
+=== patronus segmentation help wifi show hidden=false aliases=[]
+Show the Wi-Fi networks, passphrases and radios
+
+Usage: patronus segmentation help wifi show
+
+=== patronus segmentation help wifi stations hidden=false aliases=[]
+Show the devices connected to the Wi-Fi now
+
+Usage: patronus segmentation help wifi stations
+
+=== patronus segmentation help wifi network hidden=false aliases=[]
+Work with Wi-Fi networks
+
+Usage: patronus segmentation help wifi network [COMMAND]
+
+Commands:
+  add              Add a Wi-Fi network
+  edit             Change a Wi-Fi network
+  delete           Delete a Wi-Fi network
+  recheck-channel  Check the automatic channel again now
+  enrol-secret     Work with the shared secret of a network
+
+=== patronus segmentation help wifi network add hidden=false aliases=[]
+Add a Wi-Fi network
+
+Usage: patronus segmentation help wifi network add
+
+=== patronus segmentation help wifi network edit hidden=false aliases=[]
+Change a Wi-Fi network
+
+Usage: patronus segmentation help wifi network edit
+
+=== patronus segmentation help wifi network delete hidden=false aliases=[]
+Delete a Wi-Fi network
+
+Usage: patronus segmentation help wifi network delete
+
+=== patronus segmentation help wifi network recheck-channel hidden=false aliases=[]
+Check the automatic channel again now
+
+Usage: patronus segmentation help wifi network recheck-channel
+
+=== patronus segmentation help wifi network enrol-secret hidden=false aliases=[]
+Work with the shared secret of a network
+
+Usage: patronus segmentation help wifi network enrol-secret [COMMAND]
+
+Commands:
+  reveal  Show the shared secret of a network
+  rotate  Make a new shared secret and print it once
+
+=== patronus segmentation help wifi network enrol-secret reveal hidden=false aliases=[]
+Show the shared secret of a network
+
+Usage: patronus segmentation help wifi network enrol-secret reveal
+
+=== patronus segmentation help wifi network enrol-secret rotate hidden=false aliases=[]
+Make a new shared secret and print it once
+
+Usage: patronus segmentation help wifi network enrol-secret rotate
+
+=== patronus segmentation help wifi device hidden=false aliases=[]
+Work with devices that have their own passphrase
+
+Usage: patronus segmentation help wifi device [COMMAND]
+
+Commands:
+  add     Enrol a device and print its passphrase once
+  rotate  Give a device a new passphrase and print it once
+
+=== patronus segmentation help wifi device add hidden=false aliases=[]
+Enrol a device and print its passphrase once
+
+Usage: patronus segmentation help wifi device add
+
+=== patronus segmentation help wifi device rotate hidden=false aliases=[]
+Give a device a new passphrase and print it once
+
+Usage: patronus segmentation help wifi device rotate
+
+=== patronus segmentation help wifi credential hidden=false aliases=[]
+Work with the passphrase of one device
+
+Usage: patronus segmentation help wifi credential [COMMAND]
+
+Commands:
+  revoke  Stop a passphrase from working
+  reveal  Show a stored passphrase
+
+=== patronus segmentation help wifi credential revoke hidden=false aliases=[]
+Stop a passphrase from working
+
+Usage: patronus segmentation help wifi credential revoke
+
+=== patronus segmentation help wifi credential reveal hidden=false aliases=[]
+Show a stored passphrase
+
+Usage: patronus segmentation help wifi credential reveal
+
+=== patronus segmentation help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus segmentation help help
+
 === patronus help hidden=false aliases=[]
 Print this message or the help of the given subcommand(s)
 
@@ -14205,6 +17249,7 @@ Commands:
   dhcp            Hand out addresses to the devices on your networks
   route           Send traffic for other networks through a gateway
   gateway         Choose the routers that lead to other networks
+  segmentation    Keep groups of devices apart on your networks
   help            Show the help of a command
 
 === patronus help logs hidden=false aliases=[]
@@ -16526,6 +19571,421 @@ Usage: patronus help gateway default show
 Choose the default gateway
 
 Usage: patronus help gateway default set
+
+=== patronus help segmentation hidden=false aliases=[]
+Keep groups of devices apart on your networks
+
+Usage: patronus help segmentation [COMMAND]
+
+Commands:
+  show     Show groups, devices, links, services and what is enforced
+  preview  Show the firewall rules without loading them
+  segment  Switch isolation on or off for one network
+  group    Work with groups of devices
+  link     Work with links between two groups
+  service  Work with one-way service rules
+  device   Work with devices
+  dns      Work with DNS policies
+  time     Work with time limits
+  wifi     Work with Wi-Fi networks and device passphrases
+
+=== patronus help segmentation show hidden=false aliases=[]
+Show groups, devices, links, services and what is enforced
+
+Usage: patronus help segmentation show
+
+=== patronus help segmentation preview hidden=false aliases=[]
+Show the firewall rules without loading them
+
+Usage: patronus help segmentation preview
+
+=== patronus help segmentation segment hidden=false aliases=[]
+Switch isolation on or off for one network
+
+Usage: patronus help segmentation segment [COMMAND]
+
+Commands:
+  set  Switch isolation on or off for one network
+
+=== patronus help segmentation segment set hidden=false aliases=[]
+Switch isolation on or off for one network
+
+Usage: patronus help segmentation segment set
+
+=== patronus help segmentation group hidden=false aliases=[]
+Work with groups of devices
+
+Usage: patronus help segmentation group [COMMAND]
+
+Commands:
+  list    List the groups
+  add     Add a group
+  edit    Change a group
+  delete  Delete a group
+
+=== patronus help segmentation group list hidden=false aliases=[]
+List the groups
+
+Usage: patronus help segmentation group list
+
+=== patronus help segmentation group add hidden=false aliases=[]
+Add a group
+
+Usage: patronus help segmentation group add
+
+=== patronus help segmentation group edit hidden=false aliases=[]
+Change a group
+
+Usage: patronus help segmentation group edit
+
+=== patronus help segmentation group delete hidden=false aliases=[]
+Delete a group
+
+Usage: patronus help segmentation group delete
+
+=== patronus help segmentation link hidden=false aliases=[]
+Work with links between two groups
+
+Usage: patronus help segmentation link [COMMAND]
+
+Commands:
+  list    List the links
+  add     Let two groups talk to each other
+  delete  Remove a link
+
+=== patronus help segmentation link list hidden=false aliases=[]
+List the links
+
+Usage: patronus help segmentation link list
+
+=== patronus help segmentation link add hidden=false aliases=[]
+Let two groups talk to each other
+
+Usage: patronus help segmentation link add
+
+=== patronus help segmentation link delete hidden=false aliases=[]
+Remove a link
+
+Usage: patronus help segmentation link delete
+
+=== patronus help segmentation service hidden=false aliases=[]
+Work with one-way service rules
+
+Usage: patronus help segmentation service [COMMAND]
+
+Commands:
+  list    List the services
+  add     Let one group or device reach a port of another
+  delete  Delete a service
+
+=== patronus help segmentation service list hidden=false aliases=[]
+List the services
+
+Usage: patronus help segmentation service list
+
+=== patronus help segmentation service add hidden=false aliases=[]
+Let one group or device reach a port of another
+
+Usage: patronus help segmentation service add
+
+=== patronus help segmentation service delete hidden=false aliases=[]
+Delete a service
+
+Usage: patronus help segmentation service delete
+
+=== patronus help segmentation device hidden=false aliases=[]
+Work with devices
+
+Usage: patronus help segmentation device [COMMAND]
+
+Commands:
+  list        List the devices
+  add         Enrol a device
+  edit        Rename a device, move it or change its note
+  revoke      Cut a device off at once
+  delete      Delete a device
+  discovered  List the hosts on the network that are not devices yet
+  adopt       Make a host seen on the network a device
+  bonus       Give a device more time today
+
+=== patronus help segmentation device list hidden=false aliases=[]
+List the devices
+
+Usage: patronus help segmentation device list
+
+=== patronus help segmentation device add hidden=false aliases=[]
+Enrol a device
+
+Usage: patronus help segmentation device add
+
+=== patronus help segmentation device edit hidden=false aliases=[]
+Rename a device, move it or change its note
+
+Usage: patronus help segmentation device edit
+
+=== patronus help segmentation device revoke hidden=false aliases=[]
+Cut a device off at once
+
+Usage: patronus help segmentation device revoke
+
+=== patronus help segmentation device delete hidden=false aliases=[]
+Delete a device
+
+Usage: patronus help segmentation device delete
+
+=== patronus help segmentation device discovered hidden=false aliases=[]
+List the hosts on the network that are not devices yet
+
+Usage: patronus help segmentation device discovered
+
+=== patronus help segmentation device adopt hidden=false aliases=[]
+Make a host seen on the network a device
+
+Usage: patronus help segmentation device adopt
+
+=== patronus help segmentation device bonus hidden=false aliases=[]
+Give a device more time today
+
+Usage: patronus help segmentation device bonus
+
+=== patronus help segmentation dns hidden=false aliases=[]
+Work with DNS policies
+
+Usage: patronus help segmentation dns [COMMAND]
+
+Commands:
+  policy     Work with the policies
+  rule       Work with the rules of a policy
+  assign     Attach a DNS policy to a group or a device
+  status     Show the query log file and the filtered devices
+  log        Show the logged DNS queries
+  log-clear  Delete the logged DNS queries
+
+=== patronus help segmentation dns policy hidden=false aliases=[]
+Work with the policies
+
+Usage: patronus help segmentation dns policy [COMMAND]
+
+Commands:
+  list    List the policies with their rules and users
+  add     Add a DNS policy
+  edit    Change a DNS policy
+  delete  Delete a DNS policy
+
+=== patronus help segmentation dns policy list hidden=false aliases=[]
+List the policies with their rules and users
+
+Usage: patronus help segmentation dns policy list
+
+=== patronus help segmentation dns policy add hidden=false aliases=[]
+Add a DNS policy
+
+Usage: patronus help segmentation dns policy add
+
+=== patronus help segmentation dns policy edit hidden=false aliases=[]
+Change a DNS policy
+
+Usage: patronus help segmentation dns policy edit
+
+=== patronus help segmentation dns policy delete hidden=false aliases=[]
+Delete a DNS policy
+
+Usage: patronus help segmentation dns policy delete
+
+=== patronus help segmentation dns rule hidden=false aliases=[]
+Work with the rules of a policy
+
+Usage: patronus help segmentation dns rule [COMMAND]
+
+Commands:
+  add     Block, allow or redirect one name in a policy
+  delete  Delete a rule of a policy
+
+=== patronus help segmentation dns rule add hidden=false aliases=[]
+Block, allow or redirect one name in a policy
+
+Usage: patronus help segmentation dns rule add
+
+=== patronus help segmentation dns rule delete hidden=false aliases=[]
+Delete a rule of a policy
+
+Usage: patronus help segmentation dns rule delete
+
+=== patronus help segmentation dns assign hidden=false aliases=[]
+Attach a DNS policy to a group or a device
+
+Usage: patronus help segmentation dns assign
+
+=== patronus help segmentation dns status hidden=false aliases=[]
+Show the query log file and the filtered devices
+
+Usage: patronus help segmentation dns status
+
+=== patronus help segmentation dns log hidden=false aliases=[]
+Show the logged DNS queries
+
+Usage: patronus help segmentation dns log
+
+=== patronus help segmentation dns log-clear hidden=false aliases=[]
+Delete the logged DNS queries
+
+Usage: patronus help segmentation dns log-clear
+
+=== patronus help segmentation time hidden=false aliases=[]
+Work with time limits
+
+Usage: patronus help segmentation time [COMMAND]
+
+Commands:
+  policy  Work with the policies
+  assign  Attach a time policy to a group or a device
+
+=== patronus help segmentation time policy hidden=false aliases=[]
+Work with the policies
+
+Usage: patronus help segmentation time policy [COMMAND]
+
+Commands:
+  list    List the time policies and their users
+  add     Add a time policy
+  edit    Change a time policy
+  delete  Delete a time policy
+
+=== patronus help segmentation time policy list hidden=false aliases=[]
+List the time policies and their users
+
+Usage: patronus help segmentation time policy list
+
+=== patronus help segmentation time policy add hidden=false aliases=[]
+Add a time policy
+
+Usage: patronus help segmentation time policy add
+
+=== patronus help segmentation time policy edit hidden=false aliases=[]
+Change a time policy
+
+Usage: patronus help segmentation time policy edit
+
+=== patronus help segmentation time policy delete hidden=false aliases=[]
+Delete a time policy
+
+Usage: patronus help segmentation time policy delete
+
+=== patronus help segmentation time assign hidden=false aliases=[]
+Attach a time policy to a group or a device
+
+Usage: patronus help segmentation time assign
+
+=== patronus help segmentation wifi hidden=false aliases=[]
+Work with Wi-Fi networks and device passphrases
+
+Usage: patronus help segmentation wifi [COMMAND]
+
+Commands:
+  show        Show the Wi-Fi networks, passphrases and radios
+  stations    Show the devices connected to the Wi-Fi now
+  network     Work with Wi-Fi networks
+  device      Work with devices that have their own passphrase
+  credential  Work with the passphrase of one device
+
+=== patronus help segmentation wifi show hidden=false aliases=[]
+Show the Wi-Fi networks, passphrases and radios
+
+Usage: patronus help segmentation wifi show
+
+=== patronus help segmentation wifi stations hidden=false aliases=[]
+Show the devices connected to the Wi-Fi now
+
+Usage: patronus help segmentation wifi stations
+
+=== patronus help segmentation wifi network hidden=false aliases=[]
+Work with Wi-Fi networks
+
+Usage: patronus help segmentation wifi network [COMMAND]
+
+Commands:
+  add              Add a Wi-Fi network
+  edit             Change a Wi-Fi network
+  delete           Delete a Wi-Fi network
+  recheck-channel  Check the automatic channel again now
+  enrol-secret     Work with the shared secret of a network
+
+=== patronus help segmentation wifi network add hidden=false aliases=[]
+Add a Wi-Fi network
+
+Usage: patronus help segmentation wifi network add
+
+=== patronus help segmentation wifi network edit hidden=false aliases=[]
+Change a Wi-Fi network
+
+Usage: patronus help segmentation wifi network edit
+
+=== patronus help segmentation wifi network delete hidden=false aliases=[]
+Delete a Wi-Fi network
+
+Usage: patronus help segmentation wifi network delete
+
+=== patronus help segmentation wifi network recheck-channel hidden=false aliases=[]
+Check the automatic channel again now
+
+Usage: patronus help segmentation wifi network recheck-channel
+
+=== patronus help segmentation wifi network enrol-secret hidden=false aliases=[]
+Work with the shared secret of a network
+
+Usage: patronus help segmentation wifi network enrol-secret [COMMAND]
+
+Commands:
+  reveal  Show the shared secret of a network
+  rotate  Make a new shared secret and print it once
+
+=== patronus help segmentation wifi network enrol-secret reveal hidden=false aliases=[]
+Show the shared secret of a network
+
+Usage: patronus help segmentation wifi network enrol-secret reveal
+
+=== patronus help segmentation wifi network enrol-secret rotate hidden=false aliases=[]
+Make a new shared secret and print it once
+
+Usage: patronus help segmentation wifi network enrol-secret rotate
+
+=== patronus help segmentation wifi device hidden=false aliases=[]
+Work with devices that have their own passphrase
+
+Usage: patronus help segmentation wifi device [COMMAND]
+
+Commands:
+  add     Enrol a device and print its passphrase once
+  rotate  Give a device a new passphrase and print it once
+
+=== patronus help segmentation wifi device add hidden=false aliases=[]
+Enrol a device and print its passphrase once
+
+Usage: patronus help segmentation wifi device add
+
+=== patronus help segmentation wifi device rotate hidden=false aliases=[]
+Give a device a new passphrase and print it once
+
+Usage: patronus help segmentation wifi device rotate
+
+=== patronus help segmentation wifi credential hidden=false aliases=[]
+Work with the passphrase of one device
+
+Usage: patronus help segmentation wifi credential [COMMAND]
+
+Commands:
+  revoke  Stop a passphrase from working
+  reveal  Show a stored passphrase
+
+=== patronus help segmentation wifi credential revoke hidden=false aliases=[]
+Stop a passphrase from working
+
+Usage: patronus help segmentation wifi credential revoke
+
+=== patronus help segmentation wifi credential reveal hidden=false aliases=[]
+Show a stored passphrase
+
+Usage: patronus help segmentation wifi credential reveal
 
 === patronus help help hidden=false aliases=[]
 Show the help of a command

@@ -307,3 +307,51 @@ vpn wireguard config show	read
 web-settings show	read
 web-settings set	change
 web-settings reset	change
+segmentation show	read
+segmentation preview	read
+segmentation segment set	change
+segmentation group list	read
+segmentation group add	change
+segmentation group edit	change
+segmentation group delete	change
+segmentation link list	read
+segmentation link add	change
+segmentation link delete	change
+segmentation service list	read
+segmentation service add	change
+segmentation service delete	change
+segmentation device list	read
+segmentation device add	change
+segmentation device edit	change
+segmentation device revoke	change
+segmentation device delete	change
+segmentation device discovered	read
+segmentation device adopt	change
+segmentation device bonus	change
+segmentation dns policy list	read
+segmentation dns policy add	change
+segmentation dns policy edit	change
+segmentation dns policy delete	change
+segmentation dns rule add	change
+segmentation dns rule delete	change
+segmentation dns assign	change
+segmentation dns status	read
+segmentation dns log	read
+segmentation dns log-clear	change
+segmentation time policy list	read
+segmentation time policy add	change
+segmentation time policy edit	change
+segmentation time policy delete	change
+segmentation time assign	change
+segmentation wifi show	read
+segmentation wifi stations	read
+segmentation wifi network add	change
+segmentation wifi network edit	change
+segmentation wifi network delete	change
+segmentation wifi network recheck-channel	change
+segmentation wifi network enrol-secret reveal	change
+segmentation wifi network enrol-secret rotate	change
+segmentation wifi device add	change
+segmentation wifi device rotate	change
+segmentation wifi credential revoke	change
+segmentation wifi credential reveal	change
