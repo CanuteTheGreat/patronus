@@ -382,8 +382,9 @@ def dhcp_sniff(out, ifname, seen):
     """RENEW_ASSERT: every DHCP frame (both directions) that carries the client's own MAC becomes a dhcp_msg event: the client's own lease evidence"""
     while True:
         try:
-            sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800))
-            sock.bind((ifname, 0x0800))
+            ETH_P_ALL = 0x0003   # outgoing frames (the REQUEST) reach only ETH_P_ALL packet sockets; a socket bound to ETH_P_IP sees the ACK but never the REQUEST
+            sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
+            sock.bind((ifname, ETH_P_ALL))
             mac = sock.getsockname()[4][:6]
             while True:
                 f = sock.recv(2048)

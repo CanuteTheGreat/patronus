@@ -134,10 +134,16 @@ phase(){ local o i; [[ $(vm_state $1) = running ]] || { echo "?"; return; }
 owner_now(){ local pa pb; pa=$(phase a); pb=$(phase b); if [[ $pa = owner && $pb = owner ]]; then echo both; elif [[ $pa = owner ]]; then echo a; elif [[ $pb = owner ]]; then echo b; else echo none; fi; }
 ha_op(){ case $1 in
    handoff) local o t out; o=$(owner_now); [[ $o = a || $o = b ]] || { echo "no single owner ($o)"; return 1; }
+     if [[ $HA_MODE = v2 ]]; then   # HA v2 is nopreempt: maintenance mode (priority 1) does not move the owner (seen in the lab, Dec 31). The planned switch of v2 is the graceful stop
+       # of the owner's keepalived (priority-0 advert) and gate, exactly what ci/ha-v2/series.sh `planned` does (SIGTERM of both)
+       msh $o 'rc-service keepalived stop >/dev/null 2>&1 & rc-service patronus-ha-gate stop >/dev/null 2>&1 & wait; true'
+       for t in $(seq 1 60); do [[ $(owner_now) != "$o" && $(owner_now) != none ]] && break; sleep 1; done; echo "owner=$(owner_now) (was $o)"; return 0; fi
      # the planned hand-off of the product: maintenance mode of the owner (docs/HA-MAINTENANCE.md)
      for t in $(seq 1 15); do out=$(msh $o 'patronus ha-sync maintenance on' 2>&1) && break; grep -q "maintenance refused" <<<"$out" || { echo "$out"; return 1; }; sleep 2; done
      for t in $(seq 1 60); do [[ $(owner_now) != "$o" && $(owner_now) != none ]] && break; sleep 1; done; echo "owner=$(owner_now) (was $o)";;
-   handback) local x t out; for x in a b; do for t in $(seq 1 10); do out=$(msh $x 'patronus ha-sync maintenance off' 2>&1) && break; grep -q "maintenance refused" <<<"$out" || break; sleep 2; done; done; sleep 2; echo "owner=$(owner_now)";;
+   handback) local x t out
+     if [[ $HA_MODE = v2 ]]; then for x in a b; do msh $x 'rc-service patronus-ha-gate start >/dev/null 2>&1; rc-service keepalived start >/dev/null 2>&1; true'; done; sleep 4; echo "owner=$(owner_now)"; return 0; fi
+     for x in a b; do for t in $(seq 1 10); do out=$(msh $x 'patronus ha-sync maintenance off' 2>&1) && break; grep -q "maintenance refused" <<<"$out" || break; sleep 2; done; done; sleep 2; echo "owner=$(owner_now)";;
    enable) ha_enable;;
    *) echo "ha: handoff|handback|enable"; return 2;;
   esac; }

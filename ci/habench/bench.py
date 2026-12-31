@@ -120,8 +120,10 @@ class Bench:
         """opt-in (--assert-renew): ask every supporting client for ONE renewal `delay` s from now (SIGUSR2 to its probe); returns the timer"""
         def go():
             for n in self.names:
-                if self.renew_ok.get(n):
-                    self.lab.run('client', 'exec', n, 'sh', '-c', "pkill -USR2 -f '[p]robe.py --name %s '" % n)
+                if self.renew_ok.get(n):   # by PID (the probe's own start event): the shared hosts' pkill guard refuses patterns without the run's name
+                    pid = next((e['pid'] for e in reversed(self.events(n)) if e.get('ev') == 'start' and 'pid' in e), None)
+                    if pid:
+                        self.lab.run('client', 'exec', n, 'kill', '-USR2', pid)
             self.renew_fired = now()
         t = threading.Timer(delay, go)
         t.start()
@@ -360,8 +362,12 @@ class Bench:
             timer.join()
             self.wait_renew_try(t0)
         events = {n: self.events(n) for n in self.names}
+        renew_restarted = []
         if self.assert_renew:
             renewal = {n: J.renewal_check(events[n], t0, t1 + 1, bool(self.renew_ok.get(n))) for n in self.names}
+            # a REQUEST that got no answer leaves networkd in RENEWING (it retries after about half the time to T2): `networkctl renew` then returns 0 and sends nothing,
+            # so every later fault of the run would fail the same way. Toggle that client's network like a person would, and say so.
+            renew_restarted = [n for n, r in renewal.items() if r['status'] == 'fail']
         per_client = {n: J.client_summary(events[n], t0 - 1, t1 + 1) for n in self.names}
         owner = J.owner_analysis(J.load_owner(os.path.join(self.out, 'owner', 'owner.log')), t0 - 1, t1 + 1)
         ident = J.identity_change(pre, post) + [dict(x, when='during') for x in J.identity_change(pre, mid_views)]
@@ -383,6 +389,11 @@ class Bench:
                'void': void, 'void_reason': void_why, 'load': load_n}
         if renewal is not None:   # only a run that was asked carries the key: results of ordinary runs keep their exact shape
             rec['renewal'] = renewal
+            rec['renewal_clients_restarted'] = renew_restarted
+            for n in renew_restarted:
+                self.lab.run('client', 'restart', n, timeout=90)
+            if renew_restarted:
+                time.sleep(20)
         if pause_rule and not void:
             rule = J.pause_steal_rule(rec, conn_steal=pause_rule)
             rec['pause_rule'] = rule
