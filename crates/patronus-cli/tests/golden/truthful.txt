@@ -48,13 +48,26 @@ daemon	removed
 deploy	change
 dhcp leases	read
 dhcp pool add	change
+dhcp pool edit	change
 dhcp pool delete	change
 dhcp pool list	read
 dhcp settings set	change
 dhcp settings show	read
 dhcp static add	change
+dhcp static edit	change
 dhcp static delete	change
 dhcp static list	read
+dhcp v6 add	change
+dhcp v6 delete	change
+dhcp v6 edit	change
+dhcp v6 list	read
+dhcp ra add	change
+dhcp ra delete	change
+dhcp ra edit	change
+dhcp ra list	read
+dhcp relay add	change
+dhcp relay delete	change
+dhcp relay list	read
 doctor	read
 edge run	service
 edge status	read
@@ -76,6 +89,7 @@ gateway add	change
 gateway default set	change
 gateway default show	read
 gateway delete	change
+gateway edit	change
 gateway list	read
 gitops sync	change
 gitops watch	service
@@ -189,6 +203,11 @@ relay show	read
 relay status	read
 route add	change
 route delete	change
+route edit	change
+route group add	change
+route group delete	change
+route group edit	change
+route group list	read
 route list	read
 services	read
 site create	removed
