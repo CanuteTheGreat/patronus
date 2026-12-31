@@ -982,6 +982,11 @@ async fn save_status(store: &ConfigStore, s: &Status) -> Result<()> {
 /// Ask for a download at the next apply (`None` = every list).
 pub async fn request_refresh(store: &ConfigStore, id: Option<i64>) -> Result<()> {
     let lists = list_lists(store).await?;
+    if let Some(i) = id {
+        if !lists.iter().any(|l| l.id == i) {
+            return Err(invalid(format!("request: block list {i} not found")));
+        }
+    }
     let st = statuses(store).await?;
     for l in lists.iter().filter(|l| id.is_none_or(|i| i == l.id)) {
         let mut s = st.get(&l.id).cloned().unwrap_or(Status {

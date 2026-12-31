@@ -259,8 +259,13 @@ async fn filter(ops: &LanOps, action: FilterCommands) -> anyhow::Result<String> 
             }
         },
         FilterCommands::Refresh { id } => {
-            let r = ops.dns_filter_refresh(id).await?;
-            let mut out = String::from("refreshed: the block lists were downloaded and applied\n");
+            let r = ops
+                .dns_filter_refresh(id)
+                .await
+                .map_err(|e| unknown_id(e, "block list", "dns filter show"))?;
+            let mut out = String::from(
+                "refresh asked for: the block lists are downloaded now and the DNS server re-applied\n",
+            );
             for l in r {
                 outln!(out, "  {l}");
             }
