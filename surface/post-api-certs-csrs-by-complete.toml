@@ -1,8 +1,7 @@
 feature = "post-api-certs-csrs-by-complete"
-text = ""
+text = "Store the certificate made from your request"
 api = ["POST /api/certs/csrs/:id/complete"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert csr complete"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

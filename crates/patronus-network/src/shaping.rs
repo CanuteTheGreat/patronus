@@ -96,7 +96,13 @@ pub async fn save(store: &ConfigStore, id: Option<i64>, i: &ShaperInput) -> Resu
     }
     let mode = match (i.mode.as_deref(), &cur) {
         (Some(m), _) if MODES.contains(&m) => m.to_string(),
-        (Some(m), _) => return Err(invalid(format!("mode {m:?}: {}", MODES.join(", ")))),
+        (Some(m), _) => {
+            let (last, rest) = MODES.split_last().expect("modes");
+            return Err(invalid(format!(
+                "mode {m:?}: {} or {last}",
+                rest.join(", ")
+            )));
+        }
         (None, Some(c)) => c.mode.clone(),
         (None, None) => {
             return Err(invalid(

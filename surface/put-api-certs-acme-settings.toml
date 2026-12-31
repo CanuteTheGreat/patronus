@@ -1,8 +1,7 @@
 feature = "put-api-certs-acme-settings"
-text = ""
+text = "Change the public authority settings"
 api = ["PUT /api/certs/acme/settings"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert acme settings set"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

@@ -1,8 +1,7 @@
 feature = "post-api-certs-acme-providers"
-text = ""
+text = "Add or change a DNS provider"
 api = ["POST /api/certs/acme/providers"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert acme provider set"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

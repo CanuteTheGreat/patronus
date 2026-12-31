@@ -801,6 +801,44 @@ pub struct CsrRow {
     pub cert_id: Option<i64>,
 }
 
+/// Warning days and the CRL base URL (the "Settings" of the certificate page and `patronus cert settings`).
+/// Unset fields keep their value.
+pub async fn save_settings(
+    store: &ConfigStore,
+    warn_days: Option<i64>,
+    crl_base_url: Option<&str>,
+) -> Result<()> {
+    if let Some(d) = warn_days {
+        if !(1..=365).contains(&d) {
+            return Err(invalid("warn_days: 1 to 365"));
+        }
+    }
+    let url = match crl_base_url {
+        Some(u) => {
+            let u = u.trim().trim_end_matches('/').to_string();
+            if !u.is_empty()
+                && (!(u.starts_with("http://") || u.starts_with("https://"))
+                    || u.contains([' ', '"', '\n']))
+            {
+                return Err(invalid(
+                    "crl_base_url: an http(s) URL such as https://router.example.com",
+                ));
+            }
+            Some(u)
+        }
+        None => None,
+    };
+    if let Some(d) = warn_days {
+        store
+            .save_system_config(K_WARN_DAYS, &d.to_string())
+            .await?;
+    }
+    if let Some(u) = url {
+        store.save_system_config(K_CRL_BASE, &u).await?;
+    }
+    Ok(())
+}
+
 pub async fn warn_days(store: &ConfigStore) -> i64 {
     store
         .load_system_config(K_WARN_DAYS)

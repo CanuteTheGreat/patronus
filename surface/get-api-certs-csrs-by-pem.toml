@@ -1,8 +1,7 @@
 feature = "get-api-certs-csrs-by-pem"
-text = ""
+text = "Print a stored certificate request"
 api = ["GET /api/certs/csrs/:id/pem"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert csr pem"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

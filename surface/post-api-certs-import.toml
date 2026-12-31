@@ -1,8 +1,7 @@
 feature = "post-api-certs-import"
-text = ""
+text = "Add a certificate and key you already have"
 api = ["POST /api/certs/import"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert import"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

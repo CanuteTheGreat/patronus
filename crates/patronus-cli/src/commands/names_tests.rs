@@ -513,3 +513,197 @@ async fn qos_add_set_delete() {
         .to_string()
         .contains("patronus qos list"));
 }
+
+#[cfg(feature = "certs")]
+mod certs {
+    use crate::areas::cert::{
+        AcmeCommands, AcmeSettingsCommands, CertCommands, CsrCommands, SignArgs,
+    };
+    use patronus_network::{acme, certmgr};
+
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    fn have_openssl() -> bool {
+        std::process::Command::new("openssl")
+            .arg("version")
+            .output()
+            .is_ok()
+    }
+
+    async fn run(db: &std::path::Path, c: CertCommands) -> anyhow::Result<()> {
+        crate::commands::cert::run(c, Some(db.to_path_buf())).await
+    }
+
+    #[tokio::test]
+    async fn cert_settings_and_acme_settings_change_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("store.db");
+        run(
+            &db,
+            CertCommands::Settings {
+                warn_days: Some(21),
+                crl_base_url: Some("https://r.example.com/".into()),
+            },
+        )
+        .await
+        .unwrap();
+        let store = crate::commands::apply::open_store(Some(&db)).await.unwrap();
+        assert_eq!(certmgr::warn_days(&store).await, 21);
+        assert_eq!(certmgr::crl_base(&store).await, "https://r.example.com");
+        assert!(run(
+            &db,
+            CertCommands::Settings {
+                warn_days: Some(0),
+                crl_base_url: None
+            }
+        )
+        .await
+        .is_err());
+        assert!(run(
+            &db,
+            CertCommands::Settings {
+                warn_days: None,
+                crl_base_url: Some("ftp://x".into())
+            }
+        )
+        .await
+        .is_err());
+        assert_eq!(certmgr::warn_days(&store).await, 21);
+        run(
+            &db,
+            CertCommands::Acme {
+                action: AcmeCommands::Settings {
+                    action: AcmeSettingsCommands::Set {
+                        directory: None,
+                        email: Some("admin@example.com".into()),
+                        ca_file: None,
+                        renew_days: Some(20),
+                        dns_wait_secs: None,
+                        dns_check_server: None,
+                        eab_kid: None,
+                        eab_hmac_file: None,
+                    },
+                },
+            },
+        )
+        .await
+        .unwrap();
+        let s = acme::settings(&store).await.unwrap();
+        assert_eq!((s.email.as_str(), s.renew_days), ("admin@example.com", 20));
+        let bad = run(
+            &db,
+            CertCommands::Acme {
+                action: AcmeCommands::Settings {
+                    action: AcmeSettingsCommands::Set {
+                        directory: None,
+                        email: Some("not an address".into()),
+                        ca_file: None,
+                        renew_days: None,
+                        dns_wait_secs: None,
+                        dns_check_server: None,
+                        eab_kid: None,
+                        eab_hmac_file: None,
+                    },
+                },
+            },
+        )
+        .await;
+        assert!(bad.is_err());
+        assert_eq!(
+            acme::settings(&store).await.unwrap().email,
+            "admin@example.com"
+        );
+    }
+
+    #[tokio::test]
+    async fn csr_create_sign_complete_with_an_own_authority() {
+        if !have_openssl() {
+            eprintln!("SKIP: no openssl");
+            return;
+        }
+        let _g = LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("PATRONUS_PKI_DIR", dir.path().join("pki"));
+        let db = dir.path().join("store.db");
+        run(
+            &db,
+            CertCommands::CaCreate {
+                name: "home".into(),
+                kind: "root".into(),
+                parent: None,
+                key_type: None,
+                days: Some(30),
+            },
+        )
+        .await
+        .unwrap();
+        run(
+            &db,
+            CertCommands::Csr {
+                action: CsrCommands::Create {
+                    name: "web".into(),
+                    cn: Some("router.lan".into()),
+                    san: vec!["router.lan".into()],
+                    usage: "server".into(),
+                    key_type: None,
+                    org: None,
+                },
+            },
+        )
+        .await
+        .unwrap();
+        let store = crate::commands::apply::open_store(Some(&db)).await.unwrap();
+        assert!(certmgr::csr_pem(&store, "web")
+            .await
+            .unwrap()
+            .contains("CERTIFICATE REQUEST"));
+        let sign = |name: &str| SignArgs {
+            ca: "home".into(),
+            name: Some(name.into()),
+            usage: "server".into(),
+            days: Some(10),
+            san: vec![],
+        };
+        run(
+            &db,
+            CertCommands::Csr {
+                action: CsrCommands::Sign {
+                    id: "web".into(),
+                    args: sign("web-cert"),
+                },
+            },
+        )
+        .await
+        .unwrap();
+        let certs = certmgr::list_certs(&store).await.unwrap();
+        assert!(certs
+            .iter()
+            .any(|c| c.name == "web-cert" && c.ca_name.as_deref() == Some("home")));
+        // an unknown authority or request fails and adds nothing
+        let n = certs.len();
+        assert!(run(
+            &db,
+            CertCommands::Csr {
+                action: CsrCommands::Sign {
+                    id: "web".into(),
+                    args: SignArgs {
+                        ca: "nope".into(),
+                        ..sign("x")
+                    }
+                }
+            }
+        )
+        .await
+        .is_err());
+        assert!(run(
+            &db,
+            CertCommands::Csr {
+                action: CsrCommands::Pem { id: "nope".into() }
+            }
+        )
+        .await
+        .is_err());
+        assert_eq!(certmgr::list_certs(&store).await.unwrap().len(), n);
+        std::env::remove_var("PATRONUS_PKI_DIR");
+    }
+}
