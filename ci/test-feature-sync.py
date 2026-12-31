@@ -175,18 +175,18 @@ def main():
 
         # 9..11 the defaults of the page forms are compared with the defaults of the commands
         d = fresh("9")
-        edit(d, "crates/patronus-web/templates/dhcp.html", lambda s: s.replace('name="lease_time" type="number" value="86400"', 'name="lease_time" type="number" value="7200"'))
-        case("9 a form default that differs from the command's is red", d, True, contains="--lease-time")
+        edit(d, "crates/patronus-web/templates/firewall.html", lambda s: s.replace('<option value="input" selected>', '<option value="input">', 1).replace('<option value="forward">', '<option value="forward" selected>', 1))
+        case("9 a form default that differs from the command's is red", d, True, contains="--chain")
 
         d = fresh("10")
-        edit(d, SURF, lambda s: s.replace("[default: 86400]", "[default: 3600]", 1))
-        case("10 a command default changed alone is red", d, True, contains="3600")
+        edit(d, SURF, lambda s: s.replace("(output)\n          \n          [default: input]", "(output)\n          \n          [default: forward]", 1))
+        case("10 a command default changed alone is red", d, True, contains="--chain")
 
         d = fresh("11")
-        edit(d, "crates/patronus-web/templates/dhcp.html", lambda s: s.replace('name="lease_time" type="number" value="86400"', 'name="lease_time" type="number" value="86400" data-x="1"'))
+        edit(d, "crates/patronus-web/templates/firewall.html", lambda s: s.replace('<select name="chain" onchange', '<select name="chain" data-x="1" onchange', 1))
         case("11a a form edit that keeps the defaults stays green", d, False)
         f = d / "surface/DEFAULTS"
-        f.write_text("\n".join(l for l in f.read_text().splitlines() if "--lease-time" not in l) + "\n")
+        f.write_text("\n".join(l for l in f.read_text().splitlines() if "--chain" not in l) + "\n")
         case("11b a default missing from the list surface/DEFAULTS is a note, not red (branches that add defaults merge green)", d, False)
 
     print("FAILED: " + ", ".join(failures) if failures else "all cases behave")
