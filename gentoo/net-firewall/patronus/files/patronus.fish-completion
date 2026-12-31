@@ -36,8 +36,12 @@ complete -c patronus -n '__fish_use_subcommand' -a 'captive-portal' -d 'Run the 
 complete -c patronus -n '__fish_use_subcommand' -a 'status' -d 'Show which services are running'
 complete -c patronus -n '__fish_use_subcommand' -a 'metrics' -d 'Show traffic, link health and speed of interfaces'
 complete -c patronus -n '__fish_use_subcommand' -a 'dhcp' -d 'Hand out addresses to the devices on your networks'
+complete -c patronus -n '__fish_use_subcommand' -a 'dns' -d 'Answer names for your networks and block unwanted ones'
 complete -c patronus -n '__fish_use_subcommand' -a 'route' -d 'Send traffic for other networks through a gateway'
+complete -c patronus -n '__fish_use_subcommand' -a 'ddns' -d 'Keep a public name pointing at this router'
 complete -c patronus -n '__fish_use_subcommand' -a 'gateway' -d 'Choose the routers that lead to other networks'
+complete -c patronus -n '__fish_use_subcommand' -a 'ntp' -d 'Set where this router gets the time and who it serves'
+complete -c patronus -n '__fish_use_subcommand' -a 'qos' -d 'Shape traffic so a busy line stays responsive'
 complete -c patronus -n '__fish_use_subcommand' -a 'segmentation' -d 'Keep groups of devices apart on your networks'
 complete -c patronus -n '__fish_use_subcommand' -l config
 complete -c patronus -n '__fish_use_subcommand' -s c
@@ -2106,6 +2110,182 @@ complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subco
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from leases' -l db
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from leases' -l help
 complete -c patronus -n '__fish_seen_subcommand_from dhcp; and __fish_seen_subcommand_from leases' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns' -a 'show' -d 'Show the DNS settings, your own names and blocked names'
+complete -c patronus -n '__fish_seen_subcommand_from dns' -a 'set' -d 'Change the DNS settings'
+complete -c patronus -n '__fish_seen_subcommand_from dns' -a 'host' -d 'Answer names with an address of your own'
+complete -c patronus -n '__fish_seen_subcommand_from dns' -a 'domain' -d 'Send a domain to another DNS server'
+complete -c patronus -n '__fish_seen_subcommand_from dns' -a 'block' -d 'Never answer chosen names'
+complete -c patronus -n '__fish_seen_subcommand_from dns' -a 'filter' -d 'Block names with ready-made lists'
+complete -c patronus -n '__fish_seen_subcommand_from dns' -a 'policy' -d 'Choose which block lists apply to which devices'
+complete -c patronus -n '__fish_seen_subcommand_from dns' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from show' -l output
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from show' -s o
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l mode
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l upstreams
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l dnssec
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l upstream-tls
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l upstream-tls-name
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l interfaces
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l local-domain
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l cache-size
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l log-queries
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l block-mode
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l blocklist-urls
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l rebind-protection
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l rebind-exceptions
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host' -a 'add' -d 'Answer a name with an address of your own'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host' -a 'delete' -d 'Stop answering a name of your own'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host; and __fish_seen_subcommand_from add' -l hostname
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host; and __fish_seen_subcommand_from add' -l domain
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host; and __fish_seen_subcommand_from add' -l address
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from host; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from domain' -a 'add' -d 'Send the questions for a domain to another server'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from domain' -a 'delete' -d 'Stop sending a domain to another server'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from domain' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from domain' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from domain' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from domain; and __fish_seen_subcommand_from add' -l server
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from domain; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from domain; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from domain; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from domain; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from domain; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from domain; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from domain; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from block' -a 'add' -d 'Never answer a name'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from block' -a 'delete' -d 'Answer a blocked name again'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from block' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from block' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from block' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from block; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from block; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from block; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from block; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from block; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from block; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from block; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter' -a 'show' -d 'Show the block lists, allow list and blocked counts'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter' -a 'list' -d 'Subscribe to or change block lists'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter' -a 'allow' -d 'Names that are never blocked'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter' -a 'refresh' -d 'Download the block lists now'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter' -a 'settings' -d 'Set how often block lists are downloaded'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter' -a 'log' -d 'Look at the questions that were blocked'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from show' -l output
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from show' -s o
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list' -a 'add' -d 'Subscribe to a block list'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list' -a 'set' -d 'Change a block list'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list' -a 'delete' -d 'Unsubscribe from a block list'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from add' -l catalog
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from add' -l name
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from add' -l url
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from add' -l format
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from add' -l subdomains
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from add' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from add' -l action
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from add' -l key-file
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from set' -l name
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from set' -l url
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from set' -l format
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from set' -l subdomains
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from set' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from set' -l action
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from set' -l key-file
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from list; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from allow' -a 'add' -d 'Never block a name'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from allow' -a 'delete' -d 'Block a name by the lists again'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from allow' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from allow' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from allow' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from allow; and __fish_seen_subcommand_from add' -l kind
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from allow; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from allow; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from allow; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from allow; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from allow; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from allow; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from allow; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from refresh' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from refresh' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from refresh' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from settings' -l refresh-hours
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from settings' -l max-domains
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from settings' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from settings' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from settings' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log' -a 'show' -d 'Show the recent questions and what happened to them'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log' -a 'clear' -d 'Delete the recorded questions'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log; and __fish_seen_subcommand_from show' -l search
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log; and __fish_seen_subcommand_from show' -l blocked
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log; and __fish_seen_subcommand_from show' -l client
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log; and __fish_seen_subcommand_from show' -l limit
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log; and __fish_seen_subcommand_from show' -l output
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log; and __fish_seen_subcommand_from show' -s o
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log; and __fish_seen_subcommand_from clear' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log; and __fish_seen_subcommand_from clear' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from filter; and __fish_seen_subcommand_from log; and __fish_seen_subcommand_from clear' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy' -a 'show' -d 'Show the policies and the device each one answers'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy' -a 'test' -d 'Ask what a name resolves to for a device'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy' -a 'default' -d 'Choose the policy of devices that have none'
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from show' -l output
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from show' -s o
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from test' -l device
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from test' -l ip
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from test' -l policy
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from test' -l type
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from test' -l output
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from test' -s o
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from test' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from test' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from test' -s h
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from default' -l db
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from default' -l help
+complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from default' -s h
 complete -c patronus -n '__fish_seen_subcommand_from route' -a 'list' -d 'List the static routes'
 complete -c patronus -n '__fish_seen_subcommand_from route' -a 'add' -d 'Add a static route'
 complete -c patronus -n '__fish_seen_subcommand_from route' -a 'edit' -d 'Change a static route'
@@ -2167,6 +2347,51 @@ complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subc
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ddns' -a 'list' -d 'List the dynamic DNS entries and their last result'
+complete -c patronus -n '__fish_seen_subcommand_from ddns' -a 'add' -d 'Keep a public name up to date with this address'
+complete -c patronus -n '__fish_seen_subcommand_from ddns' -a 'set' -d 'Change a dynamic DNS entry'
+complete -c patronus -n '__fish_seen_subcommand_from ddns' -a 'delete' -d 'Delete a dynamic DNS entry'
+complete -c patronus -n '__fish_seen_subcommand_from ddns' -a 'update' -d 'Send the current address to every provider now'
+complete -c patronus -n '__fish_seen_subcommand_from ddns' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ddns' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ddns' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from add' -l provider
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from add' -l hostname
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from add' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from add' -l username
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from add' -l server
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from add' -l family
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from add' -l disabled
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from add' -l password-file
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from add' -l password-stdin
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from set' -l provider
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from set' -l hostname
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from set' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from set' -l username
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from set' -l server
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from set' -l family
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from set' -l description
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from set' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from set' -l password-file
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from set' -l password-stdin
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from update' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from update' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ddns; and __fish_seen_subcommand_from update' -s h
 complete -c patronus -n '__fish_seen_subcommand_from gateway' -a 'list' -d 'List the gateways with their state'
 complete -c patronus -n '__fish_seen_subcommand_from gateway' -a 'add' -d 'Add a gateway'
 complete -c patronus -n '__fish_seen_subcommand_from gateway' -a 'edit' -d 'Change a gateway'
@@ -2234,6 +2459,63 @@ complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_su
 complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from default; and __fish_seen_subcommand_from set' -l db
 complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from default; and __fish_seen_subcommand_from set' -l help
 complete -c patronus -n '__fish_seen_subcommand_from gateway; and __fish_seen_subcommand_from default; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ntp' -a 'show' -d 'Show the time settings and whether the service runs'
+complete -c patronus -n '__fish_seen_subcommand_from ntp' -a 'set' -d 'Change the time settings'
+complete -c patronus -n '__fish_seen_subcommand_from ntp' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ntp' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ntp' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from show' -l output
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from show' -s o
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l servers
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l interfaces
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l access-mode
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l allow
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l deny
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l ratelimit
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l gps-enabled
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l gps-device
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l gps-baud
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l gps-pps-device
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l gps-offset
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l gps-prefer
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ntp; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from qos' -a 'list' -d 'List the shapers and whether they are active'
+complete -c patronus -n '__fish_seen_subcommand_from qos' -a 'add' -d 'Shape the traffic leaving a network'
+complete -c patronus -n '__fish_seen_subcommand_from qos' -a 'set' -d 'Change a shaper'
+complete -c patronus -n '__fish_seen_subcommand_from qos' -a 'delete' -d 'Delete a shaper'
+complete -c patronus -n '__fish_seen_subcommand_from qos' -l db
+complete -c patronus -n '__fish_seen_subcommand_from qos' -l help
+complete -c patronus -n '__fish_seen_subcommand_from qos' -s h
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from add' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from add' -l mode
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from add' -l rate-kbit
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from add' -l disabled
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from set' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from set' -l mode
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from set' -l rate-kbit
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from set' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from set' -l description
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from qos; and __fish_seen_subcommand_from delete' -s h
 complete -c patronus -n '__fish_seen_subcommand_from segmentation' -a 'show' -d 'Show groups, devices, links, services and what is enforced'
 complete -c patronus -n '__fish_seen_subcommand_from segmentation' -a 'preview' -d 'Show the firewall rules without loading them'
 complete -c patronus -n '__fish_seen_subcommand_from segmentation' -a 'segment' -d 'Switch isolation on or off for one network'
