@@ -108,7 +108,20 @@ owner_count() {
 }
 # keepalived 2.3.4 (the CI image) enters FAULT for good when it starts while the only link-local is still tentative
 ll_ready() { local o; o=$(N "$1" ip -6 addr show dev $BASE scope link 2>/dev/null) || return 1; [[ -n $o && $o != *tentative* ]]; }
-start_member() { wait_for 10 ll_ready "$1" || fail "$1: no usable link-local on $BASE (DAD did not finish)"; PATRONUS_HA_STATE="$work/state-$1" N "$1" keepalived -n -l -P -f "$work/ka-$1.conf" -p "$work/ka-$1.pid" -r "$work/ka-$1.vrrp" -b "$work/ka-$1.bfd" -c "$work/ka-$1.chk" >"$work/ka-$1.log" 2>&1 & }
+# The two members are two machines in real life; here they share one /run. The notify script serialises on /run/patronus/ha-notify.lock and a run
+# whose start time is older than the last applied one does nothing ("superseded"): with a shared file the standby's BACKUP notify (started a
+# few ms later than the new owner's MASTER one, the other way round in about one hand-over in three on a busy box) superseded the MASTER run, the
+# guard's `master` set stayed empty and the new owner dropped everything for the rest of the trial (CI: "silent for 42.8 s", passes on rerun).
+# Each member's keepalived (and so its notify runs) gets its own /run/patronus and /run/patronus-ha in a private mount namespace.
+member_run() { # MEMBER CMD...
+    local m=$1 rp="${work:?}/rp-$1"
+    shift
+    mkdir -p "$rp/patronus" "$rp/ha"
+    chmod 755 "$rp" "$rp/patronus" "$rp/ha"
+    chown $SVC_UID:$SVC_UID "$rp/patronus"
+    N "$m" unshare --mount bash -c 'mount --make-rprivate / && mount --bind "$1" /run/patronus && mount --bind "$2" /run/patronus-ha && shift 2 && exec "$@"' _ "$rp/patronus" "$rp/ha" "$@"
+}
+start_member() { wait_for 10 ll_ready "$1" || fail "$1: no usable link-local on $BASE (DAD did not finish)"; PATRONUS_HA_STATE="$work/state-$1" member_run "$1" keepalived -n -l -P -f "$work/ka-$1.conf" -p "$work/ka-$1.pid" -r "$work/ka-$1.vrrp" -b "$work/ka-$1.bfd" -c "$work/ka-$1.chk" >"$work/ka-$1.log" 2>&1 & }
 start_radvd() {
     wait_for 10 has_link "$1" hav6_$VRID || fail "$1: no hav6_$VRID"
     N "$1" radvd -n -u root -C "$work/radvd-$1.conf" -p "$work/radvd-$1.pid" >"$work/radvd-$1.log" 2>&1 &
