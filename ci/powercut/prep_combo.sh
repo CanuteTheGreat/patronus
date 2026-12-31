@@ -16,7 +16,7 @@ rm -rf $O/run; mkdir -p $O/run
 python3 $P/pcvm.py up $O/run $O/base0.raw $O/OVMF_VARS.fd $O/test_key
 for i in $(seq 1 120); do ssh $K -o ConnectTimeout=5 $G true 2>/dev/null && break; sleep 5; done
 sleep 30
-# the sync of the Gentoo tree goes to a public mirror and fails now and then (run 70226: rc=1 after 10 min, a half tree, "profile is invalid"):
+# (run 70226, 70435) the sync of the Gentoo tree goes to a public mirror and fails now and then (run 70226: rc=1 after 10 min, a half tree, "profile is invalid"):
 # up to 4 tries (rsync continues where the last one stopped); a tree that still does not sync is a failure with the log, not a silent go-on
 sync_ok=0
 for t in 1 2 3 4; do
