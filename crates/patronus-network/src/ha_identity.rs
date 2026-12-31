@@ -349,6 +349,9 @@ pub fn parse_conf(text: &str) -> Option<(String, u8)> {
 /// How long a member that takes the role waits for the peer's table after its bulk request: this many polls of 50 ms (400 ms), or less
 /// as soon as the peer's datagrams have arrived and stopped.
 pub const CT_RESYNC_POLLS: u32 = 8;
+/// A thawed owner (`rxlower`) waits much longer for the answer of the live peer (bench: the answer of a conntrackd that had just
+/// been frozen for 90 s came after the 0.4 s of a takeover, the old cache was committed and the flows of the peer were lost).
+pub const CT_RESYNC_POLLS_THAW: u32 = 60;
 
 /// The notify script keepalived runs (`SCRIPT STATE`). Small on purpose: no service start, no applier, no reload.
 pub fn render_notify(p: &Params) -> String {
@@ -371,17 +374,17 @@ pub fn render_notify(p: &Params) -> String {
 ctrecv() {{ $CTB -C $CTC -s network 2>/dev/null | sed -n 's/.*[^0-9]\\([0-9][0-9]*\\) Pckts recv.*/\\1/p' | head -1; }}\n\
 GATEC=${{PATRONUS_HA_GATE_CTL:-{GATE_CTL}}}\nctready() {{ [ -d \"$GATEC\" ] && printf '1\\n' > \"$GATEC/table-ready.tmp\" 2>/dev/null && mv \"$GATEC/table-ready.tmp\" \"$GATEC/table-ready\" 2>/dev/null; return 0; }}\nctresync() {{\n  [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null || {{ ctready; return 0; }}\n\
   CT0=$(ctrecv)\n  $CTB -C $CTC -n >/dev/null 2>&1\n\
-  CTP=$CT0; CTN=0\n  while [ $CTN -lt {polls} ]; do\n    sleep 0.05; CTN=$((CTN+1)); CTC1=$(ctrecv)\n\
+  CTP=$CT0; CTN=0\n  CTMAX=${{PATRONUS_HA_CT_POLLS:-$2}}\n  while [ $CTN -lt $CTMAX ]; do\n    sleep 0.05; CTN=$((CTN+1)); CTC1=$(ctrecv)\n\
     if [ \"$CTC1\" != \"$CT0\" ] && [ \"$CTC1\" = \"$CTP\" ]; then break; fi\n    CTP=$CTC1\n  done\n\
+  if [ \"$1\" = rxlower ] && [ \"$CTC1\" = \"$CT0\" ]; then\n    printf '%s %s conntrack resync polls=%s recv=%s>%s NO-ANSWER table kept\\n' \"$(date +%s.%N)\" \"$1\" \"$CTN\" \"$CT0\" \"$CTC1\" >> /run/patronus/ha-ct-resync.log 2>/dev/null\n    ctready; return 0\n  fi\n\
   LP=${{PATRONUS_HA_TCP_LOOSE:-/proc/sys/net/netfilter/nf_conntrack_tcp_loose}}\n  LOOSE=$(cat $LP 2>/dev/null)\n  [ -n \"$LOOSE\" ] && echo 0 > $LP 2>/dev/null\n\
   $CTB -C $CTC -F >/dev/null 2>&1; $CTB -C $CTC -c\n\
   [ -n \"$LOOSE\" ] && echo \"$LOOSE\" > $LP 2>/dev/null\n\
   ctready\n\
   printf '%s %s conntrack resync polls=%s recv=%s>%s\\n' \"$(date +%s.%N)\" \"$1\" \"$CTN\" \"$CT0\" \"$CTC1\" >> /run/patronus/ha-ct-resync.log 2>/dev/null\n\
-  $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B\n}}\n",
-        polls = CT_RESYNC_POLLS
+  $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B\n}}\n"
     ));
-    o.push_str("if [ \"$STATE\" = rxlower ]; then\n  exec 8>/run/patronus/ha-rxlower.lock; flock 8 2>/dev/null\n  NOW=$(date +%s); LAST=$(cat /run/patronus/ha-rxlower.ts 2>/dev/null)\n  if [ -z \"$LAST\" ] || [ $((NOW-LAST)) -ge 30 ] 2>/dev/null; then echo \"$NOW\" > /run/patronus/ha-rxlower.ts; ctresync rxlower; else ctready; fi\n  exit 0\nfi\n");
+    o.push_str(&"if [ \"$STATE\" = rxlower ]; then\n  exec 8>/run/patronus/ha-rxlower.lock; flock 8 2>/dev/null\n  NOW=$(date +%s); LAST=$(cat /run/patronus/ha-rxlower.ts 2>/dev/null)\n  if [ -z \"$LAST\" ] || [ $((NOW-LAST)) -ge 30 ] 2>/dev/null; then echo \"$NOW\" > /run/patronus/ha-rxlower.ts; ctresync rxlower @POLLS@; else ctready; fi\n  exit 0\nfi\n".replace("@POLLS@", &CT_RESYNC_POLLS_THAW.to_string()));
     // keepalived forks one notify per instance of the sync group, within milliseconds of each other (master, then backup): the slower
     // one (master moves the MAC first) used to finish LAST and leave `want=1` on a member that is BACKUP (bench, a returning member
     // opened its gate next to the owner: a 24 s hole). One at a time, and a run that started before the last applied one does nothing.
@@ -411,7 +414,10 @@ GATEC=${{PATRONUS_HA_GATE_CTL:-{GATE_CTL}}}\nctready() {{ [ -d \"$GATEC\" ] && p
     o.push_str("printf '%s %s %s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n");
     // the state file the warm standby reads (ha_standby::v2_is_master): owner-only publishers (DDNS, UPnP) follow it
     o.push_str("U=$(printf '%s' \"$STATE\" | tr a-z A-Z)\nHS=${PATRONUS_HA_STATE:-/run/patronus/ha-state}\nprintf '%s %s\\n' \"$U\" \"$(date +%s)\" > \"$HS.tmp\" 2>/dev/null && mv \"$HS.tmp\" \"$HS\" 2>/dev/null\n");
-    o.push_str("if [ \"$STATE\" = master ] && [ \"$KEPT\" != 1 ]; then ctresync master; fi\n");
+    o.push_str(
+        &"if [ \"$STATE\" = master ] && [ \"$KEPT\" != 1 ]; then ctresync master @POLLS@; fi\n"
+            .replace("@POLLS@", &CT_RESYNC_POLLS.to_string()),
+    );
     // The WAN MAC: the provider binds its lease to ONE MAC, so only the owner carries the shared one. MASTER takes it BEFORE the gate
     // may open (the gate needs a listen and a probe window first); every other state gives it back AFTER the gate was told to close.
     o.push_str(&format!(
@@ -1585,7 +1591,7 @@ mod tests {
             "ask (old table still forwards), then drop and commit back to back"
         );
         // the call for a MASTER comes before the WAN MAC, the gate, the watcher and the guard
-        let call = at("if [ \"$STATE\" = master ] && [ \"$KEPT\" != 1 ]; then ctresync master; fi");
+        let call = at(&format!("if [ \"$STATE\" = master ] && [ \"$KEPT\" != 1 ]; then ctresync master {CT_RESYNC_POLLS}; fi"));
         for later in [
             "patronus ha-identity wan-mac",
             "want.tmp",
@@ -1595,7 +1601,9 @@ mod tests {
             assert!(call < at(later), "the table is committed before: {later}");
         }
         // the wait is bounded and only with state sync configured
-        assert!(n.contains(&format!("-lt {CT_RESYNC_POLLS} ]")));
+        assert!(
+            n.contains("-lt $CTMAX ]") && n.contains(&format!("ctresync master {CT_RESYNC_POLLS}"))
+        );
         assert!(n.contains("[ -x $CTB ] && grep -q '^Sync' $CTC"));
     }
 
@@ -1620,7 +1628,9 @@ mod tests {
         );
         assert!(rx < n.find("ha-state").unwrap());
         assert!(
-            n[rx..].contains("ctresync rxlower; else ctready; fi\n  exit 0"),
+            n[rx..].contains(&format!(
+                "ctresync rxlower {CT_RESYNC_POLLS_THAW}; else ctready; fi\n  exit 0"
+            )),
             "{n}"
         );
         assert!(
@@ -1674,7 +1684,7 @@ mod tests {
         std::fs::set_permissions(&ct, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::create_dir_all(dir.join("gate")).unwrap();
         std::fs::write(dir.join("gate/table-ready"), "0\n").unwrap(); // the gate of a member that came back says: not yet
-        let script = format!("{}\nctresync t\n", &n[a..b]);
+        let script = format!("{}\nctresync t 8\n", &n[a..b]);
         let o = std::process::Command::new("sh")
             .arg("-c")
             .arg(&script)
@@ -1719,6 +1729,63 @@ mod tests {
             "1",
             "after the commit the gate may open (table-ready=1)"
         );
+    }
+
+    /// Fault 17, captured on the gate-hold build (bench run 2 of the first loop, 31.7 s): the thawed owner asked the peer for its table, the
+    /// answer of the just-thawed conntrackd came after the 0.4 s that a takeover waits, a's cache (the flows of BEFORE the pause) was committed
+    /// and its table flushed: the flows that b carried were not in it. A thawed owner whose peer has not answered keeps its table.
+    #[test]
+    fn a_thawed_owner_that_gets_no_answer_does_not_flush_its_table() {
+        let n = render_notify(&params());
+        let a = n.find("CTB=").unwrap();
+        let b = n[a..].find("\n}\n").unwrap() + a + 3;
+        let dir = std::env::temp_dir().join(format!("ha-ctres-mute-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("gate")).unwrap();
+        let log = dir.join("calls");
+        let loose = dir.join("loose");
+        std::fs::write(&loose, "1\n").unwrap();
+        std::fs::write(dir.join("conf"), "Sync {\n}\n").unwrap();
+        std::fs::write(dir.join("gate/table-ready"), "0\n").unwrap();
+        let ct = dir.join("conntrackd");
+        // a peer that never answers: the receive counter stays where it is
+        std::fs::write(
+            &ct,
+            format!(
+                "#!/bin/sh\ncase \"$3$4\" in\n  -snetwork) echo \"  7 Pckts recv\";;\n  *) echo \"$3$4\" >> {l};;\nesac\n",
+                l = log.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ct, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let run = |label: &str| {
+            let _ = std::fs::remove_file(&log);
+            let o = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!("{}\nctresync {label} 3\n", &n[a..b]))
+                .env("PATRONUS_HA_CONNTRACKD", &ct)
+                .env("PATRONUS_HA_CONNTRACKD_CONF", dir.join("conf"))
+                .env("PATRONUS_HA_TCP_LOOSE", &loose)
+                .env("PATRONUS_HA_GATE_CTL", dir.join("gate"))
+                .output();
+            (o, std::fs::read_to_string(&log).unwrap_or_default())
+        };
+        let (o, thawed) = run("rxlower");
+        let (o2, takeover) = run("master");
+        let ready = std::fs::read_to_string(dir.join("gate/table-ready")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        let (Ok(o), Ok(_)) = (o, o2) else { return };
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert!(
+            !thawed.lines().any(|l| l == "-F" || l == "-c"),
+            "no answer of a live peer: the table is neither flushed nor replaced: {thawed}"
+        );
+        assert!(
+            takeover.lines().any(|l| l == "-c"),
+            "a takeover with a dead peer still commits what the external cache holds: {takeover}"
+        );
+        assert_eq!(ready.trim(), "1", "the gate is released either way");
     }
 
     #[test]
