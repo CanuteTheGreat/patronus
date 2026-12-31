@@ -342,6 +342,8 @@ class Bench:
             tgt, err = None, repr(e)
         t_end = now()
         self.capture('thaw', fd)  # right after the injector returned (the pause fault: after the resume)
+        for dt in (3, 10, 25):  # light captures of the stalled flows' tables, the gate and the role files at thaw + dt s
+            threading.Timer(dt, self.capture, (f't{dt}', fd)).start()
         mid_views = self.mid or self.snapshot()
         rec_s = self.wait_green(RECOVER_S)
         recovered = rec_s is not None
