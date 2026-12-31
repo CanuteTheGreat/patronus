@@ -2,3 +2,4 @@
 set -eu
 python3 ci/test-feature-sync.py
 python3 ci/feature-sync.py
+python3 ci/test-core-pin.py

@@ -5,8 +5,12 @@ Nothing here knows Patronus. A project supplies the facts it generated from its 
     features = { name: {"text": str, "api": [str], "page": [str], "command": [str], "privilege": str} }
 
 and this module turns them into one small file per feature (`surface/NAME.toml`), judges them, and keeps the
-ratchet. Written to move into `ctg-infrastructure/ci/cli-web-parity/` unchanged (Horcrux keeps its own JSON
-files until it moves over; the rules, the exception fields and the ratchet are the same).
+ratchet.
+
+CANONICAL COPY: ctg-infrastructure ci/cli-web-parity/core.py (README there). Each repo vendors it byte for byte
+(`ci/cli-web-parity/sync.sh <repo>` writes it to <repo>/ci/parity/core.py) and a test in the repo
+(ci/test-feature-sync.py, case "vendored core") fails when the copy differs from the canonical sha256 in
+ci/parity/CORE-SHA256. Change it only in ctg-infrastructure, then re-sync every repo.
 
 A feature file:
 
