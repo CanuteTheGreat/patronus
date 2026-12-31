@@ -211,6 +211,57 @@ impl StaticInput {
     }
 }
 
+impl DhcpPool {
+    /// The input that would save exactly this pool (the edit commands change single fields of it).
+    pub fn to_input(&self) -> PoolInput {
+        PoolInput {
+            interface: self.interface.clone(),
+            enabled: self.enabled,
+            range_start: self.range_start.to_string(),
+            range_end: self.range_end.to_string(),
+            lease_time: Some(self.lease_time),
+            gateway: self.gateway.map(|g| g.to_string()),
+            dns_servers: lan::join_ips(&self.dns_servers),
+            domain: self.domain.clone(),
+            ntp_servers: lan::join_ips(&self.ntp_servers),
+            options: self.options.clone(),
+            description: self.description.clone(),
+        }
+    }
+}
+
+impl StaticMapping {
+    /// The input that would save exactly this mapping (the edit commands change single fields of it).
+    pub fn to_input(&self) -> StaticInput {
+        StaticInput {
+            mac: self.mac.clone(),
+            ip: self.ip.to_string(),
+            hostname: self.hostname.clone(),
+            description: self.description.clone(),
+            lease_time: self.lease_time,
+            dns_record: self.dns_record,
+        }
+    }
+}
+
+/// The starting values of the DHCP forms, one source for the page (it reads them from `GET /api/dhcp`),
+/// the API defaults and the command line's `default_value`s.
+pub fn form_defaults() -> serde_json::Value {
+    serde_json::json!({
+        "interface": DEFAULT_INTERFACE,
+        "lease_time": DEFAULT_LEASE_TIME,
+        "min_lease_time": MIN_LEASE_TIME,
+        "max_lease_time": MAX_LEASE_TIME,
+        "v6_prefix_len": crate::dhcp6::DEFAULT_PREFIX_LEN,
+        "ra_mode": crate::ra::DEFAULT_MODE,
+        "ra_modes": crate::ra::MODES,
+        "ra_min_interval": crate::ra::DEFAULT_MIN_INTERVAL,
+        "ra_max_interval": crate::ra::DEFAULT_MAX_INTERVAL,
+        "backends": BACKENDS,
+        "ra_backends": RA_BACKENDS,
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DhcpRelay {
     pub id: i64,

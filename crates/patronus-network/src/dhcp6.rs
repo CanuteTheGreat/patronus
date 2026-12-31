@@ -17,6 +17,12 @@ pub const KEA6_CONF: &str = "/etc/kea/kea-dhcp6.conf";
 pub const KEA6_BIN: &str = "/usr/sbin/kea-dhcp6";
 pub const KEA6_LEASES: &str = "/var/lib/kea/kea-leases6.csv";
 
+/// Prefix length of a new DHCPv6 pool (the page form, the API and `patronus dhcp v6 add` start from this).
+pub const DEFAULT_PREFIX_LEN: u8 = 64;
+/// Shortest and longest prefix length of a DHCPv6 pool.
+pub const MIN_PREFIX_LEN: u8 = 48;
+pub const MAX_PREFIX_LEN: u8 = 128;
+
 /// A DHCPv6 pool as stored.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Dhcp6Pool {
@@ -83,16 +89,18 @@ impl Dhcp6Input {
         if u128::from(range_start) > u128::from(range_end) {
             return Err(invalid("range: start is after end"));
         }
-        let prefix_len = self.prefix_len.unwrap_or(64);
-        if !(48..=128).contains(&prefix_len) {
-            return Err(invalid("prefix length (48-128)"));
+        let prefix_len = self.prefix_len.unwrap_or(DEFAULT_PREFIX_LEN);
+        if !(MIN_PREFIX_LEN..=MAX_PREFIX_LEN).contains(&prefix_len) {
+            return Err(invalid(format!(
+                "prefix length ({MIN_PREFIX_LEN}-{MAX_PREFIX_LEN})"
+            )));
         }
         let mask = u128::MAX << (128 - prefix_len as u32);
         if u128::from(range_start) & mask != u128::from(range_end) & mask {
             return Err(invalid("range: start and end are not in the same prefix"));
         }
-        let lease_time = self.lease_time.unwrap_or(86400);
-        if !(120..=31_536_000).contains(&lease_time) {
+        let lease_time = self.lease_time.unwrap_or(crate::dhcp::DEFAULT_LEASE_TIME);
+        if !(crate::dhcp::MIN_LEASE_TIME..=crate::dhcp::MAX_LEASE_TIME).contains(&lease_time) {
             return Err(invalid("lease time (120 s to 1 year)"));
         }
         Ok(Dhcp6Pool {
@@ -109,6 +117,22 @@ impl Dhcp6Input {
             )?,
             description: lan::check_description(self.description.as_deref())?,
         })
+    }
+}
+
+impl Dhcp6Pool {
+    /// The input that would save exactly this pool (the edit commands change single fields of it).
+    pub fn to_input(&self) -> Dhcp6Input {
+        Dhcp6Input {
+            interface: self.interface.clone(),
+            enabled: self.enabled,
+            range_start: self.range_start.to_string(),
+            range_end: self.range_end.to_string(),
+            prefix_len: Some(self.prefix_len),
+            lease_time: Some(self.lease_time),
+            dns_servers: lan::join_ips(&self.dns_servers),
+            description: self.description.clone(),
+        }
     }
 }
 

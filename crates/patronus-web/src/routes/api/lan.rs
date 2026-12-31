@@ -174,6 +174,13 @@ mod dhcp_routes {
         pub ras: Vec<RaView>,
         pub relays: Vec<RelayView>,
         pub error: String,
+        /// Starting values of the forms: the same constants the commands use.
+        pub default_interface: &'static str,
+        pub lease_time: u32,
+        pub min_lease_time: u32,
+        pub v6_prefix_len: u8,
+        pub ra_min_interval: u32,
+        pub ra_max_interval: u32,
     }
 
     pub async fn page(
@@ -333,6 +340,12 @@ mod dhcp_routes {
                 })
                 .collect(),
             error,
+            default_interface: dhcp::DEFAULT_INTERFACE,
+            lease_time: dhcp::DEFAULT_LEASE_TIME,
+            min_lease_time: dhcp::MIN_LEASE_TIME,
+            v6_prefix_len: dhcp6::DEFAULT_PREFIX_LEN,
+            ra_min_interval: ra::DEFAULT_MIN_INTERVAL,
+            ra_max_interval: ra::DEFAULT_MAX_INTERVAL,
         };
         render(t)
     }
