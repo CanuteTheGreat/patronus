@@ -202,6 +202,8 @@ pub mod radio;
 pub mod revproxy;
 #[cfg(feature = "segmentation")]
 pub mod seg;
+#[cfg(feature = "segmentation")]
+pub mod seg_ops;
 #[cfg(feature = "upnp")]
 pub mod upnp;
 #[cfg(feature = "vrf")]

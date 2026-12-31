@@ -18,90 +18,9 @@ mod dns_impl {
     fn e(e: patronus_core::Error) -> anyhow::Error {
         anyhow::anyhow!("{e}")
     }
-    use patronus_network::seg_dns::{self, PolicyInput, RuleInput};
+    use patronus_network::seg_dns;
 
     impl LanManager {
-        pub async fn seg_dns_save_policy(
-            &self,
-            id: Option<i64>,
-            i: PolicyInput,
-        ) -> anyhow::Result<i64> {
-            let _g = self.edit.lock().await;
-            let what = format!("DNS policy {}", i.name.as_deref().unwrap_or("(edit)"));
-            let snap = self.begin(&what).await?;
-            let pid = match id {
-                Some(id) => {
-                    seg_dns::update_policy(&self.store, id, &i)
-                        .await
-                        .map_err(e)?;
-                    id
-                }
-                None => seg_dns::create_policy(&self.store, &i).await.map_err(e)?,
-            };
-            self.commit(&what, snap, &["dns"]).await?;
-            Ok(pid)
-        }
-
-        pub async fn seg_dns_delete_policy(&self, id: i64) -> anyhow::Result<()> {
-            let _g = self.edit.lock().await;
-            let what = format!("delete DNS policy {id}");
-            let snap = self.begin(&what).await?;
-            // the assignments live in the segmentation tables, which the LAN
-            // undo does not cover: remember who used the policy
-            let users = policy_users(&self.store, id).await;
-            seg_dns::delete_policy(&self.store, id).await.map_err(e)?;
-            if let Err(err) = self.commit(&what, snap, &["dns"]).await {
-                for (kind, uid) in users {
-                    let _ = seg_dns::assign(&self.store, kind, uid, Some(id)).await;
-                }
-                return Err(err);
-            }
-            Ok(())
-        }
-
-        pub async fn seg_dns_add_rule(&self, policy: i64, i: RuleInput) -> anyhow::Result<i64> {
-            let _g = self.edit.lock().await;
-            let what = format!("DNS rule {} {}", i.action, i.domain);
-            let snap = self.begin(&what).await?;
-            let id = seg_dns::add_rule(&self.store, policy, &i)
-                .await
-                .map_err(e)?;
-            self.commit(&what, snap, &["dns"]).await?;
-            Ok(id)
-        }
-
-        pub async fn seg_dns_delete_rule(&self, policy: i64, rule: i64) -> anyhow::Result<()> {
-            let _g = self.edit.lock().await;
-            let what = format!("delete DNS rule {rule}");
-            let snap = self.begin(&what).await?;
-            seg_dns::delete_rule(&self.store, policy, rule)
-                .await
-                .map_err(e)?;
-            self.commit(&what, snap, &["dns"]).await
-        }
-
-        pub async fn seg_dns_assign(
-            &self,
-            kind: &str,
-            id: i64,
-            policy: Option<i64>,
-        ) -> anyhow::Result<()> {
-            let _g = self.edit.lock().await;
-            let what = format!("assign DNS policy to {kind} {id}");
-            let before = seg_dns::assignment(&self.store, kind, id)
-                .await
-                .map_err(e)?;
-            let snap = self.begin(&what).await?;
-            seg_dns::assign(&self.store, kind, id, policy)
-                .await
-                .map_err(e)?;
-            if let Err(err) = self.commit(&what, snap, &["dns"]).await {
-                let _ = seg_dns::assign(&self.store, kind, id, before).await;
-                return Err(err);
-            }
-            Ok(())
-        }
-
         /// Policies with their effective lists, devices with the policy that answers them and how.
         pub async fn dnspol_overview(&self) -> anyhow::Result<serde_json::Value> {
             let env = patronus_network::lan::LanEnv::system();
@@ -142,58 +61,6 @@ mod dns_impl {
             }
             Ok(())
         }
-
-        pub async fn seg_dns_overview(&self) -> anyhow::Result<serde_json::Value> {
-            let s = &*self.store;
-            let policies = seg_dns::list_policies(s).await.map_err(e)?;
-            let mut out = Vec::new();
-            for p in policies {
-                let rules = seg_dns::list_rules(s, p.id).await.map_err(e)?;
-                let groups: Vec<String> = sqlx::query_scalar(
-                    "SELECT name FROM seg_groups WHERE dns_policy_id = ? ORDER BY name",
-                )
-                .bind(p.id)
-                .fetch_all(s.pool().map_err(e)?)
-                .await
-                .unwrap_or_default();
-                let devices: Vec<String> = sqlx::query_scalar(
-                    "SELECT name FROM seg_devices WHERE dns_policy_id = ? ORDER BY name",
-                )
-                .bind(p.id)
-                .fetch_all(s.pool().map_err(e)?)
-                .await
-                .unwrap_or_default();
-                let mut v = serde_json::to_value(&p)?;
-                v["rules"] = serde_json::to_value(rules)?;
-                v["groups"] = serde_json::json!(groups);
-                v["devices"] = serde_json::json!(devices);
-                out.push(v);
-            }
-            let clients = seg_dns::clients(s).await.map_err(e)?;
-            Ok(serde_json::json!({
-                "policies": out,
-                "clients": clients,
-                "status": self.status("dns").await?,
-            }))
-        }
-    }
-
-    async fn policy_users(store: &ConfigStore, id: i64) -> Vec<(&'static str, i64)> {
-        let Ok(pool) = store.pool() else {
-            return Vec::new();
-        };
-        let mut v = Vec::new();
-        for (kind, table) in [("group", "seg_groups"), ("device", "seg_devices")] {
-            let ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "SELECT id FROM {table} WHERE dns_policy_id = ?"
-            )))
-            .bind(id)
-            .fetch_all(pool)
-            .await
-            .unwrap_or_default();
-            v.extend(ids.into_iter().map(|i| (kind, i)));
-        }
-        v
     }
 
     /// Follow the devices: when a lease changes hands or an IPv6 address shows up for a device of a

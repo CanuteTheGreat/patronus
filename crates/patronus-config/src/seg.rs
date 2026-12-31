@@ -21,6 +21,18 @@ use std::net::Ipv4Addr;
 
 pub const GROUP_HOME: &str = "home";
 pub const GROUP_QUARANTINE: &str = "quarantine";
+/// What a group may do towards the internet.
+pub const INTERNET_MODES: &[&str] = &["allow", "deny"];
+/// How a device is connected.
+pub const DEVICE_KINDS: &[&str] = &["wifi", "wired", "vpn"];
+/// The default kind of a new device.
+pub const DEFAULT_KIND: &str = "wired";
+/// What a DNS or time policy can be attached to.
+pub const ASSIGN_KINDS: &[&str] = &["group", "device"];
+/// Protocols of a one-way service rule.
+pub const SERVICE_PROTOS: &[&str] = &["tcp", "udp"];
+/// The segment a new device or Wi-Fi network belongs to when none is given.
+pub const DEFAULT_SEGMENT: &str = "@lan";
 
 pub(crate) fn invalid(m: impl std::fmt::Display) -> Error {
     Error::Config(format!("Invalid {m}"))
@@ -365,7 +377,7 @@ fn check_group(i: &GroupInput) -> Result<()> {
             i.name
         )));
     }
-    if i.internet != "allow" && i.internet != "deny" {
+    if !INTERNET_MODES.contains(&i.internet.as_str()) {
         return Err(invalid("group internet policy: allow or deny"));
     }
     if let Some(d) = &i.description {
@@ -754,7 +766,7 @@ async fn reserve(
 }
 
 fn check_kind(k: &str) -> Result<()> {
-    if matches!(k, "wifi" | "wired" | "vpn") {
+    if DEVICE_KINDS.contains(&k) {
         Ok(())
     } else {
         Err(invalid(format!("device kind {k:?}: wifi, wired or vpn")))
@@ -771,9 +783,9 @@ pub async fn create_device(store: &ConfigStore, i: &DeviceInput) -> Result<Devic
             i.name
         )));
     }
-    let kind = i.kind.clone().unwrap_or_else(|| "wired".into());
+    let kind = i.kind.clone().unwrap_or_else(|| DEFAULT_KIND.into());
     check_kind(&kind)?;
-    let segment = check_segment(i.segment.as_deref().unwrap_or("@lan"))?;
+    let segment = check_segment(i.segment.as_deref().unwrap_or(DEFAULT_SEGMENT))?;
     let gname = i.group.clone().unwrap_or_else(|| GROUP_HOME.into());
     ensure_builtin(store).await?;
     let g = group_by_name(store, &gname)
@@ -1090,7 +1102,7 @@ pub async fn add_service(store: &ConfigStore, i: &ServiceInput) -> Result<i64> {
     if !is_name(&i.name) {
         return Err(invalid(format!("service name {:?}", i.name)));
     }
-    if i.proto != "tcp" && i.proto != "udp" {
+    if !SERVICE_PROTOS.contains(&i.proto.as_str()) {
         return Err(invalid("service protocol: tcp or udp"));
     }
     if i.schedule.as_deref().is_some_and(|s| !s.trim().is_empty()) {

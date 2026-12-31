@@ -145,32 +145,11 @@ async fn clear(State(s): State<AppState>, Query(c): Query<Clear>) -> Response {
 }
 
 async fn status(State(s): State<AppState>) -> Response {
-    let path = seg_dns::log_path();
-    let meta = std::fs::metadata(&path).ok();
-    let rows: i64 = match s.config_store.pool() {
-        Ok(p) => sqlx::query_scalar("SELECT COUNT(*) FROM seg_dns_log")
-            .fetch_one(p)
-            .await
-            .unwrap_or(0),
-        Err(_) => 0,
-    };
     let last = crate::state::seg::LAST_INGEST
         .lock()
         .ok()
         .and_then(|g| g.clone());
-    let clients = seg_dns::clients(&s.config_store).await.unwrap_or_default();
-    let dns = s.lan.status("dns").await.unwrap_or(json!({}));
-    Json(json!({
-        "dns": dns,
-        "enforced_devices": clients.len(),
-        "log_file": path.to_string_lossy(),
-        "log_file_exists": meta.is_some(),
-        "log_file_bytes": meta.map(|m| m.len()),
-        "log_rows": rows,
-        "last_ingest": last.map(|(t, st)| json!({ "at": t, "lines": st.lines, "stored": st.stored })),
-        "limits": "DNS-over-HTTPS cannot be blocked reliably: devices with a policy are redirected from port 53 and refused DNS-over-TLS (853); the family preset also answers the browsers' DoH canary names.",
-    }))
-    .into_response()
+    Json(s.lan.seg_dns_status(last).await).into_response()
 }
 
 async fn pol_overview(State(s): State<AppState>) -> Response {

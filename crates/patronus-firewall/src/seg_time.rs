@@ -42,6 +42,11 @@ use std::net::Ipv4Addr;
 pub const TABLE_NAME: &str = "patronus_time";
 /// Plain-HTTP port of the "time's up" page (`patronus-captiveportal` timeup).
 pub const PORTAL_PORT: u16 = 8081;
+/// Defaults of a new time policy (the page form and `patronus segmentation time policy add`).
+pub const DEFAULT_RESET_HOUR: i64 = 6;
+pub const DEFAULT_ACTIVE_BYTES_PER_MIN: i64 = 20000;
+pub const DEFAULT_ALLOW_DNS: bool = true;
+pub const DEFAULT_GRACE_MINUTES: i64 = 5;
 /// A one-shot grace warning redirects HTTP for this long.
 pub const WARN_SECONDS: u32 = 120;
 
@@ -452,6 +457,31 @@ pub struct PolicyIn {
     pub windows: Option<Vec<WindowIo>>,
 }
 
+impl WindowIo {
+    /// `mon,tue,wed@15:00-19:00`: the days, then the start and the end of the window (the command line's
+    /// spelling of a window; `to_string` gives it back).
+    pub fn parse(s: &str) -> Result<Self> {
+        let bad = || {
+            invalid(format!(
+                "window {s:?}: use days@HH:MM-HH:MM, e.g. mon,tue,wed@15:00-19:00"
+            ))
+        };
+        let (days, hours) = s.split_once('@').ok_or_else(bad)?;
+        let (start, end) = hours.split_once('-').ok_or_else(bad)?;
+        Ok(Self {
+            days: days.split(',').map(|d| d.trim().to_string()).collect(),
+            start: start.trim().to_string(),
+            end: end.trim().to_string(),
+        })
+    }
+}
+
+impl std::fmt::Display for WindowIo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}@{}-{}", self.days.join(","), self.start, self.end)
+    }
+}
+
 fn invalid(m: impl std::fmt::Display) -> Error {
     Error::Config(format!("Invalid {m}"))
 }
@@ -561,10 +591,13 @@ pub async fn create_policy(store: &ConfigStore, i: &PolicyIn) -> Result<i64> {
     .bind(&name)
     .bind(&i.description)
     .bind(i.daily_limit_minutes.filter(|l| *l > 0))
-    .bind(i.reset_hour.unwrap_or(6))
-    .bind(i.active_bytes_per_min.unwrap_or(20000))
-    .bind(i64::from(i.allow_dns.unwrap_or(true)))
-    .bind(i.grace_minutes.unwrap_or(5))
+    .bind(i.reset_hour.unwrap_or(DEFAULT_RESET_HOUR))
+    .bind(
+        i.active_bytes_per_min
+            .unwrap_or(DEFAULT_ACTIVE_BYTES_PER_MIN),
+    )
+    .bind(i64::from(i.allow_dns.unwrap_or(DEFAULT_ALLOW_DNS)))
+    .bind(i.grace_minutes.unwrap_or(DEFAULT_GRACE_MINUTES))
     .bind(chrono::Utc::now().timestamp())
     .execute(store.pool()?)
     .await

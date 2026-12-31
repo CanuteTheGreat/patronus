@@ -101,6 +101,15 @@ pub struct Policy {
 }
 
 pub const LISTS_MODES: &[&str] = &["global", "none", "custom"];
+/// What a blocked name answers: "does not exist", or the null address.
+pub const BLOCK_MODES: &[&str] = &["nxdomain", "null"];
+pub const DEFAULT_BLOCK_MODE: &str = "nxdomain";
+/// Days the query log of a new policy is kept.
+pub const DEFAULT_LOG_RETENTION_DAYS: i64 = 7;
+/// What a name rule does: refuse the name, always allow it, or answer with a fixed address.
+pub const RULE_ACTIONS: &[&str] = &["block", "allow", "override"];
+/// What a policy (DNS or time) can be attached to.
+pub const ASSIGN_KINDS: &[&str] = patronus_config::seg::ASSIGN_KINDS;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PolicyInput {
@@ -244,7 +253,7 @@ fn check_input(i: &PolicyInput, creating: bool) -> Result<()> {
         }
     }
     if let Some(m) = &i.block_mode {
-        if !matches!(m.as_str(), "nxdomain" | "null") {
+        if !BLOCK_MODES.contains(&m.as_str()) {
             return Err(lan::invalid(format!("block mode {m:?} (nxdomain or null)")));
         }
     }
@@ -330,11 +339,11 @@ pub async fn create_policy(store: &ConfigStore, i: &PolicyInput) -> Result<i64> 
     )
     .bind(&name)
     .bind(&i.description)
-    .bind(i.block_mode.as_deref().unwrap_or("nxdomain"))
+    .bind(i.block_mode.as_deref().unwrap_or(DEFAULT_BLOCK_MODE))
     .bind(urls)
     .bind(i64::from(i.family.unwrap_or(false)))
     .bind(i64::from(i.log_queries.unwrap_or(false)))
-    .bind(i.log_retention_days.unwrap_or(7))
+    .bind(i.log_retention_days.unwrap_or(DEFAULT_LOG_RETENTION_DAYS))
     .bind(i64::from(inherit))
     .bind(lan::now())
     .bind(&mode)

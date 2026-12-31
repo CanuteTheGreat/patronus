@@ -50,7 +50,7 @@ guest = []
 vrf = []
 # device segmentation (lane s): L2 isolation settings (proxy ARP, isolated bridge ports)
 # for the nft default-deny table; the rules themselves are always compiled
-segmentation = []
+segmentation = ["dep:patronus-firewall"]
 # per-device Wi-Fi credentials: hostapd config + wpa_psk_file (RDEPEND net-wireless/hostapd)
 wifi-ap = ["segmentation"]
 # Wi-Fi client uplink: wpa_supplicant per device (RDEPEND net-wireless/wpa_supplicant)
@@ -70,6 +70,8 @@ tempfile = "3.10"
 [dependencies]
 patronus-core = { path = "../patronus-core" }
 patronus-config = { path = "../patronus-config" }
+# the nft rules of device segmentation and the parental time limits (`seg_ops`)
+patronus-firewall = { path = "../patronus-firewall", default-features = false, optional = true }
 tokio.workspace = true
 async-trait.workspace = true
 serde.workspace = true

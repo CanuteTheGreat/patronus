@@ -27,6 +27,17 @@ use sqlx::Row;
 use std::net::Ipv4Addr;
 
 pub const SECURITIES: &[&str] = &["wpa2", "wpa2_wpa3", "wpa3"];
+/// Radio bands (2.4 GHz and 5 GHz).
+pub const BANDS: &[&str] = &["2g", "5g"];
+/// What happens to a device that joins without being known: refused, or quarantined behind a shared secret.
+pub const UNKNOWN_POLICIES: &[&str] = &["reject", "enrol"];
+pub const DEFAULT_BAND: &str = "2g";
+pub const DEFAULT_COUNTRY: &str = "US";
+pub const DEFAULT_SECURITY: &str = "wpa2";
+pub const DEFAULT_UNKNOWN_POLICY: &str = "reject";
+/// Said next to a passphrase that is shown for the only time (a new or rotated device key).
+pub const SECRET_SHOWN_ONCE: &str = "This passphrase is shown once. A later look needs an administrator and is recorded in the audit log.";
+
 /// Pending credentials stop working after this long.
 pub const PENDING_TTL_SECS: i64 = 24 * 3600;
 
@@ -370,7 +381,7 @@ fn check_network(i: &NetworkInput, old: Option<&Network>) -> Result<Checked> {
         .band
         .clone()
         .or_else(|| old.map(|o| o.band.clone()))
-        .unwrap_or_else(|| "2g".into());
+        .unwrap_or_else(|| DEFAULT_BAND.into());
     // a new network defaults to automatic channel choice; an update without a channel keeps the old one
     let channel = i.channel.unwrap_or(old.map_or(0, |o| o.channel));
     check_channel(&band, channel)?;
@@ -383,21 +394,27 @@ fn check_network(i: &NetworkInput, old: Option<&Network>) -> Result<Checked> {
             "channel {channel}: not in an 80 MHz block"
         )));
     }
-    let country = i.country.clone().unwrap_or_else(|| "US".into());
+    let country = i.country.clone().unwrap_or_else(|| DEFAULT_COUNTRY.into());
     if country.len() != 2 || !country.bytes().all(|b| b.is_ascii_uppercase()) {
         return Err(invalid(format!(
             "country code {country:?}: two capital letters"
         )));
     }
-    let security = i.security.clone().unwrap_or_else(|| "wpa2".into());
+    let security = i
+        .security
+        .clone()
+        .unwrap_or_else(|| DEFAULT_SECURITY.into());
     if !SECURITIES.contains(&security.as_str()) {
         return Err(invalid(format!(
             "security {security:?}: wpa2, wpa2_wpa3 or wpa3"
         )));
     }
-    let segment = seg::check_segment(i.segment.as_deref().unwrap_or("@lan"))?;
-    let policy = i.unknown_policy.clone().unwrap_or_else(|| "reject".into());
-    if policy != "reject" && policy != "enrol" {
+    let segment = seg::check_segment(i.segment.as_deref().unwrap_or(seg::DEFAULT_SEGMENT))?;
+    let policy = i
+        .unknown_policy
+        .clone()
+        .unwrap_or_else(|| DEFAULT_UNKNOWN_POLICY.into());
+    if !UNKNOWN_POLICIES.contains(&policy.as_str()) {
         return Err(invalid("unknown device policy: reject or enrol"));
     }
     Ok(Checked {
