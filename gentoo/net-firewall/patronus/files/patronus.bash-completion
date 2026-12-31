@@ -9,6 +9,18 @@ _patronus() {
             "/doctor") node="doctor" ;;
             "/services") node="services" ;;
             "/completions") node="completions" ;;
+            "/service") node="service" ;;
+            "service/list") node="service list" ;;
+            "service/info") node="service info" ;;
+            "service/show") node="service show" ;;
+            "service/status") node="service status" ;;
+            "service/on") node="service on" ;;
+            "service/off") node="service off" ;;
+            "service/set") node="service set" ;;
+            "service/add") node="service add" ;;
+            "service/change") node="service change" ;;
+            "service/remove") node="service remove" ;;
+            "service/action") node="service action" ;;
             "/nic-identity") node="nic-identity" ;;
             "nic-identity/restore") node="nic-identity restore" ;;
             "nic-identity/status") node="nic-identity status" ;;
@@ -349,12 +361,24 @@ _patronus() {
         esac
     done
     case "$node" in
-        "") words="--config --db --help --verbose --version -V -c -h -v api-key apply bgp captive-portal cert completions config cron dhcp doctor edge firewall gateway gitops guest ha host import interface ipdb kea-ddns logs metrics nic-identity offload plugin relay route services status udp-relay update users vpn web-settings wifi ztp" ;;
+        "") words="--config --db --help --verbose --version -V -c -h -v api-key apply bgp captive-portal cert completions config cron dhcp doctor edge firewall gateway gitops guest ha host import interface ipdb kea-ddns logs metrics nic-identity offload plugin relay route service services status udp-relay update users vpn web-settings wifi ztp" ;;
         "logs") words="--db --help --previous-boot -h" ;;
         "apply") words="--bootstrap --db --dry-run --help --phase -h" ;;
         "doctor") words="--bundle --db --help --json --repair -h" ;;
         "services") words="--db --help -h" ;;
         "completions") words="--db --help -h" ;;
+        "service") words="--db --help -h action add change info list off on remove set show status" ;;
+        "service list") words="--db --help --output -h -o" ;;
+        "service info") words="--db --help --output -h -o" ;;
+        "service show") words="--db --help --output -h -o" ;;
+        "service status") words="--db --help --output -h -o" ;;
+        "service on") words="--db --help -h" ;;
+        "service off") words="--db --help -h" ;;
+        "service set") words="--db --help -h" ;;
+        "service add") words="--db --help -h" ;;
+        "service change") words="--db --help -h" ;;
+        "service remove") words="--db --help -h" ;;
+        "service action") words="--db --help -h" ;;
         "nic-identity") words="--db --help -h pin restore status unpin" ;;
         "nic-identity restore") words="--boot --db --help -h" ;;
         "nic-identity status") words="--db --help --json -h" ;;

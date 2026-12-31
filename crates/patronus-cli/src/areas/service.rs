@@ -1,0 +1,149 @@
+// area-order: 36
+//! `patronus service`: the service pages of the web UI (IGMP proxy, L2TP, mDNS, NAT64, NetFlow,
+//! OpenVPN, web proxy, syslog, UPnP, VRF, Wake-on-LAN, intrusion detection), registered by build.rs.
+//! The web does the same through `/api/svc/<slug>` and `patronus_network::lan_ops`.
+
+use crate::commands::{self, netout, service::SLUGS};
+use crate::Ctx;
+use clap::Subcommand;
+
+fn slug_parser() -> clap::builder::PossibleValuesParser {
+    clap::builder::PossibleValuesParser::new(SLUGS.iter().copied())
+}
+
+#[derive(Subcommand)]
+pub enum Cmd {
+    /// Extra services of the router (IGMP proxy, L2TP, mDNS repeater, NAT64, NetFlow, OpenVPN
+    /// server, web proxy, syslog, UPnP, VRF, Wake-on-LAN, intrusion detection): the same pages as
+    /// in the web UI under Services
+    Service {
+        #[command(subcommand)]
+        action: ServiceCommands,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ServiceCommands {
+    /// List the services and whether each is on
+    List {
+        /// text (default) or json
+        #[arg(short, long, default_value = "text", value_parser = clap::builder::PossibleValuesParser::new(netout::FORMATS))]
+        output: String,
+    },
+    /// Say what a service does and which settings it takes
+    Info {
+        /// The service (see `patronus service list`)
+        #[arg(value_parser = slug_parser())]
+        slug: String,
+        /// text (default) or json
+        #[arg(short, long, default_value = "text", value_parser = clap::builder::PossibleValuesParser::new(netout::FORMATS))]
+        output: String,
+    },
+    /// Show the settings and rows of a service
+    Show {
+        /// The service (see `patronus service list`)
+        #[arg(value_parser = slug_parser())]
+        slug: String,
+        /// text (default) or json
+        #[arg(short, long, default_value = "text", value_parser = clap::builder::PossibleValuesParser::new(netout::FORMATS))]
+        output: String,
+    },
+    /// Show whether a service is on and what it reports
+    Status {
+        /// The service (see `patronus service list`)
+        #[arg(value_parser = slug_parser())]
+        slug: String,
+        /// text (default) or json
+        #[arg(short, long, default_value = "text", value_parser = clap::builder::PossibleValuesParser::new(netout::FORMATS))]
+        output: String,
+    },
+    /// Switch a service on and apply it
+    On {
+        /// The service (see `patronus service list`)
+        #[arg(value_parser = slug_parser())]
+        slug: String,
+    },
+    /// Switch a service off and apply it
+    Off {
+        /// The service (see `patronus service list`)
+        #[arg(value_parser = slug_parser())]
+        slug: String,
+    },
+    /// Change settings of a service and apply them
+    Set {
+        /// The service (see `patronus service list`)
+        #[arg(value_parser = slug_parser())]
+        slug: String,
+        /// Settings as KEY=VALUE (the keys and allowed values: `patronus service info SERVICE`);
+        /// a secret is written KEY=- and read from stdin
+        #[arg(required = true, value_name = "KEY=VALUE")]
+        values: Vec<String>,
+    },
+    /// Add a row to a table of a service (a collector, a user, a host ...)
+    Add {
+        /// The service (see `patronus service list`)
+        #[arg(value_parser = slug_parser())]
+        slug: String,
+        /// The table (see `patronus service info SERVICE`)
+        table: String,
+        /// The row as KEY=VALUE (a secret is written KEY=- and read from stdin)
+        #[arg(required = true, value_name = "KEY=VALUE")]
+        values: Vec<String>,
+    },
+    /// Change a row of a table of a service
+    Change {
+        /// The service (see `patronus service list`)
+        #[arg(value_parser = slug_parser())]
+        slug: String,
+        /// The table (see `patronus service info SERVICE`)
+        table: String,
+        /// The row number (see `patronus service show SERVICE`)
+        id: i64,
+        /// The new values as KEY=VALUE (a secret is written KEY=- and read from stdin)
+        #[arg(required = true, value_name = "KEY=VALUE")]
+        values: Vec<String>,
+    },
+    /// Remove a row from a table of a service
+    Remove {
+        /// The service (see `patronus service list`)
+        #[arg(value_parser = slug_parser())]
+        slug: String,
+        /// The table (see `patronus service info SERVICE`)
+        table: String,
+        /// The row number (see `patronus service show SERVICE`)
+        id: i64,
+    },
+    /// Press a button of a service (wake a machine, send a test message)
+    Action {
+        /// The service (see `patronus service list`)
+        #[arg(value_parser = slug_parser())]
+        slug: String,
+        /// The button (see `patronus service info SERVICE`)
+        name: String,
+        /// What the button needs, as KEY=VALUE (for example id=1)
+        #[arg(value_name = "KEY=VALUE")]
+        values: Vec<String>,
+    },
+}
+
+pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
+    match cmd {
+        Cmd::Service { action } => commands::service::run(action, ctx.db).await,
+    }
+}
+
+/// Help texts and examples of this area's commands (see src/help.rs).
+pub const HELP: &[crate::help::H] = &[
+    crate::help::H("service", crate::help::NET, "Set up IGMP, NAT64, UPnP, syslog and similar services", "patronus service list\npatronus service show igmp"),
+    crate::help::H("service list", "", "List the services and whether each is on", "patronus service list -o json"),
+    crate::help::H("service info", "", "Say what a service does and what it takes", "patronus service info nat64"),
+    crate::help::H("service show", "", "Show the settings and rows of a service", "patronus service show syslog -o json"),
+    crate::help::H("service status", "", "Show whether a service is on and what it reports", "patronus service status upnp"),
+    crate::help::H("service on", "", "Switch a service on", "patronus service on igmp"),
+    crate::help::H("service off", "", "Switch a service off", "patronus service off igmp"),
+    crate::help::H("service set", "", "Change the settings of a service", "patronus service set netflow collector=10.0.0.9 port=2055 version=9"),
+    crate::help::H("service add", "", "Add a row to a table of a service", "patronus service add syslog targets host=10.0.0.9 port=514"),
+    crate::help::H("service change", "", "Change a row of a table of a service", "patronus service change syslog targets 1 enabled=no"),
+    crate::help::H("service remove", "", "Remove a row from a table of a service", "patronus service remove syslog targets 1"),
+    crate::help::H("service action", "", "Press a button of a service", "patronus service action wol wake id=1"),
+];

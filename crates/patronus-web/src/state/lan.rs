@@ -64,41 +64,6 @@ impl LanManager {
 // L2TP, IDS, dynamic routing, Wake-on-LAN
 // ---------------------------------------------------------------------------
 
-/// Appliers to run after a change to feature `slug`: its own, plus the
-/// firewall (auto rules) and DNS (DNS64) where the feature needs them.
-fn svc_appliers(spec: &patronus_network::svc::Spec) -> Vec<&'static str> {
-    let mut v: Vec<&'static str> = Vec::new();
-    if !spec.applier.is_empty() {
-        v.push(spec.applier);
-    }
-    // Kea DDNS: Kea's own config carries the dhcp-ddns block
-    if spec.slug == "kea-ddns" {
-        v.push("dhcp");
-    }
-    if matches!(
-        spec.slug,
-        "igmp"
-            | "mdns"
-            | "nat64"
-            | "l2tp"
-            | "upnp"
-            | "openvpn"
-            | "proxy"
-            | "revproxy"
-            | "ids"
-            | "frr"
-            | "edge"
-            | "vrf"
-            | "guest"
-    ) {
-        v.push("firewall");
-    }
-    if spec.slug == "nat64" {
-        v.push("dns");
-    }
-    v
-}
-
 #[cfg(feature = "plugins")]
 impl LanManager {
     pub fn plugin_store(&self) -> Arc<ConfigStore> {
@@ -206,79 +171,16 @@ impl LanManager {
 }
 
 impl LanManager {
-    fn svc_model(slug: &str) -> anyhow::Result<Arc<dyn patronus_network::svc::Svc>> {
-        patronus_network::svc::find(slug).ok_or_else(|| {
-            anyhow::anyhow!("no {slug} in this build (rebuild with the matching USE flag)")
-        })
-    }
-
-    pub async fn svc_overview(&self, slug: &str) -> anyhow::Result<Value> {
-        let m = Self::svc_model(slug)?;
-        let spec = m.spec();
-        let mut v = m.get(&self.store).await.map_err(e)?;
-        v["schema"] = patronus_network::svc::schema(spec);
-        v["status"] = if spec.applier.is_empty() {
-            Value::Null
-        } else {
-            self.status(spec.applier).await.unwrap_or(Value::Null)
-        };
-        Ok(v)
-    }
-
-    pub async fn svc_put(&self, slug: &str, body: Value) -> anyhow::Result<()> {
-        let m = Self::svc_model(slug)?;
-        let _g = self.edit.lock().await;
-        let snap = self.begin(&format!("change {slug} settings")).await?;
-        m.put(&self.store, &body).await.map_err(e)?;
-        self.commit(&format!("{slug} settings"), snap, &svc_appliers(m.spec()))
-            .await
-    }
-
-    pub async fn svc_save_row(
-        &self,
-        slug: &str,
-        coll: &str,
-        id: Option<i64>,
-        body: Value,
-    ) -> anyhow::Result<i64> {
-        let m = Self::svc_model(slug)?;
-        let _g = self.edit.lock().await;
-        let snap = self.begin(&format!("change {slug} {coll}")).await?;
-        let id = m.save_row(&self.store, coll, id, &body).await.map_err(e)?;
-        self.commit(&format!("{slug} {coll}"), snap, &svc_appliers(m.spec()))
-            .await?;
-        Ok(id)
-    }
-
-    pub async fn svc_delete_row(&self, slug: &str, coll: &str, id: i64) -> anyhow::Result<()> {
-        let m = Self::svc_model(slug)?;
-        let _g = self.edit.lock().await;
-        let snap = self.begin(&format!("delete a {slug} row")).await?;
-        m.delete_row(&self.store, coll, id).await.map_err(e)?;
-        self.commit(&format!("{slug} {coll}"), snap, &svc_appliers(m.spec()))
-            .await
-    }
-
     pub async fn svc_action(&self, slug: &str, name: &str, body: Value) -> anyhow::Result<Value> {
-        let m = Self::svc_model(slug)?;
-        if !m.action_applies(name) {
-            let mut out = m.action(&self.store, name, &body).await.map_err(e)?;
-            // the guest Wi-Fi share card: add the QR code of the "join this network" text
-            if slug == "guest" && name == "share" {
-                if let Some(uri) = out["uri"].as_str() {
-                    out["qr_svg"] = crate::qrcode::generate_qr_code_svg(uri)
-                        .map(Value::String)
-                        .unwrap_or(Value::Null);
-                }
+        let mut out = self.ops.svc_action(slug, name, body).await?;
+        // the guest Wi-Fi share card: add the QR code of the "join this network" text
+        if slug == "guest" && name == "share" {
+            if let Some(uri) = out["uri"].as_str() {
+                out["qr_svg"] = crate::qrcode::generate_qr_code_svg(uri)
+                    .map(Value::String)
+                    .unwrap_or(Value::Null);
             }
-            return Ok(out);
         }
-        // a button that changes stored settings: snapshot, act, apply, undo on failure
-        let _g = self.edit.lock().await;
-        let snap = self.begin(&format!("{slug} {name}")).await?;
-        let out = m.action(&self.store, name, &body).await.map_err(e)?;
-        self.commit(&format!("{slug} {name}"), snap, &svc_appliers(m.spec()))
-            .await?;
         Ok(out)
     }
 
