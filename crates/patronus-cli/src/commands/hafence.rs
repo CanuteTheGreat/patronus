@@ -1,5 +1,5 @@
 //! `patronus ha-fence`: what is left of the v1 WAN self-fencing controller. The controller itself and the quiet probe are removed
-//! (brief item 4: HA v2 runs the WAN gate, `patronus ha-sync migrate-v2` moves a pair over); their names still parse so that an old
+//! (HA v2 runs the WAN gate; an old pair is switched off, updated and paired again, nothing is converted); their names still parse so that an old
 //! script gets a message that says what to do, not a usage error.
 
 use anyhow::anyhow;
@@ -50,7 +50,7 @@ pub enum HaFenceCommands {
 pub fn run(action: HaFenceCommands) -> anyhow::Result<()> {
     match action {
         HaFenceCommands::Run { conf: _ } | HaFenceCommands::WanQuiet { .. } => Err(anyhow!(
-            "the v1 fence controller is removed in this version: HA v2 runs the WAN gate. Move the pair over with `patronus ha sync migrate-v2` (docs/HA-MAINTENANCE.md)"
+            "the v1 fence controller is removed in this version: HA v2 runs the WAN gate. An old pair is switched off, both routers are updated and the pair is made again (docs/HA-MAINTENANCE.md)"
         )),
         HaFenceCommands::WithdrawRa { dev, shared, once } => {
             let n = if shared {

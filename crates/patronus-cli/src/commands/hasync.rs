@@ -40,20 +40,6 @@ pub enum HaSyncCommands {
         #[arg(long)]
         force: bool,
     },
-    /// Move this member from the v1 fence controller to HA v2
-    ///
-    /// Derives the gate keys from the fence site file and the peer status, keeps the old values, switches v2 on. Run by the package update.
-    MigrateV2 {
-        /// show what would be set, change nothing
-        #[arg(long)]
-        dry_run: bool,
-        /// put the old settings back (refused once v2 has been applied on this member)
-        #[arg(long)]
-        revert: bool,
-        /// the peer's node name when no fresh peer status exists
-        #[arg(long)]
-        peer_node: Option<String>,
-    },
     /// Show or set the beat of the WAN gate, 20-100 ms
     ///
     /// Default 100; a pair only, a single router runs no gate. The active router renews its right to use the internet connection and tells the other one at every beat: a shorter beat
@@ -446,63 +432,6 @@ pub async fn run(action: HaSyncCommands, db: Option<PathBuf>) -> anyhow::Result<
                 a.apply(&store).await.map_err(|x| anyhow!("ha: {x}"))?;
             }
             println!("HA maintenance: {state}");
-        }
-        HaSyncCommands::MigrateV2 {
-            dry_run,
-            revert,
-            peer_node,
-        } => {
-            use patronus_network::ha_migrate as m;
-            if revert {
-                let k = m::revert(&store).await.map_err(e)?;
-                if let Some(a) = registry().by_name("ha") {
-                    a.apply(&store).await.map_err(|x| anyhow!("ha: {x}"))?;
-                }
-                println!("HA v2 migration taken back: {}", k.join(", "));
-                return Ok(());
-            }
-            let kv = patronus_network::lan::settings_with_prefix(&store, "ha.")
-                .await
-                .map_err(e)?;
-            let host = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
-            let site = std::fs::read_to_string(m::SITE_FILE).ok();
-            let peer = std::fs::read_to_string(m::PEER_STATUS).ok();
-            match m::plan(
-                &kv,
-                site.as_deref(),
-                peer.as_deref(),
-                peer_node.as_deref(),
-                host.trim(),
-            )
-            .map_err(e)?
-            {
-                None => println!("HA v2 migration: nothing to do"),
-                Some(p) => {
-                    let p = p.with_vips(&store).await.map_err(e)?;
-                    for n in &p.notes {
-                        println!("{n}");
-                    }
-                    for (k, v) in &p.set {
-                        let shown = if k.ends_with("secret") { "(hidden)" } else { v };
-                        println!("  {k} = {shown}");
-                    }
-                    if dry_run {
-                        println!("dry run: nothing changed");
-                    } else {
-                        m::apply(&store, &p).await.map_err(e)?;
-                        // the keys are the migration; applying them can fail on a system whose services are not up yet
-                        // (an image build, a package update before the restart): say so, the next apply picks them up
-                        for name in ["ha", "ha-v2"] {
-                            if let Some(a) = registry().by_name(name) {
-                                if let Err(x) = a.apply(&store).await {
-                                    eprintln!("warning: {name} not applied now ({x}); `patronus apply` does it");
-                                }
-                            }
-                        }
-                        println!("HA v2 migration done; undo with: patronus ha-sync migrate-v2 --revert (until v2 has been applied)");
-                    }
-                }
-            }
         }
         HaSyncCommands::GateBeat { ms } => match ms {
             None => println!(

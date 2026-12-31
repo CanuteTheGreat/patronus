@@ -66,7 +66,7 @@ jobs:
         run: |
           python3 ci/check-job-caps.py
           bash ci/test-job-stall-guard.sh
-      # a version that cannot convert a running v1 HA pair refuses to be merged over one (pkg_pretend, ci/test-ha-v1-stop.sh)
+      # the package refuses (and says the three supported steps) when it would be merged over a running old v1 HA pair (pkg_pretend, ci/test-ha-v1-stop.sh)
       - run: bash ci/test-ha-v1-stop.sh
       - name: CHANGELOG.md matches the release tags (ci/changelog.py; releases are cut with ci/release.sh)
         run: python3 ci/changelog.py --check

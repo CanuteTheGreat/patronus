@@ -33,12 +33,6 @@ use sqlx::Row;
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
-/// What the removed v1 fence controller left behind (brief item 4). The package no longer ships its service; `ha-v2` is the way
-/// (`patronus ha-sync migrate-v2`). The names are kept to recognise an old install and to refuse to run it half-way.
-const OLD_SITE: &str = "/etc/patronus/ha-fence.site";
-const OLD_FENCE_CONF: &str = "/etc/patronus/ha-fence.conf";
-const OLD_SUPERVISOR: &str = "patronus-ha-fence";
-
 pub const KEEPALIVED_CONF: &str = "/etc/keepalived/keepalived.conf";
 pub const KEEPALIVED_BIN: &str = "/usr/sbin/keepalived";
 pub const CONNTRACKD_CONF: &str = "/etc/conntrackd/conntrackd.conf";
@@ -1171,14 +1165,9 @@ impl HaApplier {
             .trim()
             .to_string();
         let track = self.tracked(store).await;
-        if self
-            .env
-            .path(OLD_SITE)
-            .try_exists()
-            .map_err(|e| Error::Config(e.to_string()))?
-        {
+        if crate::ha_v1_leftovers::present(&self.env) {
             return Err(Error::Config(
-                "this member still has a v1 fence site file (/etc/patronus/ha-fence.site): the v1 fence controller is gone. Move the pair to HA v2 first: patronus ha-sync migrate-v2 (docs/HA-MAINTENANCE.md)"
+                "this member still has the old failover's site file (/etc/patronus/ha-fence.site) and failover is switched on: the old failover (v1) is gone. Switch failover off, update both routers, then pair them again (docs/HA-MAINTENANCE.md)"
                     .into(),
             ));
         }
@@ -1236,25 +1225,10 @@ impl Applier for HaApplier {
             rep.applied("HA v2 is on: the v2 applier owns keepalived");
             return Ok(rep);
         }
+        if crate::ha_v1_leftovers::present(&self.env) && !settings(store).await?.enabled {
+            rep.applied(crate::ha_v1_leftovers::clear(&self.env, store).await?);
+        }
         let Some((ka, ct)) = self.build(store, &mut rep).await? else {
-            if lan::is_managed(&self.env, OLD_FENCE_CONF) {
-                // Dec 26: HA is going away, nobody will advertise from the shared router address any more. Clients that handle router
-                // advertisements in user space (NetworkManager, systemd-networkd) keep it as a default router for up to 30 minutes unless it
-                // sends a Router Lifetime 0 advertisement. Only when this member is the one that has the address; the member's own
-                // address is left alone (it is the router again).
-                if let Some(lan_dev) = std::fs::read_to_string(self.env.path(OLD_FENCE_CONF))
-                    .ok()
-                    .as_deref()
-                    .and_then(crate::ha_ndisc::lan_dev_of_conf)
-                {
-                    std::thread::spawn(move || crate::ha_ndisc::withdraw_shared_blocking(&lan_dev));
-                }
-                let _ = self.env.services.disable(OLD_SUPERVISOR);
-                if self.env.services.is_running(OLD_SUPERVISOR) {
-                    let _ = self.env.services.stop(OLD_SUPERVISOR);
-                }
-                let _ = std::fs::remove_file(self.env.path(OLD_FENCE_CONF));
-            }
             // HA off / nothing to share: stop what we started, leave the rest alone
             lan::retire(
                 &self.env,
@@ -2152,14 +2126,61 @@ mod tests {
         )
         .await
         .unwrap();
-        let path = t.env.path(OLD_SITE);
+        let path = t.env.path(crate::ha_v1_leftovers::SITE_FILE);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "node=a\nwan_dev=rtr-wan\n").unwrap();
         let e = a.apply(&s).await.unwrap_err();
-        assert!(format!("{e}").contains("migrate-v2"), "{e}");
+        assert!(format!("{e}").contains("pair them again"), "{e}");
         // nothing half-started: no keepalived restart, no fence supervisor
         assert!(!log(&t).iter().any(|l| l.contains("restart")));
         assert!(!log(&t).iter().any(|l| l.contains("patronus-ha-fence")));
+    }
+
+    #[tokio::test]
+    async fn a_switched_off_old_pair_leaves_nothing_behind_after_the_update() {
+        let t = testutil::env(&["usr/sbin/keepalived", "usr/sbin/conntrackd"]);
+        let a = HaApplier::new(t.env.clone());
+        let s = testutil::store().await;
+        save_vip(&s, None, &vip_in("gw", "192.168.50.1/24"))
+            .await
+            .unwrap();
+        save_settings(
+            &s,
+            &SettingsInput {
+                enabled: Some(false),
+                priority: Some(150),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let site = t.env.path(crate::ha_v1_leftovers::SITE_FILE);
+        std::fs::create_dir_all(site.parent().unwrap()).unwrap();
+        std::fs::write(&site, "node=a\nwan_dev=rtr-wan\n").unwrap();
+        let rep = a.apply(&s).await.unwrap();
+        assert!(
+            rep.applied.iter().any(|l| l.contains("old failover")),
+            "{rep:?}"
+        );
+        assert!(
+            !site.exists(),
+            "the operator file of the old failover is gone"
+        );
+        assert!(list_vips(&s).await.unwrap().is_empty());
+        assert!(lan::settings_with_prefix(&s, "ha.")
+            .await
+            .unwrap()
+            .is_empty());
+        // pairing on the new version works with a clean page, and a second apply has nothing old left to clear
+        save_vip(&s, None, &vip_in("gw", "192.168.50.1/24"))
+            .await
+            .unwrap();
+        let rep = a.apply(&s).await.unwrap();
+        assert!(
+            !rep.applied.iter().any(|l| l.contains("old failover")),
+            "{rep:?}"
+        );
+        assert_eq!(list_vips(&s).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

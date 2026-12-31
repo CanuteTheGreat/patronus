@@ -104,7 +104,7 @@ fn every_command_is_classified() {
          Add one line `<command path><TAB><kind>` each, kind = read | service | change, for example\n  {}\tchange\n\
          A `change` also needs a scenario in crates/patronus-cli/tests/truthful.rs that runs it against a real \
          store and proves it changed something (or failed). (ci/check-command-registry.py says the same in seconds.)",
-        missing.first().map(|s| s.as_str()).unwrap_or("ha sync migrate-v2")
+        missing.first().map(|s| s.as_str()).unwrap_or("ha sync gate-beat")
     );
     let gone: Vec<_> = reg.keys().filter(|p| !leaves.contains(*p)).collect();
     assert!(
@@ -436,13 +436,6 @@ const SCENARIOS: &[Sc] = &[
     sc("ha sync configure", &["--spec", "{}"]),
     sc("ha sync push-now", &[]),
     ok("ha sync gate-beat", &["50"]),
-    // an HA v1 pair moves to v2 (ci/netlab/lane-g-ha-migrate.sh has the full story with the site file):
-    // here HA is on, there is no fence site file, so the store gets ha.v2=1
-    ok_after(
-        "ha sync migrate-v2",
-        &["ha sync configure --spec {DIR}/ha-spec.json"],
-        &[],
-    ),
     // the updater's check of the new kernel; a machine without one cannot pass it, and must say so
     says(
         "update auto post-update",
@@ -808,7 +801,7 @@ fn prepare(dir: &Path) -> BTreeMap<&'static str, String> {
     let xml = dir.join("config.xml");
     std::fs::write(&xml, PFSENSE_XML).unwrap();
     m.insert("{XML}", xml.display().to_string());
-    // a spec that turns HA on (what a v1 pair has before `ha sync migrate-v2`)
+    // a spec that turns HA on (a pair that is switched on)
     std::fs::write(
         dir.join("ha-spec.json"),
         r#"{"ha": {"enabled": true, "priority": 150}}"#,

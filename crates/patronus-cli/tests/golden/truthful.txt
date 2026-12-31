@@ -126,7 +126,6 @@ ha sync configure	change
 ha sync gate-beat	change
 ha sync maintenance	change
 ha sync make-key	change
-ha sync migrate-v2	change
 ha sync peer	change
 ha sync push	change
 ha sync push-now	change
@@ -154,7 +153,6 @@ ha-sync configure	change
 ha-sync gate-beat	change
 ha-sync maintenance	change
 ha-sync make-key	change
-ha-sync migrate-v2	change
 ha-sync peer	change
 ha-sync push	change
 ha-sync push-now	change

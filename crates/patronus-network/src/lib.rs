@@ -145,14 +145,14 @@ pub mod ha_link_run;
 #[cfg(feature = "ha")]
 pub mod ha_maint;
 #[cfg(feature = "ha")]
-pub mod ha_migrate;
-#[cfg(feature = "ha")]
 pub mod ha_ndisc;
 #[cfg(feature = "ha")]
 pub mod ha_reclaim;
 pub mod ha_standby;
 #[cfg(feature = "ha")]
 pub mod ha_sync;
+#[cfg(feature = "ha")]
+pub mod ha_v1_leftovers;
 #[cfg(feature = "ha")]
 pub mod ha_v2;
 #[cfg(feature = "ha")]

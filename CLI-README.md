@@ -53,6 +53,7 @@ they still exist as names, print what to use instead and exit with code 2:
 | `tunnel` | the web page, VPN > WireGuard |
 | `policy` | the web page, Firewall and Routing |
 | `daemon` | the services `patronus-web` (web page) and `patronus applyd` (applies changes) |
+| `ha sync migrate-v2` | nothing converts a running old failover pair: switch failover off on the old version, update both routers, pair them again (docs/HA-MAINTENANCE.md) |
 
 `patronus metrics traffic|health|bandwidth` now reads the kernel's counters of the real
 interfaces (it printed fixed numbers before).

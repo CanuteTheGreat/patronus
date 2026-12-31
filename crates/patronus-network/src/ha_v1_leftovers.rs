@@ -1,0 +1,137 @@
+//! What a switched-off v1 pair leaves behind (docs/HA-MAINTENANCE.md: switch failover off, update, pair again).
+//!
+//! The way from the old failover to HA v2 is: switch failover off on the old version, update both routers, pair them again on the new
+//! version. Nothing is converted. The old version leaves its operator file `/etc/patronus/ha-fence.site`, its virtual IPs (one VRID per
+//! address family, which v2 refuses) and its `ha.*` settings behind, and, because the package replace removes the init script,
+//! the old controller's processes may still run. `clear` runs when the HA applier meets the site file with failover off: it stops
+//! those processes, removes the old WAN guard tables and files, withdraws the old shared router address from the LAN and empties the
+//! old settings, so that the HA page starts clean and pairing on the new version has nothing old to trip over.
+//! The site file goes LAST: a step that was interrupted runs again.
+
+use crate::lan;
+use patronus_config::store::ConfigStore;
+use patronus_core::Result;
+
+pub const SITE_FILE: &str = "/etc/patronus/ha-fence.site";
+pub const FENCE_CONF: &str = "/etc/patronus/ha-fence.conf";
+pub const SUPERVISOR: &str = "patronus-ha-fence";
+
+/// Does this member carry the old failover's operator file?
+pub fn present(env: &lan::LanEnv) -> bool {
+    env.path(SITE_FILE).try_exists().unwrap_or(false)
+}
+
+/// Stop everything of the old controller and remove its files, tables and settings. Returns what was done.
+pub async fn clear(env: &lan::LanEnv, store: &ConfigStore) -> Result<String> {
+    if let Some(dev) = std::fs::read_to_string(env.path(FENCE_CONF))
+        .ok()
+        .as_deref()
+        .and_then(crate::ha_ndisc::lan_dev_of_conf)
+    {
+        // blocking and short: the clients must hear it before the old address disappears
+        crate::ha_ndisc::withdraw_shared_blocking(&dev);
+    }
+    let running = env.services.is_running(SUPERVISOR);
+    let _ = env.services.disable(SUPERVISOR);
+    if running {
+        let _ = env.services.stop(SUPERVISOR);
+    }
+    // The package replace removed the init script: `rc-service stop` has nothing to call, the supervisor (and the old controller and
+    // the keepalived it started from /run/patronus/ha-keepalived.conf) keep running. Supervisor first, so that nothing is respawned.
+    for pids in [
+        v1_pids(&V1_SUPERVISOR),
+        v1_pids(&V1_CONTROLLER),
+        v1_pids(&V1_KEEPALIVED),
+    ] {
+        term_then_kill(&pids);
+    }
+    let _ = std::fs::remove_file(env.path(FENCE_CONF));
+    for t in ["patronus_ha_fence", "patronus_ha_vrrp"] {
+        let _ = std::process::Command::new("nft")
+            .args(["delete", "table", "netdev", t])
+            .output();
+    }
+    for v in crate::ha::list_vips(store).await? {
+        crate::ha::delete_vip(store, v.id).await?;
+    }
+    for k in lan::settings_with_prefix(store, "ha.").await?.keys() {
+        lan::delete_setting(store, k).await?;
+    }
+    std::fs::remove_file(env.path(SITE_FILE))
+        .map_err(|e| patronus_core::Error::Config(format!("cannot remove {SITE_FILE}: {e}")))?;
+    Ok("the old failover (v1) was switched off: its processes, files, virtual IPs and settings are gone; pair the routers again (docs/HA-MAINTENANCE.md)".into())
+}
+
+/// How the old controller's processes look in /proc/PID/cmdline.
+struct Match {
+    exe: &'static str,
+    arg1: &'static str,
+    /// a later argument that must be there too
+    also: Option<&'static str>,
+}
+const V1_SUPERVISOR: Match = Match {
+    exe: "supervise-daemon",
+    arg1: SUPERVISOR,
+    also: None,
+};
+const V1_CONTROLLER: Match = Match {
+    exe: "patronus",
+    arg1: "ha-fence",
+    also: Some("run"),
+};
+const V1_KEEPALIVED: Match = Match {
+    exe: "keepalived",
+    arg1: "-f",
+    also: Some("/run/patronus/ha-keepalived.conf"),
+};
+
+/// Process ids whose command line matches (read from /proc, no pattern matching on our own command line).
+fn v1_pids(m: &Match) -> Vec<i32> {
+    let me = std::process::id() as i32;
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return vec![];
+    };
+    rd.flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|p| *p != me)
+        .filter(|p| {
+            let Ok(raw) = std::fs::read(format!("/proc/{p}/cmdline")) else {
+                return false;
+            };
+            let args: Vec<&[u8]> = raw.split(|b| *b == 0).filter(|a| !a.is_empty()).collect();
+            let base = |a: &[u8]| {
+                String::from_utf8_lossy(a)
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let text = |a: &[u8]| String::from_utf8_lossy(a).to_string();
+            args.len() >= 2
+                && base(args[0]) == m.exe
+                && text(args[1]) == m.arg1
+                && m.also
+                    .is_none_or(|x| args[2..].iter().any(|a| text(a) == x))
+        })
+        .collect()
+}
+
+fn term_then_kill(pids: &[i32]) {
+    for p in pids {
+        // SAFETY: plain kill(2) of a process id read from /proc
+        unsafe { libc::kill(*p, libc::SIGTERM) };
+    }
+    for _ in 0..30 {
+        if pids
+            .iter()
+            .all(|p| !std::path::Path::new(&format!("/proc/{p}")).exists())
+        {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    for p in pids {
+        // SAFETY: as above
+        unsafe { libc::kill(*p, libc::SIGKILL) };
+    }
+}

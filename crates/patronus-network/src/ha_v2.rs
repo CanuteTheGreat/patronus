@@ -447,6 +447,15 @@ impl HaV2Applier {
         Self { env }
     }
 
+    /// Is the link administratively up (IFF_UP in /sys/class/net/DEV/flags)? Unknown counts as up (nothing is touched).
+    fn link_is_up(&self, dev: &str) -> bool {
+        std::fs::read_to_string(self.env.path(&format!("/sys/class/net/{dev}/flags")))
+            .ok()
+            .and_then(|t| u32::from_str_radix(t.trim().trim_start_matches("0x"), 16).ok())
+            .map(|f| f & 1 == 1)
+            .unwrap_or(true)
+    }
+
     fn own_v4(&self, dev: &str, vips: &[ResolvedVip]) -> Option<Ipv4Addr> {
         self.env
             .addrs()
@@ -623,6 +632,20 @@ impl Applier for HaV2Applier {
                 )?;
                 let args =
                     lan::install(&self.env, &Self::file(GATE_ARGS_FILE, gate_args(&g), 0o640))?;
+                // The old (v1) failover kept the WAN link DOWN on a standby (and leaves it down when it is switched off): the gate cannot open its
+                // receive socket on a link that is down and exits ("rx socket: Network is down"). v2 keeps the link up and holds the line
+                // with the closed gate, so: closed gate first, then the link.
+                if let Some(w) = wan.as_deref() {
+                    if !self.link_is_up(w) {
+                        let _ = crate::ha_gate_run::install_ruleset_if_missing(w);
+                        let _ = std::process::Command::new("ip")
+                            .args(["link", "set", w, "up"])
+                            .status();
+                        rep.applied(format!(
+                            "WAN {w} was down (the old failover left it down): brought up behind the closed gate"
+                        ));
+                    }
+                }
                 self.env.services.enable(GATE_UNIT)?;
                 if sec || args || !self.env.services.is_running(GATE_UNIT) {
                     self.env.services.restart(GATE_UNIT)?;
@@ -817,7 +840,6 @@ impl Applier for HaV2Applier {
                 &mut rep,
             )?;
         }
-        crate::ha_migrate::mark_used(store).await;
         Ok(rep)
     }
 
