@@ -1,8 +1,7 @@
 feature = "post-api-segmentation-time-policies"
-text = ""
+text = "Add a time policy"
 api = ["POST /api/segmentation/time/policies"]
 page = ["templates/seg_time.html", "ui2/js/dev-time.js"]
-command = []
+command = ["segmentation time policy add"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

@@ -1,8 +1,7 @@
 feature = "get-api-segmentation"
-text = ""
+text = "Show groups, devices, links, services and what is enforced"
 api = ["GET /api/segmentation"]
 page = ["templates/seg_dns.html", "templates/seg_time.html", "templates/segmentation.html", "ui2/js/dev-groups.js", "ui2/js/dev-list.js"]
-command = []
+command = ["segmentation show"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

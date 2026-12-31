@@ -1,8 +1,7 @@
 feature = "post-api-segmentation-dns-assign"
-text = ""
+text = "Attach a DNS policy to a group or a device"
 api = ["POST /api/segmentation/dns/assign"]
 page = ["templates/dns_policies.html", "templates/seg_dns.html", "templates/segmentation.html", "ui2/js/dev-dns.js", "ui2/js/dev-list.js"]
-command = []
+command = ["segmentation dns assign"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

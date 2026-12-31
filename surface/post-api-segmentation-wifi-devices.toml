@@ -1,8 +1,7 @@
 feature = "post-api-segmentation-wifi-devices"
-text = ""
+text = "Enrol a device and print its passphrase once"
 api = ["POST /api/segmentation/wifi/devices"]
 page = ["templates/segmentation_wifi.html"]
-command = []
+command = ["segmentation wifi device add"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

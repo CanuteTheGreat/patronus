@@ -1,8 +1,7 @@
 feature = "post-api-segmentation-services"
-text = ""
+text = "Let one group or device reach a port of another"
 api = ["POST /api/segmentation/services"]
 page = ["templates/segmentation.html", "ui2/js/dev-groups.js"]
-command = []
+command = ["segmentation service add"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

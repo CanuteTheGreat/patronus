@@ -1,8 +1,7 @@
 feature = "delete-api-segmentation-dns-policies-by-rules-by"
-text = ""
+text = "Delete a rule of a policy"
 api = ["DELETE /api/segmentation/dns/policies/:id/rules/:rid"]
 page = ["templates/seg_dns.html", "ui2/js/dev-dns.js"]
-command = []
+command = ["segmentation dns rule delete"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

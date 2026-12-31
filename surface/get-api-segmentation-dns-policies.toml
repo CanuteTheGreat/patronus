@@ -1,8 +1,7 @@
 feature = "get-api-segmentation-dns-policies"
-text = ""
+text = "List the policies with their rules and users"
 api = ["GET /api/segmentation/dns/policies"]
 page = ["templates/dns_policies.html", "templates/seg_dns.html", "ui2/js/dev-dns.js", "ui2/js/dev-list.js"]
-command = []
+command = ["segmentation dns policy list"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

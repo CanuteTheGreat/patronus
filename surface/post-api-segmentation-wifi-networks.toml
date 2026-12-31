@@ -1,8 +1,7 @@
 feature = "post-api-segmentation-wifi-networks"
-text = ""
+text = "Add a Wi-Fi network"
 api = ["POST /api/segmentation/wifi/networks"]
 page = ["templates/segmentation_wifi.html"]
-command = []
+command = ["segmentation wifi network add"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

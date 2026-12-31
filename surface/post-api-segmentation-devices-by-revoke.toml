@@ -1,8 +1,7 @@
 feature = "post-api-segmentation-devices-by-revoke"
-text = ""
+text = "Cut a device off at once"
 api = ["POST /api/segmentation/devices/:id/revoke"]
 page = ["templates/segmentation.html", "ui2/js/dev-list.js"]
-command = []
+command = ["segmentation device revoke"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

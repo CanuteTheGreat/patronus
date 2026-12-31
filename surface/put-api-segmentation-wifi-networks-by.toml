@@ -1,8 +1,7 @@
 feature = "put-api-segmentation-wifi-networks-by"
-text = ""
+text = "Change a Wi-Fi network"
 api = ["PUT /api/segmentation/wifi/networks/:id"]
 page = ["templates/segmentation_wifi.html"]
-command = []
+command = ["segmentation wifi network edit"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

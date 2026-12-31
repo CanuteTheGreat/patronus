@@ -1,8 +1,7 @@
 feature = "get-api-segmentation-devices"
-text = ""
+text = "List the devices"
 api = ["GET /api/segmentation/devices"]
 page = ["templates/segmentation.html", "ui2/js/dev-dns.js", "ui2/js/dev-groups.js", "ui2/js/dev-time.js"]
-command = []
+command = ["segmentation device list"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

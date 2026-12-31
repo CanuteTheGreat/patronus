@@ -1,8 +1,7 @@
 feature = "get-api-segmentation-discovered"
-text = ""
+text = "List the hosts on the network that are not devices yet"
 api = ["GET /api/segmentation/discovered"]
 page = ["templates/segmentation.html", "ui2/js/dev-list.js"]
-command = []
+command = ["segmentation device discovered"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

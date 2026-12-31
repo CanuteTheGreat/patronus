@@ -1,8 +1,7 @@
 feature = "post-api-segmentation-discovered-by-adopt"
-text = ""
+text = "Make a host seen on the network a device"
 api = ["POST /api/segmentation/discovered/:mac/adopt"]
 page = ["templates/segmentation.html", "ui2/js/dev-list.js"]
-command = []
+command = ["segmentation device adopt"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

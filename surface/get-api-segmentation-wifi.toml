@@ -1,8 +1,7 @@
 feature = "get-api-segmentation-wifi"
-text = ""
+text = "Show the Wi-Fi networks, passphrases and radios"
 api = ["GET /api/segmentation/wifi"]
 page = ["templates/segmentation_wifi.html"]
-command = []
+command = ["segmentation wifi show"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

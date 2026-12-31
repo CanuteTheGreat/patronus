@@ -1,8 +1,7 @@
 feature = "delete-api-segmentation-links-by"
-text = ""
+text = "Remove a link"
 api = ["DELETE /api/segmentation/links/:id"]
 page = ["templates/segmentation.html", "ui2/js/dev-groups.js"]
-command = []
+command = ["segmentation link delete"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

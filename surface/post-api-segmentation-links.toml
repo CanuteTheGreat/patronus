@@ -1,8 +1,7 @@
 feature = "post-api-segmentation-links"
-text = ""
+text = "Let two groups talk to each other"
 api = ["POST /api/segmentation/links"]
 page = ["templates/segmentation.html", "ui2/js/dev-groups.js"]
-command = []
+command = ["segmentation link add"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

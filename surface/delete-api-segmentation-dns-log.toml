@@ -1,8 +1,7 @@
 feature = "delete-api-segmentation-dns-log"
-text = ""
+text = "Delete the logged DNS queries"
 api = ["DELETE /api/segmentation/dns/log"]
 page = ["templates/seg_dns.html", "ui2/js/dev-dns.js"]
-command = []
+command = ["segmentation dns log-clear"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P3"
+status = "both"

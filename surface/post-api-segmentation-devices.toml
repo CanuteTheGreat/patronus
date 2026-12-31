@@ -1,8 +1,7 @@
 feature = "post-api-segmentation-devices"
-text = ""
+text = "Enrol a device"
 api = ["POST /api/segmentation/devices"]
 page = ["templates/segmentation.html", "ui2/js/dev-groups.js"]
-command = []
+command = ["segmentation device add"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

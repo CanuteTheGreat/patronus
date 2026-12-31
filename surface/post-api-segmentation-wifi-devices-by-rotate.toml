@@ -1,8 +1,7 @@
 feature = "post-api-segmentation-wifi-devices-by-rotate"
-text = ""
+text = "Give a device a new passphrase and print it once"
 api = ["POST /api/segmentation/wifi/devices/:id/rotate"]
 page = ["templates/segmentation_wifi.html"]
-command = []
+command = ["segmentation wifi device rotate"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

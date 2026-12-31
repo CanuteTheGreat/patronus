@@ -1,8 +1,7 @@
 feature = "post-api-segmentation-devices-by-time-bonus"
-text = ""
+text = "Give a device more time today"
 api = ["POST /api/segmentation/devices/:id/time/bonus"]
 page = ["ui2/js/dev-list.js", "ui2/js/dev-time.js"]
-command = []
+command = ["segmentation device bonus"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

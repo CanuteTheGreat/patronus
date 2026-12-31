@@ -1,8 +1,7 @@
 feature = "get-api-segmentation-wifi-stations"
-text = ""
+text = "Show the devices connected to the Wi-Fi now"
 api = ["GET /api/segmentation/wifi/stations"]
 page = ["templates/segmentation_wifi.html"]
-command = []
+command = ["segmentation wifi stations"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"

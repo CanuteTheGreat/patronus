@@ -1,8 +1,7 @@
 feature = "post-api-segmentation-wifi-networks-by-recheck-channel"
-text = ""
+text = "Check the automatic channel again now"
 api = ["POST /api/segmentation/wifi/networks/:id/recheck-channel"]
 page = ["templates/segmentation_wifi.html"]
-command = []
+command = ["segmentation wifi network recheck-channel"]
 privilege = "segmentation"
-status = "page-only"
-priority = "P2"
+status = "both"
