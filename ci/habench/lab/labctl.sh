@@ -159,9 +159,9 @@ prep_member(){ local x=$1 n; n=MEMBER_NAME_${x^^}; pair_secrets; member_env
     python3 "$L/mkspec.py" v1site $x | "${first[@]}" 'mkdir -p /etc/patronus && install -m 0600 /dev/stdin /etc/patronus/ha-fence.site' || return 1
     python3 "$L/mkspec.py" v1wanup $x | "${first[@]}" 'install -m 0700 /dev/stdin /etc/patronus/ha-wan-up.sh' || return 1
     python3 "$L/mkspec.py" v1wandown $x | "${first[@]}" 'install -m 0700 /dev/stdin /etc/patronus/ha-wan-down.sh' || return 1
-  else
-    python3 "$L/mkspec.py" sql $x | "${first[@]}" 'cat >/root/ha-v2.sql && chmod 600 /root/ha-v2.sql' || return 1; sqlcmd='sqlite3 /var/lib/patronus/config.db </root/ha-v2.sql'
   fi
+  # v2: the gate keys and the DHCP pool; v1: the DHCP pool only (cl_nd and cl_nm ask for DHCPv4 in both modes)
+  python3 "$L/mkspec.py" sql $x | "${first[@]}" 'cat >/root/ha-v2.sql && chmod 600 /root/ha-v2.sql' || return 1; sqlcmd='sqlite3 /var/lib/patronus/config.db </root/ha-v2.sql'
   "${first[@]}" "echo ${!n} >/etc/hostname; hostname ${!n}; patronus ha-sync configure --spec /root/ha-spec.json --password-stdin && $sqlcmd" <"$RUN/vrrp.pass" || { echo "member $x: configure failed"; return 1; }
   "${first[@]}" 'setsid nohup sh -c "timeout 300 patronus apply >/var/log/patronus-ha-enable.log 2>&1" >/dev/null 2>&1 </dev/null &' || true
   wait_ssh $x 180 || { echo "member $x did not come back at its lab address"; return 1; }

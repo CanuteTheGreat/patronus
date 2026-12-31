@@ -79,12 +79,13 @@ if ! grep -q '^nameserver' /etc/resolv.conf 2>/dev/null; then
 fi
 true""")
 else:
-    kv = {"ha.v2": "true", "ha.gate": "true", "ha.gate.shared_mac": E["SHARED_WAN_MAC"], "ha.gate.peer_node": E["MEMBER_NAME_" + other.upper()],
-          "ha.gate.secret": E["PAIR_SECRET"], "ha.gate.sync_local": sync_ip[m].split("/")[0] + ":7001", "ha.gate.sync_peer": sync_ip[other].split("/")[0] + ":7001"}   # ip:port: the gate binds the value as a socket address
-    if E.get("ADVERT_MS"):
-        kv["ha.advert_ms"] = E["ADVERT_MS"]
-    for k, v in kv.items():
-        print("INSERT OR REPLACE INTO lan_settings (key, value, updated_at) VALUES ('%s', '%s', strftime('%%s','now'));" % (k, v.replace("'", "''")))
+    if not V1:   # the old failover keeps its keys in the spec and the site file; the DHCP pool below is for both
+        kv = {"ha.v2": "true", "ha.gate": "true", "ha.gate.shared_mac": E["SHARED_WAN_MAC"], "ha.gate.peer_node": E["MEMBER_NAME_" + other.upper()],
+              "ha.gate.secret": E["PAIR_SECRET"], "ha.gate.sync_local": sync_ip[m].split("/")[0] + ":7001", "ha.gate.sync_peer": sync_ip[other].split("/")[0] + ":7001"}   # ip:port: the gate binds the value as a socket address
+        if E.get("ADVERT_MS"):
+            kv["ha.advert_ms"] = E["ADVERT_MS"]
+        for k, v in kv.items():
+            print("INSERT OR REPLACE INTO lan_settings (key, value, updated_at) VALUES ('%s', '%s', strftime('%%s','now'));" % (k, v.replace("'", "''")))
     # DHCPv4 for the clients that ask for it (cl_nd, cl_nm): a pool on the LAN, router and DNS = the shared virtual address (no CLI/API field for a member spec)
     lp = E["GW_VIP4"].rsplit(".", 1)[0]
     print("INSERT OR REPLACE INTO dhcp_pools (interface, enabled, range_start, range_end, lease_time, gateway, dns_servers, description, updated_at) "
