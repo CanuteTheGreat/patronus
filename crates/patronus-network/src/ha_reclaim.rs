@@ -20,6 +20,11 @@ use std::time::{Duration, Instant};
 pub const REANNOUNCE_AT_MS: [u64; 2] = [200, 1200];
 /// At most one burst per this long (a real double master must not turn into an announcement storm).
 pub const MIN_BURST_GAP_MS: u64 = 1500;
+/// While this member holds the identity it announces once at least this often. The other member can take the virtual MAC on the switch without
+/// this member ever seeing a frame: its answers are addressed to the very MAC they come from, and the switch drops those (browser series C, run 04:
+/// the old owner's keepalived, starved for 5 s during its update, was master for a moment and sent only such frames; 4.2 s of silence until its next
+/// VRRP advertisement). The watch cannot react to what it cannot see; a short refresh bounds the silence.
+pub const REFRESH_MS: u64 = 1000;
 
 /// Classic BPF: accept INCOMING frames whose source MAC is `00:00:5e:00:0{1,2}:<vrid>`.
 pub fn filter_program(vrid: u8) -> Vec<libc::sock_filter> {
@@ -267,6 +272,7 @@ pub struct Reclaim {
     pending: bool,
     /// the last burst was started by frames that arrived at its end: one more such round is allowed, no endless chain (an echo of our own announcements)
     chained: bool,
+    last_refresh: Option<Instant>,
 }
 
 impl Reclaim {
@@ -282,6 +288,23 @@ impl Reclaim {
         }
         self.last = Some(now);
         Some(why)
+    }
+
+    /// Idle and holding the identity: is a plain refresh announcement due? (A burst counts as an announcement.)
+    pub fn refresh_due(&mut self, holding: bool, now: Instant) -> bool {
+        if !holding {
+            self.last_refresh = None;
+            return false;
+        }
+        let newest = match (self.last, self.last_refresh) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        let due = newest.is_none_or(|l| now.duration_since(l) >= Duration::from_millis(REFRESH_MS));
+        if due {
+            self.last_refresh = Some(now);
+        }
+        due
     }
 
     /// A burst has ended at `now`; `late` = foreign frames arrived while it ran or right after its last announcement.
@@ -332,6 +355,9 @@ pub fn watch(vrid: u8) -> ! {
         held_before = held;
         let now = Instant::now();
         let Some(why) = state.tick(seen, took_over, now) else {
+            if state.refresh_due(held, now) {
+                announce(vrid);
+            }
             continue;
         };
         let mut prev = 0;
@@ -471,6 +497,25 @@ mod tests {
             r.tick(false, true, t + Duration::from_millis(1500)),
             Some(Why::TookOver)
         );
+    }
+
+    #[test]
+    fn the_holder_refreshes_every_second_and_only_the_holder() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        let mut r = Reclaim::default();
+        assert!(!r.refresh_due(false, ms(0)), "a backup never announces");
+        assert!(r.refresh_due(true, ms(10)));
+        assert!(!r.refresh_due(true, ms(900)));
+        assert!(r.refresh_due(true, ms(1100)));
+        // a burst counts as an announcement
+        assert_eq!(r.tick(true, false, ms(1200)), Some(Why::OtherSpeaker));
+        r.burst_done(ms(2400), false);
+        assert!(!r.refresh_due(true, ms(3000)));
+        assert!(r.refresh_due(true, ms(3500)));
+        // losing the identity starts over
+        assert!(!r.refresh_due(false, ms(3600)));
+        assert!(r.refresh_due(true, ms(3700)));
     }
 
     #[test]
