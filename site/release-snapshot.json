@@ -1,0 +1,29 @@
+{
+ "releases": {
+  "daily": {
+   "assets": [
+    "patronus-server-openrc-daily-aarch64-test-evidence.tgz",
+    "patronus-server-openrc-daily-aarch64.cdx.json",
+    "patronus-server-openrc-daily-aarch64.iso",
+    "patronus-server-openrc-daily-aarch64.iso.asc",
+    "patronus-server-openrc-daily-aarch64.iso.sha256",
+    "patronus-server-openrc-daily-x86_64-test-evidence.tgz",
+    "patronus-server-openrc-daily-x86_64.cdx.json",
+    "patronus-server-openrc-daily-x86_64.iso",
+    "patronus-server-openrc-daily-x86_64.iso.asc",
+    "patronus-server-openrc-daily-x86_64.iso.sha256",
+    "patronus-server-systemd-daily-aarch64-test-evidence.tgz",
+    "patronus-server-systemd-daily-aarch64.cdx.json",
+    "patronus-server-systemd-daily-aarch64.iso",
+    "patronus-server-systemd-daily-aarch64.iso.asc",
+    "patronus-server-systemd-daily-aarch64.iso.sha256",
+    "patronus-server-systemd-daily-x86_64-test-evidence.tgz",
+    "patronus-server-systemd-daily-x86_64.cdx.json",
+    "patronus-server-systemd-daily-x86_64.iso",
+    "patronus-server-systemd-daily-x86_64.iso.asc",
+    "patronus-server-systemd-daily-x86_64.iso.sha256"
+   ]
+  }
+ },
+ "saved": "2026-12-31"
+}

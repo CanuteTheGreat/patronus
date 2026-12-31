@@ -214,12 +214,21 @@ def main():
                  for p, a in CFG["shots"])
     DLD = rel("", "download/")
     SIGNING_FPR_SPACED = signing_fpr()
-    assets = gating.release_assets(CFG["repo"])
+    # every name the page can link, for the download-link probe when the API refuses (site/gating.py)
+    _cand = []
+    for _a, _f in CFG["isos"]:
+        for _i in (_f, gating.systemd_name(_f)):
+            _cand += [_i, _i + ".sha256", _i + ".asc", _i[:-4] + ".cdx.json", gating.evidence_name(_i)]
+    assets = gating.release_assets(CFG["repo"], candidates=_cand)
     infos = gating.image_info(CFG["repo"])
+    _REL = f"https://github.com/CanuteTheGreat/{CFG['repo']}/releases/tag/daily"
     import datetime as _dt
     NOW = _dt.datetime.now(_dt.timezone.utc)
     ASOF = NOW.strftime("%Y-%m-%d %H:%M UTC")
     def cell(iso, label, listed):
+        if not listed and assets is None:
+            # the release could not be read at all (no API answer, no download-link answer, no last known list): never "coming soon", the page says so
+            return f'<td class="v"><span class="muted">availability not checked at this build; see <a href="{_REL}">the release page</a></span></td>'
         if not listed:
             return '<td class="v"><span class="muted">systemd build: coming soon</span></td>'
         ev = gating.evidence_name(iso)
@@ -238,7 +247,7 @@ def main():
         shown = gating.systemd_listed(f, assets)
         dl_rows += (f'<tr><td>{html.escape(a.replace(OPENRC_SUFFIX, ""))}</td>' + cell(f, "OpenRC", True)
                     + cell(tw, "systemd", shown) + '</tr>')
-        print(f"download {tw}: {'listed' if shown else 'hidden (not published)'}")
+        print(f"download {tw}: {'listed' if shown else 'not checked (release unreadable)' if assets is None else 'hidden (not published)'}")
     feats = "".join(f"<li>{html.escape(x)}</li>" for x in CFG["works"])
     gaps = "".join(f"<li>{html.escape(x)}</li>" for x in CFG["gaps"])
     land = f"""<main>
@@ -300,6 +309,9 @@ Older download names (for example <code>{CFG['key']}-daily-x86_64.iso</code>) st
     write("robots.txt", f"User-agent: *\nAllow: /\n\nSitemap: https://{host}/sitemap.xml\n")
     # IndexNow (Bing, Yandex, Seznam, Naver) proof-of-ownership key file; .forgejo/scripts/indexnow.sh submits after each deploy
     write("3eb3f3ed8f608393ce32c7ea0e06e0b6.txt", "3eb3f3ed8f608393ce32c7ea0e06e0b6")
+    # the list of release assets this build used, published with the site: the next build keeps it when GitHub cannot be read (site/gating.py)
+    write(gating.SNAPSHOT_FILE, gating.snapshot_text(CFG["repo"]))
+    print("asset list source:", gating.SOURCE or "none")
     print("built", DIST)
 
 main()
