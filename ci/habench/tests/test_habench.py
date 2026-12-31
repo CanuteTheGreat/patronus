@@ -142,7 +142,7 @@ class CompareTest(unittest.TestCase):
 class RenewalAtTheSwitch(unittest.TestCase):
     """design 5.3 'DHCP renewal at the switch', opt-in. Timestamped client traces through the judge: success, failure, absent, wrong address."""
     W = (100.0, 130.0)   # the switch window [t0, t1]
-    A = '10.66.69.100'
+    A = '192.0.2.100'
 
     def trace(self, rc=0, before=A, after=A, req=True, ack=A, mt='ACK', try_t=100.5, xid=7, ciaddr=None):
         e = [{'ev': 'start', 't': 90.0}, {'ev': 'renew_cfg', 't': 90.0, 'supported': True}]
@@ -182,9 +182,9 @@ class RenewalAtTheSwitch(unittest.TestCase):
         self.assertEqual(r['problems'], ['renew_not_triggered'])
 
     def test_wrong_address_is_rejected(self):
-        self.assertIn('renew_address_changed', self.check(self.trace(ack='10.66.69.101'))['problems'])
-        self.assertIn('renew_address_changed', self.check(self.trace(after='10.66.69.101'))['problems'])
-        self.assertIn('renew_address_changed', self.check(self.trace(ciaddr='10.66.69.55'))['problems'])
+        self.assertIn('renew_address_changed', self.check(self.trace(ack='192.0.2.101'))['problems'])
+        self.assertIn('renew_address_changed', self.check(self.trace(after='192.0.2.101'))['problems'])
+        self.assertIn('renew_address_changed', self.check(self.trace(ciaddr='192.0.2.55'))['problems'])
         self.assertIn('renew_no_lease_evidence', self.check(self.trace(before=None, after=None))['problems'])
 
     def test_nak_is_rejected(self):
@@ -221,9 +221,9 @@ class RenewalAtTheSwitch(unittest.TestCase):
             u = struct.pack('!HHHH', sport, dport, 8 + len(b), 0) + b
             ip = struct.pack('!BBHHHBBH4s4s', 0x45, 0, 20 + len(u), 0, 0, 64, 17, 0, b'\0' * 4, b'\0' * 4)
             return b'\0' * 12 + b'\x08\x00' + ip + u
-        m = probe.parse_dhcp(frame(mac, 5, 67, 68, yi='10.66.69.100'), mac)
-        self.assertEqual((m['mt'], m['xid'], m['yiaddr']), ('ACK', 7, '10.66.69.100'))
-        self.assertEqual(probe.parse_dhcp(frame(mac, 3, 68, 67, ci='10.66.69.100'), mac)['mt'], 'REQUEST')
+        m = probe.parse_dhcp(frame(mac, 5, 67, 68, yi='192.0.2.100'), mac)
+        self.assertEqual((m['mt'], m['xid'], m['yiaddr']), ('ACK', 7, '192.0.2.100'))
+        self.assertEqual(probe.parse_dhcp(frame(mac, 3, 68, 67, ci='192.0.2.100'), mac)['mt'], 'REQUEST')
         self.assertIsNone(probe.parse_dhcp(frame(other, 5, 67, 68), mac))   # the probe's own private-chaddr DISCOVERs are not the client's lease
 
     def test_cli_has_the_option_and_plan_is_unchanged(self):
