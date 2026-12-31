@@ -3,19 +3,20 @@
 //! OpenVPN, web proxy, syslog, UPnP, VRF, Wake-on-LAN, intrusion detection), registered by build.rs.
 //! The web does the same through `/api/svc/<slug>` and `patronus_network::lan_ops`.
 
-use crate::commands::{self, netout, service::SLUGS};
+use crate::commands::{self, netout};
 use crate::Ctx;
 use clap::Subcommand;
 
-fn slug_parser() -> clap::builder::PossibleValuesParser {
-    clap::builder::PossibleValuesParser::new(SLUGS.iter().copied())
+/// Every service name is accepted here; the ones this build lacks are answered by the command itself.
+fn slug_parser() -> clap::builder::ValueParser {
+    clap::builder::ValueParser::new(commands::service::parse_slug)
 }
 
 #[derive(Subcommand)]
 pub enum Cmd {
-    /// Extra services of the router (IGMP proxy, L2TP, mDNS repeater, NAT64, NetFlow, OpenVPN
-    /// server, web proxy, syslog, UPnP, VRF, Wake-on-LAN, intrusion detection): the same pages as
-    /// in the web UI under Services
+    /// Extra services of the router (for example IGMP proxy, VPN server, web proxy, syslog,
+    /// Wake-on-LAN): the same pages as in the web UI under Services. A small router image has only
+    /// some of them; `patronus service list` shows the ones this device has
     Service {
         #[command(subcommand)]
         action: ServiceCommands,

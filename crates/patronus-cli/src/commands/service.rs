@@ -25,14 +25,42 @@ fn ops(store: patronus_config::ConfigStore) -> LanOps {
     LanOps::new(Arc::new(store), "cli").with_firewall(Arc::new(patronus_firewall::FirewallApplier))
 }
 
+/// The services this build of Patronus has (a small router image leaves some out), in menu order.
+pub fn built() -> Vec<&'static str> {
+    SLUGS
+        .iter()
+        .copied()
+        .filter(|s| LanOps::svc_model(s).is_ok())
+        .collect()
+}
+
+/// Accepts every known service name, so that a service this build lacks gets its own plain answer
+/// from `spec_of` and not a parser dump.
+pub fn parse_slug(s: &str) -> Result<String, String> {
+    if SLUGS.contains(&s) {
+        Ok(s.to_string())
+    } else {
+        Err(format!(
+            "'{s}' is not a service; the services of this device are: {} (see `patronus service list`)",
+            built().join(", ")
+        ))
+    }
+}
+
 fn spec_of(slug: &str) -> anyhow::Result<&'static Spec> {
     if !SLUGS.contains(&slug) {
         anyhow::bail!(
-            "'{slug}' is not a service of this command; the services are: {}",
-            SLUGS.join(", ")
+            "'{slug}' is not a service of this command; the services of this device are: {}",
+            built().join(", ")
         );
     }
-    Ok(LanOps::svc_model(slug)?.spec())
+    match LanOps::svc_model(slug) {
+        Ok(m) => Ok(m.spec()),
+        Err(_) => anyhow::bail!(
+            "the {slug} service is not part of this device's build; the services of this device are: {}",
+            built().join(", ")
+        ),
+    }
 }
 
 fn yes_no(v: &Value) -> String {
@@ -622,6 +650,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "netflow")]
     async fn set_then_show_returns_it_and_says_what_changed() {
         let (ops, fake) = setup("netflow").await;
         let out = set(
@@ -659,6 +688,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "upnp")]
     async fn on_and_off_flip_the_enabled_state() {
         let (ops, fake) = setup("upnp").await;
         assert!(switch(&ops, "upnp", false)
@@ -693,6 +723,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "syslog")]
     async fn a_service_without_a_switch_says_so() {
         let (ops, _f) = setup("syslog").await;
         let e = switch(&ops, "syslog", true).await.unwrap_err().to_string();
@@ -703,6 +734,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "netflow")]
     async fn bad_values_and_names_list_what_is_allowed() {
         let (ops, fake) = setup("netflow").await;
         let e = set(&ops, "netflow", &v(&["version=11"]), &mut no_secret)
@@ -724,7 +756,7 @@ mod tests {
             .to_string();
         assert!(e.contains("KEY=VALUE"), "{e}");
         let e = spec_of("cron").unwrap_err().to_string();
-        assert!(e.contains("igmp") && e.contains("wol"), "{e}");
+        assert!(e.contains("wol") && e.contains(built()[0]), "{e}");
         // nothing was written or applied
         assert_eq!(fake.runs.load(Ordering::SeqCst), 0);
         let j: Value = serde_json::from_str(&show(&ops, "netflow", "json").await.unwrap()).unwrap();
@@ -732,6 +764,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "netflow")]
     async fn a_failed_apply_puts_the_old_values_back() {
         let (ops, fake) = setup("netflow").await;
         set(&ops, "netflow", &v(&["collector=10.0.0.9"]), &mut no_secret)
@@ -755,6 +788,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "syslog")]
     async fn rows_are_added_changed_and_removed() {
         let (ops, fake) = setup("syslog").await;
         let out = add(
@@ -853,6 +887,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "l2tp")]
     async fn a_secret_is_never_taken_from_the_arguments() {
         let (ops, _f) = setup("l2tp").await;
         let e = add(
@@ -891,6 +926,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "nat64")]
     async fn a_service_with_cross_field_rules_keeps_them() {
         let (ops, _f) = setup("nat64").await;
         let e = set(&ops, "nat64", &v(&["prefix=64:ff9b::/64"]), &mut no_secret)
@@ -901,6 +937,11 @@ mod tests {
         set(&ops, "nat64", &v(&["prefix=64:ff9b::/96"]), &mut no_secret)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    #[cfg(feature = "upnp")]
+    async fn a_port_range_must_not_be_upside_down() {
         let (ops, _f) = setup("upnp").await;
         let e = set(
             &ops,
@@ -927,25 +968,52 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("no host 7"), "{e}");
-        let e = action(&ops, "nat64", "wake", &[])
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("no button"), "{e}");
-        for slug in SLUGS {
+        #[cfg(feature = "nat64")]
+        {
+            let e = action(&ops, "nat64", "wake", &[])
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("no button"), "{e}");
+        }
+        for slug in built() {
             let t = info(slug, "text").unwrap();
             assert!(t.contains(&format!("({slug})")), "{slug}: {t}");
             let j: Value = serde_json::from_str(&info(slug, "json").unwrap()).unwrap();
-            assert_eq!(j["slug"], *slug);
+            assert_eq!(j["slug"], slug);
             assert!(j["title"].as_str().unwrap().len() > 2);
         }
-        let t = info("netflow", "text").unwrap();
-        assert!(
-            t.contains("one of 5, 9, 10") && t.contains("default 2055"),
-            "{t}"
-        );
         // every field of every service has words for what it takes
         let l = list(&ops, "text").await.unwrap();
-        assert!(l.lines().count() >= 10, "{l}");
+        assert_eq!(l.lines().count(), built().len(), "{l}");
+    }
+
+    #[test]
+    fn netflow_info_names_its_values() {
+        #[cfg(feature = "netflow")]
+        {
+            let t = info("netflow", "text").unwrap();
+            assert!(
+                t.contains("one of 5, 9, 10") && t.contains("default 2055"),
+                "{t}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_service_this_build_lacks_is_said_plainly() {
+        // wake-on-LAN is in every build; the others depend on the build's features
+        assert!(built().contains(&"wol"));
+        let (ops, _f) = setup("wol").await;
+        for slug in SLUGS.iter().filter(|s| !built().contains(s)) {
+            let e = show(&ops, slug, "text").await.unwrap_err().to_string();
+            assert!(
+                e.contains("not part of this device's build") && e.contains("wol"),
+                "{e}"
+            );
+            assert!(info(slug, "text").is_err());
+        }
+        assert!(parse_slug("cron").unwrap_err().contains("wol"));
+        assert!(parse_slug("wol").is_ok());
     }
 }

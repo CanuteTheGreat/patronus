@@ -256,6 +256,14 @@
    "usual_min": 7.5
   }
  },
+ "router-features-quick.yml": {
+  "router-features-quick": {
+   "best_min": 4.0,
+   "samples": 0,
+   "usual_min": 10.0,
+   "note": "not measured yet: taken from the router-features job of embedded-router-guards.yml, which builds the same feature set (re-measure with ci/job-durations.py after the first runs)"
+  }
+ },
  "rust-ci.yml": {
   "check-ebpf": {
    "best_min": 0.9,

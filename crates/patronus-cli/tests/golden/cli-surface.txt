@@ -219,9 +219,10 @@ Examples:
 === patronus service hidden=false aliases=[]
 Set up IGMP, NAT64, UPnP, syslog and similar services
 
-Extra services of the router (IGMP proxy, L2TP, mDNS repeater, NAT64, NetFlow,
-OpenVPN server, web proxy, syslog, UPnP, VRF, Wake-on-LAN, intrusion detection):
-the same pages as in the web UI under Services
+Extra services of the router (for example IGMP proxy, VPN server, web proxy,
+syslog, Wake-on-LAN): the same pages as in the web UI under Services. A small
+router image has only some of them; `patronus service list` shows the ones this
+device has
 
 Usage: patronus service [OPTIONS] <COMMAND>
 
@@ -285,9 +286,6 @@ Usage: patronus service info [OPTIONS] <SLUG>
 Arguments:
   <SLUG>
           The service (see `patronus service list`)
-          
-          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
-          proxy, syslog, upnp, vrf, wol]
 
 Options:
   -o, --output <OUTPUT>
@@ -315,9 +313,6 @@ Usage: patronus service show [OPTIONS] <SLUG>
 Arguments:
   <SLUG>
           The service (see `patronus service list`)
-          
-          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
-          proxy, syslog, upnp, vrf, wol]
 
 Options:
   -o, --output <OUTPUT>
@@ -345,9 +340,6 @@ Usage: patronus service status [OPTIONS] <SLUG>
 Arguments:
   <SLUG>
           The service (see `patronus service list`)
-          
-          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
-          proxy, syslog, upnp, vrf, wol]
 
 Options:
   -o, --output <OUTPUT>
@@ -377,9 +369,6 @@ Usage: patronus service on [OPTIONS] <SLUG>
 Arguments:
   <SLUG>
           The service (see `patronus service list`)
-          
-          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
-          proxy, syslog, upnp, vrf, wol]
 
 Options:
   -h, --help
@@ -403,9 +392,6 @@ Usage: patronus service off [OPTIONS] <SLUG>
 Arguments:
   <SLUG>
           The service (see `patronus service list`)
-          
-          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
-          proxy, syslog, upnp, vrf, wol]
 
 Options:
   -h, --help
@@ -429,9 +415,6 @@ Usage: patronus service set [OPTIONS] <SLUG> <KEY=VALUE>...
 Arguments:
   <SLUG>
           The service (see `patronus service list`)
-          
-          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
-          proxy, syslog, upnp, vrf, wol]
 
   <KEY=VALUE>...
           Settings as KEY=VALUE (the keys and allowed values: `patronus service
@@ -459,9 +442,6 @@ Usage: patronus service add [OPTIONS] <SLUG> <TABLE> <KEY=VALUE>...
 Arguments:
   <SLUG>
           The service (see `patronus service list`)
-          
-          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
-          proxy, syslog, upnp, vrf, wol]
 
   <TABLE>
           The table (see `patronus service info SERVICE`)
@@ -489,9 +469,6 @@ Usage: patronus service change [OPTIONS] <SLUG> <TABLE> <ID> <KEY=VALUE>...
 Arguments:
   <SLUG>
           The service (see `patronus service list`)
-          
-          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
-          proxy, syslog, upnp, vrf, wol]
 
   <TABLE>
           The table (see `patronus service info SERVICE`)
@@ -523,9 +500,6 @@ Usage: patronus service remove [OPTIONS] <SLUG> <TABLE> <ID>
 Arguments:
   <SLUG>
           The service (see `patronus service list`)
-          
-          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
-          proxy, syslog, upnp, vrf, wol]
 
   <TABLE>
           The table (see `patronus service info SERVICE`)
@@ -555,9 +529,6 @@ Usage: patronus service action [OPTIONS] <SLUG> <NAME> [KEY=VALUE]...
 Arguments:
   <SLUG>
           The service (see `patronus service list`)
-          
-          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
-          proxy, syslog, upnp, vrf, wol]
 
   <NAME>
           The button (see `patronus service info SERVICE`)
