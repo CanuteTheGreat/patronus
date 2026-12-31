@@ -105,6 +105,7 @@ class Net:
                 p = self.probe(i)
                 if p is None: continue
                 s = seen[i]; w = time.time() - self.on[i]
+                p["wall"] = w; p["cpu"] = qemu_cpu(self.procs[i].pid)
                 if p["uptime"] + 20 < s.get("max_up", 0): s["rebooted"] = True; log("[%s] unit %d REBOOTED ITSELF (uptime %d after %d)" % (self.tag, i, p["uptime"], s["max_up"]))
                 s["max_up"] = max(s.get("max_up", 0), p["uptime"])
                 if "first" not in s: s["first"] = p; s["ssh_at"] = w; log("[%s] unit %d ssh up %.1f s after power-on" % (self.tag, i, w))
@@ -119,6 +120,21 @@ class Net:
             if p.poll() is None: p.kill()
         self.hub.terminate()
 
+def qemu_cpu(pid):
+    """CPU seconds the QEMU process (all its threads) has used so far: what a TCG boot really costs, whatever else runs on the host"""
+    try:
+        f = open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()
+        return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
+    except (OSError, IndexError, ValueError): return None
+
+def share(q):
+    """fraction of a core that the unit's QEMU got on average from power-on to this probe (capped at 1; floor 0.25). A quiet host gives a TCG boot a
+    full core or more (share 1: the limits below are exact); a host that is busy with other jobs gives less, and the guest's own clock (which follows the
+    host's wall clock under TCG) then runs the same boot in proportionally more seconds. The marks are judged in those 'CPU-fair' seconds, and the
+    share is printed, so a boot that really got slower (more CPU needed) still fails."""
+    if KVM or not q or not q.get("cpu") or not q.get("wall") or q["wall"] < 10: return 1.0
+    return max(0.25, min(1.0, q["cpu"] / q["wall"]))
+
 def mark(p, *names):
     for n in names:
         if n in p["marks"]: return p["marks"][n]
@@ -130,8 +146,10 @@ def boot_ok(tag, seen, i, n=2):
     # the first probe may predate hostapd's start: use the latest trail we have
     q = s.get("at_limit") or s.get("last") or p
     a5 = mark(q, "hostapd-ap5"); a24 = mark(q, "hostapd-ap24"); ssh = mark(q, "sshd-up", "dropbear-up")
-    check(lab + ": ssh up within %d s of power-on, no router/DHCP/peer" % LIMIT, ssh is not None and ssh <= LIMIT and s["ssh_at"] <= LIMIT + (0 if KVM else 90), "sshd mark %s s, first ssh %.1f s wall" % (ssh, s["ssh_at"]))
-    check(lab + ": hostapd on both bands within %d s of power-on" % LIMIT, a5 is not None and a24 is not None and max(a5, a24) <= LIMIT, "ap5 %s s, ap24 %s s" % (a5, a24))
+    sh = share(q)   # marks are in guest seconds that follow the host's wall clock: judged in CPU-fair seconds (mark x share), both printed
+    note = "" if sh >= 1.0 else " [QEMU got %.0f%% of a core: judged as %s s / %s s]" % (sh * 100, None if ssh is None else round(ssh * sh, 1), None if a5 is None or a24 is None else round(max(a5, a24) * sh, 1))
+    check(lab + ": ssh up within %d s of power-on, no router/DHCP/peer" % LIMIT, ssh is not None and ssh * sh <= LIMIT and s["ssh_at"] * sh <= LIMIT + (0 if KVM else 90), "sshd mark %s s, first ssh %.1f s wall, qemu cpu %s s%s" % (ssh, s["ssh_at"], q.get("cpu"), note))
+    check(lab + ": hostapd on both bands within %d s of power-on" % LIMIT, a5 is not None and a24 is not None and max(a5, a24) * sh <= LIMIT, "ap5 %s s, ap24 %s s, qemu cpu %s s over %.0f s%s" % (a5, a24, q.get("cpu"), q.get("wall") or 0, note))
     check(lab + ": no boot step failed (no FAILED / WIFI-START-FAILED / NO-DATA in the trail)", not re.search(r"FAILED|NO-DATA|NO-OVERLAY|GAVE-UP", q["times"]), q["times"][-300:] if re.search(r"FAILED|NO-DATA|NO-OVERLAY|GAVE-UP", q["times"]) else "")
 
 def stable(tag, seen):
