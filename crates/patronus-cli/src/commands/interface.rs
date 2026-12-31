@@ -633,6 +633,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "vlan")]
     async fn vlan_add_stores_the_row_applies_and_a_rerun_changes_nothing() {
         let (m, store, ap) = rig().await;
         run_cmd(&m, &store, "vlan add eth1 --vlan-id 20")
@@ -677,6 +678,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "vlan")]
     async fn vlan_add_refuses_bad_values_and_changes_nothing() {
         let (m, store, ap) = rig().await;
         assert!(refused("vlan add eth1 --vlan-id 5000").contains("5000"));
@@ -700,6 +702,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "vlan")]
     async fn vlan_remove_deletes_the_row_and_an_unknown_name_is_an_error() {
         let (m, store, _) = rig().await;
         run_cmd(&m, &store, "vlan add eth1 --vlan-id 20")
@@ -773,6 +776,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "pppoe")]
     async fn pppoe_set_reads_the_password_from_a_file_and_keeps_it_on_a_change() {
         let (m, store, _) = rig().await;
         let d = tempfile::tempdir().unwrap();
