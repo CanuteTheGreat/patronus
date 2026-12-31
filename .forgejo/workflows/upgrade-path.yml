@@ -80,6 +80,7 @@ jobs:
           name: upgrade-evidence-${{ matrix.baseline }}
           path: upgrade-evidence
           if-no-files-found: ignore
+          retention-days: 3
       - name: Job stall guard report
         if: always()
         run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report

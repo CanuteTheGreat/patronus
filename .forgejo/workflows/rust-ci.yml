@@ -66,6 +66,10 @@ jobs:
         run: |
           python3 ci/check-job-caps.py
           bash ci/test-job-stall-guard.sh
+      - name: Every upload-artifact step sets retention-days (ci/check-artifact-retention.py; CI artifacts filled the git server disk)
+        run: |
+          python3 ci/check-artifact-retention.py --selftest
+          python3 ci/check-artifact-retention.py
       # the package refuses (and says the three supported steps) when it would be merged over a running old v1 HA pair (pkg_pretend, ci/test-ha-v1-stop.sh)
       - run: bash ci/test-ha-v1-stop.sh
       - name: CHANGELOG.md matches the release tags (ci/changelog.py; releases are cut with ci/release.sh)
@@ -552,7 +556,7 @@ jobs:
         with:
           name: netlab-bins
           path: netlab-bins
-          retention-days: 3
+          retention-days: 1
       - name: CPU report
         if: always()
         run: bash ci/cpu-report.sh

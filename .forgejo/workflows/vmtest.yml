@@ -108,7 +108,7 @@ jobs:
         with:
           name: product-payload
           path: payload
-          retention-days: 2
+          retention-days: 1
       - name: Job stall guard report
         if: always()
         run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
