@@ -2424,8 +2424,14 @@ and `mips-ar750s` of `CanuteTheGreat/ctg-binhost-mirror`. Same signing key, same
   into the image. Without stored lists, or without the kernel tar, it stops with a message naming the lane and says nothing was built; an image never ships the updater without a world list.
 - **What a user can update today** (2026-12-30; a device is only updated by hand, nothing was rolled out): on a GL-AX1800 image built from this tree: hostapd and the kernel (with modules) from the
   lane `arm64/ax1800`, and the program once a main image run has published a payload. The GL-AR750S NAND tier: the same, once its lane is live. Everything else in the table needs a new image.
-- **State.** `arm64/ax1800` is published (libnl 3.12.0, hostapd 2.11-r105, kernel 6.12.123-r1). `mips/ar750s` was dispatched; see the run result. QEMU proofs against the live lanes: see the
-  last paragraph of 14.9/14.10 for what has actually run.
+- **State (2026-12-31).** `arm64/ax1800` is published on the home binhost and the GitHub mirror (libnl 3.12.0, hostapd 2.11-r106, kernel 6.12.123-r2); the program package is not in
+  it yet (no payload was published: the main image run has to pass its boot gates first). `mips/ar750s` is published the same way (hostapd 2.11-r106, kernel 6.12.112-r1), also without the program.
+  **Proven in QEMU against the live lane, GL-AX1800 only** (workflow job `ax1800-lane-proof`, run 72444): an image built from the lists stored in the repository (kernel r1, hostapd r105, the lane
+  declared unreachable) lists the updates of the live lane; `patronus-pkg update` installs hostapd r106 without a reboot (overlay stacked, the layer's hostapd runs); the kernel package r2 is staged,
+  booted once as a trial under a real U-Boot and confirmed by the boot guard, and the FIT handed to the board is byte for byte the one in the lane's package; the same with the home binhost blocked
+  in the guest, everything then comes from the GitHub mirror. Stand-ins, stated in the run: the virt kernel boots instead of the real FIT, and the boot guard checks are cut to ssh and the web UI
+  (no radios, no board network in the guest). **Not run for the GL-AR750S**: its lane is live, but its gates (`slate/lane-gate.sh`, the live section of `nor-kernel-test.sh`, which plays the
+  U-Boot simulator of 14.10 for the kernel step) have not been run against it yet.
 
 ### 14.9 Proven in QEMU on the AX1800 image (nightly: `ci-docker.sh pkg openrc`, `rollback-gate.sh`)
 
