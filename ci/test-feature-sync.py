@@ -178,7 +178,6 @@ def main():
             print(("ok   " if ok else "FAIL ") + "8b the merged tree is green (no shared count file to fix)\n" + ("" if ok else r.stdout + r.stderr))
             if not ok:
                 failures.append("8b")
-
     print("FAILED: " + ", ".join(failures) if failures else "all cases behave")
     return 1 if failures else 0
 
