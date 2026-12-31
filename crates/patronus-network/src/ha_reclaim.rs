@@ -238,7 +238,7 @@ fn holds(vrid: u8) -> bool {
 pub enum Why {
     /// frames from our virtual MACs arrived that we did not send
     OtherSpeaker,
-    /// this member has just become the owner. The old owner may answer our gratuitous ARP request ("who has 10.66.69.1") from its
+    /// this member has just become the owner. The old owner may answer our gratuitous ARP request ("who has 192.0.2.1") from its
     /// still configured address: that reply carries the virtual MAC as source and the switch moves the MAC to the old owner's port;
     /// the frame is addressed to the same MAC, so the switch drops it and nobody here ever sees it (bench: 15 to 50 s of silence
     /// after a planned hand-over, until the clients' own ARP probes fell back to broadcast). A second announcement after the old
