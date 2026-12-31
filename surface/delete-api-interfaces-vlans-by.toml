@@ -1,8 +1,7 @@
 feature = "delete-api-interfaces-vlans-by"
-text = ""
+text = "Remove a VLAN"
 api = ["DELETE /api/interfaces/vlans/:name"]
-page = ["ui2/js/net-interfaces.js"]
-command = []
+page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
+command = ["interface vlan remove"]
 privilege = "interfaces"
-status = "page-only"
-priority = "P1"
+status = "both"

@@ -1,8 +1,7 @@
 feature = "put-api-interfaces-system-dhcpcd"
-text = ""
+text = "Choose what happens to the installer's DHCP client"
 api = ["PUT /api/interfaces/system-dhcpcd"]
 page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
-command = []
+command = ["interface installer-network"]
 privilege = "interfaces"
-status = "page-only"
-priority = "P1"
+status = "both"

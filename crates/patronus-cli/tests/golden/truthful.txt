@@ -159,6 +159,18 @@ interface down	change
 interface list	read
 interface set	change
 interface up	change
+interface bond add	change
+interface bond remove	change
+interface bridge add	change
+interface bridge remove	change
+interface dhcp-client	change
+interface installer-network	change
+interface overlay add	change
+interface overlay remove	change
+interface pppoe remove	change
+interface pppoe set	change
+interface vlan add	change
+interface vlan remove	change
 ipdb status	read
 ipdb update	change
 kea-ddns run	service

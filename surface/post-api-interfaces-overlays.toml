@@ -1,8 +1,7 @@
 feature = "post-api-interfaces-overlays"
-text = ""
+text = "Add a tunnel link to another router"
 api = ["POST /api/interfaces/overlays"]
 page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
-command = []
+command = ["interface overlay add"]
 privilege = "interfaces"
-status = "page-only"
-priority = "P1"
+status = "both"

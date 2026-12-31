@@ -1,8 +1,7 @@
 feature = "post-api-interfaces-bonds"
-text = ""
+text = "Add a bond that joins ports into one link"
 api = ["POST /api/interfaces/bonds"]
 page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
-command = []
+command = ["interface bond add"]
 privilege = "interfaces"
-status = "page-only"
-priority = "P1"
+status = "both"

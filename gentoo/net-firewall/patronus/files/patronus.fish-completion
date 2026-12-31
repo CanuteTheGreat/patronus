@@ -94,6 +94,13 @@ complete -c patronus -n '__fish_seen_subcommand_from interface' -a 'list' -d 'Sh
 complete -c patronus -n '__fish_seen_subcommand_from interface' -a 'set' -d 'Change the role or addresses of a network port'
 complete -c patronus -n '__fish_seen_subcommand_from interface' -a 'up' -d 'Switch a network port on'
 complete -c patronus -n '__fish_seen_subcommand_from interface' -a 'down' -d 'Switch a network port off'
+complete -c patronus -n '__fish_seen_subcommand_from interface' -a 'vlan' -d 'Add or remove a VLAN on a port'
+complete -c patronus -n '__fish_seen_subcommand_from interface' -a 'bond' -d 'Add or remove a bond of several ports'
+complete -c patronus -n '__fish_seen_subcommand_from interface' -a 'bridge' -d 'Add or remove a bridge'
+complete -c patronus -n '__fish_seen_subcommand_from interface' -a 'overlay' -d 'Add or remove a tunnel link to another router'
+complete -c patronus -n '__fish_seen_subcommand_from interface' -a 'pppoe' -d 'Set up or remove a PPPoE line'
+complete -c patronus -n '__fish_seen_subcommand_from interface' -a 'dhcp-client' -d 'Choose the program that gets addresses by DHCP'
+complete -c patronus -n '__fish_seen_subcommand_from interface' -a 'installer-network' -d 'Choose what happens to the installers DHCP client'
 complete -c patronus -n '__fish_seen_subcommand_from interface' -l db
 complete -c patronus -n '__fish_seen_subcommand_from interface' -l help
 complete -c patronus -n '__fish_seen_subcommand_from interface' -s h
@@ -130,6 +137,107 @@ complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_
 complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from down' -l db
 complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from down' -l help
 complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from down' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan' -a 'add' -d 'Add a VLAN on a port'
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan' -a 'remove' -d 'Remove a VLAN'
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan; and __fish_seen_subcommand_from add' -l vlan-id
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan; and __fish_seen_subcommand_from add' -l type
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan; and __fish_seen_subcommand_from add' -l name
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan; and __fish_seen_subcommand_from add' -l force
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan; and __fish_seen_subcommand_from remove' -l force
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan; and __fish_seen_subcommand_from remove' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan; and __fish_seen_subcommand_from remove' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from vlan; and __fish_seen_subcommand_from remove' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond' -a 'add' -d 'Add a bond that joins ports into one link'
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond' -a 'remove' -d 'Remove a bond'
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from add' -l port
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from add' -l mode
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from add' -l primary
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from add' -l miimon
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from add' -l lacp-rate
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from add' -l hash-policy
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from add' -l force
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from remove' -l force
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from remove' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from remove' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bond; and __fish_seen_subcommand_from remove' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge' -a 'add' -d 'Add a bridge that joins ports into one network'
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge' -a 'remove' -d 'Remove a bridge'
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge; and __fish_seen_subcommand_from add' -l port
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge; and __fish_seen_subcommand_from add' -l stp
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge; and __fish_seen_subcommand_from add' -l force
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge; and __fish_seen_subcommand_from remove' -l force
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge; and __fish_seen_subcommand_from remove' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge; and __fish_seen_subcommand_from remove' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from bridge; and __fish_seen_subcommand_from remove' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay' -a 'add' -d 'Add a tunnel link to another router'
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay' -a 'remove' -d 'Remove a tunnel link'
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay; and __fish_seen_subcommand_from add' -l kind
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay; and __fish_seen_subcommand_from add' -l remote
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay; and __fish_seen_subcommand_from add' -l local
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay; and __fish_seen_subcommand_from add' -l key
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay; and __fish_seen_subcommand_from add' -l force
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay; and __fish_seen_subcommand_from remove' -l force
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay; and __fish_seen_subcommand_from remove' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay; and __fish_seen_subcommand_from remove' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from overlay; and __fish_seen_subcommand_from remove' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe' -a 'set' -d 'Set up a PPPoE line (DSL or fibre)'
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe' -a 'remove' -d 'Remove a PPPoE line'
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from set' -l port
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from set' -l username
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from set' -l password-file
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from set' -l service-name
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from set' -l mtu
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from set' -l default-route
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from set' -l use-peer-dns
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from set' -l ipv6
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from set' -l description
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from set' -l force
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from remove' -l force
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from remove' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from remove' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from pppoe; and __fish_seen_subcommand_from remove' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from dhcp-client' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from dhcp-client' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from dhcp-client' -s h
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from installer-network' -l conf
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from installer-network' -l run-dir
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from installer-network' -l db
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from installer-network' -l help
+complete -c patronus -n '__fish_seen_subcommand_from interface; and __fish_seen_subcommand_from installer-network' -s h
 complete -c patronus -n '__fish_seen_subcommand_from offload' -a 'show' -d 'Show what each card offers and what is set'
 complete -c patronus -n '__fish_seen_subcommand_from offload' -a 'set' -d 'Switch a card feature on or off'
 complete -c patronus -n '__fish_seen_subcommand_from offload' -a 'unset' -d 'Stop managing a card feature'
