@@ -128,6 +128,18 @@ impl InterfaceUpdate {
     }
 }
 
+/// DHCP client programs the store accepts (empty = the build's default).
+pub const DHCP_CLIENTS: &[&str] = &["dhcpcd", "udhcpc"];
+
+/// What the forms of the Interfaces page and the `interface` commands offer (one source: the
+/// handler checks the same lists, the page reads this key of `GET /api/interfaces`).
+pub fn form_values() -> Value {
+    let mut v = netconf::form_values();
+    v["dhcp_clients"] = json!(DHCP_CLIENTS);
+    v["system_dhcpcd_modes"] = json!(crate::system_dhcpcd::MODES);
+    v
+}
+
 /// Body for VLAN / bond / bridge / PPPoE create-or-replace.
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
@@ -663,6 +675,7 @@ impl InterfacesManager {
             .map_err(Self::e)?;
         Ok(json!({
             "features": crate::interface_features(),
+            "form": form_values(),
             "dhcp_client_override": dhcp_override,
             "system_dhcpcd": self.system_dhcpcd_settings().await?,
             "devices": devices,
@@ -1040,7 +1053,7 @@ impl InterfacesManager {
             .clone()
             .map(|p| p.to_ascii_lowercase())
             .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| "802.1q".into());
+            .unwrap_or_else(|| netconf::DEFAULT_VLAN_PROTOCOL.into());
         let name = opt(&b.name).unwrap_or_else(|| format!("{}.{}", b.parent, b.vlan_id));
         let v = VlanConfig {
             name: name.clone(),
@@ -1094,8 +1107,8 @@ impl InterfacesManager {
         let name = b.name.trim().to_string();
         let bond = BondConfig {
             name: name.clone(),
-            mode: opt(&b.mode).unwrap_or_else(|| "active-backup".into()),
-            miimon: b.miimon.unwrap_or(100),
+            mode: opt(&b.mode).unwrap_or_else(|| netconf::DEFAULT_BOND_MODE.into()),
+            miimon: b.miimon.unwrap_or(netconf::DEFAULT_MIIMON),
             lacp_rate: opt(&b.lacp_rate),
             xmit_hash_policy: opt(&b.xmit_hash_policy),
             primary: opt(&b.primary),
@@ -1160,7 +1173,7 @@ impl InterfacesManager {
             username: b.username.trim().to_string(),
             password: b.password.clone(),
             service_name: opt(&b.service_name),
-            mtu: b.mtu.unwrap_or(1492),
+            mtu: b.mtu.unwrap_or(netconf::DEFAULT_PPPOE_MTU),
             default_route: b.default_route.unwrap_or(true),
             use_peer_dns: b.use_peer_dns.unwrap_or(true),
             ipv6: b.ipv6,
@@ -1303,8 +1316,8 @@ impl InterfacesManager {
     /// Choose the DHCP client (`dhcpcd`, `udhcpc`, or "" for the build default).
     pub async fn set_dhcp_client(&self, client: &str) -> anyhow::Result<ApplyReport> {
         let c = client.trim();
-        if !c.is_empty() && c != "dhcpcd" && c != "udhcpc" {
-            anyhow::bail!("Invalid DHCP client {c:?} (dhcpcd or udhcpc)");
+        if !c.is_empty() && !DHCP_CLIENTS.contains(&c) {
+            anyhow::bail!("Invalid DHCP client {c:?} ({})", DHCP_CLIENTS.join(" or "));
         }
         {
             let _g = self.edit.lock().await;
@@ -1940,5 +1953,58 @@ mod tests {
         // a WAN that asks for no prefix has no such problem
         cfg.iface_mut("eth1").pd_downstream.clear();
         assert!(dhcp6_problems(&cfg, &KernelState::default(), &paths).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_form_defaults_are_one_list_for_page_handler_and_commands() {
+        let (m, _ifa, _fw, store) = mgr().await;
+        store.set_interface_role("eth5", None).await.unwrap();
+        let f = form_values();
+        assert_eq!(f["default_bond_mode"], json!(netconf::DEFAULT_BOND_MODE));
+        assert_eq!(f["bond_modes"], json!(netconf::BOND_MODES));
+        assert_eq!(f["overlay_kinds"], json!(crate::overlay::KINDS));
+        assert_eq!(f["dhcp_clients"], json!(DHCP_CLIENTS));
+        // the overview (what the page reads) carries the same lists
+        let o = m.overview(None).await.unwrap();
+        assert_eq!(o["form"], f);
+        // a body that gives no type / mode / MTU gets the shared defaults
+        m.upsert_vlan(
+            VlanBody {
+                parent: "eth1".into(),
+                vlan_id: 30,
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        m.upsert_bond(
+            BondBody {
+                name: "bond0".into(),
+                members: vec!["eth5".into()],
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        let c = NetConfig::load(&store).await.unwrap();
+        assert_eq!(c.vlans[0].protocol, netconf::DEFAULT_VLAN_PROTOCOL);
+        assert_eq!(c.bonds[0].mode, netconf::DEFAULT_BOND_MODE);
+        assert_eq!(c.bonds[0].miimon, netconf::DEFAULT_MIIMON);
+        // the allowed values are the ones validate() checks
+        let e = m
+            .upsert_vlan(
+                VlanBody {
+                    parent: "eth1".into(),
+                    vlan_id: netconf::VLAN_ID_MAX + 1,
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("Invalid") && e.contains("4094"), "{e}");
     }
 }

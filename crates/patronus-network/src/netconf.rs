@@ -292,6 +292,40 @@ pub const BOND_MODES: &[&str] = &[
     "balance-tlb",
     "balance-alb",
 ];
+/// VLAN types the form offers and the store accepts; the first is the default.
+pub const VLAN_PROTOCOLS: &[&str] = &["802.1q", "802.1ad"];
+pub const DEFAULT_VLAN_PROTOCOL: &str = "802.1q";
+/// VLAN numbers (802.1Q): 1 to 4094.
+pub const VLAN_ID_MIN: u16 = 1;
+pub const VLAN_ID_MAX: u16 = 4094;
+/// The bond mode used when none is given (works with any switch).
+pub const DEFAULT_BOND_MODE: &str = "active-backup";
+/// Bond link check interval in ms: the default and the most the kernel takes.
+pub const DEFAULT_MIIMON: u32 = 100;
+pub const MAX_MIIMON: u32 = 10_000;
+pub const LACP_RATES: &[&str] = &["slow", "fast"];
+/// PPPoE MTU: the default (1500 minus the 8 bytes PPPoE needs) and the allowed range.
+pub const DEFAULT_PPPOE_MTU: u32 = 1492;
+pub const PPPOE_MTU_MIN: u32 = 576;
+pub const PPPOE_MTU_MAX: u32 = 1500;
+/// The values the forms of the Interfaces page and the `interface` commands offer, as JSON (one source).
+pub fn form_values() -> serde_json::Value {
+    serde_json::json!({
+        "vlan_protocols": VLAN_PROTOCOLS,
+        "default_vlan_protocol": DEFAULT_VLAN_PROTOCOL,
+        "vlan_id_min": VLAN_ID_MIN,
+        "vlan_id_max": VLAN_ID_MAX,
+        "bond_modes": BOND_MODES,
+        "default_bond_mode": DEFAULT_BOND_MODE,
+        "default_miimon": DEFAULT_MIIMON,
+        "lacp_rates": LACP_RATES,
+        "xmit_hash_policies": XMIT_HASH_POLICIES,
+        "overlay_kinds": crate::overlay::KINDS,
+        "default_pppoe_mtu": DEFAULT_PPPOE_MTU,
+        "pppoe_mtu_min": PPPOE_MTU_MIN,
+        "pppoe_mtu_max": PPPOE_MTU_MAX,
+    })
+}
 pub const XMIT_HASH_POLICIES: &[&str] = &[
     "layer2",
     "layer2+3",
@@ -457,16 +491,17 @@ impl NetConfig {
 
         let mut vids = BTreeSet::new();
         for v in &self.vlans {
-            if !(1..=4094).contains(&v.vlan_id) {
+            if !(VLAN_ID_MIN..=VLAN_ID_MAX).contains(&v.vlan_id) {
                 return Err(invalid(format!(
-                    "VLAN id {} on {} (1-4094)",
+                    "VLAN id {} on {} ({VLAN_ID_MIN}-{VLAN_ID_MAX})",
                     v.vlan_id, v.name
                 )));
             }
-            if v.protocol != "802.1q" && v.protocol != "802.1ad" {
+            if !VLAN_PROTOCOLS.contains(&v.protocol.as_str()) {
                 return Err(invalid(format!(
-                    "VLAN protocol {:?} (802.1q or 802.1ad)",
-                    v.protocol
+                    "VLAN protocol {:?} ({})",
+                    v.protocol,
+                    VLAN_PROTOCOLS.join(" or ")
                 )));
             }
             if !is_valid_ifname(&v.parent) || !known(&v.parent) {
@@ -508,12 +543,18 @@ impl NetConfig {
                     BOND_MODES.join(", ")
                 )));
             }
-            if b.miimon > 10_000 {
-                return Err(invalid(format!("bond miimon {} (0-10000 ms)", b.miimon)));
+            if b.miimon > MAX_MIIMON {
+                return Err(invalid(format!(
+                    "bond miimon {} (0-{MAX_MIIMON} ms)",
+                    b.miimon
+                )));
             }
             if let Some(r) = &b.lacp_rate {
-                if r != "slow" && r != "fast" {
-                    return Err(invalid(format!("LACP rate {r:?} (slow or fast)")));
+                if !LACP_RATES.contains(&r.as_str()) {
+                    return Err(invalid(format!(
+                        "LACP rate {r:?} ({})",
+                        LACP_RATES.join(" or ")
+                    )));
                 }
             }
             if let Some(h) = &b.xmit_hash_policy {
@@ -611,9 +652,9 @@ impl NetConfig {
                     return Err(invalid(format!("PPPoE {}: service name", p.name)));
                 }
             }
-            if !(576..=1500).contains(&p.mtu) {
+            if !(PPPOE_MTU_MIN..=PPPOE_MTU_MAX).contains(&p.mtu) {
                 return Err(invalid(format!(
-                    "PPPoE {}: MTU {} (576-1500)",
+                    "PPPoE {}: MTU {} ({PPPOE_MTU_MIN}-{PPPOE_MTU_MAX})",
                     p.name, p.mtu
                 )));
             }
