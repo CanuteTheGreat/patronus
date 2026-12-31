@@ -12,7 +12,19 @@ components=$(sed -n 's/^components *= *\[\(.*\)\].*/\1/p' "$f" | tr -d '" ')
 [ -n "$channel" ] || { echo "install-rust: no channel in $f" >&2; exit 1; }
 export PATH="$HOME/.cargo/bin:$PATH"
 if ! command -v rustup >/dev/null 2>&1; then
-  curl --proto "=https" --tlsv1.2 -sSf --retry 3 https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+  # curl's own --retry skips "Could not resolve host" (exit 6), which is what failed lint 2026-12-31 (resolver blip on the runner):
+  # --retry-all-errors covers it, and the outer loop covers a blip longer than curl's backoff. Download first, then run, so a
+  # half-sent script is never piped into sh.
+  rustup_init=$(mktemp)
+  ok=0
+  for attempt in 1 2 3 4 5 6; do
+    if curl --proto "=https" --tlsv1.2 -sSf --retry 3 --retry-all-errors --retry-delay 2 -o "$rustup_init" https://sh.rustup.rs; then ok=1; break; fi
+    echo "install-rust: fetching sh.rustup.rs failed (attempt $attempt/6), retrying" >&2
+    sleep $((attempt * 5))
+  done
+  [ "$ok" = 1 ] || { echo "install-rust: sh.rustup.rs unreachable after 6 attempts" >&2; exit 1; }
+  sh "$rustup_init" -y --default-toolchain none --profile minimal
+  rm -f "$rustup_init"
 fi
 args=(--profile minimal --no-self-update)
 for c in ${components//,/ }; do args+=(-c "$c"); done
