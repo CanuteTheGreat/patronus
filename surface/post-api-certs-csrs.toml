@@ -1,8 +1,7 @@
 feature = "post-api-certs-csrs"
-text = ""
+text = "Make a key here and a certificate request"
 api = ["POST /api/certs/csrs"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert csr create"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

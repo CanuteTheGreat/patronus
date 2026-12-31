@@ -1,8 +1,7 @@
 feature = "get-api-certs-cas-by-ca-crt"
-text = ""
+text = "Print the public certificate of an authority"
 api = ["GET /api/certs/cas/:id/ca.crt"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert ca-cert"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

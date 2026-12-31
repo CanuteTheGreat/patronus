@@ -1481,6 +1481,13 @@ complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'export' -d 'Write
 complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'revoke' -d 'Revoke a certificate and refresh the list'
 complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'crl' -d 'Print the revocation list of an authority'
 complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'check' -d 'Record expiry warnings now'
+complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'ca-cert' -d 'Print the public certificate of an authority'
+complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'csr' -d 'Make, sign or complete certificate requests'
+complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'sign' -d 'Sign a request from another device with your authority'
+complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'import' -d 'Add a certificate and key you already have'
+complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'use-list' -d 'Show which certificate each service uses'
+complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'settings' -d 'Set expiry warning days and the revocation list address'
+complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'acme' -d 'Certificates from a public authority'
 complete -c patronus -n '__fish_seen_subcommand_from cert' -l db
 complete -c patronus -n '__fish_seen_subcommand_from cert' -l help
 complete -c patronus -n '__fish_seen_subcommand_from cert' -s h
@@ -1521,6 +1528,109 @@ complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subco
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from check' -l db
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from check' -l help
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from check' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from ca-cert' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from ca-cert' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from ca-cert' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr' -a 'create' -d 'Make a key here and a certificate request'
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr' -a 'pem' -d 'Print a stored certificate request'
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr' -a 'sign' -d 'Sign a stored request with your authority'
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr' -a 'complete' -d 'Store the certificate made from your request'
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from create' -l cn
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from create' -l san
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from create' -l usage
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from create' -l key-type
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from create' -l org
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from create' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from create' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from create' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from pem' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from pem' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from pem' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from sign' -l ca
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from sign' -l name
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from sign' -l usage
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from sign' -l days
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from sign' -l san
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from sign' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from sign' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from sign' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from complete' -l cert-file
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from complete' -l chain-file
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from complete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from complete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from csr; and __fish_seen_subcommand_from complete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from sign' -l ca
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from sign' -l name
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from sign' -l usage
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from sign' -l days
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from sign' -l san
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from sign' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from sign' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from sign' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from import' -l pem-file
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from import' -l key-file
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from import' -l key-password-file
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from import' -l pkcs12-file
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from import' -l password-file
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from import' -l kind
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from import' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from import' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from import' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from use-list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from use-list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from use-list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from use-list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from use-list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from settings' -l warn-days
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from settings' -l crl-base-url
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from settings' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from settings' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from settings' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme' -a 'settings' -d 'Show or change the public authority settings'
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme' -a 'provider' -d 'DNS providers used to prove you own a name'
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings' -a 'show' -d 'Show the public authority settings'
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings' -a 'set' -d 'Change the public authority settings'
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from show' -l output
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from show' -s o
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from set' -l directory
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from set' -l email
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from set' -l ca-file
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from set' -l renew-days
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from set' -l dns-wait-secs
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from set' -l dns-check-server
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from set' -l eab-kid
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from set' -l eab-hmac-file
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from settings; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider' -a 'list' -d 'List the DNS providers'
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider' -a 'set' -d 'Add or change a DNS provider'
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from set' -l kind
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from set' -l config
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from set' -l secret-file
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from set' -s h
 complete -c patronus -n '__fish_seen_subcommand_from bgp' -a 'peer' -d 'Add or change a BGP peer'
 complete -c patronus -n '__fish_seen_subcommand_from bgp' -a 'status' -d 'Show the state of the BGP sessions'
 complete -c patronus -n '__fish_seen_subcommand_from bgp' -a 'routes' -d 'Show the routes learned by BGP'

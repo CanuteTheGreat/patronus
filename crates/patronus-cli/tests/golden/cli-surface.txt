@@ -10067,6 +10067,13 @@ Commands:
   revoke     Revoke a certificate and refresh the list
   crl        Print the revocation list of an authority
   check      Record expiry warnings now
+  ca-cert    Print the public certificate of an authority
+  csr        Make, sign or complete certificate requests
+  sign       Sign a request from another device with your authority
+  import     Add a certificate and key you already have
+  use-list   Show which certificate each service uses
+  settings   Set expiry warning days and the revocation list address
+  acme       Certificates from a public authority
   help       Show the help of a command
 
 Options:
@@ -10283,6 +10290,663 @@ Common options:
 Examples:
   patronus cert check
 
+=== patronus cert ca-cert hidden=false aliases=[]
+Print the public certificate of an authority
+
+Print the public certificate of one of your authorities (PEM)
+
+Usage: patronus cert ca-cert [OPTIONS] <CA>
+
+Arguments:
+  <CA>
+          Authority name or id (see `patronus cert list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert ca-cert home-ca
+
+=== patronus cert csr hidden=false aliases=[]
+Make, sign or complete certificate requests
+
+Certificate requests: make one here, have it signed, store the answer
+
+Usage: patronus cert csr [OPTIONS] <COMMAND>
+
+Commands:
+  create    Make a key here and a certificate request
+  pem       Print a stored certificate request
+  sign      Sign a stored request with your authority
+  complete  Store the certificate made from your request
+  help      Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert csr create web --cn router.lan
+
+=== patronus cert csr create hidden=false aliases=[]
+Make a key here and a certificate request
+
+Make a key here and a certificate request for it (the request is printed as PEM)
+
+Usage: patronus cert csr create [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the request
+
+Options:
+      --cn <CN>
+          Common name (host name or user) [default: the name]
+
+      --san <SAN>
+          DNS name or IP address (repeatable)
+
+      --usage <USAGE>
+          server, client or both
+          
+          [default: server]
+
+      --key-type <KEY_TYPE>
+          ec-p256, ec-p384, rsa-2048, rsa-3072 or rsa-4096
+
+      --org <ORG>
+          Organisation to put in the subject
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert csr create web --cn router.lan --san router.lan
+
+=== patronus cert csr pem hidden=false aliases=[]
+Print a stored certificate request
+
+Usage: patronus cert csr pem [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Request name or id
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert csr pem web
+
+=== patronus cert csr sign hidden=false aliases=[]
+Sign a stored request with your authority
+
+Sign a stored request with one of your authorities
+
+Usage: patronus cert csr sign [OPTIONS] --ca <CA> <ID>
+
+Arguments:
+  <ID>
+          Request name or id
+
+Options:
+      --ca <CA>
+          Authority that signs it
+
+      --name <NAME>
+          Name of the certificate [default: the request's]
+
+      --usage <USAGE>
+          server, client or both
+          
+          [default: server]
+
+      --days <DAYS>
+          Days the certificate is valid
+
+      --san <SAN>
+          DNS name or IP address to put in it (repeatable) [default: the
+          request's]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert csr sign web --ca home-ca
+
+=== patronus cert csr complete hidden=false aliases=[]
+Store the certificate made from your request
+
+Store the certificate another authority made from your request
+
+Usage: patronus cert csr complete [OPTIONS] --cert-file <FILE> <ID>
+
+Arguments:
+  <ID>
+          Request name or id
+
+Options:
+      --cert-file <FILE>
+          File with the certificate (PEM)
+
+      --chain-file <FILE>
+          File with the chain of issuers (PEM)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert csr complete web --cert-file web.pem
+
+=== patronus cert csr help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus cert csr help [COMMAND]
+
+Commands:
+  create    Make a key here and a certificate request
+  pem       Print a stored certificate request
+  sign      Sign a stored request with your authority
+  complete  Store the certificate made from your request
+  help      Show the help of a command
+
+=== patronus cert csr help create hidden=false aliases=[]
+Make a key here and a certificate request
+
+Usage: patronus cert csr help create
+
+=== patronus cert csr help pem hidden=false aliases=[]
+Print a stored certificate request
+
+Usage: patronus cert csr help pem
+
+=== patronus cert csr help sign hidden=false aliases=[]
+Sign a stored request with your authority
+
+Usage: patronus cert csr help sign
+
+=== patronus cert csr help complete hidden=false aliases=[]
+Store the certificate made from your request
+
+Usage: patronus cert csr help complete
+
+=== patronus cert csr help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus cert csr help help
+
+=== patronus cert sign hidden=false aliases=[]
+Sign a request from another device with your authority
+
+Sign a certificate request that came from another device with one of your
+authorities
+
+Usage: patronus cert sign [OPTIONS] --ca <CA> <CSR_FILE>
+
+Arguments:
+  <CSR_FILE>
+          File with the request (PEM)
+
+Options:
+      --ca <CA>
+          Authority that signs it
+
+      --name <NAME>
+          Name of the certificate [default: the request's]
+
+      --usage <USAGE>
+          server, client or both
+          
+          [default: server]
+
+      --days <DAYS>
+          Days the certificate is valid
+
+      --san <SAN>
+          DNS name or IP address to put in it (repeatable) [default: the
+          request's]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert sign phone.csr --ca home-ca --name phone
+
+=== patronus cert import hidden=false aliases=[]
+Add a certificate and key you already have
+
+Add a certificate (and its key) you already have
+
+Usage: patronus cert import [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name for the certificate
+
+Options:
+      --pem-file <FILE>
+          File with the certificate(s) in PEM, with the key if it is in the same
+          file
+
+      --key-file <FILE>
+          File with the private key (PEM), when it is not in the certificate
+          file
+
+      --key-password-file <FILE>
+          File with the first line being the passphrase of an encrypted key
+
+      --pkcs12-file <FILE>
+          A PKCS#12 (.p12 / .pfx) file instead of PEM
+
+      --password-file <FILE>
+          File with the first line being the password of the PKCS#12 file
+
+      --kind <KIND>
+          auto (a CA certificate becomes an authority), ca or cert
+          
+          [default: auto]
+          [possible values: auto, ca, cert]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert import web --pem-file web.pem --key-file web.key
+
+=== patronus cert use-list hidden=false aliases=[]
+Show which certificate each service uses
+
+Show what each service uses which certificate for
+
+Usage: patronus cert use-list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert use-list -o json
+
+=== patronus cert settings hidden=false aliases=[]
+Set expiry warning days and the revocation list address
+
+Change when expiry is warned about, and the address clients fetch revocation
+lists from
+
+Usage: patronus cert settings [OPTIONS]
+
+Options:
+      --warn-days <WARN_DAYS>
+          Warn this many days before a certificate expires (1 to 365)
+
+      --crl-base-url <URL>
+          Address clients fetch revocation lists from, e.g.
+          https://router.example.com ("" = none)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert settings --warn-days 21
+
+=== patronus cert acme hidden=false aliases=[]
+Certificates from a public authority
+
+Certificates from a public authority (Let's Encrypt and others)
+
+Usage: patronus cert acme [OPTIONS] <COMMAND>
+
+Commands:
+  settings  Show or change the public authority settings
+  provider  DNS providers used to prove you own a name
+  help      Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert acme settings show
+
+=== patronus cert acme settings hidden=false aliases=[]
+Show or change the public authority settings
+
+The account and timing settings for public certificates
+
+Usage: patronus cert acme settings [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show the public authority settings
+  set   Change the public authority settings
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert acme settings show
+
+=== patronus cert acme settings show hidden=false aliases=[]
+Show the public authority settings
+
+Usage: patronus cert acme settings show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert acme settings show -o json
+
+=== patronus cert acme settings set hidden=false aliases=[]
+Change the public authority settings
+
+Change the settings (only the options you give change)
+
+Usage: patronus cert acme settings set [OPTIONS]
+
+Options:
+      --directory <DIRECTORY>
+          letsencrypt, letsencrypt-staging, zerossl, ... or a directory URL
+
+      --email <EMAIL>
+          Contact address for expiry notices
+
+      --ca-file <FILE>
+          Extra CA file to trust for the server itself (absolute path)
+
+      --renew-days <RENEW_DAYS>
+          Renew this many days before expiry (1 to 89)
+
+      --dns-wait-secs <DNS_WAIT_SECS>
+          Seconds to wait for the TXT record before asking the authority
+
+      --dns-check-server <DNS_CHECK_SERVER>
+          Server to ask whether the TXT record is visible (host or host:port)
+
+      --eab-kid <EAB_KID>
+          Key id for external account binding (ZeroSSL)
+
+      --eab-hmac-file <FILE>
+          File with the first line being the external account binding key
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert acme settings set --email admin@example.com
+
+=== patronus cert acme settings help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus cert acme settings help [COMMAND]
+
+Commands:
+  show  Show the public authority settings
+  set   Change the public authority settings
+  help  Show the help of a command
+
+=== patronus cert acme settings help show hidden=false aliases=[]
+Show the public authority settings
+
+Usage: patronus cert acme settings help show
+
+=== patronus cert acme settings help set hidden=false aliases=[]
+Change the public authority settings
+
+Usage: patronus cert acme settings help set
+
+=== patronus cert acme settings help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus cert acme settings help help
+
+=== patronus cert acme provider hidden=false aliases=[]
+DNS providers used to prove you own a name
+
+The DNS providers used to prove you own a name (dns-01)
+
+Usage: patronus cert acme provider [OPTIONS] <COMMAND>
+
+Commands:
+  list  List the DNS providers
+  set   Add or change a DNS provider
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert acme provider list
+
+=== patronus cert acme provider list hidden=false aliases=[]
+List the DNS providers
+
+List the DNS providers (secrets are never shown)
+
+Usage: patronus cert acme provider list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert acme provider list -o json
+
+=== patronus cert acme provider set hidden=false aliases=[]
+Add or change a DNS provider
+
+Usage: patronus cert acme provider set [OPTIONS] --kind <KIND> <NAME>
+
+Arguments:
+  <NAME>
+          Name of the provider
+
+Options:
+      --kind <KIND>
+          What kind of provider
+          
+          [possible values: cloudflare, digitalocean, godaddy, route53, gcloud,
+          rfc2136]
+
+      --config <JSON>
+          Its settings as a JSON object, e.g. {"zone":"example.com"}
+
+      --secret-file <FILE>
+          File with the first line being the API token or key [default: keep the
+          stored one]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert acme provider set cf --kind cloudflare --secret-file cf.token
+
+=== patronus cert acme provider help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus cert acme provider help [COMMAND]
+
+Commands:
+  list  List the DNS providers
+  set   Add or change a DNS provider
+  help  Show the help of a command
+
+=== patronus cert acme provider help list hidden=false aliases=[]
+List the DNS providers
+
+Usage: patronus cert acme provider help list
+
+=== patronus cert acme provider help set hidden=false aliases=[]
+Add or change a DNS provider
+
+Usage: patronus cert acme provider help set
+
+=== patronus cert acme provider help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus cert acme provider help help
+
+=== patronus cert acme help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus cert acme help [COMMAND]
+
+Commands:
+  settings  Show or change the public authority settings
+  provider  DNS providers used to prove you own a name
+  help      Show the help of a command
+
+=== patronus cert acme help settings hidden=false aliases=[]
+Show or change the public authority settings
+
+Usage: patronus cert acme help settings [COMMAND]
+
+Commands:
+  show  Show the public authority settings
+  set   Change the public authority settings
+
+=== patronus cert acme help settings show hidden=false aliases=[]
+Show the public authority settings
+
+Usage: patronus cert acme help settings show
+
+=== patronus cert acme help settings set hidden=false aliases=[]
+Change the public authority settings
+
+Usage: patronus cert acme help settings set
+
+=== patronus cert acme help provider hidden=false aliases=[]
+DNS providers used to prove you own a name
+
+Usage: patronus cert acme help provider [COMMAND]
+
+Commands:
+  list  List the DNS providers
+  set   Add or change a DNS provider
+
+=== patronus cert acme help provider list hidden=false aliases=[]
+List the DNS providers
+
+Usage: patronus cert acme help provider list
+
+=== patronus cert acme help provider set hidden=false aliases=[]
+Add or change a DNS provider
+
+Usage: patronus cert acme help provider set
+
+=== patronus cert acme help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus cert acme help help
+
 === patronus cert help hidden=false aliases=[]
 Show the help of a command
 
@@ -10296,6 +10960,13 @@ Commands:
   revoke     Revoke a certificate and refresh the list
   crl        Print the revocation list of an authority
   check      Record expiry warnings now
+  ca-cert    Print the public certificate of an authority
+  csr        Make, sign or complete certificate requests
+  sign       Sign a request from another device with your authority
+  import     Add a certificate and key you already have
+  use-list   Show which certificate each service uses
+  settings   Set expiry warning days and the revocation list address
+  acme       Certificates from a public authority
   help       Show the help of a command
 
 === patronus cert help list hidden=false aliases=[]
@@ -10332,6 +11003,109 @@ Usage: patronus cert help crl
 Record expiry warnings now
 
 Usage: patronus cert help check
+
+=== patronus cert help ca-cert hidden=false aliases=[]
+Print the public certificate of an authority
+
+Usage: patronus cert help ca-cert
+
+=== patronus cert help csr hidden=false aliases=[]
+Make, sign or complete certificate requests
+
+Usage: patronus cert help csr [COMMAND]
+
+Commands:
+  create    Make a key here and a certificate request
+  pem       Print a stored certificate request
+  sign      Sign a stored request with your authority
+  complete  Store the certificate made from your request
+
+=== patronus cert help csr create hidden=false aliases=[]
+Make a key here and a certificate request
+
+Usage: patronus cert help csr create
+
+=== patronus cert help csr pem hidden=false aliases=[]
+Print a stored certificate request
+
+Usage: patronus cert help csr pem
+
+=== patronus cert help csr sign hidden=false aliases=[]
+Sign a stored request with your authority
+
+Usage: patronus cert help csr sign
+
+=== patronus cert help csr complete hidden=false aliases=[]
+Store the certificate made from your request
+
+Usage: patronus cert help csr complete
+
+=== patronus cert help sign hidden=false aliases=[]
+Sign a request from another device with your authority
+
+Usage: patronus cert help sign
+
+=== patronus cert help import hidden=false aliases=[]
+Add a certificate and key you already have
+
+Usage: patronus cert help import
+
+=== patronus cert help use-list hidden=false aliases=[]
+Show which certificate each service uses
+
+Usage: patronus cert help use-list
+
+=== patronus cert help settings hidden=false aliases=[]
+Set expiry warning days and the revocation list address
+
+Usage: patronus cert help settings
+
+=== patronus cert help acme hidden=false aliases=[]
+Certificates from a public authority
+
+Usage: patronus cert help acme [COMMAND]
+
+Commands:
+  settings  Show or change the public authority settings
+  provider  DNS providers used to prove you own a name
+
+=== patronus cert help acme settings hidden=false aliases=[]
+Show or change the public authority settings
+
+Usage: patronus cert help acme settings [COMMAND]
+
+Commands:
+  show  Show the public authority settings
+  set   Change the public authority settings
+
+=== patronus cert help acme settings show hidden=false aliases=[]
+Show the public authority settings
+
+Usage: patronus cert help acme settings show
+
+=== patronus cert help acme settings set hidden=false aliases=[]
+Change the public authority settings
+
+Usage: patronus cert help acme settings set
+
+=== patronus cert help acme provider hidden=false aliases=[]
+DNS providers used to prove you own a name
+
+Usage: patronus cert help acme provider [COMMAND]
+
+Commands:
+  list  List the DNS providers
+  set   Add or change a DNS provider
+
+=== patronus cert help acme provider list hidden=false aliases=[]
+List the DNS providers
+
+Usage: patronus cert help acme provider list
+
+=== patronus cert help acme provider set hidden=false aliases=[]
+Add or change a DNS provider
+
+Usage: patronus cert help acme provider set
 
 === patronus cert help help hidden=false aliases=[]
 Show the help of a command
@@ -17637,6 +18411,13 @@ Commands:
   revoke     Revoke a certificate and refresh the list
   crl        Print the revocation list of an authority
   check      Record expiry warnings now
+  ca-cert    Print the public certificate of an authority
+  csr        Make, sign or complete certificate requests
+  sign       Sign a request from another device with your authority
+  import     Add a certificate and key you already have
+  use-list   Show which certificate each service uses
+  settings   Set expiry warning days and the revocation list address
+  acme       Certificates from a public authority
 
 === patronus help cert list hidden=false aliases=[]
 List authorities and certificates with their expiry
@@ -17672,6 +18453,109 @@ Usage: patronus help cert crl
 Record expiry warnings now
 
 Usage: patronus help cert check
+
+=== patronus help cert ca-cert hidden=false aliases=[]
+Print the public certificate of an authority
+
+Usage: patronus help cert ca-cert
+
+=== patronus help cert csr hidden=false aliases=[]
+Make, sign or complete certificate requests
+
+Usage: patronus help cert csr [COMMAND]
+
+Commands:
+  create    Make a key here and a certificate request
+  pem       Print a stored certificate request
+  sign      Sign a stored request with your authority
+  complete  Store the certificate made from your request
+
+=== patronus help cert csr create hidden=false aliases=[]
+Make a key here and a certificate request
+
+Usage: patronus help cert csr create
+
+=== patronus help cert csr pem hidden=false aliases=[]
+Print a stored certificate request
+
+Usage: patronus help cert csr pem
+
+=== patronus help cert csr sign hidden=false aliases=[]
+Sign a stored request with your authority
+
+Usage: patronus help cert csr sign
+
+=== patronus help cert csr complete hidden=false aliases=[]
+Store the certificate made from your request
+
+Usage: patronus help cert csr complete
+
+=== patronus help cert sign hidden=false aliases=[]
+Sign a request from another device with your authority
+
+Usage: patronus help cert sign
+
+=== patronus help cert import hidden=false aliases=[]
+Add a certificate and key you already have
+
+Usage: patronus help cert import
+
+=== patronus help cert use-list hidden=false aliases=[]
+Show which certificate each service uses
+
+Usage: patronus help cert use-list
+
+=== patronus help cert settings hidden=false aliases=[]
+Set expiry warning days and the revocation list address
+
+Usage: patronus help cert settings
+
+=== patronus help cert acme hidden=false aliases=[]
+Certificates from a public authority
+
+Usage: patronus help cert acme [COMMAND]
+
+Commands:
+  settings  Show or change the public authority settings
+  provider  DNS providers used to prove you own a name
+
+=== patronus help cert acme settings hidden=false aliases=[]
+Show or change the public authority settings
+
+Usage: patronus help cert acme settings [COMMAND]
+
+Commands:
+  show  Show the public authority settings
+  set   Change the public authority settings
+
+=== patronus help cert acme settings show hidden=false aliases=[]
+Show the public authority settings
+
+Usage: patronus help cert acme settings show
+
+=== patronus help cert acme settings set hidden=false aliases=[]
+Change the public authority settings
+
+Usage: patronus help cert acme settings set
+
+=== patronus help cert acme provider hidden=false aliases=[]
+DNS providers used to prove you own a name
+
+Usage: patronus help cert acme provider [COMMAND]
+
+Commands:
+  list  List the DNS providers
+  set   Add or change a DNS provider
+
+=== patronus help cert acme provider list hidden=false aliases=[]
+List the DNS providers
+
+Usage: patronus help cert acme provider list
+
+=== patronus help cert acme provider set hidden=false aliases=[]
+Add or change a DNS provider
+
+Usage: patronus help cert acme provider set
 
 === patronus help bgp hidden=false aliases=[]
 Set up BGP peers and show their routes

@@ -1,8 +1,7 @@
 feature = "get-api-certs-usage"
-text = ""
+text = "Show which certificate each service uses"
 api = ["GET /api/certs/usage"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert use-list"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

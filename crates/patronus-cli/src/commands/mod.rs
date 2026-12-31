@@ -49,7 +49,13 @@ pub mod keaddns;
 pub mod l2nudge;
 pub mod lanops;
 pub mod metrics;
-#[cfg(all(test, feature = "dns-server", feature = "ntp-server", feature = "qos"))]
+#[cfg(all(
+    test,
+    feature = "dns-server",
+    feature = "ntp-server",
+    feature = "qos",
+    feature = "certs"
+))]
 mod names_tests;
 pub mod netout;
 pub mod nic_identity;

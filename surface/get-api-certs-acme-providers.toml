@@ -1,8 +1,7 @@
 feature = "get-api-certs-acme-providers"
-text = ""
+text = "List the DNS providers"
 api = ["GET /api/certs/acme/providers"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert acme provider list"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

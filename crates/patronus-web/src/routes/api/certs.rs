@@ -519,31 +519,8 @@ async fn settings_put(
     Json(i): Json<SettingsIn>,
 ) -> Response {
     let st = &state.config_store;
-    if let Some(d) = i.warn_days {
-        if !(1..=365).contains(&d) {
-            return error(StatusCode::BAD_REQUEST, "Invalid warn_days: 1 to 365");
-        }
-        if let Err(e) = st
-            .save_system_config(certmgr::K_WARN_DAYS, &d.to_string())
-            .await
-        {
-            return err(e);
-        }
-    }
-    if let Some(u) = i.crl_base_url {
-        let u = u.trim().trim_end_matches('/').to_string();
-        if !u.is_empty()
-            && (!(u.starts_with("http://") || u.starts_with("https://"))
-                || u.contains([' ', '"', '\n']))
-        {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "Invalid crl_base_url: an http(s) URL such as https://router.example.com",
-            );
-        }
-        if let Err(e) = st.save_system_config(certmgr::K_CRL_BASE, &u).await {
-            return err(e);
-        }
+    if let Err(e) = certmgr::save_settings(st, i.warn_days, i.crl_base_url.as_deref()).await {
+        return err(e);
     }
     Json(json!({"ok": true, "warn_days": certmgr::warn_days(st).await, "crl_base_url": certmgr::crl_base(st).await})).into_response()
 }

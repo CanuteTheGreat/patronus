@@ -1,8 +1,7 @@
 feature = "post-api-certs-sign"
-text = ""
+text = "Sign a request from another device with your authority"
 api = ["POST /api/certs/sign"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert sign"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

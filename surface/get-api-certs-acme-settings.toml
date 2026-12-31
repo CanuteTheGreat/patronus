@@ -1,8 +1,7 @@
 feature = "get-api-certs-acme-settings"
-text = ""
+text = "Show the public authority settings"
 api = ["GET /api/certs/acme/settings"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert acme settings show"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

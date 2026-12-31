@@ -1,8 +1,7 @@
 feature = "put-api-certs-settings"
-text = ""
+text = "Set expiry warning days and the revocation list address"
 api = ["PUT /api/certs/settings"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert settings"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

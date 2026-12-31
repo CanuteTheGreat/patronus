@@ -475,6 +475,14 @@ const SCENARIOS: &[Sc] = &[
         &["--ca", "testca", "host1"],
     ),
     sc("cert revoke", &["99999"]),
+    ok("cert settings", &["--warn-days", "21"]),
+    ok("cert acme settings set", &["--email", "admin@example.com"]),
+    sc("cert acme provider set", &["cf", "--kind", "cloudflare", "--secret-file", "{DIR}/absent.pw"]),
+    ok("cert csr create", &["web", "--cn", "router.lan"]),
+    sc("cert csr sign", &["99999", "--ca", "nothere"]),
+    sc("cert csr complete", &["99999", "--cert-file", "{DIR}/absent.pem"]),
+    sc("cert sign", &["{DIR}/absent.csr", "--ca", "nothere"]),
+    sc("cert import", &["web", "--pem-file", "{DIR}/absent.pem"]),
     sc(
         "bgp peer",
         &[

@@ -1,8 +1,7 @@
 feature = "post-api-certs-csrs-by-sign"
-text = ""
+text = "Sign a stored request with your authority"
 api = ["POST /api/certs/csrs/:id/sign"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert csr sign"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"
