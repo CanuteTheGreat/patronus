@@ -12,6 +12,9 @@ sources, surface/) into a scratch tree, changes ONE thing, and runs the check on
   6 an exception whose review_by date has passed -> red
   7 both sides added together and linked        -> green
   8 two branches, each adding one route, merge without a conflict and stay green
+  9 a page form whose default differs from the command's default -> red   (defaults compared, both directions)
+ 10 a command default changed alone                             -> red
+ 11 a form that gains a default the list does not know          -> red (surface/DEFAULTS is generated)
 """
 import os
 import shutil
@@ -167,6 +170,23 @@ def main():
             print(("ok   " if ok else "FAIL ") + "8b the merged tree is green (no shared count file to fix)\n" + ("" if ok else r.stdout + r.stderr))
             if not ok:
                 failures.append("8b")
+
+        # 9..11 the defaults of the page forms are compared with the defaults of the commands
+        d = fresh("9")
+        edit(d, "crates/patronus-web/templates/dhcp.html", lambda s: s.replace('name="lease_time" type="number" value="86400"', 'name="lease_time" type="number" value="7200"'))
+        case("9 a form default that differs from the command's is red", d, True, contains="--lease-time")
+
+        d = fresh("10")
+        edit(d, SURF, lambda s: s.replace("[default: 86400]", "[default: 3600]", 1))
+        case("10 a command default changed alone is red", d, True, contains="3600")
+
+        d = fresh("11")
+        edit(d, "crates/patronus-web/templates/dhcp.html", lambda s: s.replace('name="lease_time" type="number" value="86400"', 'name="lease_time" type="number" value="86400" data-x="1"'))
+        case("11a a form edit that keeps the defaults stays green", d, False)
+        f = d / "surface/DEFAULTS"
+        f.write_text("\n".join(l for l in f.read_text().splitlines() if "--lease-time" not in l) + "\n")
+        case("11b a compared default missing from surface/DEFAULTS is red", d, True, contains="DEFAULTS")
+
     print("FAILED: " + ", ".join(failures) if failures else "all cases behave")
     return 1 if failures else 0
 
