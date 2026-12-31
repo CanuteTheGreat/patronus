@@ -241,7 +241,9 @@ planned_binpkg() {
 }
 new_product=$(planned_binpkg net-firewall/patronus "$old_product")
 new_kernel_cpv=$(planned_binpkg sys-kernel/gentoo-kernel-bin "sys-kernel/gentoo-kernel-bin-${old_kernel%-gentoo-dist-bin}")
+# The kernel release string is not the Portage version: Gentoo's _pN suffix becomes -pN (6.18.71_p2 installs /boot/vmlinuz-6.18.71-p2-gentoo-dist-bin).
 new_kernel=${new_kernel_cpv:+${new_kernel_cpv#sys-kernel/gentoo-kernel-bin-}-gentoo-dist-bin}
+new_kernel=${new_kernel//_/-}
 [[ -n $new_product && $new_product != "$old_product" ]] || {
     echo "Expected a newer Patronus binpkg in the @world plan${lag_note:+ (the binhost only has$lag_note, no newer than the baseline: nothing to update to)}" >&2
     exit 1
