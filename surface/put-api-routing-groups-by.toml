@@ -1,8 +1,7 @@
 feature = "put-api-routing-groups-by"
-text = ""
+text = "Change a gateway group"
 api = ["PUT /api/routing/groups/:name"]
 page = ["templates/routing.html", "ui2/js/net-gateways.js"]
-command = []
+command = ["route group edit"]
 privilege = "routing"
-status = "page-only"
-priority = "P1"
+status = "both"

@@ -1,8 +1,7 @@
 feature = "put-api-routing-gateways-by"
-text = ""
+text = "Change a gateway"
 api = ["PUT /api/routing/gateways/:name"]
 page = ["templates/routing.html", "ui2/js/net-gateways.js"]
-command = []
+command = ["gateway edit"]
 privilege = "routing"
-status = "page-only"
-priority = "P1"
+status = "both"

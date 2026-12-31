@@ -1,8 +1,7 @@
 feature = "put-api-dhcp-pools-by"
-text = ""
+text = "Change an IPv4 pool"
 api = ["PUT /api/dhcp/pools/:id"]
 page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
-command = []
+command = ["dhcp pool edit"]
 privilege = "services"
-status = "page-only"
-priority = "P1"
+status = "both"

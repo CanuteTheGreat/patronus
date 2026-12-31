@@ -1,8 +1,7 @@
 feature = "put-api-dhcp-v6-by"
-text = ""
+text = "Change an IPv6 pool"
 api = ["PUT /api/dhcp/v6/:id"]
 page = ["ui2/js/net-dhcp.js"]
-command = []
+command = ["dhcp v6 edit"]
 privilege = "services"
-status = "page-only"
-priority = "P1"
+status = "both"

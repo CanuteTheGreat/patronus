@@ -1,8 +1,7 @@
 feature = "post-api-dhcp-relays"
-text = ""
+text = "Forward a network's DHCP requests to another server"
 api = ["POST /api/dhcp/relays"]
 page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
-command = []
+command = ["dhcp relay add"]
 privilege = "services"
-status = "page-only"
-priority = "P1"
+status = "both"

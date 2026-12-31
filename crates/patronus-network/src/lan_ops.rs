@@ -146,6 +146,7 @@ mod dhcp_impl {
                 "ra": ra::list(s).await.map_err(e)?,
                 "relays": dhcp::list_relays(s).await.map_err(e)?,
                 "status": self.status("dhcp").await?,
+                "defaults": dhcp::form_defaults(),
             }))
         }
 

@@ -168,6 +168,9 @@ pub const DEFAULT_LOSS_THRESHOLD: u32 = 20;
 pub const DEFAULT_LATENCY_THRESHOLD: u32 = 500;
 /// Allowed values of a gateway's address family.
 pub const FAMILIES: &[&str] = &["inet", "inet6"];
+/// Allowed values of a gateway group's trigger (what makes a member unusable), and the one a new group starts with.
+pub const TRIGGERS: &[&str] = &["down", "loss", "latency", "loss_latency"];
+pub const DEFAULT_TRIGGER: &str = "down";
 /// What the default gateway is set to for "no choice, let Patronus pick" (an empty name).
 pub const AUTOMATIC: &str = "automatic";
 
@@ -210,6 +213,34 @@ pub struct Gateway {
 }
 
 impl Gateway {
+    /// The input that would save exactly this gateway (the edit command changes single fields of it).
+    pub fn to_input(&self) -> GatewayInput {
+        GatewayInput {
+            name: self.name.clone(),
+            interface: self.interface.clone(),
+            family: Some(self.family.as_str().to_string()),
+            address: self.address.map(|a| a.to_string()),
+            monitor_ip: self.monitor_ip.map(|a| a.to_string()),
+            monitor_ips: Some(
+                self.monitor_ips
+                    .iter()
+                    .map(|a| a.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
+            monitor_reliability: Some(self.monitor_reliability),
+            monitor_interval: Some(self.monitor_interval),
+            monitor_down: Some(self.monitor_down),
+            monitor_up: Some(self.monitor_up),
+            monitor_enabled: Some(self.monitor_enabled),
+            loss_threshold: Some(self.loss_threshold),
+            latency_threshold: Some(self.latency_threshold),
+            failback_delay: Some(self.failback_delay),
+            failback_ramp: Some(self.failback_ramp),
+            description: self.description.clone(),
+        }
+    }
+
     /// Every address probed for this gateway: the monitor IP (or `fallback`,
     /// the gateway's own address, when none is set) plus `monitor_ips`.
     pub fn targets(&self, fallback: Option<IpAddr>) -> Vec<IpAddr> {
@@ -250,13 +281,11 @@ impl Trigger {
     }
     pub fn parse(s: &str) -> Result<Self> {
         match s.trim() {
-            "" | "down" => Ok(Trigger::Down),
+            "" | "down" => Ok(Trigger::Down), // DEFAULT_TRIGGER
             "loss" => Ok(Trigger::Loss),
             "latency" => Ok(Trigger::Latency),
             "loss_latency" => Ok(Trigger::LossLatency),
-            o => Err(invalid(format!(
-                "trigger {o:?} (down, loss, latency or loss_latency)"
-            ))),
+            o => Err(invalid(format!("trigger {o:?} ({})", TRIGGERS.join(", ")))),
         }
     }
 }
@@ -274,6 +303,27 @@ pub struct GatewayGroup {
     pub trigger: Trigger,
     pub members: Vec<Member>,
     pub description: Option<String>,
+}
+
+impl GatewayGroup {
+    /// Members as the page writes them: `GW1:1:1, GW2:2:1` (gateway:tier:weight).
+    pub fn members_spec(&self) -> String {
+        self.members
+            .iter()
+            .map(|m| format!("{}:{}:{}", m.gateway, m.tier, m.weight))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The input that would save exactly this group (the edit command changes single fields of it).
+    pub fn to_input(&self) -> GroupInput {
+        GroupInput {
+            name: self.name.clone(),
+            trigger: Some(self.trigger.as_str().to_string()),
+            members: MembersInput::Spec(self.members_spec()),
+            description: self.description.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1076,6 +1126,20 @@ pub struct RouteInput {
     pub description: Option<String>,
     #[serde(default)]
     pub enabled: Option<bool>,
+}
+
+impl StaticRoute {
+    /// The input that would save exactly this route (the edit command changes single fields of it).
+    pub fn to_input(&self) -> RouteInput {
+        RouteInput {
+            destination: self.destination.to_string(),
+            gateway: self.gateway.clone(),
+            interface: self.interface.clone(),
+            metric: self.metric,
+            description: self.description.clone(),
+            enabled: Some(self.enabled),
+        }
+    }
 }
 
 impl RouteInput {

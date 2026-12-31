@@ -95,10 +95,10 @@
     {% endif %}
     <h3 class="font-bold mt-4" id="pool-form-title">Add a pool</h3>
     <form class="lan-form" id="pool-form" onsubmit="return submitPool(event)">
-        <label>Interface <input name="interface" value="@lan" required title="@lan, @optN or a device name"></label>
+        <label>Interface <input name="interface" value="{{ default_interface }}" required title="@lan, @optN or a device name"></label>
         <label>Range start <input name="range_start" placeholder="192.168.1.100" required></label>
         <label>Range end <input name="range_end" placeholder="192.168.1.199" required></label>
-        <label>Lease time (s) <input name="lease_time" type="number" value="86400" min="120"></label>
+        <label>Lease time (s) <input name="lease_time" type="number" value="{{ lease_time }}" min="{{ min_lease_time }}"></label>
         <label>Gateway <input name="gateway" placeholder="router"></label>
         <label>DNS servers <input name="dns_servers" placeholder="router"></label>
         <label>Domain <input name="domain" placeholder="lan"></label>
@@ -147,11 +147,11 @@
         </tbody>
     </table>{% endif %}
     <form class="lan-form" onsubmit="return submitJson(event, 'POST', '/api/dhcp/v6')">
-        <label>Interface <input name="interface" value="@lan" required></label>
+        <label>Interface <input name="interface" value="{{ default_interface }}" required></label>
         <label>Range start <input name="range_start" placeholder="fd00::100, or ::1000 to follow a delegated prefix" required></label>
         <label>Range end <input name="range_end" placeholder="fd00::1ff" required></label>
-        <label>Prefix length <input name="prefix_len" type="number" value="64"></label>
-        <label>Lease time (s) <input name="lease_time" type="number" value="86400"></label>
+        <label>Prefix length <input name="prefix_len" type="number" value="{{ v6_prefix_len }}"></label>
+        <label>Lease time (s) <input name="lease_time" type="number" value="{{ lease_time }}"></label>
         <label>DNS servers <input name="dns_servers" placeholder="router"></label>
         <button class="btn btn-primary btn-sm" type="submit">Add DHCPv6 pool</button>
     </form>
@@ -172,7 +172,7 @@
         </tbody>
     </table>{% endif %}
     <form class="lan-form" onsubmit="return submitJson(event, 'POST', '/api/dhcp/ra')">
-        <label>Interface <input name="interface" value="@lan" required></label>
+        <label>Interface <input name="interface" value="{{ default_interface }}" required></label>
         <label>Mode
             <select name="mode">
                 <option value="slaac">SLAAC (unmanaged)</option>
@@ -182,8 +182,8 @@
             </select></label>
         <label>Prefix <input name="prefix" placeholder="all /64s on the interface"></label>
         <label>RDNSS <input name="dns_servers" placeholder="router"></label>
-        <label>Min interval (s) <input name="min_interval" type="number" value="200"></label>
-        <label>Max interval (s) <input name="max_interval" type="number" value="600"></label>
+        <label>Min interval (s) <input name="min_interval" type="number" value="{{ ra_min_interval }}"></label>
+        <label>Max interval (s) <input name="max_interval" type="number" value="{{ ra_max_interval }}"></label>
         <button class="btn btn-primary btn-sm" type="submit">Enable RA</button>
     </form>
 </div>

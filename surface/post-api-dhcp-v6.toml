@@ -1,8 +1,7 @@
 feature = "post-api-dhcp-v6"
-text = ""
+text = "Add an IPv6 pool"
 api = ["POST /api/dhcp/v6"]
 page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
-command = []
+command = ["dhcp v6 add"]
 privilege = "services"
-status = "page-only"
-priority = "P1"
+status = "both"
