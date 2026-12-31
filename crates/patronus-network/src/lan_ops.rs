@@ -124,6 +124,117 @@ impl LanOps {
 }
 
 // ---------------------------------------------------------------------------
+// Feature pages (`patronus_network::svc`): syslog, NetFlow, IGMP proxy, NAT64, L2TP, IDS, ...
+// One change step for the web (`/api/svc/<slug>`) and `patronus service <slug> ...`.
+// ---------------------------------------------------------------------------
+
+/// Appliers to run after a change to feature `slug`: its own, plus the
+/// firewall (auto rules) and DNS (DNS64) where the feature needs them.
+pub fn svc_appliers(spec: &crate::svc::Spec) -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = Vec::new();
+    if !spec.applier.is_empty() {
+        v.push(spec.applier);
+    }
+    // Kea DDNS: Kea's own config carries the dhcp-ddns block
+    if spec.slug == "kea-ddns" {
+        v.push("dhcp");
+    }
+    if matches!(
+        spec.slug,
+        "igmp"
+            | "mdns"
+            | "nat64"
+            | "l2tp"
+            | "upnp"
+            | "openvpn"
+            | "proxy"
+            | "revproxy"
+            | "ids"
+            | "frr"
+            | "edge"
+            | "vrf"
+            | "guest"
+    ) {
+        v.push("firewall");
+    }
+    if spec.slug == "nat64" {
+        v.push("dns");
+    }
+    v
+}
+
+impl LanOps {
+    pub fn svc_model(slug: &str) -> anyhow::Result<Arc<dyn crate::svc::Svc>> {
+        crate::svc::find(slug).ok_or_else(|| {
+            anyhow::anyhow!("no {slug} in this build (rebuild with the matching USE flag)")
+        })
+    }
+
+    /// Settings, rows, schema and the live status of the applier.
+    pub async fn svc_overview(&self, slug: &str) -> anyhow::Result<Value> {
+        let m = Self::svc_model(slug)?;
+        let spec = m.spec();
+        let mut v = m.get(&self.store).await.map_err(e)?;
+        v["schema"] = crate::svc::schema(spec);
+        v["status"] = if spec.applier.is_empty() {
+            Value::Null
+        } else {
+            self.status(spec.applier).await.unwrap_or(Value::Null)
+        };
+        Ok(v)
+    }
+
+    pub async fn svc_put(&self, slug: &str, body: Value) -> anyhow::Result<()> {
+        let m = Self::svc_model(slug)?;
+        let _g = self.edit.lock().await;
+        let snap = self.begin(&format!("change {slug} settings")).await?;
+        m.put(&self.store, &body).await.map_err(e)?;
+        self.commit(&format!("{slug} settings"), snap, &svc_appliers(m.spec()))
+            .await
+    }
+
+    pub async fn svc_save_row(
+        &self,
+        slug: &str,
+        coll: &str,
+        id: Option<i64>,
+        body: Value,
+    ) -> anyhow::Result<i64> {
+        let m = Self::svc_model(slug)?;
+        let _g = self.edit.lock().await;
+        let snap = self.begin(&format!("change {slug} {coll}")).await?;
+        let id = m.save_row(&self.store, coll, id, &body).await.map_err(e)?;
+        self.commit(&format!("{slug} {coll}"), snap, &svc_appliers(m.spec()))
+            .await?;
+        Ok(id)
+    }
+
+    pub async fn svc_delete_row(&self, slug: &str, coll: &str, id: i64) -> anyhow::Result<()> {
+        let m = Self::svc_model(slug)?;
+        let _g = self.edit.lock().await;
+        let snap = self.begin(&format!("delete a {slug} row")).await?;
+        m.delete_row(&self.store, coll, id).await.map_err(e)?;
+        self.commit(&format!("{slug} {coll}"), snap, &svc_appliers(m.spec()))
+            .await
+    }
+
+    /// A button of the page. The caller adds anything that is only the web's (the guest QR code).
+    pub async fn svc_action(&self, slug: &str, name: &str, body: Value) -> anyhow::Result<Value> {
+        let m = Self::svc_model(slug)?;
+        if !m.action_applies(name) {
+            return m.action(&self.store, name, &body).await.map_err(e);
+        }
+        // a button that changes stored settings: snapshot, act, apply, undo on failure
+        let _g = self.edit.lock().await;
+        let snap = self.begin(&format!("{slug} {name}")).await?;
+        let out = m.action(&self.store, name, &body).await.map_err(e)?;
+        self.commit(&format!("{slug} {name}"), snap, &svc_appliers(m.spec()))
+            .await?;
+        Ok(out)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // DHCP
 // ---------------------------------------------------------------------------
 

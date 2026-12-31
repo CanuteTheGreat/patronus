@@ -225,6 +225,22 @@ const SCENARIOS: &[Sc] = &[
     says("nic-identity restore", &[], "every pinned NIC has its name"),
     sc("nic-identity pin", &["nosuchnic0"]),
     sc("nic-identity unpin", &["nosuchnic0"]),
+    // the extra services: the real command on a fresh store changes the store, or fails and says why
+    ok("service add", &["wol", "hosts", "name=desk", "mac=aa:bb:cc:00:00:01"]),
+    ok_after(
+        "service change",
+        &["service add wol hosts name=desk mac=aa:bb:cc:00:00:01"],
+        &["wol", "hosts", "1", "name=desk2"],
+    ),
+    ok_after(
+        "service remove",
+        &["service add wol hosts name=desk mac=aa:bb:cc:00:00:01"],
+        &["wol", "hosts", "1"],
+    ),
+    sc("service set", &["netflow", "collector=10.0.0.9", "version=9"]),
+    sc("service on", &["upnp"]),
+    says("service off", &["upnp"], "already off"),
+    sc("service action", &["wol", "wake", "id=99"]),
     sc("offload set", &["nosuchnic0", "tso", "off"]),
     sc("offload unset", &["nosuchnic0", "tso"]),
     says("offload apply", &[], "nothing set"),

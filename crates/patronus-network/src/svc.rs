@@ -56,6 +56,34 @@ pub enum Kind {
     Command,
 }
 
+impl Kind {
+    /// What a person may type here, in words (the command line's help and errors; the page
+    /// shows the same through its own widgets).
+    pub fn words(&self) -> String {
+        match self {
+            Kind::Bool => "yes or no".into(),
+            Kind::Text => "one line of text".into(),
+            Kind::Token => "letters, digits and . _ : / @ + -".into(),
+            Kind::Int(lo, hi) => format!("a number from {lo} to {hi}"),
+            Kind::Select(o) => format!("one of {}", o.join(", ")),
+            Kind::Iface => "@wan, @lan, @optN or a device name".into(),
+            Kind::Host => "an IP address or host name".into(),
+            Kind::Ip => "an IP address".into(),
+            Kind::Ipv4 => "an IPv4 address".into(),
+            Kind::Ipv6 => "an IPv6 address".into(),
+            Kind::Cidr => "an address/prefix".into(),
+            Kind::Cidr4 => "an IPv4 address/prefix".into(),
+            Kind::Cidr6 => "an IPv6 address/prefix".into(),
+            Kind::Mac => "a MAC address".into(),
+            Kind::Ports => "ports and ranges, e.g. 137,138,5000-5010".into(),
+            Kind::Ifaces => "comma separated interfaces, e.g. @lan,@opt1".into(),
+            Kind::Secret => "a secret (8 to 128 printable characters)".into(),
+            Kind::Cron(_) => "one field of a cron schedule".into(),
+            Kind::Command => "a one-line shell command".into(),
+        }
+    }
+}
+
 pub const SECRET_MASK: &str = "********";
 
 #[derive(Debug, Clone, Copy)]

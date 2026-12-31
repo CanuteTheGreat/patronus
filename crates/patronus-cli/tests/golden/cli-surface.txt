@@ -14,6 +14,7 @@ Internet and network:
   nic-identity    Keep the names of network cards stable
   offload         Tune the speed features of a network card
   route           Send traffic for other networks through a gateway
+  service         Set up IGMP, NAT64, UPnP, syslog and similar services
   udp-relay       Relay UDP broadcasts between networks
 
 Firewall:
@@ -214,6 +215,446 @@ Common options:
 
 Examples:
   patronus completions bash > /etc/bash_completion.d/patronus
+
+=== patronus service hidden=false aliases=[]
+Set up IGMP, NAT64, UPnP, syslog and similar services
+
+Extra services of the router (IGMP proxy, L2TP, mDNS repeater, NAT64, NetFlow,
+OpenVPN server, web proxy, syslog, UPnP, VRF, Wake-on-LAN, intrusion detection):
+the same pages as in the web UI under Services
+
+Usage: patronus service [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the services and whether each is on
+  info    Say what a service does and what it takes
+  show    Show the settings and rows of a service
+  status  Show whether a service is on and what it reports
+  on      Switch a service on
+  off     Switch a service off
+  set     Change the settings of a service
+  add     Add a row to a table of a service
+  change  Change a row of a table of a service
+  remove  Remove a row from a table of a service
+  action  Press a button of a service
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service list
+  patronus service show igmp
+
+=== patronus service list hidden=false aliases=[]
+List the services and whether each is on
+
+Usage: patronus service list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service list -o json
+
+=== patronus service info hidden=false aliases=[]
+Say what a service does and what it takes
+
+Say what a service does and which settings it takes
+
+Usage: patronus service info [OPTIONS] <SLUG>
+
+Arguments:
+  <SLUG>
+          The service (see `patronus service list`)
+          
+          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
+          proxy, syslog, upnp, vrf, wol]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service info nat64
+
+=== patronus service show hidden=false aliases=[]
+Show the settings and rows of a service
+
+Usage: patronus service show [OPTIONS] <SLUG>
+
+Arguments:
+  <SLUG>
+          The service (see `patronus service list`)
+          
+          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
+          proxy, syslog, upnp, vrf, wol]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service show syslog -o json
+
+=== patronus service status hidden=false aliases=[]
+Show whether a service is on and what it reports
+
+Usage: patronus service status [OPTIONS] <SLUG>
+
+Arguments:
+  <SLUG>
+          The service (see `patronus service list`)
+          
+          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
+          proxy, syslog, upnp, vrf, wol]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service status upnp
+
+=== patronus service on hidden=false aliases=[]
+Switch a service on
+
+Switch a service on and apply it
+
+Usage: patronus service on [OPTIONS] <SLUG>
+
+Arguments:
+  <SLUG>
+          The service (see `patronus service list`)
+          
+          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
+          proxy, syslog, upnp, vrf, wol]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service on igmp
+
+=== patronus service off hidden=false aliases=[]
+Switch a service off
+
+Switch a service off and apply it
+
+Usage: patronus service off [OPTIONS] <SLUG>
+
+Arguments:
+  <SLUG>
+          The service (see `patronus service list`)
+          
+          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
+          proxy, syslog, upnp, vrf, wol]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service off igmp
+
+=== patronus service set hidden=false aliases=[]
+Change the settings of a service
+
+Change settings of a service and apply them
+
+Usage: patronus service set [OPTIONS] <SLUG> <KEY=VALUE>...
+
+Arguments:
+  <SLUG>
+          The service (see `patronus service list`)
+          
+          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
+          proxy, syslog, upnp, vrf, wol]
+
+  <KEY=VALUE>...
+          Settings as KEY=VALUE (the keys and allowed values: `patronus service
+          info SERVICE`); a secret is written KEY=- and read from stdin
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service set netflow collector=10.0.0.9 port=2055 version=9
+
+=== patronus service add hidden=false aliases=[]
+Add a row to a table of a service
+
+Add a row to a table of a service (a collector, a user, a host ...)
+
+Usage: patronus service add [OPTIONS] <SLUG> <TABLE> <KEY=VALUE>...
+
+Arguments:
+  <SLUG>
+          The service (see `patronus service list`)
+          
+          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
+          proxy, syslog, upnp, vrf, wol]
+
+  <TABLE>
+          The table (see `patronus service info SERVICE`)
+
+  <KEY=VALUE>...
+          The row as KEY=VALUE (a secret is written KEY=- and read from stdin)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service add syslog targets host=10.0.0.9 port=514
+
+=== patronus service change hidden=false aliases=[]
+Change a row of a table of a service
+
+Usage: patronus service change [OPTIONS] <SLUG> <TABLE> <ID> <KEY=VALUE>...
+
+Arguments:
+  <SLUG>
+          The service (see `patronus service list`)
+          
+          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
+          proxy, syslog, upnp, vrf, wol]
+
+  <TABLE>
+          The table (see `patronus service info SERVICE`)
+
+  <ID>
+          The row number (see `patronus service show SERVICE`)
+
+  <KEY=VALUE>...
+          The new values as KEY=VALUE (a secret is written KEY=- and read from
+          stdin)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service change syslog targets 1 enabled=no
+
+=== patronus service remove hidden=false aliases=[]
+Remove a row from a table of a service
+
+Usage: patronus service remove [OPTIONS] <SLUG> <TABLE> <ID>
+
+Arguments:
+  <SLUG>
+          The service (see `patronus service list`)
+          
+          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
+          proxy, syslog, upnp, vrf, wol]
+
+  <TABLE>
+          The table (see `patronus service info SERVICE`)
+
+  <ID>
+          The row number (see `patronus service show SERVICE`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service remove syslog targets 1
+
+=== patronus service action hidden=false aliases=[]
+Press a button of a service
+
+Press a button of a service (wake a machine, send a test message)
+
+Usage: patronus service action [OPTIONS] <SLUG> <NAME> [KEY=VALUE]...
+
+Arguments:
+  <SLUG>
+          The service (see `patronus service list`)
+          
+          [possible values: igmp, ids, l2tp, mdns, nat64, netflow, openvpn,
+          proxy, syslog, upnp, vrf, wol]
+
+  <NAME>
+          The button (see `patronus service info SERVICE`)
+
+  [KEY=VALUE]...
+          What the button needs, as KEY=VALUE (for example id=1)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service action wol wake id=1
+
+=== patronus service help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus service help [COMMAND]
+
+Commands:
+  list    List the services and whether each is on
+  info    Say what a service does and what it takes
+  show    Show the settings and rows of a service
+  status  Show whether a service is on and what it reports
+  on      Switch a service on
+  off     Switch a service off
+  set     Change the settings of a service
+  add     Add a row to a table of a service
+  change  Change a row of a table of a service
+  remove  Remove a row from a table of a service
+  action  Press a button of a service
+  help    Show the help of a command
+
+=== patronus service help list hidden=false aliases=[]
+List the services and whether each is on
+
+Usage: patronus service help list
+
+=== patronus service help info hidden=false aliases=[]
+Say what a service does and what it takes
+
+Usage: patronus service help info
+
+=== patronus service help show hidden=false aliases=[]
+Show the settings and rows of a service
+
+Usage: patronus service help show
+
+=== patronus service help status hidden=false aliases=[]
+Show whether a service is on and what it reports
+
+Usage: patronus service help status
+
+=== patronus service help on hidden=false aliases=[]
+Switch a service on
+
+Usage: patronus service help on
+
+=== patronus service help off hidden=false aliases=[]
+Switch a service off
+
+Usage: patronus service help off
+
+=== patronus service help set hidden=false aliases=[]
+Change the settings of a service
+
+Usage: patronus service help set
+
+=== patronus service help add hidden=false aliases=[]
+Add a row to a table of a service
+
+Usage: patronus service help add
+
+=== patronus service help change hidden=false aliases=[]
+Change a row of a table of a service
+
+Usage: patronus service help change
+
+=== patronus service help remove hidden=false aliases=[]
+Remove a row from a table of a service
+
+Usage: patronus service help remove
+
+=== patronus service help action hidden=false aliases=[]
+Press a button of a service
+
+Usage: patronus service help action
+
+=== patronus service help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus service help help
 
 === patronus nic-identity hidden=false aliases=[]
 Keep the names of network cards stable
@@ -11554,6 +11995,7 @@ Commands:
   doctor          Check the setup and show the fix for each problem
   services        List the commands the init system runs, and old names
   completions     Print the shell completion script
+  service         Set up IGMP, NAT64, UPnP, syslog and similar services
   nic-identity    Keep the names of network cards stable
   interface       Show and change the network ports
   offload         Tune the speed features of a network card
@@ -11612,6 +12054,79 @@ Usage: patronus help services
 Print the shell completion script
 
 Usage: patronus help completions
+
+=== patronus help service hidden=false aliases=[]
+Set up IGMP, NAT64, UPnP, syslog and similar services
+
+Usage: patronus help service [COMMAND]
+
+Commands:
+  list    List the services and whether each is on
+  info    Say what a service does and what it takes
+  show    Show the settings and rows of a service
+  status  Show whether a service is on and what it reports
+  on      Switch a service on
+  off     Switch a service off
+  set     Change the settings of a service
+  add     Add a row to a table of a service
+  change  Change a row of a table of a service
+  remove  Remove a row from a table of a service
+  action  Press a button of a service
+
+=== patronus help service list hidden=false aliases=[]
+List the services and whether each is on
+
+Usage: patronus help service list
+
+=== patronus help service info hidden=false aliases=[]
+Say what a service does and what it takes
+
+Usage: patronus help service info
+
+=== patronus help service show hidden=false aliases=[]
+Show the settings and rows of a service
+
+Usage: patronus help service show
+
+=== patronus help service status hidden=false aliases=[]
+Show whether a service is on and what it reports
+
+Usage: patronus help service status
+
+=== patronus help service on hidden=false aliases=[]
+Switch a service on
+
+Usage: patronus help service on
+
+=== patronus help service off hidden=false aliases=[]
+Switch a service off
+
+Usage: patronus help service off
+
+=== patronus help service set hidden=false aliases=[]
+Change the settings of a service
+
+Usage: patronus help service set
+
+=== patronus help service add hidden=false aliases=[]
+Add a row to a table of a service
+
+Usage: patronus help service add
+
+=== patronus help service change hidden=false aliases=[]
+Change a row of a table of a service
+
+Usage: patronus help service change
+
+=== patronus help service remove hidden=false aliases=[]
+Remove a row from a table of a service
+
+Usage: patronus help service remove
+
+=== patronus help service action hidden=false aliases=[]
+Press a button of a service
+
+Usage: patronus help service action
 
 === patronus help nic-identity hidden=false aliases=[]
 Keep the names of network cards stable

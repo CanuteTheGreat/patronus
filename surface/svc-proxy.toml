@@ -1,8 +1,7 @@
 feature = "svc-proxy"
-text = ""
+text = "Show the settings and rows of a service"
 api = ["GET /api/svc/proxy", "PUT /api/svc/proxy", "POST /api/svc/proxy/:coll", "DELETE /api/svc/proxy/:coll/:id", "PUT /api/svc/proxy/:coll/:id", "POST /api/svc/proxy/action/:name"]
 page = ["templates/svc.html", "ui2/js/net-svc.js", "ui2/js/vpn-other.js"]
-command = []
+command = ["service show", "service action", "service add", "service change", "service info", "service list", "service off", "service on", "service remove", "service set", "service status"]
 privilege = "services"
-status = "page-only"
-priority = "P2"
+status = "both"

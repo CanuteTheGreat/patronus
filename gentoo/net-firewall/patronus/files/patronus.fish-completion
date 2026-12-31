@@ -5,6 +5,7 @@ complete -c patronus -n '__fish_use_subcommand' -a 'apply' -d 'Apply the stored 
 complete -c patronus -n '__fish_use_subcommand' -a 'doctor' -d 'Check the setup and show the fix for each problem'
 complete -c patronus -n '__fish_use_subcommand' -a 'services' -d 'List the commands the init system runs, and old names'
 complete -c patronus -n '__fish_use_subcommand' -a 'completions' -d 'Print the shell completion script'
+complete -c patronus -n '__fish_use_subcommand' -a 'service' -d 'Set up IGMP, NAT64, UPnP, syslog and similar services'
 complete -c patronus -n '__fish_use_subcommand' -a 'nic-identity' -d 'Keep the names of network cards stable'
 complete -c patronus -n '__fish_use_subcommand' -a 'interface' -d 'Show and change the network ports'
 complete -c patronus -n '__fish_use_subcommand' -a 'offload' -d 'Tune the speed features of a network card'
@@ -68,6 +69,61 @@ complete -c patronus -n '__fish_seen_subcommand_from services' -s h
 complete -c patronus -n '__fish_seen_subcommand_from completions' -l db
 complete -c patronus -n '__fish_seen_subcommand_from completions' -l help
 complete -c patronus -n '__fish_seen_subcommand_from completions' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service' -a 'list' -d 'List the services and whether each is on'
+complete -c patronus -n '__fish_seen_subcommand_from service' -a 'info' -d 'Say what a service does and what it takes'
+complete -c patronus -n '__fish_seen_subcommand_from service' -a 'show' -d 'Show the settings and rows of a service'
+complete -c patronus -n '__fish_seen_subcommand_from service' -a 'status' -d 'Show whether a service is on and what it reports'
+complete -c patronus -n '__fish_seen_subcommand_from service' -a 'on' -d 'Switch a service on'
+complete -c patronus -n '__fish_seen_subcommand_from service' -a 'off' -d 'Switch a service off'
+complete -c patronus -n '__fish_seen_subcommand_from service' -a 'set' -d 'Change the settings of a service'
+complete -c patronus -n '__fish_seen_subcommand_from service' -a 'add' -d 'Add a row to a table of a service'
+complete -c patronus -n '__fish_seen_subcommand_from service' -a 'change' -d 'Change a row of a table of a service'
+complete -c patronus -n '__fish_seen_subcommand_from service' -a 'remove' -d 'Remove a row from a table of a service'
+complete -c patronus -n '__fish_seen_subcommand_from service' -a 'action' -d 'Press a button of a service'
+complete -c patronus -n '__fish_seen_subcommand_from service' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from info' -l output
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from info' -s o
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from info' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from info' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from info' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from show' -l output
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from show' -s o
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from status' -l output
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from status' -s o
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from status' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from status' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from status' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from on' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from on' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from on' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from off' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from off' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from off' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from change' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from change' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from change' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from remove' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from remove' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from remove' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from action' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from action' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from action' -s h
 complete -c patronus -n '__fish_seen_subcommand_from nic-identity' -a 'restore' -d 'Give pinned cards their names back'
 complete -c patronus -n '__fish_seen_subcommand_from nic-identity' -a 'status' -d 'Show the pinned names and the cards present'
 complete -c patronus -n '__fish_seen_subcommand_from nic-identity' -a 'pin' -d 'Pin a name to the card that has it now'
