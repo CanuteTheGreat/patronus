@@ -74,6 +74,7 @@ printf '#!/bin/sh\n[ -e "$W_REVERTED" ]\n' > "$W/reverted.sh"; printf '#!/bin/sh
 printf '#!/bin/sh\necho x; echo "x x x $(cat "$W_FREE")"\n' > "$W/df"
 chmod +x "$W"/wget "$W"/mount "$W"/svc.sh "$W"/health.sh "$W"/khook "$W"/reboot.sh "$W"/reverted.sh "$W"/df
 export W_UNAME=$W/uname W_REQS=$W/reqs W_MAIN=$W/main W_MIRROR=$W/mirror W_MOUNTS=$W/mounts W_SVC=$W/svc W_UNHEALTHY=$W/unhealthy W_KFAIL=$W/kernel-fail W_KERNEL=$W/kernel W_REBOOT=$W/reboot W_REVERTED=$W/reverted W_FREE=$W/free
+export PKG_ALLOW_NO_WHITEOUT=1   # unprivileged runs cannot always make a 0/0 node; the real overlay section (10) below tests it for real
 PK="${PKG_TEST_SH:-sh} $D/patronus-pkg"
 gen() { cat "$R/data/pkg/current" 2>/dev/null || echo 0; }
 inst() { $PK list | awk -v a="$1" '$1 == a { print $2 }'; }
@@ -261,12 +262,24 @@ newdev; rm -rf "$W/mirror"; repo "$W/main" 1800000100 $HOST; $PK update >/dev/nu
 rm -f "$R/data/pkg/layers/net-wireless/hostapd-2.11-1/.ok"; boot; eq "a layer without its .ok marker: the previous generation is mounted" "$(gen)" 0
 
 
+# a whiteout that cannot be made (mknod refused): the package is refused, the old version stays (never a dropped file left visible)
+newdev; rm -rf "$W/mirror"; repo "$W/main" 1800000100 $HOST
+mkdir -p "$W/nomknod"; printf '#!/bin/sh\nexit 1\n' > "$W/nomknod/mknod"; chmod +x "$W/nomknod/mknod"
+out=$(env -u PKG_ALLOW_NO_WHITEOUT PATH="$W/nomknod:$PATH" $PK update 2>&1); rc=$?
+[ $rc -ne 0 ] && eq "no whiteout possible: the update is refused" "$(inst net-wireless/hostapd)" 2.10 || no "no whiteout possible: update rc=$rc: $out"
+case "$out" in *"cannot make a whiteout"*) ok "no whiteout possible: the message says why";; *) no "no whiteout possible: message: $out";; esac
+
 # ---------------------------------------------------------------- 10. the real kernel overlay (needs user namespaces; skipped where they are off)
-if unshare -Urm true 2>/dev/null; then
+if ! unshare -Urm true 2>/dev/null; then :
+elif ! unshare -Urm sh -c 'mknod "$1" c 0 0' sh "$W/whiteout-probe" 2>/dev/null; then
+    echo "SKIP: real overlay: this runner's user namespace cannot make a whiteout node (mknod c 0 0); a device does it as root"
+fi
+if unshare -Urm true 2>/dev/null && unshare -Urm sh -c 'mknod "$1" c 0 0' sh "$W/whiteout-probe2" 2>/dev/null; then
     newdev; rm -rf "$W/mirror"; repo "$W/main" 1800000100 $HOST
     cat > "$W/real.sh" <<RX
 set -u
 export PKG_MOUNT=mount
+unset PKG_ALLOW_NO_WHITEOUT
 cd "$W"
 sh "$D/patronus-pkg" update >/dev/null 2>&1; echo "rc=\$?"
 echo "hostapd=\$(cat "$R/usr/sbin/hostapd")"

@@ -194,6 +194,11 @@ fetch_pkg() { # atom ver build path size sha1 -> layer name in $LAYER
             mkdir -p "$D/layers/$LAYER.tmp/$(dirname "$gone")"; mknod "$D/layers/$LAYER.tmp/$gone" c 0 0 2>/dev/null || :> "$D/layers/$LAYER.tmp/$gone.whiteout-failed"
         done
     fi
+    # a whiteout that could not be made means a file the new version dropped would stay visible on the router: refuse the package instead of
+    # reporting success (a device runs this as root on a filesystem that takes a 0/0 node; the tests, run unprivileged, set PKG_ALLOW_NO_WHITEOUT=1)
+    if [ -z "${PKG_ALLOW_NO_WHITEOUT:-}" ] && [ -n "$(find "$D/layers/$LAYER.tmp" -name '*.whiteout-failed' 2>/dev/null | head -1)" ]; then
+        rm -rf "$D/layers/$LAYER.tmp"; die "$atom: cannot make a whiteout (mknod c 0 0): a file this version dropped would stay on the router"
+    fi
     cp "$T/newfiles" "$D/layers/$LAYER.tmp/.files"
     crash_at unpack
     # power loss: every file of the layer reaches the flash BEFORE the marker that says "finished" (found by the QEMU gate: a layer with .ok but a
