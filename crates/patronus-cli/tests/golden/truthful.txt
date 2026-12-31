@@ -355,8 +355,6 @@ segmentation wifi device add	change
 segmentation wifi device rotate	change
 segmentation wifi credential revoke	change
 segmentation wifi credential reveal	change
-ha sync migrate-v2	change
-ha-sync migrate-v2	change
 dns show	read
 dns set	change
 dns host add	change

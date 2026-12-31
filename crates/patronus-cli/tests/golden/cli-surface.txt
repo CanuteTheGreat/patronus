@@ -5,14 +5,18 @@ Usage: patronus [OPTIONS] <COMMAND>
 
 Internet and network:
   bgp             Set up BGP peers and show their routes
+  ddns            Keep a public name pointing at this router
   dhcp            Hand out addresses to the devices on your networks
+  dns             Answer names for your networks and block unwanted ones
   gateway         Choose the routers that lead to other networks
   ha              Run two routers as a pair
   interface       Show and change the network ports
   kea-ddns        Update DNS names from Kea DHCP leases
   metrics         Show traffic, link health and speed of interfaces
   nic-identity    Keep the names of network cards stable
+  ntp             Set where this router gets the time and who it serves
   offload         Tune the speed features of a network card
+  qos             Shape traffic so a busy line stays responsive
   route           Send traffic for other networks through a gateway
   segmentation    Keep groups of devices apart on your networks
   service         Set up IGMP, NAT64, UPnP, syslog and similar services
@@ -14138,6 +14142,1352 @@ Show the help of a command
 
 Usage: patronus dhcp help help
 
+=== patronus dns hidden=false aliases=[]
+Answer names for your networks and block unwanted ones
+
+Names: how this router answers DNS questions, and the lists that block names
+
+Usage: patronus dns [OPTIONS] <COMMAND>
+
+Commands:
+  show    Show the DNS settings, your own names and blocked names
+  set     Change the DNS settings
+  host    Answer names with an address of your own
+  domain  Send a domain to another DNS server
+  block   Never answer chosen names
+  filter  Block names with ready-made lists
+  policy  Choose which block lists apply to which devices
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns show
+  patronus dns filter show
+
+=== patronus dns show hidden=false aliases=[]
+Show the DNS settings, your own names and blocked names
+
+Show the DNS settings, your own names and the blocked names
+
+Usage: patronus dns show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns show -o json
+
+=== patronus dns set hidden=false aliases=[]
+Change the DNS settings
+
+Change the DNS settings and apply them (only the options you give change)
+
+Usage: patronus dns set [OPTIONS]
+
+Options:
+      --mode <MODE>
+          How names are answered: auto, resolver (asks the root servers),
+          forwarder (asks the upstream servers) or disabled
+          
+          [possible values: auto, resolver, forwarder, disabled]
+
+      --upstreams <ADDRESSES>
+          Upstream DNS servers, comma separated addresses
+
+      --dnssec <DNSSEC>
+          Check answers with DNSSEC (true or false)
+          
+          [possible values: true, false]
+
+      --upstream-tls <UPSTREAM_TLS>
+          Ask the upstream servers over TLS (true or false)
+          
+          [possible values: true, false]
+
+      --upstream-tls-name <NAME>
+          The name in the upstream servers' TLS certificate, e.g. dns.quad9.net
+
+      --interfaces <INTERFACES>
+          Answer on these networks: @lan, @optN or device names, comma separated
+
+      --local-domain <LOCAL_DOMAIN>
+          Your own domain; "" turns it off
+
+      --cache-size <CACHE_SIZE>
+          Names kept in the cache (0 turns the cache off)
+
+      --log-queries <LOG_QUERIES>
+          Log every question (true or false)
+          
+          [possible values: true, false]
+
+      --block-mode <BLOCK_MODE>
+          What a blocked name answers with
+          
+          [possible values: nxdomain, null]
+
+      --blocklist-urls <URLS>
+          Block lists to download, comma separated URLs
+
+      --rebind-protection <REBIND_PROTECTION>
+          Strip answers from the Internet that point into your network (true or
+          false)
+          
+          [possible values: true, false]
+
+      --rebind-exceptions <REBIND_EXCEPTIONS>
+          Domains that may point into your network, comma separated
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns set --mode forwarder --upstreams 9.9.9.9,149.112.112.112
+
+=== patronus dns host hidden=false aliases=[]
+Answer names with an address of your own
+
+Names you point at an address of your own (host overrides)
+
+Usage: patronus dns host [OPTIONS] <COMMAND>
+
+Commands:
+  add     Answer a name with an address of your own
+  delete  Stop answering a name of your own
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns host add --hostname nas --domain home.lan --address 192.168.1.20
+
+=== patronus dns host add hidden=false aliases=[]
+Answer a name with an address of your own
+
+Usage: patronus dns host add [OPTIONS] --hostname <HOSTNAME> --domain <DOMAIN>
+       --address <ADDRESS>
+
+Options:
+      --hostname <HOSTNAME>
+          Host name (the part before the first dot)
+
+      --domain <DOMAIN>
+          Domain of the name
+
+      --address <ADDRESS>
+          IPv4 or IPv6 address to answer with
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns host add --hostname nas --domain home.lan --address 192.168.1.20
+
+=== patronus dns host delete hidden=false aliases=[]
+Stop answering a name of your own
+
+Usage: patronus dns host delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Id (see `patronus dns show`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns host delete 3
+
+=== patronus dns host help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns host help [COMMAND]
+
+Commands:
+  add     Answer a name with an address of your own
+  delete  Stop answering a name of your own
+  help    Show the help of a command
+
+=== patronus dns host help add hidden=false aliases=[]
+Answer a name with an address of your own
+
+Usage: patronus dns host help add
+
+=== patronus dns host help delete hidden=false aliases=[]
+Stop answering a name of your own
+
+Usage: patronus dns host help delete
+
+=== patronus dns host help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns host help help
+
+=== patronus dns domain hidden=false aliases=[]
+Send a domain to another DNS server
+
+Domains answered by another DNS server (domain overrides)
+
+Usage: patronus dns domain [OPTIONS] <COMMAND>
+
+Commands:
+  add     Send the questions for a domain to another server
+  delete  Stop sending a domain to another server
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns domain add corp.example --server 10.0.0.53
+
+=== patronus dns domain add hidden=false aliases=[]
+Send the questions for a domain to another server
+
+Send the questions for a domain to another DNS server
+
+Usage: patronus dns domain add [OPTIONS] --server <SERVER> <DOMAIN>
+
+Arguments:
+  <DOMAIN>
+          Domain, e.g. corp.example
+
+Options:
+      --server <SERVER>
+          The server: ADDRESS or ADDRESS@PORT
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns domain add corp.example --server 10.0.0.53@5353
+
+=== patronus dns domain delete hidden=false aliases=[]
+Stop sending a domain to another server
+
+Usage: patronus dns domain delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Id (see `patronus dns show`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns domain delete 2
+
+=== patronus dns domain help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns domain help [COMMAND]
+
+Commands:
+  add     Send the questions for a domain to another server
+  delete  Stop sending a domain to another server
+  help    Show the help of a command
+
+=== patronus dns domain help add hidden=false aliases=[]
+Send the questions for a domain to another server
+
+Usage: patronus dns domain help add
+
+=== patronus dns domain help delete hidden=false aliases=[]
+Stop sending a domain to another server
+
+Usage: patronus dns domain help delete
+
+=== patronus dns domain help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns domain help help
+
+=== patronus dns block hidden=false aliases=[]
+Never answer chosen names
+
+Names that are never answered (your own block list)
+
+Usage: patronus dns block [OPTIONS] <COMMAND>
+
+Commands:
+  add     Never answer a name
+  delete  Answer a blocked name again
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns block add ads.example
+
+=== patronus dns block add hidden=false aliases=[]
+Never answer a name
+
+Usage: patronus dns block add [OPTIONS] <DOMAIN>
+
+Arguments:
+  <DOMAIN>
+          Domain to block
+
+Options:
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns block add ads.example --description ads
+
+=== patronus dns block delete hidden=false aliases=[]
+Answer a blocked name again
+
+Usage: patronus dns block delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Id (see `patronus dns show`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns block delete 4
+
+=== patronus dns block help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns block help [COMMAND]
+
+Commands:
+  add     Never answer a name
+  delete  Answer a blocked name again
+  help    Show the help of a command
+
+=== patronus dns block help add hidden=false aliases=[]
+Never answer a name
+
+Usage: patronus dns block help add
+
+=== patronus dns block help delete hidden=false aliases=[]
+Answer a blocked name again
+
+Usage: patronus dns block help delete
+
+=== patronus dns block help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns block help help
+
+=== patronus dns filter hidden=false aliases=[]
+Block names with ready-made lists
+
+Block names with ready-made lists (ads, malware, phishing)
+
+Usage: patronus dns filter [OPTIONS] <COMMAND>
+
+Commands:
+  show      Show the block lists, allow list and blocked counts
+  list      Subscribe to or change block lists
+  allow     Names that are never blocked
+  refresh   Download the block lists now
+  settings  Set how often block lists are downloaded
+  log       Look at the questions that were blocked
+  help      Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter show
+
+=== patronus dns filter show hidden=false aliases=[]
+Show the block lists, allow list and blocked counts
+
+Show the block lists, the allow list and how many names were blocked
+
+Usage: patronus dns filter show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter show -o json
+
+=== patronus dns filter list hidden=false aliases=[]
+Subscribe to or change block lists
+
+The block lists you subscribed to
+
+Usage: patronus dns filter list [OPTIONS] <COMMAND>
+
+Commands:
+  add     Subscribe to a block list
+  set     Change a block list
+  delete  Unsubscribe from a block list
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter show
+
+=== patronus dns filter list add hidden=false aliases=[]
+Subscribe to a block list
+
+Subscribe to a list from the catalog, or to your own address
+
+Usage: patronus dns filter list add [OPTIONS]
+
+Options:
+      --catalog <CATALOG>
+          Catalog entry (see `patronus dns filter show -o json`, key "catalog")
+
+      --name <NAME>
+          Name of the list [default: the catalog's]
+
+      --url <URL>
+          Address to download the list from
+
+      --format <FORMAT>
+          How the list is written
+          
+          [possible values: hosts, domains, rpz]
+
+      --subdomains <SUBDOMAINS>
+          A listed name also blocks its subdomains (true or false)
+          
+          [possible values: true, false]
+
+      --enabled <ENABLED>
+          Use the list (true or false)
+          
+          [possible values: true, false]
+
+      --action <ACTION>
+          What a blocked name answers with (empty = the DNS setting)
+          
+          [possible values: "", nxdomain, nodata, drop, passthru, disabled]
+
+      --key-file <FILE>
+          Read the list's access key from the first line of this file
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter list add --catalog stevenblack
+
+=== patronus dns filter list set hidden=false aliases=[]
+Change a block list
+
+Usage: patronus dns filter list set [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Id (see `patronus dns filter show`)
+
+Options:
+      --name <NAME>
+          Name of the list [default: the catalog's]
+
+      --url <URL>
+          Address to download the list from
+
+      --format <FORMAT>
+          How the list is written
+          
+          [possible values: hosts, domains, rpz]
+
+      --subdomains <SUBDOMAINS>
+          A listed name also blocks its subdomains (true or false)
+          
+          [possible values: true, false]
+
+      --enabled <ENABLED>
+          Use the list (true or false)
+          
+          [possible values: true, false]
+
+      --action <ACTION>
+          What a blocked name answers with (empty = the DNS setting)
+          
+          [possible values: "", nxdomain, nodata, drop, passthru, disabled]
+
+      --key-file <FILE>
+          Read the list's access key from the first line of this file
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter list set 1 --enabled false
+
+=== patronus dns filter list delete hidden=false aliases=[]
+Unsubscribe from a block list
+
+Usage: patronus dns filter list delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Id (see `patronus dns filter show`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter list delete 1
+
+=== patronus dns filter list help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns filter list help [COMMAND]
+
+Commands:
+  add     Subscribe to a block list
+  set     Change a block list
+  delete  Unsubscribe from a block list
+  help    Show the help of a command
+
+=== patronus dns filter list help add hidden=false aliases=[]
+Subscribe to a block list
+
+Usage: patronus dns filter list help add
+
+=== patronus dns filter list help set hidden=false aliases=[]
+Change a block list
+
+Usage: patronus dns filter list help set
+
+=== patronus dns filter list help delete hidden=false aliases=[]
+Unsubscribe from a block list
+
+Usage: patronus dns filter list help delete
+
+=== patronus dns filter list help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns filter list help help
+
+=== patronus dns filter allow hidden=false aliases=[]
+Names that are never blocked
+
+Names that are never blocked, whatever the lists say
+
+Usage: patronus dns filter allow [OPTIONS] <COMMAND>
+
+Commands:
+  add     Never block a name
+  delete  Block a name by the lists again
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter allow add --kind domain example.com
+
+=== patronus dns filter allow add hidden=false aliases=[]
+Never block a name
+
+Usage: patronus dns filter allow add [OPTIONS] --kind <KIND> <PATTERN>
+
+Arguments:
+  <PATTERN>
+          The name, the pattern with * or the regular expression
+
+Options:
+      --kind <KIND>
+          What PATTERN is
+          
+          [possible values: domain, wildcard, regex]
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter allow add --kind domain tracker-free.example
+
+=== patronus dns filter allow delete hidden=false aliases=[]
+Block a name by the lists again
+
+Usage: patronus dns filter allow delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Id (see `patronus dns filter show`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter allow delete 2
+
+=== patronus dns filter allow help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns filter allow help [COMMAND]
+
+Commands:
+  add     Never block a name
+  delete  Block a name by the lists again
+  help    Show the help of a command
+
+=== patronus dns filter allow help add hidden=false aliases=[]
+Never block a name
+
+Usage: patronus dns filter allow help add
+
+=== patronus dns filter allow help delete hidden=false aliases=[]
+Block a name by the lists again
+
+Usage: patronus dns filter allow help delete
+
+=== patronus dns filter allow help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns filter allow help help
+
+=== patronus dns filter refresh hidden=false aliases=[]
+Download the block lists now
+
+Download the lists now and apply them
+
+Usage: patronus dns filter refresh [OPTIONS] [ID]
+
+Arguments:
+  [ID]
+          Only this list (see `patronus dns filter show`) [default: all]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter refresh
+
+=== patronus dns filter settings hidden=false aliases=[]
+Set how often block lists are downloaded
+
+Change how often the lists are downloaded and how big they may get
+
+Usage: patronus dns filter settings [OPTIONS]
+
+Options:
+      --refresh-hours <REFRESH_HOURS>
+          Hours between downloads (1 to 168)
+
+      --max-domains <MAX_DOMAINS>
+          Most names loaded in all (0 = what the memory allows)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter settings --refresh-hours 12
+
+=== patronus dns filter log hidden=false aliases=[]
+Look at the questions that were blocked
+
+The questions that were answered or blocked
+
+Usage: patronus dns filter log [OPTIONS] <COMMAND>
+
+Commands:
+  show   Show the recent questions and what happened to them
+  clear  Delete the recorded questions
+  help   Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter log show --blocked true
+
+=== patronus dns filter log show hidden=false aliases=[]
+Show the recent questions and what happened to them
+
+Usage: patronus dns filter log show [OPTIONS]
+
+Options:
+      --search <SEARCH>
+          Only names that contain this text
+
+      --blocked <BLOCKED>
+          Only blocked questions (true) or only answered ones (false)
+          
+          [possible values: true, false]
+
+      --client <CLIENT>
+          Only questions from this address
+
+      --limit <LIMIT>
+          Most rows shown
+
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter log show --blocked true --limit 20
+
+=== patronus dns filter log clear hidden=false aliases=[]
+Delete the recorded questions
+
+Usage: patronus dns filter log clear [OPTIONS]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns filter log clear
+
+=== patronus dns filter log help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns filter log help [COMMAND]
+
+Commands:
+  show   Show the recent questions and what happened to them
+  clear  Delete the recorded questions
+  help   Show the help of a command
+
+=== patronus dns filter log help show hidden=false aliases=[]
+Show the recent questions and what happened to them
+
+Usage: patronus dns filter log help show
+
+=== patronus dns filter log help clear hidden=false aliases=[]
+Delete the recorded questions
+
+Usage: patronus dns filter log help clear
+
+=== patronus dns filter log help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns filter log help help
+
+=== patronus dns filter help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns filter help [COMMAND]
+
+Commands:
+  show      Show the block lists, allow list and blocked counts
+  list      Subscribe to or change block lists
+  allow     Names that are never blocked
+  refresh   Download the block lists now
+  settings  Set how often block lists are downloaded
+  log       Look at the questions that were blocked
+  help      Show the help of a command
+
+=== patronus dns filter help show hidden=false aliases=[]
+Show the block lists, allow list and blocked counts
+
+Usage: patronus dns filter help show
+
+=== patronus dns filter help list hidden=false aliases=[]
+Subscribe to or change block lists
+
+Usage: patronus dns filter help list [COMMAND]
+
+Commands:
+  add     Subscribe to a block list
+  set     Change a block list
+  delete  Unsubscribe from a block list
+
+=== patronus dns filter help list add hidden=false aliases=[]
+Subscribe to a block list
+
+Usage: patronus dns filter help list add
+
+=== patronus dns filter help list set hidden=false aliases=[]
+Change a block list
+
+Usage: patronus dns filter help list set
+
+=== patronus dns filter help list delete hidden=false aliases=[]
+Unsubscribe from a block list
+
+Usage: patronus dns filter help list delete
+
+=== patronus dns filter help allow hidden=false aliases=[]
+Names that are never blocked
+
+Usage: patronus dns filter help allow [COMMAND]
+
+Commands:
+  add     Never block a name
+  delete  Block a name by the lists again
+
+=== patronus dns filter help allow add hidden=false aliases=[]
+Never block a name
+
+Usage: patronus dns filter help allow add
+
+=== patronus dns filter help allow delete hidden=false aliases=[]
+Block a name by the lists again
+
+Usage: patronus dns filter help allow delete
+
+=== patronus dns filter help refresh hidden=false aliases=[]
+Download the block lists now
+
+Usage: patronus dns filter help refresh
+
+=== patronus dns filter help settings hidden=false aliases=[]
+Set how often block lists are downloaded
+
+Usage: patronus dns filter help settings
+
+=== patronus dns filter help log hidden=false aliases=[]
+Look at the questions that were blocked
+
+Usage: patronus dns filter help log [COMMAND]
+
+Commands:
+  show   Show the recent questions and what happened to them
+  clear  Delete the recorded questions
+
+=== patronus dns filter help log show hidden=false aliases=[]
+Show the recent questions and what happened to them
+
+Usage: patronus dns filter help log show
+
+=== patronus dns filter help log clear hidden=false aliases=[]
+Delete the recorded questions
+
+Usage: patronus dns filter help log clear
+
+=== patronus dns filter help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns filter help help
+
+=== patronus dns policy hidden=false aliases=[]
+Choose which block lists apply to which devices
+
+Per-group name filtering: which list applies to which device
+
+Usage: patronus dns policy [OPTIONS] <COMMAND>
+
+Commands:
+  show     Show the policies and the device each one answers
+  test     Ask what a name resolves to for a device
+  default  Choose the policy of devices that have none
+  help     Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns policy show
+
+=== patronus dns policy show hidden=false aliases=[]
+Show the policies and the device each one answers
+
+Usage: patronus dns policy show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns policy show -o json
+
+=== patronus dns policy test hidden=false aliases=[]
+Ask what a name resolves to for a device
+
+Ask what a name resolves to for a device, and why
+
+Usage: patronus dns policy test [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The name to look up
+
+Options:
+      --device <DEVICE>
+          Device id
+
+      --ip <IP>
+          Address of the device
+
+      --policy <POLICY>
+          Policy id
+
+      --type <QTYPE>
+          Record type
+          
+          [default: A]
+
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns policy test ads.example --ip 192.168.1.50
+
+=== patronus dns policy default hidden=false aliases=[]
+Choose the policy of devices that have none
+
+Choose the policy of every device that has none
+
+Usage: patronus dns policy default [OPTIONS] <POLICY_ID>
+
+Arguments:
+  <POLICY_ID>
+          Policy id (see `patronus dns policy show`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus dns policy default 1
+
+=== patronus dns policy help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns policy help [COMMAND]
+
+Commands:
+  show     Show the policies and the device each one answers
+  test     Ask what a name resolves to for a device
+  default  Choose the policy of devices that have none
+  help     Show the help of a command
+
+=== patronus dns policy help show hidden=false aliases=[]
+Show the policies and the device each one answers
+
+Usage: patronus dns policy help show
+
+=== patronus dns policy help test hidden=false aliases=[]
+Ask what a name resolves to for a device
+
+Usage: patronus dns policy help test
+
+=== patronus dns policy help default hidden=false aliases=[]
+Choose the policy of devices that have none
+
+Usage: patronus dns policy help default
+
+=== patronus dns policy help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns policy help help
+
+=== patronus dns help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns help [COMMAND]
+
+Commands:
+  show    Show the DNS settings, your own names and blocked names
+  set     Change the DNS settings
+  host    Answer names with an address of your own
+  domain  Send a domain to another DNS server
+  block   Never answer chosen names
+  filter  Block names with ready-made lists
+  policy  Choose which block lists apply to which devices
+  help    Show the help of a command
+
+=== patronus dns help show hidden=false aliases=[]
+Show the DNS settings, your own names and blocked names
+
+Usage: patronus dns help show
+
+=== patronus dns help set hidden=false aliases=[]
+Change the DNS settings
+
+Usage: patronus dns help set
+
+=== patronus dns help host hidden=false aliases=[]
+Answer names with an address of your own
+
+Usage: patronus dns help host [COMMAND]
+
+Commands:
+  add     Answer a name with an address of your own
+  delete  Stop answering a name of your own
+
+=== patronus dns help host add hidden=false aliases=[]
+Answer a name with an address of your own
+
+Usage: patronus dns help host add
+
+=== patronus dns help host delete hidden=false aliases=[]
+Stop answering a name of your own
+
+Usage: patronus dns help host delete
+
+=== patronus dns help domain hidden=false aliases=[]
+Send a domain to another DNS server
+
+Usage: patronus dns help domain [COMMAND]
+
+Commands:
+  add     Send the questions for a domain to another server
+  delete  Stop sending a domain to another server
+
+=== patronus dns help domain add hidden=false aliases=[]
+Send the questions for a domain to another server
+
+Usage: patronus dns help domain add
+
+=== patronus dns help domain delete hidden=false aliases=[]
+Stop sending a domain to another server
+
+Usage: patronus dns help domain delete
+
+=== patronus dns help block hidden=false aliases=[]
+Never answer chosen names
+
+Usage: patronus dns help block [COMMAND]
+
+Commands:
+  add     Never answer a name
+  delete  Answer a blocked name again
+
+=== patronus dns help block add hidden=false aliases=[]
+Never answer a name
+
+Usage: patronus dns help block add
+
+=== patronus dns help block delete hidden=false aliases=[]
+Answer a blocked name again
+
+Usage: patronus dns help block delete
+
+=== patronus dns help filter hidden=false aliases=[]
+Block names with ready-made lists
+
+Usage: patronus dns help filter [COMMAND]
+
+Commands:
+  show      Show the block lists, allow list and blocked counts
+  list      Subscribe to or change block lists
+  allow     Names that are never blocked
+  refresh   Download the block lists now
+  settings  Set how often block lists are downloaded
+  log       Look at the questions that were blocked
+
+=== patronus dns help filter show hidden=false aliases=[]
+Show the block lists, allow list and blocked counts
+
+Usage: patronus dns help filter show
+
+=== patronus dns help filter list hidden=false aliases=[]
+Subscribe to or change block lists
+
+Usage: patronus dns help filter list [COMMAND]
+
+Commands:
+  add     Subscribe to a block list
+  set     Change a block list
+  delete  Unsubscribe from a block list
+
+=== patronus dns help filter list add hidden=false aliases=[]
+Subscribe to a block list
+
+Usage: patronus dns help filter list add
+
+=== patronus dns help filter list set hidden=false aliases=[]
+Change a block list
+
+Usage: patronus dns help filter list set
+
+=== patronus dns help filter list delete hidden=false aliases=[]
+Unsubscribe from a block list
+
+Usage: patronus dns help filter list delete
+
+=== patronus dns help filter allow hidden=false aliases=[]
+Names that are never blocked
+
+Usage: patronus dns help filter allow [COMMAND]
+
+Commands:
+  add     Never block a name
+  delete  Block a name by the lists again
+
+=== patronus dns help filter allow add hidden=false aliases=[]
+Never block a name
+
+Usage: patronus dns help filter allow add
+
+=== patronus dns help filter allow delete hidden=false aliases=[]
+Block a name by the lists again
+
+Usage: patronus dns help filter allow delete
+
+=== patronus dns help filter refresh hidden=false aliases=[]
+Download the block lists now
+
+Usage: patronus dns help filter refresh
+
+=== patronus dns help filter settings hidden=false aliases=[]
+Set how often block lists are downloaded
+
+Usage: patronus dns help filter settings
+
+=== patronus dns help filter log hidden=false aliases=[]
+Look at the questions that were blocked
+
+Usage: patronus dns help filter log [COMMAND]
+
+Commands:
+  show   Show the recent questions and what happened to them
+  clear  Delete the recorded questions
+
+=== patronus dns help filter log show hidden=false aliases=[]
+Show the recent questions and what happened to them
+
+Usage: patronus dns help filter log show
+
+=== patronus dns help filter log clear hidden=false aliases=[]
+Delete the recorded questions
+
+Usage: patronus dns help filter log clear
+
+=== patronus dns help policy hidden=false aliases=[]
+Choose which block lists apply to which devices
+
+Usage: patronus dns help policy [COMMAND]
+
+Commands:
+  show     Show the policies and the device each one answers
+  test     Ask what a name resolves to for a device
+  default  Choose the policy of devices that have none
+
+=== patronus dns help policy show hidden=false aliases=[]
+Show the policies and the device each one answers
+
+Usage: patronus dns help policy show
+
+=== patronus dns help policy test hidden=false aliases=[]
+Ask what a name resolves to for a device
+
+Usage: patronus dns help policy test
+
+=== patronus dns help policy default hidden=false aliases=[]
+Choose the policy of devices that have none
+
+Usage: patronus dns help policy default
+
+=== patronus dns help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus dns help help
+
 === patronus route hidden=false aliases=[]
 Send traffic for other networks through a gateway
 
@@ -14549,6 +15899,257 @@ Show the help of a command
 
 Usage: patronus route help help
 
+=== patronus ddns hidden=false aliases=[]
+Keep a public name pointing at this router
+
+Dynamic DNS: keep a public name pointing at this router's address
+
+Usage: patronus ddns [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the dynamic DNS entries and their last result
+  add     Keep a public name up to date with this address
+  set     Change a dynamic DNS entry
+  delete  Delete a dynamic DNS entry
+  update  Send the current address to every provider now
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ddns list
+  patronus ddns update
+
+=== patronus ddns list hidden=false aliases=[]
+List the dynamic DNS entries and their last result
+
+List the dynamic DNS entries and what they last did
+
+Usage: patronus ddns list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ddns list -o json
+
+=== patronus ddns add hidden=false aliases=[]
+Keep a public name up to date with this address
+
+Add a dynamic DNS entry and apply it
+
+Usage: patronus ddns add [OPTIONS] --provider <PROVIDER> --hostname <HOSTNAME>
+
+Options:
+      --provider <PROVIDER>
+          Who updates the name
+          
+          [possible values: dyndns2, duckdns, cloudflare, custom]
+
+      --hostname <HOSTNAME>
+          The name to keep up to date, e.g. home.example.com
+
+      --interface <INTERFACE>
+          The network whose address is published: @wan, @optN or a device name
+          
+          [default: @wan]
+
+      --username <USERNAME>
+          Account name at the provider
+
+      --server <SERVER>
+          Server or update address (the zone id for cloudflare, the URL for
+          custom)
+
+      --family <FAMILY>
+          Which addresses are published
+          
+          [default: ipv4]
+          [possible values: ipv4, ipv6, both]
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --disabled
+          Add it switched off
+
+      --password-file <FILE>
+          Read the password or token from the first line of this file
+
+      --password-stdin
+          Read the password or token from one line of stdin
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  echo 'my-token' | patronus ddns add --provider duckdns --hostname
+  home.duckdns.org --password-stdin
+
+=== patronus ddns set hidden=false aliases=[]
+Change a dynamic DNS entry
+
+Change a dynamic DNS entry and apply it (only the options you give change)
+
+Usage: patronus ddns set [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Entry id (see `patronus ddns list`)
+
+Options:
+      --provider <PROVIDER>
+          Who updates the name
+          
+          [possible values: dyndns2, duckdns, cloudflare, custom]
+
+      --hostname <HOSTNAME>
+          The name to keep up to date
+
+      --interface <INTERFACE>
+          The network whose address is published
+
+      --username <USERNAME>
+          Account name at the provider
+
+      --server <SERVER>
+          Server or update address
+
+      --family <FAMILY>
+          Which addresses are published
+          
+          [possible values: ipv4, ipv6, both]
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --enabled <ENABLED>
+          Switch the entry on or off (true or false)
+          
+          [possible values: true, false]
+
+      --password-file <FILE>
+          Read the password or token from the first line of this file
+
+      --password-stdin
+          Read the password or token from one line of stdin
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ddns set 1 --enabled false
+
+=== patronus ddns delete hidden=false aliases=[]
+Delete a dynamic DNS entry
+
+Usage: patronus ddns delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Entry id (see `patronus ddns list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ddns delete 1
+
+=== patronus ddns update hidden=false aliases=[]
+Send the current address to every provider now
+
+Usage: patronus ddns update [OPTIONS]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ddns update
+
+=== patronus ddns help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ddns help [COMMAND]
+
+Commands:
+  list    List the dynamic DNS entries and their last result
+  add     Keep a public name up to date with this address
+  set     Change a dynamic DNS entry
+  delete  Delete a dynamic DNS entry
+  update  Send the current address to every provider now
+  help    Show the help of a command
+
+=== patronus ddns help list hidden=false aliases=[]
+List the dynamic DNS entries and their last result
+
+Usage: patronus ddns help list
+
+=== patronus ddns help add hidden=false aliases=[]
+Keep a public name up to date with this address
+
+Usage: patronus ddns help add
+
+=== patronus ddns help set hidden=false aliases=[]
+Change a dynamic DNS entry
+
+Usage: patronus ddns help set
+
+=== patronus ddns help delete hidden=false aliases=[]
+Delete a dynamic DNS entry
+
+Usage: patronus ddns help delete
+
+=== patronus ddns help update hidden=false aliases=[]
+Send the current address to every provider now
+
+Usage: patronus ddns help update
+
+=== patronus ddns help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ddns help help
+
 === patronus gateway hidden=false aliases=[]
 Choose the routers that lead to other networks
 
@@ -14935,6 +16536,340 @@ Usage: patronus gateway help default set
 Show the help of a command
 
 Usage: patronus gateway help help
+
+=== patronus ntp hidden=false aliases=[]
+Set where this router gets the time and who it serves
+
+The clock: where this router gets the time, and who it serves it to
+
+Usage: patronus ntp [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show the time settings and whether the service runs
+  set   Change the time settings
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ntp show
+  patronus ntp set --servers pool.ntp.org
+
+=== patronus ntp show hidden=false aliases=[]
+Show the time settings and whether the service runs
+
+Show the time settings and whether the time service runs
+
+Usage: patronus ntp show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ntp show -o json
+
+=== patronus ntp set hidden=false aliases=[]
+Change the time settings
+
+Change the time settings and apply them (only the options you give change)
+
+Usage: patronus ntp set [OPTIONS]
+
+Options:
+      --enabled <ENABLED>
+          Serve the time to the devices on your networks (true or false)
+          
+          [possible values: true, false]
+
+      --servers <SERVERS>
+          Where this router gets the time: names or addresses, comma separated
+
+      --interfaces <INTERFACES>
+          Networks that may ask for the time: @lan, @optN or device names, comma
+          separated
+
+      --access-mode <MODE>
+          Who may ask: the networks above (interfaces) or only the allow list
+          (explicit)
+          
+          [possible values: interfaces, explicit]
+
+      --allow <ALLOW>
+          Addresses or networks always allowed, comma separated
+
+      --deny <DENY>
+          Addresses or networks never served, comma separated
+
+      --ratelimit <RATELIMIT>
+          Slow down clients that ask too often (true or false)
+          
+          [possible values: true, false]
+
+      --gps-enabled <GPS_ENABLED>
+          Use a GPS receiver as a clock (true or false)
+          
+          [possible values: true, false]
+
+      --gps-device <GPS_DEVICE>
+          Serial device of the GPS receiver, e.g. /dev/ttyUSB0
+
+      --gps-baud <GPS_BAUD>
+          Speed of the serial line
+
+      --gps-pps-device <GPS_PPS_DEVICE>
+          Pulse-per-second device, e.g. /dev/pps0 ("" = none)
+
+      --gps-offset <GPS_OFFSET>
+          Seconds added to the GPS time (-1 to 1)
+
+      --gps-prefer <GPS_PREFER>
+          Trust the GPS clock over network servers (true or false)
+          
+          [possible values: true, false]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ntp set --enabled true --servers 0.pool.ntp.org,1.pool.ntp.org
+
+=== patronus ntp help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ntp help [COMMAND]
+
+Commands:
+  show  Show the time settings and whether the service runs
+  set   Change the time settings
+  help  Show the help of a command
+
+=== patronus ntp help show hidden=false aliases=[]
+Show the time settings and whether the service runs
+
+Usage: patronus ntp help show
+
+=== patronus ntp help set hidden=false aliases=[]
+Change the time settings
+
+Usage: patronus ntp help set
+
+=== patronus ntp help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ntp help help
+
+=== patronus qos hidden=false aliases=[]
+Shape traffic so a busy line stays responsive
+
+Traffic shaping: keep a busy line responsive or cap its speed
+
+Usage: patronus qos [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the shapers and whether they are active
+  add     Shape the traffic leaving a network
+  set     Change a shaper
+  delete  Delete a shaper
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus qos list
+  patronus qos add --interface @wan --mode cake --rate-kbit 90000
+
+=== patronus qos list hidden=false aliases=[]
+List the shapers and whether they are active
+
+Usage: patronus qos list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus qos list -o json
+
+=== patronus qos add hidden=false aliases=[]
+Shape the traffic leaving a network
+
+Shape the traffic leaving a network and apply it
+
+Usage: patronus qos add [OPTIONS] --interface <INTERFACE> --mode <MODE>
+
+Options:
+      --interface <INTERFACE>
+          The network or device to shape: @wan, @lan, @optN or a device name
+
+      --mode <MODE>
+          cake (fair and low delay), fq_codel (low delay, no cap) or limit (a
+          fixed speed)
+          
+          [possible values: cake, fq_codel, limit]
+
+      --rate-kbit <RATE_KBIT>
+          Speed in kbit/s (64 to 100000000); not for fq_codel
+
+      --disabled
+          Add it switched off
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus qos add --interface @wan --mode cake --rate-kbit 90000
+
+=== patronus qos set hidden=false aliases=[]
+Change a shaper
+
+Change a shaper and apply it (only the options you give change)
+
+Usage: patronus qos set [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Shaper id (see `patronus qos list`)
+
+Options:
+      --interface <INTERFACE>
+          The network or device to shape
+
+      --mode <MODE>
+          cake, fq_codel or limit
+          
+          [possible values: cake, fq_codel, limit]
+
+      --rate-kbit <RATE_KBIT>
+          Speed in kbit/s (64 to 100000000)
+
+      --enabled <ENABLED>
+          Switch the shaper on or off (true or false)
+          
+          [possible values: true, false]
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus qos set 1 --rate-kbit 50000
+
+=== patronus qos delete hidden=false aliases=[]
+Delete a shaper
+
+Delete a shaper and take its shaping off the line
+
+Usage: patronus qos delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Shaper id (see `patronus qos list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus qos delete 1
+
+=== patronus qos help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus qos help [COMMAND]
+
+Commands:
+  list    List the shapers and whether they are active
+  add     Shape the traffic leaving a network
+  set     Change a shaper
+  delete  Delete a shaper
+  help    Show the help of a command
+
+=== patronus qos help list hidden=false aliases=[]
+List the shapers and whether they are active
+
+Usage: patronus qos help list
+
+=== patronus qos help add hidden=false aliases=[]
+Shape the traffic leaving a network
+
+Usage: patronus qos help add
+
+=== patronus qos help set hidden=false aliases=[]
+Change a shaper
+
+Usage: patronus qos help set
+
+=== patronus qos help delete hidden=false aliases=[]
+Delete a shaper
+
+Usage: patronus qos help delete
+
+=== patronus qos help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus qos help help
 
 === patronus segmentation hidden=false aliases=[]
 Keep groups of devices apart on your networks
@@ -18021,8 +19956,12 @@ Commands:
   status          Show which services are running
   metrics         Show traffic, link health and speed of interfaces
   dhcp            Hand out addresses to the devices on your networks
+  dns             Answer names for your networks and block unwanted ones
   route           Send traffic for other networks through a gateway
+  ddns            Keep a public name pointing at this router
   gateway         Choose the routers that lead to other networks
+  ntp             Set where this router gets the time and who it serves
+  qos             Shape traffic so a busy line stays responsive
   segmentation    Keep groups of devices apart on your networks
   help            Show the help of a command
 
@@ -20342,6 +22281,203 @@ List the current leases
 
 Usage: patronus help dhcp leases
 
+=== patronus help dns hidden=false aliases=[]
+Answer names for your networks and block unwanted ones
+
+Usage: patronus help dns [COMMAND]
+
+Commands:
+  show    Show the DNS settings, your own names and blocked names
+  set     Change the DNS settings
+  host    Answer names with an address of your own
+  domain  Send a domain to another DNS server
+  block   Never answer chosen names
+  filter  Block names with ready-made lists
+  policy  Choose which block lists apply to which devices
+
+=== patronus help dns show hidden=false aliases=[]
+Show the DNS settings, your own names and blocked names
+
+Usage: patronus help dns show
+
+=== patronus help dns set hidden=false aliases=[]
+Change the DNS settings
+
+Usage: patronus help dns set
+
+=== patronus help dns host hidden=false aliases=[]
+Answer names with an address of your own
+
+Usage: patronus help dns host [COMMAND]
+
+Commands:
+  add     Answer a name with an address of your own
+  delete  Stop answering a name of your own
+
+=== patronus help dns host add hidden=false aliases=[]
+Answer a name with an address of your own
+
+Usage: patronus help dns host add
+
+=== patronus help dns host delete hidden=false aliases=[]
+Stop answering a name of your own
+
+Usage: patronus help dns host delete
+
+=== patronus help dns domain hidden=false aliases=[]
+Send a domain to another DNS server
+
+Usage: patronus help dns domain [COMMAND]
+
+Commands:
+  add     Send the questions for a domain to another server
+  delete  Stop sending a domain to another server
+
+=== patronus help dns domain add hidden=false aliases=[]
+Send the questions for a domain to another server
+
+Usage: patronus help dns domain add
+
+=== patronus help dns domain delete hidden=false aliases=[]
+Stop sending a domain to another server
+
+Usage: patronus help dns domain delete
+
+=== patronus help dns block hidden=false aliases=[]
+Never answer chosen names
+
+Usage: patronus help dns block [COMMAND]
+
+Commands:
+  add     Never answer a name
+  delete  Answer a blocked name again
+
+=== patronus help dns block add hidden=false aliases=[]
+Never answer a name
+
+Usage: patronus help dns block add
+
+=== patronus help dns block delete hidden=false aliases=[]
+Answer a blocked name again
+
+Usage: patronus help dns block delete
+
+=== patronus help dns filter hidden=false aliases=[]
+Block names with ready-made lists
+
+Usage: patronus help dns filter [COMMAND]
+
+Commands:
+  show      Show the block lists, allow list and blocked counts
+  list      Subscribe to or change block lists
+  allow     Names that are never blocked
+  refresh   Download the block lists now
+  settings  Set how often block lists are downloaded
+  log       Look at the questions that were blocked
+
+=== patronus help dns filter show hidden=false aliases=[]
+Show the block lists, allow list and blocked counts
+
+Usage: patronus help dns filter show
+
+=== patronus help dns filter list hidden=false aliases=[]
+Subscribe to or change block lists
+
+Usage: patronus help dns filter list [COMMAND]
+
+Commands:
+  add     Subscribe to a block list
+  set     Change a block list
+  delete  Unsubscribe from a block list
+
+=== patronus help dns filter list add hidden=false aliases=[]
+Subscribe to a block list
+
+Usage: patronus help dns filter list add
+
+=== patronus help dns filter list set hidden=false aliases=[]
+Change a block list
+
+Usage: patronus help dns filter list set
+
+=== patronus help dns filter list delete hidden=false aliases=[]
+Unsubscribe from a block list
+
+Usage: patronus help dns filter list delete
+
+=== patronus help dns filter allow hidden=false aliases=[]
+Names that are never blocked
+
+Usage: patronus help dns filter allow [COMMAND]
+
+Commands:
+  add     Never block a name
+  delete  Block a name by the lists again
+
+=== patronus help dns filter allow add hidden=false aliases=[]
+Never block a name
+
+Usage: patronus help dns filter allow add
+
+=== patronus help dns filter allow delete hidden=false aliases=[]
+Block a name by the lists again
+
+Usage: patronus help dns filter allow delete
+
+=== patronus help dns filter refresh hidden=false aliases=[]
+Download the block lists now
+
+Usage: patronus help dns filter refresh
+
+=== patronus help dns filter settings hidden=false aliases=[]
+Set how often block lists are downloaded
+
+Usage: patronus help dns filter settings
+
+=== patronus help dns filter log hidden=false aliases=[]
+Look at the questions that were blocked
+
+Usage: patronus help dns filter log [COMMAND]
+
+Commands:
+  show   Show the recent questions and what happened to them
+  clear  Delete the recorded questions
+
+=== patronus help dns filter log show hidden=false aliases=[]
+Show the recent questions and what happened to them
+
+Usage: patronus help dns filter log show
+
+=== patronus help dns filter log clear hidden=false aliases=[]
+Delete the recorded questions
+
+Usage: patronus help dns filter log clear
+
+=== patronus help dns policy hidden=false aliases=[]
+Choose which block lists apply to which devices
+
+Usage: patronus help dns policy [COMMAND]
+
+Commands:
+  show     Show the policies and the device each one answers
+  test     Ask what a name resolves to for a device
+  default  Choose the policy of devices that have none
+
+=== patronus help dns policy show hidden=false aliases=[]
+Show the policies and the device each one answers
+
+Usage: patronus help dns policy show
+
+=== patronus help dns policy test hidden=false aliases=[]
+Ask what a name resolves to for a device
+
+Usage: patronus help dns policy test
+
+=== patronus help dns policy default hidden=false aliases=[]
+Choose the policy of devices that have none
+
+Usage: patronus help dns policy default
+
 === patronus help route hidden=false aliases=[]
 Send traffic for other networks through a gateway
 
@@ -20405,6 +22541,43 @@ Delete a gateway group
 
 Usage: patronus help route group delete
 
+=== patronus help ddns hidden=false aliases=[]
+Keep a public name pointing at this router
+
+Usage: patronus help ddns [COMMAND]
+
+Commands:
+  list    List the dynamic DNS entries and their last result
+  add     Keep a public name up to date with this address
+  set     Change a dynamic DNS entry
+  delete  Delete a dynamic DNS entry
+  update  Send the current address to every provider now
+
+=== patronus help ddns list hidden=false aliases=[]
+List the dynamic DNS entries and their last result
+
+Usage: patronus help ddns list
+
+=== patronus help ddns add hidden=false aliases=[]
+Keep a public name up to date with this address
+
+Usage: patronus help ddns add
+
+=== patronus help ddns set hidden=false aliases=[]
+Change a dynamic DNS entry
+
+Usage: patronus help ddns set
+
+=== patronus help ddns delete hidden=false aliases=[]
+Delete a dynamic DNS entry
+
+Usage: patronus help ddns delete
+
+=== patronus help ddns update hidden=false aliases=[]
+Send the current address to every provider now
+
+Usage: patronus help ddns update
+
 === patronus help gateway hidden=false aliases=[]
 Choose the routers that lead to other networks
 
@@ -20455,6 +22628,56 @@ Usage: patronus help gateway default show
 Choose the default gateway
 
 Usage: patronus help gateway default set
+
+=== patronus help ntp hidden=false aliases=[]
+Set where this router gets the time and who it serves
+
+Usage: patronus help ntp [COMMAND]
+
+Commands:
+  show  Show the time settings and whether the service runs
+  set   Change the time settings
+
+=== patronus help ntp show hidden=false aliases=[]
+Show the time settings and whether the service runs
+
+Usage: patronus help ntp show
+
+=== patronus help ntp set hidden=false aliases=[]
+Change the time settings
+
+Usage: patronus help ntp set
+
+=== patronus help qos hidden=false aliases=[]
+Shape traffic so a busy line stays responsive
+
+Usage: patronus help qos [COMMAND]
+
+Commands:
+  list    List the shapers and whether they are active
+  add     Shape the traffic leaving a network
+  set     Change a shaper
+  delete  Delete a shaper
+
+=== patronus help qos list hidden=false aliases=[]
+List the shapers and whether they are active
+
+Usage: patronus help qos list
+
+=== patronus help qos add hidden=false aliases=[]
+Shape the traffic leaving a network
+
+Usage: patronus help qos add
+
+=== patronus help qos set hidden=false aliases=[]
+Change a shaper
+
+Usage: patronus help qos set
+
+=== patronus help qos delete hidden=false aliases=[]
+Delete a shaper
+
+Usage: patronus help qos delete
 
 === patronus help segmentation hidden=false aliases=[]
 Keep groups of devices apart on your networks
