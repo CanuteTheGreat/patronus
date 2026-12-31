@@ -12,8 +12,8 @@
 # settings (patronus_xbss_* / patronus_authfail_*), written by libexec/patronus/ap from ap.env. docs 12.6d, 12.18.
 pkgname=hostapd
 pkgver=2.11
-# pkgrel 106: rebuilt as the package of the board lanes (docs/embedded-routers.md 14.8): the lanes take this counter as the revision of net-wireless/hostapd
-pkgrel=106
+# pkgrel 107: rebuilt as the package of the board lanes (docs/embedded-routers.md 14.8): the lanes take this counter as the revision of net-wireless/hostapd
+pkgrel=107
 pkgdesc="daemon for wireless software access points (Patronus: synchronous cross-BSS station removal)"
 url="https://w1.fi/hostapd/"
 arch="all"
