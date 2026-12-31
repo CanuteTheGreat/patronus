@@ -118,3 +118,9 @@ web UI ports. The web handlers, the page selects and the clap `value_parser`/`de
 `ci/feature-sync.py` are Patronus-specific. The plan in the standard is to move `core.py` to
 the shared infrastructure repo (`ci/cli-web-parity/`) and let Horcrux use it (it keeps its JSON files in `docs/features` until
 then; the rules are the same).
+
+## The shared rules
+
+`ci/parity/core.py` is not ours alone: the canonical copy is `ctg-infrastructure/ci/cli-web-parity/core.py` (with its own tests). This repo
+holds a byte-for-byte copy pinned by `ci/parity/CORE-SHA256`; `ci/test-core-pin.py` (in the `feature-sync` lane) is red when the copy was edited
+here. To change the rules, change them in ctg-infrastructure and run `ci/cli-web-parity/sync.sh <this repo>`.
