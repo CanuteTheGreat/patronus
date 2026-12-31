@@ -717,6 +717,10 @@ pub fn serve(run: Run) -> Result<(), String> {
                     }
                 }
                 Act::Flush => flush_gate(nl),
+                Act::TableWait => {
+                    write_atomic(&run.ctl.join("table-ready"), "0\n");
+                    Ok(())
+                }
                 Act::Beacon(k) => send_beacon(tx_fd, &run, k, gate.epoch(), beacon_seq),
                 Act::Persist(s) => {
                     write_atomic(&run.state_file, &s.render());
@@ -800,6 +804,7 @@ pub fn serve(run: Run) -> Result<(), String> {
                 local_fault: read_flag(&run.ctl, "fault", false),
                 provider_up: read_flag(&run.ctl, "provider", true),
                 force: read_flag(&run.ctl, "force", false),
+                table_pending: std::fs::read_to_string(run.ctl.join("table-ready")).is_ok_and(|s| s.trim() == "0"),
             };
             let t_dec = mono_ms();
             let acts = gate.tick(t_dec, wall_ms(run.wall_offset_file.as_deref()), &inp);

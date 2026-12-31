@@ -508,6 +508,7 @@ pub fn run(seed: u64, w: &World) -> Report {
                     local_fault: fault,
                     provider_up: t >= modem_quiet_until,
                     force: false,
+                    table_pending: false,
                 };
                 let now = lt(&mem[m], t);
                 let wall = (now as i64 + mem[m].wall_jump + 1_700_000_000_000).max(0) as u64;
@@ -712,6 +713,7 @@ fn effect(
             }
             Act::Beacon(k) => send_beacon(mem, m, k, t, q, w, r, &mut seq),
             Act::Persist(_) => {}
+            Act::TableWait => {}
             Act::Log(l) => tr(t, &mem[m].cfg.node, l),
         }
     }
@@ -903,6 +905,7 @@ fn phase_after_pause_is_superseded() {
                 local_fault: false,
                 provider_up: true,
                 force: false,
+                table_pending: false,
             },
         );
         t += 10;

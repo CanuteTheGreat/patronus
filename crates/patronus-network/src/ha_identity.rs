@@ -369,18 +369,19 @@ pub fn render_notify(p: &Params) -> String {
     o.push_str(&format!(
         "CTB=${{PATRONUS_HA_CONNTRACKD:-/usr/sbin/conntrackd}}\nCTC=${{PATRONUS_HA_CONNTRACKD_CONF:-/etc/conntrackd/conntrackd.conf}}\n\
 ctrecv() {{ $CTB -C $CTC -s network 2>/dev/null | sed -n 's/.*[^0-9]\\([0-9][0-9]*\\) Pckts recv.*/\\1/p' | head -1; }}\n\
-ctresync() {{\n  [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null || return 0\n\
+GATEC=${{PATRONUS_HA_GATE_CTL:-{GATE_CTL}}}\nctready() {{ [ -d \"$GATEC\" ] && printf '1\\n' > \"$GATEC/table-ready.tmp\" 2>/dev/null && mv \"$GATEC/table-ready.tmp\" \"$GATEC/table-ready\" 2>/dev/null; return 0; }}\nctresync() {{\n  [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null || {{ ctready; return 0; }}\n\
   CT0=$(ctrecv)\n  $CTB -C $CTC -n >/dev/null 2>&1\n\
   CTP=$CT0; CTN=0\n  while [ $CTN -lt {polls} ]; do\n    sleep 0.05; CTN=$((CTN+1)); CTC1=$(ctrecv)\n\
     if [ \"$CTC1\" != \"$CT0\" ] && [ \"$CTC1\" = \"$CTP\" ]; then break; fi\n    CTP=$CTC1\n  done\n\
   LP=${{PATRONUS_HA_TCP_LOOSE:-/proc/sys/net/netfilter/nf_conntrack_tcp_loose}}\n  LOOSE=$(cat $LP 2>/dev/null)\n  [ -n \"$LOOSE\" ] && echo 0 > $LP 2>/dev/null\n\
   $CTB -C $CTC -F >/dev/null 2>&1; $CTB -C $CTC -c\n\
   [ -n \"$LOOSE\" ] && echo \"$LOOSE\" > $LP 2>/dev/null\n\
+  ctready\n\
   printf '%s %s conntrack resync polls=%s recv=%s>%s\\n' \"$(date +%s.%N)\" \"$1\" \"$CTN\" \"$CT0\" \"$CTC1\" >> /run/patronus/ha-ct-resync.log 2>/dev/null\n\
   $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B\n}}\n",
         polls = CT_RESYNC_POLLS
     ));
-    o.push_str("if [ \"$STATE\" = rxlower ]; then\n  exec 8>/run/patronus/ha-rxlower.lock; flock 8 2>/dev/null\n  NOW=$(date +%s); LAST=$(cat /run/patronus/ha-rxlower.ts 2>/dev/null)\n  if [ -z \"$LAST\" ] || [ $((NOW-LAST)) -ge 30 ] 2>/dev/null; then echo \"$NOW\" > /run/patronus/ha-rxlower.ts; ctresync rxlower; fi\n  exit 0\nfi\n");
+    o.push_str("if [ \"$STATE\" = rxlower ]; then\n  exec 8>/run/patronus/ha-rxlower.lock; flock 8 2>/dev/null\n  NOW=$(date +%s); LAST=$(cat /run/patronus/ha-rxlower.ts 2>/dev/null)\n  if [ -z \"$LAST\" ] || [ $((NOW-LAST)) -ge 30 ] 2>/dev/null; then echo \"$NOW\" > /run/patronus/ha-rxlower.ts; ctresync rxlower; else ctready; fi\n  exit 0\nfi\n");
     // keepalived forks one notify per instance of the sync group, within milliseconds of each other (master, then backup): the slower
     // one (master moves the MAC first) used to finish LAST and leave `want=1` on a member that is BACKUP (bench, a returning member
     // opened its gate next to the owner: a 24 s hole). One at a time, and a run that started before the last applied one does nothing.
@@ -1618,7 +1619,10 @@ mod tests {
             "before the role bookkeeping"
         );
         assert!(rx < n.find("ha-state").unwrap());
-        assert!(n[rx..].contains("ctresync rxlower; fi\n  exit 0"), "{n}");
+        assert!(
+            n[rx..].contains("ctresync rxlower; else ctready; fi\n  exit 0"),
+            "{n}"
+        );
         assert!(
             n[rx..].contains("-ge 30 ]"),
             "one resync per thaw: keepalived reports the lower-priority peer several times"
@@ -1659,7 +1663,7 @@ mod tests {
         std::fs::write(
             &ct,
             format!(
-                "#!/bin/sh\ncase \"$3$4\" in\n  -snetwork) c=$(cat {d}/recv 2>/dev/null || echo 0); echo \"  $c Pckts recv\";;\n  -n) echo $(( $(cat {d}/recv 2>/dev/null || echo 0) + 5 )) > {d}/recv; echo n >> {l};;\n  -F) echo \"F loose=$(cat {lo})\" >> {l};;\n  -c) echo \"c loose=$(cat {lo})\" >> {l};;\n  *) echo \"$3$4\" >> {l};;\nesac\n",
+                "#!/bin/sh\ncase \"$3$4\" in\n  -snetwork) c=$(cat {d}/recv 2>/dev/null || echo 0); echo \"  $c Pckts recv\";;\n  -n) echo $(( $(cat {d}/recv 2>/dev/null || echo 0) + 5 )) > {d}/recv; echo n >> {l};;\n  -F) echo \"F loose=$(cat {lo})\" >> {l};;\n  -c) echo \"c loose=$(cat {lo})\" >> {l}; echo \"ready-at-commit=$(cat {d}/gate/table-ready 2>/dev/null)\" >> {l};;\n  *) echo \"$3$4\" >> {l};;\nesac\n",
                 d = dir.display(),
                 l = log.display(),
                 lo = loose.display()
@@ -1668,6 +1672,8 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&ct, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir_all(dir.join("gate")).unwrap();
+        std::fs::write(dir.join("gate/table-ready"), "0\n").unwrap(); // the gate of a member that came back says: not yet
         let script = format!("{}\nctresync t\n", &n[a..b]);
         let o = std::process::Command::new("sh")
             .arg("-c")
@@ -1675,7 +1681,9 @@ mod tests {
             .env("PATRONUS_HA_CONNTRACKD", &ct)
             .env("PATRONUS_HA_CONNTRACKD_CONF", dir.join("conf"))
             .env("PATRONUS_HA_TCP_LOOSE", &loose)
+            .env("PATRONUS_HA_GATE_CTL", dir.join("gate"))
             .output();
+        let ready = std::fs::read_to_string(dir.join("gate/table-ready")).unwrap_or_default();
         let calls = std::fs::read_to_string(&log).unwrap_or_default();
         let after = std::fs::read_to_string(&loose).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1702,6 +1710,15 @@ mod tests {
             "commit right after the flush: {calls}"
         );
         assert_eq!(after.trim(), "1", "loose mode restored");
+        assert!(
+            l.contains(&"ready-at-commit=0"),
+            "the gate is told nothing before the commit: {calls}"
+        );
+        assert_eq!(
+            ready.trim(),
+            "1",
+            "after the commit the gate may open (table-ready=1)"
+        );
     }
 
     #[test]

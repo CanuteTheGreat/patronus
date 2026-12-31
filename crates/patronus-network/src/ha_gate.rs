@@ -85,6 +85,9 @@ pub struct Config {
     pub damp_decay_ms: u64,
     /// a local fault must be gone this long before the member may open again
     pub fault_clear_ms: u64,
+    /// A member that was frozen (double owner heard while open, or a time gap) waits at most this long for the connection-table
+    /// resync (`table-ready` flag in the control directory) before it takes the WAN back.
+    pub table_wait_ms: u64,
 }
 
 impl Config {
@@ -106,6 +109,7 @@ impl Config {
             damp_cap_ms: 900_000,
             damp_decay_ms: 600_000,
             fault_clear_ms: 5000,
+            table_wait_ms: 6000,
         }
     }
 
@@ -419,6 +423,8 @@ pub struct Inputs {
     pub provider_up: bool,
     /// planned hand-off by an operator: skips flap damping
     pub force: bool,
+    /// the control file `table-ready` says `0`: the connection-table resync of a member that came back is not committed yet
+    pub table_pending: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -436,6 +442,8 @@ pub enum Act {
     Renew,
     /// remove the owner element now
     Flush,
+    /// write `0` to the control file `table-ready` (the resync of the notify script writes `1` when it has committed)
+    TableWait,
     Beacon(Kind),
     Persist(State),
     Log(String),
@@ -462,6 +470,9 @@ pub struct Gate {
     fault_seen: bool,
     fault_since_clear: Option<u64>,
     fault_logged: bool,
+    /// since when this member waits for its connection table (it was frozen or had a double owner)
+    hold_since: Option<u64>,
+    hold_logged: bool,
     pub seq: u64,
     pub opens: u64,
     pub takeovers: u64,
@@ -489,6 +500,8 @@ impl Gate {
             fault_seen: false,
             fault_since_clear: None,
             fault_logged: false,
+            hold_since: None,
+            hold_logged: false,
             seq: 0,
             opens: 0,
             takeovers: 0,
@@ -616,6 +629,7 @@ impl Gate {
                     self.conflicts += 1;
                     self.st = self.st.on_resume();
                     acts.push(Act::Persist(self.st));
+                    self.hold_table(now, acts);
                     self.close(
                         now,
                         acts,
@@ -655,6 +669,7 @@ impl Gate {
             if self.mode == Mode::Open {
                 self.st = self.st.on_resume();
                 acts.push(Act::Persist(self.st));
+                self.hold_table(now, &mut acts);
             }
             acts.push(Act::Log(format!(
                 "time jump or pause (gap {gap:?} ms): requalifying"
@@ -774,7 +789,17 @@ impl Gate {
                         acts.push(Act::Log("probe aborted: the modem was not heard".into()));
                     } else if now.saturating_sub(start) >= self.cfg.probe_ms {
                         // quiet for the whole window and we announced ourselves throughout
-                        self.open(now, inp, &mut acts);
+                        if self.table_must_wait(now, inp) {
+                            if !self.hold_logged {
+                                self.hold_logged = true;
+                                acts.push(Act::Log(
+                                    "gate stays closed: waiting for the connection-table resync"
+                                        .into(),
+                                ));
+                            }
+                        } else {
+                            self.open(now, inp, &mut acts);
+                        }
                     } else if last_probe
                         .is_none_or(|t| now.saturating_sub(t) >= self.cfg.probe_period_ms)
                     {
@@ -790,7 +815,23 @@ impl Gate {
         acts
     }
 
+    /// This member was the owner and has been away (double owner heard while open, or a pause): its connection table is
+    /// older than the peer's. Forwarding with it makes entries of its own (tcp_loose) that the peer's correct ones cannot
+    /// replace, so the WAN stays closed until the resync says it is committed (bounded by `table_wait_ms`).
+    fn hold_table(&mut self, now: u64, acts: &mut Vec<Act>) {
+        self.hold_since = Some(now);
+        self.hold_logged = false;
+        acts.push(Act::TableWait);
+    }
+
+    fn table_must_wait(&self, now: u64, inp: &Inputs) -> bool {
+        self.hold_since
+            .is_some_and(|t| inp.table_pending && now.saturating_sub(t) < self.cfg.table_wait_ms)
+    }
+
     fn open(&mut self, now: u64, inp: &Inputs, acts: &mut Vec<Act>) {
+        self.hold_since = None;
+        self.hold_logged = false;
         let takeover = self.peer_owned_last;
         if takeover {
             self.damp.record_takeover(
@@ -965,6 +1006,7 @@ mod tests {
             local_fault: false,
             provider_up: true,
             force: false,
+            table_pending: false,
         }
     }
 
@@ -1126,6 +1168,68 @@ mod tests {
         assert!(old.peer_msg(1000, msg(false, 1)));
         let acts = old.frame(3000, Seen::SharedData);
         assert!(acts.contains(&Act::Flush));
+    }
+
+    #[test]
+    fn a_member_that_heard_a_double_owner_stays_closed_until_its_table_is_committed() {
+        let mut g = Gate::new(cfg(0), State::default(), 0);
+        run_alone(&mut g, 0, 3000, &inputs(true));
+        assert!(g.is_open());
+        let acts = g.frame(3000, Seen::SharedData);
+        assert!(
+            acts.contains(&Act::TableWait),
+            "the resync flag is reset when the gate closes"
+        );
+        let mut pending = inputs(true);
+        pending.table_pending = true;
+        // silent medium with a modem, the resync is not committed: far longer than listen + probe, still closed
+        let acts = run_alone(&mut g, 3010, 3000 + 5000, &pending);
+        assert!(
+            !g.is_open(),
+            "forwarding before the table is right is what loses the flow"
+        );
+        assert!(acts.iter().all(|(_, a)| *a != Act::Renew));
+        // the resync commits: the flag turns to 1, the gate opens at the end of its probe window
+        let acts = run_alone(&mut g, 8010, 9500, &inputs(true));
+        assert!(g.is_open());
+        assert!(acts.iter().any(|(_, a)| *a == Act::Renew));
+    }
+
+    #[test]
+    fn a_resync_that_never_reports_back_delays_the_gate_only_by_table_wait_ms() {
+        let c = cfg(0);
+        let mut g = Gate::new(c.clone(), State::default(), 0);
+        run_alone(&mut g, 0, 3000, &inputs(true));
+        g.frame(3000, Seen::SharedData);
+        let mut pending = inputs(true);
+        pending.table_pending = true;
+        run_alone(&mut g, 3010, 3000 + c.table_wait_ms + 3000, &pending);
+        assert!(
+            g.is_open(),
+            "no conntrackd, a lost notify: the member must not stay off the WAN"
+        );
+    }
+
+    #[test]
+    fn a_pause_of_an_open_gate_also_waits_for_the_table() {
+        let c = cfg(0);
+        let mut g = Gate::new(c.clone(), State::default(), 0);
+        run_alone(&mut g, 0, 3000, &inputs(true));
+        let acts = g.tick(
+            3000 + 5 * c.window_ms,
+            3000 + 5 * c.window_ms,
+            &inputs(true),
+        );
+        assert!(acts.contains(&Act::TableWait));
+    }
+
+    #[test]
+    fn a_first_open_never_waits_for_a_table() {
+        let mut g = Gate::new(cfg(0), State::default(), 0);
+        let mut pending = inputs(true);
+        pending.table_pending = true; // a stale flag of an earlier life
+        run_alone(&mut g, 0, 3000, &pending);
+        assert!(g.is_open());
     }
 
     #[test]
