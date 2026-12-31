@@ -488,6 +488,7 @@ SCR
     ip netns del d 2>/dev/null || true
     N c sysctl -qw net.ipv4.icmp_echo_ignore_all=0
 }
+ev_bound() { local l; l=$(awk '{l=$2} END{print l}' "$1"); [[ $l == bound || $l == renew ]]; }
 run_case() { # LABEL AUTH-MODE
     local label=$1 auth=$2 ev="$work/events-$1"
     : >"$ev"
@@ -531,6 +532,9 @@ run_case() { # LABEL AUTH-MODE
         for _ in $(seq 1 40); do kill -USR1 "$cpid" 2>/dev/null || true; sleep 0.15; done
         wait_for 5 has_addr b 'inet 10.77.0.1/24' || fail "$label: b did not take over"
     fi
+    # The last USR1 renewal can leave the client mid-restart (deconfig, then discover/select, then bound a second or two later):
+    # judge the end state after it settled, not the instant the signal loop ended. Still asserted below (a client that never binds fails).
+    [[ ${QUIET:-0} == 1 ]] || wait_for 20 ev_bound "$ev" || true
     nb=$(grep -c 'BOOTP' "$work/cap-b" || true)
     echo "$label: events after the switch:"; cat "$ev"
     echo "$label: standby-turned-owner answered $nb DHCP frame(s)"
