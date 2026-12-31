@@ -343,7 +343,7 @@ if [ -n "${LIVE_URL:-}" ]; then
   $PKP update > "$W/o" 2>&1; rc=$?; [ $rc = 0 ] || sed 's/^/    | /' "$W/o" | tail -15
   check "live kernel package: update ok (rc $rc), index and package verified" sh -c "[ $rc = 0 ] && grep -q 'patronus-kernel-ar750s' '$W/o'"
   check "live kernel package: trial slot holds $KV2, kernel partition still $KOLD, generation not current" sh -c "[ '$(nk kver-of T)' = '$KV2' ] && [ '$(pslot)' = '$KOLD' ] && [ '$(pgen)' = 0 ] && [ -f '$PR/data/pkg/trial' ]"
-  check "live kernel package: the slot's uImage is byte for byte the lane's" sh -c "[ \"\$(head -c $(stat -c %s "$LUI") '$W/u/dev/mtd4' | sha256sum | cut -d' ' -f1)\" = '$(sha256sum < "$LUI" | cut -d' ' -f1)' ] || [ \"\$(head -c $(stat -c %s "$LUI") '$W/u/dev/mtd3' | sha256sum | cut -d' ' -f1)\" = '$(sha256sum < "$LUI" | cut -d' ' -f1)' ] || $PKP table | grep -q 'a restart of the router'"
+  check "live kernel package: the slot's uImage is byte for byte the lane's" sh -c "[ \"\$(head -c $(stat -c %s "$LUI") '$W/u/dev/mtd4' | sha256sum | cut -d' ' -f1)\" = '$(sha256sum < "$LUI" | cut -d' ' -f1)' ] || [ \"\$(head -c $(stat -c %s "$LUI") '$W/u/dev/mtd3' | sha256sum | cut -d' ' -f1)\" = '$(sha256sum < "$LUI" | cut -d' ' -f1)' ] || $PKP table | grep 'a restart of the router' >/dev/null"
   check "live kernel package: u-boot and art untouched" untouched
   pboot
   check "live kernel package: U-Boot boots the TRIAL slot with the lane's kernel; the generation is mounted" sh -c "[ '$BADDR' = 0x9f460000 ] && [ '$RUNNING' = '$KV2' ] && [ -f '$W/u/run/kernel-trial' ] && [ \"\$(cat '$PR/run/patronus/pkg/mounted')\" = 1 ]"
