@@ -1,8 +1,7 @@
 feature = "post-api-interfaces-pppoe"
-text = ""
+text = "Set up a PPPoE line (DSL or fibre)"
 api = ["POST /api/interfaces/pppoe"]
 page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
-command = []
+command = ["interface pppoe set"]
 privilege = "interfaces"
-status = "page-only"
-priority = "P1"
+status = "both"

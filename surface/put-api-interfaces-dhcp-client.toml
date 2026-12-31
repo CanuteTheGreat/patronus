@@ -1,8 +1,7 @@
 feature = "put-api-interfaces-dhcp-client"
-text = ""
+text = "Choose the program that gets addresses by DHCP"
 api = ["PUT /api/interfaces/dhcp-client"]
 page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
-command = []
+command = ["interface dhcp-client"]
 privilege = "interfaces"
-status = "page-only"
-priority = "P1"
+status = "both"

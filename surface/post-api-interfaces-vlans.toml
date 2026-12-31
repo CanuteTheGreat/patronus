@@ -1,8 +1,7 @@
 feature = "post-api-interfaces-vlans"
-text = ""
+text = "Add a VLAN on a port"
 api = ["POST /api/interfaces/vlans"]
 page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
-command = []
+command = ["interface vlan add"]
 privilege = "interfaces"
-status = "page-only"
-priority = "P1"
+status = "both"

@@ -41,6 +41,8 @@ pub const RUN_KEY: &str = "network.system_dhcpcd_run";
 pub const DEFAULT_CONF: &str = "/etc/dhcpcd.conf";
 /// dhcpcd's run directory; `<run dir>/sock` is the control socket of the manager daemon (a per-interface instance has `<iface>.sock`).
 pub const DEFAULT_RUN_DIR: &str = "/run/dhcpcd";
+/// The modes of the setting, as the page and the command show them.
+pub const MODES: &[&str] = &["release", "leave"];
 pub const BEGIN: &str = "# BEGIN patronus-managed";
 pub const END: &str = "# END patronus-managed";
 

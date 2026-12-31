@@ -1,8 +1,7 @@
 feature = "post-api-interfaces-bridges"
-text = ""
+text = "Add a bridge that joins ports into one network"
 api = ["POST /api/interfaces/bridges"]
 page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
-command = []
+command = ["interface bridge add"]
 privilege = "interfaces"
-status = "page-only"
-priority = "P1"
+status = "both"

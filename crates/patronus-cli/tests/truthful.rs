@@ -530,6 +530,21 @@ const SCENARIOS: &[Sc] = &[
     sc("interface set", &["nosuchnic0", "--role", "lan"]),
     sc("interface up", &["nosuchnic0"]),
     sc("interface down", &["nosuchnic0"]),
+    // the virtual ports: a parent that does not exist, a name that is not there; the kernel in a
+    // fresh test store has no such port, so each must refuse and leave the store as it was
+    sc("interface vlan add", &["nosuchnic0", "--vlan-id", "20"]),
+    sc("interface vlan remove", &["nosuchvlan0"]),
+    sc("interface bond add", &["bond0", "--port", "nosuchnic0"]),
+    sc("interface bond remove", &["nosuchbond0"]),
+    sc("interface bridge add", &["br0", "--port", "nosuchnic0"]),
+    sc("interface bridge remove", &["nosuchbr0"]),
+    sc("interface overlay add", &["gre0", "--kind", "gre", "--remote", "not-an-address"]),
+    sc("interface overlay remove", &["nosuchgre0"]),
+    sc("interface pppoe set", &["ppp0", "--port", "nosuchnic0", "--username", "u", "--password-file", "{DIR}/absent.pw"]),
+    sc("interface pppoe remove", &["nosuchppp0"]),
+    // these two change the store: the scenario sees the difference
+    sc("interface dhcp-client", &["udhcpc"]),
+    sc("interface installer-network", &["leave"]),
     says("firewall flush", &[], "nothing to flush"),
     sc("deploy", &["{DIR}/absent.json"]),
 ];

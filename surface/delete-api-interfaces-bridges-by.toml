@@ -1,7 +1,7 @@
 feature = "delete-api-interfaces-bridges-by"
-text = ""
+text = "Remove a bridge"
 api = ["DELETE /api/interfaces/bridges/:name"]
-page = []
-command = []
+page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
+command = ["interface bridge remove"]
 privilege = "interfaces"
-status = "api-only"
+status = "both"
