@@ -319,7 +319,10 @@ left=$((left - 1))"
 svc() { # action name
     if [ -n "${PKG_SVC:-}" ]; then $PKG_SVC "$1" "$2"; elif command -v rc-service >/dev/null 2>&1; then rc-service "$2" "$1"; else systemctl "$1" "$2"; fi
 }
-health() { if [ -n "${PKG_HEALTH:-}" ]; then $PKG_HEALTH; elif [ -x /usr/sbin/patronus-guard ]; then /usr/sbin/patronus-guard check; else return 0; fi; }
+health_once() { if [ -n "${PKG_HEALTH:-}" ]; then $PKG_HEALTH; elif [ -x /usr/sbin/patronus-guard ]; then /usr/sbin/patronus-guard check > "$T/health.out" 2>&1; else return 0; fi; }
+# a restarted service needs a moment before it listens: the check is repeated for up to PKG_HEALTH_WAIT s (default 30) before the update is called unhealthy
+health() { w=0; while :; do health_once && return 0; [ "$w" -ge "${PKG_HEALTH_WAIT:-30}" ] && break; sleep 2; w=$((w + 2)); done
+    [ -s "$T/health.out" ] && event "health check: $(tr '\n' ';' < "$T/health.out" | cut -c1-300)"; return 1; }
 restart_services() { # gen
     [ -f "$D/gen/$1/services" ] || return 0
     for s in $(tr ' ' '\n' < "$D/gen/$1/services" | sort -u); do svc restart "$s" || return 1; done
