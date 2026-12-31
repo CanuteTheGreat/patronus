@@ -118,6 +118,7 @@ pub const HELP: &[crate::help::H] = &[
     crate::help::H("ha sync status", "", "Show settings, last push and receive, standby mode", "patronus ha sync status --json"),
     crate::help::H("ha sync accept", "", "Accept configuration pushed by the peer on or off", "patronus ha sync accept on"),
     crate::help::H("ha sync maintenance", "", "Hand over to the peer for planned work", "patronus ha sync maintenance on"),
+    crate::help::H("ha sync retire-v1", "", "Retire what the old failover (v1) left on this member", "patronus ha sync retire-v1"),
     crate::help::H("ha sync gate-beat", "", "Show or set the WAN gate beat, 20-100 ms", "patronus ha sync gate-beat 50"),
     crate::help::H("ha sync standby", "", "Set the standby mode: passive, vrrp or off", "patronus ha sync standby passive"),
     crate::help::H("ha sync make-key", "", "Make an API key for the peer (shown once)", "patronus ha sync make-key --name peer"),

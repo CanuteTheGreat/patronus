@@ -1225,9 +1225,6 @@ impl Applier for HaApplier {
             rep.applied("HA v2 is on: the v2 applier owns keepalived");
             return Ok(rep);
         }
-        if crate::ha_v1_leftovers::present(&self.env) && !settings(store).await?.enabled {
-            rep.applied(crate::ha_v1_leftovers::clear(&self.env, store).await?);
-        }
         let Some((ka, ct)) = self.build(store, &mut rep).await? else {
             // HA off / nothing to share: stop what we started, leave the rest alone
             lan::retire(
@@ -2134,53 +2131,6 @@ mod tests {
         // nothing half-started: no keepalived restart, no fence supervisor
         assert!(!log(&t).iter().any(|l| l.contains("restart")));
         assert!(!log(&t).iter().any(|l| l.contains("patronus-ha-fence")));
-    }
-
-    #[tokio::test]
-    async fn a_switched_off_old_pair_leaves_nothing_behind_after_the_update() {
-        let t = testutil::env(&["usr/sbin/keepalived", "usr/sbin/conntrackd"]);
-        let a = HaApplier::new(t.env.clone());
-        let s = testutil::store().await;
-        save_vip(&s, None, &vip_in("gw", "192.168.50.1/24"))
-            .await
-            .unwrap();
-        save_settings(
-            &s,
-            &SettingsInput {
-                enabled: Some(false),
-                priority: Some(150),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        let site = t.env.path(crate::ha_v1_leftovers::SITE_FILE);
-        std::fs::create_dir_all(site.parent().unwrap()).unwrap();
-        std::fs::write(&site, "node=a\nwan_dev=rtr-wan\n").unwrap();
-        let rep = a.apply(&s).await.unwrap();
-        assert!(
-            rep.applied.iter().any(|l| l.contains("old failover")),
-            "{rep:?}"
-        );
-        assert!(
-            !site.exists(),
-            "the operator file of the old failover is gone"
-        );
-        assert!(list_vips(&s).await.unwrap().is_empty());
-        assert!(lan::settings_with_prefix(&s, "ha.")
-            .await
-            .unwrap()
-            .is_empty());
-        // pairing on the new version works with a clean page, and a second apply has nothing old left to clear
-        save_vip(&s, None, &vip_in("gw", "192.168.50.1/24"))
-            .await
-            .unwrap();
-        let rep = a.apply(&s).await.unwrap();
-        assert!(
-            !rep.applied.iter().any(|l| l.contains("old failover")),
-            "{rep:?}"
-        );
-        assert_eq!(list_vips(&s).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

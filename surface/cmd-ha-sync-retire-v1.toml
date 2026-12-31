@@ -1,0 +1,9 @@
+feature = "cmd-ha-sync-retire-v1"
+text = "Retire what the old failover (v1) left on this member"
+api = []
+page = []
+command = ["ha sync retire-v1"]
+privilege = ""
+status = "none-needed"
+reason = "one-time step of the update, run by the update; the HA page shows no old failover after it"
+review_by = "2027-06-30"

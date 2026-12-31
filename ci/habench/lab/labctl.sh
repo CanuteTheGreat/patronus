@@ -153,9 +153,10 @@ prep_member(){ local x=$1 n; n=MEMBER_NAME_${x^^}; pair_secrets; member_env
   local e=$((SECONDS+240)); until "${first[@]}" true 2>/dev/null; do ((SECONDS<e)) || { echo "member $x: no answer at $FIRST_CONTACT_IP"; return 1; }; sleep 3; done
   local have; have=$("${first[@]}" "for d in $LAN_DEV $WAN_DEV $SYNC_DEV; do [ -e /sys/class/net/\$d ] || echo missing \$d; done; cat /sys/class/net/$LAN_DEV/address" 2>&1 | tr '\n' ' ')
   [[ $have = "$(mac_of $x lan) " ]] || { echo "member $x: NIC names are not what lab.env says ($have)"; return 1; }
-  python3 "$L/mkspec.py" spec $x | "${first[@]}" 'cat >/root/ha-spec.json && chmod 600 /root/ha-spec.json' || return 1
+  # SINGLE=1: a router whose failover was never on (a single router): the same interfaces, nothing of HA
+  python3 "$L/mkspec.py" spec $x | { if [[ ${SINGLE:-0} = 1 ]]; then python3 -c 'import json,sys; s=json.load(sys.stdin); [s.pop(k,None) for k in ("vips","ha")]; [i.pop("mac",None) for i in s["interfaces"]]; print(json.dumps(s))'; else cat; fi; } | "${first[@]}" 'cat >/root/ha-spec.json && chmod 600 /root/ha-spec.json' || return 1
   local sqlcmd=true
-  if [[ $HA_MODE = v1 ]]; then   # the old controller: site file and the WAN hooks
+  if [[ $HA_MODE = v1 && ${SINGLE:-0} != 1 ]]; then   # the old controller: site file and the WAN hooks
     python3 "$L/mkspec.py" v1site $x | "${first[@]}" 'mkdir -p /etc/patronus && install -m 0600 /dev/stdin /etc/patronus/ha-fence.site' || return 1
     python3 "$L/mkspec.py" v1wanup $x | "${first[@]}" 'install -m 0700 /dev/stdin /etc/patronus/ha-wan-up.sh' || return 1
     python3 "$L/mkspec.py" v1wandown $x | "${first[@]}" 'install -m 0700 /dev/stdin /etc/patronus/ha-wan-down.sh' || return 1
@@ -170,6 +171,14 @@ prep_member(){ local x=$1 n; n=MEMBER_NAME_${x^^}; pair_secrets; member_env
 ha_enable(){ local x e=$((SECONDS+240)); for x in a b; do prep_member $x || return 1; done
   while ((SECONDS<e)); do [[ $(owner_now) = a && $(phase b) != owner ]] && break; sleep 3; done
   echo "owner=$(owner_now)  a=$(phase a) b=$(phase b)"; [[ $(owner_now) = a || $(owner_now) = b ]]; }
+
+# pair_again a|b: a member that ran the OLD failover, was switched off and updated is paired again on the new version: the v2 configuration of
+# prep_member (typed store functions + the ha.v2 / ha.gate settings) put onto the running member, applied detached.
+pair_again(){ local x=$1 n; n=MEMBER_NAME_${x^^}; pair_secrets; member_env; export HA_MODE=v2
+  python3 "$L/mkspec.py" spec $x | msh $x 'cat >/root/ha-spec.json && chmod 600 /root/ha-spec.json' || return 1
+  python3 "$L/mkspec.py" sql $x | msh $x 'cat >/root/ha-v2.sql && chmod 600 /root/ha-v2.sql' || return 1
+  msh $x 'patronus ha-sync configure --spec /root/ha-spec.json --password-stdin && sqlite3 /var/lib/patronus/config.db </root/ha-v2.sql' <"$RUN/vrrp.pass" || { echo "member $x: configure failed"; return 1; }
+  msh $x 'setsid nohup sh -c "timeout 300 patronus apply >/var/log/patronus-ha-enable.log 2>&1" >/dev/null 2>&1 </dev/null &' || true; }
 
 # ---- member image -----------------------------------------------------------------------------------------------------------------------
 wait_ssh(){ local x=$1 t=${2:-180} e=$((SECONDS+${2:-180})); while ((SECONDS<e)); do msh $x true 2>/dev/null && return 0; sleep 3; done; return 1; }
@@ -297,6 +306,8 @@ case $op in
  owner) case ${1:-} in start) owner_start "$2";; stop) owner_stop;; *) echo "owner start DIR|stop"; exit 2;; esac;;
  client) "$L/clients.sh" "$@";;
  ha) ha_op "$@";;
+ pair) pair_again "$@";;
+ single) SINGLE=1 prep_member "$@";;
  update) update_op "$@";;
  nsx) ns "$@";;
  sshto) sshto "$@";;

@@ -3,7 +3,7 @@
 //! The way from the old failover to HA v2 is: switch failover off on the old version, update both routers, pair them again on the new
 //! version. Nothing is converted. The old version leaves its operator file `/etc/patronus/ha-fence.site`, its virtual IPs (one VRID per
 //! address family, which v2 refuses) and its `ha.*` settings behind, and, because the package replace removes the init script,
-//! the old controller's processes may still run. `clear` runs when the HA applier meets the site file with failover off: it stops
+//! the old controller's processes may still run. `patronus ha-sync retire-v1` (run by the package update) calls `clear`: it stops
 //! those processes, removes the old WAN guard tables and files, withdraws the old shared router address from the LAN and empties the
 //! old settings, so that the HA page starts clean and pairing on the new version has nothing old to trip over.
 //! The site file goes LAST: a step that was interrupted runs again.
@@ -133,5 +133,58 @@ fn term_then_kill(pids: &[i32]) {
     for p in pids {
         // SAFETY: as above
         unsafe { libc::kill(*p, libc::SIGKILL) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ha::{list_vips, save_settings, save_vip, SettingsInput, VipInput};
+    use crate::lan::testutil;
+
+    #[tokio::test]
+    async fn a_switched_off_old_pair_leaves_nothing_behind_after_the_update() {
+        let t = testutil::env(&[]);
+        let s = testutil::store().await;
+        save_vip(
+            &s,
+            None,
+            &VipInput {
+                name: Some("gw".into()),
+                interface: Some("@lan".into()),
+                address: Some("192.168.50.1/24".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        save_settings(
+            &s,
+            &SettingsInput {
+                enabled: Some(false),
+                priority: Some(150),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!present(&t.env));
+        let site = t.env.path(SITE_FILE);
+        std::fs::create_dir_all(site.parent().unwrap()).unwrap();
+        std::fs::write(&site, "node=a\nwan_dev=rtr-wan\n").unwrap();
+        std::fs::write(t.env.path(FENCE_CONF), "x\n").unwrap();
+        assert!(present(&t.env));
+        let said = clear(&t.env, &s).await.unwrap();
+        assert!(said.contains("old failover"), "{said}");
+        assert!(
+            !present(&t.env),
+            "the operator file of the old failover is gone"
+        );
+        assert!(!t.env.path(FENCE_CONF).exists());
+        assert!(list_vips(&s).await.unwrap().is_empty());
+        assert!(lan::settings_with_prefix(&s, "ha.")
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

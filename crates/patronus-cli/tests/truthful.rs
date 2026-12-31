@@ -438,6 +438,7 @@ const SCENARIOS: &[Sc] = &[
     sc("ha sync configure", &["--spec", "{}"]),
     sc("ha sync push-now", &[]),
     ok("ha sync gate-beat", &["50"]),
+    says("ha sync retire-v1", &[], "no old failover"),
     // the updater's check of the new kernel; a machine without one cannot pass it, and must say so
     says(
         "update auto post-update",

@@ -275,6 +275,14 @@ pkg_postinst() {
 				&& cp -p "${EROOT}/usr/share/patronus/defaults/${_g}" "${EROOT}/var/lib/patronus/config-base/${_g}"
 		done
 	fi
+	# A router whose old failover (v1) was switched off before this update still has the old controller's leftovers: its processes (they outlive
+	# the replace: the init script is gone), its WAN guard tables, the site file, the old virtual IPs and settings. Nothing converts them: they are
+	# retired, so that nothing of the old pair acts and the HA page starts clean; the pair is made again on this version (docs/HA-MAINTENANCE.md).
+	# A router that never ran the old failover has no site file and is not touched; one whose failover is still on refuses (the stop in pkg_pretend).
+	if [[ -n ${REPLACING_VERSIONS} && ( -z ${ROOT} || ${ROOT} == / ) && -e ${EPREFIX}/etc/patronus/ha-fence.site && -x ${EPREFIX}/usr/bin/patronus-cli ]]; then
+		"${EPREFIX}"/usr/bin/patronus-cli ha-sync retire-v1 \
+			|| ewarn "the old failover's leftovers were not retired: run 'patronus-cli ha-sync retire-v1' after switching failover off (docs/HA-MAINTENANCE.md)"
+	fi
 	if [[ -z ${ROOT} || ${ROOT} == / ]]; then
 		if [[ -x ${EPREFIX}/usr/bin/patronus-cli ]]; then
 			"${EPREFIX}"/usr/bin/patronus-cli update configure \

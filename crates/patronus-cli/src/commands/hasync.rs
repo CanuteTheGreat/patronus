@@ -40,6 +40,11 @@ pub enum HaSyncCommands {
         #[arg(long)]
         force: bool,
     },
+    /// Retire what the old failover (v1) left on this member
+    ///
+    /// For a member whose old failover was switched off and that was updated: stops the old controller's processes (they outlive the package
+    /// replace), removes its guard tables, its site file, virtual IPs and settings. Refused while failover is on. Run by the package update.
+    RetireV1,
     /// Show or set the beat of the WAN gate, 20-100 ms
     ///
     /// Default 100; a pair only, a single router runs no gate. The active router renews its right to use the internet connection and tells the other one at every beat: a shorter beat
@@ -433,6 +438,26 @@ pub async fn run(action: HaSyncCommands, db: Option<PathBuf>) -> anyhow::Result<
             }
             println!("HA maintenance: {state}");
         }
+        HaSyncCommands::RetireV1 => {
+            use patronus_network::{ha_v1_leftovers as old, lan::LanEnv};
+            let env = LanEnv::system();
+            if !old::present(&env) {
+                return Err(anyhow!(
+                    "this member has no old failover (v1) to retire: nothing was changed"
+                ));
+            }
+            if patronus_network::ha::settings(&store)
+                .await
+                .map_err(e)?
+                .enabled
+            {
+                return Err(anyhow!(
+                    "failover is still switched on: switch it off first, then update and pair again (docs/HA-MAINTENANCE.md); nothing was changed"
+                ));
+            }
+            println!("{}", old::clear(&env, &store).await.map_err(e)?);
+        }
+
         HaSyncCommands::GateBeat { ms } => match ms {
             None => println!(
                 "gate beat: {} ms",
