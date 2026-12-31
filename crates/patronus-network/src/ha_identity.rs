@@ -367,17 +367,20 @@ pub fn render_notify(p: &Params) -> String {
     // A thawed owner never changes state (its own clock stood still), so no MASTER notify runs for it: keepalived's
     // notify_master_rx_lower_pri ("rxlower") runs the same function the moment it hears the peer that took over.
     o.push_str(&format!(
-        "CTB=/usr/sbin/conntrackd\nCTC=/etc/conntrackd/conntrackd.conf\n\
+        "CTB=${{PATRONUS_HA_CONNTRACKD:-/usr/sbin/conntrackd}}\nCTC=${{PATRONUS_HA_CONNTRACKD_CONF:-/etc/conntrackd/conntrackd.conf}}\n\
 ctrecv() {{ $CTB -C $CTC -s network 2>/dev/null | sed -n 's/.*[^0-9]\\([0-9][0-9]*\\) Pckts recv.*/\\1/p' | head -1; }}\n\
 ctresync() {{\n  [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null || return 0\n\
-  CT0=$(ctrecv)\n  $CTB -C $CTC -F >/dev/null 2>&1\n  $CTB -C $CTC -n >/dev/null 2>&1\n\
+  CT0=$(ctrecv)\n  $CTB -C $CTC -n >/dev/null 2>&1\n\
   CTP=$CT0; CTN=0\n  while [ $CTN -lt {polls} ]; do\n    sleep 0.05; CTN=$((CTN+1)); CTC1=$(ctrecv)\n\
     if [ \"$CTC1\" != \"$CT0\" ] && [ \"$CTC1\" = \"$CTP\" ]; then break; fi\n    CTP=$CTC1\n  done\n\
+  LP=${{PATRONUS_HA_TCP_LOOSE:-/proc/sys/net/netfilter/nf_conntrack_tcp_loose}}\n  LOOSE=$(cat $LP 2>/dev/null)\n  [ -n \"$LOOSE\" ] && echo 0 > $LP 2>/dev/null\n\
+  $CTB -C $CTC -F >/dev/null 2>&1; $CTB -C $CTC -c\n\
+  [ -n \"$LOOSE\" ] && echo \"$LOOSE\" > $LP 2>/dev/null\n\
   printf '%s %s conntrack resync polls=%s recv=%s>%s\\n' \"$(date +%s.%N)\" \"$1\" \"$CTN\" \"$CT0\" \"$CTC1\" >> /run/patronus/ha-ct-resync.log 2>/dev/null\n\
-  $CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B\n}}\n",
+  $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B\n}}\n",
         polls = CT_RESYNC_POLLS
     ));
-    o.push_str("if [ \"$STATE\" = rxlower ]; then\n  exec 8>/run/patronus/ha-rxlower.lock; flock 8 2>/dev/null\n  NOW=$(date +%s); LAST=$(cat /run/patronus/ha-rxlower.ts 2>/dev/null)\n  if [ -z \"$LAST\" ] || [ $((NOW-LAST)) -ge 3 ] 2>/dev/null; then echo \"$NOW\" > /run/patronus/ha-rxlower.ts; ctresync rxlower; fi\n  exit 0\nfi\n");
+    o.push_str("if [ \"$STATE\" = rxlower ]; then\n  exec 8>/run/patronus/ha-rxlower.lock; flock 8 2>/dev/null\n  NOW=$(date +%s); LAST=$(cat /run/patronus/ha-rxlower.ts 2>/dev/null)\n  if [ -z \"$LAST\" ] || [ $((NOW-LAST)) -ge 30 ] 2>/dev/null; then echo \"$NOW\" > /run/patronus/ha-rxlower.ts; ctresync rxlower; fi\n  exit 0\nfi\n");
     // keepalived forks one notify per instance of the sync group, within milliseconds of each other (master, then backup): the slower
     // one (master moves the MAC first) used to finish LAST and leave `want=1` on a member that is BACKUP (bench, a returning member
     // opened its gate next to the owner: a 24 s hole). One at a time, and a run that started before the last applied one does nothing.
@@ -407,7 +410,7 @@ ctresync() {{\n  [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null || return 0\n\
     o.push_str("printf '%s %s %s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n");
     // the state file the warm standby reads (ha_standby::v2_is_master): owner-only publishers (DDNS, UPnP) follow it
     o.push_str("U=$(printf '%s' \"$STATE\" | tr a-z A-Z)\nHS=${PATRONUS_HA_STATE:-/run/patronus/ha-state}\nprintf '%s %s\\n' \"$U\" \"$(date +%s)\" > \"$HS.tmp\" 2>/dev/null && mv \"$HS.tmp\" \"$HS\" 2>/dev/null\n");
-    o.push_str("if [ \"$STATE\" = master ]; then ctresync master; fi\n");
+    o.push_str("if [ \"$STATE\" = master ] && [ \"$KEPT\" != 1 ]; then ctresync master; fi\n");
     // The WAN MAC: the provider binds its lease to ONE MAC, so only the owner carries the shared one. MASTER takes it BEFORE the gate
     // may open (the gate needs a listen and a probe window first); every other state gives it back AFTER the gate was told to close.
     o.push_str(&format!(
@@ -1559,7 +1562,7 @@ mod tests {
             n.contains("grep -q '^Sync' $CTC"),
             "no state sync configured: conntrackd is not touched"
         );
-        assert!(n.contains("$CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B"));
+        assert!(n.contains("$CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B"));
         assert!(n.contains("$CTB -C $CTC -t; $CTB -C $CTC -n"));
         // the identity move and the conntrackd part start no service; the WAN watcher (a background process that restarts the
         // WAN client and, after 30 s without a WAN, keepalived) sits before the identity move and is the one exception
@@ -1573,12 +1576,15 @@ mod tests {
     fn a_member_that_takes_the_role_resyncs_its_connection_table_before_anything_else() {
         let n = render_notify(&params());
         let at = |needle: &str| n.find(needle).unwrap_or_else(|| panic!("missing {needle}"));
-        let flush = at("$CTB -C $CTC -F");
         let ask = at("$CTB -C $CTC -n >/dev/null");
-        let commit = at("$CTB -C $CTC -c;");
-        assert!(flush < ask && ask < commit, "drop, ask, commit in that order");
+        let flush = at("$CTB -C $CTC -F");
+        let commit = at("; $CTB -C $CTC -c\n");
+        assert!(
+            ask < flush && flush < commit,
+            "ask (old table still forwards), then drop and commit back to back"
+        );
         // the call for a MASTER comes before the WAN MAC, the gate, the watcher and the guard
-        let call = at("if [ \"$STATE\" = master ]; then ctresync master; fi");
+        let call = at("if [ \"$STATE\" = master ] && [ \"$KEPT\" != 1 ]; then ctresync master; fi");
         for later in [
             "patronus ha-identity wan-mac",
             "want.tmp",
@@ -1604,10 +1610,19 @@ mod tests {
             "both instances: {k}"
         );
         let n = render_notify(&params());
-        let rx = n.find("if [ \"$STATE\" = rxlower ]").expect("rxlower branch");
-        assert!(rx < n.find("ha-notify.ts").unwrap(), "before the role bookkeeping");
+        let rx = n
+            .find("if [ \"$STATE\" = rxlower ]")
+            .expect("rxlower branch");
+        assert!(
+            rx < n.find("ha-notify.ts").unwrap(),
+            "before the role bookkeeping"
+        );
         assert!(rx < n.find("ha-state").unwrap());
         assert!(n[rx..].contains("ctresync rxlower; fi\n  exit 0"), "{n}");
+        assert!(
+            n[rx..].contains("-ge 30 ]"),
+            "one resync per thaw: keepalived reports the lower-priority peer several times"
+        );
     }
 
     /// The last line of ha-v2-notify.log is the member's role (the bench and `status` read it): a resync must not write there.
@@ -1616,7 +1631,77 @@ mod tests {
         let n = render_notify(&params());
         let at = n.find("conntrack resync polls").unwrap();
         let line_end = n[at..].find("2>/dev/null").unwrap();
-        assert!(n[at..at + line_end].contains("ha-ct-resync.log"), "{}", &n[at..at + line_end]);
+        assert!(
+            n[at..at + line_end].contains("ha-ct-resync.log"),
+            "{}",
+            &n[at..at + line_end]
+        );
+    }
+
+    /// Fault 17, captured (bench runs 22 and 28 of the first capture series, 2 of 41 lost a connection, both had exactly one
+    /// established TCP flow whose source port the NAT had changed, 0 of 39 others lost one): while the table is empty a mid-stream
+    /// packet of a flow creates a NEW entry (nf_conntrack_tcp_loose=1) with a NEW source port, the far side answers with a reset.
+    /// So between the flush and the commit loose mode is off (the packet is INVALID and dropped, TCP resends it after the commit), the
+    /// old table keeps forwarding while the peer's table is requested, and loose mode is restored afterwards.
+    #[test]
+    fn the_flush_to_commit_window_cannot_re_create_a_flow_with_another_nat_port() {
+        let n = render_notify(&params());
+        let a = n.find("CTB=").unwrap();
+        let b = n[a..].find("\n}\n").unwrap() + a + 3;
+        let dir = std::env::temp_dir().join(format!("ha-ctres-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("calls");
+        let loose = dir.join("loose");
+        std::fs::write(&loose, "1\n").unwrap();
+        std::fs::write(dir.join("conf"), "Sync {\n}\n").unwrap();
+        let ct = dir.join("conntrackd");
+        std::fs::write(
+            &ct,
+            format!(
+                "#!/bin/sh\ncase \"$3$4\" in\n  -snetwork) c=$(cat {d}/recv 2>/dev/null || echo 0); echo \"  $c Pckts recv\";;\n  -n) echo $(( $(cat {d}/recv 2>/dev/null || echo 0) + 5 )) > {d}/recv; echo n >> {l};;\n  -F) echo \"F loose=$(cat {lo})\" >> {l};;\n  -c) echo \"c loose=$(cat {lo})\" >> {l};;\n  *) echo \"$3$4\" >> {l};;\nesac\n",
+                d = dir.display(),
+                l = log.display(),
+                lo = loose.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ct, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = format!("{}\nctresync t\n", &n[a..b]);
+        let o = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&script)
+            .env("PATRONUS_HA_CONNTRACKD", &ct)
+            .env("PATRONUS_HA_CONNTRACKD_CONF", dir.join("conf"))
+            .env("PATRONUS_HA_TCP_LOOSE", &loose)
+            .output();
+        let calls = std::fs::read_to_string(&log).unwrap_or_default();
+        let after = std::fs::read_to_string(&loose).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        let Ok(o) = o else { return };
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let l: Vec<&str> = calls.lines().collect();
+        assert_eq!(
+            l.first(),
+            Some(&"n"),
+            "ask first, the old table still forwards: {calls}"
+        );
+        assert!(
+            l.contains(&"F loose=0"),
+            "flush with loose mode off: {calls}"
+        );
+        assert!(
+            l.contains(&"c loose=0"),
+            "commit with loose mode off: {calls}"
+        );
+        let f = l.iter().position(|x| x.starts_with('F')).unwrap();
+        assert_eq!(
+            l.get(f + 1),
+            Some(&"c loose=0"),
+            "commit right after the flush: {calls}"
+        );
+        assert_eq!(after.trim(), "1", "loose mode restored");
     }
 
     #[test]
