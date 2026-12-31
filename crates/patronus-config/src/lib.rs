@@ -12,6 +12,7 @@ pub mod config_merge;
 pub mod config_merge_files;
 pub mod dashboard;
 pub mod db;
+pub mod db_busy;
 pub mod db_trace;
 pub mod declarative;
 pub mod defaults;

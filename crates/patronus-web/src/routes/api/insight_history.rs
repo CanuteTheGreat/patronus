@@ -514,7 +514,9 @@ async fn probe_save(s: AppState, id: Option<i64>, p: ProbeInput) -> Response {
         Ok(id) => {
             // pin the probe's target to its gateway (host route) right away
             let _ = s.routing.apply().await;
-            let _ = s.config_store.audit("web", if created { "create" } else { "update" }, "uplink_probe", Some(&id.to_string()), &json!({"gateway": p.gateway, "kind": p.kind, "target": p.target, "critical": p.critical})).await;
+            if let Err(e) = s.config_store.audit("web", if created { "create" } else { "update" }, "uplink_probe", Some(&id.to_string()), &json!({"gateway": p.gateway, "kind": p.kind, "target": p.target, "critical": p.critical})).await {
+                tracing::warn!("audit entry for the uplink probe not written: {e}");
+            }
             (if created { StatusCode::CREATED } else { StatusCode::OK }, Json(json!({"ok": true, "id": id, "note": "picked up by the gateway monitor within a few seconds"}))).into_response()
         }
         Err(e) => err(e),

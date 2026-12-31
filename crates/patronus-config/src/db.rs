@@ -95,7 +95,11 @@ pub async fn open_pool_with_busy(
     let mut last = None;
     for attempt in 0..RETRY_ATTEMPTS {
         match crate::db_trace::install(
-            SqlitePoolOptions::new().max_connections(max_connections),
+            SqlitePoolOptions::new()
+                .max_connections(max_connections)
+                // a task waits for a free connection as long as the statements holding them may
+                // wait (db_busy.rs), not for the default 30 s
+                .acquire_timeout(busy * crate::db_busy::HARD_CAP_FACTOR),
             max_connections,
         )
         .connect_with(opts.clone())
@@ -127,7 +131,9 @@ pub async fn open_pool_with_busy(
 /// `PRAGMA data_version` watchers). Not for production code paths: use `ConfigStore`.
 pub async fn connect_one(path: &Path) -> std::result::Result<sqlx::SqliteConnection, sqlx::Error> {
     use sqlx::Connection;
-    sqlx::SqliteConnection::connect_with(&connect_options(path)).await
+    let mut c = sqlx::SqliteConnection::connect_with(&connect_options(path)).await?;
+    crate::db_busy::install(&mut c).await?;
+    Ok(c)
 }
 
 /// Notices that the store file was committed to by anyone (another process, or another connection of
@@ -415,16 +421,12 @@ mod tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        let busy: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
         assert_eq!(mode, "wal");
         assert_eq!(
             sync, 2,
             "synchronous=FULL: a saved change survives a power cut"
         );
-        assert_eq!(busy, busy_timeout().as_millis() as i64);
+        // the wait for a lock is db_busy's handler (stall time = busy_timeout()); see store_busy_progress.rs
     }
 
     /// The deadlock-avoidance failure: a deferred transaction that read and then writes fails at

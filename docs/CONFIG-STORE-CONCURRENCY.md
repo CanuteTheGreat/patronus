@@ -51,6 +51,15 @@ slower flash than the busy runner.
    error names who and how long and says what to do. Tests: `tests/store_open_slow_disk.rs` (several
    processes at a start gate, every fsync slowed by `tests/support/slowfsync.c`),
    `patronus-cli/tests/slow_disk_open.rs`, `migrate::tests::a_store_held_for_too_long_is_reported_in_words`.
+7. **A write waits while the others make progress** (`db_busy.rs`). The busy timeout is not a stopwatch
+   per statement any more: every store connection has a busy handler that watches the store's files
+   (`-wal`, the database, `-journal`; every commit by anyone changes them) and keeps waiting while they
+   change. It gives up after the stall time without a change (`PATRONUS_DB_BUSY_TIMEOUT_MS`, 20 s) or
+   after 30 times that. Reason: with several processes committing on a slow disk the fixed 20 s
+   was unfair and one unlucky statement (an audit entry) failed although the others worked all the time
+   (rust-ci run 71788). When the store is stuck for real, `audit()` keeps the entry in
+   `<db>.audit-pending` and writes it with the next audit or the next open; it is never dropped.
+   Tests: `tests/store_busy_progress.rs`, `store_contention.rs` (`SLOWFSYNC_MS=400`).
 
 ## WAL and the shared file (root boot unit + `patronus` user)
 

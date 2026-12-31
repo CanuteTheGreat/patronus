@@ -111,9 +111,10 @@ fn count_one() {
 pub fn install(opts: Opts, max_connections: u32) -> Opts {
     if !enabled() {
         return opts
-            .after_connect(|_, _| {
+            .after_connect(|c, _| {
                 Box::pin(async move {
                     count_one();
+                    crate::db_busy::install(c).await?;
                     Ok(())
                 })
             })
@@ -129,6 +130,7 @@ pub fn install(opts: Opts, max_connections: u32) -> Opts {
         .after_connect(|c, _| {
             Box::pin(async move {
                 count_one();
+                crate::db_busy::install(c).await?;
                 take(key_of(c).await);
                 Ok(())
             })

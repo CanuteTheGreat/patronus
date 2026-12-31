@@ -218,6 +218,7 @@ impl ConfigStore {
         crate::migrate::run(&pool).await?;
 
         self.pool = Some(pool);
+        self.replay_pending_audit().await;
         Ok(())
     }
 
@@ -1000,11 +1001,52 @@ impl ConfigStore {
         entity_id: Option<&str>,
         details: &Value,
     ) -> Result<()> {
+        let now = chrono::Utc::now().timestamp();
+        self.replay_pending_audit().await;
+        match self
+            .insert_audit(now, user, action, entity_type, entity_id, details)
+            .await
+        {
+            Ok(()) => Ok(()),
+            // The store stayed busy although the wait follows the others' progress (db_busy.rs): it
+            // is stuck. An audit entry is never dropped for that: keep it next to the store and put
+            // it in with the next audit write or the next open.
+            Err(Error::Config(m)) if patronus_core::error::is_store_busy(&m) => {
+                let line = serde_json::json!({
+                    "t": now, "user": user, "action": action, "entity_type": entity_type,
+                    "entity_id": entity_id, "details": details.to_string(),
+                });
+                match self.spool_audit(&line) {
+                    Ok(()) => {
+                        tracing::warn!(
+                            "audit entry '{action} {entity_type}' kept in {} until the store is free: {m}",
+                            self.pending_audit_path().display()
+                        );
+                        Ok(())
+                    }
+                    Err(e) => Err(Error::Config(format!(
+                        "{m} (and the entry could not be kept: {e})"
+                    ))),
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn insert_audit(
+        &self,
+        timestamp: i64,
+        user: &str,
+        action: &str,
+        entity_type: &str,
+        entity_id: Option<&str>,
+        details: &Value,
+    ) -> Result<()> {
         sqlx::query(
             "INSERT INTO audit_log (timestamp, action, entity_type, entity_id, details, user)
              VALUES (?, ?, ?, ?, ?, ?)",
         )
-        .bind(chrono::Utc::now().timestamp())
+        .bind(timestamp)
         .bind(action)
         .bind(entity_type)
         .bind(entity_id)
@@ -1014,6 +1056,76 @@ impl ConfigStore {
         .await
         .map_err(db_err("Failed to write audit log"))?;
         Ok(())
+    }
+
+    fn pending_audit_path(&self) -> PathBuf {
+        let mut p = self.db_path.clone().into_os_string();
+        p.push(".audit-pending");
+        PathBuf::from(p)
+    }
+
+    fn spool_audit(&self, line: &Value) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.pending_audit_path())?;
+        writeln!(f, "{line}")?;
+        f.sync_all()
+    }
+
+    /// Put the audit entries kept by [`audit`](Self::audit) into the table. The file is claimed by
+    /// a rename, so two processes never replay the same line; entries that still cannot be
+    /// written go back into the file.
+    pub(crate) async fn replay_pending_audit(&self) {
+        let pending = self.pending_audit_path();
+        if self.db_path.as_os_str() == ":memory:" || !pending.exists() {
+            return;
+        }
+        let mine = pending.with_extension(format!("audit-replay-{}", std::process::id()));
+        if std::fs::rename(&pending, &mine).is_err() {
+            return;
+        }
+        let text = std::fs::read_to_string(&mine).unwrap_or_default();
+        let mut left = Vec::new();
+        for l in text.lines() {
+            let Ok(v) = serde_json::from_str::<Value>(l) else {
+                continue;
+            };
+            let d = v["details"]
+                .as_str()
+                .and_then(|d| serde_json::from_str(d).ok())
+                .unwrap_or(Value::Null);
+            let r = self
+                .insert_audit(
+                    v["t"].as_i64().unwrap_or(0),
+                    v["user"].as_str().unwrap_or(""),
+                    v["action"].as_str().unwrap_or(""),
+                    v["entity_type"].as_str().unwrap_or(""),
+                    v["entity_id"].as_str(),
+                    &d,
+                )
+                .await;
+            if r.is_err() {
+                left.push(l.to_string());
+            }
+        }
+        if left.is_empty() {
+            let _ = std::fs::remove_file(&mine);
+        } else {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&pending)
+            {
+                for l in &left {
+                    let _ = writeln!(f, "{l}");
+                }
+                let _ = f.sync_all();
+                let _ = std::fs::remove_file(&mine);
+            }
+        }
     }
 
     // ---------------------------------------------------------------
