@@ -1,8 +1,7 @@
 feature = "delete-api-dhcp-ra-by"
-text = ""
+text = "Stop router advertisements on a network"
 api = ["DELETE /api/dhcp/ra/:id"]
 page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
-command = []
+command = ["dhcp ra delete"]
 privilege = "services"
-status = "page-only"
-priority = "P1"
+status = "both"

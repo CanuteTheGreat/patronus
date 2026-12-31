@@ -1,8 +1,7 @@
 feature = "delete-api-dhcp-v6-by"
-text = ""
+text = "Delete an IPv6 pool"
 api = ["DELETE /api/dhcp/v6/:id"]
 page = ["templates/dhcp.html", "ui2/js/net-dhcp.js"]
-command = []
+command = ["dhcp v6 delete"]
 privilege = "services"
-status = "page-only"
-priority = "P1"
+status = "both"

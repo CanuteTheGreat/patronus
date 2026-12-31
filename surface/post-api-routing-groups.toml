@@ -1,8 +1,7 @@
 feature = "post-api-routing-groups"
-text = ""
+text = "Add a gateway group"
 api = ["POST /api/routing/groups"]
 page = ["templates/routing.html", "ui2/js/net-gateways.js"]
-command = []
+command = ["route group add"]
 privilege = "routing"
-status = "page-only"
-priority = "P1"
+status = "both"
