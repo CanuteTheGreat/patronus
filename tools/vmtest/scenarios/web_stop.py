@@ -37,15 +37,15 @@ echo $? > /tmp/sse.rc
 
 WRITES_SH = """#!/bin/sh
 # changes, one after the other, until the service is gone: name and HTTP code of each answer
-: > /tmp/writes.log
+: > /tmp/writes.log; : > /tmp/writes.err
 i=0
 while [ $i -lt 300 ]; do
   i=$((i+1))
   name="stop-ROUND-$i"
   body="{\\"name\\":\\"$name\\",\\"chain\\":\\"input\\",\\"action\\":\\"accept\\",\\"interface\\":\\"any\\",\\"protocol\\":\\"tcp\\",\\"source\\":\\"any\\",\\"destination\\":\\"any\\",\\"port\\":\\"$((20000+i))\\",\\"description\\":\\"$name\\",\\"enabled\\":true}"
-  code=$(curl -sk -m 30 -b /tmp/vmt.jar -X POST -H 'content-type: application/json' -d "$body" -o /dev/null -w '%{http_code}' "https://127.0.0.1:PORT/api/firewall/rules")
+  code=$(curl -sk -m 30 -b /tmp/vmt.jar -X POST -H 'content-type: application/json' -d "$body" -o /tmp/writes.body -w '%{http_code}' "https://127.0.0.1:PORT/api/firewall/rules")
   echo "$name $code" >> /tmp/writes.log
-  case "$code" in 201) ;; *) break ;; esac
+  case "$code" in 201) ;; *) echo "$name $code $(head -c 300 /tmp/writes.body 2>/dev/null | tr '\\n' ' ')" >> /tmp/writes.err; break ;; esac
 done
 echo done > /tmp/writes.done
 """
@@ -124,7 +124,11 @@ def define(args):
             m.check(f"answered-changes-are-stored-{rnd}", code == 200 and answered and not missing,
                     f"{len(answered)} answered 201, missing from the store: {missing}; answers: {' '.join(l.split()[1] for l in log)}")
             odd = [l for l in log if l.split()[1] not in ("201", "503", "000")]
-            m.check(f"no-half-answers-{rnd}", not odd, str(odd)[:200])
+            why = ""
+            if odd:   # an answer that is neither done nor refused: keep what the service said, the run log must show the cause
+                why = " | body: " + fw_.execute("cat /tmp/writes.err 2>/dev/null", 20)[1].strip()[:400]
+                why += " | service log: " + fw_.unit_log(P["svc"], 40)[-1500:]
+            m.check(f"no-half-answers-{rnd}", not odd, str(odd)[:200] + why)
 
         m.phase("a service that is slow to answer TERM is waited for, not killed (the old default gave it 5 s and then KILLed a change in the middle)")
         pids = web_pids()
