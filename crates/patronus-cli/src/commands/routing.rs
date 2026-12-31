@@ -1199,6 +1199,28 @@ mod tests {
         );
     }
 
+    #[cfg(not(feature = "multiwan"))]
+    #[tokio::test]
+    async fn gateway_groups_are_refused_plainly_without_multiwan() {
+        let (m, _fake) = setup().await;
+        run_gateway(&m, gw("WAN_GW")).await.unwrap();
+        let e = group(
+            &m,
+            GroupCommands::Add {
+                name: "FAILOVER".into(),
+                members: "WAN_GW:1".into(),
+                trigger: routes::DEFAULT_TRIGGER.into(),
+                description: None,
+            },
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("not built into this Patronus"), "{e}");
+        assert!(routes::load(m.store()).await.unwrap().groups.is_empty());
+    }
+
+    #[cfg(feature = "multiwan")]
     #[tokio::test]
     async fn gateway_groups_add_edit_list_delete() {
         let (m, fake) = setup().await;
