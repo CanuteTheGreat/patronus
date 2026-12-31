@@ -274,6 +274,7 @@
 /api/system/config-merge/revert	POST
 /api/system/config/export	GET
 /api/system/config/import	POST
+/api/system/config/import-xml	POST
 /api/system/diag	POST
 /api/system/factory-reset	POST
 /api/system/firmware	GET,DELETE,POST

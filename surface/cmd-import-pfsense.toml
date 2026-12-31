@@ -1,8 +1,0 @@
-feature = "cmd-import-pfsense"
-text = "Read a pfSense config.xml"
-api = []
-page = []
-command = ["import pfsense"]
-privilege = ""
-status = "cli-only"
-priority = "P1"

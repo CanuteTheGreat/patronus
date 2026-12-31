@@ -1,0 +1,32 @@
+[package]
+name = "patronus-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Reading another router's configuration (pfSense / OPNsense config.xml, OpenWrt UCI) into the Patronus store: one code for the web page and the command line"
+
+# The same names the cli and the web crate use; each one switches on the matching part of patronus-network.
+[features]
+default = []
+dhcp-server = ["patronus-network/dhcp"]
+dns-server = ["patronus-network/dns"]
+ntp-server = ["patronus-network/ntp"]
+multiwan = ["patronus-network/multiwan"]
+vpn-wireguard = ["patronus-network/wireguard"]
+wifi-ap = ["patronus-network/wifi-ap"]
+wifi-client = ["patronus-network/wifi-client"]
+
+[dependencies]
+patronus-core = { path = "../patronus-core" }
+patronus-firewall = { path = "../patronus-firewall" }
+patronus-network = { path = "../patronus-network" }
+patronus-config = { path = "../patronus-config" }
+# OpenWrt's odhcp6c derives its DHCPv6 IAID from md5(device name): the UCI import recomputes it
+md-5 = "0.10"
+anyhow.workspace = true
+serde_json = "1.0"
+sqlx.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3.10"

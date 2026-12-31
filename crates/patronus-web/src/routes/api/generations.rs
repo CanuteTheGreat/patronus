@@ -392,7 +392,118 @@ pub async fn import(
     }
 }
 
+/// Query of `POST /api/system/config/import-xml`.
+#[derive(Deserialize)]
+pub struct ImportXmlQuery {
+    /// Only show what would be written (the default of the command line too).
+    pub dry_run: Option<bool>,
+    /// `auto` (read it from the file), `pfsense` or `opnsense`.
+    pub flavor: Option<String>,
+    /// Port names of the other router mapped to ours, `wan=em0,lan=em1` (the command's `--map`).
+    pub map: Option<String>,
+}
+
+/// POST /api/system/config/import-xml[?dry_run=true&flavor=auto&map=wan=em0] -- body: the
+/// `config.xml` exported by pfSense or OPNsense. The same code as `patronus import xml`
+/// (`patronus_import`): it reads the file, makes the plan and the report of what is imported and
+/// what is skipped, and the diff against the live configuration. With `dry_run` nothing is
+/// written; without it the result is applied as a new generation (undone if any subsystem
+/// refuses it), `X-Confirm-In: N` applies it on trial.
+#[cfg(feature = "uci-import")]
+pub async fn import_xml(
+    State(state): State<AppState>,
+    admin: AdminUser,
+    Query(q): Query<ImportXmlQuery>,
+    body: Bytes,
+) -> Response {
+    use patronus_import::{import_uci, import_xml as ix};
+    let Ok(text) = std::str::from_utf8(&body) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid file: not UTF-8 text");
+    };
+    let bad = |e: anyhow::Error| error(StatusCode::BAD_REQUEST, format!("{e:#}"));
+    let flavor = match ix::Flavor::parse(q.flavor.as_deref().unwrap_or("auto")) {
+        Ok(f) => f,
+        Err(e) => return bad(e),
+    };
+    let maps: Vec<String> = q
+        .map
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string)
+        .collect();
+    let dry = q.dry_run.unwrap_or(false);
+    let built = (|| {
+        let root = ix::parse_upload(text)?;
+        let flavor = ix::choose_flavor(&root, flavor, "the file")?;
+        let maps = import_uci::parse_maps(&maps)?;
+        Ok::<_, anyhow::Error>((flavor, ix::build_plan(&root, flavor, &maps)?))
+    })();
+    let (flavor, plan) = match built {
+        Ok(x) => x,
+        Err(e) => return bad(e),
+    };
+    let report = ix::render(&plan, dry);
+    let store = &state.config_store;
+    let (after, lines) = match ix::resulting_document(store, &plan).await {
+        Ok(x) => x,
+        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    };
+    let before = match store.export_json().await {
+        Ok(b) => b,
+        Err(e) => return store_err(e),
+    };
+    let diff = ix::preview_diff(store, &plan).await.unwrap_or_default();
+    let identical = before == after;
+    let shown =
+        json!({ "flavor": flavor.name(), "identical": identical, "report": report, "diff": diff });
+    if dry {
+        return Json(json!({"dry_run": true, "preview": shown})).into_response();
+    }
+    if identical {
+        return Json(json!({"ok": true, "unchanged": true, "preview": shown})).into_response();
+    }
+    match state
+        .system
+        .restore_as(
+            store,
+            &after,
+            &format!("import of {} config.xml", flavor.name()),
+            &admin.session.username,
+            "import",
+        )
+        .await
+    {
+        Ok(notes) => {
+            super::system::end_sessions_after_restore(&state, &admin, &after).await;
+            Json(json!({"ok": true, "applied": lines, "notes": notes, "preview": shown}))
+                .into_response()
+        }
+        Err(e) => super::system::err(e),
+    }
+}
+
+#[cfg(not(feature = "uci-import"))]
+pub async fn import_xml(_admin: AdminUser, Query(_q): Query<ImportXmlQuery>) -> Response {
+    error(
+        StatusCode::NOT_IMPLEMENTED,
+        "Importing another router's config.xml is not built into this Patronus (USE=uci-import)",
+    )
+}
+
 /// The Config generations page.
+/// The size limit of an uploaded config.xml (the command line refuses the same size).
+#[cfg(feature = "uci-import")]
+fn patronus_import_limit() -> usize {
+    patronus_import::import_xml::MAX_BYTES as usize + 1024
+}
+#[cfg(not(feature = "uci-import"))]
+fn patronus_import_limit() -> usize {
+    1 << 20
+}
+
 pub async fn page(me: AuthUser) -> Response {
     use askama::Template;
     let t = crate::templates::GenerationsTemplate {
@@ -424,6 +535,10 @@ pub fn router() -> axum::Router<AppState> {
         .route("/system/generations/:id/pin", post(pin))
         .route("/system/config/export", get(export))
         .route("/system/config/import", post(import))
+        .route(
+            "/system/config/import-xml",
+            post(import_xml).layer(axum::extract::DefaultBodyLimit::max(patronus_import_limit())),
+        )
 }
 
 // ---------------------------------------------------------------------------

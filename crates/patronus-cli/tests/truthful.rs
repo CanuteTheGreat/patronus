@@ -338,8 +338,10 @@ const SCENARIOS: &[Sc] = &[
         "vpn wireguard tunnel add",
         &["wg0", "--addresses", "10.99.0.1/24"],
     ),
+    sc("vpn wireguard tunnel edit", &["wg0", "--mtu", "1400"]),
     sc("vpn wireguard tunnel delete", &["wg0"]),
     sc("vpn wireguard peer add", &["laptop", "--tunnel", "wg0"]),
+    sc("vpn wireguard peer edit", &["1", "--keepalive", "25"]),
     sc("vpn wireguard peer delete", &["1"]),
     ok("users add-local-account", &["alice"]),
     // the guest network needs a LAN port with a device, which only the web page can set up: without one
@@ -517,6 +519,11 @@ const SCENARIOS: &[Sc] = &[
         "firewall nat delete",
         &["firewall nat add --type DNAT --interface @wan --protocol tcp --external-port 8022 --target 192.0.2.5:22"],
         &["1"],
+    ),
+    sc_after(
+        "firewall nat edit",
+        &["firewall nat add --type DNAT --interface @wan --protocol tcp --external-port 8022 --target 192.0.2.5:22"],
+        &["1", "--target", "192.0.2.6:22"],
     ),
     sc("firewall nat outbound set", &["manual"]),
     // a port that does not exist: the command must refuse and say which ports there are
@@ -810,7 +817,7 @@ fn prepare(dir: &Path) -> BTreeMap<&'static str, String> {
     m.insert(
         "{UCI}",
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/uci-x86-router")
+            .join("../patronus-import/tests/fixtures/uci-x86-router")
             .display()
             .to_string(),
     );

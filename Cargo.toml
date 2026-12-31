@@ -7,6 +7,7 @@ members = [
     "crates/patronus-firewall",
     "crates/patronus-network",
     "crates/patronus-config",
+    "crates/patronus-import",
     "crates/patronus-cli",
     "crates/patronus-ebpf",
     "crates/patronus-monitoring",

@@ -21,6 +21,7 @@ claimed anywhere.
 - `patronus-firewall`
 - `patronus-geodns`
 - `patronus-gitops`
+- `patronus-import`
 - `patronus-mpls`
 - `patronus-network`
 - `patronus-saas`

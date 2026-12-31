@@ -11,9 +11,9 @@ path = "src/main.rs"
 [features]
 default = ["web", "cli", "nftables", "vlan", "pppoe", "dhcpcd", "dhcp-server", "dns-server", "ntp-server", "multiwan", "vpn-wireguard", "vpn-ipsec", "totp", "gitops", "ha", "qos", "syslog", "netflow", "igmp", "mdns", "udp-relay", "kea-ddns", "nat64", "l2tp", "vpn-openvpn", "upnp", "vrf", "web-proxy", "reverse-proxy", "intrusion-detection", "dynamic-routing", "sdwan-edge", "ldap", "plugins", "segmentation", "wifi-ap", "guest", "ui-v2", "wifi-client", "uci-import", "certs"]
 
-# `patronus import-uci`: OpenWrt UCI config importer (no extra dependencies;
-# its wifi-ap / dhcp-server parts are cfg-gated inside it)
-uci-import = []
+# `patronus import ...`: the importers of other routers' configs (pfSense / OPNsense config.xml, OpenWrt UCI) are the
+# patronus-import crate, shared with the web page; its wifi-ap / dhcp-server parts follow the features below
+uci-import = ["dep:patronus-import", "patronus-web?/uci-import"]
 
 # Core features
 # Embedded tier: `patronus-web` is a link to this binary (multi-call; one copy
@@ -34,15 +34,15 @@ iptables = ["patronus-firewall/iptables"]
 # Network services
 # LAN services (lane D): appliers in patronus apply/applyd, and the web
 # UI's DHCP / DNS / NTP pages. USE=dhcp / dns,unbound,dnsmasq / ntp.
-dhcp-server = ["patronus-network/dhcp", "patronus-web?/dhcp"]
-dns-server = ["patronus-network/dns", "patronus-web?/dns"]
-ntp-server = ["patronus-network/ntp", "patronus-web?/ntp"]
-multiwan = ["patronus-network/multiwan"]
+dhcp-server = ["patronus-import?/dhcp-server", "patronus-network/dhcp", "patronus-web?/dhcp"]
+dns-server = ["patronus-import?/dns-server", "patronus-network/dns", "patronus-web?/dns"]
+ntp-server = ["patronus-import?/ntp-server", "patronus-network/ntp", "patronus-web?/ntp"]
+multiwan = ["patronus-import?/multiwan", "patronus-network/multiwan"]
 
 # VPN
 # Lane F: WireGuard tunnels / IPsec (strongSwan swanctl) appliers in
 # patronus apply/applyd and the web UI's VPN forms. USE=wireguard / ipsec.
-vpn-wireguard = ["patronus-network/wireguard", "patronus-web?/wireguard"]
+vpn-wireguard = ["patronus-import?/vpn-wireguard", "patronus-network/wireguard", "patronus-web?/wireguard"]
 vpn-openvpn = ["patronus-network/openvpn", "patronus-web?/openvpn"]
 vpn-ipsec = ["patronus-network/ipsec", "patronus-web?/ipsec"]
 # Lane G: keepalived VRRP virtual IPs + conntrackd state sync (USE=ha).
@@ -78,8 +78,8 @@ certs = ["patronus-network/certs", "patronus-web?/certs"]
 ldap = ["patronus-web?/ldap"]
 plugins = ["patronus-network/plugins", "patronus-web?/plugins"]
 segmentation = ["patronus-network/segmentation", "patronus-web?/segmentation"]
-wifi-ap = ["patronus-network/wifi-ap", "patronus-web?/wifi-ap", "segmentation"]
-wifi-client = ["patronus-network/wifi-client", "patronus-web?/wifi-client"]
+wifi-ap = ["patronus-import?/wifi-ap", "patronus-network/wifi-ap", "patronus-web?/wifi-ap", "segmentation"]
+wifi-client = ["patronus-import?/wifi-client", "patronus-network/wifi-client", "patronus-web?/wifi-client"]
 vrf = ["patronus-network/vrf", "patronus-web?/vrf"]
 web-proxy = ["patronus-network/web-proxy", "patronus-web?/web-proxy"]
 reverse-proxy = ["patronus-network/reverse-proxy", "patronus-web?/reverse-proxy"]
@@ -103,8 +103,7 @@ patronus-gitops = { path = "../patronus-gitops", optional = true }
 patronus-ai = { path = "../patronus-ai", optional = true }
 patronus-cni = { path = "../patronus-cni", optional = true }
 reqwest = { workspace = true, optional = true }
-# OpenWrt's odhcp6c derives its DHCPv6 IAID from md5(device name): import-uci recomputes it
-md-5 = "0.10"
+patronus-import = { path = "../patronus-import", optional = true }
 
 # SD-WAN modules
 patronus-sdwan = { path = "../patronus-sdwan" }

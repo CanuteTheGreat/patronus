@@ -449,6 +449,8 @@ src_install() {
 		use ui-v2 && webfeatures+=( ui-v2 )
 		use guest && webfeatures+=( guest )
 		use wifi-client && webfeatures+=( wifi-client )
+		# the web page's "Import another router" (the same code as `patronus import`)
+		use uci-import && webfeatures+=( uci-import )
 		use syslog && webfeatures+=( syslog )
 		use netflow && webfeatures+=( netflow )
 		use igmp && webfeatures+=( igmp )

@@ -271,6 +271,7 @@
 /api/system/config-merge/revert	system
 /api/system/config/export	system
 /api/system/config/import	system
+/api/system/config/import-xml	system
 /api/system/diag	system
 /api/system/factory-reset	system
 /api/system/firmware	system

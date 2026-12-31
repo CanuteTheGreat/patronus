@@ -1,8 +1,0 @@
-feature = "cmd-import-opnsense"
-text = "Read an OPNsense config.xml"
-api = []
-page = []
-command = ["import opnsense"]
-privilege = ""
-status = "cli-only"
-priority = "P1"

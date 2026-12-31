@@ -1,0 +1,7 @@
+feature = "post-api-system-config-import-xml"
+text = "Read a pfSense or OPNsense config.xml"
+api = ["POST /api/system/config/import-xml"]
+page = ["templates/generations.html"]
+command = ["import xml", "import pfsense", "import opnsense"]
+privilege = "system"
+status = "both"

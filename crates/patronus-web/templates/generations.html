@@ -88,6 +88,34 @@
     <p class="text-sm">Exporting and importing need an administrator account.</p>
     {% endif %}
 </div>
+
+<div class="card" id="gen-xml-card">
+    <div class="card-header"><h2 class="card-title">Import another router's settings (pfSense or OPNsense)</h2></div>
+    <p class="text-sm">Take over the settings from the <code>config.xml</code> that pfSense or OPNsense exports: ports, DHCP, aliases,
+        firewall rules, port forwards, routes and DNS. You first see what would be imported and what is skipped, and why; nothing is
+        written until you press Apply. Passwords, private keys, certificates and pre-shared keys are never imported.
+        The command line does the same: <code>patronus import xml config.xml</code>.</p>
+    {% if is_admin %}
+    <form id="gen-xml-form" onsubmit="return false" class="lan-form">
+        <label>config.xml <input type="file" id="gen-xml-file" accept=".xml,text/xml,application/xml"></label>
+        <label>Router type
+            <select id="gen-xml-flavor"><option value="auto">Read it from the file</option><option value="pfsense">pfSense</option><option value="opnsense">OPNsense</option></select>
+        </label>
+        <label>Port names <input type="text" id="gen-xml-map" maxlength="200" placeholder="wan=enp0s2, lan=enp0s3"></label>
+        <span class="gen-actions">
+            <button class="btn btn-sm" type="button" id="gen-xml-preview">Show what would be imported</button>
+            <button class="btn btn-primary btn-sm" type="button" id="gen-xml-apply" disabled>Apply as a new generation</button>
+        </span>
+    </form>
+    <p class="text-sm" id="gen-xml-status"></p>
+    <div id="gen-xml-preview-box" style="display:none">
+        <pre class="mono" id="gen-xml-report" style="max-height:24em;overflow:auto"></pre>
+        <pre class="mono" id="gen-xml-diff" style="max-height:24em;overflow:auto"></pre>
+    </div>
+    {% else %}
+    <p class="text-sm">Importing needs an administrator account.</p>
+    {% endif %}
+</div>
 {% endblock %}
 
 {% block extra_scripts %}
@@ -297,6 +325,41 @@
                 await load();
                 if (window.patronusPollPending) window.patronusPollPending();
             } catch (e) { $('gen-import-status').textContent = 'Import failed: ' + e.message; }
+        });
+
+        let xmlText = null;
+        const xmlQuery = () => {
+            const m = $('gen-xml-map').value.split(',').map(x => x.trim()).filter(Boolean).join(',');
+            return 'flavor=' + encodeURIComponent($('gen-xml-flavor').value) + (m ? '&map=' + encodeURIComponent(m) : '');
+        };
+        $('gen-xml-preview').addEventListener('click', async () => {
+            const f = $('gen-xml-file').files[0];
+            if (!f) { $('gen-xml-status').textContent = 'Choose a config.xml first.'; return; }
+            xmlText = await f.text();
+            try {
+                const d = await api('POST', '/api/system/config/import-xml?dry_run=true&' + xmlQuery(), xmlText, {'Content-Type': 'text/plain'});
+                const p = d.preview;
+                $('gen-xml-preview-box').style.display = '';
+                $('gen-xml-report').textContent = p.report;
+                $('gen-xml-diff').innerHTML = colorize(p.diff || '(no differences)');
+                $('gen-xml-apply').disabled = p.identical;
+                $('gen-xml-status').textContent = p.identical ? 'Everything in this file is already in the configuration: nothing to import.' : 'A ' + p.flavor + ' file. Nothing is applied until you press Apply.';
+            } catch (e) {
+                $('gen-xml-apply').disabled = true;
+                $('gen-xml-status').textContent = 'Not imported: ' + e.message;
+            }
+        });
+        $('gen-xml-apply').addEventListener('click', async () => {
+            if (xmlText === null) return;
+            const n = window.patronusConfirmIn && window.patronusConfirmIn();
+            if (!confirm('Import these settings and apply them to the router now?' + (n ? '\n\nIt is applied on trial: it reverts by itself in ' + n + ' minutes unless you confirm.' : ''))) return;
+            try {
+                await api('POST', '/api/system/config/import-xml?' + xmlQuery(), xmlText, {'Content-Type': 'text/plain'});
+                $('gen-xml-status').textContent = 'Imported and applied as a new generation.';
+                $('gen-xml-apply').disabled = true;
+                await load();
+                if (window.patronusPollPending) window.patronusPollPending();
+            } catch (e) { $('gen-xml-status').textContent = 'Import failed: ' + e.message; }
         });
     }
 

@@ -742,7 +742,7 @@ jobs:
           set -e
           # (patronus-cli is covered by the per-USE-flag builds below, which
           # end with a full build of every USE-mapped feature together.)
-          for c in patronus-network patronus-firewall patronus-core patronus-sdwan patronus-secrets; do
+          for c in patronus-network patronus-firewall patronus-core patronus-sdwan patronus-secrets patronus-import; do
             echo "::group::cargo test -p $c --all-features"
             cargo test -p "$c" --all-features
             echo "::endgroup::"

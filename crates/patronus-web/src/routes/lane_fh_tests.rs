@@ -3742,6 +3742,139 @@ async fn the_declarative_file_exports_without_secrets_and_imports_as_a_generatio
     assert_eq!(s, StatusCode::OK, "{b}");
 }
 
+#[cfg(feature = "uci-import")]
+#[tokio::test]
+async fn another_routers_config_xml_is_previewed_first_then_imported_as_a_generation() {
+    const PF: &str = include_str!("../../../../ci/fixtures/config-xml/pfsense-ce-sanitized.xml");
+    const OPN: &str =
+        include_str!("../../../../ci/fixtures/config-xml/opnsense-26.7-sanitized.xml");
+    let t = setup().await;
+    let c = t.admin().await;
+    let store = &t.state.config_store;
+    let aliases = || async {
+        patronus_firewall::aliases::load_aliases(store)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|a| a.name)
+            .collect::<Vec<_>>()
+    };
+    assert!(aliases().await.is_empty());
+    let gens = store.generations().await.unwrap().len();
+
+    // the preview says what would happen and writes nothing
+    let (s, b, _) = t
+        .rawh(
+            Method::POST,
+            "/api/system/config/import-xml?dry_run=true",
+            &c,
+            Some(PF.to_string()),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let d: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(d["dry_run"], true);
+    assert_eq!(d["preview"]["flavor"], "pfSense");
+    assert_eq!(d["preview"]["identical"], false);
+    let report = d["preview"]["report"].as_str().unwrap();
+    assert!(
+        report.contains("coverage:") && report.contains("dry run"),
+        "{report}"
+    );
+    assert!(d["preview"]["diff"]
+        .as_str()
+        .unwrap()
+        .contains("pfg_web_servers"));
+    assert!(aliases().await.is_empty(), "a preview writes nothing");
+    assert_eq!(store.generations().await.unwrap().len(), gens);
+
+    // apply it: the rows are in the store, as one generation of kind import
+    let applies = t.restore_fake.applies.load(Ordering::SeqCst);
+    let (s, b, _) = t
+        .rawh(
+            Method::POST,
+            "/api/system/config/import-xml",
+            &c,
+            Some(PF.to_string()),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert!(t.restore_fake.applies.load(Ordering::SeqCst) > applies);
+    let names = aliases().await;
+    assert!(names.contains(&"pfg_web_servers".to_string()), "{names:?}");
+    let (_, list) = t
+        .call(&c, Method::GET, "/api/system/generations", None)
+        .await;
+    assert_eq!(list["generations"][0]["kind"], "import");
+    assert_eq!(list["generations"][0]["actor"], "admin");
+
+    // the same file again adds nothing twice: the rules, port forwards and aliases are the same ones
+    let rules = patronus_firewall::rule_admin::RuleAdmin::new(store, &*t.restore_fake, "test");
+    let n_rules = rules.list_rules().await.unwrap().len();
+    let n_nat = rules.list_nat_rules().await.unwrap().len();
+    assert!(
+        n_rules >= 13 && n_nat >= 1,
+        "{n_rules} rules, {n_nat} port forwards"
+    );
+    let (s, b, _) = t
+        .rawh(
+            Method::POST,
+            "/api/system/config/import-xml",
+            &c,
+            Some(PF.to_string()),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert!(b.contains("already present"), "{b}");
+    assert_eq!(rules.list_rules().await.unwrap().len(), n_rules);
+    assert_eq!(rules.list_nat_rules().await.unwrap().len(), n_nat);
+    assert_eq!(aliases().await.len(), names.len());
+
+    // refused with a reason, nothing changes: wrong product, not a config.xml, a bad port map, a DTD
+    let before = store.export_json().await.unwrap();
+    for (path, body, want) in [
+        ("?flavor=opnsense", PF, "pfSense config.xml"),
+        ("?flavor=pfsense", OPN, "OPNsense config.xml"),
+        ("?flavor=vyos", PF, "auto, pfsense or opnsense"),
+        ("", "<html></html>", "neither <pfsense> nor <opnsense>"),
+        ("?map=wan", PF, "UCI=DEVICE"),
+        ("", "<!DOCTYPE x [<!ENTITY a \"b\">]><pfsense/>", "DOCTYPE"),
+    ] {
+        let (s, b, _) = t
+            .rawh(
+                Method::POST,
+                &format!("/api/system/config/import-xml{path}"),
+                &c,
+                Some(body.to_string()),
+                &[],
+            )
+            .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{path}: {b}");
+        assert!(b.contains(want), "{path}: {b}");
+    }
+    assert_eq!(store.export_json().await.unwrap(), before);
+    // the other product reads too, from its root element
+    let (s, b, _) = t
+        .rawh(
+            Method::POST,
+            "/api/system/config/import-xml?dry_run=true",
+            &c,
+            Some(OPN.to_string()),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert!(b.contains("\"flavor\":\"OPNsense\""), "{b}");
+    // a login is needed
+    let (s, _, _) = t
+        .raw(Method::POST, "/api/system/config/import-xml", None, None)
+        .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn generations_need_a_login_and_changes_need_an_admin() {
     let t = setup().await;
