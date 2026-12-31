@@ -1,8 +1,7 @@
 feature = "post-api-dns-policy-default"
-text = ""
+text = "Choose the policy of devices that have none"
 api = ["POST /api/dns-policy/default"]
 page = ["ui2/js/dev-dns.js"]
-command = []
+command = ["dns policy default"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

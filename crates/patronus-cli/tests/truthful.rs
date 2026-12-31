@@ -547,6 +547,31 @@ const SCENARIOS: &[Sc] = &[
     sc("interface installer-network", &["leave"]),
     says("firewall flush", &[], "nothing to flush"),
     sc("deploy", &["{DIR}/absent.json"]),
+    // names, time and traffic: the store changes and the daemons are applied; a bad id or value always fails
+    sc("dns set", &["--cache-size", "500"]),
+    sc("dns host add", &["--hostname", "nas", "--domain", "home.lan", "--address", "192.168.1.20"]),
+    sc("dns host delete", &["99999"]),
+    sc("dns domain add", &["corp.example", "--server", "10.0.0.53"]),
+    sc("dns domain delete", &["99999"]),
+    sc("dns block add", &["ads.example"]),
+    sc("dns block delete", &["99999"]),
+    sc("dns filter list add", &["--catalog", "no-such-list"]),
+    sc("dns filter list set", &["99999", "--enabled", "false"]),
+    sc("dns filter list delete", &["99999"]),
+    sc("dns filter allow add", &["--kind", "domain", "example.com"]),
+    sc("dns filter allow delete", &["99999"]),
+    sc("dns filter refresh", &["99999"]),
+    sc("dns filter settings", &["--refresh-hours", "12"]),
+    says("dns filter log clear", &[], "already empty"),
+    sc("dns policy default", &["99999"]),
+    sc("ddns add", &["--provider", "duckdns", "--hostname", "home.duckdns.org", "--password-file", "{DIR}/ddns.pw"]),
+    sc("ddns set", &["99999", "--enabled", "false"]),
+    sc("ddns delete", &["99999"]),
+    sc("ddns update", &[]),
+    sc("ntp set", &["--servers", "0.pool.ntp.org"]),
+    ok("qos add", &["--interface", "@wan", "--mode", "cake", "--rate-kbit", "90000"]),
+    sc("qos set", &["99999", "--rate-kbit", "50000"]),
+    sc("qos delete", &["99999"]),
 ];
 
 fn scenario_for(canon: &str) -> Option<&'static Sc> {
@@ -836,6 +861,7 @@ fn prepare(dir: &Path) -> BTreeMap<&'static str, String> {
             .display()
             .to_string(),
     );
+    std::fs::write(dir.join("ddns.pw"), "a-token\n").unwrap();
     std::fs::create_dir_all(dir.join("plugsrc")).unwrap();
     std::fs::write(
         dir.join("plugsrc/plugin.json"),

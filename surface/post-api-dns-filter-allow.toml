@@ -1,8 +1,7 @@
 feature = "post-api-dns-filter-allow"
-text = ""
+text = "Never block a name"
 api = ["POST /api/dns-filter/allow"]
 page = ["ui2/js/net-dns.js"]
-command = []
+command = ["dns filter allow add"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

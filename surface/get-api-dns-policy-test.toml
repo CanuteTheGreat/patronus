@@ -1,8 +1,7 @@
 feature = "get-api-dns-policy-test"
-text = ""
+text = "Ask what a name resolves to for a device"
 api = ["GET /api/dns-policy/test"]
 page = ["ui2/js/dev-dns.js"]
-command = []
+command = ["dns policy test"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

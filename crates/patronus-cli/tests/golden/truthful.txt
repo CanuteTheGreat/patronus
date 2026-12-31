@@ -303,3 +303,35 @@ vpn wireguard config show	read
 web-settings show	read
 web-settings set	change
 web-settings reset	change
+dns show	read
+dns set	change
+dns host add	change
+dns host delete	change
+dns domain add	change
+dns domain delete	change
+dns block add	change
+dns block delete	change
+dns filter show	read
+dns filter list add	change
+dns filter list set	change
+dns filter list delete	change
+dns filter allow add	change
+dns filter allow delete	change
+dns filter refresh	change
+dns filter settings	change
+dns filter log show	read
+dns filter log clear	change
+dns policy show	read
+dns policy test	read
+dns policy default	change
+ddns list	read
+ddns add	change
+ddns set	change
+ddns delete	change
+ddns update	change
+ntp show	read
+ntp set	change
+qos list	read
+qos add	change
+qos set	change
+qos delete	change

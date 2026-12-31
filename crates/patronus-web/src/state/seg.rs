@@ -102,47 +102,6 @@ mod dns_impl {
             Ok(())
         }
 
-        /// Policies with their effective lists, devices with the policy that answers them and how.
-        pub async fn dnspol_overview(&self) -> anyhow::Result<serde_json::Value> {
-            let env = patronus_network::lan::LanEnv::system();
-            let set = patronus_network::dns::settings(&self.store)
-                .await
-                .map_err(e)?;
-            let mode = set.effective_mode(&env).to_string();
-            patronus_network::dnspolicy::overview(&self.store, &env, &mode)
-                .await
-                .map_err(e)
-        }
-
-        /// What a name resolves to for a device/address/policy, and why.
-        pub async fn dnspol_test(
-            &self,
-            t: patronus_network::dnspolicy::Target,
-            name: &str,
-            qtype: &str,
-        ) -> anyhow::Result<serde_json::Value> {
-            let env = patronus_network::lan::LanEnv::system();
-            patronus_network::dnspolicy::explain(&self.store, &env, &t, name, qtype)
-                .await
-                .map_err(e)
-        }
-
-        /// The policy of every device that has none.
-        pub async fn dnspol_set_default(&self, policy: i64) -> anyhow::Result<()> {
-            let _g = self.edit.lock().await;
-            let what = "default DNS policy";
-            let before = seg_dns::default_policy(&self.store).await.map_err(e)?;
-            let snap = self.begin(what).await?;
-            seg_dns::set_default_policy(&self.store, policy)
-                .await
-                .map_err(e)?;
-            if let Err(err) = self.commit(what, snap, &["dns"]).await {
-                let _ = seg_dns::set_default_policy(&self.store, before.id).await;
-                return Err(err);
-            }
-            Ok(())
-        }
-
         pub async fn seg_dns_overview(&self) -> anyhow::Result<serde_json::Value> {
             let s = &*self.store;
             let policies = seg_dns::list_policies(s).await.map_err(e)?;

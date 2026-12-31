@@ -1,8 +1,7 @@
 feature = "post-api-dns-hosts"
-text = ""
+text = "Answer a name with an address of your own"
 api = ["POST /api/dns/hosts"]
 page = ["templates/dns.html", "ui2/js/net-dns.js"]
-command = []
+command = ["dns host add"]
 privilege = "services"
-status = "page-only"
-priority = "P2"
+status = "both"

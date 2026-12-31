@@ -1,8 +1,7 @@
 feature = "put-api-ntp"
-text = ""
+text = "Change the time settings"
 api = ["PUT /api/ntp"]
 page = ["templates/ntp.html", "ui2/js/net-ntp.js"]
-command = []
+command = ["ntp set"]
 privilege = "services"
-status = "page-only"
-priority = "P2"
+status = "both"

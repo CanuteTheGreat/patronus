@@ -1,8 +1,7 @@
 feature = "post-api-dns-filter-lists"
-text = ""
+text = "Subscribe to a block list"
 api = ["POST /api/dns-filter/lists"]
 page = ["ui2/js/net-dns.js"]
-command = []
+command = ["dns filter list add"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

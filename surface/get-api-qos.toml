@@ -1,8 +1,7 @@
 feature = "get-api-qos"
-text = ""
+text = "List the shapers and whether they are active"
 api = ["GET /api/qos"]
 page = ["templates/qos.html", "ui2/js/net-qos.js", "ui2/js/net-svc.js"]
-command = []
+command = ["qos list"]
 privilege = "qos"
-status = "page-only"
-priority = "P2"
+status = "both"

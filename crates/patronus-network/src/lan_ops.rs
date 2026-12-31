@@ -409,6 +409,333 @@ mod dhcp_impl {
     }
 }
 
+// moved from the web: one change step for page and command
+#[cfg(feature = "dns")]
+mod dns_impl {
+    use super::*;
+    use crate::{ddns, dns};
+
+    impl LanOps {
+        pub async fn dns_overview(&self) -> anyhow::Result<Value> {
+            let s = &*self.store;
+            Ok(serde_json::json!({
+                "settings": dns::settings(s).await.map_err(e)?,
+                "hosts": dns::list_hosts(s).await.map_err(e)?,
+                "domains": dns::list_domains(s).await.map_err(e)?,
+                "blocklist": dns::list_blocked(s).await.map_err(e)?,
+                "status": self.status("dns").await?,
+            }))
+        }
+
+        pub async fn save_dns_settings(&self, i: dns::DnsSettingsInput) -> anyhow::Result<()> {
+            let _g = self.edit.lock().await;
+            let snap = self.begin("change DNS settings").await?;
+            dns::save_settings(&self.store, &i).await.map_err(e)?;
+            // the DNS server handed out by DHCP/RA follows the DNS mode; DNS on
+            // extra interfaces (dns.interfaces) opens port 53 there (firewall)
+            self.commit("DNS settings", snap, &["dns", "dhcp", "firewall"])
+                .await
+        }
+
+        pub async fn add_host(&self, i: dns::HostInput) -> anyhow::Result<i64> {
+            let h = i.validate().map_err(e)?;
+            let _g = self.edit.lock().await;
+            let what = format!("DNS host override {}.{}", h.hostname, h.domain);
+            let snap = self.begin(&what).await?;
+            let id = dns::add_host(&self.store, &h).await.map_err(e)?;
+            self.commit(&what, snap, &["dns"]).await?;
+            Ok(id)
+        }
+
+        pub async fn add_domain(&self, i: dns::DomainInput) -> anyhow::Result<i64> {
+            let d = i.validate().map_err(e)?;
+            let _g = self.edit.lock().await;
+            let what = format!("DNS domain override {}", d.domain);
+            let snap = self.begin(&what).await?;
+            let id = dns::add_domain(&self.store, &d).await.map_err(e)?;
+            self.commit(&what, snap, &["dns"]).await?;
+            Ok(id)
+        }
+
+        pub async fn add_blocked(&self, i: dns::BlockInput) -> anyhow::Result<i64> {
+            let _g = self.edit.lock().await;
+            let what = format!("DNSBL entry {}", i.domain.trim());
+            let snap = self.begin(&what).await?;
+            let id = dns::add_blocked(&self.store, &i).await.map_err(e)?;
+            self.commit(&what, snap, &["dns"]).await?;
+            Ok(id)
+        }
+
+        // ---- DNS filtering (docs/DNS-FILTERING.md) ----
+
+        pub async fn dns_filter_overview(&self) -> anyhow::Result<Value> {
+            let env = crate::lan::LanEnv::system();
+            let set = dns::settings(&self.store).await.map_err(e)?;
+            let mode = set.effective_mode(&env).to_string();
+            crate::dnsfilter::overview(&self.store, &env, &mode)
+                .await
+                .map_err(e)
+        }
+
+        pub async fn dns_filter_add_list(
+            &self,
+            i: crate::dnsfilter::ListInput,
+        ) -> anyhow::Result<i64> {
+            let _g = self.edit.lock().await;
+            let what = format!(
+                "DNS filter list {}",
+                i.catalog.clone().or(i.name.clone()).unwrap_or_default()
+            );
+            let snap = self.begin(&what).await?;
+            let id = crate::dnsfilter::add_list(&self.store, &i)
+                .await
+                .map_err(e)?;
+            // the first download happens in this apply
+            crate::dnsfilter::request_refresh(&self.store, Some(id))
+                .await
+                .map_err(e)?;
+            self.commit(&what, snap, &["dns"]).await?;
+            Ok(id)
+        }
+
+        pub async fn dns_filter_update_list(
+            &self,
+            id: i64,
+            i: crate::dnsfilter::ListInput,
+        ) -> anyhow::Result<()> {
+            let _g = self.edit.lock().await;
+            let what = format!("DNS filter list {id}");
+            let snap = self.begin(&what).await?;
+            crate::dnsfilter::update_list(&self.store, id, &i)
+                .await
+                .map_err(e)?;
+            if i.enabled == Some(true) || i.url.is_some() || i.auth_key.is_some() {
+                let _ = crate::dnsfilter::request_refresh(&self.store, Some(id)).await;
+            }
+            self.commit(&what, snap, &["dns"]).await
+        }
+
+        pub async fn dns_filter_delete_list(&self, id: i64) -> anyhow::Result<()> {
+            let _g = self.edit.lock().await;
+            let what = format!("delete DNS filter list {id}");
+            let snap = self.begin(&what).await?;
+            crate::dnsfilter::delete_list(&self.store, id)
+                .await
+                .map_err(e)?;
+            self.commit(&what, snap, &["dns"]).await
+        }
+
+        /// Download now (one list or all), then re-apply.
+        pub async fn dns_filter_refresh(&self, id: Option<i64>) -> anyhow::Result<Vec<String>> {
+            crate::dnsfilter::request_refresh(&self.store, id)
+                .await
+                .map_err(e)?;
+            self.reapply("dns").await
+        }
+
+        pub async fn dns_filter_save_settings(
+            &self,
+            i: crate::dnsfilter::FilterSettingsInput,
+        ) -> anyhow::Result<()> {
+            let _g = self.edit.lock().await;
+            let snap = self.begin("DNS filter settings").await?;
+            crate::dnsfilter::save_filter_settings(&self.store, &i)
+                .await
+                .map_err(e)?;
+            self.commit("DNS filter settings", snap, &["dns"]).await
+        }
+
+        pub async fn dns_filter_add_allow(
+            &self,
+            i: crate::dnsfilter::AllowInput,
+        ) -> anyhow::Result<i64> {
+            let _g = self.edit.lock().await;
+            let what = format!("DNS allow list entry {}", i.pattern.trim());
+            let snap = self.begin(&what).await?;
+            let id = crate::dnsfilter::add_allow(&self.store, &i)
+                .await
+                .map_err(e)?;
+            self.commit(&what, snap, &["dns"]).await?;
+            Ok(id)
+        }
+
+        pub async fn dns_filter_delete_allow(&self, id: i64) -> anyhow::Result<()> {
+            let _g = self.edit.lock().await;
+            let what = format!("delete DNS allow list entry {id}");
+            let snap = self.begin(&what).await?;
+            crate::dnsfilter::delete_allow(&self.store, id)
+                .await
+                .map_err(e)?;
+            self.commit(&what, snap, &["dns"]).await
+        }
+
+        pub async fn delete_dns(&self, table: &str, id: i64) -> anyhow::Result<()> {
+            let _g = self.edit.lock().await;
+            let what = format!("delete DNS {table} entry {id}");
+            let snap = self.begin(&what).await?;
+            dns::delete_row(&self.store, table, id).await.map_err(e)?;
+            self.commit(&what, snap, &["dns"]).await
+        }
+
+        pub async fn ddns_overview(&self) -> anyhow::Result<Value> {
+            let clients: Vec<Value> = ddns::list(&self.store)
+                .await
+                .map_err(e)?
+                .iter()
+                .map(|c| {
+                    let mut v = c.public();
+                    v["key"] = Value::from(c.key());
+                    v
+                })
+                .collect();
+            Ok(serde_json::json!({
+                "clients": clients,
+                "status": self.status("ddns").await?,
+            }))
+        }
+
+        pub async fn save_ddns(&self, id: Option<i64>, i: ddns::DdnsInput) -> anyhow::Result<i64> {
+            let old = match id {
+                Some(id) => Some(
+                    ddns::get(&self.store, id)
+                        .await
+                        .map_err(e)?
+                        .ok_or_else(|| anyhow::anyhow!("DDNS client {id} not found"))?,
+                ),
+                None => None,
+            };
+            let c = i.validate(old.as_ref()).map_err(e)?;
+            let _g = self.edit.lock().await;
+            let what = format!("DDNS client {}", c.hostname);
+            let snap = self.begin(&what).await?;
+            let id = ddns::upsert(&self.store, id, &c).await.map_err(e)?;
+            self.commit(&what, snap, &["ddns"]).await?;
+            Ok(id)
+        }
+
+        pub async fn delete_ddns(&self, id: i64) -> anyhow::Result<()> {
+            let _g = self.edit.lock().await;
+            let what = format!("delete DDNS client {id}");
+            let snap = self.begin(&what).await?;
+            ddns::delete(&self.store, id).await.map_err(e)?;
+            self.commit(&what, snap, &["ddns"]).await
+        }
+
+        /// "Update now": force every client to update on this apply.
+        pub async fn ddns_update_now(&self) -> anyhow::Result<Vec<String>> {
+            ddns::request_force(&self.store).await.map_err(e)?;
+            self.reapply("ddns").await
+        }
+    }
+}
+
+// moved from the web: one change step for page and command
+#[cfg(feature = "ntp")]
+mod ntp_impl {
+    use super::*;
+    use crate::ntp;
+
+    impl LanOps {
+        pub async fn ntp_overview(&self) -> anyhow::Result<Value> {
+            Ok(serde_json::json!({
+                "settings": ntp::settings(&self.store).await.map_err(e)?,
+                "status": self.status("ntp").await?,
+            }))
+        }
+
+        pub async fn save_ntp(&self, i: ntp::NtpInput) -> anyhow::Result<()> {
+            let _g = self.edit.lock().await;
+            let snap = self.begin("change NTP settings").await?;
+            ntp::save_settings(&self.store, &i).await.map_err(e)?;
+            // DHCP hands out the router as NTP server when it serves time
+            self.commit("NTP settings", snap, &["ntp", "dhcp"]).await
+        }
+    }
+}
+
+// moved from the web: one change step for page and command
+#[cfg(feature = "qos")]
+mod qos_impl {
+    use super::*;
+    use crate::shaping;
+
+    impl LanOps {
+        pub async fn qos_overview(&self) -> anyhow::Result<Value> {
+            Ok(serde_json::json!({
+                "shapers": shaping::list(&self.store).await.map_err(e)?,
+                "status": self.status("qos").await?,
+            }))
+        }
+
+        pub async fn save_shaper(
+            &self,
+            id: Option<i64>,
+            i: shaping::ShaperInput,
+        ) -> anyhow::Result<i64> {
+            let _g = self.edit.lock().await;
+            let snap = self.begin("change traffic shaping").await?;
+            let id = shaping::save(&self.store, id, &i).await.map_err(e)?;
+            self.commit("traffic shaping", snap, &["qos"]).await?;
+            Ok(id)
+        }
+
+        pub async fn delete_shaper(&self, id: i64) -> anyhow::Result<()> {
+            let _g = self.edit.lock().await;
+            let snap = self.begin("delete a shaper").await?;
+            shaping::delete(&self.store, id).await.map_err(e)?;
+            self.commit("traffic shaping", snap, &["qos"]).await
+        }
+    }
+}
+
+#[cfg(all(feature = "dns", feature = "segmentation"))]
+mod dnspol_impl {
+    use super::*;
+
+    impl LanOps {
+        /// Policies with their effective lists, devices with the policy that answers them and how.
+        pub async fn dnspol_overview(&self) -> anyhow::Result<serde_json::Value> {
+            let env = crate::lan::LanEnv::system();
+            let set = crate::dns::settings(&self.store).await.map_err(e)?;
+            let mode = set.effective_mode(&env).to_string();
+            crate::dnspolicy::overview(&self.store, &env, &mode)
+                .await
+                .map_err(e)
+        }
+
+        /// What a name resolves to for a device/address/policy, and why.
+        pub async fn dnspol_test(
+            &self,
+            t: crate::dnspolicy::Target,
+            name: &str,
+            qtype: &str,
+        ) -> anyhow::Result<serde_json::Value> {
+            let env = crate::lan::LanEnv::system();
+            crate::dnspolicy::explain(&self.store, &env, &t, name, qtype)
+                .await
+                .map_err(e)
+        }
+
+        /// The policy of every device that has none.
+        pub async fn dnspol_set_default(&self, policy: i64) -> anyhow::Result<()> {
+            let _g = self.edit.lock().await;
+            let what = "default DNS policy";
+            let before = crate::seg_dns::default_policy(&self.store)
+                .await
+                .map_err(e)?;
+            let snap = self.begin(what).await?;
+            crate::seg_dns::set_default_policy(&self.store, policy)
+                .await
+                .map_err(e)?;
+            if let Err(err) = self.commit(what, snap, &["dns"]).await {
+                let _ = crate::seg_dns::set_default_policy(&self.store, before.id).await;
+                return Err(err);
+            }
+            Ok(())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -13,9 +13,13 @@ pub mod cert;
 pub mod config_merge;
 pub mod cron;
 pub mod daemon;
+#[cfg(feature = "dns-server")]
+pub mod ddns;
 pub mod deploy;
 #[cfg(feature = "dhcp-server")]
 pub mod dhcp;
+#[cfg(feature = "dns-server")]
+pub mod dns;
 pub mod doctor;
 pub mod edge;
 pub mod firewall;
@@ -43,14 +47,21 @@ pub mod ipdb;
 pub mod keaddns;
 #[cfg(feature = "wifi-ap")]
 pub mod l2nudge;
+pub mod lanops;
 pub mod metrics;
+#[cfg(all(test, feature = "dns-server", feature = "ntp-server", feature = "qos"))]
+mod names_tests;
 pub mod netout;
 pub mod nic_identity;
+#[cfg(feature = "ntp-server")]
+pub mod ntp;
 pub mod offload;
 pub mod output;
 #[cfg(feature = "plugins")]
 pub mod plugin;
 pub mod policy;
+#[cfg(feature = "qos")]
+pub mod qos;
 pub mod relay;
 pub mod removed;
 pub mod routing;

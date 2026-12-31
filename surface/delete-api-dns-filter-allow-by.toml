@@ -1,8 +1,7 @@
 feature = "delete-api-dns-filter-allow-by"
-text = ""
+text = "Block a name by the lists again"
 api = ["DELETE /api/dns-filter/allow/:id"]
 page = ["ui2/js/net-dns.js"]
-command = []
+command = ["dns filter allow delete"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

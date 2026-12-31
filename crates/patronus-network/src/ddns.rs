@@ -47,6 +47,9 @@ use tokio::io::AsyncWriteExt;
 pub const STATUS_FILE: &str = "/var/lib/patronus/ddns-status.json";
 pub const PROVIDERS: &[&str] = &["dyndns2", "duckdns", "cloudflare", "custom"];
 /// `ddns_clients.family` values.
+/// The network a client reads its address from, and the address family it publishes, when not told.
+pub const DEFAULT_INTERFACE: &str = "@wan";
+pub const DEFAULT_FAMILY: &str = "ipv4";
 pub const FAMILIES: &[&str] = &["ipv4", "ipv6", "both"];
 /// Overrides the Cloudflare API base (a fake API in tests / netlab).
 pub const CLOUDFLARE_API_ENV: &str = "PATRONUS_CLOUDFLARE_API";
@@ -122,7 +125,7 @@ pub struct DdnsClient {
 }
 
 fn default_family() -> String {
-    "ipv4".into()
+    DEFAULT_FAMILY.into()
 }
 
 impl DdnsClient {
@@ -244,8 +247,11 @@ impl DdnsInput {
             // DuckDNS takes ip= and ipv6= on one call; supported below
         }
         let hostname = lan::check_dns_name("hostname", &self.hostname)?;
-        let interface =
-            lan::check_iface_spec(nonempty(&self.interface).as_deref().unwrap_or("@wan"))?;
+        let interface = lan::check_iface_spec(
+            nonempty(&self.interface)
+                .as_deref()
+                .unwrap_or(DEFAULT_INTERFACE),
+        )?;
         let password = one_line(
             "password",
             nonempty(&self.password).or_else(|| old.and_then(|o| o.password.clone())),

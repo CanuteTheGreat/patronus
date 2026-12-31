@@ -1,8 +1,7 @@
 feature = "get-api-dns-filter-log"
-text = ""
+text = "Show the recent questions and what happened to them"
 api = ["GET /api/dns-filter/log"]
 page = ["ui2/js/net-dns.js"]
-command = []
+command = ["dns filter log show"]
 privilege = "system"
-status = "page-only"
-priority = "P3"
+status = "both"

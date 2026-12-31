@@ -38,6 +38,8 @@ pub const GPSD_BIN: &str = "/usr/sbin/gpsd";
 pub const GPSD_CONF: &str = "/etc/conf.d/gpsd";
 pub const GPSD_SERVICE: &str = "gpsd";
 /// Baud rates a GPS receiver is realistically configured for.
+/// Who may ask this router for the time.
+pub const ACL_MODES: &[&str] = &["interfaces", "explicit"];
 pub const GPS_BAUDS: [u32; 8] = [4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -248,8 +250,11 @@ pub async fn save_settings(store: &ConfigStore, i: &NtpInput) -> Result<()> {
         kv.push(("ntp.interfaces", v.join(",")));
     }
     if let Some(m) = &i.acl_mode {
-        if !matches!(m.as_str(), "interfaces" | "explicit") {
-            return Err(invalid("NTP access mode: interfaces or explicit"));
+        if !ACL_MODES.contains(&m.as_str()) {
+            return Err(invalid(format!(
+                "NTP access mode: {}",
+                ACL_MODES.join(" or ")
+            )));
         }
         kv.push(("ntp.acl_mode", m.clone()));
     }

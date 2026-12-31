@@ -1,8 +1,7 @@
 feature = "delete-api-qos-by"
-text = ""
+text = "Delete a shaper"
 api = ["DELETE /api/qos/:id"]
 page = ["templates/qos.html", "ui2/js/net-qos.js"]
-command = []
+command = ["qos delete"]
 privilege = "qos"
-status = "page-only"
-priority = "P2"
+status = "both"

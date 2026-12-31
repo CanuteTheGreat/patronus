@@ -1,8 +1,7 @@
 feature = "put-api-ddns-by"
-text = ""
+text = "Change a dynamic DNS entry"
 api = ["PUT /api/ddns/:id"]
 page = ["ui2/js/net-dns.js"]
-command = []
+command = ["ddns set"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

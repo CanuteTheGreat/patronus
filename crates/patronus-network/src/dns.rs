@@ -38,6 +38,8 @@ pub const UNBOUND_ANCHOR: &str = "/var/lib/unbound/root.key";
 pub const DNSBL_CACHE: &str = "/var/lib/patronus/dnsbl";
 
 pub const MODES: &[&str] = &["auto", "resolver", "forwarder", "disabled"];
+/// What a blocked name answers with.
+pub const BLOCK_MODES: &[&str] = &["nxdomain", "null"];
 
 // ---------------------------------------------------------------------------
 // model
@@ -254,8 +256,11 @@ pub async fn save_settings(store: &ConfigStore, i: &DnsSettingsInput) -> Result<
     }
     if let Some(b) = &i.block_mode {
         let b = b.trim().to_ascii_lowercase();
-        if b != "nxdomain" && b != "null" {
-            return Err(invalid("block mode (nxdomain or null)"));
+        if !BLOCK_MODES.contains(&b.as_str()) {
+            return Err(invalid(format!(
+                "block mode ({})",
+                BLOCK_MODES.join(" or ")
+            )));
         }
         kv.push(("dns.block_mode", b));
     }
