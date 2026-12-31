@@ -16,7 +16,9 @@ rm -rf $O/run; mkdir -p $O/run
 python3 $P/pcvm.py up $O/run $O/base0.raw $O/OVMF_VARS.fd $O/test_key
 for i in $(seq 1 120); do ssh $K -o ConnectTimeout=5 $G true 2>/dev/null && break; sleep 5; done
 sleep 30
-ssh $K $G 'nohup emerge --sync > /root/sync.log 2>&1; echo rc=$? >> /root/sync.log' || true
+# the Gentoo mirror is an outside service: run 2026-12-30 (12825) got rc=1 after 10 minutes and a half-synced tree ("Your current profile is invalid"),
+# so retry the sync (not the check) until the profile resolves, up to 3 times
+ssh $K $G 'for n in 1 2 3; do nohup emerge --sync > /root/sync.log 2>&1; echo rc=$? >> /root/sync.log; readlink -e /etc/portage/make.profile >/dev/null && break; echo "sync try $n left no valid profile" >&2; sleep 60; done' || true
 ssh $K $G 'tail -n 3 /root/sync.log; du -sh /var/db/repos/gentoo'
 ssh $K $G 'mkdir -p /root/payX /root/payY'
 tar -C /w/payload-X -c . | ssh $K $G 'tar -x -C /root/payX'
