@@ -87,6 +87,8 @@ def main():
         if r.returncode:
             print("the unchanged tree is not green:\n", r.stdout, r.stderr)
             return 1
+        # the cases judge the ratchet against the numbers of THIS tree, not the repo's ceiling (slices that lower it land apart)
+        run(base, "--ratchet")
 
         def fresh(name):
             d = t / name
