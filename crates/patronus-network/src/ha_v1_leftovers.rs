@@ -4,7 +4,7 @@
 //! version. Nothing is converted. The old version leaves its operator file `/etc/patronus/ha-fence.site`, its virtual IPs (one VRID per
 //! address family, which v2 refuses) and its `ha.*` settings behind, and, because the package replace removes the init script,
 //! the old controller's processes may still run. `patronus ha-sync retire-v1` (run by the package update) calls `clear`: it stops
-//! those processes, removes the old WAN guard tables and files, withdraws the old shared router address from the LAN and empties the
+//! those processes, removes the old WAN guard tables and files, drops the shared WAN MAC from the interface settings (v2 puts it on the owner's port), withdraws the old shared router address from the LAN and empties the
 //! old settings, so that the HA page starts clean and pairing on the new version has nothing old to trip over.
 //! The site file goes LAST: a step that was interrupted runs again.
 
@@ -50,6 +50,30 @@ pub async fn clear(env: &lan::LanEnv, store: &ConfigStore) -> Result<String> {
         let _ = std::process::Command::new("nft")
             .args(["delete", "table", "netdev", t])
             .output();
+    }
+    // The old failover cloned the shared WAN MAC (site file `wan_mac`) onto the port, and the interface settings may carry it: on both routers
+    // that makes two owners of the line. v2 puts the shared MAC on the owner's port itself, so the setting goes (the member's own MAC is back).
+    let site = std::fs::read_to_string(env.path(SITE_FILE)).unwrap_or_default();
+    let shared = site
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("wan_mac="))
+        .and_then(|m| crate::netconf::normalize_mac(m.trim()).ok());
+    if let Some(shared) = shared {
+        let mut cfg = crate::netconf::NetConfig::load(store).await?;
+        let mut changed = false;
+        for i in cfg.interfaces.iter_mut() {
+            let mine = i
+                .mac
+                .as_deref()
+                .and_then(|m| crate::netconf::normalize_mac(m).ok());
+            if mine.as_deref() == Some(shared.as_str()) {
+                i.mac = None;
+                changed = true;
+            }
+        }
+        if changed {
+            cfg.save(store).await?;
+        }
     }
     for v in crate::ha::list_vips(store).await? {
         crate::ha::delete_vip(store, v.id).await?;
@@ -171,7 +195,15 @@ mod tests {
         assert!(!present(&t.env));
         let site = t.env.path(SITE_FILE);
         std::fs::create_dir_all(site.parent().unwrap()).unwrap();
-        std::fs::write(&site, "node=a\nwan_dev=rtr-wan\n").unwrap();
+        std::fs::write(
+            &site,
+            "node=a\nwan_dev=rtr-wan\nwan_mac=aa:01:99:8b:4c:6f\n",
+        )
+        .unwrap();
+        let mut cfg = crate::netconf::NetConfig::default();
+        cfg.iface_mut("rtr-wan").mac = Some("AA:01:99:8B:4C:6F".into());
+        cfg.iface_mut("rtr-lan").mac = Some("02:00:00:00:00:01".into());
+        cfg.save(&s).await.unwrap();
         std::fs::write(t.env.path(FENCE_CONF), "x\n").unwrap();
         assert!(present(&t.env));
         let said = clear(&t.env, &s).await.unwrap();
@@ -181,6 +213,17 @@ mod tests {
             "the operator file of the old failover is gone"
         );
         assert!(!t.env.path(FENCE_CONF).exists());
+        let cfg = crate::netconf::NetConfig::load(&s).await.unwrap();
+        assert_eq!(
+            cfg.iface("rtr-wan").and_then(|i| i.mac.clone()),
+            None,
+            "the cloned shared MAC is not a setting any more"
+        );
+        assert_eq!(
+            cfg.iface("rtr-lan").and_then(|i| i.mac.clone()).as_deref(),
+            Some("02:00:00:00:00:01"),
+            "another port's own MAC setting stays"
+        );
         assert!(list_vips(&s).await.unwrap().is_empty());
         assert!(lan::settings_with_prefix(&s, "ha.")
             .await
