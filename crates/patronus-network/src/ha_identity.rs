@@ -417,8 +417,19 @@ if [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null; then\n\
     case \"$STATE\" in\n\
         master) $CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B ;;\n\
         *) $CTB -C $CTC -t; $CTB -C $CTC -n ;;\n\
-    esac\nfi\nexit 0\n",
+    esac\nfi\n",
     );
+    // Settle: keepalived forks one run per transition within milliseconds; the one that gets the lock LAST-STARTED wins and the other is
+    // "superseded". When the winner asked the kernel before keepalived had put the addresses on (or taken them off) it followed the
+    // wrong answer and nobody ran again: bench (lane-g-ha-takeover): a MASTER with an empty guard set, silent for 43 s. After its work
+    // a run therefore looks again and, when the addresses say something else, runs once more with that.
+    if let Some((a, plen)) = p.v4.first() {
+        o.push_str(&format!(
+            "if [ -z \"$SETTLED\" ] && ip link show dev {dev} >/dev/null 2>&1; then\n  sleep 0.5 2>/dev/null || sleep 1\n  if ip -o -4 addr show dev {dev} 2>/dev/null | grep -q ' {a}/{plen} '; then NOW=master; else NOW=backup; fi\n  if [ \"$NOW\" != \"$STATE\" ]; then\n    printf '%s %s %s settle-%s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" \"$NOW\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n    SETTLED=1 exec sh \"$0\" \"$NOW\"\n  fi\nfi\n",
+            dev = vmac_ifname(p.vrid, false)
+        ));
+    }
+    o.push_str("exit 0\n");
     o
 }
 
@@ -976,6 +987,32 @@ mod tests {
         assert_eq!(wan_mac_target("f2:35:f0:ce:99:83", own, sh, false), None);
         // a NIC that only ever had the shared MAC keeps it
         assert_eq!(wan_mac_target(sh, None, sh, false), None);
+    }
+
+    #[test]
+    fn a_notify_run_settles_against_what_the_kernel_shows() {
+        let mut p = Params {
+            base_dev: "lan0".into(),
+            vrid: 51,
+            priority: 100,
+            advert_ms: 100,
+            preempt: true,
+            unicast: None,
+            v4: vec![("10.77.0.1".parse().unwrap(), 24)],
+            v6: vec![],
+            track: vec![],
+            router_id: String::new(),
+            notify_script: String::new(),
+        };
+        let n = render_notify(&p);
+        assert!(n.contains("settle-"), "{n}");
+        assert!(n.contains("SETTLED=1 exec sh \"$0\""), "{n}");
+        assert!(n.contains("reload-kept-master"), "{n}");
+        // without a v4 address there is nothing to ask the kernel
+        p.v4.clear();
+        let n = render_notify(&p);
+        assert!(!n.contains("settle-") && !n.contains("reload-kept-master"));
+        assert!(n.trim_end().ends_with("exit 0"));
     }
 
     #[test]

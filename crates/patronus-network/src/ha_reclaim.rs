@@ -226,52 +226,93 @@ fn announce(vrid: u8) -> bool {
     true
 }
 
+/// Is `fe80::1` on this identity's v6 device (this member holds the identity)?
+fn holds(vrid: u8) -> bool {
+    std::fs::read_to_string("/proc/net/if_inet6")
+        .map(|t| holds_router_ll(&t, &vmac_ifname(vrid, true)))
+        .unwrap_or(false)
+}
+
+/// Why a burst starts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Why {
+    /// frames from our virtual MACs arrived that we did not send
+    OtherSpeaker,
+    /// this member has just become the owner. The old owner may answer our gratuitous ARP request ("who has 10.66.69.1") from its
+    /// still configured address: that reply carries the virtual MAC as source and the switch moves the MAC to the old owner's port;
+    /// the frame is addressed to the same MAC, so the switch drops it and nobody here ever sees it (bench: 15 to 50 s of silence
+    /// after a planned hand-over, until the clients' own ARP probes fell back to broadcast). A second announcement after the old
+    /// owner has given the address up puts the MAC back.
+    TookOver,
+}
+
+/// Pure: what starts a burst, given what was seen in this round (`took_over` = held now and not before).
+pub fn burst_reason(seen_foreign: bool, took_over: bool) -> Option<Why> {
+    if took_over {
+        Some(Why::TookOver)
+    } else if seen_foreign {
+        Some(Why::OtherSpeaker)
+    } else {
+        None
+    }
+}
+
 /// Thread body: never returns. Waits for the virtual interfaces, then watches.
 pub fn watch(vrid: u8) -> ! {
     let h6 = vmac_ifname(vrid, true);
     let mut fd: Option<RawFd> = None;
     let mut last: Option<Instant> = None;
+    let mut held_before = holds(vrid);
     let mut buf = [0u8; 256];
     loop {
         if fd.is_none() {
             fd = parent_of(&h6).and_then(|b| open(&b, vrid).ok());
-            if fd.is_none() {
-                std::thread::sleep(Duration::from_millis(500));
-                continue;
-            }
-        }
-        let f = fd.unwrap();
-        let mut pfd = libc::pollfd {
-            fd: f,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: one valid pollfd
-        let n = unsafe { libc::poll(&mut pfd, 1, 500) };
-        if n <= 0 {
-            continue;
         }
         let mut seen = false;
-        loop {
-            // SAFETY: buf is valid for buf.len() bytes
-            let r = unsafe { libc::recv(f, buf.as_mut_ptr() as *mut _, buf.len(), 0) };
-            if r <= 0 {
-                break;
-            }
-            seen |= is_vmac_source(&buf[..r as usize], vrid);
-        }
-        let now = Instant::now();
-        if seen && burst_allowed(last, now) {
-            last = Some(now);
-            let mut prev = 0;
-            for at in REANNOUNCE_AT_MS {
-                std::thread::sleep(Duration::from_millis(at - prev));
-                prev = at;
-                if !announce(vrid) {
-                    break;
+        if let Some(f) = fd {
+            let mut pfd = libc::pollfd {
+                fd: f,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: one valid pollfd
+            let n = unsafe { libc::poll(&mut pfd, 1, 100) };
+            if n > 0 {
+                loop {
+                    // SAFETY: buf is valid for buf.len() bytes
+                    let r = unsafe { libc::recv(f, buf.as_mut_ptr() as *mut _, buf.len(), 0) };
+                    if r <= 0 {
+                        break;
+                    }
+                    seen |= is_vmac_source(&buf[..r as usize], vrid);
                 }
             }
-            eprintln!("ha-identity: another speaker used the virtual MACs: announced again");
+        } else {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let held = holds(vrid);
+        let took_over = held && !held_before;
+        held_before = held;
+        let now = Instant::now();
+        let Some(why) = burst_reason(seen, took_over) else {
+            continue;
+        };
+        // a take-over always announces; the rate limit is for the foreign-speaker trigger
+        if why == Why::OtherSpeaker && !burst_allowed(last, now) {
+            continue;
+        }
+        last = Some(now);
+        let mut prev = 0;
+        for at in REANNOUNCE_AT_MS {
+            std::thread::sleep(Duration::from_millis(at - prev));
+            prev = at;
+            if !announce(vrid) {
+                break;
+            }
+        }
+        eprintln!("ha-identity: announced the virtual MACs again ({why:?})");
+        held_before = holds(vrid);
+        if let Some(f) = fd {
             // frames that arrived while we announced are the echo of that or the same flap
             loop {
                 // SAFETY: as above
@@ -331,6 +372,14 @@ mod tests {
         assert_eq!(run(&p, &frame([0x7a, 0xc8, 0x34, 0x62, 0x13, 0x8a]), 0), 0);
         assert!(is_vmac_source(&frame(vmac(7, true)), 7));
         assert!(!is_vmac_source(&frame(vmac(7, true)), 8));
+    }
+
+    #[test]
+    fn taking_over_always_announces_and_a_foreign_frame_only_when_nothing_else_does() {
+        assert_eq!(burst_reason(false, false), None);
+        assert_eq!(burst_reason(true, false), Some(Why::OtherSpeaker));
+        assert_eq!(burst_reason(false, true), Some(Why::TookOver));
+        assert_eq!(burst_reason(true, true), Some(Why::TookOver));
     }
 
     #[test]
