@@ -177,7 +177,7 @@ ha_enable(){ local x e=$((SECONDS+240)); for x in a b; do prep_member $x || retu
 pair_again(){ local x=$1 n; n=MEMBER_NAME_${x^^}; pair_secrets; member_env; export HA_MODE=v2
   python3 "$L/mkspec.py" spec $x | msh $x 'cat >/root/ha-spec.json && chmod 600 /root/ha-spec.json' || return 1
   python3 "$L/mkspec.py" sql $x | msh $x 'cat >/root/ha-v2.sql && chmod 600 /root/ha-v2.sql' || return 1
-  msh $x 'patronus ha-sync configure --spec /root/ha-spec.json --password-stdin && sqlite3 /var/lib/patronus/config.db </root/ha-v2.sql' <"$RUN/vrrp.pass" || { echo "member $x: configure failed"; return 1; }
+  msh $x 'patronus ha-sync configure --spec /root/ha-spec.json --password-stdin && sqlite3 -cmd ".timeout 30000" /var/lib/patronus/config.db </root/ha-v2.sql' <"$RUN/vrrp.pass" || { echo "member $x: configure failed"; return 1; }
   msh $x 'setsid nohup sh -c "timeout 300 patronus apply >/var/log/patronus-ha-enable.log 2>&1" >/dev/null 2>&1 </dev/null &' || true; }
 
 # ---- member image -----------------------------------------------------------------------------------------------------------------------
@@ -186,14 +186,16 @@ wait_ssh(){ local x=$1 t=${2:-180} e=$((SECONDS+${2:-180})); while ((SECONDS<e))
 update_op(){ local m=$1; msh $m 'qlist -Iv net-firewall/patronus | head -1; cat /usr/lib/patronus-release | grep -E "COMMIT|PACKAGE"'; }
 
 # ---- up / down -------------------------------------------------------------------------------------------------------------------------
-up(){ local noha=0 noclients=0 fresh=0 a
-  for a in "$@"; do case $a in --no-ha) noha=1;; --no-clients) noclients=1;; --fresh) fresh=1;; esac; done
+up(){ local noha=0 noclients=0 fresh=0 single=0 a
+  for a in "$@"; do case $a in --no-ha) noha=1;; --no-clients) noclients=1;; --fresh) fresh=1;; --single) single=1;; esac; done
   echo "${HA_MODE:-v2}" >"$RUN/ha-mode"
   [[ -s $IMG/base.qcow2 ]] || { echo "no base image $IMG/base.qcow2: run mkbase.sh"; return 1; }
   ensure_tools || return 1
   ns_up || return 1; modem_start; far_up
   if [[ $fresh = 1 || ! -s $RUN/a.qcow2 || ! -s $RUN/b.qcow2 ]]; then vm_kill a; vm_kill b; mk_overlay a; mk_overlay b; fi
   pair_secrets
+  # --single: ONE router whose failover was never on (interfaces and WAN by DHCP, no virtual IP, no HA setting, no site file)
+  if [[ $single = 1 ]]; then vm_start a; SINGLE=1 prep_member a || return 1; modem_op resetleases; msh a "rc-service patronus-dhcpc.$WAN_DEV restart >/dev/null 2>&1; true" >/dev/null 2>&1; return 0; fi
   if [[ $noha = 1 ]]; then vm_start a; vm_start b; for m in a b; do wait_ssh $m 240 || { echo "member $m did not boot"; return 1; }; done; return 0; fi
   # one member at a time: a fresh member answers at the image's own LAN address until prep_member has moved it
   vm_start a; prep_member a || return 1
@@ -307,7 +309,6 @@ case $op in
  client) "$L/clients.sh" "$@";;
  ha) ha_op "$@";;
  pair) pair_again "$@";;
- single) SINGLE=1 prep_member "$@";;
  update) update_op "$@";;
  nsx) ns "$@";;
  sshto) sshto "$@";;

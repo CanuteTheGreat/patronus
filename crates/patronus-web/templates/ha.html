@@ -14,6 +14,23 @@
         with different priorities; the node with the higher priority carries the addresses.</p>
 </div>
 
+<details class="card" id="ha-old-failover-card">
+    <summary><strong>Coming from the old failover (v1)?</strong></summary>
+    <p class="text-sm">A running old pair is not converted. It takes three steps:</p>
+    <ol class="text-sm">
+        <li>Switch failover off on both routers while they still run the old version.</li>
+        <li>Update both routers, the one without the internet line first. It clears what the old failover left behind, so this page
+            starts without old virtual IPs or settings.</li>
+        <li>Pair the two routers again on this version, starting with the router that had the line.</li>
+    </ol>
+    <p class="text-sm">What to expect: the old version cannot keep the internet line on one router while failover is off. From the moment
+        failover is switched off on the router that has the line, nobody on the LAN has internet until the pairing is done. One router
+        owns the line again about a minute after the pairing. For the shortest time do steps 1 and 2 for the router without the line
+        first, then for the router with the line, then step 3: about 3.5 minutes without internet in the lab (7 minutes when both routers
+        are switched off first).</p>
+    <p class="text-sm text-muted">A router whose failover was never on is updated like any other. Details and measured times: docs/HA-MAINTENANCE.md.</p>
+</details>
+
 <div class="card" id="ha-status-card">
     <div class="card-header"><h2 class="card-title">State</h2></div>
     <p id="ha-state" class="text-sm">Loading...</p>

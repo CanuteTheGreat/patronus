@@ -103,7 +103,10 @@ their PRIVILEGES entries, the controller start and the site-file rendering in th
 interface planning. `patronus ha fence run` and `wan-quiet` still parse and answer with what to do. Kept: `ha_fence.rs` (the `Phase`,
 `State` and `Watchdog` types the v2 gate is built on) and `ha fence withdraw-ra`.
 
-A member that still has `/etc/patronus/ha-fence.site` and no `ha.v2` is refused by the v1 applier with the way (`patronus ha-sync
-migrate-v2`); the package update runs that step itself (docs/HA-MAINTENANCE.md, "Moving a pair from the v1 fence controller to HA v2").
+A running old pair is NOT converted (decision Dec 30, 2026). The supported way: switch failover off on the old version, update both routers, pair
+them again on the new version. A member that still has `/etc/patronus/ha-fence.site` with failover on is refused by the old-style applier and by
+the package stop (`pkg_pretend`) with those three steps; after an update of a switched-off member `patronus ha-sync retire-v1` (run by the
+package) removes what the old failover left (processes, WAN guard tables, site file, virtual IPs, `ha.*` settings, the cloned WAN MAC setting).
+docs/HA-MAINTENANCE.md, "An old failover pair (v1): switch off, update, pair again", has the steps and the measured times.
 The `HA_MODE=v1` path of the bench lab (`ci/habench/lab`) needs the previous package.
 `ha sync maintenance` no longer asks the v1 controller whether the peer is ready to take the WAN.

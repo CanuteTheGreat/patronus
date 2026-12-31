@@ -153,28 +153,39 @@ transaction and leaves the gate's `want` alone: the router stays the master. Wit
 everything, a pid file left over, a recycled pid) the unit starts as BACKUP with the gate closed. `ci/netlab/ha-units-test.sh` runs
 both cases, and the stale-pid cases, under OpenRC and systemd.
 
-## Moving a pair from the v1 fence controller to HA v2
+## An old failover pair (v1): switch off, update, pair again
 
-**Stop until the conversion is published.** A package version that cannot convert a running v1 pair refuses to be installed over one
-(`pkg_pretend`: HA on, `/etc/patronus/ha-fence.site` present, `ha.v2` not on): the message says to wait for the converting version or to
-switch the failover off on both members first. `PATRONUS_ALLOW_V1_UPDATE=1 emerge ...` overrides it. Without the stop, both members of
-a lab pair ended the update without an owner of the internet line. `ci/test-ha-v1-stop.sh` runs the real function against fixture stores.
+Nothing converts a running old pair (decision Dec 30, 2026: no such pair is known to be in use, and a mixed old/new pair would need a compatibility
+layer nobody needs later). The supported way has three steps, on two routers that both still run the old version at the start:
 
-The package update does it (`pkg_postinst` runs `patronus-cli ha-sync migrate-v2` on every member). It derives the gate keys
-(`ha.gate`, `ha.gate.shared_mac`, `ha.gate.secret`, `ha.gate.peer_node`) from the fence site file `/etc/patronus/ha-fence.site`
-and the peer status the v1 controller writes (`/run/patronus/ha-peer`), saves the old value of every key it touches under
-`ha.v1_backup.*`, and switches `ha.v2` on. Nothing of v1 is deleted. It does nothing when HA is off or `ha.v2` is already set.
+1. **Switch failover off on both routers, still on the old version** (HA page: failover off, then apply; or `patronus ha-sync configure` with
+   `ha.enabled` false, then `patronus apply`).
+2. **Update both routers**, the one without the internet line first, then the one that had it. Each update is the normal package update.
+3. **Pair the two routers again on the new version** (HA page, as for a new pair), starting with the router that had the line.
 
-* `patronus ha sync migrate-v2 --dry-run` shows what would be set (the secret is never printed).
-* A v1 pair keeps one VRID per address family (the old failover's virtual-router link-local belongs to the IPv6 one); v2 has one shared
-  identity and refuses that (`all virtual IPs must be on one interface with one VRID`). The migration puts every enabled carp virtual IP on
-  the VRID of the first IPv4 one and saves the old VRIDs under `ha.v1_backup.vips` (`--revert` puts them back). Virtual IPs on different
-  interfaces are an error that changes nothing and names them: move them to one interface first. Measured on a live lab pair (VRID 51/52):
-  without this step the update left both members BACKUP and the WAN down on both.
-* A member whose peer node name is not known (the v1 controller was not running) stays on v1 and the message says so; pass
-  `--peer-node NAME` or start the pair on v1 first.
-* `patronus ha sync migrate-v2 --revert` puts every key back and sets `ha.v2=0`. It is refused once v2 has been applied on that member
-  (`ha.v2.used_at`): after that the way back is the previous package.
-* Update the standby first and the active member second; v1 and v2 members do not take part in one VRRP group.
+**What to expect (measured on a lab pair with four clients, real old and new packages):**
 
-Tested by `ci/netlab/lane-g-ha-migrate.sh` (real binary, real store).
+* The old version cannot keep the internet line on one router while failover is off. The router that does not have the line is switched off without
+  any effect. The router that has the line gives it up when it is switched off (its WAN address and the shared LAN gateway address go away) and
+  the other one never takes it: from that moment **nobody on the LAN has internet** until step 3 is finished. Neither router "keeps" the line in
+  between. Plan the steps as one maintenance window.
+* Order for the shortest outage: do steps 1 and 2 for the router without the line first (nobody notices), then steps 1 and 2 for the router that
+  has the line, then step 3. In the lab (one run) the LAN was without internet for 202 s. With failover switched off on both routers first, then both
+  updates, then the pairing, it was 392 to 455 s (three runs).
+* An update took 84 to 119 s per router in the lab. After the second router was paired, one router owned the line again after 42 to 50 s (IPv4 for
+  the clients at once); IPv6 for the clients followed 5 to 210 s later (the new owner asks the provider for its address and prefix first).
+* The update refuses (`pkg_pretend`, marker `ha-v1-update-stop`) while failover is still on: the message says these steps.
+  `PATRONUS_ALLOW_V1_UPDATE=1 emerge ...` overrides it, not for a running pair.
+
+**What the update does on a router that had the old failover:** after the merge `patronus ha-sync retire-v1` runs where the old failover's site
+file `/etc/patronus/ha-fence.site` exists. It stops the old controller's processes (they outlive the package replace: the init script is gone),
+removes its WAN guard tables, the site file, the old virtual IPs and `ha.*` settings, and the shared WAN MAC from the interface settings (the router
+has its own MAC again; v2 puts the shared one on the owner's port). Your own hook scripts (`ha-wan-up.sh` and so on) stay where they are and do
+nothing. The HA page starts clean. `retire-v1` refuses while failover is on. If the old version left a WAN link down, pairing brings it up behind
+the closed gate before the gate starts. A router whose failover was never on has no site file and is not touched: in the lab its WAN, addresses,
+routes, firewall rules and (no) HA processes were the same after the update.
+
+Tested by `ci/test-ha-v1-stop.sh` (the stop), the unit test of `ha_v1_leftovers` (the retirement), and lab runs (`ci/habench/lab/labctl.sh up --single`,
+`pair`; the lab's old pair is the real previous package). The pairing in those runs used the fixes of the branch that makes pairing and
+switching off on the new version safe (a reload of the running owner moves no MAC, the owner takes its virtual MACs back); without them
+the pairing step showed 9 to 14 short episodes with two routers answering for the line.
