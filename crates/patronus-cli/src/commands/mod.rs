@@ -55,6 +55,7 @@ pub mod relay;
 pub mod removed;
 pub mod routing;
 pub mod secret;
+pub mod service;
 pub mod site;
 pub mod status;
 pub mod tunnel;

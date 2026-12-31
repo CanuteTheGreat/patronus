@@ -79,6 +79,18 @@ Priorities: **P1** daily work or recovery when locked out (firewall rules, NAT, 
 WireGuard, accounts, API keys, web and host settings, importing another router); **P3** diagnostics, logs and
 history views; **P2** the rest.
 
+## Defaults of the forms against the commands (checked, `surface/DEFAULTS`)
+
+For every feature that has a page and a command, the check reads the default of each option of the linked
+command (clap's `[default: x]` line in `cli-surface.txt`) and the value the page form starts with (an input's
+`value="x"`, the `selected` option of a select, a `checked` checkbox, in the templates and scripts) and compares
+them by field name (`--lease-time` is `lease_time`). A difference is red: decide by what the shared code really
+does and correct the other side. A placeholder is a hint, not a default; a name that two forms of one page fill
+with different values is not compared; a default only mentioned in an option's help sentence is not a parser
+default. `--write` regenerates `surface/DEFAULTS` (feature, command, option, both defaults, page file) so a
+reviewer sees what was compared; a list that is out of date is only a note (so two branches that each add a default merge green), every difference is red. Forms that build their fields in
+script (not as `name=` tags) are not seen: the scan only covers what it can read.
+
 ## What the scan cannot see
 
 * The link route -> command is a decision kept in the file; the check proves that both ends exist and that
@@ -88,8 +100,8 @@ history views; **P2** the rest.
   shows its route as `api-only` instead of page-only. 50 routes are `api-only` today; they are listed in
   `surface/` and are not counted as gaps.
 * Defaults and allowed values: for a command that has an API partner, both must read the same constant
-  (patronus-config). The check does not compare the form defaults of the page with the command's defaults
-  by itself; where the page reads them from the API this is the same source, otherwise it is a review item.
+  (patronus-config). The check also compares the defaults itself (next section). Where the page reads them from
+  the API (the service pages, `/api/svc/:slug`) this is the same source and needs no comparison.
 * The SD-WAN dashboard (`frontend/`, GraphQL) is not part of the surface yet.
 
 ## Differences between the two sides that are known (Dec 29 audit, status 2026-12-30)

@@ -209,6 +209,17 @@ route group delete	change
 route group edit	change
 route group list	read
 route list	read
+service action	change
+service add	change
+service change	change
+service info	read
+service list	read
+service off	change
+service on	change
+service remove	change
+service set	change
+service show	read
+service status	read
 services	read
 site create	removed
 site delete	removed

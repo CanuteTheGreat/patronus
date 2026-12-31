@@ -12,6 +12,9 @@ sources, surface/) into a scratch tree, changes ONE thing, and runs the check on
   6 an exception whose review_by date has passed -> red
   7 both sides added together and linked        -> green
   8 two branches, each adding one route, merge without a conflict and stay green
+  9 a page form whose default differs from the command's default -> red   (defaults compared, both directions)
+ 10 a command default changed alone                             -> red
+ 11 a form that gains a default the list does not know          -> green, only a note (surface/DEFAULTS is the reviewer list, generated)
 """
 import os
 import shutil
@@ -84,6 +87,8 @@ def main():
         if r.returncode:
             print("the unchanged tree is not green:\n", r.stdout, r.stderr)
             return 1
+        # the cases judge the ratchet against the numbers of THIS tree, not the repo's ceiling (slices that lower it land apart)
+        run(base, "--ratchet")
 
         def fresh(name):
             d = t / name
@@ -167,6 +172,23 @@ def main():
             print(("ok   " if ok else "FAIL ") + "8b the merged tree is green (no shared count file to fix)\n" + ("" if ok else r.stdout + r.stderr))
             if not ok:
                 failures.append("8b")
+
+        # 9..11 the defaults of the page forms are compared with the defaults of the commands
+        d = fresh("9")
+        edit(d, "crates/patronus-web/templates/firewall.html", lambda s: s.replace('<option value="input" selected>', '<option value="input">', 1).replace('<option value="forward">', '<option value="forward" selected>', 1))
+        case("9 a form default that differs from the command's is red", d, True, contains="--chain")
+
+        d = fresh("10")
+        edit(d, SURF, lambda s: s.replace("(output)\n          \n          [default: input]", "(output)\n          \n          [default: forward]", 1))
+        case("10 a command default changed alone is red", d, True, contains="--chain")
+
+        d = fresh("11")
+        edit(d, "crates/patronus-web/templates/firewall.html", lambda s: s.replace('<select name="chain" onchange', '<select name="chain" data-x="1" onchange', 1))
+        case("11a a form edit that keeps the defaults stays green", d, False)
+        f = d / "surface/DEFAULTS"
+        f.write_text("\n".join(l for l in f.read_text().splitlines() if "--chain" not in l) + "\n")
+        case("11b a default missing from the list surface/DEFAULTS is a note, not red (branches that add defaults merge green)", d, False)
+
     print("FAILED: " + ", ".join(failures) if failures else "all cases behave")
     return 1 if failures else 0
 

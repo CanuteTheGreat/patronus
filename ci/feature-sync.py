@@ -215,6 +215,137 @@ def generate(root=ROOT, old=None):
     return feats, leaves
 
 
+# ---------------------------------------------------------------- defaults: page form against command
+
+DEFAULTS_FILE = SURFACE / "DEFAULTS"
+_OPT = re.compile(r"^ {6}(?:-\w, )?--([\w-]+)")
+_DEFAULT = re.compile(r"^\[default: ([^\]]*)\]", re.M)
+_TAG = re.compile(r"<(input|select|textarea)\b([^>]*)>", re.I)
+_ATTR = re.compile(r"""\b([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_OPTION = re.compile(r"<option\b([^>]*)>", re.I)
+
+
+def cli_defaults(root=ROOT):
+    """{command path: {option name (with _): default}} read from the clap defaults in the pinned help dump
+    (`[default: x]` on a line of its own under an option; a "[default: the router]" inside the option's help sentence
+    is prose, not a default of the parser, and is not read)."""
+    lines = (root / CLI_SURFACE.relative_to(ROOT)).read_text().splitlines()
+    out, path, opt, block = {}, None, None, []
+
+    def flush():
+        if path is not None and opt:
+            m = _DEFAULT.search("\n".join(block))
+            if m:
+                out[path][opt] = m[1].strip()
+
+    for l in lines:
+        if l.startswith("=== patronus"):
+            flush()
+            head = l[len("=== patronus"):].split(" hidden=")[0].strip()
+            path, opt, block = head, None, []
+            out.setdefault(path, {})
+            continue
+        m = _OPT.match(l)
+        if m:
+            flush()
+            opt, block = m[1].replace("-", "_"), []
+        elif opt is not None:
+            if l.startswith("Usage:") or (l and not l.startswith(" ")):
+                flush()
+                opt, block = None, []
+            else:
+                block.append(l.strip())
+    flush()
+    return out
+
+
+def _norm_default(v):
+    v = v.strip()
+    low = v.lower()
+    if low in ("true", "on", "yes", "checked"):
+        return "true"
+    if low in ("false", "off", "no", "unchecked"):
+        return "false"
+    return v
+
+
+def page_defaults(root=ROOT):
+    """{page file: {field name (with _): set of defaults}} from the forms in the page sources: `value="x"` of an
+    input, the `selected` option of a select, `checked` of a checkbox. A placeholder is a hint, not a default, and
+    a field with no value has none. Only literal values count (no template or script expressions)."""
+    base = root / WEB.relative_to(ROOT)
+    out = {}
+    for d in PAGE_DIRS:
+        for f in sorted((base / d).rglob("*")):
+            if not f.is_file() or f.suffix not in (".html", ".js"):
+                continue
+            text = f.read_text(errors="replace")
+            found = collections.defaultdict(set)
+            for m in _TAG.finditer(text):
+                tag, attrs = m[1].lower(), m[2]
+                a = {k.lower(): (v1 or v2) for k, v1, v2 in _ATTR.findall(attrs)}
+                name = a.get("name")
+                if not name or "{" in name or "$" in name:
+                    continue
+                name = name.replace("-", "_")
+                kind = a.get("type", "text").lower()
+                if tag == "select":
+                    end = text.find("</select>", m.end())
+                    for o in _OPTION.finditer(text[m.end(): end if end > 0 else m.end() + 4000]):
+                        oa = {k.lower(): (v1 or v2) for k, v1, v2 in _ATTR.findall(o[1])}
+                        if re.search(r"\bselected\b", o[1]) and "value" in oa and not re.search(r"[{$]", oa["value"]):
+                            found[name].add(oa["value"])
+                elif kind == "checkbox":
+                    if re.search(r"(?<![\w-])checked(?![\w-])", attrs) and "{" not in attrs[attrs.find("checked"):][:12]:
+                        found[name].add("true")
+                    elif "{" not in attrs:
+                        found[name].add("false")
+                elif kind in ("radio", "submit", "button", "hidden", "file", "password"):
+                    continue
+                elif "value" in a and not re.search(r"[{$]", a["value"]) and a["value"] != "":
+                    found[name].add(a["value"])
+            if found:
+                out[str(f.relative_to(base))] = found
+    return out
+
+
+def compare_defaults(feats, root=ROOT):
+    """[(feature, command, option, command default, page default, page file)] for every option of a linked command
+    whose name is a form field of one of the feature's pages with ONE literal default there, and the same
+    option has a default in the command. Fields that appear twice on a page with different defaults are skipped
+    (two forms, one name: not comparable)."""
+    cli = cli_defaults(root)
+    pages = page_defaults(root)
+    rows = []
+    for name, f in sorted(feats.items()):
+        for cmd in f["command"]:
+            for opt, cd in sorted(cli.get(cmd, {}).items()):
+                for page in f["page"]:
+                    pd = pages.get(page, {}).get(opt)
+                    if pd and len(pd) == 1:
+                        rows.append((name, cmd, "--" + opt.replace("_", "-"), cd, next(iter(pd)), page))
+    return rows
+
+
+def default_errors(rows):
+    return [
+        f"{name}: `patronus {cmd} {opt}` defaults to {cd!r} but the form on {page} starts with {pd!r}; "
+        "decide by what the shared code does and fix the other side"
+        for name, cmd, opt, cd, pd, page in rows
+        if _norm_default(cd) != _norm_default(pd)
+    ]
+
+
+def defaults_text(rows):
+    head = (
+        "# Defaults compared by ci/feature-sync.py: the command's clap default (cli-surface.txt) against the value a page form\n"
+        "# starts with. Generated by --write; a row whose two defaults differ is an error of the check.\n"
+        "# feature\tcommand\toption\tcommand default\tpage default\tpage file\n"
+    )
+    return head + "".join("\t".join(r) + "\n" for r in rows)
+
+
+
 def broken_links(feats, leaves):
     return [
         f"{n}: links to the command {c!r}, which does not exist (rename it in surface/{n}.toml)"
@@ -276,7 +407,9 @@ def main(argv=None):
                 "new gaps: give the other side too, or --open FEATURE=P1|P2|P3 after looking at it, or make the "
                 "file none-needed with a reason and review_by:\n  " + "\n  ".join(unreviewed)
             )
-        print(f"surface/: {len(feats)} features written")
+        rows = compare_defaults(feats)
+        DEFAULTS_FILE.write_text(defaults_text(rows))
+        print(f"surface/: {len(feats)} features written, {len(rows)} defaults compared")
         return 0
     c = core.counts(saved)
     if args.gaps:
@@ -290,6 +423,10 @@ def main(argv=None):
         core.write_ratchet(SURFACE / "RATCHET", c)
         return 0
     errors = broken_links(feats, leaves) + core.judge(feats, saved, today)
+    rows = compare_defaults(feats)
+    errors += default_errors(rows)
+    want = defaults_text(rows)
+    defaults_stale = not DEFAULTS_FILE.exists() or DEFAULTS_FILE.read_text() != want  # a note, not an error: two branches that each add a default must merge green
     ceiling = core.read_ratchet(SURFACE / "RATCHET") if (SURFACE / "RATCHET").exists() else {}
     r_err, lower = core.judge_ratchet(c, ceiling)
     errors += r_err
@@ -298,7 +435,10 @@ def main(argv=None):
         f"{len(saved)} features ({n_api} routes, {len(leaves)} commands): "
         + ", ".join(f"{s} {sum(1 for r in saved.values() if r['status'] == s)}" for s in core.STATUSES)
         + f"; open gaps P1 {c['P1']} P2 {c['P2']} P3 {c['P3']}"
+        + f"; {len(rows)} form defaults compared with the commands"
     )
+    if defaults_stale and not errors:
+        print("note: surface/DEFAULTS does not list the compared defaults as they are now: ci/feature-sync.py --write (the differences themselves are checked either way)")
     if lower and not errors:
         print("note: fewer open gaps than surface/RATCHET allows, lower it: ci/feature-sync.py --ratchet")
     for e in errors[:60]:
