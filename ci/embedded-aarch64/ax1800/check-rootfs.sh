@@ -131,7 +131,9 @@ grep -rIlE '^[[:space:]]*(ieee80211r=|mobility_domain=)' "$R/etc" 2>/dev/null | 
 if command -v readelf >/dev/null 2>&1; then
   miss=$(cd "$R" && find . -type f \( -perm -u+x -o -name '*.so*' \) -exec sh -c 'head -c4 "$1" | grep ELF >/dev/null && readelf -d "$1" 2>/dev/null' _ {} \; \
          | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' | sort -u | while read -r l; do
-           [ -e "$R/usr/lib/$l" ] || [ -e "$R/lib/$l" ] || [ -e "$R/usr/lib/systemd/$l" ] || echo "$l"; done)
+           # libc.so: what a program linked by Gentoo's musl toolchain (the board lanes' packages) records for the C library; musl's loader answers it itself
+           # (it never looks for a file of that name), so it is not a missing library
+           [ "$l" = libc.so ] || [ -e "$R/usr/lib/$l" ] || [ -e "$R/lib/$l" ] || [ -e "$R/usr/lib/systemd/$l" ] || echo "$l"; done)
   [ -z "$miss" ] || fail "shared libraries needed but not in the image: $(echo $miss)"
 fi
 # Build-time backstop for the runtime persistence proof.
