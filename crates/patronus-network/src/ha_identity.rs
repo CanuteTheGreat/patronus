@@ -373,7 +373,7 @@ ctresync() {{\n  [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null || return 0\n\
   CT0=$(ctrecv)\n  $CTB -C $CTC -F >/dev/null 2>&1\n  $CTB -C $CTC -n >/dev/null 2>&1\n\
   CTP=$CT0; CTN=0\n  while [ $CTN -lt {polls} ]; do\n    sleep 0.05; CTN=$((CTN+1)); CTC1=$(ctrecv)\n\
     if [ \"$CTC1\" != \"$CT0\" ] && [ \"$CTC1\" = \"$CTP\" ]; then break; fi\n    CTP=$CTC1\n  done\n\
-  printf '%s %s conntrack resync polls=%s recv=%s>%s\\n' \"$(date +%s.%N)\" \"$1\" \"$CTN\" \"$CT0\" \"$CTC1\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n\
+  printf '%s %s conntrack resync polls=%s recv=%s>%s\\n' \"$(date +%s.%N)\" \"$1\" \"$CTN\" \"$CT0\" \"$CTC1\" >> /run/patronus/ha-ct-resync.log 2>/dev/null\n\
   $CTB -C $CTC -c; $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B\n}}\n",
         polls = CT_RESYNC_POLLS
     ));
@@ -1608,6 +1608,15 @@ mod tests {
         assert!(rx < n.find("ha-notify.ts").unwrap(), "before the role bookkeeping");
         assert!(rx < n.find("ha-state").unwrap());
         assert!(n[rx..].contains("ctresync rxlower; fi\n  exit 0"), "{n}");
+    }
+
+    /// The last line of ha-v2-notify.log is the member's role (the bench and `status` read it): a resync must not write there.
+    #[test]
+    fn a_resync_does_not_write_into_the_role_log() {
+        let n = render_notify(&params());
+        let at = n.find("conntrack resync polls").unwrap();
+        let line_end = n[at..].find("2>/dev/null").unwrap();
+        assert!(n[at..at + line_end].contains("ha-ct-resync.log"), "{}", &n[at..at + line_end]);
     }
 
     #[test]
