@@ -79,18 +79,18 @@ jobs:
           cat ci-out/rb-*/results.txt 2>/dev/null || true
       - name: Publish to the update index (signed images only; nothing when the publish secrets are not set)
         # What the small routers' updater reads (docs/UPDATE-POLICY.md "Small routers"): the gated, release-signed image is added to the
-        # Forgejo generic package `patronus-update`. A failed publish never fails the image build.
+        # Forgejo generic package `patronus-update`. A failed publish fails a SCHEDULED run on main, never a branch or manual run.
         if: ${{ github.event.inputs.publish != 'false' }}
-        continue-on-error: true
+        continue-on-error: ${{ github.event_name != 'schedule' }}   # a scheduled run on main that cannot publish is RED (the scripts exit 1 then); branch and manual runs stay green
         env:
           UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: bash ci/update-publish.sh ci-out/images/openrc/*/patronus-*-sysupgrade.tar
       - name: Publish the program as the package of the board lane (main only; nothing when the publish secret is not set; docs 14.8)
         # The gated binary of this image becomes net-firewall/patronus of the lane arm64/ax1800: Forgejo generic package patronus-router-ax1800 + current/VERSION,
-        # which the lane watcher (gentoo-binhost inputs hash) sees and the lane rebuilds from. A failed publish never fails the image build.
-        if: ${{ github.ref == 'refs/heads/main' && github.event.inputs.publish != 'false' }}
-        continue-on-error: true
+        # which the lane watcher (gentoo-binhost inputs hash) sees and the lane rebuilds from. A failed publish fails a SCHEDULED run on main, never a branch or manual run.
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event.inputs.publish != 'false' }}   # also after a red update-index publish: one missing secret must not hide the other
+        continue-on-error: ${{ github.event_name != 'schedule' }}   # a scheduled run on main that cannot publish is RED (the scripts exit 1 then); branch and manual runs stay green
         env:
           UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
         run: |
@@ -175,9 +175,9 @@ jobs:
           cat ci-out/rb-*/results.txt 2>/dev/null || true
       - name: Publish to the update index (signed images only; nothing when the publish secrets are not set)
         # What the small routers' updater reads (docs/UPDATE-POLICY.md "Small routers"): the gated, release-signed image is added to the
-        # Forgejo generic package `patronus-update`. A failed publish never fails the image build.
+        # Forgejo generic package `patronus-update`. A failed publish fails a SCHEDULED run on main, never a branch or manual run.
         if: ${{ github.event.inputs.publish != 'false' }}
-        continue-on-error: true
+        continue-on-error: ${{ github.event_name != 'schedule' }}   # a scheduled run on main that cannot publish is RED (the scripts exit 1 then); branch and manual runs stay green
         env:
           UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}

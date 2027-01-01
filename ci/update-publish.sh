@@ -22,7 +22,10 @@ BASE=${UPDATE_PUBLISH_URL:-https://git.canutethegreat.com/api/packages/CanuteThe
 PUB=${UPDATE_PUBKEY:-$HERE/../keys/release-signing.asc}
 [ $# -gt 0 ] || { echo "usage: update-publish.sh IMAGE.tar [...]"; exit 2; }
 if [ -z "${UPDATE_PUBLISH_TOKEN:-}" ] || [ -z "${RELEASE_SIGNING_KEY:-}" ]; then
-  echo "update-publish: publishing is not configured (UPDATE_PUBLISH_TOKEN / RELEASE_SIGNING_KEY not set): nothing published"; exit 0
+  echo "update-publish: publishing is not configured (UPDATE_PUBLISH_TOKEN / RELEASE_SIGNING_KEY not set): nothing published"
+  # a SCHEDULED run on main exists to publish: it ends red (for weeks a missing token left it green and nothing was published); branches and manual runs stay green
+  if [ "${GITHUB_EVENT_NAME:-}" = schedule ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then echo "update-publish: FAILING: the scheduled run on main must publish; set the missing secret" >&2; exit 1; fi
+  exit 0
 fi
 W=$(mktemp -d "${TMPDIR:-/tmp}/update-publish.XXXXXX"); trap 'rm -rf "$W"' EXIT
 # the token goes to curl through a config on stdin: not on a command line, not in the process list

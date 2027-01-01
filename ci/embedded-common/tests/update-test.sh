@@ -218,6 +218,17 @@ i=0; while [ ! -s "$W/pkgport" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); don
 PKURL=http://127.0.0.1:$(cat "$W/pkgport")/api/packages/x/generic/patronus-update/current
 UP() { env UPDATE_PUBLISH_URL="$PKURL" UPDATE_PUBKEY="$F/rel.pub.asc" UPDATE_PUBLISH_EXTRA=--no-budget "$@" bash "$ROOT/ci/update-publish.sh" "$F/img/ax-0.3.4.tar"; }
 out=$(env -u UPDATE_PUBLISH_TOKEN bash "$ROOT/ci/update-publish.sh" "$F/img/ax-0.3.4.tar" 2>&1); [ $? = 0 ] && has "$out" "not configured" && [ ! -s "$PKLOG" ] && ok "publish script: no token = not configured, exit 0, no request" || no "unconfigured publish: $out"
+# a SCHEDULED run on main without the token must end RED (for weeks a missing secret left the nightly green and published nothing); branches, manual runs and publish=false stay green
+for sc in "ci/update-publish.sh $F/img/ax-0.3.4.tar" "ci/embedded-common/router-payload.sh publish ax1800 $F/img/ax-0.3.4.tar 0.0.0_p1" "ci/embedded-mips/slate/nand-payload.sh publish"; do
+  n=${sc%% *}
+  out=$(env -u UPDATE_PUBLISH_TOKEN GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main bash "$ROOT/${sc%% *}" ${sc#* } 2>&1); rc=$?
+  [ $rc = 1 ] && [ ! -s "$PKLOG" ] && ok "$n: scheduled run on main without the token fails (rc 1)" || no "$n scheduled main without token: rc=$rc: $out"
+  case "$n" in *nand-payload*) continue;; esac   # the green cases would start the cross build; its rule is the same early check
+  for ev in "push refs/heads/main" "schedule refs/heads/ar750s" "workflow_dispatch refs/heads/main"; do
+    out=$(env -u UPDATE_PUBLISH_TOKEN GITHUB_EVENT_NAME=${ev% *} GITHUB_REF=${ev#* } bash "$ROOT/${sc%% *}" ${sc#* } 2>&1); rc=$?
+    [ $rc = 0 ] && ok "$n: without the token on '$ev' stays green" || no "$n ($ev): rc=$rc: $out"
+  done
+done
 out=$(UP UPDATE_PUBLISH_TOKEN=wrong 2>&1); [ $? != 0 ] && [ -z "$(ls "$PK")" ] && ok "publish script: a wrong token publishes nothing" || no "wrong token: $out"
 out=$(UP UPDATE_PUBLISH_TOKEN=tok-123 2>&1); rc=$?
 [ $rc = 0 ] && [ -s "$PK/update-index.json" ] && [ -s "$PK/update-index.json.asc" ] && [ -s "$PK/patronus-0.3.4-glinet_gl-ax1800-openrc-sysupgrade.tar" ] && ok "publish script: first publish uploads image, image .asc, index and index .asc" || { no "first publish (rc=$rc): $out"; }

@@ -29,7 +29,12 @@ case "${1:-}" in
     echo "$ver" ;;
   publish)
     board=${2:?board}; tar=${3:?tar}; ver=${4:?version}
-    [ -n "${UPDATE_PUBLISH_TOKEN:-}" ] || { echo "router-payload: publishing is not configured (UPDATE_PUBLISH_TOKEN): nothing published"; exit 0; }
+    if [ -z "${UPDATE_PUBLISH_TOKEN:-}" ]; then
+      echo "router-payload: publishing is not configured (UPDATE_PUBLISH_TOKEN): nothing published"
+      # a SCHEDULED run on main must publish: red, not silently green (branches and manual runs stay green)
+      if [ "${GITHUB_EVENT_NAME:-}" = schedule ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then echo "router-payload: FAILING: the scheduled run on main must publish; set the missing secret" >&2; exit 1; fi
+      exit 0
+    fi
     cu() { printf 'header = "Authorization: token %s"\n' "$UPDATE_PUBLISH_TOKEN" | curl -K - -sS --max-time 600 "$@"; }
     n=patronus-router-$board
     put() { cu -X DELETE -o /dev/null "$BASE/$n/$1/$2" || true; code=$(cu -X PUT --upload-file "$3" -o /dev/null -w '%{http_code}' "$BASE/$n/$1/$2") || return 1

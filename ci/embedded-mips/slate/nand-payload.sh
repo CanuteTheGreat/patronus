@@ -6,6 +6,9 @@
 # NAND_PAYLOAD_OUT (default /out/router-payload). A missing token publishes nothing and is not an error (router-payload.sh).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); SRC=$(cd "$HERE/../../.." && pwd)
+# a scheduled run on main that cannot publish fails at once (after a multi-hour build it would only fail at the end): same rule as router-payload.sh
+if [ "${1:-}" = publish ] && [ -z "${UPDATE_PUBLISH_TOKEN:-}" ] && [ "${GITHUB_EVENT_NAME:-}" = schedule ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then
+  echo "nand-payload: FAILING: the scheduled run on main must publish and UPDATE_PUBLISH_TOKEN is not set" >&2; exit 1; fi
 mkdir -p /w /out; rm -rf /w/src; mkdir -p /w/src; tar cf - -C "$SRC" --exclude=./target --exclude=./.git . | tar xf - -C /w/src
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/out/target-s}
 export CLI_FEATURES=${NAND_PAYLOAD_FEATURES:-nftables,cli,dhcp-server,dns-server,uci-import,web-multicall,certs}
