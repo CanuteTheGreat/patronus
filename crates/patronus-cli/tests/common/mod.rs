@@ -44,6 +44,17 @@ pub fn in_container() -> bool {
         || std::path::Path::new("/run/.containerenv").exists()
 }
 
+/// `in_container()` and the firewall may really be changed: the CI runner's containers have no NET_ADMIN, so the
+/// commands that load a ruleset (VPN, plugins, virtual IPs) cannot be applied there and their tests say so and skip.
+pub fn can_change_the_firewall() -> bool {
+    in_container()
+        && Command::new("nft")
+            .args(["list", "tables"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+}
+
 pub struct Both {
     pub dir: tempfile::TempDir,
     pub db: PathBuf,

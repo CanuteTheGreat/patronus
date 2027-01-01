@@ -58,8 +58,8 @@ fn names(v: &Value) -> Vec<String> {
 
 #[tokio::test]
 async fn tunnels_are_the_same_on_both_sides() {
-    if !common::in_container() || !nix_root() {
-        eprintln!("skipped: applies for real; runs as root in a container (or PATRONUS_TRUTHFUL_HOST_OK=1)");
+    if !common::can_change_the_firewall() || !nix_root() {
+        eprintln!("skipped: applies for real; runs as root in a container that may change the firewall (or PATRONUS_TRUTHFUL_HOST_OK=1)");
         return;
     }
     let _tools = FakeTools::new().await;
@@ -180,8 +180,8 @@ async fn tunnels_are_the_same_on_both_sides() {
 
 #[tokio::test]
 async fn remote_access_is_the_same_on_both_sides() {
-    if !common::in_container() || !nix_root() {
-        eprintln!("skipped: applies for real; runs as root in a container (or PATRONUS_TRUTHFUL_HOST_OK=1)");
+    if !common::can_change_the_firewall() || !nix_root() {
+        eprintln!("skipped: applies for real; runs as root in a container that may change the firewall (or PATRONUS_TRUTHFUL_HOST_OK=1)");
         return;
     }
     let _tools = FakeTools::new().await;
