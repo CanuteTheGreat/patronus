@@ -11,6 +11,14 @@
 set -u
 D=$(cd "$(dirname "$0")/.." && pwd)
 W=$(mktemp -d "${TMPDIR:-/tmp}/nk-test.XXXX"); trap 'rm -rf "$W"' EXIT
+# corrupt ONE byte of FILE at OFFSET by flipping it (byte XOR 0xff), never by writing a constant: a constant can equal the byte that is already there
+# (1 in 256 for a random payload), the file then stays valid and the refusal the test expects never happens. Fails the test if the file did not change.
+flipbyte() { # FILE OFFSET
+  _o=$(dd if="$1" bs=1 skip="$2" count=1 2>/dev/null | od -An -tu1 | tr -d ' \n'); _c="$1.flip-orig"; cp "$1" "$_c"
+  printf "$(printf '\\%03o' $((_o ^ 255)))" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
+  if cmp -s "$_c" "$1"; then rm -f "$_c"; echo "flipbyte: $1 did not change at $2" >&2; exit 1; fi; rm -f "$_c"
+}
+
 pass=0; failn=0
 ok() { echo "PASS: $*"; pass=$((pass+1)); }
 no() { echo "FAIL: $*"; failn=$((failn+1)); }
@@ -70,7 +78,7 @@ d=os.urandom(0x400000); n=b'MIPS OpenWrt Linux-6.12.118'.ljust(32,b'\0')
 h=struct.pack('>IIIIIIIBBBB',0x27051956,0,0,len(d),0x80060000,0x80060000,zlib.crc32(d),5,5,2,3)+n; h=h[:4]+struct.pack('>I',zlib.crc32(h))+h[8:]
 open(sys.argv[1],'wb').write(h+d)" "$W/kbig"
 mkimg "$W/k999" 6.12.999
-cp "$W/knew" "$W/kcorrupt"; printf 'X' | dd of="$W/kcorrupt" bs=1 seek=5000 conv=notrunc 2>/dev/null
+cp "$W/knew" "$W/kcorrupt"; flipbyte "$W/kcorrupt" 5000
 
 python3 -c "import os,sys; open(sys.argv[1],'wb').write(os.urandom(0x10000)); open(sys.argv[2],'wb').write(os.urandom(0xba0000))" "$W/art.bin" "$W/stale.bin"
 # --- unit: fake /proc/mtd + partitions, root (modules, release, shipped kernels), board ---
@@ -185,7 +193,7 @@ power_on >/dev/null; check "  next power-on boots $KOLD" sh -c "[ '$BADDR' = 0x9
 
 # 7. the trial slot is unreadable for U-Boot (corrupted after arming): falls through to the committed kernel at once
 newunit; power_on >/dev/null; nk install "$KNEW" >/dev/null 2>&1
-printf 'X' | dd of="$W/u/dev/mtd4" bs=1 seek=4000 conv=notrunc 2>/dev/null
+flipbyte "$W/u/dev/mtd4" 4000
 power_on >/dev/null; check "corrupted trial slot: U-Boot's bootm refuses it and boots $KOLD in the same power-on" sh -c "grep -q 'Bad Data CRC' '$W/boot.log' && [ '$BADDR' = 0x9f060000 ] && [ '$RUNNING' = '$KOLD' ]"
 check "  early boot aborts the trial (the trial kernel did not start)" sh -c "grep -q 'did not start' '$W/u/data/kernel/events' && [ -z '$(envv pat_try)' ]"
 

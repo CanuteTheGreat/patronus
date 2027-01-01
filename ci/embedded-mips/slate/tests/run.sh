@@ -7,6 +7,14 @@
 set -u
 D=$(cd "$(dirname "$0")/.." && pwd)
 W=$(mktemp -d "${TMPDIR:-/tmp}/slate-tests.XXXX"); trap 'rm -rf "$W"' EXIT
+# corrupt ONE byte of FILE at OFFSET by flipping it (byte XOR 0xff), never by writing a constant: a constant can equal the byte that is already there
+# (1 in 256 for a random payload), the file then stays valid and the refusal the test expects never happens. Fails the test if the file did not change.
+flipbyte() { # FILE OFFSET
+  _o=$(dd if="$1" bs=1 skip="$2" count=1 2>/dev/null | od -An -tu1 | tr -d ' \n'); _c="$1.flip-orig"; cp "$1" "$_c"
+  printf "$(printf '\\%03o' $((_o ^ 255)))" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
+  if cmp -s "$_c" "$1"; then rm -f "$_c"; echo "flipbyte: $1 did not change at $2" >&2; exit 1; fi; rm -f "$_c"
+}
+
 pass=0; failn=0
 ok() { echo "PASS: $*"; pass=$((pass+1)); }
 no() { echo "FAIL: $*"; failn=$((failn+1)); }
@@ -357,7 +365,7 @@ mkdir -p "$W/fw/sysupgrade-x"; echo k > "$W/fw/sysupgrade-x/kernel"; tar cf "$W/
 t "fwmeta: add + read back (supported_devices = board)" sh -c "python3 '$D/fwmeta.py' add '$W/fw.tar' glinet,gl-ar750s-nor-nand --version t1 && python3 '$D/fwmeta.py' show '$W/fw.tar' | grep '\"supported_devices\": \[\"glinet,gl-ar750s-nor-nand\"\]' >/dev/null"
 tn "fwmeta: refuses to add twice" python3 "$D/fwmeta.py" add "$W/fw.tar" glinet,gl-ar750s-nor-nand
 t "fwmeta: the tar is still a valid tar" tar tf "$W/fw.tar"
-printf 'X' | dd of="$W/fw.tar" bs=1 seek=10 conv=notrunc 2>/dev/null
+flipbyte "$W/fw.tar" 10
 tn "fwmeta: a corrupted image fails the CRC" python3 "$D/fwmeta.py" show "$W/fw.tar"
 
 
