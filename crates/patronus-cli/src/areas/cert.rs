@@ -135,6 +135,18 @@ pub enum CertCommands {
         #[arg(long, default_value = "auto", value_parser = PossibleValuesParser::new(["auto", "ca", "cert"]))]
         kind: String,
     },
+    /// Let a service use a certificate; the service takes it up at once (the page's "Use for")
+    #[command(name = "use-set")]
+    UseSet {
+        /// Which service: web, openvpn, ipsec or revproxy:FRONTEND
+        target: String,
+        /// Name of the certificate to use (see `patronus cert list`)
+        #[arg(long)]
+        cert: String,
+        /// Name of the authority whose certificates clients must have (OpenVPN and IPsec)
+        #[arg(long, default_value = "")]
+        ca: String,
+    },
     /// Show what each service uses which certificate for
     #[command(name = "use-list")]
     UseList {
@@ -236,6 +248,37 @@ pub enum AcmeCommands {
         #[command(subcommand)]
         action: AcmeProviderCommands,
     },
+    #[command(flatten)]
+    Order(AcmeIssue),
+}
+
+#[derive(Subcommand)]
+pub enum AcmeIssue {
+    /// Get a certificate from the public authority (the page's "Get a public certificate")
+    Issue {
+        /// Name for the new certificate
+        name: String,
+        /// The names it is for, such as vpn.example.com (repeat the option; a *. name needs dns-01)
+        #[arg(long = "domain", required = true)]
+        domains: Vec<String>,
+        /// How to prove you own the names: http-01 (port 80 opens briefly) or dns-01 (a DNS provider)
+        #[arg(long, value_parser = PossibleValuesParser::new(patronus_network::acme::CHALLENGES), default_value = "http-01")]
+        challenge: String,
+        /// dns-01: the DNS provider (see `patronus cert acme provider list`)
+        #[arg(long, default_value = "")]
+        provider: String,
+        /// Key type, such as ec256 or rsa2048; empty = the default
+        #[arg(long, default_value = "")]
+        key_type: String,
+        /// Do not renew it automatically before it expires
+        #[arg(long)]
+        no_auto_renew: bool,
+    },
+    /// Renew a public certificate now
+    Renew {
+        /// Name (or id) of the certificate
+        name: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -333,6 +376,9 @@ pub const HELP: &[crate::help::H] = &[
     crate::help::H("cert acme settings", "", "Show or change the public authority settings", "patronus cert acme settings show"),
     crate::help::H("cert acme settings show", "", "Show the public authority settings", "patronus cert acme settings show -o json"),
     crate::help::H("cert acme settings set", "", "Change the public authority settings", "patronus cert acme settings set --email admin@example.com"),
+    crate::help::H("cert use-set", "", "Let a service use a certificate", "patronus cert use-set web --cert router.example.com"),
+    crate::help::H("cert acme issue", "", "Get a certificate from the public authority", "patronus cert acme issue vpn --domain vpn.example.com"),
+    crate::help::H("cert acme renew", "", "Renew a public certificate now", "patronus cert acme renew vpn"),
     crate::help::H("cert acme provider", "", "DNS providers used to prove you own a name", "patronus cert acme provider list"),
     crate::help::H("cert acme provider list", "", "List the DNS providers", "patronus cert acme provider list -o json"),
     crate::help::H("cert acme provider set", "", "Add or change a DNS provider", "patronus cert acme provider set cf --kind cloudflare --secret-file cf.token"),

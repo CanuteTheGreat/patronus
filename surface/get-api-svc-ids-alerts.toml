@@ -1,9 +1,7 @@
 feature = "get-api-svc-ids-alerts"
-text = ""
+text = "Show the alerts of intrusion detection"
 api = ["GET /api/svc/ids/alerts"]
 page = ["templates/ids_alerts.html", "ui2/js/sys-ids.js"]
-command = []
+command = ["service ids-alerts"]
 privilege = "services"
-status = "none-needed"
-reason = "intrusion detection alert charts and suppression for people watching the page"
-review_by = "2027-06-30"
+status = "both"

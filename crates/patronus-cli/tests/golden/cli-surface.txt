@@ -232,18 +232,20 @@ device has
 Usage: patronus service [OPTIONS] <COMMAND>
 
 Commands:
-  list    List the services and whether each is on
-  info    Say what a service does and what it takes
-  show    Show the settings and rows of a service
-  status  Show whether a service is on and what it reports
-  on      Switch a service on
-  off     Switch a service off
-  set     Change the settings of a service
-  add     Add a row to a table of a service
-  change  Change a row of a table of a service
-  remove  Remove a row from a table of a service
-  action  Press a button of a service
-  help    Show the help of a command
+  list            List the services and whether each is on
+  info            Say what a service does and what it takes
+  show            Show the settings and rows of a service
+  status          Show whether a service is on and what it reports
+  on              Switch a service on
+  off             Switch a service off
+  set             Change the settings of a service
+  add             Add a row to a table of a service
+  change          Change a row of a table of a service
+  remove          Remove a row from a table of a service
+  action          Press a button of a service
+  ids-alerts      Show the alerts of intrusion detection
+  openvpn-export  Write the file a VPN user loads into the OpenVPN app
+  help            Show the help of a command
 
 Options:
   -h, --help
@@ -553,24 +555,116 @@ Common options:
 Examples:
   patronus service action wol wake id=1
 
+=== patronus service ids-alerts hidden=false aliases=[]
+Show the alerts of intrusion detection
+
+Show the alerts of intrusion detection, newest first (the alert list of the
+page)
+
+Usage: patronus service ids-alerts [OPTIONS]
+
+Options:
+      --window <SPAN>
+          Only the last so long: 30m, 24h or 7d
+
+      --from <FROM>
+          Only from this time (a date and time such as 2027-01-05T08:00, or RFC
+          3339)
+
+      --to <TO>
+          Only until this time
+
+      --src <SRC>
+          Only alerts from this address or network
+
+      --dst <DST>
+          Only alerts to this address or network
+
+      --sid <SID>
+          Only this rule number
+
+      --q <Q>
+          Only alerts whose rule name or category holds this text
+
+      --action <ACTION>
+          Only traffic that was allowed or blocked
+          
+          [possible values: allowed, blocked]
+
+      --limit <LIMIT>
+          How many to show (1 to 1000)
+          
+          [default: 100]
+
+      --offset <OFFSET>
+          Skip this many
+          
+          [default: 0]
+
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service ids-alerts --window 24h --action blocked
+
+=== patronus service openvpn-export hidden=false aliases=[]
+Write the file a VPN user loads into the OpenVPN app
+
+Write the file a VPN user loads into the OpenVPN app (it holds the user's
+private key)
+
+Usage: patronus service openvpn-export [OPTIONS] --file <FILE> <NAME>
+
+Arguments:
+  <NAME>
+          The user's name (see `patronus service show openvpn`)
+
+Options:
+      --file <FILE>
+          File to write, made readable by its owner only
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus service openvpn-export alice --file alice.ovpn
+
 === patronus service help hidden=false aliases=[]
 Show the help of a command
 
 Usage: patronus service help [COMMAND]
 
 Commands:
-  list    List the services and whether each is on
-  info    Say what a service does and what it takes
-  show    Show the settings and rows of a service
-  status  Show whether a service is on and what it reports
-  on      Switch a service on
-  off     Switch a service off
-  set     Change the settings of a service
-  add     Add a row to a table of a service
-  change  Change a row of a table of a service
-  remove  Remove a row from a table of a service
-  action  Press a button of a service
-  help    Show the help of a command
+  list            List the services and whether each is on
+  info            Say what a service does and what it takes
+  show            Show the settings and rows of a service
+  status          Show whether a service is on and what it reports
+  on              Switch a service on
+  off             Switch a service off
+  set             Change the settings of a service
+  add             Add a row to a table of a service
+  change          Change a row of a table of a service
+  remove          Remove a row from a table of a service
+  action          Press a button of a service
+  ids-alerts      Show the alerts of intrusion detection
+  openvpn-export  Write the file a VPN user loads into the OpenVPN app
+  help            Show the help of a command
 
 === patronus service help list hidden=false aliases=[]
 List the services and whether each is on
@@ -626,6 +720,16 @@ Usage: patronus service help remove
 Press a button of a service
 
 Usage: patronus service help action
+
+=== patronus service help ids-alerts hidden=false aliases=[]
+Show the alerts of intrusion detection
+
+Usage: patronus service help ids-alerts
+
+=== patronus service help openvpn-export hidden=false aliases=[]
+Write the file a VPN user loads into the OpenVPN app
+
+Usage: patronus service help openvpn-export
 
 === patronus service help help hidden=false aliases=[]
 Show the help of a command
@@ -10198,6 +10302,7 @@ Commands:
   csr        Make, sign or complete certificate requests
   sign       Sign a request from another device with your authority
   import     Add a certificate and key you already have
+  use-set    Let a service use a certificate
   use-list   Show which certificate each service uses
   settings   Set expiry warning days and the revocation list address
   acme       Certificates from a public authority
@@ -10722,6 +10827,39 @@ Common options:
 Examples:
   patronus cert import web --pem-file web.pem --key-file web.key
 
+=== patronus cert use-set hidden=false aliases=[]
+Let a service use a certificate
+
+Let a service use a certificate; the service takes it up at once (the page's
+"Use for")
+
+Usage: patronus cert use-set [OPTIONS] --cert <CERT> <TARGET>
+
+Arguments:
+  <TARGET>
+          Which service: web, openvpn, ipsec or revproxy:FRONTEND
+
+Options:
+      --cert <CERT>
+          Name of the certificate to use (see `patronus cert list`)
+
+      --ca <CA>
+          Name of the authority whose certificates clients must have (OpenVPN
+          and IPsec)
+          
+          [default: ""]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert use-set web --cert router.example.com
+
 === patronus cert use-list hidden=false aliases=[]
 Show which certificate each service uses
 
@@ -10784,6 +10922,8 @@ Usage: patronus cert acme [OPTIONS] <COMMAND>
 Commands:
   settings  Show or change the public authority settings
   provider  DNS providers used to prove you own a name
+  issue     Get a certificate from the public authority
+  renew     Renew a public certificate now
   help      Show the help of a command
 
 Options:
@@ -11021,6 +11161,75 @@ Show the help of a command
 
 Usage: patronus cert acme provider help help
 
+=== patronus cert acme issue hidden=false aliases=[]
+Get a certificate from the public authority
+
+Get a certificate from the public authority (the page's "Get a public
+certificate")
+
+Usage: patronus cert acme issue [OPTIONS] --domain <DOMAINS> <NAME>
+
+Arguments:
+  <NAME>
+          Name for the new certificate
+
+Options:
+      --domain <DOMAINS>
+          The names it is for, such as vpn.example.com (repeat the option; a *.
+          name needs dns-01)
+
+      --challenge <CHALLENGE>
+          How to prove you own the names: http-01 (port 80 opens briefly) or
+          dns-01 (a DNS provider)
+          
+          [default: http-01]
+          [possible values: http-01, dns-01]
+
+      --provider <PROVIDER>
+          dns-01: the DNS provider (see `patronus cert acme provider list`)
+          
+          [default: ""]
+
+      --key-type <KEY_TYPE>
+          Key type, such as ec256 or rsa2048; empty = the default
+          
+          [default: ""]
+
+      --no-auto-renew
+          Do not renew it automatically before it expires
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert acme issue vpn --domain vpn.example.com
+
+=== patronus cert acme renew hidden=false aliases=[]
+Renew a public certificate now
+
+Usage: patronus cert acme renew [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name (or id) of the certificate
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus cert acme renew vpn
+
 === patronus cert acme help hidden=false aliases=[]
 Show the help of a command
 
@@ -11029,6 +11238,8 @@ Usage: patronus cert acme help [COMMAND]
 Commands:
   settings  Show or change the public authority settings
   provider  DNS providers used to prove you own a name
+  issue     Get a certificate from the public authority
+  renew     Renew a public certificate now
   help      Show the help of a command
 
 === patronus cert acme help settings hidden=false aliases=[]
@@ -11069,6 +11280,16 @@ Add or change a DNS provider
 
 Usage: patronus cert acme help provider set
 
+=== patronus cert acme help issue hidden=false aliases=[]
+Get a certificate from the public authority
+
+Usage: patronus cert acme help issue
+
+=== patronus cert acme help renew hidden=false aliases=[]
+Renew a public certificate now
+
+Usage: patronus cert acme help renew
+
 === patronus cert acme help help hidden=false aliases=[]
 Show the help of a command
 
@@ -11091,6 +11312,7 @@ Commands:
   csr        Make, sign or complete certificate requests
   sign       Sign a request from another device with your authority
   import     Add a certificate and key you already have
+  use-set    Let a service use a certificate
   use-list   Show which certificate each service uses
   settings   Set expiry warning days and the revocation list address
   acme       Certificates from a public authority
@@ -11177,6 +11399,11 @@ Add a certificate and key you already have
 
 Usage: patronus cert help import
 
+=== patronus cert help use-set hidden=false aliases=[]
+Let a service use a certificate
+
+Usage: patronus cert help use-set
+
 === patronus cert help use-list hidden=false aliases=[]
 Show which certificate each service uses
 
@@ -11195,6 +11422,8 @@ Usage: patronus cert help acme [COMMAND]
 Commands:
   settings  Show or change the public authority settings
   provider  DNS providers used to prove you own a name
+  issue     Get a certificate from the public authority
+  renew     Renew a public certificate now
 
 === patronus cert help acme settings hidden=false aliases=[]
 Show or change the public authority settings
@@ -11233,6 +11462,16 @@ Usage: patronus cert help acme provider list
 Add or change a DNS provider
 
 Usage: patronus cert help acme provider set
+
+=== patronus cert help acme issue hidden=false aliases=[]
+Get a certificate from the public authority
+
+Usage: patronus cert help acme issue
+
+=== patronus cert help acme renew hidden=false aliases=[]
+Renew a public certificate now
+
+Usage: patronus cert help acme renew
 
 === patronus cert help help hidden=false aliases=[]
 Show the help of a command
@@ -21419,17 +21658,19 @@ Set up IGMP, NAT64, UPnP, syslog and similar services
 Usage: patronus help service [COMMAND]
 
 Commands:
-  list    List the services and whether each is on
-  info    Say what a service does and what it takes
-  show    Show the settings and rows of a service
-  status  Show whether a service is on and what it reports
-  on      Switch a service on
-  off     Switch a service off
-  set     Change the settings of a service
-  add     Add a row to a table of a service
-  change  Change a row of a table of a service
-  remove  Remove a row from a table of a service
-  action  Press a button of a service
+  list            List the services and whether each is on
+  info            Say what a service does and what it takes
+  show            Show the settings and rows of a service
+  status          Show whether a service is on and what it reports
+  on              Switch a service on
+  off             Switch a service off
+  set             Change the settings of a service
+  add             Add a row to a table of a service
+  change          Change a row of a table of a service
+  remove          Remove a row from a table of a service
+  action          Press a button of a service
+  ids-alerts      Show the alerts of intrusion detection
+  openvpn-export  Write the file a VPN user loads into the OpenVPN app
 
 === patronus help service list hidden=false aliases=[]
 List the services and whether each is on
@@ -21485,6 +21726,16 @@ Usage: patronus help service remove
 Press a button of a service
 
 Usage: patronus help service action
+
+=== patronus help service ids-alerts hidden=false aliases=[]
+Show the alerts of intrusion detection
+
+Usage: patronus help service ids-alerts
+
+=== patronus help service openvpn-export hidden=false aliases=[]
+Write the file a VPN user loads into the OpenVPN app
+
+Usage: patronus help service openvpn-export
 
 === patronus help nic-identity hidden=false aliases=[]
 Keep the names of network cards stable
@@ -23141,6 +23392,7 @@ Commands:
   csr        Make, sign or complete certificate requests
   sign       Sign a request from another device with your authority
   import     Add a certificate and key you already have
+  use-set    Let a service use a certificate
   use-list   Show which certificate each service uses
   settings   Set expiry warning days and the revocation list address
   acme       Certificates from a public authority
@@ -23226,6 +23478,11 @@ Add a certificate and key you already have
 
 Usage: patronus help cert import
 
+=== patronus help cert use-set hidden=false aliases=[]
+Let a service use a certificate
+
+Usage: patronus help cert use-set
+
 === patronus help cert use-list hidden=false aliases=[]
 Show which certificate each service uses
 
@@ -23244,6 +23501,8 @@ Usage: patronus help cert acme [COMMAND]
 Commands:
   settings  Show or change the public authority settings
   provider  DNS providers used to prove you own a name
+  issue     Get a certificate from the public authority
+  renew     Renew a public certificate now
 
 === patronus help cert acme settings hidden=false aliases=[]
 Show or change the public authority settings
@@ -23282,6 +23541,16 @@ Usage: patronus help cert acme provider list
 Add or change a DNS provider
 
 Usage: patronus help cert acme provider set
+
+=== patronus help cert acme issue hidden=false aliases=[]
+Get a certificate from the public authority
+
+Usage: patronus help cert acme issue
+
+=== patronus help cert acme renew hidden=false aliases=[]
+Renew a public certificate now
+
+Usage: patronus help cert acme renew
 
 === patronus help bgp hidden=false aliases=[]
 Set up BGP peers and show their routes

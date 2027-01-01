@@ -125,6 +125,52 @@ pub enum ServiceCommands {
         #[arg(value_name = "KEY=VALUE")]
         values: Vec<String>,
     },
+    /// Show the alerts of intrusion detection, newest first (the alert list of the page)
+    #[command(name = "ids-alerts")]
+    IdsAlerts {
+        /// Only the last so long: 30m, 24h or 7d
+        #[arg(long, value_name = "SPAN", conflicts_with = "from")]
+        window: Option<String>,
+        /// Only from this time (a date and time such as 2027-01-05T08:00, or RFC 3339)
+        #[arg(long)]
+        from: Option<String>,
+        /// Only until this time
+        #[arg(long)]
+        to: Option<String>,
+        /// Only alerts from this address or network
+        #[arg(long)]
+        src: Option<String>,
+        /// Only alerts to this address or network
+        #[arg(long)]
+        dst: Option<String>,
+        /// Only this rule number
+        #[arg(long)]
+        sid: Option<i64>,
+        /// Only alerts whose rule name or category holds this text
+        #[arg(long)]
+        q: Option<String>,
+        /// Only traffic that was allowed or blocked
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(["allowed", "blocked"]))]
+        action: Option<String>,
+        /// How many to show (1 to 1000)
+        #[arg(long, default_value_t = 100)]
+        limit: i64,
+        /// Skip this many
+        #[arg(long, default_value_t = 0)]
+        offset: i64,
+        /// text (default) or json
+        #[arg(short, long, default_value = "text", value_parser = clap::builder::PossibleValuesParser::new(netout::FORMATS))]
+        output: String,
+    },
+    /// Write the file a VPN user loads into the OpenVPN app (it holds the user's private key)
+    #[command(name = "openvpn-export")]
+    OpenvpnExport {
+        /// The user's name (see `patronus service show openvpn`)
+        name: String,
+        /// File to write, made readable by its owner only
+        #[arg(long, value_name = "FILE")]
+        file: std::path::PathBuf,
+    },
 }
 
 pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
@@ -146,5 +192,7 @@ pub const HELP: &[crate::help::H] = &[
     crate::help::H("service add", "", "Add a row to a table of a service", "patronus service add syslog targets host=10.0.0.9 port=514"),
     crate::help::H("service change", "", "Change a row of a table of a service", "patronus service change syslog targets 1 enabled=no"),
     crate::help::H("service remove", "", "Remove a row from a table of a service", "patronus service remove syslog targets 1"),
+    crate::help::H("service ids-alerts", "", "Show the alerts of intrusion detection", "patronus service ids-alerts --window 24h --action blocked"),
+    crate::help::H("service openvpn-export", "", "Write the file a VPN user loads into the OpenVPN app", "patronus service openvpn-export alice --file alice.ovpn"),
     crate::help::H("service action", "", "Press a button of a service", "patronus service action wol wake id=1"),
 ];

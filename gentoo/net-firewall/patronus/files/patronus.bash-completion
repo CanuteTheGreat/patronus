@@ -21,6 +21,8 @@ _patronus() {
             "service/change") node="service change" ;;
             "service/remove") node="service remove" ;;
             "service/action") node="service action" ;;
+            "service/ids-alerts") node="service ids-alerts" ;;
+            "service/openvpn-export") node="service openvpn-export" ;;
             "/nic-identity") node="nic-identity" ;;
             "nic-identity/restore") node="nic-identity restore" ;;
             "nic-identity/status") node="nic-identity status" ;;
@@ -302,6 +304,7 @@ _patronus() {
             "cert csr/complete") node="cert csr complete" ;;
             "cert/sign") node="cert sign" ;;
             "cert/import") node="cert import" ;;
+            "cert/use-set") node="cert use-set" ;;
             "cert/use-list") node="cert use-list" ;;
             "cert/settings") node="cert settings" ;;
             "cert/acme") node="cert acme" ;;
@@ -311,6 +314,8 @@ _patronus() {
             "cert acme/provider") node="cert acme provider" ;;
             "cert acme provider/list") node="cert acme provider list" ;;
             "cert acme provider/set") node="cert acme provider set" ;;
+            "cert acme/issue") node="cert acme issue" ;;
+            "cert acme/renew") node="cert acme renew" ;;
             "/bgp") node="bgp" ;;
             "bgp/peer") node="bgp peer" ;;
             "bgp/status") node="bgp status" ;;
@@ -547,7 +552,7 @@ _patronus() {
         "doctor") words="--bundle --db --help --json --repair -h" ;;
         "services") words="--db --help -h" ;;
         "completions") words="--db --help -h" ;;
-        "service") words="--db --help -h action add change info list off on remove set show status" ;;
+        "service") words="--db --help -h action add change ids-alerts info list off on openvpn-export remove set show status" ;;
         "service list") words="--db --help --output -h -o" ;;
         "service info") words="--db --help --output -h -o" ;;
         "service show") words="--db --help --output -h -o" ;;
@@ -559,6 +564,8 @@ _patronus() {
         "service change") words="--db --help -h" ;;
         "service remove") words="--db --help -h" ;;
         "service action") words="--db --help -h" ;;
+        "service ids-alerts") words="--action --db --dst --from --help --limit --offset --output --q --sid --src --to --window -h -o" ;;
+        "service openvpn-export") words="--db --file --help -h" ;;
         "nic-identity") words="--db --help -h pin restore status unpin" ;;
         "nic-identity restore") words="--boot --db --help -h" ;;
         "nic-identity status") words="--db --help --json -h" ;;
@@ -824,7 +831,7 @@ _patronus() {
         "ha-sync push") words="--db --help -h" ;;
         "ha-sync configure") words="--db --dry-run --help --password-stdin --spec -h" ;;
         "ha-sync push-now") words="--db --dry-run --help -h" ;;
-        "cert") words="--db --help -h acme ca-cert ca-create check crl csr export import issue list revoke settings sign use-list" ;;
+        "cert") words="--db --help -h acme ca-cert ca-create check crl csr export import issue list revoke settings sign use-list use-set" ;;
         "cert list") words="--db --help -h" ;;
         "cert ca-create") words="--days --db --help --key-type --kind --parent -h" ;;
         "cert issue") words="--ca --cn --days --db --help --key-type --san --usage -h" ;;
@@ -840,15 +847,18 @@ _patronus() {
         "cert csr complete") words="--cert-file --chain-file --db --help -h" ;;
         "cert sign") words="--ca --days --db --help --name --san --usage -h" ;;
         "cert import") words="--db --help --key-file --key-password-file --kind --password-file --pem-file --pkcs12-file -h" ;;
+        "cert use-set") words="--ca --cert --db --help -h" ;;
         "cert use-list") words="--db --help --output -h -o" ;;
         "cert settings") words="--crl-base-url --db --help --warn-days -h" ;;
-        "cert acme") words="--db --help -h provider settings" ;;
+        "cert acme") words="--db --help -h issue provider renew settings" ;;
         "cert acme settings") words="--db --help -h set show" ;;
         "cert acme settings show") words="--db --help --output -h -o" ;;
         "cert acme settings set") words="--ca-file --db --directory --dns-check-server --dns-wait-secs --eab-hmac-file --eab-kid --email --help --renew-days -h" ;;
         "cert acme provider") words="--db --help -h list set" ;;
         "cert acme provider list") words="--db --help --output -h -o" ;;
         "cert acme provider set") words="--config --db --help --kind --secret-file -h" ;;
+        "cert acme issue") words="--challenge --db --domain --help --key-type --no-auto-renew --provider -h" ;;
+        "cert acme renew") words="--db --help -h" ;;
         "bgp") words="--db --help -h peer routes status" ;;
         "bgp peer") words="--address --asn --db --help --local-asn --router-id -a -h -s" ;;
         "bgp status") words="--db --help -h" ;;

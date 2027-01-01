@@ -991,6 +991,9 @@ pub async fn run_order(
 // environment, hooks
 // ---------------------------------------------------------------------------
 
+/// How to prove that you own a name (the page's drop-down and `--challenge` of `cert acme issue`).
+pub const CHALLENGES: &[&str] = &["http-01", "dns-01"];
+
 /// What the ACME code needs from the process around it.
 #[async_trait]
 pub trait Hooks: Send + Sync {

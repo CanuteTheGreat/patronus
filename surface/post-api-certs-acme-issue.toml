@@ -1,8 +1,7 @@
 feature = "post-api-certs-acme-issue"
-text = ""
+text = "Get a certificate from the public authority"
 api = ["POST /api/certs/acme/issue"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert acme issue"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

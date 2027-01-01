@@ -1,8 +1,7 @@
 feature = "post-api-certs-acme-by-renew"
-text = ""
+text = "Renew a public certificate now"
 api = ["POST /api/certs/acme/:id/renew"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert acme renew"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

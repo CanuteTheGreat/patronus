@@ -586,10 +586,166 @@ pub async fn run(
         } => change(&ops, &slug, &table, id, &values, &mut secret).await,
         C::Remove { slug, table, id } => remove(&ops, &slug, &table, id).await,
         C::Action { slug, name, values } => action(&ops, &slug, &name, &values).await,
+        C::IdsAlerts {
+            window,
+            from,
+            to,
+            src,
+            dst,
+            sid,
+            q,
+            action,
+            limit,
+            offset,
+            output,
+        } => {
+            ids_alerts(
+                &ops,
+                IdsQuery {
+                    window,
+                    from,
+                    to,
+                    src,
+                    dst,
+                    sid,
+                    q,
+                    action,
+                    limit,
+                    offset,
+                },
+                &output,
+            )
+            .await
+        }
+        C::OpenvpnExport { name, file } => openvpn_export(&ops, &name, &file).await,
     };
     ops.store.close().await;
     print!("{}", text?);
     Ok(())
+}
+
+/// The options of `service ids-alerts`.
+#[cfg_attr(not(feature = "intrusion-detection"), allow(dead_code))]
+pub struct IdsQuery {
+    pub window: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub src: Option<String>,
+    pub dst: Option<String>,
+    pub sid: Option<i64>,
+    pub q: Option<String>,
+    pub action: Option<String>,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+#[cfg(feature = "intrusion-detection")]
+async fn ids_alerts(ops: &LanOps, a: IdsQuery, output: &str) -> anyhow::Result<String> {
+    use patronus_network::ids_alerts as ids;
+    let time = |what: &str, v: &Option<String>| -> anyhow::Result<Option<i64>> {
+        v.as_deref()
+            .map(|t| {
+                ids::parse_time(t).ok_or_else(|| {
+                    anyhow::anyhow!("--{what}: {t:?} is not a time (like 2027-01-05T08:00)")
+                })
+            })
+            .transpose()
+    };
+    let mut from = time("from", &a.from)?;
+    if let Some(w) = &a.window {
+        let secs = ids::window_secs(w).ok_or_else(|| {
+            anyhow::anyhow!("--window: {w:?} is not a span (like 30m, 24h or 7d)")
+        })?;
+        from = Some(chrono::Utc::now().timestamp() - secs);
+    }
+    let f = ids::Filter {
+        from,
+        to: time("to", &a.to)?,
+        src: a.src,
+        dst: a.dst,
+        sid: a.sid,
+        q: a.q,
+        action: a.action,
+        limit: a.limit,
+        offset: a.offset,
+    };
+    let (total, rows) = ids::query(&ops.store, &f).await?;
+    if netout::is_json(output) {
+        return netout::to_text(&serde_json::json!({
+            "total": total,
+            "limit": a.limit.clamp(1, 1000),
+            "offset": a.offset.max(0),
+            "alerts": rows
+        }));
+    }
+    if rows.is_empty() {
+        return Ok(format!("No alerts match ({total} in all).\n"));
+    }
+    let mut out = format!("{total} alerts match; showing {}\n", rows.len());
+    for r in &rows {
+        let g = |k: &str| match &r[k] {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Null => "-".into(),
+            v => v.to_string(),
+        };
+        out.push_str(&format!(
+            "{}  {:<8} {} -> {}  [{}] {}\n",
+            g("ts"),
+            g("action"),
+            g("src_ip"),
+            g("dst_ip"),
+            g("sid"),
+            g("signature")
+        ));
+    }
+    Ok(out)
+}
+
+#[cfg(not(feature = "intrusion-detection"))]
+async fn ids_alerts(_: &LanOps, _: IdsQuery, _: &str) -> anyhow::Result<String> {
+    anyhow::bail!("intrusion detection is not part of this device's build")
+}
+
+#[cfg(feature = "vpn-openvpn")]
+async fn openvpn_export(
+    ops: &LanOps,
+    name: &str,
+    file: &std::path::Path,
+) -> anyhow::Result<String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._:@+-".contains(c))
+    {
+        anyhow::bail!("{name:?} is not a VPN user name (see `patronus service show openvpn`)");
+    }
+    let p = patronus_network::openvpn_server::export_profile(&ops.store, name)
+        .await
+        .map_err(|e| {
+            if e.to_string().contains("no such OpenVPN client") {
+                anyhow::anyhow!("{e}; see `patronus service show openvpn` for the users")
+            } else {
+                anyhow::anyhow!("{e}")
+            }
+        })?;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(file)
+        .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", file.display()))?;
+    f.write_all(p.as_bytes())?;
+    Ok(format!(
+        "Wrote {} for {name}; it holds the user's private key, so only its owner can read it\n",
+        file.display()
+    ))
+}
+
+#[cfg(not(feature = "vpn-openvpn"))]
+async fn openvpn_export(_: &LanOps, _: &str, _: &std::path::Path) -> anyhow::Result<String> {
+    anyhow::bail!("the OpenVPN server is not part of this device's build")
 }
 
 #[cfg(test)]

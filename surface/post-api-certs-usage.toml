@@ -1,8 +1,7 @@
 feature = "post-api-certs-usage"
-text = ""
+text = "Let a service use a certificate"
 api = ["POST /api/certs/usage"]
 page = ["templates/certificates.html"]
-command = []
+command = ["cert use-set"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

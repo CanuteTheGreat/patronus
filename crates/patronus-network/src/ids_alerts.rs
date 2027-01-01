@@ -380,6 +380,41 @@ pub async fn summary(store: &ConfigStore) -> Result<Value> {
     }))
 }
 
+/// `1700000000`, an RFC 3339 time, or a local `YYYY-MM-DDTHH:MM` from a date picker.
+pub fn parse_time(s: &str) -> Option<i64> {
+    let s = s.trim();
+    if let Ok(n) = s.parse::<i64>() {
+        return Some(n);
+    }
+    if let Ok(d) = chrono::DateTime::parse_from_rfc3339(s) {
+        return Some(d.timestamp());
+    }
+    for fmt in ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"] {
+        if let Ok(n) = chrono::NaiveDateTime::parse_from_str(s, fmt) {
+            use chrono::TimeZone;
+            return chrono::Local
+                .from_local_datetime(&n)
+                .single()
+                .map(|d| d.timestamp());
+        }
+    }
+    None
+}
+
+/// `24h`, `7d`, `30m` -> seconds.
+pub fn window_secs(s: &str) -> Option<i64> {
+    let (n, unit) = s.split_at(s.len().checked_sub(1)?);
+    let n: i64 = n.parse().ok()?;
+    Some(
+        n * match unit {
+            "m" => 60,
+            "h" => 3600,
+            "d" => 86_400,
+            _ => return None,
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

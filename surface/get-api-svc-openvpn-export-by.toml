@@ -1,8 +1,7 @@
 feature = "get-api-svc-openvpn-export-by"
-text = ""
+text = "Write the file a VPN user loads into the OpenVPN app"
 api = ["GET /api/svc/openvpn/export/:name"]
 page = ["templates/svc.html", "ui2/js/vpn-other.js"]
-command = []
+command = ["service openvpn-export"]
 privilege = "services"
-status = "page-only"
-priority = "P2"
+status = "both"
