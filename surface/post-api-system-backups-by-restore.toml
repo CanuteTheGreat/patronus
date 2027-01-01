@@ -1,8 +1,7 @@
 feature = "post-api-system-backups-by-restore"
-text = ""
+text = "Go back to the settings of a backup file"
 api = ["POST /api/system/backups/:name/restore"]
 page = ["templates/system.html", "ui2/js/sys-history.js"]
-command = []
+command = ["backup restore"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

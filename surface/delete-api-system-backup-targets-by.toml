@@ -1,8 +1,7 @@
 feature = "delete-api-system-backup-targets-by"
-text = ""
+text = "Remove a remote copy"
 api = ["DELETE /api/system/backup-targets/:id"]
 page = ["templates/system.html", "ui2/js/sys-history.js"]
-command = []
+command = ["backup target delete"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

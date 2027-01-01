@@ -497,40 +497,21 @@ pub async fn upload_restore(
     headers: axum::http::HeaderMap,
     body: Bytes,
 ) -> Response {
-    // an encrypted remote backup (PBK1): decrypt with X-Backup-Passphrase
-    let body = if crate::backup_remote::is_encrypted(&body) {
-        let Some(p) = headers
-            .get("x-backup-passphrase")
-            .and_then(|v| v.to_str().ok())
-        else {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "Invalid backup: it is encrypted, send the passphrase in the X-Backup-Passphrase header",
-            );
-        };
-        match crate::backup_remote::decrypt(&body, p) {
-            Ok(plain) => Bytes::from(plain),
-            Err(e) => return err(e),
-        }
-    } else {
-        body
-    };
-    let (b, doc) = match state.system.save_upload(&body).await {
-        Ok(x) => x,
-        Err(e) => return err(e),
-    };
+    // an encrypted remote backup (PBK1) is decrypted with X-Backup-Passphrase
+    let passphrase = headers
+        .get("x-backup-passphrase")
+        .and_then(|v| v.to_str().ok());
     match state
         .system
-        .restore_as(
+        .restore_upload(
             &state.config_store,
-            &doc,
-            &b.name,
+            &body,
+            passphrase,
             &admin.session.username,
-            "import",
         )
         .await
     {
-        Ok(lines) => {
+        Ok((b, doc, lines)) => {
             end_sessions_after_restore(&state, &admin, &doc).await;
             Json(json!({ "ok": true, "restored": b.name, "applied": lines })).into_response()
         }
@@ -1341,46 +1322,9 @@ pub async fn factory_reset(
     {
         return error(StatusCode::FORBIDDEN, "wrong password");
     }
-    let backup = match state.system.create_backup(&state.config_store).await {
-        Ok(b) => b,
-        Err(e) => return err(e),
-    };
-    // the defaults are built on a scratch store; that future is not Send,
-    // so it runs on a blocking thread
-    let handle = tokio::runtime::Handle::current();
-    let doc = tokio::task::spawn_blocking(move || {
-        handle.block_on(async {
-            let scratch = patronus_config::ConfigStore::open_in_memory()
-                .await
-                .map_err(|e| e.to_string())?;
-            let bootstrap = patronus_config::defaults::Bootstrap::load(
-                &patronus_config::defaults::default_bootstrap_path(),
-            )
-            .ok()
-            .flatten();
-            patronus_config::defaults::ensure_defaults(
-                &scratch,
-                bootstrap.as_ref(),
-                &patronus_config::defaults::existing_interfaces(),
-            )
-            .await
-            .map_err(|e| format!("building the defaults: {e}"))?;
-            scratch.export_json().await.map_err(|e| e.to_string())
-        })
-    })
-    .await;
-    let doc = match doc {
-        Ok(Ok(d)) => d,
-        Ok(Err(e)) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
-        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    };
-    match state
-        .system
-        .restore(&state.config_store, &doc, "factory reset")
-        .await
-    {
-        Ok(lines) => {
-            Json(json!({ "ok": true, "backup": backup.name, "applied": lines })).into_response()
+    match state.system.factory_reset(&state.config_store).await {
+        Ok((backup, lines)) => {
+            Json(json!({ "ok": true, "backup": backup, "applied": lines })).into_response()
         }
         Err(e) => err(e),
     }

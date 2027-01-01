@@ -1,8 +1,7 @@
 feature = "get-api-system-backup-targets"
-text = ""
+text = "List the remote copies"
 api = ["GET /api/system/backup-targets"]
 page = ["templates/system.html", "ui2/js/sys-history.js"]
-command = []
+command = ["backup target list"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

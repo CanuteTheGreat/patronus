@@ -107,6 +107,15 @@ impl AppState {
         config_store: Arc<ConfigStore>,
         firewall_applier: Arc<dyn Applier>,
     ) -> anyhow::Result<Self> {
+        Self::with_monitoring(config_store, firewall_applier, MonitoringManager::new()).await
+    }
+
+    /// [`new`](Self::new) with the monitoring state given (the command line passes the idle one).
+    pub async fn with_monitoring(
+        config_store: Arc<ConfigStore>,
+        firewall_applier: Arc<dyn Applier>,
+        monitoring: MonitoringManager,
+    ) -> anyhow::Result<Self> {
         // a dry-run scope (staged-change review) reaches no applier, whatever was passed in
         let firewall_applier: Arc<dyn Applier> =
             Arc::new(patronus_config::DryGuard(firewall_applier));
@@ -140,7 +149,7 @@ impl AppState {
                 SystemManager::new(system::backup_dir_for(config_store.path()))
                     .with_appliers(all_appliers(firewall_applier.clone())),
             ),
-            monitoring: Arc::new(MonitoringManager::new()),
+            monitoring: Arc::new(monitoring),
             auth: AuthState::new(config_store.clone()),
             backup_targets: crate::backup_remote::BackupTargets::new(config_store.clone()),
             config_store,
@@ -149,6 +158,17 @@ impl AppState {
             ))),
         })
     }
+}
+
+/// The state the command line works through (`patronus backup`, `patronus system ...`): the same managers
+/// the pages use, over an opened store, with the real firewall applier.
+pub async fn for_cli(store: Arc<ConfigStore>) -> anyhow::Result<AppState> {
+    AppState::with_monitoring(
+        store,
+        Arc::new(patronus_firewall::FirewallApplier),
+        MonitoringManager::idle(),
+    )
+    .await
 }
 
 /// Every subsystem applier patronus-web can drive (each through `patronus

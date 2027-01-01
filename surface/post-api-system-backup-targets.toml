@@ -1,8 +1,7 @@
 feature = "post-api-system-backup-targets"
-text = ""
+text = "Add a remote copy on a schedule"
 api = ["POST /api/system/backup-targets"]
 page = ["templates/system.html", "ui2/js/sys-history.js"]
-command = []
+command = ["backup target add"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

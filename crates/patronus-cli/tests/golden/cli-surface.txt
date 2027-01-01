@@ -42,7 +42,9 @@ Users and security:
   users           Recover web UI accounts on this router
 
 Updates and backup:
+  backup          Make, list and restore backup files of the settings
   config          Back up, compare and roll back the configuration
+  factory-reset   Put the router back to its first-boot settings
   import          Take over the settings of another router
   update          Check for updates and install them
 
@@ -8522,6 +8524,450 @@ Usage: patronus guest help voucher-delete
 Show the help of a command
 
 Usage: patronus guest help help
+
+=== patronus backup hidden=false aliases=[]
+Make, list and restore backup files of the settings
+
+Backup files of the settings, and copies sent to another place
+
+Usage: patronus backup [OPTIONS] <COMMAND>
+
+Commands:
+  list          List the backup files
+  create        Make a backup file of every setting now
+  download      Copy a backup file out of the router
+  delete        Delete a backup file from this router
+  restore       Go back to the settings of a backup file
+  restore-file  Restore from a backup file you copied back
+  target        Show and change the remote copies
+  help          Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus backup list
+
+=== patronus backup list hidden=false aliases=[]
+List the backup files
+
+Usage: patronus backup list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus backup list
+
+=== patronus backup create hidden=false aliases=[]
+Make a backup file of every setting now
+
+Usage: patronus backup create [OPTIONS]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus backup create
+
+=== patronus backup download hidden=false aliases=[]
+Copy a backup file out of the router
+
+Usage: patronus backup download [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          File name, as `backup list` shows it
+
+Options:
+      --out <FILE>
+          Where to write it (default: the same name in this folder)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus backup download patronus-config-20270101-0930.json --out /root/b.json
+
+=== patronus backup delete hidden=false aliases=[]
+Delete a backup file from this router
+
+Usage: patronus backup delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          File name, as `backup list` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus backup delete patronus-config-20270101-0930.json
+
+=== patronus backup restore hidden=false aliases=[]
+Go back to the settings of a backup file
+
+Go back to the settings of a backup file on this router
+
+Usage: patronus backup restore [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          File name, as `backup list` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus backup restore patronus-config-20270101-0930.json
+
+=== patronus backup restore-file hidden=false aliases=[]
+Restore from a backup file you copied back
+
+Restore from a backup file you copied back (also an encrypted remote copy)
+
+Usage: patronus backup restore-file [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          The file
+
+Options:
+      --passphrase-file <FILE>
+          Read the passphrase of an encrypted copy from the first line of this
+          file
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus backup restore-file /root/b.json
+
+=== patronus backup target hidden=false aliases=[]
+Show and change the remote copies
+
+Remote copies: a backup sent to another place on a schedule
+
+Usage: patronus backup target [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the remote copies
+  add     Add a remote copy on a schedule
+  delete  Remove a remote copy
+  run     Send a backup to a remote copy now
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus backup target list
+
+=== patronus backup target list hidden=false aliases=[]
+List the remote copies
+
+Usage: patronus backup target list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus backup target list
+
+=== patronus backup target add hidden=false aliases=[]
+Add a remote copy on a schedule
+
+Add a remote copy (web WebDAV, SFTP or FTPS address)
+
+Usage: patronus backup target add [OPTIONS] <NAME> <URL>
+
+Arguments:
+  <NAME>
+          Name of the remote copy
+
+  <URL>
+          Address: https://, http://, sftp:// or ftps://
+
+Options:
+      --user <USER>
+          User name at that address
+          
+          [default: ""]
+
+      --password-file <FILE>
+          Read the password from the first line of this file
+
+      --passphrase-file <FILE>
+          Encrypt each backup first; read the passphrase from the first line of
+          this file
+
+      --every-hours <EVERY_HOURS>
+          Hours between copies (0 = only when you run it)
+          
+          [default: 24]
+
+      --insecure-tls
+          Accept a certificate that cannot be checked
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus backup target add nas sftp://nas.example.net/backups/ --user bak
+  --password-file /root/pw
+
+=== patronus backup target delete hidden=false aliases=[]
+Remove a remote copy
+
+Remove a remote copy (copies already sent stay where they are)
+
+Usage: patronus backup target delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Number, as `backup target list` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus backup target delete 1
+
+=== patronus backup target run hidden=false aliases=[]
+Send a backup to a remote copy now
+
+Usage: patronus backup target run [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Number, as `backup target list` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus backup target run 1
+
+=== patronus backup target help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus backup target help [COMMAND]
+
+Commands:
+  list    List the remote copies
+  add     Add a remote copy on a schedule
+  delete  Remove a remote copy
+  run     Send a backup to a remote copy now
+  help    Show the help of a command
+
+=== patronus backup target help list hidden=false aliases=[]
+List the remote copies
+
+Usage: patronus backup target help list
+
+=== patronus backup target help add hidden=false aliases=[]
+Add a remote copy on a schedule
+
+Usage: patronus backup target help add
+
+=== patronus backup target help delete hidden=false aliases=[]
+Remove a remote copy
+
+Usage: patronus backup target help delete
+
+=== patronus backup target help run hidden=false aliases=[]
+Send a backup to a remote copy now
+
+Usage: patronus backup target help run
+
+=== patronus backup target help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus backup target help help
+
+=== patronus backup help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus backup help [COMMAND]
+
+Commands:
+  list          List the backup files
+  create        Make a backup file of every setting now
+  download      Copy a backup file out of the router
+  delete        Delete a backup file from this router
+  restore       Go back to the settings of a backup file
+  restore-file  Restore from a backup file you copied back
+  target        Show and change the remote copies
+  help          Show the help of a command
+
+=== patronus backup help list hidden=false aliases=[]
+List the backup files
+
+Usage: patronus backup help list
+
+=== patronus backup help create hidden=false aliases=[]
+Make a backup file of every setting now
+
+Usage: patronus backup help create
+
+=== patronus backup help download hidden=false aliases=[]
+Copy a backup file out of the router
+
+Usage: patronus backup help download
+
+=== patronus backup help delete hidden=false aliases=[]
+Delete a backup file from this router
+
+Usage: patronus backup help delete
+
+=== patronus backup help restore hidden=false aliases=[]
+Go back to the settings of a backup file
+
+Usage: patronus backup help restore
+
+=== patronus backup help restore-file hidden=false aliases=[]
+Restore from a backup file you copied back
+
+Usage: patronus backup help restore-file
+
+=== patronus backup help target hidden=false aliases=[]
+Show and change the remote copies
+
+Usage: patronus backup help target [COMMAND]
+
+Commands:
+  list    List the remote copies
+  add     Add a remote copy on a schedule
+  delete  Remove a remote copy
+  run     Send a backup to a remote copy now
+
+=== patronus backup help target list hidden=false aliases=[]
+List the remote copies
+
+Usage: patronus backup help target list
+
+=== patronus backup help target add hidden=false aliases=[]
+Add a remote copy on a schedule
+
+Usage: patronus backup help target add
+
+=== patronus backup help target delete hidden=false aliases=[]
+Remove a remote copy
+
+Usage: patronus backup help target delete
+
+=== patronus backup help target run hidden=false aliases=[]
+Send a backup to a remote copy now
+
+Usage: patronus backup help target run
+
+=== patronus backup help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus backup help help
+
+=== patronus factory-reset hidden=false aliases=[]
+Put the router back to its first-boot settings
+
+Put the router back to its first-boot settings (a backup is made first)
+
+Usage: patronus factory-reset [OPTIONS] --confirm <RESET>
+
+Options:
+      --confirm <RESET>
+          Type RESET to confirm
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus factory-reset --confirm RESET
 
 === patronus cron hidden=false aliases=[]
 Run commands on a schedule
@@ -22716,6 +23162,8 @@ Commands:
                   address
   firmware        Check and install a system image, and the way back
   guest           Run a separate network for visitors
+  backup          Make, list and restore backup files of the settings
+  factory-reset   Put the router back to its first-boot settings
   cron            Run commands on a schedule
   kea-ddns        Update DNS names from Kea DHCP leases
   udp-relay       Relay UDP broadcasts between networks
@@ -24173,6 +24621,86 @@ Usage: patronus help guest vouchers
 Delete a voucher
 
 Usage: patronus help guest voucher-delete
+
+=== patronus help backup hidden=false aliases=[]
+Make, list and restore backup files of the settings
+
+Usage: patronus help backup [COMMAND]
+
+Commands:
+  list          List the backup files
+  create        Make a backup file of every setting now
+  download      Copy a backup file out of the router
+  delete        Delete a backup file from this router
+  restore       Go back to the settings of a backup file
+  restore-file  Restore from a backup file you copied back
+  target        Show and change the remote copies
+
+=== patronus help backup list hidden=false aliases=[]
+List the backup files
+
+Usage: patronus help backup list
+
+=== patronus help backup create hidden=false aliases=[]
+Make a backup file of every setting now
+
+Usage: patronus help backup create
+
+=== patronus help backup download hidden=false aliases=[]
+Copy a backup file out of the router
+
+Usage: patronus help backup download
+
+=== patronus help backup delete hidden=false aliases=[]
+Delete a backup file from this router
+
+Usage: patronus help backup delete
+
+=== patronus help backup restore hidden=false aliases=[]
+Go back to the settings of a backup file
+
+Usage: patronus help backup restore
+
+=== patronus help backup restore-file hidden=false aliases=[]
+Restore from a backup file you copied back
+
+Usage: patronus help backup restore-file
+
+=== patronus help backup target hidden=false aliases=[]
+Show and change the remote copies
+
+Usage: patronus help backup target [COMMAND]
+
+Commands:
+  list    List the remote copies
+  add     Add a remote copy on a schedule
+  delete  Remove a remote copy
+  run     Send a backup to a remote copy now
+
+=== patronus help backup target list hidden=false aliases=[]
+List the remote copies
+
+Usage: patronus help backup target list
+
+=== patronus help backup target add hidden=false aliases=[]
+Add a remote copy on a schedule
+
+Usage: patronus help backup target add
+
+=== patronus help backup target delete hidden=false aliases=[]
+Remove a remote copy
+
+Usage: patronus help backup target delete
+
+=== patronus help backup target run hidden=false aliases=[]
+Send a backup to a remote copy now
+
+Usage: patronus help backup target run
+
+=== patronus help factory-reset hidden=false aliases=[]
+Put the router back to its first-boot settings
+
+Usage: patronus help factory-reset
 
 === patronus help cron hidden=false aliases=[]
 Run commands on a schedule

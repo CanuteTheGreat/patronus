@@ -388,6 +388,72 @@ impl SystemManager {
         Ok((b, doc))
     }
 
+    /// What the page's "restore from a file" and `patronus backup restore-file` do: decrypt an encrypted
+    /// remote backup (`PBK1`) with `passphrase`, keep the file as a backup and restore it. Returns the kept
+    /// backup, the document and the lines the appliers reported.
+    pub async fn restore_upload(
+        &self,
+        store: &ConfigStore,
+        body: &[u8],
+        passphrase: Option<&str>,
+        actor: &str,
+    ) -> anyhow::Result<(crate::templates::Backup, Value, Vec<String>)> {
+        let plain;
+        let body = if crate::backup_remote::is_encrypted(body) {
+            let Some(p) = passphrase else {
+                anyhow::bail!(
+                    "Invalid backup: it is encrypted, send the passphrase in the X-Backup-Passphrase header"
+                );
+            };
+            plain = crate::backup_remote::decrypt(body, p)?;
+            &plain[..]
+        } else {
+            body
+        };
+        let (b, doc) = self.save_upload(body).await?;
+        let lines = self
+            .restore_as(store, &doc, &b.name, actor, "import")
+            .await?;
+        Ok((b, doc, lines))
+    }
+
+    /// POST /api/system/factory-reset without the confirmation (the caller asks for it): back the configuration
+    /// up, then replace it with a first-boot one (interface roles from patronus.toml, the safe default ruleset)
+    /// and apply it. Web accounts are kept. Returns the backup's name and what the appliers reported.
+    pub async fn factory_reset(
+        &self,
+        store: &ConfigStore,
+    ) -> anyhow::Result<(String, Vec<String>)> {
+        let backup = self.create_backup(store).await?;
+        // the defaults are built on a scratch store; that future is not Send, so it runs on a blocking thread
+        let handle = tokio::runtime::Handle::current();
+        let doc = tokio::task::spawn_blocking(move || {
+            handle.block_on(async {
+                let scratch = patronus_config::ConfigStore::open_in_memory()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let bootstrap = patronus_config::defaults::Bootstrap::load(
+                    &patronus_config::defaults::default_bootstrap_path(),
+                )
+                .ok()
+                .flatten();
+                patronus_config::defaults::ensure_defaults(
+                    &scratch,
+                    bootstrap.as_ref(),
+                    &patronus_config::defaults::existing_interfaces(),
+                )
+                .await
+                .map_err(|e| format!("building the defaults: {e}"))?;
+                scratch.export_json().await.map_err(|e| e.to_string())
+            })
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let lines = self.restore(store, &doc, "factory reset").await?;
+        Ok((backup.name, lines))
+    }
+
     /// Read a stored backup as a document.
     pub async fn backup_doc(&self, name: &str) -> anyhow::Result<Option<Value>> {
         match self.read_backup(name).await? {

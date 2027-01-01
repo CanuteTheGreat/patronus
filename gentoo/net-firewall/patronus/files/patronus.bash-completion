@@ -236,6 +236,19 @@ _patronus() {
             "guest/voucher") node="guest voucher" ;;
             "guest/vouchers") node="guest vouchers" ;;
             "guest/voucher-delete") node="guest voucher-delete" ;;
+            "/backup") node="backup" ;;
+            "backup/list") node="backup list" ;;
+            "backup/create") node="backup create" ;;
+            "backup/download") node="backup download" ;;
+            "backup/delete") node="backup delete" ;;
+            "backup/restore") node="backup restore" ;;
+            "backup/restore-file") node="backup restore-file" ;;
+            "backup/target") node="backup target" ;;
+            "backup target/list") node="backup target list" ;;
+            "backup target/add") node="backup target add" ;;
+            "backup target/delete") node="backup target delete" ;;
+            "backup target/run") node="backup target run" ;;
+            "/factory-reset") node="factory-reset" ;;
             "/cron") node="cron" ;;
             "cron/list") node="cron list" ;;
             "cron/show") node="cron show" ;;
@@ -575,7 +588,7 @@ _patronus() {
         esac
     done
     case "$node" in
-        "") words="--config --db --help --verbose --version -V -c -h -v api-key apply bgp captive-portal cert completions config cron ddns device dhcp dns doctor edge firewall firmware gateway gitops guest ha host import interface ipdb kea-ddns logs metrics nic-identity ntp offload plugin qos relay route segmentation service services status udp-relay update users vpn web-settings wifi ztp" ;;
+        "") words="--config --db --help --verbose --version -V -c -h -v api-key apply backup bgp captive-portal cert completions config cron ddns device dhcp dns doctor edge factory-reset firewall firmware gateway gitops guest ha host import interface ipdb kea-ddns logs metrics nic-identity ntp offload plugin qos relay route segmentation service services status udp-relay update users vpn web-settings wifi ztp" ;;
         "logs") words="--db --help --previous-boot -h" ;;
         "apply") words="--bootstrap --db --dry-run --help --phase -h" ;;
         "doctor") words="--bundle --db --help --json --repair -h" ;;
@@ -808,6 +821,19 @@ _patronus() {
         "guest voucher") words="--db --help --minutes --name -h" ;;
         "guest vouchers") words="--db --help -h" ;;
         "guest voucher-delete") words="--db --help -h" ;;
+        "backup") words="--db --help -h create delete download list restore restore-file target" ;;
+        "backup list") words="--db --help --output -h -o" ;;
+        "backup create") words="--db --help -h" ;;
+        "backup download") words="--db --help --out -h" ;;
+        "backup delete") words="--db --help -h" ;;
+        "backup restore") words="--db --help -h" ;;
+        "backup restore-file") words="--db --help --passphrase-file -h" ;;
+        "backup target") words="--db --help -h add delete list run" ;;
+        "backup target list") words="--db --help --output -h -o" ;;
+        "backup target add") words="--db --every-hours --help --insecure-tls --passphrase-file --password-file --user -h" ;;
+        "backup target delete") words="--db --help -h" ;;
+        "backup target run") words="--db --help -h" ;;
+        "factory-reset") words="--confirm --db --help -h" ;;
         "cron") words="--db --help -h add disable enable list remove show status" ;;
         "cron list") words="--db --help -h" ;;
         "cron show") words="--db --help -h" ;;

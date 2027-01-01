@@ -1,8 +1,7 @@
 feature = "post-api-system-backups"
-text = ""
+text = "Make a backup file of every setting now"
 api = ["POST /api/system/backups"]
 page = ["templates/system.html", "ui2/js/sys-history.js"]
-command = []
+command = ["backup create"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"
