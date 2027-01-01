@@ -21,10 +21,27 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/out/target-s}
 # the NOR page says "not available on this device" and docs/embedded-routers.md 6k gives the numbers). NOR_CI_FEATURES overrides it.
 export CLI_FEATURES=${NOR_CI_FEATURES:-nftables,cli,dhcp-server,dns-server,uci-import,web-multicall}
 bash "$HERE/stage-patronus.sh"
+# Two parts of /rootfs that the builder image may have from before these fixes (found by the AR750S lane gate in QEMU, 2026-12-31): a stamp of the inputs
+# (outside /rootfs, so it never ships) says whether they are current; otherwise only that package is rebuilt (a few minutes). A builder image made from
+# the current stage-all.sh still carries old ones until the stamp is written here once.
+T=mips-unknown-linux-musl; ST=/usr/$T/.pembed-stamps; mkdir -p "$ST"
+#  - busybox: `wget https` must use the internal ssl_client (no `openssl s_client` helper on the router: FEATURE_WGET_OPENSSL off) and ssl_client must accept
+#    certificates with a P-384 key (the home binhost behind Cloudflare; busybox 1.36.1 only knew P-256): busybox.portage-env + busybox-tls-ecdsa-any-curve.patch
+bbs=$(cat "$HERE/busybox.portage-env" "$HERE/busybox-tls-ecdsa-any-curve.patch" | sha256sum | cut -c1-16)
+if [ "$(cat "$ST/busybox" 2>/dev/null)" != "$bbs" ]; then
+  mkdir -p /usr/$T/etc/portage/env/sys-apps /usr/$T/etc/portage/patches/sys-apps/busybox
+  install -m644 "$HERE/busybox.portage-env" /usr/$T/etc/portage/env/sys-apps/busybox; install -m644 "$HERE/busybox-tls-ecdsa-any-curve.patch" /usr/$T/etc/portage/patches/sys-apps/busybox/
+  ROOT=/rootfs $T-emerge --root-deps=rdeps -q --oneshot sys-apps/busybox 2>&1 | tail -5
+  if grep -q -a 's_client' /rootfs/bin/busybox; then echo "nor-ci: busybox still has the openssl helper for wget https"; exit 1; fi
+  echo "$bbs" > "$ST/busybox"
+fi
+#  - gpgv: the build that checks ASCII-armoured signatures (crc digest, see gpgv-build.sh): a gpgv from before crashed on every lane index signature
+gps=$(cat "$HERE/gpgv-build.sh" "$HERE/gpgv.pin" | sha256sum | cut -c1-16)
+if [ -n "${NOR_CI_GPGV:-}" ] && [ "$(cat "$ST/gpgv" 2>/dev/null)" != "$gps" ]; then rm -f /rootfs/usr/bin/gpgv; fi
 # gpgv (patronus-flash checks the release signature of upgrade images with it; check-rootfs refuses a root without it): built once into
 # /rootfs by gpgv-build.sh (the current builder image may predate it), so pack.sh carries it
 # (only for the QEMU bundle: the NOR roots themselves ship without gpgv, assemble.sh drops it)
-[ -z "${NOR_CI_GPGV:-}" ] || bash "$HERE/gpgv-build.sh"
+[ -z "${NOR_CI_GPGV:-}" ] || { bash "$HERE/gpgv-build.sh" && echo "$gps" > "$ST/gpgv"; }
 bash "$HERE/pack.sh"
 # stock OpenWrt pieces: its root (kmods, firmware, swconfig) and kernel
 tar xf "$STOCK_SU" -C "$W/kern" --wildcards '*/kernel' '*/root'

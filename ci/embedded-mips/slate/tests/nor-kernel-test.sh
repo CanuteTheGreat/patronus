@@ -327,15 +327,16 @@ g2d() { rm -rf "$W/g2run" "$W/g2data" "$W/g2calls" "$W/g2verify-fail"; mkdir -p 
 if [ -n "${LIVE_URL:-}" ]; then
   echo "== kernel package from the live lane: $LIVE_URL (U-Boot simulator)"
   : "${LIVE_BASE:?LIVE_BASE: the kernel package version the image has (cat/pn ver build)}"
-  mkdir -p "$W/lv"; curl -fsS -m 60 "$LIVE_URL/Packages" -o "$W/lv/Packages" || { no "live lane: Packages unreachable"; exit 1; }
+  mkdir -p "$W/lv"; curl -fsSL -m 60 "$LIVE_URL/Packages" -o "$W/lv/Packages" || { no "live lane: Packages unreachable"; exit 1; }
   gp=$(awk -v RS= '/CPV: sys-kernel\/patronus-kernel-ar750s-/ { for (i=1;i<=NF;i++) if ($i=="PATH:") print $(i+1) }' "$W/lv/Packages" | tail -1)
-  curl -fsS -m 300 "$LIVE_URL/$gp" -o "$W/lv/k.gpkg" || { no "live lane: kernel package unreachable ($gp)"; exit 1; }
+  # the home binhost serves the package under its category directory, the GitHub mirror release has flat asset names (and redirects)
+  curl -fsSL -m 300 "$LIVE_URL/$gp" -o "$W/lv/k.gpkg" || curl -fsSL -m 300 "$LIVE_URL/$(basename "$gp")" -o "$W/lv/k.gpkg" || { no "live lane: kernel package unreachable ($gp)"; exit 1; }
   mkdir -p "$W/lv/x"; tar -C "$W/lv" -xOf "$W/lv/k.gpkg" --wildcards '*/image.tar.xz' | tar -C "$W/lv/x" -xJ
   LUI=$(find "$W/lv/x" -name ar750s.uImage | head -1); KVL=$(sed -n 's/^kver=//p' "$W/lv/x/image/usr/share/patronus/pkg/patronus-kernel-ar750s.meta" 2>/dev/null | head -1)
   [ -z "$KVL" ] && KVL=$(sed -n 's/^kver=//p' $(find "$W/lv/x" -name '*.meta' | head -1) | head -1)
   echo "GATEMETRIC live kernel: package $gp $(stat -c %s "$W/lv/k.gpkg") bytes, uImage $(stat -c %s "$LUI") bytes, kver $KVL"
   gpg --dearmor < "$D/../../../keys/ctg-binhost.asc" > "$W/lv/ring.gpg" 2>/dev/null || cp "$D/../../../keys/ctg-binhost.asc" "$W/lv/ring.gpg"
-  printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in -q) ;; -T) shift;; -O) dest=$2; shift;; *) url=$1;; esac; shift; done\nexec curl -fsS -m 300 "$url" -o "$dest"\n' > "$W/lv/wget"; chmod 755 "$W/lv/wget"
+  printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in -q) ;; -T) shift;; -O) dest=$2; shift;; *) url=$1;; esac; shift; done\nexec curl -fsSL -m 300 "$url" -o "$dest"\n' > "$W/lv/wget"; chmod 755 "$W/lv/wget"
   KV2=$KVL; newunit; power_on >/dev/null; echo "$RUNNING" > "$W/running"; pdev
   cp "$W/lv/ring.gpg" "$PR/usr/share/openpgp-keys/ctg-binhost.gpg"; export PKG_WGET=$W/lv/wget
   echo "sys-kernel/patronus-kernel-ar750s $LIVE_BASE 1" > "$PR/usr/share/patronus/pkg/base-installed"

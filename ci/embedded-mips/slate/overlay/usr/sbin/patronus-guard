@@ -14,6 +14,7 @@
 #         On a NOR-kernel TRIAL boot ($RUN/kernel-trial, written by `nor-kernel boot-check`) the same local check decides the KERNEL:
 #         healthy -> patronus-flash kernel-commit; not -> kernel-abort + reboot (the committed kernel boots again, the root is untouched).
 #   ok    mark this boot good (and commit a trial kernel);  auto  same, for unattended units;  status
+#   check the local health once, prints why when not healthy (exit 1): what `patronus-pkg update` runs after restarting the services of a package
 # Test hooks (ci/embedded-mips/slate/tests): PATRONUS_GUARD_RUN, PATRONUS_GUARD_DATA, PATRONUS_FLASH, PATRONUS_REBOOT, PATRONUS_GUARD_HEALTH.
 BOARD=${PATRONUS_BOARD:-/etc/patronus/board.sh}; [ -f "$BOARD" ] && . "$BOARD"
 GRACE=${PATRONUS_GUARD_GRACE:-600}
@@ -101,6 +102,8 @@ arm)
   ;;
 ok) mark_proven; save_identity; echo "ok $(date +%s)" >> $ST; trial_commit; echo confirmed ;;
 auto) rm -f $DATA/.init-boot-attempts; touch $DATA/.guard-proven $DATA/.guard-auto $RUN/patronus-good; sync; echo "unattended check enabled" ;;
+check) # the image's own local health, once (patronus-pkg runs it after a service package restarted its services; docs 14): 0 = healthy, else why
+  if why=$(local_health 2>&1); then echo "healthy"; else echo "$why"; exit 1; fi ;;
 status) cat $ST 2>/dev/null; ls -l $RUN/patronus-good $DATA/.guard-proven $DATA/.guard-auto $DATA/.root-prev-kind $RUN/kernel-trial 2>/dev/null ;;
 *) sed -n '2,16p' "$0"; exit 2 ;;
 esac

@@ -1,0 +1,12 @@
+--- a/networking/tls.c
++++ b/networking/tls.c
+@@ -1422,7 +1422,8 @@
+ 			dbg("RSA key\n");
+ 			tls->flags |= GOT_CERT_RSA_KEY_ALG;
+ 		} else
+-		if (memcmp(der, OID_ECDSA_KEY_ALG, sizeof(OID_ECDSA_KEY_ALG)) == 0) {
++		/* any curve: the SEQUENCE length differs per curve (P-384 = 0x10), compare the algorithm OID only (Cloudflare certs are P-384) */
++		if (der[0] == 0x30 && memcmp(der + 2, OID_ECDSA_KEY_ALG + 2, sizeof(OID_ECDSA_KEY_ALG) - 2) == 0) {
+ 			dbg("ECDSA key\n");
+ 			//UNUSED: tls->flags |= GOT_CERT_ECDSA_KEY_ALG;
+ 		} else

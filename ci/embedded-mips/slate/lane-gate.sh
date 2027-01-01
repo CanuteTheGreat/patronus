@@ -59,7 +59,7 @@ for V in A B; do
   if [ $V = A ]; then has "A: the index came from the home binhost" "$src" "binhost.errant.solutions"; else has "B: the index came from GitHub" "$src" "github.com"; fi
   R 'cd /etc/patronus/pkg && cp world world.full && grep -v patronus-kernel world.full > world.svc && cp world.svc world'
   up0=$(R 'cut -d. -f1 /proc/uptime'); out=$(R 'patronus-pkg update' 2>&1); rc=$?; up1=$(R 'cut -d. -f1 /proc/uptime')
-  [ $rc = 0 ] && pass "$V: patronus-pkg update installed the service package (rc 0)" || { fail "$V: update rc=$rc"; echo "$out" | tail -12 | sed 's/^/    | /' | tee -a "$RES/results.txt"; }
+  [ $rc = 0 ] && pass "$V: patronus-pkg update installed the service package (rc 0)" || { fail "$V: update rc=$rc"; echo "$out" | tail -12 | sed 's/^/    | /' | tee -a "$RES/results.txt"; echo "GATEMETRIC $V events: $(R 'patronus-pkg events | tail -8' | tr '\n' '|')" | tee -a "$RES/results.txt"; echo "GATEMETRIC $V guard: $(R 'patronus-guard check 2>&1' | tr '\n' '|')" | tee -a "$RES/results.txt"; }
   [ "$up1" -ge "$up0" ] && pass "$V: no reboot (uptime $up0 -> $up1)" || fail "$V: the device rebooted"
   now=$(R 'patronus-pkg list'); echo "GATEMETRIC $V installed after: $(echo "$now" | tr '\n' ';')" | tee -a "$RES/results.txt"
   [ "$now" != "$base" ] && pass "$V: the installed list changed" || fail "$V: installed list unchanged"

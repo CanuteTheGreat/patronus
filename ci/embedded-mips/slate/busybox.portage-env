@@ -1,9 +1,13 @@
 # The router image ships its own applet links and real iproute2/util-linux tools: ash must run what PATH finds,
 # not its built-in applet (FEATURE_PREFER_APPLETS made `ip route ... proto dhcp` hit busybox ip and fail).
+# FEATURE_WGET_OPENSSL off: with it `wget https://...` runs the `openssl s_client` helper, which the router does not have, and every HTTPS fetch of the
+# package updater (patronus-pkg, its lane is https) died with "Connection reset by peer" (found by the AR750S lane gate in QEMU, 2026-12-31); without it
+# wget uses the internal ssl_client applet.
 post_src_configure() {
 	sed -i -e 's/^CONFIG_FEATURE_PREFER_APPLETS=y/# CONFIG_FEATURE_PREFER_APPLETS is not set/' \
 	       -e 's/^CONFIG_FEATURE_SH_STANDALONE=y/# CONFIG_FEATURE_SH_STANDALONE is not set/' \
-	       -e 's/^CONFIG_FEATURE_SH_NOFORK=y/# CONFIG_FEATURE_SH_NOFORK is not set/' .config
+	       -e 's/^CONFIG_FEATURE_SH_NOFORK=y/# CONFIG_FEATURE_SH_NOFORK is not set/' \
+	       -e 's/^CONFIG_FEATURE_WGET_OPENSSL=y/# CONFIG_FEATURE_WGET_OPENSSL is not set/' .config
 	yes "" | emake -j1 oldconfig >/dev/null
-	grep -E 'PREFER_APPLETS|SH_STANDALONE|SH_NOFORK' .config
+	grep -E 'PREFER_APPLETS|SH_STANDALONE|SH_NOFORK|WGET_OPENSSL' .config
 }

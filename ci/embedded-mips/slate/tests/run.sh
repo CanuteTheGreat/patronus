@@ -313,6 +313,7 @@ t "guard S4b: proven + uplink gone for >600 s AND >12 h (grace 700, poll 100: si
 reset_g; touch "$W/gdata/.guard-auto"
 t "guard S4c: an older unit proven by .guard-auto is treated as proven (never reverted)" sh -c "FAKE_HEALTH_RC=0 '$G' arm && [ ! -e $W/calls ]"
 reset_g; touch "$W/gdata/.guard-proven"
+t "guard check (patronus-pkg's health check after a service restart): healthy -> rc 0, not healthy -> rc 1 with the reason" sh -c "'$G' check >/dev/null && ! FAKE_HEALTH_RC=1 '$G' check >/dev/null 2>&1 && [ ! -e $W/calls ]"
 t "guard S5: proven image locally unhealthy -> stays (never reverts, init counter owns repeated failures), says why" sh -c "FAKE_HEALTH_RC=1 '$G' arm && [ ! -e $W/calls ] && grep -q PROVEN-UNHEALTHY $W/run/patronus-guard.state"
 reset_g; touch "$W/run/kernel-trial"
 t "guard: NOR kernel trial healthy -> kernel-commit, root untouched" sh -c "'$G' arm; grep -q 'flash kernel-commit' $W/calls && ! grep -q 'rollback\\|openwrt' $W/calls"
