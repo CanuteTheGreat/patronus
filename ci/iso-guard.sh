@@ -27,6 +27,7 @@ step "ISO trigger policy (one weekly build of collected changes)" python3 ci/che
 [ -f ci/test-iso-plan.py ] && step "image build plan (ci/iso-plan.py)" python3 -I ci/test-iso-plan.py
 step "login-message tier text is read from the product" python3 -I ci/check-motd-tier-text.py
 step "router/AP image trigger policy (once a week)" python3 ci/check-image-triggers.py
+step "publish token only in main steps (test of the guard)" bash ci/test_publish_guard.sh
 step "reuse_run handoff checks (fake API)" python3 -I ci/test-iso-reuse.py
 cache_locked() { ! grep -rnE -- '--mount=type=cache' $LIVE/project/Dockerfile* $LIVE/common/Dockerfile* | grep -v 'sharing=locked' | sed 's/^/unlocked cache mount (two image builds on one host unpack into it at once, run 61514): /' | grep .; }
 step "every image-build cache mount is sharing=locked" cache_locked

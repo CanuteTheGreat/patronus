@@ -80,7 +80,7 @@ jobs:
       - name: Publish to the update index (signed images only; nothing when the publish secrets are not set)
         # What the small routers' updater reads (docs/UPDATE-POLICY.md "Small routers"): the gated, release-signed image is added to the
         # Forgejo generic package `patronus-update`. A failed publish fails a SCHEDULED run on main, never a branch or manual run.
-        if: ${{ github.event.inputs.publish != 'false' }}
+        if: ${{ github.ref == 'refs/heads/main' && github.event.inputs.publish != 'false' }}   # the publish token exists only in a step that runs on main
         env:
           UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
@@ -207,7 +207,7 @@ jobs:
       - name: Publish to the update index (signed images only; nothing when the publish secrets are not set)
         # What the small routers' updater reads (docs/UPDATE-POLICY.md "Small routers"): the gated, release-signed image is added to the
         # Forgejo generic package `patronus-update`. A failed publish fails a SCHEDULED run on main, never a branch or manual run.
-        if: ${{ github.event.inputs.publish != 'false' }}
+        if: ${{ github.ref == 'refs/heads/main' && github.event.inputs.publish != 'false' }}   # the publish token exists only in a step that runs on main
         env:
           UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
@@ -227,12 +227,16 @@ jobs:
           git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
           git -c http.extraheader="Authorization: token ${{ github.token }}" fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
+      - name: Cross-build the NAND-tier binary and pack it (every ref except main; no secret in this step)
+        if: ${{ github.ref != 'refs/heads/main' }}
+        run: bash /tmp/src/ci/iso-stall-guard.sh -- bash /tmp/src/ci/embedded-mips/slate/nand-payload.sh
       - name: Cross-build the NAND-tier binary, pack it, publish it (main only; nothing when the publish secret is not set)
+        if: ${{ github.ref == 'refs/heads/main' }}   # the publish token exists only in a step that runs on main
         env:
           UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}   # the program package is signed by the release key; the lane refuses one that is not
         run: |
-          pub=; [ "${{ github.ref }}" = refs/heads/main ] && [ "${{ github.event.inputs.publish }}" != false ] && pub=publish
+          pub=; [ "${{ github.event.inputs.publish }}" != false ] && pub=publish
           bash /tmp/src/ci/iso-stall-guard.sh -- bash /tmp/src/ci/embedded-mips/slate/nand-payload.sh $pub || { [ "$GITHUB_EVENT_NAME" = schedule ] && exit 1; echo "publish failed on a branch or manual run - the job stays green, only a scheduled run fails"; }
 
   slate-nor:

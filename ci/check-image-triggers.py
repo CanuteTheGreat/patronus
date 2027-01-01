@@ -61,6 +61,19 @@ for n, job in (("embedded-aarch64.yml", "tooling"), ("embedded-router-guards.yml
     p = os.path.join(WF, n)
     if not os.path.exists(p): bad.append(f"{n} missing (the cheap per-push image guards)")
     elif job not in (yaml.safe_load(open(p)).get("jobs") or {}): bad.append(f"{n}: cheap guard job {job} missing")
+# The publish token (UPDATE_PUBLISH_TOKEN, Forgejo package write) exists only in a step that runs on main: every step that names it needs github.ref == 'refs/heads/main'
+# in its own `if`, and it is never in a job-level or workflow-level env (that would hand it to every step, on every ref). A release tag would have to be named here explicitly.
+GUARD = re.compile(r"github\.ref\s*==\s*'refs/heads/main'")
+for f in sorted(glob.glob(os.path.join(WF, "*.yml"))):
+    n = os.path.basename(f)
+    try: d = yaml.safe_load(open(f)) or {}
+    except Exception as e: bad.append(f"{n}: not parseable ({e})"); continue
+    if "UPDATE_PUBLISH_TOKEN" in str(d.get("env", "")): bad.append(f"{n}: UPDATE_PUBLISH_TOKEN in the workflow-level env (every step, every ref would get it)")
+    for jn, job in (d.get("jobs") or {}).items():
+        if "UPDATE_PUBLISH_TOKEN" in str(job.get("env", "")): bad.append(f"{n}: job {jn}: UPDATE_PUBLISH_TOKEN in the job-level env (every step, every ref would get it)")
+        for i, st in enumerate(job.get("steps") or []):
+            if "UPDATE_PUBLISH_TOKEN" in str(st) and not GUARD.search(str(st.get("if", ""))):
+                bad.append(f"{n}: job {jn}: step '{st.get('name', i)}' gets UPDATE_PUBLISH_TOKEN without `github.ref == 'refs/heads/main'` in its if")
 for b in bad: print("VIOLATION:", b)
 print("image trigger policy:", "FAIL" if bad else "ok")
 sys.exit(1 if bad else 0)
