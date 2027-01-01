@@ -11,6 +11,19 @@ use std::path::PathBuf;
 
 pub async fn run(action: CertCommands, db: Option<PathBuf>) -> anyhow::Result<()> {
     let store = std::sync::Arc::new(super::apply::open_store(db.as_deref()).await?);
+    let r = run_with(action, &store).await;
+    // The web page hands what the certificate code recorded (issued, revoked, expiring ...) to the notifier;
+    // the command line does the same, so both sides tell the admin's hooks the same things.
+    #[cfg(any(feature = "web", feature = "web-multicall"))]
+    patronus_web::state::certs::flush_events_cli(&store).await;
+    r
+}
+
+async fn run_with(
+    action: CertCommands,
+    store: &std::sync::Arc<patronus_config::ConfigStore>,
+) -> anyhow::Result<()> {
+    let store = store.clone();
     match action {
         CertCommands::List => {
             for c in certmgr::list_cas(&store).await? {

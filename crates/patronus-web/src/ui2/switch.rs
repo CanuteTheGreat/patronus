@@ -37,11 +37,16 @@ pub fn query_choice(uri: &Uri) -> Option<bool> {
 }
 
 pub fn cookie_choice(headers: &HeaderMap) -> Option<bool> {
-    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
-    raw.split(';').find_map(|c| {
-        let (k, v) = c.trim().split_once('=')?;
-        (k == COOKIE).then(|| v == "2")
-    })
+    // HTTP/2 sends each cookie as its own header field
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|c| c.to_str().ok())
+        .flat_map(|raw| raw.split(';'))
+        .find_map(|c| {
+            let (k, v) = c.trim().split_once('=')?;
+            (k == COOKIE).then(|| v == "2")
+        })
 }
 
 /// `[web] ui` of patronus.toml text: "v2" / "2" = new UI for everyone by default.

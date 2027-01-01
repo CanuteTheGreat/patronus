@@ -129,6 +129,25 @@ pub async fn tick_expiry_only(state: &AppState) {
     deliver_events(&state.config_store).await;
 }
 
+/// The command line's counterpart of [`flush_events`]: the events `patronus cert ...` recorded go to the same
+/// hooks, and the call returns only when every hook has been tried (the process exits right after).
+pub async fn flush_events_cli(store: &Arc<ConfigStore>) {
+    for (kind, subject, severity, detail) in certmgr::take_events() {
+        telemetry::deliver_wait(
+            store.clone(),
+            telemetry::Event {
+                id: 0,
+                ts: certmgr::now(),
+                kind,
+                subject,
+                severity,
+                detail,
+            },
+        )
+        .await;
+    }
+}
+
 async fn deliver_events(store: &Arc<ConfigStore>) {
     for (kind, subject, severity, detail) in certmgr::take_events() {
         telemetry::deliver(

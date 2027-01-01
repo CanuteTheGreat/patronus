@@ -998,6 +998,24 @@ pub async fn deliver(store: Arc<ConfigStore>, e: Event) {
     }
 }
 
+/// Like [`deliver`], but waits until every hook has been tried. For a command line that exits right
+/// after the command: a spawned task would be killed with the process before anything was sent.
+pub async fn deliver_wait(store: Arc<ConfigStore>, e: Event) {
+    let Ok(all) = hooks(&store).await else { return };
+    let me = host::hostname();
+    let policy = DeliveryPolicy::load(&store).await;
+    let mut tasks = Vec::new();
+    for h in all.into_iter().filter(|h| wants_event(h, &e)) {
+        let (store, e, me, policy) = (store.clone(), e.clone(), me.clone(), policy.clone());
+        tasks.push(tokio::spawn(async move {
+            deliver_hook(&store, &me, &h, &e, &policy).await;
+        }));
+    }
+    for t in tasks {
+        let _ = t.await;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // live state
 // ---------------------------------------------------------------------------

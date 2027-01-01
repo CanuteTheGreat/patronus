@@ -531,6 +531,16 @@ fn web_port() -> u16 {
         .unwrap_or(443)
 }
 
+/// Every `cookie` header field of the request, joined the way HTTP/1 sends them.
+fn all_cookies(headers: &HeaderMap) -> String {
+    headers
+        .get_all("cookie")
+        .iter()
+        .filter_map(|c| c.to_str().ok())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 async fn apply(State(state): State<AppState>, headers: HeaderMap, req: Request<Body>) -> Response {
     let user = match person(&headers, &state).await {
         Ok(u) => u,
@@ -627,11 +637,9 @@ async fn apply(State(state): State<AppState>, headers: HeaderMap, req: Request<B
         }
     };
     st::failpoint("after_arm");
-    let cookie = headers
-        .get("cookie")
-        .and_then(|c| c.to_str().ok())
-        .unwrap_or("")
-        .to_string();
+    // over HTTP/2 a browser sends every cookie as its own header field: take them all, or the replayed
+    // change reaches the router without the session and every collected change fails with 401
+    let cookie = all_cookies(&headers);
     let items = r.items.clone();
     let st2 = store.clone();
     let u2 = user.clone();
@@ -759,4 +767,18 @@ pub fn router() -> axum::Router<AppState> {
         .route("/staged/review", post(review))
         .route("/staged/apply", post(apply))
         .route("/staged/:id", delete(remove))
+}
+
+#[cfg(test)]
+mod cookie_tests {
+    use super::*;
+
+    #[test]
+    fn every_cookie_field_is_carried_into_the_replay() {
+        let mut h = HeaderMap::new();
+        h.append("cookie", "theme=dark".parse().unwrap());
+        h.append("cookie", "session_id=abc".parse().unwrap());
+        assert_eq!(all_cookies(&h), "theme=dark; session_id=abc");
+        assert_eq!(all_cookies(&HeaderMap::new()), "");
+    }
 }
