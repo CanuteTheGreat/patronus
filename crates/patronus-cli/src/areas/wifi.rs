@@ -27,6 +27,12 @@ pub enum WifiCmd {
         #[command(subcommand)]
         action: crate::areas::wifi_chan::WifiChanCommands,
     },
+    /// The networks this router joins as a client (Wi-Fi as a WAN uplink)
+    #[cfg(all(feature = "wifi-client", any(feature = "web", feature = "web-multicall")))]
+    Uplink {
+        #[command(subcommand)]
+        action: UplinkCommands,
+    },
     /// Show the devices that are connected now
     Clients {
         /// text (default) or json
@@ -60,9 +66,54 @@ pub enum WifiCmd {
     },
 }
 
+/// `wifi uplink ...`: the Wi-Fi client uplinks of the Uplinks page.
+#[cfg(all(feature = "wifi-client", any(feature = "web", feature = "web-multicall")))]
+#[derive(Subcommand)]
+pub enum UplinkCommands {
+    /// List the uplinks with their state
+    List {
+        /// text (default) or json
+        #[arg(short, long, default_value = "text", value_parser = clap::builder::PossibleValuesParser::new(crate::commands::netout::FORMATS))]
+        output: String,
+    },
+    /// Add or change the uplink on a device and apply it
+    Set {
+        /// The wireless device, for example wlan0
+        device: String,
+        /// Name of the network to join
+        #[arg(long)]
+        ssid: String,
+        /// open, wpa2 or wpa3 (default wpa2)
+        #[arg(long)]
+        security: Option<String>,
+        /// File with the passphrase (on change, without it the stored one stays)
+        #[arg(long)]
+        psk_file: Option<std::path::PathBuf>,
+        /// Join only this access point (MAC address)
+        #[arg(long)]
+        bssid: Option<String>,
+        /// Free text shown in the list
+        #[arg(long)]
+        description: Option<String>,
+        /// Keep it but do not join
+        #[arg(long, conflicts_with = "enabled")]
+        disabled: bool,
+        /// Join again
+        #[arg(long)]
+        enabled: bool,
+    },
+    /// Remove the uplink of a device (wpa_supplicant stops)
+    Delete {
+        /// The wireless device
+        device: String,
+    },
+}
+
 pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     match cmd {
         Cmd::Wifi { action } => match action {
+            #[cfg(all(feature = "wifi-client", any(feature = "web", feature = "web-multicall")))]
+            WifiCmd::Uplink { action } => crate::commands::opsweb::uplink::run(action, ctx.db.as_deref()).await,
             WifiCmd::Ap { action } => {
                 crate::areas::ap_wifi::run(crate::areas::ap_wifi::Cmd::ApWifi { action }, ctx).await
             }
@@ -92,6 +143,10 @@ pub const HELP: &[crate::help::H] = &[
     crate::help::H("wifi ap plan", "", "Show what a document would change (writes nothing)", "patronus wifi ap plan ap.yaml"),
     crate::help::H("wifi ap apply", "", "Apply a document and check every network", "patronus wifi ap apply ap.yaml"),
     crate::help::H("wifi clients", "", "Show the devices connected to the networks", "patronus wifi clients"),
+    crate::help::H("wifi uplink", "", "Join another Wi-Fi network as a WAN uplink", "patronus wifi uplink list"),
+    crate::help::H("wifi uplink list", "", "List the uplinks with their state", "patronus wifi uplink list -o json"),
+    crate::help::H("wifi uplink set", "", "Add or change the uplink on a device", "patronus wifi uplink set wlan1 --ssid Backup --psk-file /root/backup.psk"),
+    crate::help::H("wifi uplink delete", "", "Remove the uplink of a device", "patronus wifi uplink delete wlan1"),
     crate::help::H("wifi kick", "", "Disconnect one device from a network", "patronus wifi kick --interface wlan0 --mac aa:bb:cc:dd:ee:ff"),
     crate::help::H("wifi block", "", "Keep a device off the networks", "patronus wifi block aa:bb:cc:dd:ee:ff\npatronus wifi block aa:bb:cc:dd:ee:ff --unblock"),
     crate::help::H("wifi reveal", "", "Show the passphrase of a network", "patronus wifi reveal home"),

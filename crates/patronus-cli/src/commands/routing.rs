@@ -222,6 +222,8 @@ pub(crate) async fn run_route(m: &RoutingManager, action: RouteCommands) -> anyh
             warn(&w);
             Ok(out)
         }
+        #[cfg(any(feature = "web", feature = "web-multicall"))]
+        RouteCommands::Table { .. } => unreachable!("handled in areas/route.rs"),
         RouteCommands::Group { action } => group(m, action).await,
         RouteCommands::Delete { id } => {
             let cfg = routes::load(m.store()).await.map_err(mapped)?;

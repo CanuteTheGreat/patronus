@@ -1,8 +1,7 @@
 feature = "get-api-ha-sync-selftest"
-text = ""
+text = "Show the last self-test and what this member holds"
 api = ["GET /api/ha/sync/selftest"]
 page = ["templates/ha.html"]
-command = []
+command = ["ha selftest show"]
 privilege = "ha"
-status = "page-only"
-priority = "P2"
+status = "both"

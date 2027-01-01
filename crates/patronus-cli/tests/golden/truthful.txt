@@ -505,3 +505,15 @@ cert import	change
 cert settings	change
 cert sign	change
 cert use-list	read
+ha vip add	change
+ha vip delete	change
+ha vip edit	change
+ha vip list	read
+ha maintenance	change
+ha selftest run	change
+ha selftest show	read
+route table	read
+wifi uplink delete	change
+wifi uplink list	read
+wifi uplink set	change
+firewall alias refresh	change

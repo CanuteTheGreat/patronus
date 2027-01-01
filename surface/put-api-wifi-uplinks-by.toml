@@ -1,8 +1,7 @@
 feature = "put-api-wifi-uplinks-by"
-text = ""
+text = "Add or change the uplink on a device"
 api = ["PUT /api/wifi/uplinks/:device"]
 page = ["templates/interfaces.html", "ui2/js/net-interfaces.js"]
-command = []
+command = ["wifi uplink set"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

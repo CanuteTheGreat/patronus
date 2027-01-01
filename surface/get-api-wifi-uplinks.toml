@@ -1,8 +1,7 @@
 feature = "get-api-wifi-uplinks"
-text = ""
+text = "List the uplinks with their state"
 api = ["GET /api/wifi/uplinks"]
 page = ["templates/interfaces.html"]
-command = []
+command = ["wifi uplink list"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

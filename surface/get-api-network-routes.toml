@@ -1,8 +1,7 @@
 feature = "get-api-network-routes"
-text = ""
+text = "Show the routing table the system uses now"
 api = ["GET /api/network/routes"]
 page = ["ui2/js/net-routing.js"]
-command = []
+command = ["route table"]
 privilege = "interfaces"
-status = "page-only"
-priority = "P2"
+status = "both"

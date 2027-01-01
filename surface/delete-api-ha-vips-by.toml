@@ -1,8 +1,7 @@
 feature = "delete-api-ha-vips-by"
-text = ""
+text = "Delete a virtual IP"
 api = ["DELETE /api/ha/vips/:id"]
 page = ["templates/ha.html", "ui2/js/sys-ha.js"]
-command = []
+command = ["ha vip delete"]
 privilege = "ha"
-status = "page-only"
-priority = "P2"
+status = "both"

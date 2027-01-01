@@ -585,10 +585,19 @@ pub async fn refresh_aliases(
     body: Option<Json<RefreshBody>>,
 ) -> Response {
     let names = body.map(|Json(b)| b.names).unwrap_or_default();
-    let all = match state.firewall.list_alias_objects().await {
-        Ok(a) => a,
-        Err(e) => return err("Failed to refresh aliases", e),
-    };
+    match refresh_now(&state.firewall, names).await {
+        Ok(results) => Json(serde_json::json!({ "results": results })).into_response(),
+        Err(e) => err("Failed to refresh aliases", e),
+    }
+}
+
+/// Fetch the URL tables, GeoIP and threat aliases and resolve the host names of the aliases now (`names`
+/// empty = all of them): what the page's button and `patronus firewall alias refresh` do.
+pub async fn refresh_now(
+    fw: &FirewallManager,
+    names: Vec<String>,
+) -> anyhow::Result<Vec<serde_json::Value>> {
+    let all = fw.list_alias_objects().await?;
     let pick = |f: &dyn Fn(&patronus_firewall::aliases::Alias) -> bool| -> Vec<String> {
         if names.is_empty() {
             all.iter()
@@ -602,19 +611,13 @@ pub async fn refresh_aliases(
     let feeds_only = pick(&|a| a.source.is_some());
     let fqdn_only = pick(&|a| !patronus_firewall::fqdn::names_of(&a.entries).is_empty());
     let mut results: Vec<serde_json::Value> = Vec::new();
-    match state.firewall.refresh_feeds(Some(feeds_only)).await {
-        Ok(o) => results.extend(o.iter().map(|x| {
-            serde_json::json!({ "alias": x.alias, "ok": x.ok, "status": x.status, "count": x.count })
-        })),
-        Err(e) => return err("Failed to refresh aliases", e),
-    }
-    match state.firewall.refresh_fqdn(Some(fqdn_only), true).await {
-        Ok(o) => results.extend(o.iter().map(|x| {
-            serde_json::json!({ "alias": x.alias, "ok": x.ok, "status": x.lines.join("; "), "count": x.lines.len() })
-        })),
-        Err(e) => return err("Failed to refresh aliases", e),
-    }
-    Json(serde_json::json!({ "results": results })).into_response()
+    results.extend(fw.refresh_feeds(Some(feeds_only)).await?.iter().map(|x| {
+        serde_json::json!({ "alias": x.alias, "ok": x.ok, "status": x.status, "count": x.count })
+    }));
+    results.extend(fw.refresh_fqdn(Some(fqdn_only), true).await?.iter().map(|x| {
+        serde_json::json!({ "alias": x.alias, "ok": x.ok, "status": x.lines.join("; "), "count": x.lines.len() })
+    }));
+    Ok(results)
 }
 
 /// GET /api/firewall/fqdn -- resolver settings of host-name alias entries

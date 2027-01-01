@@ -72,6 +72,8 @@ pub mod nic_identity;
 #[cfg(feature = "ntp-server")]
 pub mod ntp;
 pub mod offload;
+#[cfg(any(feature = "web", feature = "web-multicall"))]
+pub mod opsweb;
 pub mod output;
 #[cfg(all(feature = "plugins", any(feature = "web", feature = "web-multicall")))]
 pub mod packages;
