@@ -2,7 +2,9 @@ package provider
 
 import (
 	"context"
+	"net/url"
 	"os"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
@@ -32,9 +34,8 @@ type patronusProvider struct {
 
 // patronusProviderModel maps provider schema data to a Go type.
 type patronusProviderModel struct {
-	ConfigPath types.String `tfsdk:"config_path"`
-	ApiUrl     types.String `tfsdk:"api_url"`
-	ApiToken   types.String `tfsdk:"api_token"`
+	ApiUrl   types.String `tfsdk:"api_url"`
+	ApiToken types.String `tfsdk:"api_token"`
 }
 
 // Metadata returns the provider type name.
@@ -48,10 +49,6 @@ func (p *patronusProvider) Schema(_ context.Context, _ provider.SchemaRequest, r
 	resp.Schema = schema.Schema{
 		Description: "Interact with Patronus Firewall via declarative configuration.",
 		Attributes: map[string]schema.Attribute{
-			"config_path": schema.StringAttribute{
-				Description: "Path to Patronus configuration directory. May also be provided via PATRONUS_CONFIG_PATH environment variable.",
-				Optional:    true,
-			},
 			"api_url": schema.StringAttribute{
 				Description: "Patronus API URL. May also be provided via PATRONUS_API_URL environment variable.",
 				Optional:    true,
@@ -74,13 +71,6 @@ func (p *patronusProvider) Configure(ctx context.Context, req provider.Configure
 		return
 	}
 
-	// Configuration values are now available.
-	// If config_path is unknown or null, default to environment variable
-	configPath := os.Getenv("PATRONUS_CONFIG_PATH")
-	if !config.ConfigPath.IsNull() {
-		configPath = config.ConfigPath.ValueString()
-	}
-
 	apiUrl := os.Getenv("PATRONUS_API_URL")
 	if !config.ApiUrl.IsNull() {
 		apiUrl = config.ApiUrl.ValueString()
@@ -91,18 +81,12 @@ func (p *patronusProvider) Configure(ctx context.Context, req provider.Configure
 		apiToken = config.ApiToken.ValueString()
 	}
 
-	// Default config path
-	if configPath == "" {
-		configPath = "/etc/patronus/config"
+	u, err := url.Parse(apiUrl)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || apiToken == "" {
+		resp.Diagnostics.AddError("Patronus connection required", "Set api_url to an HTTPS appliance URL and api_token to an operator API key, or set PATRONUS_API_URL and PATRONUS_API_TOKEN.")
+		return
 	}
-
-	// Create client
-	client := &Client{
-		ConfigPath: configPath,
-		ApiUrl:     apiUrl,
-		ApiToken:   apiToken,
-	}
-
+	client := &Client{strings.TrimRight(apiUrl, "/"), apiToken}
 	resp.DataSourceData = client
 	resp.ResourceData = client
 }

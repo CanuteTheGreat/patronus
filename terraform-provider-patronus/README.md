@@ -1,315 +1,93 @@
-# Terraform Provider for Patronus Firewall
+# Patronus Terraform provider
 
-This is the official Terraform provider for Patronus Firewall, enabling Infrastructure-as-Code management of firewall configurations.
+This provider manages configuration through patronus-web over HTTPS. It needs
+an **operator** API key. A read-only key cannot apply changes. Create the key
+in the appliance's API key settings and supply it as a secret. The provider
+sends the key as an Authorization bearer token and verifies the server certificate.
 
-## Features
+## Run from source
 
-- **Full Resource Management**: Create, read, update, and delete firewall rules, NAT rules, interfaces, and gateway groups
-- **Declarative Configuration**: Define your firewall state in HCL (Terraform's configuration language)
-- **State Tracking**: Terraform tracks the current state and generates minimal change sets
-- **Plan & Apply Workflow**: Preview changes before applying them
-- **GitOps Integration**: Store Terraform configs in Git for version control and collaboration
+From this directory, with Go and Terraform installed, run
 
-## Installation
-
-### Terraform 0.13+
-
-Add to your Terraform configuration:
-
-```hcl
-terraform {
-  required_providers {
-    patronus = {
-      source  = "patronus/patronus"
-      version = "~> 0.1"
-    }
-  }
-}
-```
-
-## Configuration
-
-### Provider Configuration
-
-```hcl
-provider "patronus" {
-  # Path where declarative YAML configs will be written
-  config_path = "/etc/patronus/config"
-
-  # Optional: API endpoint if using remote management
-  api_url = "https://patronus.example.com"
-
-  # Optional: API authentication token
-  api_token = var.patronus_api_token
-}
-```
-
-### Environment Variables
-
-- `PATRONUS_CONFIG_PATH`: Default config path
-- `PATRONUS_API_URL`: API endpoint URL
-- `PATRONUS_API_TOKEN`: API authentication token
-
-## Usage Examples
-
-### Firewall Rule
-
-```hcl
-resource "patronus_firewall_rule" "allow_ssh" {
-  name        = "allow-ssh-from-office"
-  description = "Allow SSH from office network"
-
-  action      = "allow"
-  interface   = "wan0"
-  direction   = "inbound"
-  protocol    = "tcp"
-
-  source_address = "203.0.113.0/24"  # Office network
-  dest_address   = "192.168.1.10"     # Internal SSH server
-  dest_port      = "22"
-
-  log     = true
-  enabled = true
-}
-
-resource "patronus_firewall_rule" "allow_web" {
-  name        = "allow-web-traffic"
-  description = "Allow HTTP/HTTPS to web server"
-
-  action      = "allow"
-  interface   = "wan0"
-  direction   = "inbound"
-  protocol    = "tcp"
-
-  source_address = "0.0.0.0/0"       # Any source
-  dest_address   = "192.168.1.20"    # Web server
-  dest_port      = "80,443"          # HTTP and HTTPS
-
-  log     = true
-  enabled = true
-}
-
-resource "patronus_firewall_rule" "block_suspicious" {
-  name        = "block-suspicious-country"
-  description = "Block traffic from high-risk countries"
-
-  action      = "deny"
-  interface   = "wan0"
-  direction   = "inbound"
-
-  source_address = "198.51.100.0/24"  # Example suspicious network
-
-  log     = true
-  enabled = true
-}
-```
-
-### NAT Rule
-
-```hcl
-resource "patronus_nat_rule" "web_server_nat" {
-  name        = "web-server-port-forward"
-  description = "Forward ports 80/443 to internal web server"
-
-  nat_type  = "port_forward"
-  interface = "wan0"
-}
-```
-
-### Gateway Group (Multi-WAN)
-
-```hcl
-resource "patronus_gateway_group" "failover_group" {
-  name        = "wan-failover"
-  description = "Primary and backup WAN with automatic failover"
-}
-```
-
-### Network Interface
-
-```hcl
-resource "patronus_interface" "wan0" {
-  name        = "wan0"
-  description = "Primary WAN interface"
-  enabled     = true
-}
-```
-
-### Data Source
-
-```hcl
-data "patronus_firewall_rule" "existing_rule" {
-  name = "allow-ssh-from-office"
-}
-
-output "rule_action" {
-  value = data.patronus_firewall_rule.existing_rule.action
-}
-```
-
-## Complete Example
-
-```hcl
-terraform {
-  required_providers {
-    patronus = {
-      source  = "patronus/patronus"
-      version = "~> 0.1"
-    }
-  }
-}
-
-provider "patronus" {
-  config_path = "/etc/patronus/config"
-}
-
-# Allow SSH from office
-resource "patronus_firewall_rule" "allow_ssh" {
-  name           = "allow-ssh-office"
-  description    = "SSH access from office"
-  action         = "allow"
-  interface      = "wan0"
-  direction      = "inbound"
-  protocol       = "tcp"
-  source_address = "203.0.113.0/24"
-  dest_port      = "22"
-  log            = true
-  enabled        = true
-}
-
-# Allow web traffic
-resource "patronus_firewall_rule" "allow_web" {
-  name           = "allow-web"
-  description    = "Public web traffic"
-  action         = "allow"
-  interface      = "wan0"
-  direction      = "inbound"
-  protocol       = "tcp"
-  dest_port      = "80,443"
-  log            = false
-  enabled        = true
-}
-
-# Block all other inbound
-resource "patronus_firewall_rule" "deny_all" {
-  name        = "deny-all-inbound"
-  description = "Default deny rule"
-  action      = "deny"
-  interface   = "wan0"
-  direction   = "inbound"
-  log         = true
-  enabled     = true
-}
-```
-
-## Workflow
-
-### Standard Terraform Workflow
-
-```bash
-# Initialize provider
-terraform init
-
-# Preview changes
-terraform plan
-
-# Apply changes
-terraform apply
-
-# Destroy resources
-terraform destroy
-```
-
-### GitOps Workflow
-
-1. Store Terraform configs in Git repository
-2. Make changes via pull requests
-3. Run `terraform plan` in CI/CD to preview changes
-4. Merge PR to apply changes automatically
-5. Full audit trail in Git history
-
-## How It Works
-
-The provider generates declarative YAML configurations that follow the Patronus configuration schema:
-
-```yaml
-apiVersion: patronus.firewall/v1
-kind: FirewallRule
-metadata:
-  name: allow-ssh-office
-  description: SSH access from office
-spec:
-  action: allow
-  interface: wan0
-  direction: inbound
-  protocol: tcp
-  source:
-    address: 203.0.113.0/24
-  destination:
-    ports: [22]
-  log: true
-  enabled: true
-```
-
-These YAML files are:
-1. Written to `config_path` directory
-2. Optionally sent to Patronus API (if configured)
-3. Applied atomically by Patronus's apply engine
-4. Tracked in Terraform state for drift detection
-
-## Benefits
-
-### vs Manual Configuration
-- **Reproducible**: Exact same config every time
-- **Version Controlled**: Full history in Git
-- **Peer Reviewed**: Changes go through PR process
-- **Documented**: Configuration is self-documenting
-
-### vs Raw YAML
-- **Type Safety**: Terraform validates types at plan time
-- **State Tracking**: Knows what's deployed, detects drift
-- **Dependency Management**: Handles resource dependencies
-- **Ecosystem**: Integrates with other Terraform providers
-
-## Development
-
-### Building
-
-```bash
-go build -o terraform-provider-patronus
-```
-
-### Testing
-
-```bash
+```sh
+mkdir -p "$PWD/bin"
 go test ./...
+go build -o "$PWD/bin/terraform-provider-patronus" .
+export TF_CLI_CONFIG_FILE="$PWD/dev.tfrc"
+cat >"$TF_CLI_CONFIG_FILE" <<EOF2
+provider_installation {
+  dev_overrides {
+    "patronus/patronus" = "$PWD/bin"
+  }
+}
+EOF2
+export PATRONUS_API_URL=https://router.example.org:8443
+read -rs PATRONUS_API_TOKEN
+export PATRONUS_API_TOKEN
+cd examples
+terraform plan
+terraform apply
+terraform plan -detailed-exitcode
 ```
 
-### Local Installation
+Use the appliance origin without an API suffix. For a private CA on Linux,
+set SSL_CERT_FILE to its PEM bundle. The provider block also accepts api_url
+and sensitive api_token. Keep secrets out of configuration and version control.
+The local override runs the development binary directly, so skip registry
+initialization. The example needs VLAN and multiwan support, a parent device
+called lab0 and an existing gateway called labgw. Change these to match your
+lab. Apply changes live, including firewall policy, only with recovery access.
 
-```bash
-# Build
-go build -o terraform-provider-patronus
+## Objects and import
 
-# Install locally
-mkdir -p ~/.terraform.d/plugins/registry.terraform.io/patronus/patronus/0.1.0/linux_amd64
-cp terraform-provider-patronus ~/.terraform.d/plugins/registry.terraform.io/patronus/patronus/0.1.0/linux_amd64/
+| Terraform resource | API under /api | Import ID |
+|---|---|---|
+| patronus_firewall_rule | GET/POST firewall/rules, GET/PUT/DELETE firewall/rules/{id} | numeric rule ID |
+| patronus_nat_rule | GET/POST firewall/nat, GET/PUT/DELETE firewall/nat/{id} | numeric NAT ID |
+| patronus_interface | GET interfaces, POST interfaces/vlans for create and update, DELETE interfaces/vlans/{name} | VLAN name |
+| patronus_gateway_group | GET routing, POST routing/groups, PUT/DELETE routing/groups/{name} | group name |
+
+For example, with matching declarations in the working directory, run
+
+```sh
+terraform import patronus_firewall_rule.lab 17
+terraform import patronus_nat_rule.lab 23
+terraform import patronus_interface.lab tf101
+terraform import patronus_gateway_group.lab tfgroup
+terraform plan
 ```
 
-## Contributing
+* The firewall data source reads exactly one rule by name. Missing and duplicate
+  names fail. Resources track numeric IDs even when rule names change.
+* Use allow, deny or reject. The default chain is input with direction inbound.
+  Use outbound for output. Forward also accepts any direction. Addresses, protocol
+  and destination port default to any. Use canonical appliance port strings.
+* For nat_type use masquerade, snat or dnat. Set translation_address to
+  masquerade, an SNAT address or the DNAT target including any translated port
+  (for example 192.0.2.8:22). dest_port is the external port.
+* Interfaces own VLAN definitions only. Supply parent and vlan_id (1 to 4094).
+  Name changes replace the VLAN. Ownership excludes physical devices and IP settings.
+* Group members use comma-separated gateway:tier:weight triples in tier then gateway name
+  order, for example primary:1:1,backup:2:1. Triggers are down, loss, latency
+  and loss_latency. Renaming a group replaces it.
+* Unsupported arguments such as source_port, translation_port and config_path
+  fail during planning. There is no local YAML mode. Back up legacy state and
+  import existing objects by their appliance IDs. Review the plan before applying,
+  especially for imported objects with advanced options outside this schema.
 
-Contributions are welcome! Please:
-1. Fork the repository
-2. Create a feature branch
-3. Add tests for new functionality
-4. Submit a pull request
+## Real lifecycle test
 
-## License
+Run tests/lifecycle.sh **only in a disposable Docker container** with network
+mode none and NET_ADMIN in its private namespace. It starts a fresh HTTPS
+server, creates a test gateway and checks SQLite after Terraform operations.
+The container must have Bash, iproute2, nftables, curl, OpenSSL, Python 3,
+SQLite and the web binary's runtime libraries. Mount the checkout read-only
+at /work with Terraform at /work/terraform, the provider at
+/work/bin/terraform-provider-patronus and patronus-web built with vlan,
+multiwan and tls-rustls at /work/target/debug/patronus-web. For example, from
+the repository root with a suitable Gentoo test image in TEST_IMAGE, run
 
-See LICENSE file.
-
-## Resources
-
-- [Patronus Documentation](https://patronus.errant.solutions/)
-- [Terraform Plugin Framework](https://developer.hashicorp.com/terraform/plugin/framework)
-- [Terraform Provider Development](https://developer.hashicorp.com/terraform/plugin)
+```sh
+docker run --rm --network none --cap-add NET_ADMIN -v "$PWD:/work:ro" \
+  "$TEST_IMAGE" bash /work/terraform-provider-patronus/tests/lifecycle.sh
+```

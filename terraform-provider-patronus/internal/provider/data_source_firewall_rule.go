@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
@@ -59,33 +61,27 @@ func (d *firewallRuleDataSource) Configure(_ context.Context, req datasource.Con
 
 func (d *firewallRuleDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
 	var data firewallRuleDataSourceModel
-
-	diags := req.Config.Get(ctx, &data)
-	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-
-	// Get config from client
-	config, err := d.client.GetConfig("FirewallRule", data.Name.ValueString())
-	if err != nil {
-		resp.Diagnostics.AddError(
-			"Error reading firewall rule",
-			"Could not read firewall rule: "+err.Error(),
-		)
+	var rows []struct{ Name, Description, Action, Interface string }
+	if err := d.client.request(ctx, "GET", "firewall/rules", nil, &rows); err != nil {
+		resp.Diagnostics.AddError("Cannot list firewall rules", err.Error())
 		return
 	}
-
-	if config != nil {
-		data.Description = types.StringValue(config.Metadata.Description)
-		if action, ok := config.Spec["action"].(string); ok {
-			data.Action = types.StringValue(action)
-		}
-		if iface, ok := config.Spec["interface"].(string); ok {
-			data.Interface = types.StringValue(iface)
+	count := 0
+	for _, row := range rows {
+		if row.Name == data.Name.ValueString() {
+			count++
+			data.Description = types.StringValue(row.Description)
+			data.Action = types.StringValue(action(strings.ToLower(row.Action)))
+			data.Interface = types.StringValue(row.Interface)
 		}
 	}
-
-	diags = resp.State.Set(ctx, &data)
-	resp.Diagnostics.Append(diags...)
+	if count != 1 {
+		resp.Diagnostics.AddError("Expected one firewall rule", fmt.Sprintf("Found %d rules named %q", count, data.Name.ValueString()))
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
