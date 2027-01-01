@@ -54,6 +54,9 @@ EOS
 chmod 755 "${work:?}/svc"
 svc="$work/svc"
 chown $SVC_UID:$SVC_UID /run/patronus
+# the gate control directory ("awake and confirmed" lives here; the gate unit creates it in a real install)
+mkdir -p /run/patronus-ha/gate
+chown $SVC_UID:$SVC_UID /run/patronus-ha /run/patronus-ha/gate
 chmod 755 "$work"
 
 ip link add name lanbr type bridge
