@@ -734,6 +734,14 @@ pkg_postinst() {
 				&& cp -p "${EROOT}/usr/share/patronus/defaults/${_g}" "${EROOT}/var/lib/patronus/config-base/${_g}"
 		done
 	fi
+	# The update rules of this version (docs/UPDATE-POLICY.md): settles whether the update settings are the default or chosen, and renews
+	# Portage's track / series masks for them, so an install from a daily image follows Daily until a Stable release passes it and a
+	# track with no build follows the nearest one. Never changes what somebody chose, never downgrades (the floor mask). Says in one
+	# line what the machine follows. An image build (ROOT set) gets the same from the image ebuild.
+	if [[ -z ${ROOT} || ${ROOT} == / ]] && [[ -x ${EPREFIX}/usr/bin/patronus-cli ]]; then
+		"${EPREFIX}"/usr/bin/patronus-cli update configure \
+			|| ewarn "the update rules were not applied: run 'patronus-cli update configure' as root"
+	fi
 	# A router whose old failover (v1) was switched off before this update still has the old controller's leftovers: its processes (they outlive
 	# the replace: the init script is gone), its WAN guard tables, the site file, the old virtual IPs and settings. Nothing converts them: they are
 	# retired, so that nothing of the old pair acts and the HA page starts clean; the pair is made again on this version (docs/HA-MAINTENANCE.md).

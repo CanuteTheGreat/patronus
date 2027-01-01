@@ -61,7 +61,7 @@ jesc() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 now() { if [ -n "${PU_NOW:-}" ]; then echo "$PU_NOW"; else date +%s; fi; }
 
 # ------------------------------------------------------------------------------------------------ settings
-UPDATE_TRACK=stable; UPDATE_POLICY=none; UPDATE_WINDOW_START=03:00; UPDATE_WINDOW_END=05:00; UPDATE_OFFSET_MIN=; UPDATE_RESTART_IN_WINDOW=no
+UPDATE_ORIGIN=user; UPDATE_TRACK=stable; UPDATE_POLICY=none; UPDATE_WINDOW_START=03:00; UPDATE_WINDOW_END=05:00; UPDATE_OFFSET_MIN=; UPDATE_RESTART_IN_WINDOW=no
 UPDATE_INDEX_URL=$DEFAULT_URL
 # KEY=VALUE lines, only the keys we know, values restricted to harmless characters: never sourced as shell
 apply_settings() {
@@ -70,6 +70,7 @@ apply_settings() {
     case "$k" in
       UPDATE_TRACK) case "$v" in stable|testing|daily) UPDATE_TRACK=$v;; esac ;;
       UPDATE_POLICY) case "$v" in none|in-series|all) UPDATE_POLICY=$v;; esac ;;
+      UPDATE_ORIGIN) case "$v" in default|user) UPDATE_ORIGIN=$v;; esac ;;
       UPDATE_WINDOW_START) UPDATE_WINDOW_START=$v ;;
       UPDATE_WINDOW_END) UPDATE_WINDOW_END=$v ;;
       UPDATE_OFFSET_MIN) UPDATE_OFFSET_MIN=$v ;;
@@ -194,13 +195,13 @@ verify_sig() { # sig data
 
 # ----------------------------------------------------------------------------------------- the decision
 run_pick() { # index track policy -> P_* from update-pick.awk
-  P_INSTALL=; P_NEWER=; P_NEWEST=; P_BEHIND=0; P_CLOSED=0; P_NOTE=; P_ERR=; P_AVAIL=; P_GEN=; P_INST_OK=1
+  P_INSTALL=; P_NEWER=; P_NEWEST=; P_BEHIND=0; P_CLOSED=0; P_NOTE=; P_ERR=; P_AVAIL=; P_GEN=; P_INST_OK=1; P_EFF=; P_TNOTE=
   E_TRACK=; E_VERSION=; E_DATE=; E_IMAGE=; E_SIZE=; E_SHA=; E_SIG=
-  out=$(awk -v inst="$INSTALLED" -v track="$2" -v pol="$3" -v arch="$M_ARCH" -v init="$M_INIT" -v tier="$M_TIER" -v board="$M_BOARD" \
+  out=$(awk -v inst="$INSTALLED" -v track="$2" -v pol="$3" -v arch="$M_ARCH" -v init="$M_INIT" -v tier="$M_TIER" -v board="$M_BOARD" -v origin="${UPDATE_ORIGIN:-user}" \
     -f "$PU_AWK_DIR/update-pick.awk" "$1" 2>/dev/null) || { P_ERR=$(echo "$out" | sed -n 's/^ERR=//p' | head -n 1); [ -n "$P_ERR" ] || P_ERR="the index could not be read"; return 1; }
   while IFS='=' read -r k v; do case "$k" in
     install) P_INSTALL=$v;; newer_series) P_NEWER=$v;; newest) P_NEWEST=$v;; behind) P_BEHIND=$v;; closed) P_CLOSED=$v;; note) P_NOTE=$v;;
-    avail) P_AVAIL=$v;; generated) P_GEN=$v;; inst_ok) P_INST_OK=$v;;
+    avail) P_AVAIL=$v;; generated) P_GEN=$v;; inst_ok) P_INST_OK=$v;; effective_track) P_EFF=$v;; track_note) P_TNOTE=$v;;
     entry_track) E_TRACK=$v;; entry_version) E_VERSION=$v;; entry_date) E_DATE=$v;; entry_image) E_IMAGE=$v;; entry_size) E_SIZE=$v;; entry_sha256) E_SHA=$v;; entry_sig) E_SIG=$v;;
   esac; done <<EOF
 $out
@@ -301,6 +302,7 @@ do_run() {
   [ "$IDX_VERIFIED" = yes ] || UNVERIFIED=yes
   # run_pick was made with the stored policy; redo it with the policy of this run (a manual Update on policy None looks in-series)
   [ "$pol" = "$UPDATE_POLICY" ] || run_pick "$WORK/index.json" "$UPDATE_TRACK" "$pol"
+  [ -n "$P_TNOTE" ] && P_NOTE="$P_TNOTE $P_NOTE"   # say which track is followed when it is not the one set
   NEWEST_SEEN=$P_NEWEST; NOTE=$P_NOTE
   if [ -z "$P_INSTALL" ]; then
     LAST_RESULT=up-to-date; MESSAGE=$P_NOTE

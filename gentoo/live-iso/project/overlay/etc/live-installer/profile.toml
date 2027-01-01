@@ -4,6 +4,9 @@ title = "Patronus"
 network_mode = "wan-lan"             # OPNsense-style WAN/LAN assignment
 # package update during the install (liveinst/pkgupdate.py): binary packages only; this names the installed version shown at the end
 update_version_atoms = ["net-firewall/patronus"]
+# update track and policy choice at install (liveinst/updpolicy.py): the installed system imports this drop-in into its database on first read
+update_policy_file = "/etc/patronus/autoupdate.conf.d/10-installer.conf"
+update_default_track = true
 # install-time bonds (LAGG/LACP), VLAN-tagged WAN/LAN, PPPoE and a dedicated management network (liveinst/netvirt.py); Patronus
 # creates them at its first boot from [network] + [firstboot] in /etc/patronus/patronus.toml
 net_bonds_vlans = true

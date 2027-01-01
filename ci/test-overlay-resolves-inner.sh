@@ -151,6 +151,30 @@ for state in image daily build release; do
     done
   done
 done
+# THE DEFAULT INSTALL (2026-12-31): settings nobody chose (what the installer writes: ORIGIN=default, Stable, In-series) on every installed build that
+# an image can carry. The real CLI imports them and configures Portage; the plain update (by atom and @world) must plan the newest published build,
+# never a downgrade, never a problem report. A person's explicit Stable (the scenarios above) keeps its old rule.
+printf 'TRACK=stable\nUPDATES=in-series\nORIGIN=default\n' > /tmp/10-installer.conf
+for state in image daily build; do
+  install_state $state || continue
+  inst=$(qlist -Iv net-firewall/patronus | grep -E 'patronus-[0-9]' | sed 's/^net-firewall\///' | head -1)
+  rm -f /etc/portage/package.mask/patronus* /etc/portage/package.unmask/patronus* /etc/portage/repo.postsync.d/*patronus* /etc/portage/package.accept_keywords/patronus*
+  rm -f /tmp/c.db
+  PATRONUS_INSTALLER_UPDATE_FILE=/tmp/10-installer.conf "$CLI" --db /tmp/c.db update settings >/tmp/set.log 2>&1 || { fail "[default install $state] patronus-cli update settings: $(tail -3 /tmp/set.log)"; continue; }
+  "$CLI" --db /tmp/c.db update configure >/tmp/conf.log 2>&1 || { fail "[default install $state] patronus-cli update configure: $(tail -3 /tmp/conf.log)"; continue; }
+  grep -q -E 'Following: Daily' <<<"$("$CLI" --db /tmp/c.db update settings 2>&1)" || fail "[default install $state] the settings do not say that this install follows Daily"
+  for how in atom world; do
+    if [ $how = atom ]; then target=net-firewall/patronus; else target=@world; fi
+    OUT=$(emerge -pv --usepkg=n --getbinpkg=n --update --newuse --changed-use --deep --with-bdeps=y --nodeps $target 2>&1); rc=$?
+    line=$(grep -E '^\[(ebuild|binary)[^]]*\] +net-firewall/patronus-[0-9]' <<<"$OUT" | head -1)
+    tag="[default install $state ($inst) / $how]"
+    [ $rc -eq 0 ] || fail "$tag emerge exited $rc"
+    if grep -q -i -E "$PROBLEM_RE" <<<"$OUT"; then fail "$tag Portage reports a problem: $(grep -m3 -i -E 'Problem|unmet|REQUIRED_USE|masked by|conflict' <<<"$OUT" | tr '\n' ' ')"; fi
+    grep -q -E "net-firewall/patronus-$newest" <<<"$line" || fail "$tag expected an update to $newest, plan: ${line:-nothing}"
+    grep -q -E '^\[(ebuild|binary)[^]]*D' <<<"$line" && fail "$tag Portage plans a DOWNGRADE: $line"
+    echo "ok   $tag -> $(cut -c1-80 <<<"$line")"
+  done
+done
 # a change of track on one installed system (hole B, 2026-12-27): a build that updated on the daily track and was pruned later, then the owner moves to
 # stable or testing and back, with the real CLI configuring Portage each time. Never a downgrade, never a report about the world file.
 for seq in "daily stable" "daily testing" "stable daily" "testing stable" "daily stable daily stable"; do

@@ -732,6 +732,11 @@ pub async fn put_update_channel(
         track_change
     };
     if let Some(t) = &new_track {
+        let cur_track = up::load(store).await.track;
+        if up::Track::parse(t).is_some_and(|n| n != cur_track) {
+            // a person picked a track: never the installer's default again
+            let _ = store.save_system_config(up::K_ORIGIN, "user").await;
+        }
         for (k, v) in [(up::K_TRACK, t.as_str()), (updates::K_CHANNEL, "")] {
             if let Err(e) = store.save_system_config(k, v).await {
                 let _ = updates::restore(store, &before).await;

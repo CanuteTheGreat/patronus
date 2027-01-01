@@ -549,6 +549,8 @@ jobs:
           mkdir -p netlab-bins
           cp target/debug/patronus-cli target/debug/patronus-web target/debug/patronus-dashboard netlab-bins/
           ls -l netlab-bins
+      - name: Release alarm (a default install is offered the newest build that applies; negative control included)
+        run: ci/test-default-install-updates.sh target/debug/patronus-cli
       - name: Prebuilt netlab base image (build + push when the tag is missing)
         env:
           REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}

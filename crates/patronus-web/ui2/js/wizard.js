@@ -44,16 +44,16 @@
   var NONE_WARN = 'Nothing is installed and nothing is checked automatically. Check and Update still work when you press them. Security fixes will not arrive.';
   var POL = { 'none': ['None', NONE_WARN], 'in-series': ['In-series', 'Only updates inside the installed series (1.2 to 1.5, never 2.0; before 1.0: 0.3.1 to 0.3.4, never 0.4.0). A newer series is shown, never installed.'], 'all': ['All', 'Also moves to a new series.'] };
   function polLabel(p) { return POL[p] ? POL[p][0] : p; }
-  function trackLabel(t) { var x = ((S.upd && S.upd.tracks) || []).filter(function (y) { return y.track === t; })[0]; return x ? x.label : t; }
+  function trackLabel(t) { if (t === 'default') return 'Default (Stable)'; var x = ((S.upd && S.upd.tracks) || []).filter(function (y) { return y.track === t; })[0]; return x ? x.label : t; }
   function updatesStep() {
     var u = S.upd || { tracks: [] }, tr = u.tracks || [];
-    var rows = tr.map(function (t) {
+    var dflt = '<option value="default"' + (S.updTrack === 'default' ? ' selected' : '') + ' data-testid="wizard-track-default">Default: Stable releases' + (u.installed_info && u.installed_info.track === 'daily' ? ' (this build is a daily build, so the router follows Daily until a Stable release is newer than it)' : '') + '</option>';
+    var rows = dflt + tr.map(function (t) {
       return t.available ? '<option value="' + esc(t.track) + '"' + (t.track === S.updTrack ? ' selected' : '') + '>' + esc(t.label) + ' (' + esc(t.describe) + '): ' + esc(t.version) + ', ' + esc(t.date) + '</option>' : '';
     }).join('');
     var stable = tr.filter(function (t) { return t.track === 'stable'; })[0];
     var h = '<h2>Updates</h2><p class="muted" style="margin:4px 0 14px">Which versions this router follows, and how much it may install by itself. You can change both later in System, Updates.</p>';
-    if (rows) h += '<div class="fg"><label class="lb" for="ut">Track</label><select class="in full" id="ut" data-testid="wizard-track">' + rows + '</select>' + (stable && !stable.available ? '<div class="hint" data-testid="wizard-no-stable">Stable has no release yet. Only the tracks listed here exist for this router.</div>' : '') + '</div>';
-    else h += '<div class="fg"><div class="lb">Track</div><div class="hint" data-testid="wizard-no-tracks">' + (u.checked ? 'Stable has no release yet.' : 'Not checked yet: the tracks this router can follow are found by the first update check.') + ' The track stays as it is.</div></div>';
+    h += '<div class="fg"><label class="lb" for="ut">Track</label><select class="in full" id="ut" data-testid="wizard-track">' + rows + '</select>' + (S.updTrack === 'default' && u.track_note ? '<div class="hint" data-testid="wizard-following">' + esc(u.track_note) + '</div>' : '') + (stable && !stable.available && S.updTrack !== 'default' ? '<div class="hint" data-testid="wizard-no-stable">Stable has no release yet. Only the tracks listed here exist for this router.</div>' : '') + '</div>';
     h += '<div class="lb" style="margin-top:8px">Updates</div>' + ['in-series', 'all', 'none'].map(function (k) {
       return '<label class="opt ' + (S.updPolicy === k ? 'on' : '') + '"><input type="radio" name="up" value="' + k + '"' + (S.updPolicy === k ? ' checked' : '') + '><div><b>' + POL[k][0] + (k === 'in-series' ? ' (recommended)' : '') + '</b><div class="hint">' + esc(POL[k][1]) + '</div></div></label>';
     }).join('');
@@ -90,7 +90,10 @@
     next.classList.add('busy'); back.hidden = true;
     var b = { wan_interface: S.wanPort, wan_mode: S.wanMode, lan_interface: S.lanPort, lan_ipv4: S.lanIp, dhcp: S.dhcp };
     if (S.wanMode === 'static') { b.wan_ipv4 = S.wanIp; b.wan_gateway = S.wanGw; } if (S.dhcp) { b.dhcp_start = S.dhcpStart; b.dhcp_end = S.dhcpEnd; }
-    if (S.updTrack) b.update_track = S.updTrack; b.update_policy = S.updPolicy;
+    // the preselected default (Default track, In-series) is not a choice: the router keeps following the rules for a default install
+    if (S.updTrack === 'default' && S.updPolicy === 'in-series') b.update_default = true;
+    else if (S.updTrack) b.update_track = S.updTrack === 'default' ? 'stable' : S.updTrack;
+    b.update_policy = S.updPolicy;
     P.api.json('/api/setup/apply', { method: 'POST', body: b }).then(function (r) {
       if (!r.ok) {
         next.classList.remove('busy'); back.hidden = false; var m2 = (r.data && r.data.error) || '';
@@ -113,8 +116,8 @@
     // newest offered track is shown and nothing is invented
     var offered = ((S.upd && S.upd.tracks) || []).filter(function (t) { return t.available; });
     var st = offered.filter(function (t) { return t.track === 'stable'; })[0];
-    S.updTrack = st ? 'stable' : (offered[0] ? offered[0].track : '');
-    if (d.updates && d.updates.settings && d.updates.settings.chosen) { S.updPolicy = d.updates.settings.policy; if (d.updates.settings.track && offered.some(function (t) { return t.track === d.updates.settings.track; })) S.updTrack = d.updates.settings.track; }
+    S.updTrack = 'default';
+    if (d.updates && d.updates.settings && d.updates.settings.chosen) { S.updPolicy = d.updates.settings.policy; if (d.updates.settings.origin !== 'default' && d.updates.settings.track && offered.some(function (t) { return t.track === d.updates.settings.track; })) S.updTrack = d.updates.settings.track; }
     if (d.completed) body.insertAdjacentHTML('beforebegin', P.banner('warn', P.ic('alert', 'sm') + '<span>This router was already set up. Running the wizard again changes its ports and addresses.</span>'));
     draw();
   });

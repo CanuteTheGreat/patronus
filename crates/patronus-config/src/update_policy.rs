@@ -34,6 +34,12 @@ pub const K_OFFSET: &str = "update.offset_min";
 pub const K_RESTART_OK: &str = "update.restart_in_window";
 /// The first-run wizard (or the page) asked the owner once.
 pub const K_CHOSEN: &str = "update.chosen";
+/// `default` = the settings are what the installer / first-run wizard preselected and nobody changed them; anything else (or
+/// absent on a system that was never healed) = somebody chose. Only `default` installs follow the daily-image rule
+/// ([`Index::decide`]); what a person chose is never changed.
+pub const K_ORIGIN: &str = "update.origin";
+/// The installer's drop-in (KEY=value lines), imported into the database on first read.
+pub const INSTALLER_FILE: &str = "/etc/patronus/autoupdate.conf.d/10-installer.conf";
 /// JSON of [`RunStatus`], written by the updater.
 pub const K_STATUS: &str = "update.status";
 pub const KEYS: &[&str] = &[
@@ -44,6 +50,7 @@ pub const KEYS: &[&str] = &[
     K_OFFSET,
     K_RESTART_OK,
     K_CHOSEN,
+    K_ORIGIN,
 ];
 
 pub const DEFAULT_WINDOW_START: &str = "03:00";
@@ -161,6 +168,21 @@ impl Policy {
 pub const NONE_WARNING: &str = "Nothing is installed and nothing is checked automatically. Check and Update still work when you press them. Security fixes will not arrive.";
 /// Shown under the track picker when Stable has no release yet (same words as Horcrux).
 pub const STABLE_NONE_YET: &str = "Stable has no release yet";
+
+/// The one plain line when the machine follows another track than the one set.
+pub fn following_words(asked: Track, followed: Track) -> String {
+    match asked {
+        Track::Stable => format!(
+            "{STABLE_NONE_YET} for this machine; following {} until it has one.",
+            followed.label()
+        ),
+        _ => format!(
+            "{} has no build for this machine yet; following {} until it has one.",
+            asked.label(),
+            followed.label()
+        ),
+    }
+}
 
 // ---------------------------------------------------------------------------------------- version
 
@@ -380,6 +402,16 @@ pub struct Pick {
     pub track_behind: bool,
     /// Plain sentence for the page.
     pub note: String,
+    /// The track really followed (differs from the one set when that has no build here, or by the daily-image rule).
+    pub effective_track: String,
+    /// The policy applied: `all` instead of `in-series` while a fallback is active.
+    pub effective_policy: String,
+    /// One plain line when `effective_track` is not the track set; empty otherwise.
+    pub track_note: String,
+    /// Why the newest build that exists for this machine (any track) is not installed now; empty when it is the installed one.
+    pub why: String,
+    /// Machine-readable kind of `why`: `up-to-date`, `next-run`, `updates-none`, `series`, `track`, `behind`.
+    pub why_code: String,
 }
 
 /// Pick for `installed` from `candidates` (any order, unparsable entries ignored).
@@ -603,6 +635,23 @@ impl Index {
             .collect()
     }
 
+    /// The tracks in the order a missing track falls back to: the nearest one that has a build for the machine
+    /// (ties go to the newer side: Stable -> Testing -> Daily, Daily -> Testing -> Stable).
+    fn nearest_with_build(&self, t: Track, m: &Machine) -> Option<Track> {
+        let order: &[Track] = match t {
+            Track::Stable => &[Track::Testing, Track::Daily],
+            Track::Testing => &[Track::Daily, Track::Stable],
+            Track::Daily => &[Track::Testing, Track::Stable],
+        };
+        order
+            .iter()
+            .copied()
+            .find(|o| !self.candidates(*o, m).is_empty())
+    }
+
+    /// Pick for one track. A track with no build for this machine is not silence: the nearest track that has one is
+    /// followed (`effective_track` + `track_note` say so) and the series rule does not hold it back while that lasts;
+    /// `none` stays `none`.
     pub fn pick_for(
         &self,
         installed: &Version,
@@ -610,14 +659,125 @@ impl Index {
         policy: Policy,
         m: &Machine,
     ) -> (Pick, Option<Entry>) {
-        let c = self.candidates(track, m);
+        let (eff, note, pol) = match self.candidates(track, m).is_empty() {
+            false => (track, String::new(), policy),
+            true => match self.nearest_with_build(track, m) {
+                Some(f) => (
+                    f,
+                    following_words(track, f),
+                    if policy == Policy::None {
+                        policy
+                    } else {
+                        Policy::All
+                    },
+                ),
+                None => (track, String::new(), policy),
+            },
+        };
+        let c = self.candidates(eff, m);
         let versions: Vec<Version> = c.iter().map(|(_, v)| v.clone()).collect();
-        let p = pick(installed, policy, &versions, &self.supported_series);
+        let mut p = pick(installed, pol, &versions, &self.supported_series);
+        p.effective_track = eff.as_str().into();
+        p.effective_policy = pol.as_str().into();
+        p.track_note = note;
         let entry = p.install.as_ref().and_then(|iv| {
             c.iter()
                 .find(|(_, v)| v.to_string() == *iv)
                 .map(|(e, _)| e.clone())
         });
+        (p, entry)
+    }
+
+    /// The whole decision for the stored settings: the daily-image rule, the fallback, the pick and the reason a newer
+    /// build is not installed. `default_origin`: nobody chose the settings (installer / wizard default).
+    ///
+    /// The daily-image rule: an install made from a DAILY image (its version has `_p<stamp>`) with the default settings
+    /// (Stable) follows Daily until a Stable release NEWER than its own build exists; from then on Stable applies as
+    /// documented (In-series: same series installs, a newer one is shown). The stored track is never rewritten.
+    pub fn decide(
+        &self,
+        installed: &Version,
+        track: Track,
+        policy: Policy,
+        default_origin: bool,
+        m: &Machine,
+    ) -> (Pick, Option<Entry>) {
+        let mut eff = track;
+        let mut policy = policy;
+        let mut note = String::new();
+        if default_origin && track == Track::Stable && installed.is_daily() {
+            let newest_release = self
+                .candidates(Track::Stable, m)
+                .into_iter()
+                .map(|(_, v)| v)
+                .max();
+            if newest_release.as_ref().is_none_or(|r| r <= installed)
+                && !self.candidates(Track::Daily, m).is_empty()
+            {
+                eff = Track::Daily;
+                if newest_release.is_none() && policy != Policy::None {
+                    // Stable has no release at all: the same as the fallback, the series rule does not hold the update back
+                    policy = Policy::All;
+                }
+                note = match newest_release {
+                    Some(r) => format!(
+                        "This install came from a daily image ({installed}) and the newest Stable release ({r}) is not newer than it; following Daily until a Stable release passes it."
+                    ),
+                    None => format!(
+                        "This install came from a daily image ({installed}) and Stable has no release newer than it yet; following Daily until it has one."
+                    ),
+                };
+            }
+        }
+        let (mut p, entry) = self.pick_for(installed, eff, policy, m);
+        if p.track_note.is_empty() {
+            p.track_note = note;
+        } else if !note.is_empty() {
+            p.track_note = format!("{note} {}", p.track_note);
+        }
+        // the newest build that exists for this machine on ANY track, and why it is not installed
+        let newest_any = Track::ALL
+            .iter()
+            .flat_map(|t| self.candidates(*t, m))
+            .map(|(_, v)| v)
+            .max();
+        let (code, why) = match (&newest_any, &p.install) {
+            (None, _) => ("up-to-date", String::new()),
+            (Some(n), _) if n <= installed => (
+                "up-to-date",
+                format!("Up to date: {installed} is the newest build for this machine."),
+            ),
+            (Some(_), Some(i)) => (
+                "next-run",
+                format!("Version {i} is available and will be installed by the next update run."),
+            ),
+            (Some(n), None) if policy == Policy::None => (
+                "updates-none",
+                format!(
+                    "Version {n} is available but not installed: Updates is None. {NONE_WARNING}"
+                ),
+            ),
+            (Some(_), None) if p.track_behind => ("behind", p.note.clone()),
+            (Some(_), None) if p.newer_series.is_some() => ("series", p.note.clone()),
+            (Some(n), None) => {
+                let on = Track::ALL
+                    .iter()
+                    .find(|t| self.candidates(**t, m).iter().any(|(_, v)| v == n))
+                    .copied()
+                    .unwrap_or(Track::Daily);
+                (
+                    "track",
+                    format!(
+                        "Version {n} exists on the {} track; this machine follows {} ({}), which does not offer it.",
+                        on.label(),
+                        Track::parse(&p.effective_track).unwrap_or(eff).label(),
+                        Track::parse(&p.effective_track).unwrap_or(eff).describe()
+                    ),
+                )
+            }
+        };
+        p.why = why;
+        p.why_code = code.into();
         (p, entry)
     }
 }
@@ -853,6 +1013,8 @@ pub struct UpdateConfig {
     pub restart_in_window: bool,
     /// The owner has chosen (wizard or page); false = the system keeps its old manual behaviour.
     pub chosen: bool,
+    /// The settings are the installer's / wizard's default and nobody changed them ([`K_ORIGIN`]).
+    pub default_origin: bool,
 }
 
 impl Default for UpdateConfig {
@@ -867,6 +1029,7 @@ impl Default for UpdateConfig {
             offset_min: None,
             restart_in_window: false,
             chosen: false,
+            default_origin: false,
         }
     }
 }
@@ -882,6 +1045,7 @@ impl UpdateConfig {
         UpdateConfig {
             policy: Policy::InSeries,
             chosen: true,
+            default_origin: true,
             ..Default::default()
         }
     }
@@ -899,6 +1063,7 @@ async fn get(store: &ConfigStore, k: &str) -> Option<String> {
 
 /// The settings as stored, with the old `update.channel` migrated: `development` is `daily`.
 pub async fn load(store: &ConfigStore) -> UpdateConfig {
+    import_installer(store).await;
     let mut c = UpdateConfig::default();
     let legacy = get(store, crate::updates::K_CHANNEL).await;
     if let Some(t) = get(store, K_TRACK)
@@ -927,7 +1092,77 @@ pub async fn load(store: &ConfigStore) -> UpdateConfig {
         .await
         .is_some_and(|s| matches!(s.as_str(), "1" | "yes" | "true" | "on"));
     c.chosen = get(store, K_CHOSEN).await.is_some();
+    c.default_origin = get(store, K_ORIGIN).await.as_deref() == Some("default");
     c
+}
+
+/// Parse the installer's `KEY=value` lines: (track, updates, origin). Unknown or bad values are ignored.
+pub fn parse_installer(text: &str) -> (Option<Track>, Option<Policy>, bool) {
+    let (mut t, mut p, mut d) = (None, None, false);
+    for l in text.lines() {
+        let Some((k, v)) = l.trim().split_once('=') else {
+            continue;
+        };
+        match k.trim().to_ascii_uppercase().as_str() {
+            "TRACK" => t = Track::parse(v),
+            "UPDATES" => p = Policy::parse(v),
+            "ORIGIN" => d = v.trim().eq_ignore_ascii_case("default"),
+            _ => {}
+        }
+    }
+    (t, p, d)
+}
+
+/// The installer shows the choice and writes it to [`INSTALLER_FILE`] (`PATRONUS_INSTALLER_UPDATE_FILE` in tests); the installed
+/// system imports it into its database on first read, and only when nothing was stored yet (a hand-set value is never lost).
+async fn import_installer(store: &ConfigStore) {
+    let path =
+        std::env::var("PATRONUS_INSTALLER_UPDATE_FILE").unwrap_or_else(|_| INSTALLER_FILE.into());
+    import_installer_from(store, std::path::Path::new(&path)).await;
+}
+
+async fn import_installer_from(store: &ConfigStore, path: &std::path::Path) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    for k in [K_TRACK, K_POLICY, K_CHOSEN, K_ORIGIN] {
+        if get(store, k).await.is_some() {
+            return;
+        }
+    }
+    let (t, p, d) = parse_installer(&text);
+    let (Some(t), Some(p)) = (t, p) else { return };
+    let _ = store.save_system_config(K_TRACK, t.as_str()).await;
+    let _ = store.save_system_config(K_POLICY, p.as_str()).await;
+    let _ = store
+        .save_system_config(K_ORIGIN, if d { "default" } else { "user" })
+        .await;
+    let _ = store.save_system_config(K_CHOSEN, "yes").await;
+}
+
+/// Run by the package's postinst (`patronus-cli update heal`): an update of the program settles the origin of settings that
+/// were stored before [`K_ORIGIN`] existed. The installer's and the wizard's default (Stable + In-series, chosen) counts as
+/// the default; anything else was picked by somebody and stays as it is. Never rewrites track or policy, never downgrades
+/// (the floor mask does that); returns what it did in one line, `None` = nothing to do.
+pub async fn heal(store: &ConfigStore) -> Option<String> {
+    let c = load(store).await;
+    if get(store, K_ORIGIN).await.is_some() || !c.chosen {
+        return None;
+    }
+    let default = c.track == Track::Stable && c.policy == Policy::InSeries;
+    store
+        .save_system_config(K_ORIGIN, if default { "default" } else { "user" })
+        .await
+        .ok()?;
+    Some(if default {
+        "update settings are the default (Stable, In-series): this install follows Daily while no Stable release is newer than its own build".into()
+    } else {
+        format!(
+            "update settings ({}, {}) were chosen by you and stay as they are",
+            c.track.label(),
+            c.policy.label()
+        )
+    })
 }
 
 /// Fields of a change request; absent = unchanged.
@@ -943,6 +1178,10 @@ pub struct ConfigInput {
     pub window_end: Option<String>,
     #[serde(default)]
     pub restart_in_window: Option<bool>,
+    /// The wizard / installer: the values are the preselected default, nobody chose them ([`K_ORIGIN`]). The default track
+    /// is always valid (it falls back to the nearest track that has a build).
+    #[serde(default)]
+    pub accept_default: bool,
 }
 
 /// Validate and store. `available` = tracks the index offers (empty = not known, accept any):
@@ -968,13 +1207,20 @@ pub async fn save(
     let before = raw.clone();
     let cur = load(store).await;
     let mut set: Vec<(&str, String)> = Vec::new();
-    if let Some(t) = &input.track {
+    let mut picked_by_person = false;
+    if input.accept_default {
+        set.push((K_TRACK, Track::Stable.as_str().into()));
+        set.push((crate::updates::K_CHANNEL, String::new()));
+        set.push((K_ORIGIN, "default".into()));
+    }
+    if let (false, Some(t)) = (input.accept_default, &input.track) {
         let t = Track::parse(t).ok_or_else(|| {
             Error::Config(format!(
                 "Invalid update settings: unknown track '{}' (stable, testing or daily)",
                 t.trim()
             ))
         })?;
+        picked_by_person |= t != cur.track || !cur.chosen;
         if !available.is_empty() && !available.contains(&t) {
             return Err(Error::Config(format!(
                 "Invalid update settings: the {} track has no version for this machine",
@@ -991,7 +1237,11 @@ pub async fn save(
                 p.trim()
             ))
         })?;
+        picked_by_person |= (p != cur.policy || !cur.chosen) && !input.accept_default;
         set.push((K_POLICY, p.as_str().into()));
+    }
+    if picked_by_person {
+        set.push((K_ORIGIN, "user".into()));
     }
     let (ws, we) = (
         input
@@ -1537,6 +1787,56 @@ mod tests {
                     }
                     assert_eq!(e.map(|e| e.version).is_some(), !f[6].is_empty(), "{line}");
                 }
+                "decide" => {
+                    // decide|inst|track|policy|origin|supported|entries|install|newer|newest|behind|closed|eff track|eff policy
+                    let entries = f[6]
+                        .split(';')
+                        .filter(|e| !e.is_empty())
+                        .map(|e| {
+                            let mut p = e.split(':');
+                            let track = Track::parse(p.next().unwrap()).unwrap();
+                            let mut en = entry(track, p.next().unwrap(), "embedded", "");
+                            en.arch = String::new();
+                            en
+                        })
+                        .collect();
+                    let idx = Index {
+                        schema: 1,
+                        product: "patronus".into(),
+                        generated: "2026-12-23T00:00:00Z".into(),
+                        supported_series: f[5]
+                            .split(',')
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                            .collect(),
+                        entries,
+                    };
+                    let m = Machine {
+                        arch: "aarch64".into(),
+                        init: "openrc".into(),
+                        tier: "embedded".into(),
+                        board: "b1".into(),
+                    };
+                    let (p, _) = idx.decide(
+                        &v(f[1]),
+                        Track::parse(f[2]).unwrap(),
+                        Policy::parse(f[3]).unwrap(),
+                        f[4] == "default",
+                        &m,
+                    );
+                    let got = [
+                        p.install.clone().unwrap_or_default(),
+                        p.newer_series.clone().unwrap_or_default(),
+                        p.newest.clone().unwrap_or_default(),
+                        (p.track_behind as u8).to_string(),
+                        (p.series_closed as u8).to_string(),
+                        p.effective_track.clone(),
+                        p.effective_policy.clone(),
+                    ];
+                    if got.to_vec() != f[7..14].to_vec() {
+                        bad.push(format!("{line}\n    rust says: {}", got.join("|")));
+                    }
+                }
                 other => panic!("unknown vector kind {other}"),
             }
         }
@@ -1546,6 +1846,299 @@ mod tests {
             bad.join("\n")
         );
         assert!(n > 60, "vectors were read ({n})");
+    }
+
+    // ---- a default install must really get updates (2026-12-31)
+
+    fn std_idx(entries: &[(Track, &str)]) -> Index {
+        Index {
+            schema: 1,
+            product: "patronus".into(),
+            generated: String::new(),
+            supported_series: vec![],
+            entries: entries
+                .iter()
+                .map(|(t, ver)| entry(*t, ver, "standard", ""))
+                .collect(),
+        }
+    }
+
+    fn std_machine() -> Machine {
+        Machine {
+            tier: "standard".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_track_with_no_build_follows_the_nearest_one_and_says_so() {
+        // Stable asked for, only dailies exist (an embedded board / tier entry with no release)
+        let idx = std_idx(&[
+            (Track::Daily, "0.2.0_p20261226"),
+            (Track::Daily, "0.3.0_p20261230"),
+        ]);
+        let m = std_machine();
+        // In-series would refuse 0.2 -> 0.3; while the fallback is active the series rule does not block
+        let (p, e) = idx.pick_for(&v("0.2.0_p20261226"), Track::Stable, Policy::InSeries, &m);
+        assert_eq!(p.install.as_deref(), Some("0.3.0_p20261230"), "{p:?}");
+        assert_eq!(e.unwrap().version, "0.3.0_p20261230");
+        assert_eq!(p.effective_track, "daily");
+        assert_eq!(p.effective_policy, "all");
+        assert_eq!(
+            p.track_note,
+            "Stable has no release yet for this machine; following Daily until it has one."
+        );
+        // what a person chose stays: None stays None
+        let (p, e) = idx.pick_for(&v("0.2.0_p20261226"), Track::Stable, Policy::None, &m);
+        assert!(p.install.is_none() && e.is_none());
+        assert_eq!(
+            (p.effective_track.as_str(), p.effective_policy.as_str()),
+            ("daily", "none")
+        );
+        // a track that has builds keeps its series rule: Daily + In-series never crosses a series
+        let (p, _) = idx.pick_for(&v("0.2.0_p20261226"), Track::Daily, Policy::InSeries, &m);
+        assert_eq!(p.install, None);
+        assert_eq!(p.newer_series.as_deref(), Some("0.3.0_p20261230"));
+        assert!(
+            p.track_note.is_empty()
+                && p.effective_track == "daily"
+                && p.effective_policy == "in-series"
+        );
+        // nothing anywhere: still no invented track
+        let (p, _) = std_idx(&[]).pick_for(&v("0.2.0"), Track::Stable, Policy::All, &m);
+        assert_eq!((p.effective_track.as_str(), p.install), ("stable", None));
+    }
+
+    #[test]
+    fn a_daily_image_follows_daily_until_a_stable_release_passes_it() {
+        let m = std_machine();
+        let (stable, inseries) = (Track::Stable, Policy::InSeries);
+        let daily_img = v("0.2.0_p20261226");
+        // Stable 0.2.0 exists but is BELOW the image build: follow Daily (the reported case)
+        let idx = std_idx(&[
+            (Track::Stable, "0.2.0"),
+            (Track::Daily, "0.2.0_p20261226"),
+            (Track::Daily, "0.2.0_p20261231"),
+        ]);
+        let (p, _) = idx.decide(&daily_img, stable, inseries, true, &m);
+        assert_eq!(p.install.as_deref(), Some("0.2.0_p20261231"), "{p:?}");
+        assert_eq!(p.effective_track, "daily");
+        assert!(
+            p.track_note.contains("came from a daily image") && p.track_note.contains("0.2.0"),
+            "{}",
+            p.track_note
+        );
+        assert_eq!(p.why_code, "next-run");
+        // what a person chose is never changed: the same settings chosen = the old rule (stay until Stable passes)
+        let (p, _) = idx.decide(&daily_img, stable, inseries, false, &m);
+        assert_eq!(
+            (
+                p.install.clone(),
+                p.track_behind,
+                p.effective_track.as_str()
+            ),
+            (None, true, "stable")
+        );
+        assert_eq!(p.why_code, "behind");
+        assert!(p.why.contains("Staying on"), "{}", p.why);
+        // Stable passes the build: the documented rules apply again (in-series: same series installs, a new series is shown)
+        let idx = std_idx(&[
+            (Track::Stable, "0.2.0"),
+            (Track::Stable, "0.2.1"),
+            (Track::Stable, "0.3.0"),
+            (Track::Daily, "0.2.0_p20261231"),
+        ]);
+        let (p, _) = idx.decide(&daily_img, stable, inseries, true, &m);
+        assert_eq!(
+            (p.effective_track.as_str(), p.install.as_deref()),
+            ("stable", Some("0.2.1"))
+        );
+        assert_eq!(p.newer_series.as_deref(), Some("0.3.0"));
+        assert!(p.track_note.is_empty());
+        // a release install never follows daily by this rule
+        let (p, _) = idx.decide(&v("0.2.0"), stable, inseries, true, &m);
+        assert_eq!(p.effective_track, "stable");
+        // Testing / Daily picked by the settings are not touched
+        let (p, _) = idx.decide(&daily_img, Track::Daily, Policy::All, true, &m);
+        assert_eq!(p.effective_track, "daily");
+    }
+
+    #[test]
+    fn why_a_newer_build_is_not_installed_is_always_said() {
+        let m = std_machine();
+        let idx = std_idx(&[
+            (Track::Stable, "0.2.0"),
+            (Track::Stable, "0.3.0"),
+            (Track::Daily, "0.3.0_p20261230"),
+        ]);
+        let (p, _) = idx.decide(&v("0.2.0"), Track::Stable, Policy::None, false, &m);
+        assert_eq!(p.why_code, "updates-none");
+        assert!(
+            p.why.contains("0.3.0_p20261230") && p.why.contains("Updates is None"),
+            "{}",
+            p.why
+        );
+        let (p, _) = idx.decide(&v("0.2.0"), Track::Stable, Policy::InSeries, false, &m);
+        assert_eq!(p.why_code, "series");
+        assert!(p.why.contains("new series"), "{}", p.why);
+        let (p, _) = idx.decide(&v("0.3.0"), Track::Stable, Policy::InSeries, false, &m);
+        assert_eq!(p.why_code, "track");
+        assert!(
+            p.why.contains("0.3.0_p20261230 exists on the Daily track")
+                && p.why.contains("follows Stable"),
+            "{}",
+            p.why
+        );
+        let (p, _) = idx.decide(
+            &v("0.3.0_p20261230"),
+            Track::Daily,
+            Policy::InSeries,
+            false,
+            &m,
+        );
+        assert_eq!(p.why_code, "up-to-date");
+    }
+
+    #[tokio::test]
+    async fn origin_is_the_defaults_until_a_person_chooses_and_heal_never_changes_a_choice() {
+        let st = ConfigStore::open_in_memory().await.unwrap();
+        let rand = 0.5;
+        // the wizard keeps the preselected default: stored as the default
+        save(
+            &st,
+            &ConfigInput {
+                policy: Some("in-series".into()),
+                accept_default: true,
+                ..Default::default()
+            },
+            &[],
+            rand,
+        )
+        .await
+        .unwrap();
+        let c = load(&st).await;
+        assert!(
+            c.chosen
+                && c.default_origin
+                && c.track == Track::Stable
+                && c.policy == Policy::InSeries
+        );
+        // saving only the window keeps it the default
+        save(
+            &st,
+            &ConfigInput {
+                window_start: Some("02:00".into()),
+                window_end: Some("05:00".into()),
+                ..Default::default()
+            },
+            &[],
+            rand,
+        )
+        .await
+        .unwrap();
+        assert!(load(&st).await.default_origin);
+        // a person changes the policy: chosen, and never treated as the default again
+        save(
+            &st,
+            &ConfigInput {
+                policy: Some("all".into()),
+                ..Default::default()
+            },
+            &[],
+            rand,
+        )
+        .await
+        .unwrap();
+        assert!(!load(&st).await.default_origin);
+        // the page saving the same values later does not make it the default again
+        save(
+            &st,
+            &ConfigInput {
+                policy: Some("all".into()),
+                ..Default::default()
+            },
+            &[],
+            rand,
+        )
+        .await
+        .unwrap();
+        assert!(!load(&st).await.default_origin);
+
+        // an update brings the rule to an existing system: the default combination is the default, anything else was chosen
+        let old = ConfigStore::open_in_memory().await.unwrap();
+        for (k, val) in [
+            (K_TRACK, "stable"),
+            (K_POLICY, "in-series"),
+            (K_CHOSEN, "yes"),
+        ] {
+            old.save_system_config(k, val).await.unwrap();
+        }
+        assert!(heal(&old).await.unwrap().contains("default"));
+        assert!(load(&old).await.default_origin);
+        assert!(heal(&old).await.is_none(), "settled once");
+        let mine = ConfigStore::open_in_memory().await.unwrap();
+        for (k, val) in [
+            (K_TRACK, "testing"),
+            (K_POLICY, "in-series"),
+            (K_CHOSEN, "yes"),
+        ] {
+            mine.save_system_config(k, val).await.unwrap();
+        }
+        assert!(heal(&mine).await.unwrap().contains("chosen by you"));
+        let c = load(&mine).await;
+        assert!(!c.default_origin && c.track == Track::Testing);
+        // a system that was never asked stays as it is
+        let never = ConfigStore::open_in_memory().await.unwrap();
+        assert!(heal(&never).await.is_none());
+        assert!(!load(&never).await.chosen);
+    }
+
+    #[test]
+    fn the_installers_dropin_is_read_plainly() {
+        assert_eq!(
+            parse_installer("# c\nTRACK=stable\nUPDATES=in-series\nORIGIN=default\n"),
+            (Some(Track::Stable), Some(Policy::InSeries), true)
+        );
+        assert_eq!(
+            parse_installer("TRACK=Daily\nUPDATES=none\nORIGIN=user\n"),
+            (Some(Track::Daily), Some(Policy::None), false)
+        );
+        assert_eq!(
+            parse_installer("TRACK=nightly\nUPDATES=all\n"),
+            (None, Some(Policy::All), false)
+        );
+    }
+
+    #[tokio::test]
+    async fn the_installer_choice_is_imported_once_and_a_hand_set_value_wins() {
+        let d = std::env::temp_dir().join(format!("pat-inst-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("10-installer.conf");
+        std::fs::write(&f, "TRACK=stable\nUPDATES=in-series\nORIGIN=default\n").unwrap();
+        let st = ConfigStore::open_in_memory().await.unwrap();
+        import_installer_from(&st, &f).await;
+        let c = load(&st).await;
+        assert!(c.chosen && c.default_origin && c.policy == Policy::InSeries);
+        // stored now: the file is not read again, a later change stays
+        save(
+            &st,
+            &ConfigInput {
+                policy: Some("all".into()),
+                ..Default::default()
+            },
+            &[],
+            0.1,
+        )
+        .await
+        .unwrap();
+        assert_eq!(load(&st).await.policy, Policy::All);
+        // a value somebody set before the first read is never overwritten
+        let hand = ConfigStore::open_in_memory().await.unwrap();
+        hand.save_system_config(K_POLICY, "none").await.unwrap();
+        import_installer_from(&hand, &f).await;
+        assert_eq!(load(&hand).await.policy, Policy::None);
+        assert!(!load(&hand).await.chosen);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

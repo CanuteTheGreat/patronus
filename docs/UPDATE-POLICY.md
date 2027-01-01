@@ -81,8 +81,42 @@ track by updating.
 | **In-series** | Only updates inside the installed series. The series is the major number from 1.0 on (1.2 -> 1.5, not 2.0); before 1.0 it is `0.MINOR` (0.3.1 -> 0.3.4, not 0.4.0), because before 1.0 a minor release may break compatibility. A newer series is shown, never installed. When the installed series gets no more fixes the page says so. |
 | **All** | Also moves to a new series. |
 
-Defaults: a new install gets **Stable** and **In-series** (asked once in the first-run wizard). An existing system keeps
+Defaults: a new install gets **Stable** and **In-series** (asked once in the installer and in the first-run wizard, preselected as "Default"). An existing system keeps
 what it does today: it stays manual (**None**) until its owner chooses; an update brings the setting, not a new behaviour.
+
+**A default install must really get updates (2026-12-31).** The default (Stable, In-series, chosen by nobody) used to leave two kinds of machine
+where they were, silently: one made from a DAILY image (`0.2.0_p<stamp>`, which sits above the release 0.2.0, so Stable never had anything newer) and one
+whose Stable track had no entry for its board or tier (the embedded index is per board). Now:
+
+* **A track with no build for this machine is not silence.** `Index::pick_for` follows the nearest track that has one (Stable -> Testing -> Daily), says so in
+  one plain line on the page and in `patronus update status` ("Stable has no release yet for this machine; following Daily until it has one."; JSON
+  `effective_track`, `track_note`), and the series rule does not hold the update back while that lasts (0.2.x -> 0.3.x must come). What a person
+  chose stays: **None stays None**, and a track that has builds keeps its series rule (Daily + In-series never crosses a series).
+* **An install made from a daily image follows Daily by default** until a Stable release NEWER than its own build exists; then Stable applies as documented
+  (In-series: the newest release of the installed series installs, a newer series is shown). This is a rule on the settings, not a rewrite of them:
+  `update.origin` is `default` for what the installer (or the first-run wizard's preselected "Default") wrote, and `user` as soon as a person changes the
+  track or the policy on the page, in `patronus update set` / `channel --set` or the API. **What a person chose is never changed.**
+* **The installer shows the choice and preselects it.** The installer's update step lists "Default - Stable releases" first (on a daily image it says "this
+  image is a daily build (...), so it follows Daily until a Stable release newer than it exists"), then Stable, Testing, Daily. It writes
+  `/etc/patronus/autoupdate.conf.d/10-installer.conf` (`TRACK=stable`, `UPDATES=in-series`, `ORIGIN=default`, or `ORIGIN=user` for any other pick), which the installed
+  system imports into its database on first read (a value set by hand before that is never overwritten). The first-run wizard preselects the same "Default".
+* **Existing installs heal with their next normal update.** The package's `pkg_postinst` runs `patronus-cli update configure`: it settles `update.origin`
+  (Stable + In-series + chosen = `default`; anything else = `user`, left exactly as it is), renews the Portage masks for the rule above and prints, in
+  one line, what the machine follows. It never downgrades (the floor mask `patronus-floor` stays). An install that still has the OLD masks (Stable
+  hides every `_p` build) cannot be reached by a daily ebuild until ONE update brings this package: that is the next Stable release newer than its build, or
+  a hand-run `emerge -1 net-firewall/patronus` / Update-now on Daily; the page says what is waiting either way.
+* **Newest on each track, what is installed, and why a newer one is not installed: always said.** System > Updates (Status card) and `patronus update status`
+  show the newest version on every track ("none (Stable has no release yet)" where a track has nothing), the installed version, the track really followed and
+  one sentence for the newest build that exists for this machine: "Version X is available and will be installed by the next update run", "... not
+  installed: Updates is None", "... is a new series ...", "Version X exists on the Daily track; this machine follows Stable ...", "Staying on X until this track
+  passes it (no downgrade)" or "Up to date". JSON: `pending.text` / `pending.reason` (`next-run`, `updates-none`, `series`, `track`, `behind`, `up-to-date`) and `why_not_installed`.
+* **Small routers** use the same rule in `update-pick.awk` (same vectors: `decide|...` lines in `ci/embedded-common/tests/update-vectors.tsv`); `patronus update-settings` passes
+  `UPDATE_ORIGIN` to the updater. A few awk lines, no new file on the image.
+* **Release alarm.** `ci/check-default-install-updates.py` installs, with the REAL `patronus-cli`, every build a published image can carry as a default install
+  (ORIGIN=default) and requires that the next update run takes the newest published build that applies: for every published image flavour (server openrc/systemd x x86_64/aarch64,
+  from the published overlay) and every board of the published update index. Red = the published builds do not reach the machines. It runs on every push (rust-ci, against
+  `gentoo/` of the tree and a fixture index) and daily against the published overlay and the published index (`overlay-resolves-daily.yml`). No published index = the
+  embedded boards cannot be checked; the run says so.
 
 **No downgrade.** Changing to a track whose newest version is older than the installed one never downgrades: the machine
 stays where it is until that track passes the installed version, and the page says so.

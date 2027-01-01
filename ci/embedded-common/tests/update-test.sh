@@ -42,6 +42,18 @@ while IFS='|' read -r kind a b c d e f g h i j; do
       g() { echo "$out" | sed -n "s/^$1=//p" | head -n 1; }
       got="$(g install)|$(g newer_series)|$(g newest)|$(g behind)|$(g closed)"; want="$f|$g|$h|$i|$j"
       [ "$got" = "$want" ] || { echo "  vector pick $a $b $c [$e]: got '$got' wanted '$want'"; bad=$((bad+1)); } ;;
+    decide) # a=installed b=track c=policy d=origin e=supported f=entries g.. = install newer newest behind closed effective_track effective_policy
+      ents=; first=1; oldifs=$IFS; IFS=';'
+      for en in $f; do tr=${en%%:*}; rest=${en#*:}; ver=${rest%%:*}
+        [ $first = 1 ] || ents="$ents,"; first=0
+        ents="$ents{\"track\":\"$tr\",\"version\":\"$ver\",\"date\":\"2026-12-23\"}"; done
+      IFS=$oldifs
+      sup=; for s in $(echo "$e" | tr ',' ' '); do sup="${sup:+$sup,}\"$s\""; done
+      printf '{"schema":1,"product":"patronus","generated":"2026-12-23T00:00:00Z","supported_series":[%s],"entries":[%s]}\n' "$sup" "$ents" > "$W/v.json"
+      out=$(awk -v inst="$a" -v track="$b" -v pol="$c" -v origin="$d" -v arch=aarch64 -v init=openrc -v tier=embedded -v board=b1 -f "$D/update-pick.awk" "$W/v.json")
+      o() { echo "$out" | sed -n "s/^$1=//p" | head -n 1; }
+      got="$(o install)|$(o newer_series)|$(o newest)|$(o behind)|$(o closed)|$(o effective_track)|$(o effective_policy)"; want="$g|$h|$i|$j"
+      [ "$got" = "$want" ] || { echo "  vector decide $a $b $c $d [$f]: got '$got' wanted '$want'"; bad=$((bad+1)); } ;;
   esac
 done < "$D/tests/update-vectors.tsv"
 [ "$n" -gt 60 ] && [ "$bad" = 0 ] && ok "update-pick.awk agrees with the Rust vectors ($n vectors)" || no "update-pick.awk vectors: $bad of $n disagree"

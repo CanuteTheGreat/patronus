@@ -26,10 +26,38 @@ use std::path::{Path, PathBuf};
 pub async fn portage_settings(store: &ConfigStore, manual: bool) -> UpdateSettings {
     let mut s = updates::resolve(Some(store)).await;
     let cfg = up::load(store).await;
-    s.channel = Channel::parse(cfg.track.as_str()).unwrap_or_default();
-    s.policy = cfg.chosen.then_some(cfg.policy);
+    let (track, policy) = effective(&cfg, &s.repo_location);
+    s.channel = Channel::parse(track.as_str()).unwrap_or_default();
+    s.policy = cfg.chosen.then_some(policy);
     s.manual = manual;
     s
+}
+
+/// The track and policy the standard tier really applies (Portage masks, the nightly run): the stored ones, unless the
+/// daily-image rule or the fallback of [`Index::decide`] follows another track. Without a synced overlay or an installed
+/// version nothing is known and the stored settings stand.
+pub fn effective(cfg: &UpdateConfig, repo_location: &str) -> (Track, Policy) {
+    effective_with(cfg, overlay_index(Path::new(repo_location)), installed())
+}
+
+/// [`effective`] for a given overlay index and installed version.
+pub fn effective_with(
+    cfg: &UpdateConfig,
+    idx: Option<Index>,
+    inst: Option<Version>,
+) -> (Track, Policy) {
+    let m = Machine {
+        tier: "standard".into(),
+        ..Default::default()
+    };
+    let (Some(idx), Some(inst)) = (idx, inst) else {
+        return (cfg.track, cfg.policy);
+    };
+    let (p, _) = idx.decide(&inst, cfg.track, cfg.policy, cfg.default_origin, &m);
+    let t = Track::parse(&p.effective_track).unwrap_or(cfg.track);
+    // a fallback lifts the series rule: decide says which policy it applied
+    let pol = Policy::parse(&p.effective_policy).unwrap_or(cfg.policy);
+    (t, pol)
 }
 
 /// A random number in [0,1) from the standard library's randomly seeded hasher.
@@ -292,7 +320,10 @@ pub fn view(
         .collect();
     let selected_available = infos.iter().any(|i| i.track == cfg.track);
     let pick: Option<Pick> = match (index, installed) {
-        (Some(i), Some(inst)) => Some(i.pick_for(inst, cfg.track, cfg.policy, m).0),
+        (Some(i), Some(inst)) => Some(
+            i.decide(inst, cfg.track, cfg.policy, cfg.default_origin, m)
+                .0,
+        ),
         _ => None,
     };
     let behind_note = pick.as_ref().filter(|p| p.track_behind).and_then(|p| {
@@ -306,7 +337,7 @@ pub fn view(
         .offset_min
         .map(|o| fmt_hm((w.start + o.min(w.max_offset())) % 1440));
     let reboot_word = if embedded { "restart" } else { "reboot" };
-    json!({
+    let mut v = json!({
         // the field names Horcrux and Patronus share (NAMES.md): GET .../updates/status
         "policy": { "track": cfg.track.as_str(), "updates": cfg.policy.as_str() },
         "effective_track": cfg.track.as_str(),
@@ -327,6 +358,7 @@ pub fn view(
             "offset_min": cfg.offset_min,
             "restart_in_window": cfg.restart_in_window,
             "chosen": cfg.chosen,
+            "origin": if cfg.default_origin { "default" } else { "user" },
         },
         "tier": m.tier,
         "embedded": embedded,
@@ -364,7 +396,44 @@ pub fn view(
             "next_run": next_text,
             "next_run_minutes": next_min,
         },
-    })
+    });
+    // added after the macro (json! hits its recursion limit on a literal this size)
+    let eff = pick
+        .as_ref()
+        .map(|p| p.effective_track.as_str())
+        .filter(|t| !t.is_empty())
+        .unwrap_or(cfg.track.as_str());
+    v["effective_track"] = json!(eff);
+    v["track_note"] = json!(pick
+        .as_ref()
+        .map(|p| p.track_note.clone())
+        .filter(|n| !n.is_empty()));
+    v["pending"] = json!(pick
+        .as_ref()
+        .map(|p| json!({"text": p.why, "reason": p.why_code})));
+    v["why_not_installed"] =
+        json!(pick
+            .as_ref()
+            .map(|p| p.why.clone())
+            .or_else(|| Some(if !checked {
+                "Not checked yet: the versions that exist are found by the first update check."
+                    .to_string()
+            } else {
+                "The installed version is not known, so nothing can be compared.".to_string()
+            })));
+    let newest: serde_json::Map<String, Value> = v["tracks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            (
+                t["track"].as_str().unwrap_or("").to_string(),
+                t["version"].clone(),
+            )
+        })
+        .collect();
+    v["newest"] = Value::Object(newest);
+    v
 }
 
 /// What the page and the console say on a device that cannot install packages (the 16 MiB NOR GL-AR750S, or any image without the package updater).
@@ -510,6 +579,148 @@ mod tests {
         let t = i.available_tracks(&m);
         assert_eq!(t.len(), 1, "only this board's entry counts");
         assert_eq!(t[0].newest, "0.3.1");
+    }
+
+    #[test]
+    fn a_default_install_from_a_daily_image_shows_what_it_follows_and_why() {
+        // the published state of 2026-12-31: the release 0.2.0 and the dailies above it
+        let d = repo(&[
+            "patronus-0.2.0.ebuild",
+            "patronus-0.2.0_p202612221200.ebuild",
+            "patronus-0.2.0_p202612301426.ebuild",
+        ]);
+        let i = overlay_index(d.path()).unwrap();
+        let mut cfg = UpdateConfig::new_install();
+        let st = RunStatus::default();
+        let show = |cfg: &UpdateConfig| {
+            view(
+                cfg,
+                &st,
+                Some(&v("0.2.0_p202612221200")),
+                Some(&i),
+                None,
+                &std_machine(),
+                600,
+                "2026-12-31",
+            )
+        };
+        let x = show(&cfg);
+        assert_eq!(x["effective_track"], "daily");
+        assert!(
+            x["track_note"]
+                .as_str()
+                .unwrap()
+                .contains("came from a daily image"),
+            "{x}"
+        );
+        assert_eq!(x["pick"]["install"], "0.2.0_p202612301426");
+        assert_eq!(x["pending"]["reason"], "next-run");
+        assert_eq!(x["newest"]["stable"], "0.2.0");
+        assert_eq!(x["newest"]["daily"], "0.2.0_p202612301426");
+        assert_eq!(x["newest"]["testing"], Value::Null);
+        assert_eq!(x["installed"], "0.2.0_p202612221200");
+        assert_eq!(x["settings"]["origin"], "default");
+        // the same settings CHOSEN by a person: nothing changes for them, and the page says why nothing is installed
+        cfg.default_origin = false;
+        let x = show(&cfg);
+        assert_eq!(x["effective_track"], "stable");
+        assert_eq!(x["track_note"], Value::Null);
+        assert_eq!(x["pick"]["install"], Value::Null);
+        assert_eq!(x["pending"]["reason"], "behind");
+        assert!(
+            x["why_not_installed"]
+                .as_str()
+                .unwrap()
+                .contains("Staying on 0.2.0_p202612221200"),
+            "{x}"
+        );
+        // nothing to compare yet: still never silent
+        let x = view(
+            &cfg,
+            &st,
+            None,
+            Some(&i),
+            None,
+            &std_machine(),
+            600,
+            "2026-12-31",
+        );
+        assert!(
+            x["why_not_installed"]
+                .as_str()
+                .unwrap()
+                .contains("not known"),
+            "{x}"
+        );
+        let x = view(
+            &cfg,
+            &st,
+            Some(&v("0.2.0")),
+            None,
+            None,
+            &std_machine(),
+            600,
+            "2026-12-31",
+        );
+        assert!(
+            x["why_not_installed"]
+                .as_str()
+                .unwrap()
+                .contains("Not checked yet"),
+            "{x}"
+        );
+    }
+
+    #[test]
+    fn effective_settings_for_portage_follow_the_rule_and_a_choice_is_kept() {
+        let d = repo(&[
+            "patronus-0.2.0.ebuild",
+            "patronus-0.2.0_p202612301426.ebuild",
+        ]);
+        let idx = || overlay_index(d.path());
+        let mut cfg = UpdateConfig::new_install();
+        // a default install from a daily image: Daily, the policy is kept; Portage's masks get the Daily channel
+        assert_eq!(
+            effective_with(&cfg, idx(), Some(v("0.2.0_p202612221200"))),
+            (Track::Daily, Policy::InSeries)
+        );
+        // nothing known: the stored settings stand
+        assert_eq!(
+            effective_with(&cfg, None, Some(v("0.2.0_p202612221200"))),
+            (Track::Stable, Policy::InSeries)
+        );
+        assert_eq!(
+            effective_with(&cfg, idx(), None),
+            (Track::Stable, Policy::InSeries)
+        );
+        // chosen by a person: unchanged
+        cfg.default_origin = false;
+        assert_eq!(
+            effective_with(&cfg, idx(), Some(v("0.2.0_p202612221200"))),
+            (Track::Stable, Policy::InSeries)
+        );
+        // Stable with no release and only dailies: the fallback lifts the series rule, None stays None
+        let d2 = repo(&[
+            "patronus-0.2.0_p202612221200.ebuild",
+            "patronus-0.3.0_p202612301426.ebuild",
+        ]);
+        assert_eq!(
+            effective_with(
+                &cfg,
+                overlay_index(d2.path()),
+                Some(v("0.2.0_p202612221200"))
+            ),
+            (Track::Daily, Policy::All)
+        );
+        cfg.policy = Policy::None;
+        assert_eq!(
+            effective_with(
+                &cfg,
+                overlay_index(d2.path()),
+                Some(v("0.2.0_p202612221200"))
+            ),
+            (Track::Daily, Policy::None)
+        );
     }
 
     #[test]

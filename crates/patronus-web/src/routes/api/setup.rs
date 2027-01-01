@@ -342,6 +342,9 @@ pub struct SetupBody {
     pub update_track: Option<String>,
     #[serde(default, alias = "update_updates")]
     pub update_policy: Option<String>,
+    /// The wizard's preselected default was kept (Default track, In-series): stored as the default, nobody chose it.
+    #[serde(default)]
+    pub update_default: bool,
 }
 
 /// The wizard's general and time settings, checked before anything is changed.
@@ -590,10 +593,11 @@ pub async fn apply(
     }
     #[cfg(not(feature = "ntp"))]
     let _ = ntp_servers;
-    if b.update_track.is_some() || b.update_policy.is_some() {
+    if b.update_track.is_some() || b.update_policy.is_some() || b.update_default {
         let input = patronus_config::update_policy::ConfigInput {
             track: b.update_track.clone(),
             policy: b.update_policy.clone(),
+            accept_default: b.update_default,
             ..Default::default()
         };
         if let Err(e) =
@@ -782,6 +786,7 @@ mod tests {
             ntp_servers: None,
             update_track: None,
             update_policy: None,
+            update_default: false,
         };
         let g = general_input(&body("fw1", "lab.example", "America/Los_Angeles")).unwrap();
         assert_eq!(g.hostname.as_deref(), Some("fw1"));

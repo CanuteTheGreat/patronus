@@ -660,14 +660,30 @@ pub fn choose(
     policy: Policy,
     versions: &[Version],
 ) -> (Option<Version>, String, String) {
+    choose_origin(installed, track, policy, false, versions)
+}
+
+/// [`choose`] for the stored settings: `default_origin` = nobody chose them (the daily-image rule of `Index::decide` applies).
+pub fn choose_origin(
+    installed: &Version,
+    track: Track,
+    policy: Policy,
+    default_origin: bool,
+    versions: &[Version],
+) -> (Option<Version>, String, String) {
     let idx = index_from_overlay(versions);
     let m = Machine {
         tier: "standard".into(),
         ..Default::default()
     };
-    let (p, _) = idx.pick_for(installed, track, policy, &m);
+    let (p, _) = idx.decide(installed, track, policy, default_origin, &m);
     let target = p.install.as_deref().and_then(Version::parse);
-    (target, p.note, p.newest.unwrap_or_default())
+    let note = if p.track_note.is_empty() {
+        p.note
+    } else {
+        format!("{} {}", p.track_note, p.note)
+    };
+    (target, note, p.newest.unwrap_or_default())
 }
 
 // ------------------------------------------------------------------------------------------ HA
@@ -1936,7 +1952,13 @@ impl<'a> Engine<'a> {
                 .await;
             return Report::rec("skipped", m);
         };
-        let (target, mut note, newest) = choose(&installed, cfg.track, cfg.policy, &versions);
+        let (target, mut note, newest) = choose_origin(
+            &installed,
+            cfg.track,
+            cfg.policy,
+            cfg.default_origin,
+            &versions,
+        );
         let now = self.clock.epoch;
         if let (true, Some(f), None) = (had_failed, &failed, &target) {
             if *f > installed {
@@ -3491,7 +3513,7 @@ exit 0
         let installed = self.installed();
         let choice = installed
             .as_ref()
-            .map(|i| choose(i, cfg.track, cfg.policy, &versions));
+            .map(|i| choose_origin(i, cfg.track, cfg.policy, cfg.default_origin, &versions));
         serde_json::json!({
             "policy": cfg.policy.as_str(),
             "track": cfg.track.as_str(),

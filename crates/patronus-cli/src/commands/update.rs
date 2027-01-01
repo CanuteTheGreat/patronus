@@ -57,6 +57,10 @@ pub async fn channel(
                     "Invalid update settings: unknown channel '{c}' (stable, testing or daily)"
                 )
             })?;
+            if up::load(&store).await.track != t {
+                // a person picked a track: never the installer's default again
+                store.save_system_config(up::K_ORIGIN, "user").await?;
+            }
             store.save_system_config(up::K_TRACK, t.as_str()).await?;
             store.save_system_config(updates::K_CHANNEL, "").await?;
         }
@@ -109,6 +113,10 @@ pub async fn configure(db: Option<&Path>) -> anyhow::Result<()> {
         .unwrap_or_else(patronus_config::store::default_db_path);
     let eff = if path.exists() {
         let store = open_store(db).await?;
+        // settle who chose the settings (an update brings the setting, not a new behaviour: nothing chosen is changed)
+        if let Some(line) = up::heal(&store).await {
+            println!("{line}");
+        }
         update_view::portage_settings(&store, false).await
     } else {
         updates::resolve(None).await
@@ -123,6 +131,13 @@ pub async fn configure(db: Option<&Path>) -> anyhow::Result<()> {
     )
     .map_err(|e| anyhow::anyhow!("writing Portage's configuration failed: {e}"))?;
     println!("channel {}: {}", eff.channel.as_str(), r);
+    // say in one line what this machine follows, when that is not what is set (see `patronus update status`)
+    if path.exists() {
+        let store = open_store(db).await?;
+        if let Some(n) = view(&store).await["track_note"].as_str() {
+            println!("{n}");
+        }
+    }
     Ok(())
 }
 
@@ -249,6 +264,14 @@ fn print_settings_view(v: &Value) {
         Track::parse(track).map(|t| t.label()).unwrap_or(track),
         Track::parse(track).map(|t| t.describe()).unwrap_or("")
     );
+    if let Some(n) = v["track_note"].as_str() {
+        println!(
+            "Following: {} - {n}",
+            Track::parse(v["effective_track"].as_str().unwrap_or(""))
+                .map(|t| t.label())
+                .unwrap_or("")
+        );
+    }
     println!(
         "Updates:  {} ({}){}",
         Policy::parse(pol).map(|p| p.label()).unwrap_or(pol),
@@ -366,6 +389,7 @@ pub async fn set(
         window_start: ws,
         window_end: we,
         restart_in_window,
+        ..Default::default()
     };
     let before = update_view::change_settings(&store, input).await?;
     if patronus_network::sysops::has_portage() {
@@ -399,12 +423,33 @@ pub async fn full_status(db: Option<&Path>) -> anyhow::Result<()> {
     let store = open_store(db).await?;
     let v = view(&store).await;
     print_settings_view(&v);
-    match v["installed"]["version"].as_str() {
+    match v["installed_info"]["version"].as_str() {
         Some(i) => println!(
             "Installed: {i} (series {})",
-            v["installed"]["series"].as_str().unwrap_or("")
+            v["installed_info"]["series"].as_str().unwrap_or("")
         ),
         None => println!("Installed: unknown"),
+    }
+    // the newest version on each track, and why a newer one is (not) installed: never silent
+    for t in v["tracks"].as_array().into_iter().flatten() {
+        match t["version"].as_str() {
+            Some(ver) if t["available"] == true => println!(
+                "Newest {:<8} {ver} ({})",
+                format!("{}:", t["label"].as_str().unwrap_or("")),
+                t["date"].as_str().unwrap_or("")
+            ),
+            _ => println!(
+                "Newest {:<8} none ({})",
+                format!("{}:", t["label"].as_str().unwrap_or("")),
+                t["unavailable_note"].as_str().unwrap_or("")
+            ),
+        }
+    }
+    if let Some(n) = v["why_not_installed"].as_str().filter(|n| !n.is_empty()) {
+        println!("Newer:    {n}");
+    }
+    if let Some(i) = v["pick"]["install"].as_str() {
+        println!("Will install: {i}");
     }
     if let Some(n) = v["pick"]["note"].as_str() {
         println!("          {n}");

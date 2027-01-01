@@ -167,6 +167,31 @@ END {
     av = av (av == "" ? "" : ",") TR[t] ":" vcanon(b) ":" jget("$.entries." (b - 1) ".date")
   }
   emit("avail", av)
+  # ---- the track really followed (Index::decide + pick_for): the daily-image rule, then the fallback of a track with no build
+  asked = track; tnote = ""
+  if (origin == "default" && track == "stable" && vdaily(0)) {
+    collect("stable"); nr = 0
+    for (j = 1; j <= nc; j++) if (nr == 0 || vcmp(C[j], nr) > 0) nr = C[j]
+    if (nr == 0 || vcmp(nr, 0) <= 0) {
+      collect("daily")
+      if (nc > 0) { track = "daily"; if (nr == 0 && pol != "none") pol = "all"; tnote = "This install came from a daily image (" vcanon(0) ") and Stable has no release newer than it yet; following Daily until it has one." }
+    }
+  }
+  collect(track)
+  if (nc == 0) {
+    split(track == "stable" ? "testing daily" : (track == "testing" ? "daily stable" : "testing stable"), OR, " ")
+    for (t = 1; t <= 2; t++) {
+      collect(OR[t])
+      if (nc > 0) {
+        tl = toupper(substr(OR[t], 1, 1)) substr(OR[t], 2); al = toupper(substr(track, 1, 1)) substr(track, 2)
+        w = (track == "stable") ? "Stable has no release yet for this machine" : al " has no build for this machine yet"
+        tnote = tnote (tnote == "" ? "" : " ") w "; following " tl " until it has one."
+        track = OR[t]; if (pol != "none") pol = "all"
+        break
+      }
+    }
+  }
+  emit("effective_track", track); emit("effective_policy", pol); emit("track_note", tnote)
   # ---- pick (update_policy::pick on the candidates of this track)
   collect(track)
   inst_c = vcanon(0)

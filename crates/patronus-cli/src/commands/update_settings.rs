@@ -12,6 +12,10 @@ pub async fn run(db: Option<PathBuf>) -> anyhow::Result<()> {
     let c = update_policy::load(&store).await;
     println!("UPDATE_TRACK={}", c.track.as_str());
     println!("UPDATE_POLICY={}", c.policy.as_str());
+    println!(
+        "UPDATE_ORIGIN={}",
+        if c.default_origin { "default" } else { "user" }
+    );
     println!("UPDATE_WINDOW_START={}", c.window_start);
     println!("UPDATE_WINDOW_END={}", c.window_end);
     if let Some(o) = c.offset_min {

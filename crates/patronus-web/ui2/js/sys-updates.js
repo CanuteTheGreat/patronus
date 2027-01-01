@@ -54,11 +54,22 @@
     return d.track !== s.track || d.policy !== s.policy || d.ws !== s.window_start || d.we !== s.window_end || d.restart !== !!s.restart_in_window;
   }
   function trackOf(v, id) { return (v.tracks || []).filter(function (t) { return t.track === id; })[0]; }
+  // the newest version on each track, plainly (a track with nothing says why), the same words as `patronus update status`
+  function newestWords(v) {
+    return (v.tracks || []).map(function (t) { return t.label + ': ' + (t.available ? t.version + ' (' + t.date + ')' : 'none' + (t.unavailable_note ? ' (' + t.unavailable_note + ')' : '')); }).join(' · ');
+  }
+  function followWords(v) {
+    var eff = trackOf(v, v.effective_track), lab = eff ? eff.label : v.effective_track;
+    return lab + (v.track_note ? '. ' + v.track_note : (v.effective_track === v.settings.track ? '' : ''));
+  }
   function statusCard() {
     var v = S.set; if (!v) return '';
     var st = v.status, inst = v.installed_info;
     var res = RESULT[st.last_result] || st.last_result;
     var rows = [['Installed', inst ? 'Patronus ' + inst.version + ' (series ' + inst.series + ')' : 'unknown'],
+      ['Newest on each track', newestWords(v)],
+      ['Following', followWords(v)],
+      ['Newer version', v.why_not_installed || ''],
       ['Last check', st.last_check ? SYS.when(st.last_check) : 'never'],
       ['Last result', res + (st.message ? ': ' + st.message : '')],
       ['Next run', st.next_run],
@@ -81,7 +92,8 @@
     }).join('') : '<div class="muted" data-testid="no-tracks">' + (v.checked ? 'No track has a version for this router yet.' : 'Not checked yet. Press Check now to find out which tracks exist for this router.') + '</div>';
     var stable = trackOf(v, 'stable'), notes = '';
     if (v.checked && stable && !stable.available) notes += '<div class="hint" data-testid="no-stable">' + esc(stable.unavailable_note) + '. Only tracks that have something for this router are offered.</div>';
-    if (v.checked && !v.selected_track_available && d.track === s.track) notes += '<div class="banner warn" style="margin-top:8px" data-testid="track-missing">' + ic('alert', 'sm') + '<span>The ' + esc(s.track) + ' track has no version for this router at the moment, so nothing is installed from it.</span></div>';
+    if (v.track_note && d.track === s.track) notes += '<div class="banner info" style="margin-top:8px" data-testid="track-following">' + ic('alert', 'sm') + '<span>' + esc(v.track_note) + '</span></div>';
+    else if (v.checked && !v.selected_track_available && d.track === s.track) notes += '<div class="banner warn" style="margin-top:8px" data-testid="track-missing">' + ic('alert', 'sm') + '<span>The ' + esc(s.track) + ' track has no version for this router at the moment, so nothing is installed from it.</span></div>';
     var cur = trackOf(v, d.track);
     if (cur && cur.behind_note) notes += '<div class="banner info" style="margin-top:8px" data-testid="track-behind">' + ic('alert', 'sm') + '<span>' + esc(cur.behind_note) + '</span></div>';
     var pol = (v.policies || []).map(function (p) {

@@ -56,6 +56,11 @@ jobs:
             echo "published overlay tip: $(git -C /tmp/ovl rev-parse --short HEAD)"
             echo "OVERLAY=/tmp/ovl" >> "$GITHUB_ENV"
           fi
+      - name: Release alarm (default settings are offered the newest published build, every published image flavour and board; red = alarm)
+        run: |
+          set -eu
+          curl -fsS -m 60 -o /tmp/update-index.json https://git.canutethegreat.com/api/packages/CanuteTheGreat/generic/patronus-update/current/update-index.json || rm -f /tmp/update-index.json
+          python3 -I ci/check-default-install-updates.py --cli /tmp/pl/x/bin/patronus-cli --overlay "${OVERLAY:-$GITHUB_WORKSPACE}" --index /tmp/update-index.json --allow-old-cli
       - name: Plan every track from every installed state, and across changes of track
         run: ci/test-overlay-resolves.sh /tmp/pl/x/bin/patronus-cli git.canutethegreat.com/canutethegreat/patronus-ci-base:latest
       - name: Job stall guard report

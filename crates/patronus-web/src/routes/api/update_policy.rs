@@ -134,6 +134,7 @@ pub async fn put_settings(
         window_start: i.window_start.clone(),
         window_end: i.window_end.clone(),
         restart_in_window: i.restart_in_window,
+        ..Default::default()
     };
     let _ = store
         .snapshot(&admin.session.username, "before change update settings")

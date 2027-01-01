@@ -67,8 +67,8 @@ pick|0.3.0|testing|in-series||stable:0.3.0;testing:0.4.0_rc1||0.4.0_rc1|0.4.0_rc
 pick|0.3.0|daily|in-series||stable:0.3.0;daily:0.3.0_p202612231200|0.3.0_p202612231200||0.3.0_p202612231200|0|0
 pick|0.3.0|daily|all||stable:0.3.0;testing:0.4.0_rc1;daily:0.3.0_p202612231200|0.4.0_rc1||0.4.0_rc1|0|0
 pick|0.3.0_p202612221200|daily|in-series||stable:0.3.0;daily:0.3.0_p202612231200|0.3.0_p202612231200||0.3.0_p202612231200|0|0
-# an entry published for the daily track only is not offered to the others
-pick|0.3.0|stable|all||daily:0.3.1||||0|0
+# an entry published for the daily track only is not offered to the others, unless the chosen track has no build at all: then the nearest track that has one is followed (2026-12-31)
+pick|0.3.0|stable|all||daily:0.3.1|0.3.1||0.3.1|0|0
 pick|0.3.0|testing|all||daily:0.3.1;stable:0.3.0|||0.3.0|0|0
 # an entry whose version belongs to another track than the entry says is ignored (except daily entries)
 pick|0.3.0|stable|all||stable:0.3.1_rc1;stable:0.3.2|0.3.2||0.3.2|0|0
@@ -86,3 +86,23 @@ pick|0.3.0|stable|all||stable:0.3.5;stable:0.3.2:b1|0.3.5||0.3.5|0|0
 # revision and v prefix in the index
 pick|0.3.0-r1|stable|all||stable:v0.3.1-r3|0.3.1||0.3.1|0|0
 pick|0.3.1|stable|all||stable:0.3.1-r4|||0.3.1|0|0
+#
+# decide|<installed>|<track>|<policy>|<origin default|user>|<supported series>|<entries>|<install>|<newer series>|<newest>|<behind>|<closed>|<effective track>|<effective policy>
+#     Index::decide: the daily-image rule (origin=default, Stable, installed is a daily build, no release newer than it: follow Daily), then the fallback of a
+#     track with no build for the machine (the nearest track that has one, and the series rule lifted unless the policy is none)
+# an install from a daily image, Stable has no entry at all: Daily, the policy is kept (In-series)
+decide|0.2.0_p20261226|stable|in-series|default||daily:0.2.0_p20261226;daily:0.2.0_p20261231|0.2.0_p20261231||0.2.0_p20261231|0|0|daily|all
+# Stable has a release that is BELOW the image build: still Daily
+decide|0.2.0_p20261226|stable|in-series|default||stable:0.2.0;daily:0.2.0_p20261226;daily:0.2.0_p20261231|0.2.0_p20261231||0.2.0_p20261231|0|0|daily|in-series
+# what a person chose is never changed: the same settings chosen stay on Stable and stay until it passes the build
+decide|0.2.0_p20261226|stable|in-series|user||stable:0.2.0;daily:0.2.0_p20261226;daily:0.2.0_p20261231|||0.2.0|1|0|stable|in-series
+# a release passed the build: the documented rules (in-series takes 0.2.1 and shows the new series 0.3.0)
+decide|0.2.0_p20261226|stable|in-series|default||stable:0.2.0;stable:0.2.1;stable:0.3.0;daily:0.2.0_p20261231|0.2.1|0.3.0|0.3.0|0|0|stable|in-series
+# Stable asked for, only dailies exist: the nearest track that has a build, and In-series does not stop it (0.2 -> 0.3)
+decide|0.2.0_p20261226|stable|in-series|user||daily:0.2.0_p20261226;daily:0.3.0_p20261230|0.3.0_p20261230||0.3.0_p20261230|0|0|daily|all
+# ... but None stays None
+decide|0.2.0_p20261226|stable|none|user||daily:0.2.0_p20261226;daily:0.3.0_p20261230|||0.3.0_p20261230|0|0|daily|none
+# a track that has builds keeps its series rule: Daily + In-series never crosses a series
+decide|0.2.0_p20261226|daily|in-series|user||daily:0.2.0_p20261226;daily:0.3.0_p20261230||0.3.0_p20261230|0.3.0_p20261230|0|0|daily|in-series
+# a release install does not follow Daily by the daily-image rule
+decide|0.2.0|stable|in-series|default||stable:0.2.0;daily:0.2.0_p20261231|||0.2.0|0|0|stable|in-series
