@@ -262,6 +262,24 @@ pub fn burst_reason(seen_foreign: bool, took_over: bool) -> Option<Why> {
     }
 }
 
+/// One round of the watch with the "awake and confirmed" state (`ha_awake`): while the member must not act nothing is announced and a foreign
+/// frame is only remembered; afterwards the normal rules apply (the remembered frame starts its burst, a take-over during the wait announces).
+pub fn round(
+    r: &mut Reclaim,
+    waiting: bool,
+    seen: bool,
+    took_over: bool,
+    now: Instant,
+) -> Option<Why> {
+    if waiting {
+        if seen {
+            r.defer();
+        }
+        return None;
+    }
+    r.tick(seen, took_over, now)
+}
+
 /// What the watch remembers between rounds. A foreign frame that arrives while no burst may start (the pause after the last burst) or while a burst
 /// runs is NOT dropped: it starts a burst as soon as one may. Before, such a frame was ignored and the switch kept the virtual MAC on the other
 /// speaker's port until that speaker sent again (browser series B, run 12: the gateway silent for 41 s during the standby's update, the
@@ -371,9 +389,7 @@ pub fn watch(vrid: u8) -> ! {
             crate::ha_awake::peer_heard(adir);
         }
         if let Some(why) = crate::ha_awake::must_wait(adir) {
-            if seen {
-                state.defer();
-            }
+            round(&mut state, true, seen, false, now);
             if !logged_wait {
                 logged_wait = true;
                 eprintln!("ha-identity: no announcement yet ({why})");
@@ -384,7 +400,7 @@ pub fn watch(vrid: u8) -> ! {
         let held = holds(vrid);
         let took_over = held && !held_before;
         held_before = held;
-        let Some(why) = state.tick(seen, took_over, now) else {
+        let Some(why) = round(&mut state, false, seen, took_over, now) else {
             if state.refresh_due(held, now) {
                 announce(vrid);
             }
@@ -478,6 +494,29 @@ mod tests {
         assert_eq!(burst_reason(true, false), Some(Why::OtherSpeaker));
         assert_eq!(burst_reason(false, true), Some(Why::TookOver));
         assert_eq!(burst_reason(true, true), Some(Why::TookOver));
+    }
+
+    #[test]
+    fn a_member_that_must_wait_announces_nothing_and_remembers_the_foreign_frame() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        let mut r = Reclaim::default();
+        assert_eq!(
+            round(&mut r, true, true, false, ms(0)),
+            None,
+            "thawed: the foreign frame of the peer does not start a burst"
+        );
+        assert_eq!(
+            round(&mut r, true, false, true, ms(100)),
+            None,
+            "not even a take-over"
+        );
+        assert_eq!(
+            round(&mut r, false, false, false, ms(1600)),
+            Some(Why::OtherSpeaker),
+            "confirmed: the remembered frame announces once"
+        );
+        assert_eq!(round(&mut r, false, false, false, ms(1700)), None);
     }
 
     #[test]

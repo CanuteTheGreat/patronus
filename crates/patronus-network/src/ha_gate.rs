@@ -1220,6 +1220,27 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_backup_never_opens_and_needs_no_table() {
+        let c = cfg(0);
+        let mut g = Gate::new(c.clone(), State::default(), 0);
+        let acts = run_alone(&mut g, 0, 3000, &inputs(false));
+        assert!(!g.is_open() && acts.iter().all(|(_, a)| *a != Act::Renew));
+        // SIGSTOP / VM pause of the standby: a long gap, then the medium is silent again
+        let t = 3000 + 5 * c.window_ms;
+        let acts = g.tick(t, t, &inputs(false));
+        assert!(
+            !acts.contains(&Act::Renew),
+            "a standby wakes up and stays closed"
+        );
+        assert!(!g.is_open());
+        let after = run_alone(&mut g, t + 10, t + 6000, &inputs(false));
+        assert!(
+            after.iter().all(|(_, a)| *a != Act::Renew),
+            "want=0: still closed"
+        );
+    }
+
+    #[test]
     fn a_pause_of_an_open_gate_also_waits_for_the_table() {
         let c = cfg(0);
         let mut g = Gate::new(c.clone(), State::default(), 0);
