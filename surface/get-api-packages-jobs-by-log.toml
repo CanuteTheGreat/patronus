@@ -1,8 +1,7 @@
 feature = "get-api-packages-jobs-by-log"
-text = ""
+text = "Show the output of a job"
 api = ["GET /api/packages/jobs/:id/log"]
 page = ["templates/packages.html", "ui2/js/net-common.js", "ui2/js/sys-packages.js"]
-command = []
+command = ["packages job log"]
 privilege = "system"
-status = "page-only"
-priority = "P3"
+status = "both"

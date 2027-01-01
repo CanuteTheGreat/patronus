@@ -1,8 +1,7 @@
 feature = "get-api-packages-plugins-by-settings"
-text = ""
+text = "Show the settings of a plugin"
 api = ["GET /api/packages/plugins/:name/settings"]
 page = ["templates/packages.html", "ui2/js/sys-packages.js"]
-command = []
+command = ["plugin settings show"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

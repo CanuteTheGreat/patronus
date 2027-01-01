@@ -1,8 +1,7 @@
 feature = "put-api-packages-plugins-by"
-text = ""
+text = "Switch a plugin on"
 api = ["PUT /api/packages/plugins/:name"]
 page = ["templates/packages.html", "ui2/js/sys-packages.js"]
-command = []
+command = ["plugin enable", "plugin disable"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"
