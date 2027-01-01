@@ -360,7 +360,7 @@ Details, the privacy statement and what is and is not proven: [embedded-routers.
 **Package lanes (what is published, what is not).** The packages `patronus-pkg` updates come from two signed binhost lanes, `arm64/ax1800` and `mips/ar750s`
 (home binhost first, the GitHub mirror releases `arm64-ax1800` / `mips-ar750s` second). A lane holds the board kernel package, hostapd with the Patronus patch, the libraries
 hostapd needs that the image does not bring, and the Patronus program itself (`net-firewall/patronus`, built from the same cross build as the image, version = the payload version). The program
-package appears in a lane once the nightly image workflow has published a payload, which needs the `UPDATE_PUBLISH_TOKEN` secret (not set yet, so today neither lane carries it). A lane never holds a
+package appears in a lane once a payload has been published (`only=ax1800-payload,ar750s-payload`, or with the weekly image workflow); it is signed by the release key and the lane takes it only with that signature, so the publishing token alone cannot put code on a router. A lane never holds a
 unit's calibration data, the private packages (`etphonehome-bin`, `rustinion-agent`) or anything that may not be redistributed. A device updates only what is in its world list, which the image
 build writes from the lane. The lanes are proven against QEMU images of both boards (AR750S: kernel step through the U-Boot simulator, not a real Slate).
 Details: [embedded-routers.md section 14.8](embedded-routers.md).

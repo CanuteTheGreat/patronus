@@ -93,6 +93,7 @@ jobs:
         continue-on-error: ${{ github.event_name != 'schedule' }}   # a scheduled run on main that cannot publish is RED (the scripts exit 1 then); branch and manual runs stay green
         env:
           UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}   # the program package is signed by the release key; the lane refuses one that is not
         run: |
           bash ci/embedded-common/router-payload.sh version >/dev/null
           v=$(bash ci/embedded-common/router-payload.sh pack ax1800 ci-out/pack/patronus-cli ci-out/router-payload)
@@ -124,6 +125,7 @@ jobs:
         if: ${{ github.ref == 'refs/heads/main' && github.event.inputs.publish != 'false' }}
         env:
           UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}   # the program package is signed by the release key; the lane refuses one that is not
         run: |
           bash ci/embedded-common/router-payload.sh version >/dev/null
           v=$(bash ci/embedded-common/router-payload.sh pack ax1800 ci-out/pack/patronus-cli ci-out/router-payload)
@@ -231,6 +233,7 @@ jobs:
       - name: Cross-build the NAND-tier binary, pack it, publish it (main only; nothing when the publish secret is not set)
         env:
           UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}   # the program package is signed by the release key; the lane refuses one that is not
         run: |
           pub=; [ "${{ github.ref }}" = refs/heads/main ] && [ "${{ github.event.inputs.publish }}" != false ] && pub=publish
           bash /tmp/src/ci/iso-stall-guard.sh -- bash /tmp/src/ci/embedded-mips/slate/nand-payload.sh $pub

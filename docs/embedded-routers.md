@@ -2407,8 +2407,16 @@ and `mips-ar750s` of `CanuteTheGreat/ctg-binhost-mirror`. Same signing key, same
   base list, contents), so a device offered the same version sees "up to date". Updating it restarts `patronus-web` and `patronus-applyd` only (meta `restart=`), no reboot.
   The payload is published by the `ax1800-openrc` job (AX1800) and the `ar750s-payload` job (AR750S: `slate/nand-payload.sh` cross-builds the NAND-tier binary, with `certs`) of
   `embedded-images-nightly.yml` on main (weekly with the images, or by dispatch with `only=ar750s-payload`), so a new Patronus version reaches a lane with that run's cadence, not on every commit.
-  **Both need the repository secret `UPDATE_PUBLISH_TOKEN` (Forgejo package write); it is not set in `CanuteTheGreat/patronus` (2026-12-31: run 73165 passed every gate and printed "publishing is not
-  configured: nothing published"), so no payload exists and neither lane carries the program yet.** Setting that secret is the owner's step; nothing else is missing.
+  **Trust: a write token is not enough to put code on a router.** The publishing token (`UPDATE_PUBLISH_TOKEN`, robot account `pkg-publish`, scope `write:package` only) can put a file on the
+  package server, and the lane signs whatever it builds with the binhost key, so the payload carries its own proof: `router-payload.sh publish` signs the tar with the release key
+  (`RELEASE_SIGNING_KEY`, the key that also signs the images; it refuses to publish without it or with another key) and uploads `<tar>.asc` and `<tar>.sha256` next to it BEFORE it
+  moves `current/VERSION`. The lane (`gentoo-binhost` `scripts/payload-verify.sh`, called by `board-lane.sh`) downloads the tar and its `.asc`, checks the release signature against the
+  pinned public key (`keys/release-signing.asc`, fingerprint 5439 3549 39B9 C055 2A68 E9BB E323 A6A3 AC0A 6506) and builds no Manifest, and so no package, for anything else: an altered byte, a
+  missing signature or another key ends as "program package REFUSED" in the lane log and the lane goes on without a new program. Tests: `ci/embedded-common/tests/update-test.sh` (publish and
+  verify) and `gentoo-binhost/tests/payload-verify-test.sh`.
+  A payload can be published alone, without an image and without touching the update index the devices' updater reads: dispatch `embedded-images-nightly.yml` on main with
+  `only=ax1800-payload,ar750s-payload` (the `ax1800-payload` job builds just `patronus-cli` in the image builder; it is on request only, never scheduled). Both jobs need the two secrets;
+  a scheduled run on main without them is red.
 - **Per component: package, or whole image only.** Package = changes through `patronus-pkg` without flashing:
   | Component | AX1800 | AR750S (NAND) | Why |
   |---|---|---|---|

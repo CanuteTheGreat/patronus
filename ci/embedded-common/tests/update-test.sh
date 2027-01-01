@@ -241,6 +241,29 @@ for sc in "ci/update-publish.sh $F/img/ax-0.3.4.tar" "ci/embedded-common/router-
     [ $rc = 0 ] && ok "$n: without the token on '$ev' stays green" || no "$n ($ev): rc=$rc: $out"
   done
 done
+# the program package of a small router (router-payload.sh publish): signed by the release key, and what the lane may rely on. The publish token alone must not be able to put code on a router.
+RP() { env ROUTER_PAYLOAD_URL="http://127.0.0.1:$(cat "$W/pkgport")/api/packages/x/generic" RELEASE_PUBKEY="$F/rel.pub.asc" "$@"; }
+printf 'program\n' > "$W/prog.bin"; mkdir -p "$W/pl"; PV=$(RP bash "$ROOT/ci/embedded-common/router-payload.sh" pack ax1800 "$W/prog.bin" "$W/pl"); PT=$W/pl/patronus-router-ax1800-$PV.tar.xz
+: > "$PKLOG"
+out=$(RP env -u RELEASE_SIGNING_KEY UPDATE_PUBLISH_TOKEN=tok-123 bash "$ROOT/ci/embedded-common/router-payload.sh" publish ax1800 "$PT" "$PV" 2>&1); rc=$?
+[ $rc = 0 ] && has "$out" "not configured" && [ ! -s "$PKLOG" ] && ok "program package: a token without the release key publishes nothing" || no "payload without key: rc=$rc $out"
+out=$(RP env RELEASE_SIGNING_KEY="$(gpg --homedir "$F/gpg-foreign" --batch --armor --export-secret-keys 2>/dev/null)" UPDATE_PUBLISH_TOKEN=tok-123 bash "$ROOT/ci/embedded-common/router-payload.sh" publish ax1800 "$PT" "$PV" 2>&1); rc=$?
+[ $rc != 0 ] && [ ! -s "$PKLOG" ] && ok "program package: a key that is not the release key publishes nothing" || no "payload with foreign key: rc=$rc $out"
+out=$(RP env UPDATE_PUBLISH_TOKEN=tok-123 bash "$ROOT/ci/embedded-common/router-payload.sh" publish ax1800 "$PT" "$PV" 2>&1); rc=$?
+PN=patronus-router-ax1800-$PV.tar.xz
+[ $rc = 0 ] && [ -s "$PK/$PN" ] && [ -s "$PK/$PN.asc" ] && [ -s "$PK/$PN.sha256" ] && [ "$(cat "$PK/VERSION")" = "$PV" ] && ok "program package: published tar, .asc, .sha256 and current/VERSION" || no "payload publish: rc=$rc $out"
+case "$out" in *tok-123*) no "program package: the token appeared in the output";; *) ok "program package: the token is never printed";; esac
+a=$(grep -n "PUT .*/$PN.asc" "$PKLOG" | head -1 | cut -d: -f1); v=$(grep -n "PUT .*/VERSION" "$PKLOG" | head -1 | cut -d: -f1)
+[ -n "$a" ] && [ -n "$v" ] && [ "$a" -lt "$v" ] && ok "program package: the signature is on the server before current/VERSION names the version" || no "upload order: asc=$a version=$v"
+(cd "$PK" && sha256sum -c "$PN.sha256" >/dev/null 2>&1) && ok "program package: the published .sha256 matches the published tar" || no "published sha256 does not match"
+RP bash "$ROOT/ci/embedded-common/router-payload.sh" verify "$PK/$PN" >/dev/null 2>&1 && ok "program package: what is on the server verifies against the release key" || no "published package does not verify"
+# what the lane must refuse: one changed byte, no signature, a signature by another key
+cp "$PK/$PN" "$W/pl/alt.tar.xz"; cp "$PK/$PN.asc" "$W/pl/alt.tar.xz.asc"; printf '\001' | dd of="$W/pl/alt.tar.xz" bs=1 seek=20 count=1 conv=notrunc 2>/dev/null
+out=$(RP bash "$ROOT/ci/embedded-common/router-payload.sh" verify "$W/pl/alt.tar.xz" 2>&1); rc=$?; [ $rc = 1 ] && has "$out" "NOT signed by the release key" && ok "program package: one changed byte is refused" || no "changed byte: rc=$rc $out"
+cp "$PK/$PN" "$W/pl/bare.tar.xz"; out=$(RP bash "$ROOT/ci/embedded-common/router-payload.sh" verify "$W/pl/bare.tar.xz" 2>&1); rc=$?; [ $rc = 1 ] && ok "program package: a package without signature is refused" || no "no signature: rc=$rc $out"
+cp "$PK/$PN" "$W/pl/foreign.tar.xz"; sigasc foreign "$W/pl/foreign.tar.xz" "$W/pl/foreign.tar.xz.asc"
+out=$(RP bash "$ROOT/ci/embedded-common/router-payload.sh" verify "$W/pl/foreign.tar.xz" 2>&1); rc=$?; [ $rc = 1 ] && ok "program package: a signature by another key is refused" || no "foreign signature: rc=$rc $out"
+rm -f "$PK"/patronus-router-* "$PK/VERSION"; : > "$PKLOG"
 out=$(UP UPDATE_PUBLISH_TOKEN=wrong 2>&1); [ $? != 0 ] && [ -z "$(ls "$PK")" ] && ok "publish script: a wrong token publishes nothing" || no "wrong token: $out"
 out=$(UP UPDATE_PUBLISH_TOKEN=tok-123 2>&1); rc=$?
 [ $rc = 0 ] && [ -s "$PK/update-index.json" ] && [ -s "$PK/update-index.json.asc" ] && [ -s "$PK/patronus-0.3.4-glinet_gl-ax1800-openrc-sysupgrade.tar" ] && ok "publish script: first publish uploads image, image .asc, index and index .asc" || { no "first publish (rc=$rc): $out"; }
