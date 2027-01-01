@@ -1717,7 +1717,7 @@ mod tests {
             "the gate is told nothing before the commit: {calls}"
         );
         assert_eq!(
-            ready.trim(),
+            ready.split_whitespace().next().unwrap_or(""),
             "confirmed",
             "after the commit the gate may open (awake=confirmed)"
         );
@@ -1777,7 +1777,7 @@ mod tests {
             takeover.lines().any(|l| l == "-c"),
             "a takeover with a dead peer still commits what the external cache holds: {takeover}"
         );
-        assert_eq!(ready.trim(), "confirmed", "the gate is released either way");
+        assert_eq!(ready.split_whitespace().next(), Some("confirmed"), "the gate is released either way");
     }
 
     /// Fault 17, captured on the rebased build (run 11, 26.6 s): the bulk of the peer arrives in bursts (4 packets, then 360); a wait that
@@ -1901,13 +1901,13 @@ mod tests {
                 && pos(&whole, "second-burst") < pos(&whole, "-F"),
             "commit after the whole bulk: {whole}"
         );
-        assert_eq!(awake.trim(), "confirmed");
+        assert_eq!(awake.split_whitespace().next(), Some("confirmed"));
         assert!(
             !partial.lines().any(|l| l == "-F" || l == "-c"),
             "an incomplete bulk is never committed: {partial}"
         );
         assert_eq!(
-            awake2.trim(),
+            awake2.split_whitespace().next().unwrap_or(""),
             "confirmed",
             "the wait is bounded, the member is released"
         );

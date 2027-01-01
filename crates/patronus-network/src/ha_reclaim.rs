@@ -381,8 +381,11 @@ pub fn watch(vrid: u8) -> ! {
         // believed before: no announcement, no refresh, no reclaim until the connection table is committed (or a bounded fallback).
         let adir = std::path::Path::new(crate::ha_identity::GATE_CTL);
         if crate::ha_awake::gap_detected(last_round, now) {
-            crate::ha_awake::mark_unconfirmed(adir, "reclaim-gap");
-            eprintln!("ha-identity: a gap of the announcer loop: waiting to be confirmed before announcing");
+            if crate::ha_awake::mark_unconfirmed_after_gap(adir, "reclaim-gap") {
+                eprintln!("ha-identity: a gap of the announcer loop: waiting to be confirmed before announcing");
+            } else {
+                eprintln!("ha-identity: a gap of the announcer loop, but this member was confirmed after it woke: no wait");
+            }
         }
         last_round = Some(now);
         if seen {

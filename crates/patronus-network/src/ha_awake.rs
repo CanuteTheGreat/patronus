@@ -142,8 +142,38 @@ pub fn peer_heard(dir: &Path) {
     }
 }
 
+/// Confirmed now. The time is written behind the word (`confirmed <unix_ms>`): `parse` reads both forms as `Confirmed`, `confirmed_at` reads the time.
 pub fn confirm(dir: &Path) {
-    write_atomic(dir, &render(&Awake::Confirmed));
+    write_atomic(dir, &format!("confirmed {}\n", now_ms()));
+}
+
+/// A confirmation that arrived within this time BEFORE a gap was noticed was made after the member woke (the loop notices the gap within one
+/// round, 100 ms, of the thaw; a confirmation from before the pause is at least `GAP_MS` older): the gap does not undo it.
+pub const CONFIRM_SLACK_MS: u64 = 500;
+
+/// When was the member last confirmed (the time in the file; `None` = no time, unconfirmed, or no file)?
+pub fn confirmed_at(dir: &Path) -> Option<u64> {
+    let s = std::fs::read_to_string(dir.join(FILE_NAME)).ok()?;
+    let mut it = s.split_whitespace();
+    if it.next() != Some("confirmed") {
+        return None;
+    }
+    it.next().and_then(|x| x.parse().ok())
+}
+
+/// `mark_unconfirmed` for a gap of a loop (pause, starvation): skipped, `false`, when the member was confirmed after it woke (the take-over
+/// notify of keepalived runs in the same instant as the loop that notices the gap, and nothing confirms a second time: the member
+/// would wait for the bound, up to `MAX_MS`, with the gateway address held and not announced; found with the SIGSTOP lane, 4.6 to 7.5 s).
+pub fn mark_unconfirmed_after_gap(dir: &Path, reason: &str) -> bool {
+    mark_after_gap_at(dir, reason, now_ms())
+}
+
+fn mark_after_gap_at(dir: &Path, reason: &str, now: u64) -> bool {
+    if confirmed_at(dir).is_some_and(|t| t <= now && now - t <= CONFIRM_SLACK_MS) {
+        return false;
+    }
+    mark_unconfirmed(dir, reason);
+    true
 }
 
 /// `Some(why)` while the member must not act (announce, refresh, reclaim, promote, open the WAN).
@@ -238,5 +268,32 @@ mod tests {
             Some(t),
             t + std::time::Duration::from_millis(GAP_MS)
         ));
+    }
+
+    #[test]
+    fn a_confirmation_right_before_the_gap_is_noticed_is_not_undone() {
+        let d = std::env::temp_dir().join(format!("awake-gap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        // the take-over notify confirmed 80 ms before the announcer loop noticed its gap
+        std::fs::write(d.join(FILE_NAME), "confirmed 10000\n").unwrap();
+        assert!(!mark_after_gap_at(&d, "reclaim-gap", 10080));
+        assert_eq!(must_wait(&d), None, "no wait, nothing to confirm it again");
+        // a confirmation from before the pause (older than the slack) does not protect a member that was away
+        std::fs::write(d.join(FILE_NAME), "confirmed 10000\n").unwrap();
+        assert!(mark_after_gap_at(
+            &d,
+            "reclaim-gap",
+            10000 + CONFIRM_SLACK_MS + 1
+        ));
+        assert!(matches!(read(&d), Awake::Unconfirmed { .. }));
+        // no confirmation time (old form, absent file): marked as before
+        std::fs::write(d.join(FILE_NAME), "confirmed\n").unwrap();
+        assert!(mark_after_gap_at(&d, "reclaim-gap", 10080));
+        // the written form is read as confirmed
+        confirm(&d);
+        assert_eq!(read(&d), Awake::Confirmed);
+        assert!(confirmed_at(&d).is_some());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
