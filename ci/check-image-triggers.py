@@ -32,6 +32,8 @@ else:
     jobs = d.get("jobs") or {}
     # one job per image (no matrix): a dispatch with `only=` leaves the others SKIPPED (a matrix job would report success without building), which is what
     # the rollout proof gate (~/.ctg/scripts/image-proof-gate.sh) relies on
+    # Forgejo's workflow parser reads `continue-on-error` as a bool: an expression there makes the whole workflow unparseable (every dispatch answers 500, the schedule cannot start)
+    for m in re.finditer(r"continue-on-error:\s*\$\{\{", t): bad.append(f"image nightly: line {t[:m.start()].count(chr(10)) + 1}: continue-on-error must be true/false, not an expression (Forgejo cannot parse it)")
     for j in ("ax1800-openrc", "ax1800-systemd", "slate-nor", "ar750s-payload"):
         if j not in jobs: bad.append(f"image nightly: job {j} missing")
         elif f"'{j}'" not in str(jobs[j].get("if", "")): bad.append(f"image nightly: job {j} has no `only` filter in its job-level if")
