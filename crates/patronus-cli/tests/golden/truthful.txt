@@ -112,6 +112,17 @@ system setting list	read
 system setting history	read
 system setting set	change
 system setting revert	change
+ipsec connection list	read
+ipsec connection add	change
+ipsec connection edit	change
+ipsec connection delete	change
+ipsec roadwarrior list	read
+ipsec roadwarrior ca	read
+ipsec roadwarrior export	change
+ipsec roadwarrior profile add	change
+ipsec roadwarrior profile delete	change
+ipsec roadwarrior user add	change
+ipsec roadwarrior user delete	change
 firmware status	read
 firmware upload	change
 firmware install	change

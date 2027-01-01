@@ -1,8 +1,7 @@
 feature = "delete-api-vpn-ipsec-connections-by"
-text = ""
+text = "Delete an IPsec tunnel"
 api = ["DELETE /api/vpn/ipsec/connections/:id"]
 page = ["templates/vpn.html", "ui2/js/vpn-sites.js"]
-command = []
+command = ["ipsec connection delete"]
 privilege = "vpn"
-status = "page-only"
-priority = "P2"
+status = "both"

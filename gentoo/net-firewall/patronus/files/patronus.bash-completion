@@ -113,6 +113,22 @@ _patronus() {
             "vpn wireguard peer/delete") node="vpn wireguard peer delete" ;;
             "vpn wireguard/config") node="vpn wireguard config" ;;
             "vpn wireguard config/show") node="vpn wireguard config show" ;;
+            "/ipsec") node="ipsec" ;;
+            "ipsec/connection") node="ipsec connection" ;;
+            "ipsec connection/list") node="ipsec connection list" ;;
+            "ipsec connection/add") node="ipsec connection add" ;;
+            "ipsec connection/edit") node="ipsec connection edit" ;;
+            "ipsec connection/delete") node="ipsec connection delete" ;;
+            "ipsec/roadwarrior") node="ipsec roadwarrior" ;;
+            "ipsec roadwarrior/list") node="ipsec roadwarrior list" ;;
+            "ipsec roadwarrior/ca") node="ipsec roadwarrior ca" ;;
+            "ipsec roadwarrior/export") node="ipsec roadwarrior export" ;;
+            "ipsec roadwarrior/profile") node="ipsec roadwarrior profile" ;;
+            "ipsec roadwarrior profile/add") node="ipsec roadwarrior profile add" ;;
+            "ipsec roadwarrior profile/delete") node="ipsec roadwarrior profile delete" ;;
+            "ipsec roadwarrior/user") node="ipsec roadwarrior user" ;;
+            "ipsec roadwarrior user/add") node="ipsec roadwarrior user add" ;;
+            "ipsec roadwarrior user/delete") node="ipsec roadwarrior user delete" ;;
             "/autoupdate") node="autoupdate" ;;
             "autoupdate/run") node="autoupdate run" ;;
             "autoupdate/status") node="autoupdate status" ;;
@@ -607,7 +623,7 @@ _patronus() {
         esac
     done
     case "$node" in
-        "") words="--config --db --help --verbose --version -V -c -h -v api-key apply backup bgp captive-portal cert completions config cron ddns device dhcp dns doctor edge factory-reset firewall firmware gateway gitops guest ha host import interface ipdb kea-ddns logs metrics nic-identity ntp offload plugin qos relay route segmentation service services status system udp-relay update users vpn web-settings wifi ztp" ;;
+        "") words="--config --db --help --verbose --version -V -c -h -v api-key apply backup bgp captive-portal cert completions config cron ddns device dhcp dns doctor edge factory-reset firewall firmware gateway gitops guest ha host import interface ipdb ipsec kea-ddns logs metrics nic-identity ntp offload plugin qos relay route segmentation service services status system udp-relay update users vpn web-settings wifi ztp" ;;
         "logs") words="--db --help --previous-boot -h" ;;
         "apply") words="--bootstrap --db --dry-run --help --phase -h" ;;
         "doctor") words="--bundle --db --help --json --repair -h" ;;
@@ -717,6 +733,22 @@ _patronus() {
         "vpn wireguard peer delete") words="--db --help -h" ;;
         "vpn wireguard config") words="--db --help -h show" ;;
         "vpn wireguard config show") words="--db --help -h" ;;
+        "ipsec") words="--db --help -h connection roadwarrior" ;;
+        "ipsec connection") words="--db --help -h add delete edit list" ;;
+        "ipsec connection list") words="--db --help --output -h -o" ;;
+        "ipsec connection add") words="--db --description --disabled --dpd-delay --esp --help --ike --local --local-id --local-ts --psk-file --remote --remote-id --remote-ts --start-action -h" ;;
+        "ipsec connection edit") words="--db --description --disable --dpd-delay --enable --esp --help --ike --local --local-id --local-ts --name --psk-file --remote --remote-id --remote-ts --start-action -h" ;;
+        "ipsec connection delete") words="--db --help -h" ;;
+        "ipsec roadwarrior") words="--db --help -h ca export list profile user" ;;
+        "ipsec roadwarrior list") words="--db --help --output -h -o" ;;
+        "ipsec roadwarrior ca") words="--db --help --out -h" ;;
+        "ipsec roadwarrior export") words="--db --help --out --password-file -h" ;;
+        "ipsec roadwarrior profile") words="--db --help -h add delete" ;;
+        "ipsec roadwarrior profile add") words="--auth --db --description --disabled --dns --esp --help --ike --local-address --local-ts --pool --server-id -h" ;;
+        "ipsec roadwarrior profile delete") words="--db --help -h" ;;
+        "ipsec roadwarrior user") words="--db --help -h add delete" ;;
+        "ipsec roadwarrior user add") words="--db --description --help --password-file -h" ;;
+        "ipsec roadwarrior user delete") words="--db --help -h" ;;
         "autoupdate") words="--db --help -h confirm ha health plan post-update recover run status" ;;
         "autoupdate run") words="--db --help --now -h" ;;
         "autoupdate status") words="--db --help -h" ;;

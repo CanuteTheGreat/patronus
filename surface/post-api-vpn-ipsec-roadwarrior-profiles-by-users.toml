@@ -1,8 +1,7 @@
 feature = "post-api-vpn-ipsec-roadwarrior-profiles-by-users"
-text = ""
+text = "Add a user to a profile"
 api = ["POST /api/vpn/ipsec/roadwarrior/profiles/:id/users"]
 page = ["ui2/js/vpn-other.js"]
-command = []
+command = ["ipsec roadwarrior user add"]
 privilege = "vpn"
-status = "page-only"
-priority = "P2"
+status = "both"

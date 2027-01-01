@@ -1,8 +1,7 @@
 feature = "get-api-vpn-ipsec-roadwarrior-export-by-by"
-text = ""
+text = "Write the setup file of a user"
 api = ["GET /api/vpn/ipsec/roadwarrior/export/:user_id/:format"]
 page = ["templates/vpn.html", "ui2/js/vpn-other.js"]
-command = []
+command = ["ipsec roadwarrior export"]
 privilege = "vpn"
-status = "page-only"
-priority = "P2"
+status = "both"

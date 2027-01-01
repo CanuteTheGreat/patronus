@@ -15,6 +15,7 @@ complete -c patronus -n '__fish_use_subcommand' -a 'relay' -d 'Reach this router
 complete -c patronus -n '__fish_use_subcommand' -a 'ipdb' -d 'Keep the country and ASN databases up to date'
 complete -c patronus -n '__fish_use_subcommand' -a 'update' -d 'Check for updates and install them'
 complete -c patronus -n '__fish_use_subcommand' -a 'vpn' -d 'Set up VPN tunnels and their peers'
+complete -c patronus -n '__fish_use_subcommand' -a 'ipsec' -d 'Set up IPsec tunnels and remote access'
 complete -c patronus -n '__fish_use_subcommand' -a 'config' -d 'Back up, compare and roll back the configuration'
 complete -c patronus -n '__fish_use_subcommand' -a 'gitops' -d 'Apply settings that are kept in a git repository'
 complete -c patronus -n '__fish_use_subcommand' -a 'plugin' -d 'Make and check signed plugins'
@@ -672,6 +673,116 @@ complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcom
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from config; and __fish_seen_subcommand_from show' -l db
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from config; and __fish_seen_subcommand_from show' -l help
 complete -c patronus -n '__fish_seen_subcommand_from vpn; and __fish_seen_subcommand_from wireguard; and __fish_seen_subcommand_from config; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec' -a 'connection' -d 'List, add, change and delete IPsec tunnels'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec' -a 'roadwarrior' -d 'Remote access for phones and laptops'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection' -a 'list' -d 'List the IPsec tunnels'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection' -a 'add' -d 'Add an IPsec tunnel to another site'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection' -a 'edit' -d 'Change an IPsec tunnel'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection' -a 'delete' -d 'Delete an IPsec tunnel'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l remote
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l local
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l local-id
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l remote-id
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l psk-file
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l local-ts
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l remote-ts
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l ike
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l esp
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l start-action
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l dpd-delay
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l disabled
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l name
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l remote
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l local
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l local-id
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l remote-id
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l psk-file
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l local-ts
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l remote-ts
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l ike
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l esp
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l start-action
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l dpd-delay
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l description
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l enable
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l disable
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from edit' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from connection; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior' -a 'list' -d 'List the profiles with their users'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior' -a 'ca' -d 'Show the certificate authority of remote access'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior' -a 'export' -d 'Write the setup file of a user'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior' -a 'profile' -d 'Add and delete remote access profiles'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior' -a 'user' -d 'Add and delete remote access users'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from ca' -l out
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from ca' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from ca' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from ca' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from export' -l out
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from export' -l password-file
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from export' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from export' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from export' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile' -a 'add' -d 'Add a remote access profile'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile' -a 'delete' -d 'Delete a profile with its users'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from add' -l auth
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from add' -l server-id
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from add' -l local-address
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from add' -l pool
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from add' -l dns
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from add' -l local-ts
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from add' -l ike
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from add' -l esp
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from add' -l disabled
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from profile; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from user' -a 'add' -d 'Add a user to a profile'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from user' -a 'delete' -d 'Delete a remote access user'
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from user' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from user' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from user' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from user; and __fish_seen_subcommand_from add' -l password-file
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from user; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from user; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from user; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from user; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from user; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from user; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ipsec; and __fish_seen_subcommand_from roadwarrior; and __fish_seen_subcommand_from user; and __fish_seen_subcommand_from delete' -s h
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate' -a 'run' -d 'Run the automatic update if it is time'
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate' -a 'status' -d 'Show the last result and any interrupted run'
 complete -c patronus -n '__fish_seen_subcommand_from autoupdate' -a 'plan' -d 'Show what an automatic update would do now'
