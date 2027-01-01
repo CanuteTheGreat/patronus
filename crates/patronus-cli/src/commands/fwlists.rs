@@ -46,6 +46,10 @@ fn as_json(output: &str) -> bool {
 }
 
 pub async fn alias(action: AliasCommands, db: Option<PathBuf>) -> anyhow::Result<()> {
+    #[cfg(any(feature = "web", feature = "web-multicall"))]
+    if let AliasCommands::Refresh { names, output } = action {
+        return super::opsweb::alias_refresh(db.as_deref(), names, &output).await;
+    }
     let store = open_store(db.as_deref()).await?;
     alias_on(action, &store, firewall_applier().as_ref()).await
 }
@@ -186,6 +190,8 @@ pub async fn alias_on(
             }
             Ok(())
         }
+        #[cfg(any(feature = "web", feature = "web-multicall"))]
+        AliasCommands::Refresh { .. } => unreachable!("handled in alias()"),
         AliasCommands::Delete { name } => {
             admin
                 .delete_alias(&name)

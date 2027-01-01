@@ -53,6 +53,27 @@ pub enum HaCmd {
         #[command(subcommand)]
         action: commands::hasync::HaSyncCommands,
     },
+    /// The virtual IPs of the pair
+    #[cfg(all(feature = "ha", feature = "web"))]
+    Vip {
+        #[command(subcommand)]
+        action: VipCommands,
+    },
+    /// Hand over to the peer for planned work (the HA page's maintenance switch)
+    #[cfg(all(feature = "ha", feature = "web"))]
+    Maintenance {
+        /// on or off
+        state: String,
+        /// Hand the WAN over even though the peer is not heard or failed its own WAN (you accept the risk)
+        #[arg(long)]
+        force: bool,
+    },
+    /// The self-test of the configuration sync
+    #[cfg(all(feature = "ha", feature = "web"))]
+    Selftest {
+        #[command(subcommand)]
+        action: SelftestCommands,
+    },
     /// Keep a pair member's WAN quiet while the other one is master
     Fence {
         #[command(subcommand)]
@@ -77,11 +98,100 @@ pub enum HaCmd {
     },
 }
 
+/// `ha vip ...`: the virtual IPs of the HA page.
+#[cfg(all(feature = "ha", feature = "web"))]
+#[derive(Subcommand)]
+pub enum VipCommands {
+    /// List the virtual IPs
+    List {
+        /// text (default) or json
+        #[arg(short, long, default_value = "text", value_parser = clap::builder::PossibleValuesParser::new(commands::netout::FORMATS))]
+        output: String,
+    },
+    /// Add a virtual IP and apply it
+    Add(VipArgs),
+    /// Change a virtual IP: only the options you give change
+    Edit(VipArgs),
+    /// Delete a virtual IP and apply it
+    Delete {
+        /// Id of the virtual IP (see `patronus ha vip list`)
+        id: i64,
+    },
+}
+
+/// The fields of the virtual IP form.
+#[cfg(all(feature = "ha", feature = "web"))]
+#[derive(clap::Args)]
+pub struct VipArgs {
+    /// Id of the virtual IP to change (edit only)
+    #[arg(long)]
+    pub id: Option<i64>,
+    /// Name (add: required)
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Device name or role, for example @lan
+    #[arg(long)]
+    pub interface: Option<String>,
+    /// Address with prefix, for example 192.168.50.254/24
+    #[arg(long)]
+    pub address: Option<String>,
+    /// Virtual router id, 1-255 (default 51)
+    #[arg(long)]
+    pub vrid: Option<u8>,
+    /// carp (failover) or alias (extra address)
+    #[arg(long)]
+    pub mode: Option<String>,
+    /// Free text shown in the list
+    #[arg(long)]
+    pub description: Option<String>,
+    /// Use it (edit: switch it on)
+    #[arg(long, conflicts_with = "disabled")]
+    pub enabled: bool,
+    /// Keep it but do not use it
+    #[arg(long)]
+    pub disabled: bool,
+}
+
+/// `ha selftest ...`
+#[cfg(all(feature = "ha", feature = "web"))]
+#[derive(Subcommand)]
+pub enum SelftestCommands {
+    /// Show the last self-test and what this member holds
+    Show {
+        /// text (default) or json
+        #[arg(short, long, default_value = "text", value_parser = clap::builder::PossibleValuesParser::new(commands::netout::FORMATS))]
+        output: String,
+    },
+    /// Run the self-test now
+    Run {
+        /// text (default) or json
+        #[arg(short, long, default_value = "text", value_parser = clap::builder::PossibleValuesParser::new(commands::netout::FORMATS))]
+        output: String,
+    },
+}
+
 pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
+    #[cfg(all(feature = "ha", feature = "web"))]
+    let cmd = match cmd {
+        Cmd::Ha { action: HaCmd::Vip { action } } => {
+            return commands::opsweb::ha::vip(action, ctx.db.as_deref()).await
+        }
+        Cmd::Ha { action: HaCmd::Maintenance { state, force } } => {
+            return commands::opsweb::ha::maintenance(&state, force, ctx.db.as_deref()).await
+        }
+        Cmd::Ha { action: HaCmd::Selftest { action } } => {
+            return commands::opsweb::ha::selftest(action, ctx.db.as_deref()).await
+        }
+        other => other,
+    };
     let cmd = match cmd {
         Cmd::Ha { action } => match action {
             #[cfg(all(feature = "ha", feature = "web"))]
             HaCmd::Sync { action } => Cmd::HaSync { action },
+            #[cfg(all(feature = "ha", feature = "web"))]
+            HaCmd::Vip { .. } | HaCmd::Maintenance { .. } | HaCmd::Selftest { .. } => {
+                unreachable!("handled above")
+            }
             HaCmd::Fence { action } => Cmd::HaFence { action },
             HaCmd::Gate { args } => Cmd::HaGate { args },
             HaCmd::Link { args } => Cmd::HaLink { args },
@@ -126,6 +236,15 @@ pub const HELP: &[crate::help::H] = &[
     crate::help::H("ha sync push", "", "Push configuration to the peer on or off", "patronus ha sync push on"),
     crate::help::H("ha sync configure", "", "Set interfaces, virtual IPs and HA settings from a file", "patronus ha sync configure --spec ha.json --dry-run"),
     crate::help::H("ha sync push-now", "", "Push the configuration to the peer once now", "patronus ha sync push-now"),
+    crate::help::H("ha vip", "", "Show and change the virtual IPs of the pair", "patronus ha vip list"),
+    crate::help::H("ha vip list", "", "List the virtual IPs", "patronus ha vip list -o json"),
+    crate::help::H("ha vip add", "", "Add a virtual IP", "patronus ha vip add --name gw --interface @lan --address 192.0.2.1/24"),
+    crate::help::H("ha vip edit", "", "Change a virtual IP", "patronus ha vip edit --id 1 --vrid 52"),
+    crate::help::H("ha vip delete", "", "Delete a virtual IP", "patronus ha vip delete 1"),
+    crate::help::H("ha maintenance", "", "Hand over to the peer for planned work", "patronus ha maintenance on\npatronus ha maintenance off"),
+    crate::help::H("ha selftest", "", "Show or run the self-test of the configuration sync", "patronus ha selftest show"),
+    crate::help::H("ha selftest show", "", "Show the last self-test and what this member holds", "patronus ha selftest show -o json"),
+    crate::help::H("ha selftest run", "", "Run the self-test now", "patronus ha selftest run"),
     crate::help::H("ha fence", "", "Keep a member's WAN quiet while the other is master", "patronus ha fence status"),
     crate::help::H("ha fence run", "", "Run the controller (the service does this)", "patronus ha fence run"),
     crate::help::H("ha fence status", "", "Show this member's fence phase", "patronus ha fence status"),

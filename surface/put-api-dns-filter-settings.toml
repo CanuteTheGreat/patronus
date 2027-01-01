@@ -1,8 +1,7 @@
 feature = "put-api-dns-filter-settings"
 text = "Set how often block lists are downloaded"
 api = ["PUT /api/dns-filter/settings"]
-page = []
+page = ["ui2/js/net-dns.js"]
 command = ["dns filter settings"]
 privilege = "system"
-status = "cli-only"
-priority = "P2"
+status = "both"

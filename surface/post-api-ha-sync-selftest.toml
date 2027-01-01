@@ -1,8 +1,7 @@
 feature = "post-api-ha-sync-selftest"
-text = ""
+text = "Run the self-test now"
 api = ["POST /api/ha/sync/selftest"]
 page = ["templates/ha.html"]
-command = []
+command = ["ha selftest run"]
 privilege = "ha"
-status = "page-only"
-priority = "P2"
+status = "both"

@@ -857,6 +857,19 @@ pub fn spawn_pusher(state: AppState) {
     });
 }
 
+/// What `GET /api/ha/sync/selftest` answers and `patronus ha selftest show` prints: this node's last self-test
+/// report, what it holds (generation, hash), the schema window it reads and its version.
+pub async fn selftest_report(store: &ConfigStore) -> anyhow::Result<serde_json::Value> {
+    use patronus_config::hasync_v2;
+    let mut v = ha_sync::v2_status(store)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    v["schema"] =
+        serde_json::json!({"oldest": hasync_v2::SCHEMA_OLDEST, "newest": hasync_v2::SCHEMA});
+    v["version"] = serde_json::json!(env!("CARGO_PKG_VERSION"));
+    Ok(v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

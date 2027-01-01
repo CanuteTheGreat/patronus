@@ -1053,6 +1053,7 @@ complete -c patronus -n '__fish_seen_subcommand_from ap-wifi; and __fish_seen_su
 complete -c patronus -n '__fish_seen_subcommand_from ap-wifi; and __fish_seen_subcommand_from apply' -s h
 complete -c patronus -n '__fish_seen_subcommand_from wifi' -a 'ap' -d 'Show, export, plan and apply access-point settings'
 complete -c patronus -n '__fish_seen_subcommand_from wifi' -a 'channel' -d 'Show the channel of every network and re-check it'
+complete -c patronus -n '__fish_seen_subcommand_from wifi' -a 'uplink' -d 'Join another Wi-Fi network as a WAN uplink'
 complete -c patronus -n '__fish_seen_subcommand_from wifi' -a 'clients' -d 'Show the devices connected to the networks'
 complete -c patronus -n '__fish_seen_subcommand_from wifi' -a 'kick' -d 'Disconnect one device from a network'
 complete -c patronus -n '__fish_seen_subcommand_from wifi' -a 'block' -d 'Keep a device off the networks'
@@ -1095,6 +1096,30 @@ complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subco
 complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from channel; and __fish_seen_subcommand_from status' -l db
 complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from channel; and __fish_seen_subcommand_from status' -l help
 complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from channel; and __fish_seen_subcommand_from status' -s h
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink' -a 'list' -d 'List the uplinks with their state'
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink' -a 'set' -d 'Add or change the uplink on a device'
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink' -a 'delete' -d 'Remove the uplink of a device'
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink' -l db
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink' -l help
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink' -s h
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from set' -l ssid
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from set' -l security
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from set' -l psk-file
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from set' -l bssid
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from set' -l description
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from set' -l disabled
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from set' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from uplink; and __fish_seen_subcommand_from delete' -s h
 complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from clients' -l output
 complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from clients' -s o
 complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from clients' -l db
@@ -1713,6 +1738,9 @@ complete -c patronus -n '__fish_seen_subcommand_from edge; and __fish_seen_subco
 complete -c patronus -n '__fish_seen_subcommand_from edge; and __fish_seen_subcommand_from status' -l help
 complete -c patronus -n '__fish_seen_subcommand_from edge; and __fish_seen_subcommand_from status' -s h
 complete -c patronus -n '__fish_seen_subcommand_from ha' -a 'sync' -d 'Sync the configuration to the peer, standby mode'
+complete -c patronus -n '__fish_seen_subcommand_from ha' -a 'vip' -d 'Show and change the virtual IPs of the pair'
+complete -c patronus -n '__fish_seen_subcommand_from ha' -a 'maintenance' -d 'Hand over to the peer for planned work'
+complete -c patronus -n '__fish_seen_subcommand_from ha' -a 'selftest' -d 'Show or run the self-test of the configuration sync'
 complete -c patronus -n '__fish_seen_subcommand_from ha' -a 'fence' -d 'Keep a members WAN quiet while the other is master'
 complete -c patronus -n '__fish_seen_subcommand_from ha' -a 'gate' -d 'Run the WAN gate of a pair (the service does this)'
 complete -c patronus -n '__fish_seen_subcommand_from ha' -a 'link' -d 'Run the lease sync of a pair (the service does this)'
@@ -1777,6 +1805,64 @@ complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcomm
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync; and __fish_seen_subcommand_from push-now' -l db
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync; and __fish_seen_subcommand_from push-now' -l help
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from sync; and __fish_seen_subcommand_from push-now' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip' -a 'list' -d 'List the virtual IPs'
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip' -a 'add' -d 'Add a virtual IP'
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip' -a 'edit' -d 'Change a virtual IP'
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip' -a 'delete' -d 'Delete a virtual IP'
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from add' -l id
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from add' -l name
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from add' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from add' -l address
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from add' -l vrid
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from add' -l mode
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from add' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from add' -l disabled
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from edit' -l id
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from edit' -l name
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from edit' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from edit' -l address
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from edit' -l vrid
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from edit' -l mode
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from edit' -l description
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from edit' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from edit' -l disabled
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from edit' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from edit' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from edit' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from vip; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from maintenance' -l force
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from maintenance' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from maintenance' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from maintenance' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest' -a 'show' -d 'Show the last self-test and what this member holds'
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest' -a 'run' -d 'Run the self-test now'
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest; and __fish_seen_subcommand_from show' -l output
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest; and __fish_seen_subcommand_from show' -s o
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest; and __fish_seen_subcommand_from run' -l output
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest; and __fish_seen_subcommand_from run' -s o
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest; and __fish_seen_subcommand_from run' -l db
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest; and __fish_seen_subcommand_from run' -l help
+complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from selftest; and __fish_seen_subcommand_from run' -s h
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from fence' -a 'run' -d 'Run the controller (the service does this)'
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from fence' -a 'status' -d 'Show this members fence phase'
 complete -c patronus -n '__fish_seen_subcommand_from ha; and __fish_seen_subcommand_from fence' -a 'notify-script' -d 'Print the keepalived notify script'
@@ -2445,6 +2531,7 @@ complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_s
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias' -a 'add' -d 'Add a list of addresses, ports or countries'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias' -a 'edit' -d 'Change a list'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias' -a 'delete' -d 'Delete a list'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias' -a 'refresh' -d 'Fetch the lists that come from a URL or host names now'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias' -l db
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias' -l help
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias' -s h
@@ -2477,6 +2564,11 @@ complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_s
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias; and __fish_seen_subcommand_from delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias; and __fish_seen_subcommand_from delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias; and __fish_seen_subcommand_from refresh' -l output
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias; and __fish_seen_subcommand_from refresh' -s o
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias; and __fish_seen_subcommand_from refresh' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias; and __fish_seen_subcommand_from refresh' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from alias; and __fish_seen_subcommand_from refresh' -s h
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from schedule' -a 'list' -d 'Show the schedules and whether each is on now'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from schedule' -a 'add' -d 'Add a schedule'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from schedule' -a 'edit' -d 'Replace a schedule'
@@ -3039,6 +3131,7 @@ complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcom
 complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from default' -l help
 complete -c patronus -n '__fish_seen_subcommand_from dns; and __fish_seen_subcommand_from policy; and __fish_seen_subcommand_from default' -s h
 complete -c patronus -n '__fish_seen_subcommand_from route' -a 'list' -d 'List the static routes'
+complete -c patronus -n '__fish_seen_subcommand_from route' -a 'table' -d 'Show the routing table the system uses now'
 complete -c patronus -n '__fish_seen_subcommand_from route' -a 'add' -d 'Add a static route'
 complete -c patronus -n '__fish_seen_subcommand_from route' -a 'edit' -d 'Change a static route'
 complete -c patronus -n '__fish_seen_subcommand_from route' -a 'delete' -d 'Delete a static route'
@@ -3051,6 +3144,11 @@ complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subc
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from list' -l db
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from list' -l help
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from table' -l output
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from table' -s o
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from table' -l db
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from table' -l help
+complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from table' -s h
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from add' -l gateway
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from add' -l interface
 complete -c patronus -n '__fish_seen_subcommand_from route; and __fish_seen_subcommand_from add' -l metric

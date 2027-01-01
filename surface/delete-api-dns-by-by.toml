@@ -1,8 +1,7 @@
 feature = "delete-api-dns-by-by"
 text = "Stop answering a name of your own"
 api = ["DELETE /api/dns/:table/:id"]
-page = []
+page = ["ui2/js/net-dns.js"]
 command = ["dns host delete", "dns domain delete", "dns block delete"]
 privilege = "services"
-status = "cli-only"
-priority = "P2"
+status = "both"
