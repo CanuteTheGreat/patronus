@@ -25,6 +25,8 @@ pub mod bond;
 pub mod bootguard;
 pub mod bridge;
 #[cfg(feature = "certs")]
+pub mod cert_apply;
+#[cfg(feature = "certs")]
 pub mod certmgr;
 pub mod dhcp_client;
 pub mod diag;

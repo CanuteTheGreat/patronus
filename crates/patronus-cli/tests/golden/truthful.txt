@@ -72,6 +72,11 @@ doctor	read
 edge run	service
 edge status	read
 edge sync	change
+cert use-set	change
+cert acme issue	change
+cert acme renew	change
+service ids-alerts	read
+service openvpn-export	change
 firewall apply	change
 firewall alias add	change
 firewall alias delete	change

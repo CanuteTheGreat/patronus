@@ -10,7 +10,7 @@ use serde_json::json;
 use std::path::PathBuf;
 
 pub async fn run(action: CertCommands, db: Option<PathBuf>) -> anyhow::Result<()> {
-    let store = super::apply::open_store(db.as_deref()).await?;
+    let store = std::sync::Arc::new(super::apply::open_store(db.as_deref()).await?);
     match action {
         CertCommands::List => {
             for c in certmgr::list_cas(&store).await? {
@@ -215,6 +215,15 @@ pub async fn run(action: CertCommands, db: Option<PathBuf>) -> anyhow::Result<()
                 println!("added trusted authority {}", c.name);
             }
         }
+        CertCommands::UseSet { target, cert, ca } => {
+            let t = super::certapply::targets(&store).await?;
+            let r = patronus_network::cert_apply::set_use(&store, &t, "cli", &target, &cert, &ca)
+                .await?;
+            println!(
+                "{target} now uses {cert}: {}",
+                r["applied"].as_str().unwrap_or("applied")
+            );
+        }
         CertCommands::UseList { output } => {
             let uses = certmgr::list_uses(&store).await?;
             if output == "json" {
@@ -263,6 +272,7 @@ pub async fn run(action: CertCommands, db: Option<PathBuf>) -> anyhow::Result<()
             }
         }
         CertCommands::Acme { action } => match action {
+            AcmeCommands::Order(o) => super::certapply::acme_order(o, &store).await?,
             AcmeCommands::Settings { action } => match action {
                 AcmeSettingsCommands::Show { output } => {
                     let v = serde_json::to_value(acme::settings(&store).await?)?;

@@ -112,6 +112,7 @@ patronus-geodns = { path = "../patronus-geodns" }
 patronus-saas = { path = "../patronus-saas" }
 patronus-captiveportal = { path = "../patronus-captiveportal" }
 
+async-trait.workspace = true
 tokio.workspace = true
 base64 = "0.22"
 clap = { workspace = true, features = ["derive", "wrap_help"] }

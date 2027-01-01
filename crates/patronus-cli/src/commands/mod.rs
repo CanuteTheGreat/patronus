@@ -10,6 +10,8 @@ pub mod bgp;
 pub mod captiveportal;
 #[cfg(feature = "certs")]
 pub mod cert;
+#[cfg(feature = "certs")]
+pub mod certapply;
 pub mod config_merge;
 pub mod cron;
 pub mod daemon;

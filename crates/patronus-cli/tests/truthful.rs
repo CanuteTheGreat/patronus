@@ -526,6 +526,11 @@ const SCENARIOS: &[Sc] = &[
     sc("ha identity announce", &["nosuchnic0", "192.0.2.1"]),
     says("ha identity ra-now", &[], "signalled 0"),
     ok("cert ca-create", &["testca"]),
+    // the apply steps need a running system; the checks before them must refuse and leave the store alone
+    sc("cert use-set", &["web", "--cert", "nosuchcert"]),
+    sc("cert acme issue", &["site", "--domain", "example.com", "--challenge", "dns-01", "--provider", "nosuchprovider"]),
+    sc("cert acme renew", &["nosuchcert"]),
+    sc("service openvpn-export", &["nosuchuser", "--file", "{DIR}/out.ovpn"]),
     ok_after(
         "cert issue",
         &["cert ca-create testca"],

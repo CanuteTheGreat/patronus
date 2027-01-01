@@ -85,6 +85,8 @@ complete -c patronus -n '__fish_seen_subcommand_from service' -a 'add' -d 'Add a
 complete -c patronus -n '__fish_seen_subcommand_from service' -a 'change' -d 'Change a row of a table of a service'
 complete -c patronus -n '__fish_seen_subcommand_from service' -a 'remove' -d 'Remove a row from a table of a service'
 complete -c patronus -n '__fish_seen_subcommand_from service' -a 'action' -d 'Press a button of a service'
+complete -c patronus -n '__fish_seen_subcommand_from service' -a 'ids-alerts' -d 'Show the alerts of intrusion detection'
+complete -c patronus -n '__fish_seen_subcommand_from service' -a 'openvpn-export' -d 'Write the file a VPN user loads into the OpenVPN app'
 complete -c patronus -n '__fish_seen_subcommand_from service' -l db
 complete -c patronus -n '__fish_seen_subcommand_from service' -l help
 complete -c patronus -n '__fish_seen_subcommand_from service' -s h
@@ -129,6 +131,25 @@ complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_su
 complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from action' -l db
 complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from action' -l help
 complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from action' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -l window
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -l from
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -l to
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -l src
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -l dst
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -l sid
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -l q
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -l action
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -l limit
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -l offset
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -l output
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -s o
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from ids-alerts' -s h
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from openvpn-export' -l file
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from openvpn-export' -l db
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from openvpn-export' -l help
+complete -c patronus -n '__fish_seen_subcommand_from service; and __fish_seen_subcommand_from openvpn-export' -s h
 complete -c patronus -n '__fish_seen_subcommand_from nic-identity' -a 'restore' -d 'Give pinned cards their names back'
 complete -c patronus -n '__fish_seen_subcommand_from nic-identity' -a 'status' -d 'Show the pinned names and the cards present'
 complete -c patronus -n '__fish_seen_subcommand_from nic-identity' -a 'pin' -d 'Pin a name to the card that has it now'
@@ -1512,6 +1533,7 @@ complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'ca-cert' -d 'Prin
 complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'csr' -d 'Make, sign or complete certificate requests'
 complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'sign' -d 'Sign a request from another device with your authority'
 complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'import' -d 'Add a certificate and key you already have'
+complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'use-set' -d 'Let a service use a certificate'
 complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'use-list' -d 'Show which certificate each service uses'
 complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'settings' -d 'Set expiry warning days and the revocation list address'
 complete -c patronus -n '__fish_seen_subcommand_from cert' -a 'acme' -d 'Certificates from a public authority'
@@ -1606,6 +1628,11 @@ complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subco
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from import' -l db
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from import' -l help
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from import' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from use-set' -l cert
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from use-set' -l ca
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from use-set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from use-set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from use-set' -s h
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from use-list' -l output
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from use-list' -s o
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from use-list' -l db
@@ -1618,6 +1645,8 @@ complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subco
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from settings' -s h
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme' -a 'settings' -d 'Show or change the public authority settings'
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme' -a 'provider' -d 'DNS providers used to prove you own a name'
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme' -a 'issue' -d 'Get a certificate from the public authority'
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme' -a 'renew' -d 'Renew a public certificate now'
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme' -l db
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme' -l help
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme' -s h
@@ -1658,6 +1687,17 @@ complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subco
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from set' -l db
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from set' -l help
 complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from provider; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from issue' -l domain
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from issue' -l challenge
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from issue' -l provider
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from issue' -l key-type
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from issue' -l no-auto-renew
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from issue' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from issue' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from issue' -s h
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from renew' -l db
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from renew' -l help
+complete -c patronus -n '__fish_seen_subcommand_from cert; and __fish_seen_subcommand_from acme; and __fish_seen_subcommand_from renew' -s h
 complete -c patronus -n '__fish_seen_subcommand_from bgp' -a 'peer' -d 'Add or change a BGP peer'
 complete -c patronus -n '__fish_seen_subcommand_from bgp' -a 'status' -d 'Show the state of the BGP sessions'
 complete -c patronus -n '__fish_seen_subcommand_from bgp' -a 'routes' -d 'Show the routes learned by BGP'
