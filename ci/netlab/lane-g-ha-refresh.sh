@@ -177,9 +177,18 @@ run_trials() { # $1 = trials, $2 = supervise (1|0); prints the number of bad tri
     start_member b; start_radvd a; start_radvd b
     wait_for 15 client_has_default || fail "client has no default route via fe80::1"
     if [[ $sup == 1 ]]; then
-        for m in a b; do bg N $m "$svc" "$PAT" ha-identity supervise --vrid $VRID --pid "$work/ka-$m.pid" --vrrp-pid "$work/ka-$m.vrrp"; done
+        for m in a b; do bg N $m "$svc" "$PAT" ha-identity supervise --vrid $VRID --pid "$work/ka-$m.pid" --vrrp-pid "$work/ka-$m.vrrp" 2>>"$work/sup-$m.log"; done
     fi
     sleep 4
+    if [[ $sup == 1 ]]; then
+        # a quiet pair: the holder's own announcements must not come back as "another speaker" and start bursts of their own
+        # (a burst blocks the watch for 1.2 s and is followed by a 1.5 s pause: a real foreign frame then waits up to 2.7 s)
+        before=$(cat "$work"/sup-*.log 2>/dev/null | grep -c 'announced the virtual MACs again' || true)
+        sleep 12
+        after=$(cat "$work"/sup-*.log 2>/dev/null | grep -c 'announced the virtual MACs again' || true)
+        echo "  quiet 12 s: $((after - before)) bursts"
+        [[ $((after - before)) -le 2 ]] || fail "a quiet pair started $((after - before)) announcement bursts in 12 s: its own announcements come back as a foreign speaker"
+    fi
     for i in $(seq 1 "$trials"); do
         N c ping -c1 -W1 10.77.0.1 >/dev/null || true; N c ping -6 -c1 -W1 "fe80::1%$BASE" >/dev/null || true
         end=$(( $(date +%s) + WINDOW ))
