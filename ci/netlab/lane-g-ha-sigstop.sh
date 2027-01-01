@@ -1,6 +1,6 @@
 #!/bin/bash
 # Lane G, HA v2: every HA process of one member is frozen TOGETHER (SIGSTOP of keepalived and its children, radvd, the supervisor: what a VM pause does to them)
-# and continued after a length around the detection limit (master-down = 3 x advert + skew = about 0.35 s at 100 ms). Owner b (100) and standby a (150, nopreempt).
+# and continued after a length around the detection limit (master-down = 3 x advert + skew = about 0.35 s at 100 ms). Owner b (100) and standby a (150, nopreempt; the priorities of a real pairing).
 #   frozen owner:   up to the limit nothing may change; beyond it the standby takes over, and the thawed owner must give the address up:
 #                   exactly one holder, the gateway silent for at most 3 s
 #   frozen standby: the live owner keeps the address at every length (a BACKUP that wakes must not take it)
@@ -21,6 +21,7 @@ cleanup() {
         if [[ -s $f ]]; then kill -KILL "$(cat "$f")" 2>/dev/null || true; fi
     done
     for f in $(cat "${work:?}/bg.pids" 2>/dev/null); do kill "$f" 2>/dev/null || true; done
+    umount "${work:?}/mnt-a" "${work:?}/mnt-b" 2>/dev/null || true
     rm -rf "${work:?}"
 }
 trap cleanup EXIT
@@ -40,7 +41,15 @@ VMAC6=00:00:5e:00:02:33
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok - $*"; }
 wait_for() { local n=$(($1 * 10)); shift; for ((i = 0; i < n; i++)); do "$@" && return 0; sleep 0.1; done; return 1; }
-N() { local ns=$1; shift; ip netns exec "$ns" "$@"; }
+# The members a and b each have their OWN /run/patronus and /run/patronus-ha (two hosts in real life: the notify lock, the ownership bonus
+# and the awake state must not be shared between them); c (client) and f see the common ones.
+N() {
+    local ns=$1; shift
+    case $ns in
+        a | b) nsenter --mount="${work:?}/mnt-$ns" -- ip netns exec "$ns" "$@" ;;
+        *) ip netns exec "$ns" "$@" ;;
+    esac
+}
 bg() { "$@" & echo $! >>"${work:?}/bg.pids"; }
 # The shipped units run `patronus ha-identity` as an unprivileged account with exactly CAP_NET_ADMIN, CAP_NET_RAW and CAP_KILL
 # (PRIVILEGES.md). The lane runs prepare and the supervisor the same way, so a step that secretly needs root turns it red.
@@ -53,15 +62,15 @@ exec setpriv --reuid=$SVC_UID --regid=$SVC_UID --clear-groups --bounding-set=-al
 EOS
 chmod 755 "${work:?}/svc"
 svc="$work/svc"
-chown $SVC_UID:$SVC_UID /run/patronus
-# the gate control directory ("awake and confirmed" lives here; the gate unit creates it in a real install)
-mkdir -p /run/patronus-ha/gate
-chown $SVC_UID:$SVC_UID /run/patronus-ha /run/patronus-ha/gate
 chmod 755 "$work"
 
 ip link add name lanbr type bridge
 ip link set lanbr up
 for m in a b c f; do ip netns add $m; ip -n $m link set lo up; done
+for m in a b; do
+    : >"$work/mnt-$m"
+    unshare --mount="$work/mnt-$m" --propagation private bash -c "mkdir -p /run/patronus /run/patronus-ha && mount -t tmpfs tmpfs /run/patronus && mount -t tmpfs tmpfs /run/patronus-ha && mkdir -p /run/patronus-ha/gate && chown -R $SVC_UID:$SVC_UID /run/patronus /run/patronus-ha && chmod 755 /run/patronus /run/patronus-ha"
+done
 for m in a b c; do
     ip link add p-$m type veth peer name $BASE netns $m
     ip link set p-$m master lanbr up
@@ -141,7 +150,7 @@ stop_all() {
 }
 up_pair() {
     local m
-    write_member a 200 10.77.0.3 10.77.0.2
+    write_member a 150 10.77.0.3 10.77.0.2
     write_member b 100 10.77.0.2 10.77.0.3
     for m in a b; do N $m "$svc" "$PAT" ha-identity prepare --base $BASE --vrid $VRID; done
     start_member a
@@ -186,6 +195,13 @@ sigstop_trial() {
         N $victim tc qdisc add dev $BASE clsact 2>/dev/null || true
         N $victim tc filter add dev $BASE ingress protocol ip prio 1 u32 match ip protocol 112 0xff action drop
         N $victim tc filter add dev $BASE ingress protocol ipv6 prio 2 u32 match ip6 protocol 112 0xff action drop
+    fi
+    if [[ -n ${DIAG:-} ]]; then
+        local dm; echo "    diag: own=$own victim=$victim"
+        for dm in a b; do
+            rm -f /tmp/keepalived.data; kill -USR1 "$(cat "$work/ka-$dm.pid")"; sleep 0.4
+            echo "    diag $dm: holds=$(has_addr $dm 'inet 10.77.0.1/24' && echo yes || echo no) bonus=$(N $dm cat /run/patronus/ha-owner 2>/dev/null) $(grep -E 'Effective priority|Base priority|Track file|Track File|Weight|Value|Current state|State =' /tmp/keepalived.data 2>/dev/null | tr -s ' \n' ' ' | cut -c1-400)"
+        done
     fi
     kill -STOP $pids; sleep "$st"; kill -CONT $pids
     if [[ ${PAUSE_NIC:-1} == 1 ]]; then N $victim tc filter del dev $BASE ingress prio 1; N $victim tc filter del dev $BASE ingress prio 2; fi
@@ -232,8 +248,13 @@ done
 stop_all
 if [[ $BAD -ne 0 ]]; then
     # the evidence of a red run: what the notify script, the resync and the supervisors logged
-    for f in /run/patronus/ha-v2-notify.log /run/patronus/ha-ct-resync.log "$work"/sup-*.log; do
+    for f in "$work"/sup-*.log "$work"/ka-a.log "$work"/ka-b.log; do
         [[ -s $f ]] && { echo "--- $f"; tail -n 60 "$f"; }
+    done
+    for m in a b; do
+        for f in /run/patronus/ha-v2-notify.log /run/patronus/ha-ct-resync.log /run/patronus-ha/gate/awake; do
+            echo "--- member $m: $f"; N $m tail -n 40 "$f" 2>/dev/null || true
+        done
     done
 fi
 [[ $BAD -eq 0 ]] || fail "$BAD bad observations"
