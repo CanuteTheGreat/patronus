@@ -190,7 +190,6 @@ jobs:
     # GL-AX1800 one: on main (and only then, and only with publish != false) the cross-built NAND-tier binary is packed and published as the Forgejo generic package
     # patronus-router-ar750s + current/VERSION, which the lane watcher sees (docs 14.8). A branch run only builds and packs.
     runs-on: embedded-mips-arm64
-    timeout-minutes: 720
     steps:
       - name: Checkout (git, the builder image has no node)
         run: |

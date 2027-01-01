@@ -32,7 +32,7 @@ else:
     jobs = d.get("jobs") or {}
     # one job per image (no matrix): a dispatch with `only=` leaves the others SKIPPED (a matrix job would report success without building), which is what
     # the rollout proof gate (~/.ctg/scripts/image-proof-gate.sh) relies on
-    for j in ("ax1800-openrc", "ax1800-systemd", "slate-nor"):
+    for j in ("ax1800-openrc", "ax1800-systemd", "slate-nor", "ar750s-payload"):
         if j not in jobs: bad.append(f"image nightly: job {j} missing")
         elif f"'{j}'" not in str(jobs[j].get("if", "")): bad.append(f"image nightly: job {j} has no `only` filter in its job-level if")
         elif "event_name == 'schedule'" not in str(jobs[j].get("if", "")): bad.append(f"image nightly: job {j}: the job-level if must say event_name == 'schedule' || ... (github.event.inputs is null on a scheduled run)")
