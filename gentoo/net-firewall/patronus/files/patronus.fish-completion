@@ -23,6 +23,7 @@ complete -c patronus -n '__fish_use_subcommand' -a 'users' -d 'Recover web UI ac
 complete -c patronus -n '__fish_use_subcommand' -a 'api-key' -d 'Make, list and revoke API keys for scripts'
 complete -c patronus -n '__fish_use_subcommand' -a 'host' -d 'Show or set the host name and time zone'
 complete -c patronus -n '__fish_use_subcommand' -a 'device' -d 'Show and change the units lights, restart, SSH keys and address'
+complete -c patronus -n '__fish_use_subcommand' -a 'firmware' -d 'Check and install a system image, and the way back'
 complete -c patronus -n '__fish_use_subcommand' -a 'guest' -d 'Run a separate network for visitors'
 complete -c patronus -n '__fish_use_subcommand' -a 'cron' -d 'Run commands on a schedule'
 complete -c patronus -n '__fish_use_subcommand' -a 'kea-ddns' -d 'Update DNS names from Kea DHCP leases'
@@ -1101,6 +1102,64 @@ complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_sub
 complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from confirm' -l db
 complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from confirm' -l help
 complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from confirm' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firmware' -a 'status' -d 'Show the running image and the boot rollback'
+complete -c patronus -n '__fish_seen_subcommand_from firmware' -a 'upload' -d 'Store an image file and check it'
+complete -c patronus -n '__fish_seen_subcommand_from firmware' -a 'install' -d 'Install the checked image and restart'
+complete -c patronus -n '__fish_seen_subcommand_from firmware' -a 'discard' -d 'Throw away the uploaded image'
+complete -c patronus -n '__fish_seen_subcommand_from firmware' -a 'rollback' -d 'Go back to the previous image'
+complete -c patronus -n '__fish_seen_subcommand_from firmware' -a 'confirm' -d 'Keep the image that runs on trial'
+complete -c patronus -n '__fish_seen_subcommand_from firmware' -a 'boot-guard' -d 'The rules for going back by itself'
+complete -c patronus -n '__fish_seen_subcommand_from firmware' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firmware' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firmware' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from status' -l output
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from status' -s o
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from status' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from status' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from status' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from upload' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from upload' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from upload' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from install' -l restart
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from install' -l force
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from install' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from install' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from install' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from discard' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from discard' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from discard' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from rollback' -l restart
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from rollback' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from rollback' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from rollback' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from confirm' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from confirm' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from confirm' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard' -a 'show' -d 'Show the rules for going back by itself'
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard' -a 'set' -d 'Change the rules for going back by itself'
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from show' -l output
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from show' -s o
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l require
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l attempts
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l window-s
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l interval-s
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l pass-rounds
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l checks
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l net-ping
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l hostapd
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l watchdog
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l watchdog-timeout-s
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l reboot-grace-s
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firmware; and __fish_seen_subcommand_from boot-guard; and __fish_seen_subcommand_from set' -s h
 complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'create' -d 'Removed: use the web page VPN > WireGuard'
 complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'list' -d 'Removed: use the web page VPN > WireGuard'
 complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'show' -d 'Removed: use the web page VPN > WireGuard'

@@ -1,8 +1,7 @@
 feature = "post-api-system-firmware"
-text = ""
+text = "Store an image file and check it"
 api = ["POST /api/system/firmware"]
 page = ["templates/system.html", "ui2/js/sys-updates.js"]
-command = []
+command = ["firmware upload"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

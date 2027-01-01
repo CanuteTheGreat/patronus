@@ -1,8 +1,7 @@
 feature = "put-api-system-firmware-boot-guard"
-text = ""
+text = "Change the rules for going back by itself"
 api = ["PUT /api/system/firmware/boot-guard"]
 page = ["templates/system.html"]
-command = []
+command = ["firmware boot-guard set"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

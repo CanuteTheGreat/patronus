@@ -1,8 +1,7 @@
 feature = "get-api-system-firmware"
-text = ""
+text = "Show the running image and the boot rollback"
 api = ["GET /api/system/firmware"]
 page = ["templates/system.html", "ui2/js/sys-updates.js"]
-command = []
+command = ["firmware status", "firmware boot-guard show"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

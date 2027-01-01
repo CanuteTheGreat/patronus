@@ -52,6 +52,7 @@ This router:
   device          Show and change the unit's lights, restart, SSH keys and
   address
   doctor          Check the setup and show the fix for each problem
+  firmware        Check and install a system image, and the way back
   host            Show or set the host name and time zone
   logs            Show the log of the previous boot
   services        List the commands the init system runs, and old names
@@ -7451,6 +7452,374 @@ Usage: patronus device help address confirm
 Show the help of a command
 
 Usage: patronus device help help
+
+=== patronus firmware hidden=false aliases=[]
+Check and install a system image, and the way back
+
+The system image of a small router or access point: check an image, install it,
+and the automatic way back when a new image does not come up (System page,
+Firmware)
+
+Usage: patronus firmware [OPTIONS] <COMMAND>
+
+Commands:
+  status      Show the running image and the boot rollback
+  upload      Store an image file and check it
+  install     Install the checked image and restart
+  discard     Throw away the uploaded image
+  rollback    Go back to the previous image
+  confirm     Keep the image that runs on trial
+  boot-guard  The rules for going back by itself
+  help        Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firmware status
+
+=== patronus firmware status hidden=false aliases=[]
+Show the running image and the boot rollback
+
+Show the running image, an uploaded one and the state of the boot rollback
+
+Usage: patronus firmware status [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firmware status
+
+=== patronus firmware upload hidden=false aliases=[]
+Store an image file and check it
+
+Store an image file and check it (board, checksums, sizes); nothing is installed
+
+Usage: patronus firmware upload [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          The image file
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firmware upload image.tar
+
+=== patronus firmware install hidden=false aliases=[]
+Install the checked image and restart
+
+Install the checked image (settings are kept) and restart the unit
+
+Usage: patronus firmware install [OPTIONS]
+
+Options:
+      --restart
+          Yes, restart the unit now to install it
+
+      --force
+          Go ahead although this unit is part of an HA pair
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firmware install --restart
+
+=== patronus firmware discard hidden=false aliases=[]
+Throw away the uploaded image
+
+Throw away the uploaded and any staged image
+
+Usage: patronus firmware discard [OPTIONS]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firmware discard
+
+=== patronus firmware rollback hidden=false aliases=[]
+Go back to the previous image
+
+Go back to the previous image: the unit restarts now
+
+Usage: patronus firmware rollback [OPTIONS]
+
+Options:
+      --restart
+          Yes, restart the unit now
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firmware rollback --restart
+
+=== patronus firmware confirm hidden=false aliases=[]
+Keep the image that runs on trial
+
+Usage: patronus firmware confirm [OPTIONS]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firmware confirm
+
+=== patronus firmware boot-guard hidden=false aliases=[]
+The rules for going back by itself
+
+The rules for going back by itself when a new image does not come up
+
+Usage: patronus firmware boot-guard [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show the rules for going back by itself
+  set   Change the rules for going back by itself
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firmware boot-guard show
+
+=== patronus firmware boot-guard show hidden=false aliases=[]
+Show the rules for going back by itself
+
+Usage: patronus firmware boot-guard show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firmware boot-guard show
+
+=== patronus firmware boot-guard set hidden=false aliases=[]
+Change the rules for going back by itself
+
+Change the rules: only the options you give are changed
+
+Usage: patronus firmware boot-guard set [OPTIONS]
+
+Options:
+      --enabled <ENABLED>
+          Use the boot rollback: on or off
+          
+          [possible values: on, off]
+
+      --require <REQUIRE>
+          A new image must pass the checks to stay: on or off
+          
+          [possible values: on, off]
+
+      --attempts <ATTEMPTS>
+          Tries before going back (1 to 9)
+
+      --window-s <SECONDS>
+          Seconds a new image has to prove itself (60 to 3600)
+
+      --interval-s <SECONDS>
+          Seconds between two checks (2 to 60)
+
+      --pass-rounds <PASS_ROUNDS>
+          Checks in a row that must pass (1 to 20)
+
+      --checks <CHECKS>
+          What is checked: network, ssh, web, hostapd (comma list)
+          
+          [possible values: network, ssh, web, hostapd]
+
+      --net-ping <NET_PING>
+          Address to ping as the network check: gateway, none or an IP address
+
+      --hostapd <HOSTAPD>
+          What to do about the access point software: auto, require or off
+          
+          [possible values: auto, require, off]
+
+      --watchdog <WATCHDOG>
+          Let the hardware watchdog restart a unit that hangs: on or off
+          
+          [possible values: on, off]
+
+      --watchdog-timeout-s <SECONDS>
+          Seconds before the watchdog restarts the unit (5 to 32)
+
+      --reboot-grace-s <SECONDS>
+          Seconds to wait before restarting after a failed check (10 to 600)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firmware boot-guard set --attempts 3 --checks network,web
+
+=== patronus firmware boot-guard help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firmware boot-guard help [COMMAND]
+
+Commands:
+  show  Show the rules for going back by itself
+  set   Change the rules for going back by itself
+  help  Show the help of a command
+
+=== patronus firmware boot-guard help show hidden=false aliases=[]
+Show the rules for going back by itself
+
+Usage: patronus firmware boot-guard help show
+
+=== patronus firmware boot-guard help set hidden=false aliases=[]
+Change the rules for going back by itself
+
+Usage: patronus firmware boot-guard help set
+
+=== patronus firmware boot-guard help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firmware boot-guard help help
+
+=== patronus firmware help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firmware help [COMMAND]
+
+Commands:
+  status      Show the running image and the boot rollback
+  upload      Store an image file and check it
+  install     Install the checked image and restart
+  discard     Throw away the uploaded image
+  rollback    Go back to the previous image
+  confirm     Keep the image that runs on trial
+  boot-guard  The rules for going back by itself
+  help        Show the help of a command
+
+=== patronus firmware help status hidden=false aliases=[]
+Show the running image and the boot rollback
+
+Usage: patronus firmware help status
+
+=== patronus firmware help upload hidden=false aliases=[]
+Store an image file and check it
+
+Usage: patronus firmware help upload
+
+=== patronus firmware help install hidden=false aliases=[]
+Install the checked image and restart
+
+Usage: patronus firmware help install
+
+=== patronus firmware help discard hidden=false aliases=[]
+Throw away the uploaded image
+
+Usage: patronus firmware help discard
+
+=== patronus firmware help rollback hidden=false aliases=[]
+Go back to the previous image
+
+Usage: patronus firmware help rollback
+
+=== patronus firmware help confirm hidden=false aliases=[]
+Keep the image that runs on trial
+
+Usage: patronus firmware help confirm
+
+=== patronus firmware help boot-guard hidden=false aliases=[]
+The rules for going back by itself
+
+Usage: patronus firmware help boot-guard [COMMAND]
+
+Commands:
+  show  Show the rules for going back by itself
+  set   Change the rules for going back by itself
+
+=== patronus firmware help boot-guard show hidden=false aliases=[]
+Show the rules for going back by itself
+
+Usage: patronus firmware help boot-guard show
+
+=== patronus firmware help boot-guard set hidden=false aliases=[]
+Change the rules for going back by itself
+
+Usage: patronus firmware help boot-guard set
+
+=== patronus firmware help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firmware help help
 
 === patronus tunnel hidden=true aliases=[]
 Removed: use the web page VPN > WireGuard
@@ -22345,6 +22714,7 @@ Commands:
   host            Show or set the host name and time zone
   device          Show and change the unit's lights, restart, SSH keys and
                   address
+  firmware        Check and install a system image, and the way back
   guest           Run a separate network for visitors
   cron            Run commands on a schedule
   kea-ddns        Update DNS names from Kea DHCP leases
@@ -23593,6 +23963,69 @@ Usage: patronus help device address set
 Keep the new address
 
 Usage: patronus help device address confirm
+
+=== patronus help firmware hidden=false aliases=[]
+Check and install a system image, and the way back
+
+Usage: patronus help firmware [COMMAND]
+
+Commands:
+  status      Show the running image and the boot rollback
+  upload      Store an image file and check it
+  install     Install the checked image and restart
+  discard     Throw away the uploaded image
+  rollback    Go back to the previous image
+  confirm     Keep the image that runs on trial
+  boot-guard  The rules for going back by itself
+
+=== patronus help firmware status hidden=false aliases=[]
+Show the running image and the boot rollback
+
+Usage: patronus help firmware status
+
+=== patronus help firmware upload hidden=false aliases=[]
+Store an image file and check it
+
+Usage: patronus help firmware upload
+
+=== patronus help firmware install hidden=false aliases=[]
+Install the checked image and restart
+
+Usage: patronus help firmware install
+
+=== patronus help firmware discard hidden=false aliases=[]
+Throw away the uploaded image
+
+Usage: patronus help firmware discard
+
+=== patronus help firmware rollback hidden=false aliases=[]
+Go back to the previous image
+
+Usage: patronus help firmware rollback
+
+=== patronus help firmware confirm hidden=false aliases=[]
+Keep the image that runs on trial
+
+Usage: patronus help firmware confirm
+
+=== patronus help firmware boot-guard hidden=false aliases=[]
+The rules for going back by itself
+
+Usage: patronus help firmware boot-guard [COMMAND]
+
+Commands:
+  show  Show the rules for going back by itself
+  set   Change the rules for going back by itself
+
+=== patronus help firmware boot-guard show hidden=false aliases=[]
+Show the rules for going back by itself
+
+Usage: patronus help firmware boot-guard show
+
+=== patronus help firmware boot-guard set hidden=false aliases=[]
+Change the rules for going back by itself
+
+Usage: patronus help firmware boot-guard set
 
 === patronus help tunnel hidden=true aliases=[]
 Removed: use the web page VPN > WireGuard

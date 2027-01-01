@@ -1,8 +1,7 @@
 feature = "post-api-system-firmware-install"
-text = ""
+text = "Install the checked image and restart"
 api = ["POST /api/system/firmware/install"]
 page = ["templates/system.html", "ui2/js/sys-updates.js"]
-command = []
+command = ["firmware install"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

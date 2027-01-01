@@ -1,8 +1,7 @@
 feature = "post-api-system-firmware-confirm"
-text = ""
+text = "Keep the image that runs on trial"
 api = ["POST /api/system/firmware/confirm"]
 page = ["templates/system.html", "ui2/js/sys-updates.js"]
-command = []
+command = ["firmware confirm"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"
