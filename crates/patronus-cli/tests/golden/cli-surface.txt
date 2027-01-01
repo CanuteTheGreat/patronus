@@ -11539,11 +11539,15 @@ Load, clear and edit the firewall rules, port forwards and NAT (`apply` and
 Usage: patronus firewall [OPTIONS] <COMMAND>
 
 Commands:
-  apply  Load every stored filter and NAT rule
-  flush  Remove all rules Patronus loaded
-  rule   Show and change the firewall rules
-  nat    Show and change port forwards and NAT
-  help   Show the help of a command
+  apply      Load every stored filter and NAT rule
+  flush      Remove all rules Patronus loaded
+  rule       Show and change the firewall rules
+  nat        Show and change port forwards and NAT
+  alias      Show and change the named lists rules can use
+  schedule   Show and change the time windows for rules
+  group      Show and change the groups of network ports
+  mgmt-only  Show or set management-network-only access
+  help       Show the help of a command
 
 Options:
   -h, --help
@@ -12419,17 +12423,695 @@ Show the help of a command
 
 Usage: patronus firewall nat help help
 
+=== patronus firewall alias hidden=false aliases=[]
+Show and change the named lists rules can use
+
+Named lists of addresses, ports or countries that rules can use (the Firewall
+page, Lists)
+
+Usage: patronus firewall alias [OPTIONS] <COMMAND>
+
+Commands:
+  list    Show the lists
+  show    Show one list with everything in it
+  add     Add a list of addresses, ports or countries
+  edit    Change a list
+  delete  Delete a list
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall alias list
+
+=== patronus firewall alias list hidden=false aliases=[]
+Show the lists
+
+Usage: patronus firewall alias list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Format of the answer
+          
+          [default: table]
+          [possible values: table, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall alias list
+  patronus firewall alias list -o json
+
+=== patronus firewall alias show hidden=false aliases=[]
+Show one list with everything in it
+
+Usage: patronus firewall alias show [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the list
+
+Options:
+  -o, --output <OUTPUT>
+          Format of the answer
+          
+          [default: table]
+          [possible values: table, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall alias show printers
+
+=== patronus firewall alias add hidden=false aliases=[]
+Add a list of addresses, ports or countries
+
+Add a list: it is stored and loaded at once
+
+Usage: patronus firewall alias add [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the list: a letter, then letters, digits or _ (at most 31)
+
+Options:
+      --type <ALIAS_TYPE>
+          What it holds: addresses, ports, addresses or ports from a web list,
+          or countries
+          
+          [default: host]
+          [possible values: host, port, urltable, urltable_ports, geoip]
+
+      --entries <ENTRIES>
+          What is in the list: addresses, networks, ports or country codes
+          (comma list; repeat the option to add more)
+
+      --url <URL>
+          Web list types: the address the list is downloaded from
+
+      --refresh-hours <HOURS>
+          Web list types: download again after this many hours
+
+      --description <DESCRIPTION>
+          What is this list for?
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall alias add printers --entries 192.168.10.20,192.168.10.21
+  patronus firewall alias add blocked --type geoip --entries CN,RU
+
+=== patronus firewall alias edit hidden=false aliases=[]
+Change a list
+
+Change a list: only the options you give are changed; the type cannot change
+
+Usage: patronus firewall alias edit [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the list: a letter, then letters, digits or _ (at most 31)
+
+Options:
+      --type <ALIAS_TYPE>
+          What it holds: addresses, ports, addresses or ports from a web list,
+          or countries
+          
+          [default: host]
+          [possible values: host, port, urltable, urltable_ports, geoip]
+
+      --entries <ENTRIES>
+          What is in the list: addresses, networks, ports or country codes
+          (comma list; repeat the option to add more)
+
+      --url <URL>
+          Web list types: the address the list is downloaded from
+
+      --refresh-hours <HOURS>
+          Web list types: download again after this many hours
+
+      --description <DESCRIPTION>
+          What is this list for?
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall alias edit printers --entries 192.168.10.20
+
+=== patronus firewall alias delete hidden=false aliases=[]
+Delete a list
+
+Delete a list (refused while a rule uses it)
+
+Usage: patronus firewall alias delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the list
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall alias delete printers
+
+=== patronus firewall alias help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall alias help [COMMAND]
+
+Commands:
+  list    Show the lists
+  show    Show one list with everything in it
+  add     Add a list of addresses, ports or countries
+  edit    Change a list
+  delete  Delete a list
+  help    Show the help of a command
+
+=== patronus firewall alias help list hidden=false aliases=[]
+Show the lists
+
+Usage: patronus firewall alias help list
+
+=== patronus firewall alias help show hidden=false aliases=[]
+Show one list with everything in it
+
+Usage: patronus firewall alias help show
+
+=== patronus firewall alias help add hidden=false aliases=[]
+Add a list of addresses, ports or countries
+
+Usage: patronus firewall alias help add
+
+=== patronus firewall alias help edit hidden=false aliases=[]
+Change a list
+
+Usage: patronus firewall alias help edit
+
+=== patronus firewall alias help delete hidden=false aliases=[]
+Delete a list
+
+Usage: patronus firewall alias help delete
+
+=== patronus firewall alias help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall alias help help
+
+=== patronus firewall schedule hidden=false aliases=[]
+Show and change the time windows for rules
+
+Time windows that switch rules on and off (the Firewall page, Schedules)
+
+Usage: patronus firewall schedule [OPTIONS] <COMMAND>
+
+Commands:
+  list    Show the schedules and whether each is on now
+  add     Add a schedule
+  edit    Replace a schedule
+  delete  Delete a schedule
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall schedule list
+
+=== patronus firewall schedule list hidden=false aliases=[]
+Show the schedules and whether each is on now
+
+List the schedules and whether each one is on now
+
+Usage: patronus firewall schedule list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Format of the answer
+          
+          [default: table]
+          [possible values: table, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall schedule list
+
+=== patronus firewall schedule add hidden=false aliases=[]
+Add a schedule
+
+Usage: patronus firewall schedule add [OPTIONS] --days <DAYS> --start <START>
+       --end <END> <NAME>
+
+Arguments:
+  <NAME>
+          Name of the schedule: a letter, then letters, digits or _ (at most 31)
+
+Options:
+      --days <DAYS>
+          Days it is on (comma list)
+          
+          [possible values: mon, tue, wed, thu, fri, sat, sun]
+
+      --start <START>
+          Time of day it starts, HH:MM
+
+      --end <END>
+          Time of day it ends, HH:MM (an end before the start runs past
+          midnight)
+
+      --description <DESCRIPTION>
+          What is this schedule for?
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall schedule add workdays --days mon,tue,wed,thu,fri --start
+  08:00 --end 18:00
+
+=== patronus firewall schedule edit hidden=false aliases=[]
+Replace a schedule
+
+Replace a schedule (give every option again)
+
+Usage: patronus firewall schedule edit [OPTIONS] --days <DAYS> --start <START>
+       --end <END> <NAME>
+
+Arguments:
+  <NAME>
+          Name of the schedule: a letter, then letters, digits or _ (at most 31)
+
+Options:
+      --days <DAYS>
+          Days it is on (comma list)
+          
+          [possible values: mon, tue, wed, thu, fri, sat, sun]
+
+      --start <START>
+          Time of day it starts, HH:MM
+
+      --end <END>
+          Time of day it ends, HH:MM (an end before the start runs past
+          midnight)
+
+      --description <DESCRIPTION>
+          What is this schedule for?
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall schedule edit workdays --days mon,tue --start 09:00 --end
+  17:00
+
+=== patronus firewall schedule delete hidden=false aliases=[]
+Delete a schedule
+
+Usage: patronus firewall schedule delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the schedule
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall schedule delete workdays
+
+=== patronus firewall schedule help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall schedule help [COMMAND]
+
+Commands:
+  list    Show the schedules and whether each is on now
+  add     Add a schedule
+  edit    Replace a schedule
+  delete  Delete a schedule
+  help    Show the help of a command
+
+=== patronus firewall schedule help list hidden=false aliases=[]
+Show the schedules and whether each is on now
+
+Usage: patronus firewall schedule help list
+
+=== patronus firewall schedule help add hidden=false aliases=[]
+Add a schedule
+
+Usage: patronus firewall schedule help add
+
+=== patronus firewall schedule help edit hidden=false aliases=[]
+Replace a schedule
+
+Usage: patronus firewall schedule help edit
+
+=== patronus firewall schedule help delete hidden=false aliases=[]
+Delete a schedule
+
+Usage: patronus firewall schedule help delete
+
+=== patronus firewall schedule help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall schedule help help
+
+=== patronus firewall group hidden=false aliases=[]
+Show and change the groups of network ports
+
+Named sets of network ports that rules can use as one (the Firewall page,
+Interface groups)
+
+Usage: patronus firewall group [OPTIONS] <COMMAND>
+
+Commands:
+  list    Show the groups
+  add     Add a group of network ports
+  edit    Replace the members of a group
+  delete  Delete a group
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall group list
+
+=== patronus firewall group list hidden=false aliases=[]
+Show the groups
+
+List the groups with the ports they mean now and the rules that use them
+
+Usage: patronus firewall group list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Format of the answer
+          
+          [default: table]
+          [possible values: table, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall group list
+
+=== patronus firewall group add hidden=false aliases=[]
+Add a group of network ports
+
+Usage: patronus firewall group add [OPTIONS] --members <MEMBERS> <NAME>
+
+Arguments:
+  <NAME>
+          Name of the group
+
+Options:
+      --members <MEMBERS>
+          Members: port names or roles such as @lan, @opt1 (comma list)
+
+      --description <DESCRIPTION>
+          What is this group for?
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall group add inside --members @lan,@opt1
+
+=== patronus firewall group edit hidden=false aliases=[]
+Replace the members of a group
+
+Usage: patronus firewall group edit [OPTIONS] --members <MEMBERS> <NAME>
+
+Arguments:
+  <NAME>
+          Name of the group
+
+Options:
+      --members <MEMBERS>
+          Members: port names or roles such as @lan, @opt1 (comma list)
+
+      --description <DESCRIPTION>
+          What is this group for?
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall group edit inside --members @lan
+
+=== patronus firewall group delete hidden=false aliases=[]
+Delete a group
+
+Delete a group (refused while a rule uses it)
+
+Usage: patronus firewall group delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the group
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall group delete inside
+
+=== patronus firewall group help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall group help [COMMAND]
+
+Commands:
+  list    Show the groups
+  add     Add a group of network ports
+  edit    Replace the members of a group
+  delete  Delete a group
+  help    Show the help of a command
+
+=== patronus firewall group help list hidden=false aliases=[]
+Show the groups
+
+Usage: patronus firewall group help list
+
+=== patronus firewall group help add hidden=false aliases=[]
+Add a group of network ports
+
+Usage: patronus firewall group help add
+
+=== patronus firewall group help edit hidden=false aliases=[]
+Replace the members of a group
+
+Usage: patronus firewall group help edit
+
+=== patronus firewall group help delete hidden=false aliases=[]
+Delete a group
+
+Usage: patronus firewall group help delete
+
+=== patronus firewall group help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall group help help
+
+=== patronus firewall mgmt-only hidden=false aliases=[]
+Show or set management-network-only access
+
+Show or set: with a management network, SSH and the web page answer only there
+
+Usage: patronus firewall mgmt-only [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show if SSH and the web page answer only on the management network
+  set   Switch management-network-only access on or off
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall mgmt-only show
+
+=== patronus firewall mgmt-only show hidden=false aliases=[]
+Show if SSH and the web page answer only on the management network
+
+Usage: patronus firewall mgmt-only show [OPTIONS]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall mgmt-only show
+
+=== patronus firewall mgmt-only set hidden=false aliases=[]
+Switch management-network-only access on or off
+
+Usage: patronus firewall mgmt-only set [OPTIONS] <STATE>
+
+Arguments:
+  <STATE>
+          on or off
+          
+          [possible values: on, off]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall mgmt-only set off
+
+=== patronus firewall mgmt-only help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall mgmt-only help [COMMAND]
+
+Commands:
+  show  Show if SSH and the web page answer only on the management network
+  set   Switch management-network-only access on or off
+  help  Show the help of a command
+
+=== patronus firewall mgmt-only help show hidden=false aliases=[]
+Show if SSH and the web page answer only on the management network
+
+Usage: patronus firewall mgmt-only help show
+
+=== patronus firewall mgmt-only help set hidden=false aliases=[]
+Switch management-network-only access on or off
+
+Usage: patronus firewall mgmt-only help set
+
+=== patronus firewall mgmt-only help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall mgmt-only help help
+
 === patronus firewall help hidden=false aliases=[]
 Show the help of a command
 
 Usage: patronus firewall help [COMMAND]
 
 Commands:
-  apply  Load every stored filter and NAT rule
-  flush  Remove all rules Patronus loaded
-  rule   Show and change the firewall rules
-  nat    Show and change port forwards and NAT
-  help   Show the help of a command
+  apply      Load every stored filter and NAT rule
+  flush      Remove all rules Patronus loaded
+  rule       Show and change the firewall rules
+  nat        Show and change port forwards and NAT
+  alias      Show and change the named lists rules can use
+  schedule   Show and change the time windows for rules
+  group      Show and change the groups of network ports
+  mgmt-only  Show or set management-network-only access
+  help       Show the help of a command
 
 === patronus firewall help apply hidden=false aliases=[]
 Load every stored filter and NAT rule
@@ -12540,6 +13222,124 @@ Usage: patronus firewall help nat outbound show
 Set the outbound NAT mode
 
 Usage: patronus firewall help nat outbound set
+
+=== patronus firewall help alias hidden=false aliases=[]
+Show and change the named lists rules can use
+
+Usage: patronus firewall help alias [COMMAND]
+
+Commands:
+  list    Show the lists
+  show    Show one list with everything in it
+  add     Add a list of addresses, ports or countries
+  edit    Change a list
+  delete  Delete a list
+
+=== patronus firewall help alias list hidden=false aliases=[]
+Show the lists
+
+Usage: patronus firewall help alias list
+
+=== patronus firewall help alias show hidden=false aliases=[]
+Show one list with everything in it
+
+Usage: patronus firewall help alias show
+
+=== patronus firewall help alias add hidden=false aliases=[]
+Add a list of addresses, ports or countries
+
+Usage: patronus firewall help alias add
+
+=== patronus firewall help alias edit hidden=false aliases=[]
+Change a list
+
+Usage: patronus firewall help alias edit
+
+=== patronus firewall help alias delete hidden=false aliases=[]
+Delete a list
+
+Usage: patronus firewall help alias delete
+
+=== patronus firewall help schedule hidden=false aliases=[]
+Show and change the time windows for rules
+
+Usage: patronus firewall help schedule [COMMAND]
+
+Commands:
+  list    Show the schedules and whether each is on now
+  add     Add a schedule
+  edit    Replace a schedule
+  delete  Delete a schedule
+
+=== patronus firewall help schedule list hidden=false aliases=[]
+Show the schedules and whether each is on now
+
+Usage: patronus firewall help schedule list
+
+=== patronus firewall help schedule add hidden=false aliases=[]
+Add a schedule
+
+Usage: patronus firewall help schedule add
+
+=== patronus firewall help schedule edit hidden=false aliases=[]
+Replace a schedule
+
+Usage: patronus firewall help schedule edit
+
+=== patronus firewall help schedule delete hidden=false aliases=[]
+Delete a schedule
+
+Usage: patronus firewall help schedule delete
+
+=== patronus firewall help group hidden=false aliases=[]
+Show and change the groups of network ports
+
+Usage: patronus firewall help group [COMMAND]
+
+Commands:
+  list    Show the groups
+  add     Add a group of network ports
+  edit    Replace the members of a group
+  delete  Delete a group
+
+=== patronus firewall help group list hidden=false aliases=[]
+Show the groups
+
+Usage: patronus firewall help group list
+
+=== patronus firewall help group add hidden=false aliases=[]
+Add a group of network ports
+
+Usage: patronus firewall help group add
+
+=== patronus firewall help group edit hidden=false aliases=[]
+Replace the members of a group
+
+Usage: patronus firewall help group edit
+
+=== patronus firewall help group delete hidden=false aliases=[]
+Delete a group
+
+Usage: patronus firewall help group delete
+
+=== patronus firewall help mgmt-only hidden=false aliases=[]
+Show or set management-network-only access
+
+Usage: patronus firewall help mgmt-only [COMMAND]
+
+Commands:
+  show  Show if SSH and the web page answer only on the management network
+  set   Switch management-network-only access on or off
+
+=== patronus firewall help mgmt-only show hidden=false aliases=[]
+Show if SSH and the web page answer only on the management network
+
+Usage: patronus firewall help mgmt-only show
+
+=== patronus firewall help mgmt-only set hidden=false aliases=[]
+Switch management-network-only access on or off
+
+Usage: patronus firewall help mgmt-only set
 
 === patronus firewall help help hidden=false aliases=[]
 Show the help of a command
@@ -21921,10 +22721,14 @@ Show and change firewall rules, port forwards and NAT
 Usage: patronus help firewall [COMMAND]
 
 Commands:
-  apply  Load every stored filter and NAT rule
-  flush  Remove all rules Patronus loaded
-  rule   Show and change the firewall rules
-  nat    Show and change port forwards and NAT
+  apply      Load every stored filter and NAT rule
+  flush      Remove all rules Patronus loaded
+  rule       Show and change the firewall rules
+  nat        Show and change port forwards and NAT
+  alias      Show and change the named lists rules can use
+  schedule   Show and change the time windows for rules
+  group      Show and change the groups of network ports
+  mgmt-only  Show or set management-network-only access
 
 === patronus help firewall apply hidden=false aliases=[]
 Load every stored filter and NAT rule
@@ -22035,6 +22839,124 @@ Usage: patronus help firewall nat outbound show
 Set the outbound NAT mode
 
 Usage: patronus help firewall nat outbound set
+
+=== patronus help firewall alias hidden=false aliases=[]
+Show and change the named lists rules can use
+
+Usage: patronus help firewall alias [COMMAND]
+
+Commands:
+  list    Show the lists
+  show    Show one list with everything in it
+  add     Add a list of addresses, ports or countries
+  edit    Change a list
+  delete  Delete a list
+
+=== patronus help firewall alias list hidden=false aliases=[]
+Show the lists
+
+Usage: patronus help firewall alias list
+
+=== patronus help firewall alias show hidden=false aliases=[]
+Show one list with everything in it
+
+Usage: patronus help firewall alias show
+
+=== patronus help firewall alias add hidden=false aliases=[]
+Add a list of addresses, ports or countries
+
+Usage: patronus help firewall alias add
+
+=== patronus help firewall alias edit hidden=false aliases=[]
+Change a list
+
+Usage: patronus help firewall alias edit
+
+=== patronus help firewall alias delete hidden=false aliases=[]
+Delete a list
+
+Usage: patronus help firewall alias delete
+
+=== patronus help firewall schedule hidden=false aliases=[]
+Show and change the time windows for rules
+
+Usage: patronus help firewall schedule [COMMAND]
+
+Commands:
+  list    Show the schedules and whether each is on now
+  add     Add a schedule
+  edit    Replace a schedule
+  delete  Delete a schedule
+
+=== patronus help firewall schedule list hidden=false aliases=[]
+Show the schedules and whether each is on now
+
+Usage: patronus help firewall schedule list
+
+=== patronus help firewall schedule add hidden=false aliases=[]
+Add a schedule
+
+Usage: patronus help firewall schedule add
+
+=== patronus help firewall schedule edit hidden=false aliases=[]
+Replace a schedule
+
+Usage: patronus help firewall schedule edit
+
+=== patronus help firewall schedule delete hidden=false aliases=[]
+Delete a schedule
+
+Usage: patronus help firewall schedule delete
+
+=== patronus help firewall group hidden=false aliases=[]
+Show and change the groups of network ports
+
+Usage: patronus help firewall group [COMMAND]
+
+Commands:
+  list    Show the groups
+  add     Add a group of network ports
+  edit    Replace the members of a group
+  delete  Delete a group
+
+=== patronus help firewall group list hidden=false aliases=[]
+Show the groups
+
+Usage: patronus help firewall group list
+
+=== patronus help firewall group add hidden=false aliases=[]
+Add a group of network ports
+
+Usage: patronus help firewall group add
+
+=== patronus help firewall group edit hidden=false aliases=[]
+Replace the members of a group
+
+Usage: patronus help firewall group edit
+
+=== patronus help firewall group delete hidden=false aliases=[]
+Delete a group
+
+Usage: patronus help firewall group delete
+
+=== patronus help firewall mgmt-only hidden=false aliases=[]
+Show or set management-network-only access
+
+Usage: patronus help firewall mgmt-only [COMMAND]
+
+Commands:
+  show  Show if SSH and the web page answer only on the management network
+  set   Switch management-network-only access on or off
+
+=== patronus help firewall mgmt-only show hidden=false aliases=[]
+Show if SSH and the web page answer only on the management network
+
+Usage: patronus help firewall mgmt-only show
+
+=== patronus help firewall mgmt-only set hidden=false aliases=[]
+Switch management-network-only access on or off
+
+Usage: patronus help firewall mgmt-only set
 
 === patronus help captive-portal hidden=false aliases=[]
 Run the sign-in page for guest Wi-Fi

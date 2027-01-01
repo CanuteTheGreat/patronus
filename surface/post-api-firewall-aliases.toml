@@ -1,8 +1,7 @@
 feature = "post-api-firewall-aliases"
-text = ""
+text = "Add a list of addresses, ports or countries"
 api = ["POST /api/firewall/aliases"]
 page = ["templates/firewall.html", "ui2/js/fw-lists.js"]
-command = []
+command = ["firewall alias add"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

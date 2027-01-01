@@ -1,8 +1,7 @@
 feature = "get-api-firewall-schedules"
-text = ""
+text = "Show the schedules and whether each is on now"
 api = ["GET /api/firewall/schedules"]
 page = ["templates/firewall.html", "ui2/js/fw-lists.js", "ui2/js/fw-rules.js"]
-command = []
+command = ["firewall schedule list"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

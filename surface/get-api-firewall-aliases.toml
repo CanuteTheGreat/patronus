@@ -1,8 +1,7 @@
 feature = "get-api-firewall-aliases"
-text = ""
+text = "Show the lists"
 api = ["GET /api/firewall/aliases"]
 page = ["templates/firewall.html", "ui2/js/fw-lists.js", "ui2/js/fw-rules.js"]
-command = []
+command = ["firewall alias list"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

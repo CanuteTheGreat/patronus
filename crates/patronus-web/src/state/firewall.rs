@@ -12,12 +12,12 @@
 use patronus_config::{Applier, ConfigStore};
 use patronus_firewall::aliases::{self, Alias};
 use patronus_firewall::applier::OutboundNatMode;
-use patronus_firewall::schedule::{self, Schedule};
+use patronus_firewall::schedule;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use crate::routes::api::firewall::{AliasBody, ScheduleBody};
 use crate::templates;
+pub use patronus_firewall::list_admin::{AliasBody, ScheduleBody};
 
 pub use patronus_firewall::rule_admin::*;
 
@@ -221,25 +221,10 @@ impl FirewallManager {
     }
 
     pub async fn set_mgmt_only(&self, on: bool) -> anyhow::Result<()> {
-        use patronus_config::defaults::MGMT_ONLY_KEY;
         let _g = self.edit.lock().await;
-        let old = self.mgmt_only().await;
-        let txt = |b: bool| if b { "true" } else { "false" };
-        self.snapshot(format!("set management network only {}", txt(on)))
-            .await?;
-        self.store
-            .save_system_config(MGMT_ONLY_KEY, txt(on))
-            .await
-            .map_err(Self::e)?;
-        if let Err(e) = self.push().await {
-            let _ = self.store.save_system_config(MGMT_ONLY_KEY, txt(old)).await;
-            return Err(e);
-        }
-        self.audit("update", "mgmt_only", txt(on), serde_json::Value::Null)
-            .await;
-        Ok(())
+        self.admin().set_mgmt_only(on).await?;
+        self.note_pushed().await
     }
-
     /// `firewall.ipv6_allow` (SY-038): off = no IPv6 packet passes (loopback excepted). Default on.
     pub async fn ipv6_allow(&self) -> bool {
         patronus_config::defaults::ipv6_allow(&self.store).await
@@ -324,135 +309,26 @@ impl FirewallManager {
             .collect())
     }
 
-    fn body_to_alias(name: &str, b: &AliasBody) -> anyhow::Result<Alias> {
-        let entries: Vec<String> = b
-            .entries
-            .iter()
-            .flat_map(|e| e.split([',', '\n', ' ']))
-            .map(str::trim)
-            .filter(|e| !e.is_empty())
-            .map(str::to_string)
-            .collect();
-        patronus_firewall::feeds::build_alias(
-            name,
-            &b.alias_type,
-            entries,
-            b.description.clone(),
-            b.source.clone(),
-        )
-        .map_err(Self::e)
-    }
-
     pub async fn create_alias(&self, b: AliasBody) -> anyhow::Result<()> {
-        let name = b.name.clone().unwrap_or_default();
-        let a = Self::body_to_alias(name.trim(), &b)?;
         let _g = self.edit.lock().await;
-        if aliases::get_alias(&self.store, &a.name)
-            .await
-            .map_err(Self::e)?
-            .is_some()
-        {
-            anyhow::bail!("Invalid request: alias {} already exists", a.name);
-        }
-        self.snapshot(format!("create alias {}", a.name)).await?;
-        aliases::save_alias(&self.store, &a)
-            .await
-            .map_err(Self::e)?;
-        // the new sets must exist before a rule can reference them
-        if let Err(e) = self.push().await {
-            let _ = aliases::delete_alias(&self.store, &a.name).await;
-            return Err(e);
-        }
-        self.audit(
-            "create",
-            "alias",
-            &a.name,
-            serde_json::to_value(&a).unwrap_or_default(),
-        )
-        .await;
-        Ok(())
+        self.admin().create_alias(b).await?;
+        self.note_pushed().await
     }
 
     /// Change an alias. Only the nft set elements are swapped (one
     /// transaction, no ruleset reload); a type change needs a full apply.
     /// Returns true if the update was applied live (sets only).
     pub async fn update_alias(&self, name: &str, b: AliasBody) -> anyhow::Result<bool> {
-        let mut a = Self::body_to_alias(name, &b)?;
         let _g = self.edit.lock().await;
-        let Some(old) = aliases::get_alias(&self.store, name)
-            .await
-            .map_err(Self::e)?
-        else {
-            anyhow::bail!("Alias {name} not found");
-        };
-        // a self-filling alias keeps what it fetched until the next refresh
-        if a.source.is_some() {
-            a.entries = old.entries.clone();
-        }
-        if old.kind != a.kind
-            && !aliases::alias_users(&self.store, name)
-                .await
-                .map_err(Self::e)?
-                .is_empty()
-        {
-            anyhow::bail!("Invalid request: alias {name} is in use; its type cannot change");
-        }
-        self.snapshot(format!("update alias {name}")).await?;
-        aliases::save_alias(&self.store, &a)
-            .await
-            .map_err(Self::e)?;
-        // the stored alias also carries what its names resolved to
-        let a = aliases::get_alias(&self.store, name)
-            .await
-            .map_err(Self::e)?
-            .unwrap_or(a);
-        let live = if old.kind == a.kind {
-            let script = aliases::update_sets_script(&a).map_err(Self::e)?;
-            match patronus_firewall::nftables::execute_nft_script(&script) {
-                Ok(_) => true,
-                Err(e) => {
-                    tracing::warn!("live alias update failed ({e}); re-applying the ruleset");
-                    false
-                }
-            }
-        } else {
-            false
-        };
-        if !live {
-            if let Err(e) = self.push().await {
-                let _ = aliases::save_alias(&self.store, &old).await;
-                return Err(e);
-            }
-        }
-        self.audit(
-            "update",
-            "alias",
-            name,
-            serde_json::to_value(&a).unwrap_or_default(),
-        )
-        .await;
+        let live = self.admin().update_alias(name, b).await?;
+        self.note_pushed().await?;
         Ok(live)
     }
 
     pub async fn delete_alias(&self, name: &str) -> anyhow::Result<()> {
         let _g = self.edit.lock().await;
-        let Some(old) = aliases::get_alias(&self.store, name)
-            .await
-            .map_err(Self::e)?
-        else {
-            anyhow::bail!("Alias {name} not found");
-        };
-        self.snapshot(format!("delete alias {name}")).await?;
-        aliases::delete_alias(&self.store, name)
-            .await
-            .map_err(Self::e)?;
-        if let Err(e) = self.push().await {
-            let _ = aliases::save_alias(&self.store, &old).await;
-            return Err(e);
-        }
-        self.audit("delete", "alias", name, serde_json::Value::Null)
-            .await;
-        Ok(())
+        self.admin().delete_alias(name).await?;
+        self.note_pushed().await
     }
 
     // ---------------------------------------------------------------
@@ -476,24 +352,6 @@ impl FirewallManager {
             .collect())
     }
 
-    fn body_to_schedule(name: &str, b: &ScheduleBody) -> anyhow::Result<Schedule> {
-        Schedule {
-            name: name.to_string(),
-            days: b
-                .days
-                .iter()
-                .flat_map(|d| d.split([',', ' ']))
-                .filter(|d| !d.is_empty())
-                .map(str::to_string)
-                .collect(),
-            start: b.start.clone(),
-            end: b.end.clone(),
-            description: b.description.clone().filter(|d| !d.trim().is_empty()),
-        }
-        .validated()
-        .map_err(Self::e)
-    }
-
     /// Create (`create = true`) or replace a schedule, then re-apply (a
     /// changed window can switch rules on or off).
     pub async fn save_schedule(
@@ -502,59 +360,14 @@ impl FirewallManager {
         b: ScheduleBody,
         create: bool,
     ) -> anyhow::Result<()> {
-        let s = Self::body_to_schedule(name.trim(), &b)?;
         let _g = self.edit.lock().await;
-        let all = schedule::load_schedules(&self.store)
-            .await
-            .map_err(Self::e)?;
-        let old = all.iter().find(|x| x.name == s.name).cloned();
-        match (&old, create) {
-            (Some(_), true) => anyhow::bail!("Invalid request: schedule {} already exists", s.name),
-            (None, false) => anyhow::bail!("Schedule {} not found", s.name),
-            _ => {}
-        }
-        self.snapshot(format!("save schedule {}", s.name)).await?;
-        schedule::save_schedule(&self.store, &s)
-            .await
-            .map_err(Self::e)?;
-        if let Err(e) = self.push().await {
-            match &old {
-                Some(o) => {
-                    let _ = schedule::save_schedule(&self.store, o).await;
-                }
-                None => {
-                    let _ = schedule::delete_schedule(&self.store, &s.name).await;
-                }
-            }
-            return Err(e);
-        }
-        self.audit(
-            "save",
-            "schedule",
-            &s.name,
-            serde_json::to_value(&s).unwrap_or_default(),
-        )
-        .await;
-        Ok(())
+        self.admin().save_schedule(name, b, create).await?;
+        self.note_pushed().await
     }
 
     pub async fn delete_schedule(&self, name: &str) -> anyhow::Result<()> {
         let _g = self.edit.lock().await;
-        if !schedule::load_schedules(&self.store)
-            .await
-            .map_err(Self::e)?
-            .iter()
-            .any(|s| s.name == name)
-        {
-            anyhow::bail!("Schedule {name} not found");
-        }
-        self.snapshot(format!("delete schedule {name}")).await?;
-        schedule::delete_schedule(&self.store, name)
-            .await
-            .map_err(Self::e)?;
-        self.audit("delete", "schedule", name, serde_json::Value::Null)
-            .await;
-        Ok(())
+        self.admin().delete_schedule(name).await
     }
 
     /// Re-apply the firewall if a scheduled rule became active/inactive
@@ -576,34 +389,9 @@ impl FirewallManager {
     // ---------------------------------------------------------------
     // interface groups
     // ---------------------------------------------------------------
-
-    fn group_err(e: patronus_core::Error) -> anyhow::Error {
-        match e {
-            patronus_core::Error::Config(m) => anyhow::anyhow!("{m}"),
-            e => anyhow::anyhow!("{e}"),
-        }
-    }
-
     /// Every group with the devices its members resolve to now and the rules that use it.
     pub async fn list_groups(&self) -> anyhow::Result<Vec<serde_json::Value>> {
-        use patronus_firewall::ifgroups as g;
-        let groups = g::load(&self.store).await.map_err(Self::e)?;
-        let mut roles = g::Roles::new();
-        for (name, role) in self.store.interface_roles().await.map_err(Self::e)? {
-            roles.entry(role).or_default().push(name);
-        }
-        let mut out = Vec::new();
-        for x in &groups {
-            out.push(serde_json::json!({
-                "name": x.name,
-                "description": x.description,
-                "members": x.members,
-                "token": format!("{}{}", g::GROUP_PREFIX, x.name),
-                "devices": g::group_devices(&groups, &x.name, &roles),
-                "used_by": g::users(&self.store, &x.name).await.map_err(Self::e)?,
-            }));
-        }
-        Ok(out)
+        self.admin().list_groups().await
     }
 
     /// Create (`create`) or replace a group, then re-apply the firewall (a membership change
@@ -615,71 +403,18 @@ impl FirewallManager {
         members: Vec<String>,
         create: bool,
     ) -> anyhow::Result<()> {
-        use patronus_firewall::ifgroups as g;
-        let grp = g::validate(&g::InterfaceGroup {
-            name: name.to_string(),
-            description,
-            members,
-        })
-        .map_err(Self::group_err)?;
         let _g = self.edit.lock().await;
-        let old = g::get(&self.store, &grp.name).await.map_err(Self::e)?;
-        match (&old, create) {
-            (Some(_), true) => anyhow::bail!(
-                "Invalid request: interface group {} already exists",
-                grp.name
-            ),
-            (None, false) => anyhow::bail!("Interface group {} not found", grp.name),
-            _ => {}
-        }
-        self.snapshot(format!("save interface group {}", grp.name))
+        self.admin()
+            .save_group(name, description, members, create)
             .await?;
-        g::save(&self.store, &grp).await.map_err(Self::e)?;
-        if let Err(e) = self.push().await {
-            match &old {
-                Some(o) => {
-                    let _ = g::save(&self.store, o).await;
-                }
-                None => {
-                    let _ = g::delete(&self.store, &grp.name).await;
-                }
-            }
-            return Err(e);
-        }
-        self.audit(
-            if create { "create" } else { "update" },
-            "interface_group",
-            &grp.name,
-            serde_json::to_value(&grp).unwrap_or_default(),
-        )
-        .await;
-        Ok(())
+        self.note_pushed().await
     }
 
     /// Delete a group; refused while a rule uses it.
     pub async fn delete_group(&self, name: &str) -> anyhow::Result<()> {
-        use patronus_firewall::ifgroups as g;
         let _g = self.edit.lock().await;
-        let Some(old) = g::get(&self.store, name).await.map_err(Self::e)? else {
-            anyhow::bail!("Interface group {name} not found");
-        };
-        let users = g::users(&self.store, name).await.map_err(Self::e)?;
-        if !users.is_empty() {
-            anyhow::bail!(
-                "Invalid request: interface group {name} is used by {}; remove it from those first",
-                users.join(", ")
-            );
-        }
-        self.snapshot(format!("delete interface group {name}"))
-            .await?;
-        g::delete(&self.store, name).await.map_err(Self::e)?;
-        if let Err(e) = self.push().await {
-            let _ = g::save(&self.store, &old).await;
-            return Err(e);
-        }
-        self.audit("delete", "interface_group", name, serde_json::Value::Null)
-            .await;
-        Ok(())
+        self.admin().delete_group(name).await?;
+        self.note_pushed().await
     }
 
     // ---------------------------------------------------------------

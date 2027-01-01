@@ -29,6 +29,10 @@ pub async fn handle_firewall_command(
         }
         FirewallCommands::Rule { action } => super::fwrules::rule(action, db).await,
         FirewallCommands::Nat { action } => super::fwrules::nat(action, db).await,
+        FirewallCommands::Alias { action } => super::fwlists::alias(action, db).await,
+        FirewallCommands::Schedule { action } => super::fwlists::schedule(action, db).await,
+        FirewallCommands::Group { action } => super::fwlists::group(action, db).await,
+        FirewallCommands::MgmtOnly { action } => super::fwlists::mgmt_only(action, db).await,
         FirewallCommands::Flush => {
             let was_loaded = patronus_firewall::FirewallApplier::ruleset_loaded();
             apply::flush_firewall().await?;

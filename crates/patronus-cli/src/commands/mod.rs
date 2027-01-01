@@ -24,6 +24,7 @@ pub mod doctor;
 pub mod edge;
 pub mod firewall;
 pub mod firstboot;
+pub mod fwlists;
 pub mod fwrules;
 pub mod generations;
 #[cfg(feature = "gitops")]

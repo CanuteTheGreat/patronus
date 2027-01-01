@@ -1,8 +1,7 @@
 feature = "put-api-firewall-aliases-by"
-text = ""
+text = "Change a list"
 api = ["PUT /api/firewall/aliases/:name"]
 page = ["templates/firewall.html"]
-command = []
+command = ["firewall alias edit"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

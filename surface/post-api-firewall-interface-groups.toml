@@ -1,8 +1,7 @@
 feature = "post-api-firewall-interface-groups"
-text = ""
+text = "Add a group of network ports"
 api = ["POST /api/firewall/interface-groups"]
 page = ["ui2/js/fw-settings.js"]
-command = []
+command = ["firewall group add"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

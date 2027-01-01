@@ -27,38 +27,7 @@ fn status_for_apply_error(e: &anyhow::Error) -> StatusCode {
 
 pub use patronus_firewall::rule_admin::{FirewallRule, NatRule};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AliasBody {
-    /// Required on create (the path names it on update).
-    #[serde(default)]
-    pub name: Option<String>,
-    /// `host` or `port`.
-    #[serde(rename = "type", alias = "alias_type")]
-    pub alias_type: String,
-    /// Entries; each string may hold several separated by commas,
-    /// spaces or newlines.
-    #[serde(default)]
-    pub entries: Vec<String>,
-    #[serde(default)]
-    pub description: Option<String>,
-    /// URL table / GeoIP / threat-feed source (type `geoip`, `urltable`
-    /// and `urltable_ports` fill it from `entries` when omitted).
-    #[serde(default)]
-    pub source: Option<patronus_firewall::aliases::AliasSource>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ScheduleBody {
-    /// `mon`..`sun` (each string may hold a comma list).
-    #[serde(default)]
-    pub days: Vec<String>,
-    /// HH:MM
-    pub start: String,
-    /// HH:MM (end <= start wraps past midnight)
-    pub end: String,
-    #[serde(default)]
-    pub description: Option<String>,
-}
+pub use patronus_firewall::list_admin::{AliasBody, ScheduleBody};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NamedScheduleBody {
