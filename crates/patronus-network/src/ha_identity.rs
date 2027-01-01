@@ -1665,7 +1665,7 @@ mod tests {
         std::fs::write(
             &ct,
             format!(
-                "#!/bin/sh\ncase \"$3$4\" in\n  -snetwork) c=$(cat {d}/recv 2>/dev/null || echo 0); echo \"  $c Pckts recv\";;\n  -n) echo $(( $(cat {d}/recv 2>/dev/null || echo 0) + 5 )) > {d}/recv; echo n >> {l};;\n  -F) echo \"F loose=$(cat {lo})\" >> {l};;\n  -c) echo \"c loose=$(cat {lo})\" >> {l}; echo \"ready-at-commit=$(cat {d}/gate/awake 2>/dev/null)\" >> {l};;\n  *) echo \"$3$4\" >> {l};;\nesac\n",
+                "#!/bin/sh\ncase \"$3$4\" in\n  -snetwork) c=$(cat {d}/recv 2>/dev/null || echo 0); echo \"  $c Pckts recv\";;\n  -n) echo $(( $(cat {d}/recv 2>/dev/null || echo 0) + 5 )) > {d}/recv; echo n >> {l}; [ -e {d}/gate/resyncing ] && echo marker-at-ask >> {l};;\n  -F) echo \"F loose=$(cat {lo})\" >> {l};;\n  -c) echo \"c loose=$(cat {lo})\" >> {l}; echo \"ready-at-commit=$(cat {d}/gate/awake 2>/dev/null)\" >> {l};;\n  *) echo \"$3$4\" >> {l};;\nesac\n",
                 d = dir.display(),
                 l = log.display(),
                 lo = loose.display()
@@ -1712,6 +1712,10 @@ mod tests {
             "commit right after the flush: {calls}"
         );
         assert_eq!(after.trim(), "1", "loose mode restored");
+        assert!(
+            l.contains(&"marker-at-ask"),
+            "a resync that runs says so (the file `resyncing`): {calls}"
+        );
         assert!(
             l.contains(&"ready-at-commit=unconfirmed 1 gate peer"),
             "the gate is told nothing before the commit: {calls}"

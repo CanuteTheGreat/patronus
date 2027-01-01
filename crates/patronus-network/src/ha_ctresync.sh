@@ -3,7 +3,7 @@ CTC=${PATRONUS_HA_CONNTRACKD_CONF:-/etc/conntrackd/conntrackd.conf}
 GATEC=${PATRONUS_HA_GATE_CTL:-@GATE_CTL@}
 ctrecv() { $CTB -C $CTC -s network 2>/dev/null | sed -n 's/.*[^0-9]\([0-9][0-9]*\) Pckts recv.*/\1/p' | head -1; }
 ctext() { $CTB -C $CTC -s cache 2>/dev/null | awk '/^cache:external/{e=1;next} /^cache:/{e=0} e && /creation OK/{gsub("/"," ");c=$(NF-1)} e && /update OK/{gsub("/"," ");u=$(NF-1)} END{print c+u}'; }
-ctready() { [ -d "$GATEC" ] && printf 'confirmed %s\n' $(( $(date +%s%N) / 1000000 )) > "$GATEC/awake.tmp" 2>/dev/null && mv "$GATEC/awake.tmp" "$GATEC/awake" 2>/dev/null; return 0; }
+ctready() { rm -f "$GATEC/resyncing" 2>/dev/null; [ -d "$GATEC" ] && printf 'confirmed %s\n' $(( $(date +%s%N) / 1000000 )) > "$GATEC/awake.tmp" 2>/dev/null && mv "$GATEC/awake.tmp" "$GATEC/awake" 2>/dev/null; return 0; }
 ctlog() { printf '%s %s conntrack resync %s\n' "$(date +%s.%N)" "$1" "$2" >> /run/patronus/ha-ct-resync.log 2>/dev/null; }
 # ctresync LABEL POLLS QUIET
 #   Ask the peer for its table (the old table keeps forwarding meanwhile), wait for the whole bulk, then drop our table and commit the peer's,
@@ -12,6 +12,7 @@ ctlog() { printf '%s %s conntrack resync %s\n' "$(date +%s.%N)" "$1" "$2" >> /ru
 #   without that number it takes QUIET polls without a new packet. A bounded wait: no answer or an incomplete bulk keeps the table.
 ctresync() {
   [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null || { ctready; return 0; }
+  [ -d "$GATEC" ] && : > "$GATEC/resyncing" 2>/dev/null
   CT0=$(ctrecv); PEERN=; X0=
   if [ "$1" = rxlower ]; then PEERN=$(cut -d' ' -f1 "$GATEC/peer-ctn" 2>/dev/null); X0=$(ctext); fi
   $CTB -C $CTC -n >/dev/null 2>&1
