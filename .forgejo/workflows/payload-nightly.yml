@@ -3,7 +3,8 @@ name: Payload nightly (updates for installed systems)
 # Ron 2026-12-07: "all Gentoo based projects must update via normal emerge, never need a new image". The product net-firewall/patronus is an
 # ordinary ebuild; this workflow publishes what that ebuild installs for UPDATES of installed systems (images are only for fresh installs):
 #   1. gate: nothing is built unless main changed the shipped product since the last published version (ci/payload-publish.sh gate)
-#   2. build the payload natively per architecture with the image's own application stage (Dockerfile.app: the same binaries/files as the ISO)
+#   2. build the payload natively per architecture with the image's own application stage (Dockerfile.app: the same binaries/files as the ISO);
+#      an architecture whose payload of this very commit is already staged on the release (an earlier run built it and failed before publishing) is NOT built again
 #   3. publish: immutable release assets patronus-payload-<ver>_p<stamp>-<arch>.tar.zst on the `daily` release + the matching
 #      net-firewall/patronus-<ver>_p<stamp>.ebuild and Manifest in the patronus-overlay repository (fast-forward only). The binhost then
 #      builds the signed binary package from that overlay, so an installed system updates with `emerge --sync && emerge -avuUND @world`.
@@ -35,6 +36,8 @@ jobs:
     outputs:
       go: ${{ steps.g.outputs.go }}
       sha: ${{ steps.g.outputs.sha }}
+      built_x86_64: ${{ steps.s.outputs.built_x86_64 }}
+      built_aarch64: ${{ steps.s.outputs.built_aarch64 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,13 +47,14 @@ jobs:
         run: |
           set -eu
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"   # every job of this run builds/publishes THIS commit, whatever lands meanwhile
-          if [ "${{ github.event.inputs.force }}" = yes ]; then echo "go=yes" >> "$GITHUB_OUTPUT"; echo "forced"; exit 0; fi
-          bash ci/payload-publish.sh gate
+          if [ "${{ github.event.inputs.force }}" = yes ]; then echo "go=yes" >> "$GITHUB_OUTPUT"; echo "forced"; else bash ci/payload-publish.sh gate; fi
+      - id: s
+        run: bash ci/payload-publish.sh staged   # which architectures are already built for this commit (a failed publish must not cost a second build)
 
   build-x86_64:
     name: Payload x86_64
     needs: [gate]
-    if: ${{ needs.gate.outputs.go == 'yes' }}
+    if: ${{ needs.gate.outputs.go == 'yes' && needs.gate.outputs.built_x86_64 != 'yes' }}
     runs-on: [linux-cross-x86_64, image-build-x86_64]   # Native release build, independent of scheduled tests.
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 300
@@ -77,7 +81,7 @@ jobs:
   build-aarch64:
     name: Payload aarch64
     needs: [gate]
-    if: ${{ needs.gate.outputs.go == 'yes' }}
+    if: ${{ needs.gate.outputs.go == 'yes' && needs.gate.outputs.built_aarch64 != 'yes' }}
     runs-on: nightly-arm64
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 600
@@ -104,6 +108,7 @@ jobs:
   publish:
     name: Publish payload + overlay version
     needs: [gate, build-x86_64, build-aarch64]
+    if: ${{ !cancelled() && needs.gate.outputs.go == 'yes' && (needs.build-x86_64.result == 'success' || needs.build-x86_64.result == 'skipped') && (needs.build-aarch64.result == 'success' || needs.build-aarch64.result == 'skipped') }}
     runs-on: arm64-light
     container: catthehacker/ubuntu:act-latest
     timeout-minutes: 170  # was 60: no fixed clock short of the runner's limit; a stalled job is ended by the stall guard
@@ -120,7 +125,10 @@ jobs:
         env:
           GH_RELEASE_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
           OVERLAY_DEPLOY_KEY: ${{ secrets.OVERLAY_DEPLOY_KEY }}
-        run: bash ci/payload-publish.sh publish /tmp/payload-work
+        run: |
+          set -eu
+          command -v zstd >/dev/null || { apt-get update -qq && apt-get install -y -qq zstd; }   # the staged payload is tested before it is published
+          bash ci/payload-publish.sh publish /tmp/payload-work
       - name: Job stall guard report
         if: always()
         run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report

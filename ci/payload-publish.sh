@@ -3,6 +3,9 @@
 # emerge, never need a new image").
 #
 #   payload-publish.sh gate                   print go=yes|no: did main change the shipped product since the last published version?
+#   payload-publish.sh staged                 print/output built_x86_64=yes|no and built_aarch64=yes|no: the staged payload of THIS commit is already on the release `daily`
+#                                             (an earlier run built it and then failed before publishing): the workflow does not build that architecture again
+#   payload-publish.sh check-staged <file>    a staged payload that Portage could use: zstd-clean and holding ./bin/patronus-cli (publish refuses, and removes, a damaged one)
 #   payload-publish.sh build <arch> <outdir>  build the payload with the image's own application stage (gentoo/live-iso/project/Dockerfile.app),
 #                                             write <outdir>/patronus-payload-src-<sha12>-<arch>.tar.zst (arch = x86_64|aarch64) and stage it on
 #                                             the GitHub release `daily` (the hand-over between the two arch runners)
@@ -57,7 +60,30 @@ gh_upload() { # file name   (retries; removes a partial asset between attempts)
   return 1
 }
 
+staged_ok() { # <file>: a whole payload tarball (zstd test + the CLI inside; the list goes through a variable: `| grep -q` under pipefail reports a closed pipe as a failure)
+  local lst
+  [ -s "$1" ] && zstd -tq "$1" 2>/dev/null && lst=$(zstd -dc "$1" | tar -t) && grep -qx './bin/patronus-cli' <<<"$lst"
+}
+
 case "${1:-}" in
+check-staged)
+  staged_ok "${2:?file}" && echo "ok" || { echo "damaged or incomplete payload ${2}"; exit 1; }
+  ;;
+
+staged)
+  # anonymous listing of the public release: one request per run (the anonymous GitHub API allows 60 an hour per address)
+  s12=$(git rev-parse --short=12 HEAD)
+  assets=$(curl -fsS --retry 3 --max-time 60 -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GH_REPO/releases/tags/$RELTAG" 2>/dev/null \
+    | python3 -I -c 'import json,sys;print(json.dumps(json.load(sys.stdin)["assets"]))' 2>/dev/null) || assets="[]"
+  for arch in x86_64 aarch64; do
+    have=$(S12=$s12 ARCH=$arch python3 -I -c 'import json,os,sys
+n="patronus-payload-src-%s-%s.tar.zst" % (os.environ["S12"], os.environ["ARCH"])
+print("yes" if any(a.get("name")==n and a.get("state","uploaded")=="uploaded" and a.get("size",1)>0 for a in json.load(sys.stdin)) else "no")' <<<"$assets" 2>/dev/null) || have=no
+    echo "staged payload of $s12 for $arch: $have$([ "$have" = yes ] && echo ' (not built again)')"
+    [ -z "${GITHUB_OUTPUT:-}" ] || echo "built_$arch=$have" >> "$GITHUB_OUTPUT"
+  done
+  ;;
+
 gate)
   # the newest published version records the source commit it was built from ("# payload-src: <sha>"); read anonymously (public mirror)
   OV_URI=${GATE_OV_URI:-https://github.com/CanuteTheGreat/patronus-overlay.git}
@@ -112,6 +138,8 @@ publish)
         || { echo "no staged payload $staged (did the $arch build job upload it?)"; exit 1; }
     fi
     [ -s "$f" ] || { echo "empty $f"; exit 1; }
+    # a damaged staged file must not be reused by every later run: remove it, the next run builds it again
+    staged_ok "$f" || { echo "the staged payload $staged is damaged or incomplete: removed from the release, the next run builds it again"; gh_delete_named "$staged"; exit 1; }
     final=patronus-payload-$PV-$arch.tar.zst
     gh_upload "$f" "$final" || { echo "upload of $final failed"; exit 1; }
     python3 -I - "$f" "$final" >> "$man" <<'PY'

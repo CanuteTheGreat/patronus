@@ -72,6 +72,8 @@ jobs:
           python3 ci/check-artifact-retention.py
       # the package refuses (and says the three supported steps) when it would be merged over a running old v1 HA pair (pkg_pretend, ci/test-ha-v1-stop.sh)
       - run: bash ci/test-ha-v1-stop.sh
+      # the payload workflow does not build a commit twice: staged payloads are reused, a damaged one is never reused (ci/test-payload-publish.py)
+      - run: python3 ci/test-payload-publish.py
       - name: CHANGELOG.md matches the release tags (ci/changelog.py; releases are cut with ci/release.sh)
         run: python3 ci/changelog.py --check
       - if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/'))
