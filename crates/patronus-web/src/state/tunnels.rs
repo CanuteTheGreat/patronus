@@ -186,6 +186,21 @@ impl TunnelsManager {
         F: FnOnce(Arc<ConfigStore>) -> Fut,
         Fut: std::future::Future<Output = patronus_core::Result<T>>,
     {
+        self.change_as("web", k, what, f).await
+    }
+
+    /// [`change`](Self::change) recorded for `actor` (the command line says `cli`).
+    pub async fn change_as<F, Fut, T>(
+        &self,
+        actor: &str,
+        k: Kind,
+        what: &str,
+        f: F,
+    ) -> anyhow::Result<T>
+    where
+        F: FnOnce(Arc<ConfigStore>) -> Fut,
+        Fut: std::future::Future<Output = patronus_core::Result<T>>,
+    {
         let applier = self.applier(k)?.clone();
         if k == Kind::Ipsec {
             if let Some(why) = self.ipsec_unavailable() {
@@ -197,7 +212,7 @@ impl TunnelsManager {
             &self.store,
             applier.as_ref(),
             self.firewall.as_ref(),
-            "web",
+            actor,
             what,
             f,
         )

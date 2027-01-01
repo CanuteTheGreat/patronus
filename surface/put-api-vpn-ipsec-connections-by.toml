@@ -1,8 +1,7 @@
 feature = "put-api-vpn-ipsec-connections-by"
-text = ""
+text = "Change an IPsec tunnel"
 api = ["PUT /api/vpn/ipsec/connections/:id"]
 page = ["templates/vpn.html", "ui2/js/vpn-sites.js"]
-command = []
+command = ["ipsec connection edit"]
 privilege = "vpn"
-status = "page-only"
-priority = "P2"
+status = "both"

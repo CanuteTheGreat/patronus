@@ -1,8 +1,7 @@
 feature = "post-api-vpn-ipsec-connections"
-text = ""
+text = "Add an IPsec tunnel to another site"
 api = ["POST /api/vpn/ipsec/connections"]
 page = ["templates/vpn.html", "ui2/js/vpn-sites.js"]
-command = []
+command = ["ipsec connection add"]
 privilege = "vpn"
-status = "page-only"
-priority = "P2"
+status = "both"

@@ -28,6 +28,7 @@ Firewall:
 
 VPN:
   edge            Join an SD-WAN overlay as an edge router
+  ipsec           Set up IPsec tunnels and remote access
   relay           Reach this router through a relay host (no public IP)
   vpn             Set up VPN tunnels and their peers
 
@@ -4373,6 +4374,783 @@ Usage: patronus vpn help wireguard config show
 Show the help of a command
 
 Usage: patronus vpn help help
+
+=== patronus ipsec hidden=false aliases=[]
+Set up IPsec tunnels and remote access
+
+IPsec: tunnels to other sites and remote access for phones and laptops
+
+Usage: patronus ipsec [OPTIONS] <COMMAND>
+
+Commands:
+  connection   List, add, change and delete IPsec tunnels
+  roadwarrior  Remote access for phones and laptops
+  help         Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec connection list
+
+=== patronus ipsec connection hidden=false aliases=[]
+List, add, change and delete IPsec tunnels
+
+IPsec tunnels to other sites: list, add, change, delete
+
+Usage: patronus ipsec connection [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the IPsec tunnels
+  add     Add an IPsec tunnel to another site
+  edit    Change an IPsec tunnel
+  delete  Delete an IPsec tunnel
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec connection list
+
+=== patronus ipsec connection list hidden=false aliases=[]
+List the IPsec tunnels
+
+Usage: patronus ipsec connection list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec connection list
+
+=== patronus ipsec connection add hidden=false aliases=[]
+Add an IPsec tunnel to another site
+
+Usage: patronus ipsec connection add [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the tunnel
+
+Options:
+      --remote <REMOTE>
+          Address of the other site
+
+      --local <LOCAL>
+          Address of this router for the tunnel (default: chosen by the system)
+
+      --local-id <LOCAL_ID>
+          How this router names itself to the other site
+
+      --remote-id <REMOTE_ID>
+          How the other site names itself
+
+      --psk-file <FILE>
+          Read the shared key from the first line of this file (new tunnel
+          without one: a key is made and shown once)
+
+      --local-ts <LOCAL_TS>
+          Networks on this side, comma separated
+
+      --remote-ts <REMOTE_TS>
+          Networks on the other side, comma separated
+
+      --ike <IKE>
+          Encryption for the key exchange (default: strong suites)
+
+      --esp <ESP>
+          Encryption for the traffic (default: strong suites)
+
+      --start-action <START_ACTION>
+          start, trap or none
+
+      --dpd-delay <DPD_DELAY>
+          Seconds between liveness checks
+
+      --description <DESCRIPTION>
+          What the tunnel is for
+
+      --disabled
+          Add it switched off
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec connection add branch --remote 203.0.113.9 --local-ts
+  192.168.1.0/24 --remote-ts 10.5.0.0/16
+
+=== patronus ipsec connection edit hidden=false aliases=[]
+Change an IPsec tunnel
+
+Change an IPsec tunnel (only what you give)
+
+Usage: patronus ipsec connection edit [OPTIONS] <TUNNEL>
+
+Arguments:
+  <TUNNEL>
+          Name or number, as `ipsec connection list` shows it
+
+Options:
+      --name <NAME>
+          New name
+
+      --remote <REMOTE>
+          Address of the other site
+
+      --local <LOCAL>
+          Address of this router for the tunnel (default: chosen by the system)
+
+      --local-id <LOCAL_ID>
+          How this router names itself to the other site
+
+      --remote-id <REMOTE_ID>
+          How the other site names itself
+
+      --psk-file <FILE>
+          Read the shared key from the first line of this file (new tunnel
+          without one: a key is made and shown once)
+
+      --local-ts <LOCAL_TS>
+          Networks on this side, comma separated
+
+      --remote-ts <REMOTE_TS>
+          Networks on the other side, comma separated
+
+      --ike <IKE>
+          Encryption for the key exchange (default: strong suites)
+
+      --esp <ESP>
+          Encryption for the traffic (default: strong suites)
+
+      --start-action <START_ACTION>
+          start, trap or none
+
+      --dpd-delay <DPD_DELAY>
+          Seconds between liveness checks
+
+      --description <DESCRIPTION>
+          What the tunnel is for
+
+      --enable
+          Switch it on
+
+      --disable
+          Switch it off
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec connection edit branch --remote 203.0.113.10
+  patronus ipsec connection edit branch --disable
+
+=== patronus ipsec connection delete hidden=false aliases=[]
+Delete an IPsec tunnel
+
+Usage: patronus ipsec connection delete [OPTIONS] <TUNNEL>
+
+Arguments:
+  <TUNNEL>
+          Name or number, as `ipsec connection list` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec connection delete branch
+
+=== patronus ipsec connection help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ipsec connection help [COMMAND]
+
+Commands:
+  list    List the IPsec tunnels
+  add     Add an IPsec tunnel to another site
+  edit    Change an IPsec tunnel
+  delete  Delete an IPsec tunnel
+  help    Show the help of a command
+
+=== patronus ipsec connection help list hidden=false aliases=[]
+List the IPsec tunnels
+
+Usage: patronus ipsec connection help list
+
+=== patronus ipsec connection help add hidden=false aliases=[]
+Add an IPsec tunnel to another site
+
+Usage: patronus ipsec connection help add
+
+=== patronus ipsec connection help edit hidden=false aliases=[]
+Change an IPsec tunnel
+
+Usage: patronus ipsec connection help edit
+
+=== patronus ipsec connection help delete hidden=false aliases=[]
+Delete an IPsec tunnel
+
+Usage: patronus ipsec connection help delete
+
+=== patronus ipsec connection help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ipsec connection help help
+
+=== patronus ipsec roadwarrior hidden=false aliases=[]
+Remote access for phones and laptops
+
+Remote access (IKEv2) for phones and laptops: profiles, users, setup files
+
+Usage: patronus ipsec roadwarrior [OPTIONS] <COMMAND>
+
+Commands:
+  list     List the profiles with their users
+  ca       Show the certificate authority of remote access
+  export   Write the setup file of a user
+  profile  Add and delete remote access profiles
+  user     Add and delete remote access users
+  help     Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec roadwarrior list
+
+=== patronus ipsec roadwarrior list hidden=false aliases=[]
+List the profiles with their users
+
+Usage: patronus ipsec roadwarrior list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec roadwarrior list
+
+=== patronus ipsec roadwarrior ca hidden=false aliases=[]
+Show the certificate authority of remote access
+
+Show the certificate authority of remote access (PEM)
+
+Usage: patronus ipsec roadwarrior ca [OPTIONS]
+
+Options:
+      --out <FILE>
+          Write it to this file instead of the screen
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec roadwarrior ca --out ipsec-ca.pem
+
+=== patronus ipsec roadwarrior export hidden=false aliases=[]
+Write the setup file of a user
+
+Write the setup file of a user for a phone or laptop
+
+Usage: patronus ipsec roadwarrior export [OPTIONS] <USER> <FORMAT>
+
+Arguments:
+  <USER>
+          Number of the user, as `ipsec roadwarrior list` shows it
+
+  <FORMAT>
+          mobileconfig (iPhone, Mac), sswan (Android), ps1 (Windows) or p12
+          (certificate)
+          
+          [possible values: mobileconfig, sswan, ps1, p12]
+
+Options:
+      --out <FILE>
+          Where to write it (default: the file's own name in this folder)
+
+      --password-file <FILE>
+          Certificate profiles: read the password of the bundle (8+ characters)
+          from this file
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec roadwarrior export 1 mobileconfig --out alice.mobileconfig
+
+=== patronus ipsec roadwarrior profile hidden=false aliases=[]
+Add and delete remote access profiles
+
+Usage: patronus ipsec roadwarrior profile [OPTIONS] <COMMAND>
+
+Commands:
+  add     Add a remote access profile
+  delete  Delete a profile with its users
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec roadwarrior profile add staff --server-id vpn.example.net
+  --pool 10.20.0.0/24
+
+=== patronus ipsec roadwarrior profile add hidden=false aliases=[]
+Add a remote access profile
+
+Add a remote access profile (the authority and server certificate are made)
+
+Usage: patronus ipsec roadwarrior profile add [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the profile
+
+Options:
+      --auth <AUTH>
+          eap (user and password) or cert (a certificate each)
+
+      --server-id <SERVER_ID>
+          Address or name the clients connect to
+
+      --local-address <LOCAL_ADDRESS>
+          Address of this router on the listening side
+
+      --pool <POOL>
+          Addresses handed to clients, e.g. 10.20.0.0/24
+
+      --dns <DNS>
+          DNS servers handed to clients, comma separated
+
+      --local-ts <LOCAL_TS>
+          Networks clients may reach, comma separated
+
+      --ike <IKE>
+          Encryption for the key exchange
+
+      --esp <ESP>
+          Encryption for the traffic
+
+      --description <DESCRIPTION>
+          What the profile is for
+
+      --disabled
+          Add it switched off
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec roadwarrior profile add staff --server-id vpn.example.net
+  --pool 10.20.0.0/24
+
+=== patronus ipsec roadwarrior profile delete hidden=false aliases=[]
+Delete a profile with its users
+
+Usage: patronus ipsec roadwarrior profile delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Number, as `ipsec roadwarrior list` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec roadwarrior profile delete 1
+
+=== patronus ipsec roadwarrior profile help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ipsec roadwarrior profile help [COMMAND]
+
+Commands:
+  add     Add a remote access profile
+  delete  Delete a profile with its users
+  help    Show the help of a command
+
+=== patronus ipsec roadwarrior profile help add hidden=false aliases=[]
+Add a remote access profile
+
+Usage: patronus ipsec roadwarrior profile help add
+
+=== patronus ipsec roadwarrior profile help delete hidden=false aliases=[]
+Delete a profile with its users
+
+Usage: patronus ipsec roadwarrior profile help delete
+
+=== patronus ipsec roadwarrior profile help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ipsec roadwarrior profile help help
+
+=== patronus ipsec roadwarrior user hidden=false aliases=[]
+Add and delete remote access users
+
+Usage: patronus ipsec roadwarrior user [OPTIONS] <COMMAND>
+
+Commands:
+  add     Add a user to a profile
+  delete  Delete a remote access user
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec roadwarrior user add 1 alice
+
+=== patronus ipsec roadwarrior user add hidden=false aliases=[]
+Add a user to a profile
+
+Add a user to a profile (a password is made and shown once, or a certificate
+issued)
+
+Usage: patronus ipsec roadwarrior user add [OPTIONS] <PROFILE> <USERNAME>
+
+Arguments:
+  <PROFILE>
+          Number of the profile, as `ipsec roadwarrior list` shows it
+
+  <USERNAME>
+          Name of the user
+
+Options:
+      --password-file <FILE>
+          Read the password from the first line of this file
+
+      --description <DESCRIPTION>
+          What the user is for
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec roadwarrior user add 1 alice
+
+=== patronus ipsec roadwarrior user delete hidden=false aliases=[]
+Delete a remote access user
+
+Usage: patronus ipsec roadwarrior user delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Number of the user, as `ipsec roadwarrior list` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ipsec roadwarrior user delete 1
+
+=== patronus ipsec roadwarrior user help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ipsec roadwarrior user help [COMMAND]
+
+Commands:
+  add     Add a user to a profile
+  delete  Delete a remote access user
+  help    Show the help of a command
+
+=== patronus ipsec roadwarrior user help add hidden=false aliases=[]
+Add a user to a profile
+
+Usage: patronus ipsec roadwarrior user help add
+
+=== patronus ipsec roadwarrior user help delete hidden=false aliases=[]
+Delete a remote access user
+
+Usage: patronus ipsec roadwarrior user help delete
+
+=== patronus ipsec roadwarrior user help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ipsec roadwarrior user help help
+
+=== patronus ipsec roadwarrior help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ipsec roadwarrior help [COMMAND]
+
+Commands:
+  list     List the profiles with their users
+  ca       Show the certificate authority of remote access
+  export   Write the setup file of a user
+  profile  Add and delete remote access profiles
+  user     Add and delete remote access users
+  help     Show the help of a command
+
+=== patronus ipsec roadwarrior help list hidden=false aliases=[]
+List the profiles with their users
+
+Usage: patronus ipsec roadwarrior help list
+
+=== patronus ipsec roadwarrior help ca hidden=false aliases=[]
+Show the certificate authority of remote access
+
+Usage: patronus ipsec roadwarrior help ca
+
+=== patronus ipsec roadwarrior help export hidden=false aliases=[]
+Write the setup file of a user
+
+Usage: patronus ipsec roadwarrior help export
+
+=== patronus ipsec roadwarrior help profile hidden=false aliases=[]
+Add and delete remote access profiles
+
+Usage: patronus ipsec roadwarrior help profile [COMMAND]
+
+Commands:
+  add     Add a remote access profile
+  delete  Delete a profile with its users
+
+=== patronus ipsec roadwarrior help profile add hidden=false aliases=[]
+Add a remote access profile
+
+Usage: patronus ipsec roadwarrior help profile add
+
+=== patronus ipsec roadwarrior help profile delete hidden=false aliases=[]
+Delete a profile with its users
+
+Usage: patronus ipsec roadwarrior help profile delete
+
+=== patronus ipsec roadwarrior help user hidden=false aliases=[]
+Add and delete remote access users
+
+Usage: patronus ipsec roadwarrior help user [COMMAND]
+
+Commands:
+  add     Add a user to a profile
+  delete  Delete a remote access user
+
+=== patronus ipsec roadwarrior help user add hidden=false aliases=[]
+Add a user to a profile
+
+Usage: patronus ipsec roadwarrior help user add
+
+=== patronus ipsec roadwarrior help user delete hidden=false aliases=[]
+Delete a remote access user
+
+Usage: patronus ipsec roadwarrior help user delete
+
+=== patronus ipsec roadwarrior help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ipsec roadwarrior help help
+
+=== patronus ipsec help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ipsec help [COMMAND]
+
+Commands:
+  connection   List, add, change and delete IPsec tunnels
+  roadwarrior  Remote access for phones and laptops
+  help         Show the help of a command
+
+=== patronus ipsec help connection hidden=false aliases=[]
+List, add, change and delete IPsec tunnels
+
+Usage: patronus ipsec help connection [COMMAND]
+
+Commands:
+  list    List the IPsec tunnels
+  add     Add an IPsec tunnel to another site
+  edit    Change an IPsec tunnel
+  delete  Delete an IPsec tunnel
+
+=== patronus ipsec help connection list hidden=false aliases=[]
+List the IPsec tunnels
+
+Usage: patronus ipsec help connection list
+
+=== patronus ipsec help connection add hidden=false aliases=[]
+Add an IPsec tunnel to another site
+
+Usage: patronus ipsec help connection add
+
+=== patronus ipsec help connection edit hidden=false aliases=[]
+Change an IPsec tunnel
+
+Usage: patronus ipsec help connection edit
+
+=== patronus ipsec help connection delete hidden=false aliases=[]
+Delete an IPsec tunnel
+
+Usage: patronus ipsec help connection delete
+
+=== patronus ipsec help roadwarrior hidden=false aliases=[]
+Remote access for phones and laptops
+
+Usage: patronus ipsec help roadwarrior [COMMAND]
+
+Commands:
+  list     List the profiles with their users
+  ca       Show the certificate authority of remote access
+  export   Write the setup file of a user
+  profile  Add and delete remote access profiles
+  user     Add and delete remote access users
+
+=== patronus ipsec help roadwarrior list hidden=false aliases=[]
+List the profiles with their users
+
+Usage: patronus ipsec help roadwarrior list
+
+=== patronus ipsec help roadwarrior ca hidden=false aliases=[]
+Show the certificate authority of remote access
+
+Usage: patronus ipsec help roadwarrior ca
+
+=== patronus ipsec help roadwarrior export hidden=false aliases=[]
+Write the setup file of a user
+
+Usage: patronus ipsec help roadwarrior export
+
+=== patronus ipsec help roadwarrior profile hidden=false aliases=[]
+Add and delete remote access profiles
+
+Usage: patronus ipsec help roadwarrior profile [COMMAND]
+
+Commands:
+  add     Add a remote access profile
+  delete  Delete a profile with its users
+
+=== patronus ipsec help roadwarrior profile add hidden=false aliases=[]
+Add a remote access profile
+
+Usage: patronus ipsec help roadwarrior profile add
+
+=== patronus ipsec help roadwarrior profile delete hidden=false aliases=[]
+Delete a profile with its users
+
+Usage: patronus ipsec help roadwarrior profile delete
+
+=== patronus ipsec help roadwarrior user hidden=false aliases=[]
+Add and delete remote access users
+
+Usage: patronus ipsec help roadwarrior user [COMMAND]
+
+Commands:
+  add     Add a user to a profile
+  delete  Delete a remote access user
+
+=== patronus ipsec help roadwarrior user add hidden=false aliases=[]
+Add a user to a profile
+
+Usage: patronus ipsec help roadwarrior user add
+
+=== patronus ipsec help roadwarrior user delete hidden=false aliases=[]
+Delete a remote access user
+
+Usage: patronus ipsec help roadwarrior user delete
+
+=== patronus ipsec help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ipsec help help
 
 === patronus autoupdate hidden=true aliases=[]
 Old name of `patronus update auto`
@@ -23930,6 +24708,7 @@ Commands:
   ipdb            Keep the country and ASN databases up to date
   update          Check for updates and install them
   vpn             Set up VPN tunnels and their peers
+  ipsec           Set up IPsec tunnels and remote access
   config          Back up, compare and roll back the configuration
   gitops          Apply settings that are kept in a git repository
   plugin          Make and check signed plugins
@@ -24635,6 +25414,111 @@ Commands:
 Show the client config of a WireGuard peer
 
 Usage: patronus help vpn wireguard config show
+
+=== patronus help ipsec hidden=false aliases=[]
+Set up IPsec tunnels and remote access
+
+Usage: patronus help ipsec [COMMAND]
+
+Commands:
+  connection   List, add, change and delete IPsec tunnels
+  roadwarrior  Remote access for phones and laptops
+
+=== patronus help ipsec connection hidden=false aliases=[]
+List, add, change and delete IPsec tunnels
+
+Usage: patronus help ipsec connection [COMMAND]
+
+Commands:
+  list    List the IPsec tunnels
+  add     Add an IPsec tunnel to another site
+  edit    Change an IPsec tunnel
+  delete  Delete an IPsec tunnel
+
+=== patronus help ipsec connection list hidden=false aliases=[]
+List the IPsec tunnels
+
+Usage: patronus help ipsec connection list
+
+=== patronus help ipsec connection add hidden=false aliases=[]
+Add an IPsec tunnel to another site
+
+Usage: patronus help ipsec connection add
+
+=== patronus help ipsec connection edit hidden=false aliases=[]
+Change an IPsec tunnel
+
+Usage: patronus help ipsec connection edit
+
+=== patronus help ipsec connection delete hidden=false aliases=[]
+Delete an IPsec tunnel
+
+Usage: patronus help ipsec connection delete
+
+=== patronus help ipsec roadwarrior hidden=false aliases=[]
+Remote access for phones and laptops
+
+Usage: patronus help ipsec roadwarrior [COMMAND]
+
+Commands:
+  list     List the profiles with their users
+  ca       Show the certificate authority of remote access
+  export   Write the setup file of a user
+  profile  Add and delete remote access profiles
+  user     Add and delete remote access users
+
+=== patronus help ipsec roadwarrior list hidden=false aliases=[]
+List the profiles with their users
+
+Usage: patronus help ipsec roadwarrior list
+
+=== patronus help ipsec roadwarrior ca hidden=false aliases=[]
+Show the certificate authority of remote access
+
+Usage: patronus help ipsec roadwarrior ca
+
+=== patronus help ipsec roadwarrior export hidden=false aliases=[]
+Write the setup file of a user
+
+Usage: patronus help ipsec roadwarrior export
+
+=== patronus help ipsec roadwarrior profile hidden=false aliases=[]
+Add and delete remote access profiles
+
+Usage: patronus help ipsec roadwarrior profile [COMMAND]
+
+Commands:
+  add     Add a remote access profile
+  delete  Delete a profile with its users
+
+=== patronus help ipsec roadwarrior profile add hidden=false aliases=[]
+Add a remote access profile
+
+Usage: patronus help ipsec roadwarrior profile add
+
+=== patronus help ipsec roadwarrior profile delete hidden=false aliases=[]
+Delete a profile with its users
+
+Usage: patronus help ipsec roadwarrior profile delete
+
+=== patronus help ipsec roadwarrior user hidden=false aliases=[]
+Add and delete remote access users
+
+Usage: patronus help ipsec roadwarrior user [COMMAND]
+
+Commands:
+  add     Add a user to a profile
+  delete  Delete a remote access user
+
+=== patronus help ipsec roadwarrior user add hidden=false aliases=[]
+Add a user to a profile
+
+Usage: patronus help ipsec roadwarrior user add
+
+=== patronus help ipsec roadwarrior user delete hidden=false aliases=[]
+Delete a remote access user
+
+Usage: patronus help ipsec roadwarrior user delete
 
 === patronus help autoupdate hidden=true aliases=[]
 Old name of `patronus update auto`

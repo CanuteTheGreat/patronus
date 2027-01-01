@@ -52,6 +52,8 @@ pub mod import_xml;
 pub mod init;
 pub mod interface;
 pub mod ipdb;
+#[cfg(all(feature = "vpn-ipsec", any(feature = "web", feature = "web-multicall")))]
+pub mod ipsec;
 pub mod keaddns;
 #[cfg(feature = "wifi-ap")]
 pub mod l2nudge;

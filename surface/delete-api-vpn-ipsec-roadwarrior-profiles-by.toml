@@ -1,8 +1,7 @@
 feature = "delete-api-vpn-ipsec-roadwarrior-profiles-by"
-text = ""
+text = "Delete a profile with its users"
 api = ["DELETE /api/vpn/ipsec/roadwarrior/profiles/:id"]
 page = ["ui2/js/vpn-other.js"]
-command = []
+command = ["ipsec roadwarrior profile delete"]
 privilege = "vpn"
-status = "page-only"
-priority = "P2"
+status = "both"
