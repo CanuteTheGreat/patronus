@@ -1,8 +1,7 @@
 feature = "post-api-system-backup-targets-by-run"
-text = ""
+text = "Send a backup to a remote copy now"
 api = ["POST /api/system/backup-targets/:id/run"]
 page = ["templates/system.html", "ui2/js/sys-history.js"]
-command = []
+command = ["backup target run"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

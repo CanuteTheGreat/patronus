@@ -1,8 +1,7 @@
 feature = "get-api-system-backups"
-text = ""
+text = "List the backup files"
 api = ["GET /api/system/backups"]
 page = ["templates/system.html", "ui2/js/sys-history.js"]
-command = []
+command = ["backup list"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

@@ -26,14 +26,28 @@ impl Default for MonitoringManager {
 }
 
 impl MonitoringManager {
+    /// The state without the background work: a command line call builds the page's state, and must not
+    /// start the hourly download of threat feeds (a command makes no network request of its own).
     #[cfg(not(feature = "threat-feeds"))]
-    pub fn new() -> Self {
+    pub fn idle() -> Self {
         Self {}
     }
 
     #[cfg(feature = "threat-feeds")]
+    pub fn idle() -> Self {
+        Self {
+            threat_intel_db: Arc::new(patronus_ai::ThreatIntelDB::new()),
+        }
+    }
+
+    #[cfg(not(feature = "threat-feeds"))]
     pub fn new() -> Self {
-        let threat_intel_db = Arc::new(patronus_ai::ThreatIntelDB::new());
+        Self::idle()
+    }
+
+    #[cfg(feature = "threat-feeds")]
+    pub fn new() -> Self {
+        let m = Self::idle();
 
         // Kick off the live threat feed aggregator in the background. This
         // hits real external sources (EmergingThreats compromised-ips.txt
@@ -41,14 +55,14 @@ impl MonitoringManager {
         // not configured here) on an hourly interval and populates
         // threat_intel_db with real entries.
         let feed_aggregator = Arc::new(patronus_ai::ThreatFeedAggregator::new(
-            Arc::clone(&threat_intel_db),
+            Arc::clone(&m.threat_intel_db),
             std::time::Duration::from_secs(3600),
         ));
         tokio::spawn(async move {
             feed_aggregator.start().await;
         });
 
-        Self { threat_intel_db }
+        m
     }
 
     /// CPU, memory, disk and total throughput, measured over `sample`.

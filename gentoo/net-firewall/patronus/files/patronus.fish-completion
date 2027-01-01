@@ -25,6 +25,8 @@ complete -c patronus -n '__fish_use_subcommand' -a 'host' -d 'Show or set the ho
 complete -c patronus -n '__fish_use_subcommand' -a 'device' -d 'Show and change the units lights, restart, SSH keys and address'
 complete -c patronus -n '__fish_use_subcommand' -a 'firmware' -d 'Check and install a system image, and the way back'
 complete -c patronus -n '__fish_use_subcommand' -a 'guest' -d 'Run a separate network for visitors'
+complete -c patronus -n '__fish_use_subcommand' -a 'backup' -d 'Make, list and restore backup files of the settings'
+complete -c patronus -n '__fish_use_subcommand' -a 'factory-reset' -d 'Put the router back to its first-boot settings'
 complete -c patronus -n '__fish_use_subcommand' -a 'cron' -d 'Run commands on a schedule'
 complete -c patronus -n '__fish_use_subcommand' -a 'kea-ddns' -d 'Update DNS names from Kea DHCP leases'
 complete -c patronus -n '__fish_use_subcommand' -a 'udp-relay' -d 'Relay UDP broadcasts between networks'
@@ -1269,6 +1271,68 @@ complete -c patronus -n '__fish_seen_subcommand_from guest; and __fish_seen_subc
 complete -c patronus -n '__fish_seen_subcommand_from guest; and __fish_seen_subcommand_from voucher-delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from guest; and __fish_seen_subcommand_from voucher-delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from guest; and __fish_seen_subcommand_from voucher-delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from backup' -a 'list' -d 'List the backup files'
+complete -c patronus -n '__fish_seen_subcommand_from backup' -a 'create' -d 'Make a backup file of every setting now'
+complete -c patronus -n '__fish_seen_subcommand_from backup' -a 'download' -d 'Copy a backup file out of the router'
+complete -c patronus -n '__fish_seen_subcommand_from backup' -a 'delete' -d 'Delete a backup file from this router'
+complete -c patronus -n '__fish_seen_subcommand_from backup' -a 'restore' -d 'Go back to the settings of a backup file'
+complete -c patronus -n '__fish_seen_subcommand_from backup' -a 'restore-file' -d 'Restore from a backup file you copied back'
+complete -c patronus -n '__fish_seen_subcommand_from backup' -a 'target' -d 'Show and change the remote copies'
+complete -c patronus -n '__fish_seen_subcommand_from backup' -l db
+complete -c patronus -n '__fish_seen_subcommand_from backup' -l help
+complete -c patronus -n '__fish_seen_subcommand_from backup' -s h
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from create' -l db
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from create' -l help
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from create' -s h
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from download' -l out
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from download' -l db
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from download' -l help
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from download' -s h
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from restore' -l db
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from restore' -l help
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from restore' -s h
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from restore-file' -l passphrase-file
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from restore-file' -l db
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from restore-file' -l help
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from restore-file' -s h
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target' -a 'list' -d 'List the remote copies'
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target' -a 'add' -d 'Add a remote copy on a schedule'
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target' -a 'delete' -d 'Remove a remote copy'
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target' -a 'run' -d 'Send a backup to a remote copy now'
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target' -l db
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target' -l help
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target' -s h
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from add' -l user
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from add' -l password-file
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from add' -l passphrase-file
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from add' -l every-hours
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from add' -l insecure-tls
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from run' -l db
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from run' -l help
+complete -c patronus -n '__fish_seen_subcommand_from backup; and __fish_seen_subcommand_from target; and __fish_seen_subcommand_from run' -s h
+complete -c patronus -n '__fish_seen_subcommand_from factory-reset' -l confirm
+complete -c patronus -n '__fish_seen_subcommand_from factory-reset' -l db
+complete -c patronus -n '__fish_seen_subcommand_from factory-reset' -l help
+complete -c patronus -n '__fish_seen_subcommand_from factory-reset' -s h
 complete -c patronus -n '__fish_seen_subcommand_from cron' -a 'list' -d 'List the jobs'
 complete -c patronus -n '__fish_seen_subcommand_from cron' -a 'show' -d 'Show the cron file the jobs make'
 complete -c patronus -n '__fish_seen_subcommand_from cron' -a 'status' -d 'Show whether cron runs and the file is there'

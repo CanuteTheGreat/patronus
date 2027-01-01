@@ -1,8 +1,7 @@
 feature = "delete-api-system-backups-by"
-text = ""
+text = "Delete a backup file from this router"
 api = ["DELETE /api/system/backups/:name"]
 page = ["templates/system.html", "ui2/js/sys-history.js"]
-command = []
+command = ["backup delete"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

@@ -6,6 +6,8 @@ pub mod applyd;
 #[cfg(feature = "wifi-ap")]
 pub mod apwifi;
 pub mod autoupdate;
+#[cfg(any(feature = "web", feature = "web-multicall"))]
+pub mod backup;
 pub mod bgp;
 pub mod captiveportal;
 #[cfg(feature = "certs")]
@@ -93,6 +95,8 @@ pub mod validate;
 pub mod vpn;
 pub mod web;
 pub mod web_settings;
+#[cfg(any(feature = "web", feature = "web-multicall"))]
+pub mod websys;
 #[cfg(feature = "wifi-ap")]
 pub mod wifi;
 pub mod ztp;

@@ -1,8 +1,7 @@
 feature = "get-api-system-backups-by"
-text = ""
+text = "Copy a backup file out of the router"
 api = ["GET /api/system/backups/:name"]
 page = ["templates/system.html", "ui2/js/sys-history.js"]
-command = []
+command = ["backup download"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

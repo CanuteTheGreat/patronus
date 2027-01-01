@@ -1,8 +1,7 @@
 feature = "post-api-system-factory-reset"
-text = ""
+text = "Put the router back to its first-boot settings"
 api = ["POST /api/system/factory-reset"]
 page = ["templates/system.html", "ui2/js/sys-power.js"]
-command = []
+command = ["factory-reset"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

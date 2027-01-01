@@ -87,6 +87,17 @@ device ssh-key list	read
 device address set	change
 device address confirm	change
 device address show	read
+backup list	read
+backup create	change
+backup download	change
+backup delete	change
+backup restore	change
+backup restore-file	change
+backup target list	read
+backup target add	change
+backup target delete	change
+backup target run	change
+factory-reset	change
 firmware status	read
 firmware upload	change
 firmware install	change
