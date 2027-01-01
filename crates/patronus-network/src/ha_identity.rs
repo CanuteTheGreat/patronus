@@ -348,10 +348,15 @@ pub fn parse_conf(text: &str) -> Option<(String, u8)> {
 
 /// How long a member that takes the role waits for the peer's table after its bulk request: this many polls of 50 ms (400 ms), or less
 /// as soon as the peer's datagrams have arrived and stopped.
+/// The shell function `ctresync` of the notify script (see the comments in the file).
+const CTRESYNC_SH: &str = include_str!("ha_ctresync.sh");
 pub const CT_RESYNC_POLLS: u32 = 8;
 /// A thawed owner (`rxlower`) waits much longer for the answer of the live peer (bench: the answer of a conntrackd that had just
 /// been frozen for 90 s came after the 0.4 s of a takeover, the old cache was committed and the flows of the peer were lost).
 pub const CT_RESYNC_POLLS_THAW: u32 = 60;
+/// ... and takes the bulk as complete only after this many polls (50 ms each) without a new packet (bench, rebased build run 11: a stop after
+/// one quiet poll committed 4 packets of a bulk that brings 60 to 360).
+pub const CT_RESYNC_QUIET_THAW: u32 = 6;
 
 /// The notify script keepalived runs (`SCRIPT STATE`). Small on purpose: no service start, no applier, no reload.
 pub fn render_notify(p: &Params) -> String {
@@ -369,22 +374,8 @@ pub fn render_notify(p: &Params) -> String {
     // last updates made it; nothing of this member's own old table survives. Only when state sync is configured.
     // A thawed owner never changes state (its own clock stood still), so no MASTER notify runs for it: keepalived's
     // notify_master_rx_lower_pri ("rxlower") runs the same function the moment it hears the peer that took over.
-    o.push_str(&format!(
-        "CTB=${{PATRONUS_HA_CONNTRACKD:-/usr/sbin/conntrackd}}\nCTC=${{PATRONUS_HA_CONNTRACKD_CONF:-/etc/conntrackd/conntrackd.conf}}\n\
-ctrecv() {{ $CTB -C $CTC -s network 2>/dev/null | sed -n 's/.*[^0-9]\\([0-9][0-9]*\\) Pckts recv.*/\\1/p' | head -1; }}\n\
-GATEC=${{PATRONUS_HA_GATE_CTL:-{GATE_CTL}}}\nctready() {{ [ -d \"$GATEC\" ] && printf '1\\n' > \"$GATEC/table-ready.tmp\" 2>/dev/null && mv \"$GATEC/table-ready.tmp\" \"$GATEC/table-ready\" 2>/dev/null; return 0; }}\nctresync() {{\n  [ -x $CTB ] && grep -q '^Sync' $CTC 2>/dev/null || {{ ctready; return 0; }}\n\
-  CT0=$(ctrecv)\n  $CTB -C $CTC -n >/dev/null 2>&1\n\
-  CTP=$CT0; CTN=0\n  CTMAX=${{PATRONUS_HA_CT_POLLS:-$2}}\n  while [ $CTN -lt $CTMAX ]; do\n    sleep 0.05; CTN=$((CTN+1)); CTC1=$(ctrecv)\n\
-    if [ \"$CTC1\" != \"$CT0\" ] && [ \"$CTC1\" = \"$CTP\" ]; then break; fi\n    CTP=$CTC1\n  done\n\
-  if [ \"$1\" = rxlower ] && [ \"$CTC1\" = \"$CT0\" ]; then\n    printf '%s %s conntrack resync polls=%s recv=%s>%s NO-ANSWER table kept\\n' \"$(date +%s.%N)\" \"$1\" \"$CTN\" \"$CT0\" \"$CTC1\" >> /run/patronus/ha-ct-resync.log 2>/dev/null\n    ctready; return 0\n  fi\n\
-  LP=${{PATRONUS_HA_TCP_LOOSE:-/proc/sys/net/netfilter/nf_conntrack_tcp_loose}}\n  LOOSE=$(cat $LP 2>/dev/null)\n  [ -n \"$LOOSE\" ] && echo 0 > $LP 2>/dev/null\n\
-  $CTB -C $CTC -F >/dev/null 2>&1; $CTB -C $CTC -c\n\
-  [ -n \"$LOOSE\" ] && echo \"$LOOSE\" > $LP 2>/dev/null\n\
-  ctready\n\
-  printf '%s %s conntrack resync polls=%s recv=%s>%s\\n' \"$(date +%s.%N)\" \"$1\" \"$CTN\" \"$CT0\" \"$CTC1\" >> /run/patronus/ha-ct-resync.log 2>/dev/null\n\
-  $CTB -C $CTC -f; $CTB -C $CTC -R; $CTB -C $CTC -B\n}}\n"
-    ));
-    o.push_str(&"if [ \"$STATE\" = rxlower ]; then\n  exec 8>/run/patronus/ha-rxlower.lock; flock 8 2>/dev/null\n  NOW=$(date +%s); LAST=$(cat /run/patronus/ha-rxlower.ts 2>/dev/null)\n  if [ -z \"$LAST\" ] || [ $((NOW-LAST)) -ge 30 ] 2>/dev/null; then echo \"$NOW\" > /run/patronus/ha-rxlower.ts; ctresync rxlower @POLLS@; else ctready; fi\n  exit 0\nfi\n".replace("@POLLS@", &CT_RESYNC_POLLS_THAW.to_string()));
+    o.push_str(&CTRESYNC_SH.replace("@GATE_CTL@", GATE_CTL));
+    o.push_str(&"if [ \"$STATE\" = rxlower ]; then\n  exec 8>/run/patronus/ha-rxlower.lock; flock 8 2>/dev/null\n  NOW=$(date +%s); LAST=$(cat /run/patronus/ha-rxlower.ts 2>/dev/null)\n  if [ -z \"$LAST\" ] || [ $((NOW-LAST)) -ge 30 ] 2>/dev/null; then echo \"$NOW\" > /run/patronus/ha-rxlower.ts; ctresync rxlower @POLLS@ @QUIET@; else ctready; fi\n  exit 0\nfi\n".replace("@POLLS@", &CT_RESYNC_POLLS_THAW.to_string()).replace("@QUIET@", &CT_RESYNC_QUIET_THAW.to_string()));
     // keepalived forks one notify per instance of the sync group, within milliseconds of each other (master, then backup): the slower
     // one (master moves the MAC first) used to finish LAST and leave `want=1` on a member that is BACKUP (bench, a returning member
     // opened its gate next to the owner: a 24 s hole). One at a time, and a run that started before the last applied one does nothing.
@@ -1629,7 +1620,7 @@ mod tests {
         assert!(rx < n.find("ha-state").unwrap());
         assert!(
             n[rx..].contains(&format!(
-                "ctresync rxlower {CT_RESYNC_POLLS_THAW}; else ctready; fi\n  exit 0"
+                "ctresync rxlower {CT_RESYNC_POLLS_THAW} {CT_RESYNC_QUIET_THAW}; else ctready; fi\n  exit 0"
             )),
             "{n}"
         );
@@ -1643,13 +1634,14 @@ mod tests {
     #[test]
     fn a_resync_does_not_write_into_the_role_log() {
         let n = render_notify(&params());
-        let at = n.find("conntrack resync polls").unwrap();
+        let at = n.find("conntrack resync %s").unwrap();
         let line_end = n[at..].find("2>/dev/null").unwrap();
         assert!(
             n[at..at + line_end].contains("ha-ct-resync.log"),
             "{}",
             &n[at..at + line_end]
         );
+        assert!(!n[at..at + line_end].contains("ha-v2-notify.log"));
     }
 
     /// Fault 17, captured (bench runs 22 and 28 of the first capture series, 2 of 41 lost a connection, both had exactly one
@@ -1673,7 +1665,7 @@ mod tests {
         std::fs::write(
             &ct,
             format!(
-                "#!/bin/sh\ncase \"$3$4\" in\n  -snetwork) c=$(cat {d}/recv 2>/dev/null || echo 0); echo \"  $c Pckts recv\";;\n  -n) echo $(( $(cat {d}/recv 2>/dev/null || echo 0) + 5 )) > {d}/recv; echo n >> {l};;\n  -F) echo \"F loose=$(cat {lo})\" >> {l};;\n  -c) echo \"c loose=$(cat {lo})\" >> {l}; echo \"ready-at-commit=$(cat {d}/gate/table-ready 2>/dev/null)\" >> {l};;\n  *) echo \"$3$4\" >> {l};;\nesac\n",
+                "#!/bin/sh\ncase \"$3$4\" in\n  -snetwork) c=$(cat {d}/recv 2>/dev/null || echo 0); echo \"  $c Pckts recv\";;\n  -n) echo $(( $(cat {d}/recv 2>/dev/null || echo 0) + 5 )) > {d}/recv; echo n >> {l};;\n  -F) echo \"F loose=$(cat {lo})\" >> {l};;\n  -c) echo \"c loose=$(cat {lo})\" >> {l}; echo \"ready-at-commit=$(cat {d}/gate/awake 2>/dev/null)\" >> {l};;\n  *) echo \"$3$4\" >> {l};;\nesac\n",
                 d = dir.display(),
                 l = log.display(),
                 lo = loose.display()
@@ -1683,7 +1675,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&ct, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::create_dir_all(dir.join("gate")).unwrap();
-        std::fs::write(dir.join("gate/table-ready"), "0\n").unwrap(); // the gate of a member that came back says: not yet
+        std::fs::write(dir.join("gate/awake"), "unconfirmed 1 gate peer\n").unwrap(); // the gate of a member that came back says: not yet
         let script = format!("{}\nctresync t 8\n", &n[a..b]);
         let o = std::process::Command::new("sh")
             .arg("-c")
@@ -1693,7 +1685,7 @@ mod tests {
             .env("PATRONUS_HA_TCP_LOOSE", &loose)
             .env("PATRONUS_HA_GATE_CTL", dir.join("gate"))
             .output();
-        let ready = std::fs::read_to_string(dir.join("gate/table-ready")).unwrap_or_default();
+        let ready = std::fs::read_to_string(dir.join("gate/awake")).unwrap_or_default();
         let calls = std::fs::read_to_string(&log).unwrap_or_default();
         let after = std::fs::read_to_string(&loose).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1721,13 +1713,13 @@ mod tests {
         );
         assert_eq!(after.trim(), "1", "loose mode restored");
         assert!(
-            l.contains(&"ready-at-commit=0"),
+            l.contains(&"ready-at-commit=unconfirmed 1 gate peer"),
             "the gate is told nothing before the commit: {calls}"
         );
         assert_eq!(
             ready.trim(),
-            "1",
-            "after the commit the gate may open (table-ready=1)"
+            "confirmed",
+            "after the commit the gate may open (awake=confirmed)"
         );
     }
 
@@ -1746,7 +1738,7 @@ mod tests {
         let loose = dir.join("loose");
         std::fs::write(&loose, "1\n").unwrap();
         std::fs::write(dir.join("conf"), "Sync {\n}\n").unwrap();
-        std::fs::write(dir.join("gate/table-ready"), "0\n").unwrap();
+        std::fs::write(dir.join("gate/awake"), "unconfirmed 1 gate peer\n").unwrap();
         let ct = dir.join("conntrackd");
         // a peer that never answers: the receive counter stays where it is
         std::fs::write(
@@ -1773,7 +1765,7 @@ mod tests {
         };
         let (o, thawed) = run("rxlower");
         let (o2, takeover) = run("master");
-        let ready = std::fs::read_to_string(dir.join("gate/table-ready")).unwrap_or_default();
+        let ready = std::fs::read_to_string(dir.join("gate/awake")).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&dir);
         let (Ok(o), Ok(_)) = (o, o2) else { return };
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -1785,7 +1777,140 @@ mod tests {
             takeover.lines().any(|l| l == "-c"),
             "a takeover with a dead peer still commits what the external cache holds: {takeover}"
         );
-        assert_eq!(ready.trim(), "1", "the gate is released either way");
+        assert_eq!(ready.trim(), "confirmed", "the gate is released either way");
+    }
+
+    /// Fault 17, captured on the rebased build (run 11, 26.6 s): the bulk of the peer arrives in bursts (4 packets, then 360); a wait that
+    /// ended after ONE quiet poll committed the first burst. A thawed owner takes the bulk as complete only after several quiet polls.
+    #[test]
+    fn a_thawed_owner_does_not_commit_the_first_burst_of_the_peers_bulk() {
+        let n = render_notify(&params());
+        let a = n.find("CTB=").unwrap();
+        let b = n[a..].find("\n}\n").unwrap() + a + 3;
+        let dir = std::env::temp_dir().join(format!("ha-ctres-burst-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("gate")).unwrap();
+        let log = dir.join("calls");
+        let loose = dir.join("loose");
+        std::fs::write(&loose, "1\n").unwrap();
+        std::fs::write(dir.join("recv"), "100\n").unwrap();
+        std::fs::write(dir.join("conf"), "Sync {\n}\n").unwrap();
+        let ct = dir.join("conntrackd");
+        // -n: 4 packets now, 60 more 0.25 s later (5 polls of 50 ms)
+        std::fs::write(
+            &ct,
+            format!(
+                "#!/bin/sh\ncase \"$3$4\" in\n  -snetwork) echo \"  $(cat {d}/recv) Pckts recv\";;\n  -n) echo 104 > {d}/recv; (sleep 0.25; echo 164 > {d}/recv; echo second-burst >> {l}) >/dev/null 2>&1 &;;\n  *) echo \"$3$4\" >> {l};;\nesac\n",
+                d = dir.display(),
+                l = log.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ct, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let run = |quiet: u32| {
+            let _ = std::fs::remove_file(&log);
+            std::fs::write(dir.join("recv"), "100\n").unwrap();
+            let o = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!("{}\nctresync rxlower 60 {quiet}\n", &n[a..b]))
+                .env("PATRONUS_HA_CONNTRACKD", &ct)
+                .env("PATRONUS_HA_CONNTRACKD_CONF", dir.join("conf"))
+                .env("PATRONUS_HA_TCP_LOOSE", &loose)
+                .env("PATRONUS_HA_GATE_CTL", dir.join("gate"))
+                .output();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            (o, std::fs::read_to_string(&log).unwrap_or_default())
+        };
+        let (o, patient) = run(CT_RESYNC_QUIET_THAW);
+        let (o2, hasty) = run(1);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (Ok(_), Ok(_)) = (o, o2) else { return };
+        let pos = |c: &str, w: &str| c.lines().position(|l| l == w);
+        assert!(
+            pos(&patient, "second-burst") < pos(&patient, "-F"),
+            "the flush comes after the whole bulk: {patient}"
+        );
+        assert!(
+            pos(&hasty, "-F") < pos(&hasty, "second-burst"),
+            "(control) one quiet poll commits the first burst: {hasty}"
+        );
+    }
+
+    /// The end of the bulk is a real signal (fault 17): the peer tells how many entries its internal cache holds (gate message, file
+    /// `peer-ctn`); a thawed owner commits only when that many entries were created or updated in its external cache. 4 of 64 entries
+    /// (the first burst) is not the end; an incomplete bulk after the bound keeps the table.
+    #[test]
+    fn a_thawed_owner_commits_when_the_peers_entry_count_has_arrived() {
+        let n = render_notify(&params());
+        let a = n.find("CTB=").unwrap();
+        let b = n[a..].find("\n}\n").unwrap() + a + 3;
+        let dir = std::env::temp_dir().join(format!("ha-ctres-count-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("gate")).unwrap();
+        let log = dir.join("calls");
+        let loose = dir.join("loose");
+        std::fs::write(&loose, "1\n").unwrap();
+        std::fs::write(dir.join("conf"), "Sync {\n}\n").unwrap();
+        let ct = dir.join("conntrackd");
+        // -n: 4 entries now, `more` entries 0.3 s later; -s cache shows the external cache counters
+        std::fs::write(
+            &ct,
+            format!(
+                "#!/bin/sh\ncase \"$3$4\" in\n  -snetwork) echo \"  $(cat {d}/recv) Pckts recv\";;\n  -scache) printf 'cache:internal\\tactive objects:\\t 1\\ncache:external\\tactive objects:\\t 9\\n\\tcreation OK/failed:\\t %s/ 0\\n\\tupdate OK/failed:\\t 3/ 0\\n' $(cat {d}/ext);;\n  -n) echo 104 > {d}/recv; echo 1004 > {d}/ext; (sleep 0.3; echo 164 > {d}/recv; echo 1064 > {d}/ext; echo second-burst >> {l}) >/dev/null 2>&1 &;;\n  *) echo \"$3$4\" >> {l};;\nesac\n",
+                d = dir.display(),
+                l = log.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ct, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let run = |peer_n: &str| {
+            let _ = std::fs::remove_file(&log);
+            std::fs::write(dir.join("recv"), "100\n").unwrap();
+            std::fs::write(dir.join("ext"), "1000\n").unwrap();
+            std::fs::write(dir.join("gate/peer-ctn"), format!("{peer_n} 1\n")).unwrap();
+            std::fs::write(dir.join("gate/awake"), "unconfirmed 1 gate peer\n").unwrap();
+            let o = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!(
+                    "{}\nctresync rxlower 40 {}\n",
+                    &n[a..b],
+                    CT_RESYNC_QUIET_THAW
+                ))
+                .env("PATRONUS_HA_CONNTRACKD", &ct)
+                .env("PATRONUS_HA_CONNTRACKD_CONF", dir.join("conf"))
+                .env("PATRONUS_HA_TCP_LOOSE", &loose)
+                .env("PATRONUS_HA_GATE_CTL", dir.join("gate"))
+                .output();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            (
+                o,
+                std::fs::read_to_string(&log).unwrap_or_default(),
+                std::fs::read_to_string(dir.join("gate/awake")).unwrap_or_default(),
+            )
+        };
+        // the peer holds 67 entries (4 + 60 new + 3 updated ones that the stub counts as already there)
+        let (o, whole, awake) = run("64");
+        let (o2, partial, awake2) = run("500");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (Ok(_), Ok(_)) = (o, o2) else { return };
+        let pos = |c: &str, w: &str| c.lines().position(|l| l == w);
+        assert!(
+            pos(&whole, "second-burst").is_some()
+                && pos(&whole, "second-burst") < pos(&whole, "-F"),
+            "commit after the whole bulk: {whole}"
+        );
+        assert_eq!(awake.trim(), "confirmed");
+        assert!(
+            !partial.lines().any(|l| l == "-F" || l == "-c"),
+            "an incomplete bulk is never committed: {partial}"
+        );
+        assert_eq!(
+            awake2.trim(),
+            "confirmed",
+            "the wait is bounded, the member is released"
+        );
     }
 
     #[test]

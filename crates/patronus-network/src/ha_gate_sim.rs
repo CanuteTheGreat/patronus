@@ -509,6 +509,7 @@ pub fn run(seed: u64, w: &World) -> Report {
                     provider_up: t >= modem_quiet_until,
                     force: false,
                     table_pending: false,
+                    ctn: None,
                 };
                 let now = lt(&mem[m], t);
                 let wall = (now as i64 + mem[m].wall_jump + 1_700_000_000_000).max(0) as u64;
@@ -906,6 +907,7 @@ fn phase_after_pause_is_superseded() {
                 provider_up: true,
                 force: false,
                 table_pending: false,
+                ctn: None,
             },
         );
         t += 10;

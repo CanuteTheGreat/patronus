@@ -125,6 +125,8 @@ pub mod shaping;
 #[cfg(feature = "ha")]
 pub mod ha;
 #[cfg(feature = "ha")]
+pub mod ha_awake;
+#[cfg(feature = "ha")]
 pub mod ha_calibrate;
 #[cfg(feature = "ha")]
 pub mod ha_dhcp_sync;

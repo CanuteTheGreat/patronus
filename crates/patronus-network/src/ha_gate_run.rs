@@ -527,6 +527,45 @@ fn read_flag(ctl: &Path, name: &str, default: bool) -> bool {
     }
 }
 
+/// Entries in the internal cache of our conntrackd (what a peer that resyncs from us will be sent). A helper thread reads it every 500 ms, so a
+/// slow or hung conntrackd can never stall the gate's own tick. None: no state sync configured or not readable.
+fn ct_cache_count() -> Option<u32> {
+    use std::sync::atomic::AtomicI64;
+    static V: AtomicI64 = AtomicI64::new(-1);
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| {
+        std::thread::spawn(|| loop {
+            let bin = std::env::var("PATRONUS_HA_CONNTRACKD")
+                .unwrap_or_else(|_| "/usr/sbin/conntrackd".into());
+            let conf = std::env::var("PATRONUS_HA_CONNTRACKD_CONF")
+                .unwrap_or_else(|_| "/etc/conntrackd/conntrackd.conf".into());
+            let v = std::process::Command::new(&bin)
+                .args(["-C", &conf, "-s", "cache"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| parse_internal_cache(&String::from_utf8_lossy(&o.stdout)));
+            V.store(v.map_or(-1, i64::from), Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        });
+    });
+    u32::try_from(V.load(Ordering::SeqCst)).ok()
+}
+
+/// `cache:internal\tactive objects:\t\t 5` of `conntrackd -s cache`.
+pub fn parse_internal_cache(out: &str) -> Option<u32> {
+    let mut in_internal = false;
+    for l in out.lines() {
+        if l.starts_with("cache:") {
+            in_internal = l.starts_with("cache:internal");
+        }
+        if in_internal && l.contains("active objects:") {
+            return l.rsplit(':').next()?.trim().parse().ok();
+        }
+    }
+    None
+}
+
 fn carrier(wan: &str) -> bool {
     std::fs::read_to_string(format!("/sys/class/net/{wan}/carrier")).is_ok_and(|s| s.trim() == "1")
 }
@@ -718,7 +757,7 @@ pub fn serve(run: Run) -> Result<(), String> {
                 }
                 Act::Flush => flush_gate(nl),
                 Act::TableWait => {
-                    write_atomic(&run.ctl.join("table-ready"), "0\n");
+                    crate::ha_awake::mark_unconfirmed(&run.ctl, "gate");
                     Ok(())
                 }
                 Act::Beacon(k) => send_beacon(tx_fd, &run, k, gate.epoch(), beacon_seq),
@@ -762,6 +801,9 @@ pub fn serve(run: Run) -> Result<(), String> {
             return Err(e);
         }
         for s in seen.drain(..) {
+            if matches!(s, Seen::Beacon(_) | Seen::SharedData) {
+                crate::ha_awake::peer_heard(&run.ctl);
+            }
             let t = mono_ms();
             let acts = gate.frame(t, s);
             exec(&mut gate, &mut nl, acts, &mut beacon_seq, t);
@@ -769,6 +811,16 @@ pub fn serve(run: Run) -> Result<(), String> {
         while let Ok(ev) = rx.try_recv() {
             match ev {
                 Ev::Msg(m) => {
+                    crate::ha_awake::peer_heard(&run.ctl);
+                    match m.ctn {
+                        Some(n) if m.node != run.cfg.node => {
+                            write_atomic(&run.ctl.join("peer-ctn"), &format!("{n} {}\n", mono_ms()))
+                        }
+                        Some(_) => {}
+                        None => {
+                            let _ = std::fs::remove_file(run.ctl.join("peer-ctn"));
+                        }
+                    }
                     gate.peer_msg(mono_ms(), m);
                 }
                 Ev::Lease(l) => {
@@ -801,10 +853,11 @@ pub fn serve(run: Run) -> Result<(), String> {
                 want: read_flag(&run.ctl, "want", false)
                     && respawn_hold_until.is_none_or(|t| mono_ms() >= t),
                 carrier: carrier(&run.wan),
+                ctn: ct_cache_count(),
                 local_fault: read_flag(&run.ctl, "fault", false),
                 provider_up: read_flag(&run.ctl, "provider", true),
                 force: read_flag(&run.ctl, "force", false),
-                table_pending: std::fs::read_to_string(run.ctl.join("table-ready")).is_ok_and(|s| s.trim() == "0"),
+                table_pending: crate::ha_awake::must_wait(&run.ctl).is_some(),
             };
             let t_dec = mono_ms();
             let acts = gate.tick(t_dec, wall_ms(run.wall_offset_file.as_deref()), &inp);
@@ -882,6 +935,13 @@ fn send_beacon(fd: RawFd, run: &Run, kind: Kind, epoch: u64, seq: &mut u64) -> R
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_internal_cache_count_is_read_from_the_stats() {
+        let out = "cache:internal\tactive objects:\t\t           5\n\tactive/total entries:\t\t           5/           5\n\ncache:external\tactive objects:\t\t        6189\n";
+        assert_eq!(super::parse_internal_cache(out), Some(5));
+        assert_eq!(super::parse_internal_cache("nothing"), None);
+    }
+
     use super::*;
 
     #[test]

@@ -290,6 +290,12 @@ impl Reclaim {
         Some(why)
     }
 
+    /// A foreign frame arrived while the member must not announce (see `ha_awake`): it is remembered, the burst starts when the wait is over.
+    pub fn defer(&mut self) {
+        self.pending = true;
+        self.chained = false;
+    }
+
     /// Idle and holding the identity: is a plain refresh announcement due? (A burst counts as an announcement.)
     pub fn refresh_due(&mut self, holding: bool, now: Instant) -> bool {
         if !holding {
@@ -323,6 +329,8 @@ pub fn watch(vrid: u8) -> ! {
     let mut fd: Option<RawFd> = None;
     let mut state = Reclaim::default();
     let mut held_before = holds(vrid);
+    let mut last_round: Option<Instant> = None;
+    let mut logged_wait = false;
     let mut buf = [0u8; 256];
     loop {
         if fd.is_none() {
@@ -350,10 +358,32 @@ pub fn watch(vrid: u8) -> ! {
         } else {
             std::thread::sleep(Duration::from_millis(100));
         }
+        let now = Instant::now();
+        // "Awake and confirmed" (ha_awake): a member that was paused (a gap in this very loop) or that the gate saw being replaced acts on nothing it
+        // believed before: no announcement, no refresh, no reclaim until the connection table is committed (or a bounded fallback).
+        let adir = std::path::Path::new(crate::ha_identity::GATE_CTL);
+        if crate::ha_awake::gap_detected(last_round, now) {
+            crate::ha_awake::mark_unconfirmed(adir, "reclaim-gap");
+            eprintln!("ha-identity: a gap of the announcer loop: waiting to be confirmed before announcing");
+        }
+        last_round = Some(now);
+        if seen {
+            crate::ha_awake::peer_heard(adir);
+        }
+        if let Some(why) = crate::ha_awake::must_wait(adir) {
+            if seen {
+                state.defer();
+            }
+            if !logged_wait {
+                logged_wait = true;
+                eprintln!("ha-identity: no announcement yet ({why})");
+            }
+            continue; // `held_before` is kept: a take-over during the wait still announces afterwards
+        }
+        logged_wait = false;
         let held = holds(vrid);
         let took_over = held && !held_before;
         held_before = held;
-        let now = Instant::now();
         let Some(why) = state.tick(seen, took_over, now) else {
             if state.refresh_due(held, now) {
                 announce(vrid);
@@ -364,6 +394,12 @@ pub fn watch(vrid: u8) -> ! {
         for at in REANNOUNCE_AT_MS {
             std::thread::sleep(Duration::from_millis(at - prev));
             prev = at;
+            // the gate marks the member unconfirmed within milliseconds of the thaw; the first announcement is 200 ms after the trigger
+            if let Some(why) = crate::ha_awake::must_wait(adir) {
+                eprintln!("ha-identity: announcement dropped ({why})");
+                state.defer();
+                break;
+            }
             if !announce(vrid) {
                 break;
             }
@@ -383,6 +419,7 @@ pub fn watch(vrid: u8) -> ! {
             }
         }
         state.burst_done(Instant::now(), late);
+        last_round = None; // the burst slept on purpose: that is no gap
     }
 }
 

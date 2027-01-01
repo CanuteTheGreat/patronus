@@ -286,6 +286,8 @@ pub struct PeerMsg {
     pub owner: bool,
     pub healthy: bool,
     pub carrier: bool,
+    /// entries in this member's conntrackd internal cache: the peer that resyncs from us knows when our bulk is complete
+    pub ctn: Option<u32>,
 }
 
 impl PeerMsg {
@@ -299,7 +301,7 @@ impl PeerMsg {
             self.owner as u8,
             self.healthy as u8,
             self.carrier as u8
-        );
+        ) + &self.ctn.map(|n| format!(" ctn={n}")).unwrap_or_default();
         let t: String = tag12(secret, body.as_bytes())
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -330,6 +332,7 @@ impl PeerMsg {
             owner: b("owner")?,
             healthy: b("healthy")?,
             carrier: b("carrier")?,
+            ctn: kv.get("ctn").and_then(|v| v.parse().ok()),
         })
     }
 }
@@ -425,6 +428,8 @@ pub struct Inputs {
     pub force: bool,
     /// the control file `table-ready` says `0`: the connection-table resync of a member that came back is not committed yet
     pub table_pending: bool,
+    /// entries of our conntrackd internal cache (None: no state sync or not readable)
+    pub ctn: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -546,6 +551,7 @@ impl Gate {
             owner: self.is_open(),
             healthy: !inp.local_fault,
             carrier: inp.carrier,
+            ctn: inp.ctn,
         }
     }
 
@@ -964,6 +970,7 @@ mod tests {
             owner: false,
             healthy: true,
             carrier: true,
+            ctn: None,
         };
         let line = m.render("k");
         assert_eq!(PeerMsg::parse(&line, "k"), Some(m.clone()));
@@ -1007,6 +1014,7 @@ mod tests {
             provider_up: true,
             force: false,
             table_pending: false,
+            ctn: None,
         }
     }
 
@@ -1147,6 +1155,7 @@ mod tests {
             owner,
             healthy: true,
             carrier: true,
+            ctn: None,
         };
         // a peer that is silent: the old rule
         let mut quiet = Gate::new(cfg(0), State::default(), 0);
@@ -1427,6 +1436,7 @@ mod tests {
             owner: false,
             healthy: true,
             carrier: true,
+            ctn: None,
         };
         assert!(g.peer_msg(3020, m));
         let acts = g.tick(3030, 3030, &sick);
@@ -1515,6 +1525,7 @@ mod tests {
                         owner: true,
                         healthy: true,
                         carrier: true,
+                        ctn: None,
                     },
                 );
             }
@@ -1540,6 +1551,7 @@ mod tests {
                         owner: false,
                         healthy: true,
                         carrier: true,
+                        ctn: None,
                     },
                 );
             }
