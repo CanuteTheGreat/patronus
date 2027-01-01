@@ -2,12 +2,34 @@
 
 use crate::{types::*, Result};
 use serde_json;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{sqlite::SqlitePool, Row};
+use std::str::FromStr;
+use std::time::Duration;
 use tracing::{debug, info};
 
 /// Database for SD-WAN state
 pub struct Database {
     pool: SqlitePool,
+}
+
+/// Connection options shared by every pool on the dashboard's database file. The dashboard keeps two
+/// pools on one file (this one and the user/audit/revocation pool in patronus-dashboard), and the default
+/// rollback journal with sqlx's 5 s busy wait answered an edge sync or a listing with `500 database is
+/// locked` on a loaded runner (netlab lane-k-sdwan-edge, CI run 13439). WAL lets readers run beside the
+/// writer and the 20 s wait matches the config store.
+pub fn file_options(url: &str) -> std::result::Result<SqliteConnectOptions, sqlx::Error> {
+    Ok(SqliteConnectOptions::from_str(url)?
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
+        .busy_timeout(Duration::from_secs(20)))
+}
+
+/// Pool on the dashboard's database file with [`file_options`].
+pub async fn open_file_pool(url: &str) -> std::result::Result<SqlitePool, sqlx::Error> {
+    SqlitePoolOptions::new()
+        .connect_with(file_options(url)?)
+        .await
 }
 
 impl Database {
@@ -29,7 +51,11 @@ impl Database {
 
         info!(url = %url, "Connecting to SD-WAN database");
 
-        let pool = SqlitePool::connect(&url).await?;
+        let pool = if path == ":memory:" {
+            SqlitePool::connect(&url).await?
+        } else {
+            open_file_pool(&url).await?
+        };
 
         // The database holds this site's long-term mesh signing key (see
         // `sdwan_local_identity`), so it must not be world/group-readable.

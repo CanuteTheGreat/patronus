@@ -99,7 +99,9 @@ impl AppState {
         metrics_collector.start().await?;
 
         // Create user repository with separate database connection
-        let pool = SqlitePool::connect(&format!("sqlite:{}?mode=rwc", db_path)).await?;
+        let pool =
+            patronus_sdwan::database::open_file_pool(&format!("sqlite:{}?mode=rwc", db_path))
+                .await?;
         let user_repository = Arc::new(UserRepository::new(pool.clone()));
         user_repository.init().await?;
 
