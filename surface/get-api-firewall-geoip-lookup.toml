@@ -1,8 +1,7 @@
 feature = "get-api-firewall-geoip-lookup"
-text = ""
+text = "Find out which country an address is in"
 api = ["GET /api/firewall/geoip/lookup"]
 page = ["templates/firewall.html", "ui2/js/fw-lists.js"]
-command = []
+command = ["firewall geoip lookup"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

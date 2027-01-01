@@ -70,6 +70,31 @@ pub enum FirewallCommands {
         action: GroupCommands,
     },
 
+    /// Block private and unallocated source addresses that arrive from the internet
+    #[command(name = "wan-guard")]
+    WanGuard {
+        #[command(subcommand)]
+        action: WanGuardCommands,
+    },
+
+    /// Show or change the protections against flooding and unwanted packets
+    Hardening {
+        #[command(subcommand)]
+        action: HardeningCommands,
+    },
+
+    /// Country lookup database and the lists made from countries
+    Geoip {
+        #[command(subcommand)]
+        action: GeoipCommands,
+    },
+
+    /// Lists of known-bad addresses the router downloads and blocks (the Firewall page, Threat feeds)
+    Threat {
+        #[command(subcommand)]
+        action: ThreatCommands,
+    },
+
     /// Show or set: with a management network, SSH and the web page answer only there
     #[command(name = "mgmt-only")]
     MgmtOnly {
@@ -193,6 +218,115 @@ pub struct GroupAdd {
     /// What is this group for?
     #[arg(long)]
     pub description: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum WanGuardCommands {
+    /// Show what is blocked
+    Show,
+    /// Change what is blocked: only the options you give are changed
+    Set {
+        /// Block private addresses (10.x, 192.168.x and the like) arriving from the internet: on or off
+        #[arg(long, value_parser = one_of(&["on", "off"]))]
+        block_private: Option<String>,
+        /// Block addresses nobody may use on the internet: on or off
+        #[arg(long, value_parser = one_of(&["on", "off"]))]
+        block_bogons: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum HardeningCommands {
+    /// Show the settings
+    Show,
+    /// Change the settings: only the options you give are changed
+    Set {
+        /// What to do with unwanted traffic from the internet: drop = say nothing, reject = tell the sender
+        #[arg(long, value_parser = one_of(patronus_firewall::feed_admin::INBOUND_ACTIONS))]
+        inbound_action: Option<String>,
+        /// Limit new connections that arrive too fast (SYN flood protection): on or off
+        #[arg(long, value_parser = one_of(&["on", "off"]))]
+        synflood: Option<String>,
+        /// How many new connections per time, such as 25/second or 100/minute
+        #[arg(long, value_name = "N/UNIT")]
+        synflood_rate: Option<String>,
+        /// How many may come at once before the rate applies
+        #[arg(long, value_name = "N")]
+        synflood_burst: Option<u32>,
+        /// Ports whose packets are shortened to fit: @wan, @optN or port names (comma list); empty turns it off
+        #[arg(long, value_name = "PORTS")]
+        mss_clamp: Option<String>,
+        /// Drop packets that carry IPv4 options: on or off
+        #[arg(long, value_parser = one_of(&["on", "off"]))]
+        drop_ipv4_options: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum GeoipCommands {
+    /// Show the country database and the lists made from countries
+    Show {
+        /// Format of the answer
+        #[arg(short, long, value_parser = one_of(fwrules::OUTPUT_FORMATS), default_value = fwrules::OUTPUT_TABLE)]
+        output: String,
+    },
+    /// Change where the database comes from and how often it is renewed
+    Set {
+        /// Address to download the database from; empty = the built-in choice
+        #[arg(long, value_name = "URL", default_value = "")]
+        db_url: String,
+        /// Renew the database after this many days
+        #[arg(long, value_name = "DAYS", default_value_t = 30)]
+        refresh_days: u64,
+    },
+    /// Which country is an address in?
+    Lookup {
+        /// The address
+        ip: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ThreatCommands {
+    /// Show the feeds, what is blocked and the budget
+    List {
+        /// Format of the answer
+        #[arg(short, long, value_parser = one_of(fwrules::OUTPUT_FORMATS), default_value = fwrules::OUTPUT_TABLE)]
+        output: String,
+    },
+    /// Turn a feed on or off, or change it; a new id makes a feed of your own (it needs --url)
+    Set {
+        /// Short id of the feed (see `patronus firewall threat list`): lower-case letters, digits and _
+        id: String,
+        /// Use the feed: on or off
+        #[arg(long, value_parser = one_of(&["on", "off"]))]
+        enabled: Option<String>,
+        /// Address of the list
+        #[arg(long, value_name = "URL")]
+        url: Option<String>,
+        /// Which traffic to block: in, out or both
+        #[arg(long, value_parser = one_of(patronus_firewall::feed_admin::THREAT_DIRECTIONS))]
+        direction: Option<String>,
+        /// Download again after this many hours
+        #[arg(long, value_name = "HOURS")]
+        refresh_hours: Option<f64>,
+        /// Keep at most this many entries of the list
+        #[arg(long, value_name = "N")]
+        max_entries: Option<u64>,
+        /// What is this feed for?
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// Remove a feed you configured
+    Delete {
+        /// Short id of the feed
+        id: String,
+    },
+    /// Set the most entries all feeds together may hold
+    Budget {
+        /// Number of entries, 1000 to 1000000
+        max_total: u64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -576,6 +710,21 @@ pub const HELP: &[crate::help::H] = &[
     crate::help::H("firewall group add", "", "Add a group of network ports", "patronus firewall group add inside --members @lan,@opt1"),
     crate::help::H("firewall group edit", "", "Replace the members of a group", "patronus firewall group edit inside --members @lan"),
     crate::help::H("firewall group delete", "", "Delete a group", "patronus firewall group delete inside"),
+    crate::help::H("firewall wan-guard", "", "Show or set blocking of private and unallocated sources", "patronus firewall wan-guard show"),
+    crate::help::H("firewall wan-guard show", "", "Show what is blocked on the internet side", "patronus firewall wan-guard show"),
+    crate::help::H("firewall wan-guard set", "", "Choose what is blocked on the internet side", "patronus firewall wan-guard set --block-private on --block-bogons on"),
+    crate::help::H("firewall hardening", "", "Show or set protections against flooding", "patronus firewall hardening show"),
+    crate::help::H("firewall hardening show", "", "Show the hardening settings", "patronus firewall hardening show"),
+    crate::help::H("firewall hardening set", "", "Change the hardening settings", "patronus firewall hardening set --synflood on --synflood-rate 25/second"),
+    crate::help::H("firewall geoip", "", "Country database and lists made from countries", "patronus firewall geoip show"),
+    crate::help::H("firewall geoip show", "", "Show the country database and its lists", "patronus firewall geoip show"),
+    crate::help::H("firewall geoip set", "", "Choose where the country database comes from", "patronus firewall geoip set --refresh-days 14"),
+    crate::help::H("firewall geoip lookup", "", "Find out which country an address is in", "patronus firewall geoip lookup 8.8.8.8"),
+    crate::help::H("firewall threat", "", "Lists of known-bad addresses to block", "patronus firewall threat list"),
+    crate::help::H("firewall threat list", "", "Show the threat feeds", "patronus firewall threat list"),
+    crate::help::H("firewall threat set", "", "Turn a threat feed on or off or change it", "patronus firewall threat set feodo --enabled on"),
+    crate::help::H("firewall threat delete", "", "Remove a threat feed you configured", "patronus firewall threat delete my_feed"),
+    crate::help::H("firewall threat budget", "", "Limit the entries all threat feeds may hold", "patronus firewall threat budget 400000"),
     crate::help::H("firewall mgmt-only", "", "Show or set management-network-only access", "patronus firewall mgmt-only show"),
     crate::help::H("firewall mgmt-only show", "", "Show if SSH and the web page answer only on the management network", "patronus firewall mgmt-only show"),
     crate::help::H("firewall mgmt-only set", "", "Switch management-network-only access on or off", "patronus firewall mgmt-only set off"),

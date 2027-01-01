@@ -32,6 +32,10 @@ pub async fn handle_firewall_command(
         FirewallCommands::Alias { action } => super::fwlists::alias(action, db).await,
         FirewallCommands::Schedule { action } => super::fwlists::schedule(action, db).await,
         FirewallCommands::Group { action } => super::fwlists::group(action, db).await,
+        FirewallCommands::WanGuard { action } => super::fwfeeds::wan_guard(action, db).await,
+        FirewallCommands::Hardening { action } => super::fwfeeds::hardening(action, db).await,
+        FirewallCommands::Geoip { action } => super::fwfeeds::geoip(action, db).await,
+        FirewallCommands::Threat { action } => super::fwfeeds::threat(action, db).await,
         FirewallCommands::MgmtOnly { action } => super::fwlists::mgmt_only(action, db).await,
         FirewallCommands::Flush => {
             let was_loaded = patronus_firewall::FirewallApplier::ruleset_loaded();

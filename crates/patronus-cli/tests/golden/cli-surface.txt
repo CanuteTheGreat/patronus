@@ -11546,6 +11546,10 @@ Commands:
   alias      Show and change the named lists rules can use
   schedule   Show and change the time windows for rules
   group      Show and change the groups of network ports
+  wan-guard  Show or set blocking of private and unallocated sources
+  hardening  Show or set protections against flooding
+  geoip      Country database and lists made from countries
+  threat     Lists of known-bad addresses to block
   mgmt-only  Show or set management-network-only access
   help       Show the help of a command
 
@@ -13008,6 +13012,527 @@ Show the help of a command
 
 Usage: patronus firewall group help help
 
+=== patronus firewall wan-guard hidden=false aliases=[]
+Show or set blocking of private and unallocated sources
+
+Block private and unallocated source addresses that arrive from the internet
+
+Usage: patronus firewall wan-guard [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show what is blocked on the internet side
+  set   Choose what is blocked on the internet side
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall wan-guard show
+
+=== patronus firewall wan-guard show hidden=false aliases=[]
+Show what is blocked on the internet side
+
+Usage: patronus firewall wan-guard show [OPTIONS]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall wan-guard show
+
+=== patronus firewall wan-guard set hidden=false aliases=[]
+Choose what is blocked on the internet side
+
+Change what is blocked: only the options you give are changed
+
+Usage: patronus firewall wan-guard set [OPTIONS]
+
+Options:
+      --block-private <BLOCK_PRIVATE>
+          Block private addresses (10.x, 192.168.x and the like) arriving from
+          the internet: on or off
+          
+          [possible values: on, off]
+
+      --block-bogons <BLOCK_BOGONS>
+          Block addresses nobody may use on the internet: on or off
+          
+          [possible values: on, off]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall wan-guard set --block-private on --block-bogons on
+
+=== patronus firewall wan-guard help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall wan-guard help [COMMAND]
+
+Commands:
+  show  Show what is blocked on the internet side
+  set   Choose what is blocked on the internet side
+  help  Show the help of a command
+
+=== patronus firewall wan-guard help show hidden=false aliases=[]
+Show what is blocked on the internet side
+
+Usage: patronus firewall wan-guard help show
+
+=== patronus firewall wan-guard help set hidden=false aliases=[]
+Choose what is blocked on the internet side
+
+Usage: patronus firewall wan-guard help set
+
+=== patronus firewall wan-guard help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall wan-guard help help
+
+=== patronus firewall hardening hidden=false aliases=[]
+Show or set protections against flooding
+
+Show or change the protections against flooding and unwanted packets
+
+Usage: patronus firewall hardening [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show the hardening settings
+  set   Change the hardening settings
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall hardening show
+
+=== patronus firewall hardening show hidden=false aliases=[]
+Show the hardening settings
+
+Usage: patronus firewall hardening show [OPTIONS]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall hardening show
+
+=== patronus firewall hardening set hidden=false aliases=[]
+Change the hardening settings
+
+Change the settings: only the options you give are changed
+
+Usage: patronus firewall hardening set [OPTIONS]
+
+Options:
+      --inbound-action <INBOUND_ACTION>
+          What to do with unwanted traffic from the internet: drop = say
+          nothing, reject = tell the sender
+          
+          [possible values: drop, reject]
+
+      --synflood <SYNFLOOD>
+          Limit new connections that arrive too fast (SYN flood protection): on
+          or off
+          
+          [possible values: on, off]
+
+      --synflood-rate <N/UNIT>
+          How many new connections per time, such as 25/second or 100/minute
+
+      --synflood-burst <N>
+          How many may come at once before the rate applies
+
+      --mss-clamp <PORTS>
+          Ports whose packets are shortened to fit: @wan, @optN or port names
+          (comma list); empty turns it off
+
+      --drop-ipv4-options <DROP_IPV4_OPTIONS>
+          Drop packets that carry IPv4 options: on or off
+          
+          [possible values: on, off]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall hardening set --synflood on --synflood-rate 25/second
+
+=== patronus firewall hardening help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall hardening help [COMMAND]
+
+Commands:
+  show  Show the hardening settings
+  set   Change the hardening settings
+  help  Show the help of a command
+
+=== patronus firewall hardening help show hidden=false aliases=[]
+Show the hardening settings
+
+Usage: patronus firewall hardening help show
+
+=== patronus firewall hardening help set hidden=false aliases=[]
+Change the hardening settings
+
+Usage: patronus firewall hardening help set
+
+=== patronus firewall hardening help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall hardening help help
+
+=== patronus firewall geoip hidden=false aliases=[]
+Country database and lists made from countries
+
+Country lookup database and the lists made from countries
+
+Usage: patronus firewall geoip [OPTIONS] <COMMAND>
+
+Commands:
+  show    Show the country database and its lists
+  set     Choose where the country database comes from
+  lookup  Find out which country an address is in
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall geoip show
+
+=== patronus firewall geoip show hidden=false aliases=[]
+Show the country database and its lists
+
+Show the country database and the lists made from countries
+
+Usage: patronus firewall geoip show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Format of the answer
+          
+          [default: table]
+          [possible values: table, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall geoip show
+
+=== patronus firewall geoip set hidden=false aliases=[]
+Choose where the country database comes from
+
+Change where the database comes from and how often it is renewed
+
+Usage: patronus firewall geoip set [OPTIONS]
+
+Options:
+      --db-url <URL>
+          Address to download the database from; empty = the built-in choice
+          
+          [default: ""]
+
+      --refresh-days <DAYS>
+          Renew the database after this many days
+          
+          [default: 30]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall geoip set --refresh-days 14
+
+=== patronus firewall geoip lookup hidden=false aliases=[]
+Find out which country an address is in
+
+Which country is an address in?
+
+Usage: patronus firewall geoip lookup [OPTIONS] <IP>
+
+Arguments:
+  <IP>
+          The address
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall geoip lookup 8.8.8.8
+
+=== patronus firewall geoip help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall geoip help [COMMAND]
+
+Commands:
+  show    Show the country database and its lists
+  set     Choose where the country database comes from
+  lookup  Find out which country an address is in
+  help    Show the help of a command
+
+=== patronus firewall geoip help show hidden=false aliases=[]
+Show the country database and its lists
+
+Usage: patronus firewall geoip help show
+
+=== patronus firewall geoip help set hidden=false aliases=[]
+Choose where the country database comes from
+
+Usage: patronus firewall geoip help set
+
+=== patronus firewall geoip help lookup hidden=false aliases=[]
+Find out which country an address is in
+
+Usage: patronus firewall geoip help lookup
+
+=== patronus firewall geoip help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall geoip help help
+
+=== patronus firewall threat hidden=false aliases=[]
+Lists of known-bad addresses to block
+
+Lists of known-bad addresses the router downloads and blocks (the Firewall page,
+Threat feeds)
+
+Usage: patronus firewall threat [OPTIONS] <COMMAND>
+
+Commands:
+  list    Show the threat feeds
+  set     Turn a threat feed on or off or change it
+  delete  Remove a threat feed you configured
+  budget  Limit the entries all threat feeds may hold
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall threat list
+
+=== patronus firewall threat list hidden=false aliases=[]
+Show the threat feeds
+
+Show the feeds, what is blocked and the budget
+
+Usage: patronus firewall threat list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          Format of the answer
+          
+          [default: table]
+          [possible values: table, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall threat list
+
+=== patronus firewall threat set hidden=false aliases=[]
+Turn a threat feed on or off or change it
+
+Turn a feed on or off, or change it; a new id makes a feed of your own (it needs
+--url)
+
+Usage: patronus firewall threat set [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Short id of the feed (see `patronus firewall threat list`): lower-case
+          letters, digits and _
+
+Options:
+      --enabled <ENABLED>
+          Use the feed: on or off
+          
+          [possible values: on, off]
+
+      --url <URL>
+          Address of the list
+
+      --direction <DIRECTION>
+          Which traffic to block: in, out or both
+          
+          [possible values: both, in, out]
+
+      --refresh-hours <HOURS>
+          Download again after this many hours
+
+      --max-entries <N>
+          Keep at most this many entries of the list
+
+      --description <DESCRIPTION>
+          What is this feed for?
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall threat set feodo --enabled on
+
+=== patronus firewall threat delete hidden=false aliases=[]
+Remove a threat feed you configured
+
+Usage: patronus firewall threat delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Short id of the feed
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall threat delete my_feed
+
+=== patronus firewall threat budget hidden=false aliases=[]
+Limit the entries all threat feeds may hold
+
+Set the most entries all feeds together may hold
+
+Usage: patronus firewall threat budget [OPTIONS] <MAX_TOTAL>
+
+Arguments:
+  <MAX_TOTAL>
+          Number of entries, 1000 to 1000000
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall threat budget 400000
+
+=== patronus firewall threat help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall threat help [COMMAND]
+
+Commands:
+  list    Show the threat feeds
+  set     Turn a threat feed on or off or change it
+  delete  Remove a threat feed you configured
+  budget  Limit the entries all threat feeds may hold
+  help    Show the help of a command
+
+=== patronus firewall threat help list hidden=false aliases=[]
+Show the threat feeds
+
+Usage: patronus firewall threat help list
+
+=== patronus firewall threat help set hidden=false aliases=[]
+Turn a threat feed on or off or change it
+
+Usage: patronus firewall threat help set
+
+=== patronus firewall threat help delete hidden=false aliases=[]
+Remove a threat feed you configured
+
+Usage: patronus firewall threat help delete
+
+=== patronus firewall threat help budget hidden=false aliases=[]
+Limit the entries all threat feeds may hold
+
+Usage: patronus firewall threat help budget
+
+=== patronus firewall threat help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus firewall threat help help
+
 === patronus firewall mgmt-only hidden=false aliases=[]
 Show or set management-network-only access
 
@@ -13110,6 +13635,10 @@ Commands:
   alias      Show and change the named lists rules can use
   schedule   Show and change the time windows for rules
   group      Show and change the groups of network ports
+  wan-guard  Show or set blocking of private and unallocated sources
+  hardening  Show or set protections against flooding
+  geoip      Country database and lists made from countries
+  threat     Lists of known-bad addresses to block
   mgmt-only  Show or set management-network-only access
   help       Show the help of a command
 
@@ -13321,6 +13850,100 @@ Usage: patronus firewall help group edit
 Delete a group
 
 Usage: patronus firewall help group delete
+
+=== patronus firewall help wan-guard hidden=false aliases=[]
+Show or set blocking of private and unallocated sources
+
+Usage: patronus firewall help wan-guard [COMMAND]
+
+Commands:
+  show  Show what is blocked on the internet side
+  set   Choose what is blocked on the internet side
+
+=== patronus firewall help wan-guard show hidden=false aliases=[]
+Show what is blocked on the internet side
+
+Usage: patronus firewall help wan-guard show
+
+=== patronus firewall help wan-guard set hidden=false aliases=[]
+Choose what is blocked on the internet side
+
+Usage: patronus firewall help wan-guard set
+
+=== patronus firewall help hardening hidden=false aliases=[]
+Show or set protections against flooding
+
+Usage: patronus firewall help hardening [COMMAND]
+
+Commands:
+  show  Show the hardening settings
+  set   Change the hardening settings
+
+=== patronus firewall help hardening show hidden=false aliases=[]
+Show the hardening settings
+
+Usage: patronus firewall help hardening show
+
+=== patronus firewall help hardening set hidden=false aliases=[]
+Change the hardening settings
+
+Usage: patronus firewall help hardening set
+
+=== patronus firewall help geoip hidden=false aliases=[]
+Country database and lists made from countries
+
+Usage: patronus firewall help geoip [COMMAND]
+
+Commands:
+  show    Show the country database and its lists
+  set     Choose where the country database comes from
+  lookup  Find out which country an address is in
+
+=== patronus firewall help geoip show hidden=false aliases=[]
+Show the country database and its lists
+
+Usage: patronus firewall help geoip show
+
+=== patronus firewall help geoip set hidden=false aliases=[]
+Choose where the country database comes from
+
+Usage: patronus firewall help geoip set
+
+=== patronus firewall help geoip lookup hidden=false aliases=[]
+Find out which country an address is in
+
+Usage: patronus firewall help geoip lookup
+
+=== patronus firewall help threat hidden=false aliases=[]
+Lists of known-bad addresses to block
+
+Usage: patronus firewall help threat [COMMAND]
+
+Commands:
+  list    Show the threat feeds
+  set     Turn a threat feed on or off or change it
+  delete  Remove a threat feed you configured
+  budget  Limit the entries all threat feeds may hold
+
+=== patronus firewall help threat list hidden=false aliases=[]
+Show the threat feeds
+
+Usage: patronus firewall help threat list
+
+=== patronus firewall help threat set hidden=false aliases=[]
+Turn a threat feed on or off or change it
+
+Usage: patronus firewall help threat set
+
+=== patronus firewall help threat delete hidden=false aliases=[]
+Remove a threat feed you configured
+
+Usage: patronus firewall help threat delete
+
+=== patronus firewall help threat budget hidden=false aliases=[]
+Limit the entries all threat feeds may hold
+
+Usage: patronus firewall help threat budget
 
 === patronus firewall help mgmt-only hidden=false aliases=[]
 Show or set management-network-only access
@@ -22728,6 +23351,10 @@ Commands:
   alias      Show and change the named lists rules can use
   schedule   Show and change the time windows for rules
   group      Show and change the groups of network ports
+  wan-guard  Show or set blocking of private and unallocated sources
+  hardening  Show or set protections against flooding
+  geoip      Country database and lists made from countries
+  threat     Lists of known-bad addresses to block
   mgmt-only  Show or set management-network-only access
 
 === patronus help firewall apply hidden=false aliases=[]
@@ -22938,6 +23565,100 @@ Usage: patronus help firewall group edit
 Delete a group
 
 Usage: patronus help firewall group delete
+
+=== patronus help firewall wan-guard hidden=false aliases=[]
+Show or set blocking of private and unallocated sources
+
+Usage: patronus help firewall wan-guard [COMMAND]
+
+Commands:
+  show  Show what is blocked on the internet side
+  set   Choose what is blocked on the internet side
+
+=== patronus help firewall wan-guard show hidden=false aliases=[]
+Show what is blocked on the internet side
+
+Usage: patronus help firewall wan-guard show
+
+=== patronus help firewall wan-guard set hidden=false aliases=[]
+Choose what is blocked on the internet side
+
+Usage: patronus help firewall wan-guard set
+
+=== patronus help firewall hardening hidden=false aliases=[]
+Show or set protections against flooding
+
+Usage: patronus help firewall hardening [COMMAND]
+
+Commands:
+  show  Show the hardening settings
+  set   Change the hardening settings
+
+=== patronus help firewall hardening show hidden=false aliases=[]
+Show the hardening settings
+
+Usage: patronus help firewall hardening show
+
+=== patronus help firewall hardening set hidden=false aliases=[]
+Change the hardening settings
+
+Usage: patronus help firewall hardening set
+
+=== patronus help firewall geoip hidden=false aliases=[]
+Country database and lists made from countries
+
+Usage: patronus help firewall geoip [COMMAND]
+
+Commands:
+  show    Show the country database and its lists
+  set     Choose where the country database comes from
+  lookup  Find out which country an address is in
+
+=== patronus help firewall geoip show hidden=false aliases=[]
+Show the country database and its lists
+
+Usage: patronus help firewall geoip show
+
+=== patronus help firewall geoip set hidden=false aliases=[]
+Choose where the country database comes from
+
+Usage: patronus help firewall geoip set
+
+=== patronus help firewall geoip lookup hidden=false aliases=[]
+Find out which country an address is in
+
+Usage: patronus help firewall geoip lookup
+
+=== patronus help firewall threat hidden=false aliases=[]
+Lists of known-bad addresses to block
+
+Usage: patronus help firewall threat [COMMAND]
+
+Commands:
+  list    Show the threat feeds
+  set     Turn a threat feed on or off or change it
+  delete  Remove a threat feed you configured
+  budget  Limit the entries all threat feeds may hold
+
+=== patronus help firewall threat list hidden=false aliases=[]
+Show the threat feeds
+
+Usage: patronus help firewall threat list
+
+=== patronus help firewall threat set hidden=false aliases=[]
+Turn a threat feed on or off or change it
+
+Usage: patronus help firewall threat set
+
+=== patronus help firewall threat delete hidden=false aliases=[]
+Remove a threat feed you configured
+
+Usage: patronus help firewall threat delete
+
+=== patronus help firewall threat budget hidden=false aliases=[]
+Limit the entries all threat feeds may hold
+
+Usage: patronus help firewall threat budget
 
 === patronus help firewall mgmt-only hidden=false aliases=[]
 Show or set management-network-only access

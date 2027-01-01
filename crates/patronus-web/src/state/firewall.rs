@@ -52,7 +52,7 @@ impl FirewallManager {
     }
 
     /// The shared rule administration over this manager's store and applier.
-    fn admin(&self) -> RuleAdmin<'_> {
+    pub(crate) fn admin(&self) -> RuleAdmin<'_> {
         RuleAdmin::new(&self.store, self.applier.as_ref(), "web")
     }
 
@@ -84,7 +84,7 @@ impl FirewallManager {
     }
 
     /// The kernel now reflects the schedules as of the last apply.
-    async fn note_pushed(&self) -> anyhow::Result<()> {
+    pub(crate) async fn note_pushed(&self) -> anyhow::Result<()> {
         let states = schedule::scheduled_rule_states(&self.store, schedule::now())
             .await
             .map_err(Self::e)?;

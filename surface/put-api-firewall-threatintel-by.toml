@@ -1,8 +1,7 @@
 feature = "put-api-firewall-threatintel-by"
-text = ""
+text = "Turn a threat feed on or off or change it"
 api = ["PUT /api/firewall/threatintel/:id"]
 page = ["templates/firewall.html", "ui2/js/fw-lists.js"]
-command = []
+command = ["firewall threat set"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

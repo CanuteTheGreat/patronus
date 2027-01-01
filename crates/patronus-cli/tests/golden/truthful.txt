@@ -84,6 +84,17 @@ firewall group delete	change
 firewall group edit	change
 firewall group list	read
 firewall mgmt-only set	change
+firewall wan-guard set	change
+firewall wan-guard show	read
+firewall hardening set	change
+firewall hardening show	read
+firewall geoip set	change
+firewall geoip show	read
+firewall geoip lookup	read
+firewall threat set	change
+firewall threat delete	change
+firewall threat budget	change
+firewall threat list	read
 firewall mgmt-only show	read
 firewall schedule add	change
 firewall schedule delete	change

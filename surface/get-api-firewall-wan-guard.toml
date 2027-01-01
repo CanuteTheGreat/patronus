@@ -1,8 +1,7 @@
 feature = "get-api-firewall-wan-guard"
-text = ""
+text = "Show what is blocked on the internet side"
 api = ["GET /api/firewall/wan-guard"]
 page = ["templates/firewall.html", "ui2/js/fw-settings.js"]
-command = []
+command = ["firewall wan-guard show"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"
