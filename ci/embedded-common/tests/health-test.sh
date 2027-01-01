@@ -195,5 +195,17 @@ rm -f "$W/state/events.log" "$W/state/running"; rm -rf "$W/run/"* "$W/wdt"; : > 
 sleep 18; kill "$(cat "$W/daemon.pid")" 2>/dev/null
 [ "$(wc -c < "$W/wdt")" -ge 6 ] && ok "watchdog fed every HEALTH_FEED seconds between rounds ($(wc -c < "$W/wdt") feeds in 8 s)" || no "feeder too slow ($(wc -c < "$W/wdt") bytes)"
 
+# 6 an update holds the supervisor: a failing check is not counted, restarted or rebooted while patronus-pkg's hold is fresh; it counts again when the hold ran out
+rm -f "$W/ssh-up" "$W/fix-on-restart" "$W/restarts" "$W/reboots-called" "$W/state/reboots" "$W/run/"*
+cut -d. -f1 /proc/uptime > "$W/run/hold"; rounds 12
+[ ! -f "$W/restarts" ] && [ ! -f "$W/reboots-called" ] && ok "update hold: 12 failing rounds, no restart, no reboot" || no "the supervisor acted during an update hold"
+[ -f "$W/run/hold" ] && grep -q hold "$W/run/beat" && ok "update hold: the beat says so, the hold stays until the updater removes it" || no "hold beat"
+rm -f "$W/run/hold"; rounds 3
+[ "$(wc -l < "$W/restarts" 2>/dev/null || echo 0)" = 1 ] && ok "hold removed: the failing check is counted and restarted again" || no "no restart after the hold was removed"
+rm -f "$W/restarts"; echo 1 > "$W/run/hold"; HEALTH_UPDATE_HOLD_MAX=1 rounds 1
+[ ! -f "$W/run/hold" ] && grep -q 'update hold ran out' "$W/state/events.log" && ok "a hold the updater never removed runs out by itself" || no "stale hold kept the supervisor quiet"
+echo x > "$W/run/hold"; rounds 1
+[ ! -f "$W/run/hold" ] && ok "a malformed hold is ignored and removed" || no "malformed hold kept"
+
 echo "health tests: $pass passed, $failn failed"
 [ "$failn" = 0 ]

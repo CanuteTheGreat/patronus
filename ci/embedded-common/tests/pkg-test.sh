@@ -45,7 +45,7 @@ PKG_KEYRING=$R/usr/share/openpgp-keys/ctg-binhost.gpg
 PKG_CHOST=$CHOST
 PKG_ELIBC=musl
 CONF
-    : > "$W/mounts"; : > "$W/svc"; : > "$W/reqs"; : > "$W/kernel"; : > "$W/reboot"; rm -f "$W/unhealthy" "$W/kernel-fail" "$W/reverted"
+    : > "$W/mounts"; : > "$W/svc"; : > "$W/svc.hold"; : > "$W/reqs"; : > "$W/kernel"; : > "$W/reboot"; rm -f "$W/unhealthy" "$W/kernel-fail" "$W/reverted"
     echo 900000 > "$W/free"
     export PKG_WGET=$W/wget PKG_MOUNT=$W/mount PKG_SVC=$W/svc.sh PKG_HEALTH=$W/health.sh PKG_KERNEL_HOOK=$W/khook PKG_REBOOT=$W/reboot.sh PKG_DF=$W/df PKG_AWK_DIR=$R/usr/libexec/patronus PKG_NOW=1800000000
     export PKG_REVERTED=$W/reverted.sh PKG_UNAME=$W/uname.sh; echo 6.12.112 > "$W/uname"
@@ -66,7 +66,7 @@ cat > "$W/mount" <<'EOF2'
 #!/bin/sh
 echo "mount $*" >> "$W_MOUNTS"
 EOF2
-printf '#!/bin/sh\necho "$1 $2" >> "$W_SVC"\n' > "$W/svc.sh"
+printf '#!/bin/sh\necho "$1 $2" >> "$W_SVC"\n[ -s "$PKG_ROOT/run/patronus/health/hold" ] && echo held >> "$W_SVC.hold" || echo free >> "$W_SVC.hold"\n' > "$W/svc.sh"
 printf '#!/bin/sh\n[ ! -e "$W_UNHEALTHY" ]\n' > "$W/health.sh"
 printf '#!/bin/sh\n[ ! -e "$W_KFAIL" ] || exit 1\necho "$1 $2" >> "$W_KERNEL"\n' > "$W/khook"
 printf '#!/bin/sh\necho reboot >> "$W_REBOOT"\n' > "$W/reboot.sh"
@@ -105,6 +105,8 @@ eq "one package: generation 1 is current" "$(gen)" 1
 eq "one package: installed version is the new one" "$(inst net-wireless/hostapd)" 2.11
 eq "one package: the others are untouched" "$(inst net-misc/openssh)" 10.0
 eq "one package: only hostapd was restarted" "$(cat "$W/svc")" "restart hostapd"
+eq "one package: the health supervisor was held while the service restarted" "$(cat "$W/svc.hold")" "held"
+[ ! -e "$R/run/patronus/health/hold" ] && ok "one package: the hold is gone once the update is judged" || no "the hold stayed after a good update"
 eq "one package: no reboot" "$(cat "$W/reboot")" ""
 eq "one package: the base file is untouched (read-only base)" "$(cat "$R/usr/sbin/hostapd")" hostapd-2.10
 [ -f "$R/data/pkg/layers/net-wireless/hostapd-2.11-1/usr/sbin/hostapd" ] && ok "one package: new file is in its own layer" || no "layer missing"
@@ -179,6 +181,7 @@ $PK update > "$W/o" 2>&1; rc=$?
 eq "broken service: exit code 2" "$rc" 2
 eq "broken service: current is still the old generation" "$(gen)" 0
 eq "broken service: restarted, then restarted again after going back" "$(cat "$W/svc" | tr '\n' ';')" "restart hostapd;restart hostapd;"
+[ ! -e "$R/run/patronus/health/hold" ] && ok "broken service: the hold is gone after going back" || no "the hold stayed after a reverted update"
 has "broken service: the base was stacked back last" "$(tail -n 4 "$W/mounts" | tr '\n' ' ')" "run/patronus/pkg/empty:$R/run/patronus/pkg/base/usr"
 eq "broken service: old version" "$(inst net-wireless/hostapd)" 2.10
 has "broken service: page says so" "$($PK status)" "reverted: The new version did not pass its health check"

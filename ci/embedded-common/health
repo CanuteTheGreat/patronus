@@ -24,6 +24,7 @@ umask 027
 : "${HEALTH_INTERVAL:=10}" "${HEALTH_FAILS:=3}" "${HEALTH_WIFI_FAILS:=6}" "${HEALTH_RESTARTS:=2}" "${HEALTH_SETTLE:=20}"
 : "${HEALTH_TCP:=22:dropbear 443:patronus-web}" "${HEALTH_WDT_TIMEOUT:=15}" "${HEALTH_FEED:=3}" "${HEALTH_MAX_REBOOTS:=3}"
 : "${HEALTH_BACKOFF:=300}" "${HEALTH_REBOOT:=reboot}" "${HEALTH_SLEEP:=sleep}" "${HEALTH_WIFI:=auto}"
+: "${HEALTH_UPDATE_HOLD_MAX:=900}"
 : "${HEALTH_MEM_MIN_KB:=6144}" "${HEALTH_MEM_FAILS:=6}" "${HEALTH_LOOP_GAP:=3600}"   # MemAvailable floor (kB) and consecutive failing rounds before a reboot
 : "${HEALTH_MIN_UPTIME:=120}"        # s after boot before any check can fail (services and radios are still starting)
 : "${HEALTH_HARD_REBOOT_AFTER:=90}" "${HEALTH_SYSRQ:=/proc/sysrq-trigger}"
@@ -243,6 +244,18 @@ idle_feed() {
   done
 }
 
+# An update holds the supervisor (patronus-pkg writes the uptime into $HEALTH_RUN/hold while it restarts the services of a new package on purpose and
+# judges them): no check is counted, nothing is restarted, nothing is rebooted, for at most HEALTH_UPDATE_HOLD_MAX s. The watchdog is still fed, and a hold
+# that is never removed (the updater died) runs out by itself. Without it a program update whose web UI needs longer than HEALTH_FAILS rounds to come back
+# was "repaired" by this supervisor in the middle of the update and ended in a reboot (seen in the AR750S simulator, 2027-01-01).
+hold_active() {
+  [ -f "$HEALTH_RUN/hold" ] || return 1
+  h=$(cat "$HEALTH_RUN/hold" 2>/dev/null)
+  case "$h" in ""|*[!0-9]*) rm -f "$HEALTH_RUN/hold"; return 1 ;; esac
+  [ $(( $(up) - h )) -lt "$HEALTH_UPDATE_HOLD_MAX" ] && return 0
+  rm -f "$HEALTH_RUN/hold"; event "update hold ran out after ${HEALTH_UPDATE_HOLD_MAX}s: the checks count again"; return 1
+}
+
 # ---- one round ------------------------------------------------------------------------------------------------
 round() {
   [ -f "$HEALTH_RUN/rebooting" ] && return 0
@@ -250,6 +263,9 @@ round() {
   if [ "$WDT_OK" = 0 ] && [ "$WDT_WANT" = 1 ] && wdt_ready && wdt_open; then event "hardware watchdog armed (${HEALTH_WDT_TIMEOUT}s) after sshd and hostapd came up, fed by this supervisor"; fi
   feed
   if [ "$(up)" -lt "$HEALTH_MIN_UPTIME" ] && [ -z "${HEALTH_NO_GRACE:-}" ]; then echo "$(up) grace" > "$HEALTH_RUN/beat"; return 0; fi
+  if hold_active; then
+    rm -f "${HEALTH_RUN:?}"/*.fails "${HEALTH_RUN:?}"/*.restarts; echo "$(up) hold" > "$HEALTH_RUN/beat"; return 0
+  fi
   if [ -f "$HEALTH_RUN/unclean" ]; then
     # the previous boot died without a clean stop: put its saved log tail and the last snapshot into syslog (off-device copy)
     rm -f "$HEALTH_RUN/unclean"
