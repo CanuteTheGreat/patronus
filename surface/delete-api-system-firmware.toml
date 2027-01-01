@@ -1,8 +1,7 @@
 feature = "delete-api-system-firmware"
-text = ""
+text = "Throw away the uploaded image"
 api = ["DELETE /api/system/firmware"]
 page = ["templates/system.html", "ui2/js/sys-updates.js"]
-command = []
+command = ["firmware discard"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

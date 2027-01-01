@@ -57,7 +57,10 @@ const KEYS: &[(&str, &str, Kind)] = &[
     ),
     ("reboot_grace_s", "GUARD_REBOOT_GRACE", Kind::Int(10, 600)),
 ];
-const CHECKS: &[&str] = &["network", "ssh", "web", "hostapd"];
+/// The checks the boot guard can run (the page's list and `--checks` of `firmware boot-guard set`).
+pub const CHECKS: &[&str] = &["network", "ssh", "web", "hostapd"];
+/// What the boot guard does about the access point software.
+pub const HOSTAPD_MODES: &[&str] = &["auto", "require", "off"];
 
 fn invalid(m: impl Into<String>) -> Error {
     Error::Config(format!("Invalid boot rollback setting: {}", m.into()))
@@ -102,7 +105,7 @@ fn file_value(kind: &Kind, name: &str, v: &Value) -> Result<String> {
             }
         }
         Kind::Hostapd => match v.as_str() {
-            Some(s @ ("auto" | "require" | "off")) => Ok(s.to_string()),
+            Some(s) if HOSTAPD_MODES.contains(&s) => Ok(s.to_string()),
             _ => Err(invalid("hostapd must be auto, require or off")),
         },
     }

@@ -202,6 +202,16 @@ _patronus() {
             "device address/show") node="device address show" ;;
             "device address/set") node="device address set" ;;
             "device address/confirm") node="device address confirm" ;;
+            "/firmware") node="firmware" ;;
+            "firmware/status") node="firmware status" ;;
+            "firmware/upload") node="firmware upload" ;;
+            "firmware/install") node="firmware install" ;;
+            "firmware/discard") node="firmware discard" ;;
+            "firmware/rollback") node="firmware rollback" ;;
+            "firmware/confirm") node="firmware confirm" ;;
+            "firmware/boot-guard") node="firmware boot-guard" ;;
+            "firmware boot-guard/show") node="firmware boot-guard show" ;;
+            "firmware boot-guard/set") node="firmware boot-guard set" ;;
             "/tunnel") node="tunnel" ;;
             "tunnel/create") node="tunnel create" ;;
             "tunnel/list") node="tunnel list" ;;
@@ -565,7 +575,7 @@ _patronus() {
         esac
     done
     case "$node" in
-        "") words="--config --db --help --verbose --version -V -c -h -v api-key apply bgp captive-portal cert completions config cron ddns device dhcp dns doctor edge firewall gateway gitops guest ha host import interface ipdb kea-ddns logs metrics nic-identity ntp offload plugin qos relay route segmentation service services status udp-relay update users vpn web-settings wifi ztp" ;;
+        "") words="--config --db --help --verbose --version -V -c -h -v api-key apply bgp captive-portal cert completions config cron ddns device dhcp dns doctor edge firewall firmware gateway gitops guest ha host import interface ipdb kea-ddns logs metrics nic-identity ntp offload plugin qos relay route segmentation service services status udp-relay update users vpn web-settings wifi ztp" ;;
         "logs") words="--db --help --previous-boot -h" ;;
         "apply") words="--bootstrap --db --dry-run --help --phase -h" ;;
         "doctor") words="--bundle --db --help --json --repair -h" ;;
@@ -764,6 +774,16 @@ _patronus() {
         "device address show") words="--db --help --output -h -o" ;;
         "device address set") words="--address --confirm-within --db --dns --gateway --help -h" ;;
         "device address confirm") words="--db --help --host -h" ;;
+        "firmware") words="--db --help -h boot-guard confirm discard install rollback status upload" ;;
+        "firmware status") words="--db --help --output -h -o" ;;
+        "firmware upload") words="--db --help -h" ;;
+        "firmware install") words="--db --force --help --restart -h" ;;
+        "firmware discard") words="--db --help -h" ;;
+        "firmware rollback") words="--db --help --restart -h" ;;
+        "firmware confirm") words="--db --help -h" ;;
+        "firmware boot-guard") words="--db --help -h set show" ;;
+        "firmware boot-guard show") words="--db --help --output -h -o" ;;
+        "firmware boot-guard set") words="--attempts --checks --db --enabled --help --hostapd --interval-s --net-ping --pass-rounds --reboot-grace-s --require --watchdog --watchdog-timeout-s --window-s -h" ;;
         "tunnel") words="--db --help -h create delete list show start stop" ;;
         "tunnel create") words="--db --destination --help --protocol --source -d -h -p -s" ;;
         "tunnel list") words="--db --help -h" ;;

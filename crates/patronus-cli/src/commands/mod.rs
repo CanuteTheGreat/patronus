@@ -26,6 +26,7 @@ pub mod dns;
 pub mod doctor;
 pub mod edge;
 pub mod firewall;
+pub mod firmware;
 pub mod firstboot;
 pub mod fwfeeds;
 pub mod fwlists;

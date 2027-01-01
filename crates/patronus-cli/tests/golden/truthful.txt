@@ -87,6 +87,14 @@ device ssh-key list	read
 device address set	change
 device address confirm	change
 device address show	read
+firmware status	read
+firmware upload	change
+firmware install	change
+firmware discard	change
+firmware rollback	change
+firmware confirm	change
+firmware boot-guard show	read
+firmware boot-guard set	change
 firewall apply	change
 firewall alias add	change
 firewall alias delete	change

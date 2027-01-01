@@ -1,8 +1,7 @@
 feature = "post-api-system-firmware-rollback"
-text = ""
+text = "Go back to the previous image"
 api = ["POST /api/system/firmware/rollback"]
 page = ["templates/system.html", "ui2/js/sys-updates.js"]
-command = []
+command = ["firmware rollback"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

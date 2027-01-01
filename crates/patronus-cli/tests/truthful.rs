@@ -635,6 +635,13 @@ const SCENARIOS: &[Sc] = &[
         &["inside"],
     ),
     sc("firewall mgmt-only set", &["off"]),
+    // a system image needs the router firmware's helpers; elsewhere each must refuse and change nothing
+    sc("firmware upload", &["{DIR}/absent.img"]),
+    sc("firmware install", &["--restart"]),
+    sc("firmware discard", &[]),
+    sc("firmware rollback", &["--restart"]),
+    sc("firmware confirm", &[]),
+    sc("firmware boot-guard set", &["--attempts", "3"]),
     sc("wifi kick", &["--interface", "nosuchwlan0", "--mac", "aa:bb:cc:dd:ee:ff"]),
     sc("wifi block", &["aa:bb:cc:dd:ee:ff"]),
     // the unit's own settings need the router firmware's helpers; elsewhere each must refuse and change nothing
