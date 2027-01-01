@@ -63,6 +63,21 @@ pub fn vmac_ifname(vrid: u8, v6: bool) -> String {
     format!("hav{}_{}", if v6 { 6 } else { 4 }, vrid)
 }
 
+/// Election guard. keepalived ignores a WEIGHTED tracked file for an instance of a sync group (measured: "ignoring tracked file ... due to
+/// SYNC group"), so a priority bonus cannot work here; a tracked file with weight 0 puts the instance in FAULT while it holds a non-zero value.
+/// `HOLD_FILE` is that file: the supervisor writes `1` while a BACKUP that woke from a pause has not settled. A FAULT member releases the
+/// address at once and advertises priority 0, so a BACKUP that promoted itself on an expired timer (the live owner's adverts were not read
+/// yet) gives the role back, and the live owner, which stepped down for its advert, takes it again within its skew time.
+pub const HOLD_FILE: &str = "/run/patronus/ha-hold";
+/// `1` while this member is a confirmed owner (written by the notify script with the role). A paused member that was an owner is the
+/// business of the gate and the announcer (its peer may really have taken over); only a paused BACKUP is held.
+pub const OWNER_FILE: &str = "/run/patronus/ha-owner";
+/// A supervisor tick (50 ms) that comes later than this means the member was frozen or starved (a VM pause, SIGSTOP, a stall).
+pub const PAUSE_GAP_MS: u64 = 250;
+/// After a pause a BACKUP is held (FAULT) and unconfirmed for this long: longer than a master-down interval at the default 100 ms advert (0.35 s),
+/// so the live owner's adverts are heard before the member may speak again.
+pub const AWAKE_SETTLE_MS: u64 = 600;
+
 /// keepalived `preempt_delay`: seconds after its start before a preempting member takes the master role back.
 pub const PREEMPT_DELAY_S: u32 = 30;
 
@@ -124,6 +139,9 @@ pub fn render_keepalived(p: &Params) -> Result<String, String> {
         "global_defs {{\n    router_id {}\n    enable_script_security\n    script_user root\n    vrrp_min_garp on\n    vrrp_garp_master_repeat 1\n    vrrp_garp_master_refresh 0\n}}\n\n",
         ident(&p.router_id)
     ));
+    o.push_str(&format!(
+        "track_file patronus_hold {{\n    file {HOLD_FILE}\n    weight 0\n}}\n\n"
+    ));
     let mut names = vec![];
     for v6 in [false, true] {
         if !v6 && p.v4.is_empty() {
@@ -166,6 +184,7 @@ pub fn render_keepalived(p: &Params) -> Result<String, String> {
                 "    unicast_src_ip {src}\n    unicast_peer {{\n        {peer}\n    }}\n"
             ));
         }
+        o.push_str("    track_file {\n        patronus_hold\n    }\n");
         if !p.track.is_empty() {
             o.push_str("    track_interface {\n");
             for t in &p.track {
@@ -402,6 +421,35 @@ pub fn render_notify(p: &Params) -> String {
         ));
     }
     o.push_str("KEPT=0\nif [ \"$RELOAD\" = 1 ] && [ \"$STATE\" = master ]; then KEPT=1; fi\n");
+    // Election guard: the supervisor marks the member `unconfirmed` when it woke from a pause. A MASTER role taken on an expired timer
+    // right after such a wake-up may be wrong (the peer is alive and its adverts were not read yet): wait here, before any WAN, gate
+    // or table action, until the member has been awake for a full settle time or keepalived took the role away again (the live
+    // owner's advert has the higher priority: it steps down within one advert). Then the owner flag follows the real role.
+    let holder = if let Some((a, plen)) = p.v4.first() {
+        format!(
+            "holder() {{ ip -o -4 addr show dev {} 2>/dev/null | grep -q ' {a}/{plen} '; }}\n",
+            vmac_ifname(p.vrid, false)
+        )
+    } else {
+        format!(
+            "holder() {{ ip -o -6 addr show dev {} 2>/dev/null | grep -q 'fe80::1/'; }}\n",
+            vmac_ifname(p.vrid, true)
+        )
+    };
+    o.push_str(&holder);
+    o.push_str(&format!(
+        "AW=${{PATRONUS_HA_GATE_CTL:-{GATE_CTL}}}/awake\nBF=${{PATRONUS_HA_OWNER:-{OWNER_FILE}}}\n\
+setowner() {{ [ -e \"$BF\" ] || printf '0\\n' > \"$BF\" 2>/dev/null; printf '%s\\n' \"$1\" | dd of=\"$BF\" conv=notrunc 2>/dev/null; }}\n\
+if [ \"$STATE\" = master ] && [ \"$KEPT\" != 1 ] && [ -s \"$AW\" ]; then\n\
+  MARK=$(sed -n 's/^unconfirmed \\([0-9][0-9]*\\).*/\\1/p' \"$AW\" | head -1)\n\
+  if [ -n \"$MARK\" ]; then\n\
+    while holder && [ $(( $(date +%s%N) / 1000000 - MARK )) -lt {AWAKE_SETTLE_MS} ] 2>/dev/null; do sleep 0.05 2>/dev/null || sleep 1; done\n\
+  fi\n\
+  if holder; then printf '%s master %s awake-settled\\n' \"$(date +%s.%N)\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n\
+  else STATE=backup; printf '%s master %s unconfirmed-lost-role\\n' \"$(date +%s.%N)\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null; fi\n\
+fi\n\
+if [ \"$KEPT\" != 1 ]; then if [ \"$STATE\" = master ]; then setowner 1; else setowner 0; fi; fi\n"
+    ));
     o.push_str("printf '%s %s %s\\n' \"$(date +%s.%N)\" \"$STATE\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n");
     // the state file the warm standby reads (ha_standby::v2_is_master): owner-only publishers (DDNS, UPnP) follow it
     o.push_str("U=$(printf '%s' \"$STATE\" | tr a-z A-Z)\nHS=${PATRONUS_HA_STATE:-/run/patronus/ha-state}\nprintf '%s %s\\n' \"$U\" \"$(date +%s)\" > \"$HS.tmp\" 2>/dev/null && mv \"$HS.tmp\" \"$HS\" 2>/dev/null\n");
@@ -699,6 +747,18 @@ pub fn prepare(p: &Params) -> Result<(), String> {
     if !child.wait().map_err(|e| e.to_string())?.success() {
         return Err("nft guard table failed".into());
     }
+    let _ = std::fs::create_dir_all("/run/patronus");
+    if !alive {
+        // a fresh keepalived starts as BACKUP: not an owner, not held
+        let _ = std::fs::write(OWNER_FILE, "0\n");
+        let _ = std::fs::write(HOLD_FILE, "0\n");
+    } else {
+        for f in [OWNER_FILE, HOLD_FILE] {
+            if !std::path::Path::new(f).exists() {
+                let _ = std::fs::write(f, "0\n");
+            }
+        }
+    }
     if alive {
         return Ok(());
     }
@@ -917,13 +977,87 @@ fn commit_connections() {
     }
 }
 
+
+/// Detects that this member was frozen or starved: its own 50 ms loop comes back much later than planned (CLOCK_MONOTONIC, so a
+/// whole-VM pause counts as well as SIGSTOP). Pure: the caller passes the time.
+#[derive(Debug)]
+pub struct PauseWatch {
+    last: std::time::Instant,
+}
+
+impl PauseWatch {
+    pub fn new(now: std::time::Instant) -> Self {
+        PauseWatch { last: now }
+    }
+    /// Some(gap) when the time since the previous call is at least [`PAUSE_GAP_MS`] more than the planned `period_ms`.
+    pub fn tick(&mut self, now: std::time::Instant, period_ms: u64) -> Option<std::time::Duration> {
+        let d = now.saturating_duration_since(self.last);
+        self.last = now;
+        if d.as_millis() as u64 >= period_ms + PAUSE_GAP_MS {
+            Some(d)
+        } else {
+            None
+        }
+    }
+}
+
+/// Write `1` or `0` into a flag file that keepalived watches, in place and without truncating (an empty file would read as `0` for a moment).
+fn write_flag(path: &str, on: bool) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path) {
+        let _ = f.write_all(if on { b"1\n" } else { b"0\n" });
+    }
+}
+
+/// Does this member hold the gateway address right now (keepalived puts it on the virtual device while MASTER only)?
+fn holds_identity(vrid: u8) -> bool {
+    [false, true].iter().any(|v6| {
+        std::process::Command::new("ip")
+            .args(["-o", "addr", "show", "dev", &vmac_ifname(vrid, *v6)])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains("inet"))
+            .unwrap_or(false)
+    })
+}
+
 /// The supervisor loop: 50 ms ticks, never returns.
 pub fn supervise(vrid: u8, main_pid: &str, vrrp_pid_cfg: &str) -> ! {
     let mut s = Supervisor::default();
     std::thread::spawn(move || crate::ha_reclaim::watch(vrid));
     let mut tick = 0u64;
     let mut prev_opens: Option<u64> = None;
+    let mut pause = PauseWatch::new(std::time::Instant::now());
+    // the election guard: a BACKUP that was frozen for about a master-down interval (too short for the announcer's 600 ms gap limit) may
+    // promote itself on an expired timer before it has read the live owner's adverts. It is held in FAULT (HOLD_FILE) for the settle time:
+    // a role it took is released at once (priority 0 advert), the live owner takes it again, and the member listens before it may speak.
+    let adir = std::path::Path::new(GATE_CTL);
+    let mut held_from: Option<std::time::Instant> = None;
     loop {
+        let now = std::time::Instant::now();
+        if let Some(gap) = pause.tick(now, 50) {
+            let owner = std::fs::read_to_string(OWNER_FILE).map(|t| t.trim() == "1").unwrap_or(false);
+            if !owner && held_from.is_none() {
+                write_flag(HOLD_FILE, true);
+                crate::ha_awake::mark_unconfirmed_after_gap(adir, "election-gap");
+                held_from = Some(now);
+                eprintln!(
+                    "ha-identity: this BACKUP was frozen or starved for {} ms: held in FAULT for {} ms, it does not speak before it has listened",
+                    gap.as_millis(),
+                    AWAKE_SETTLE_MS
+                );
+            }
+        }
+        if let Some(t) = held_from {
+            if now.duration_since(t).as_millis() as u64 >= AWAKE_SETTLE_MS {
+                write_flag(HOLD_FILE, false);
+                held_from = None;
+                if !holds_identity(vrid) {
+                    // still a BACKUP: nothing left to wait for (a member that took the role confirms in its notify)
+                    crate::ha_awake::confirm(adir);
+                }
+                eprintln!("ha-identity: the hold is over, the member listens as a BACKUP again");
+            }
+        }
         tick += 1;
         if tick.is_multiple_of(4) {
             let now = std::fs::read_to_string("/run/patronus-ha/gate/status")
@@ -1926,6 +2060,37 @@ mod tests {
         if let Ok(o) = o {
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         }
+    }
+
+    #[test]
+    fn a_held_member_is_in_fault_through_a_weightless_tracked_file() {
+        let c = render_keepalived(&params()).unwrap();
+        // weight 0: keepalived ignores a weighted tracked file for an instance of a sync group
+        assert!(c.contains(&format!("track_file patronus_hold {{\n    file {HOLD_FILE}\n    weight 0\n}}")), "{c}");
+        assert_eq!(c.matches("    track_file {\n        patronus_hold\n    }").count(), 2, "both instances: {c}");
+    }
+
+    #[test]
+    fn the_notify_script_waits_for_an_unconfirmed_member_and_follows_the_real_role() {
+        let n = render_notify(&params());
+        assert!(n.contains("awake-settled") && n.contains("unconfirmed-lost-role"), "{n}");
+        assert!(n.contains("setowner 1") && n.contains("setowner 0"), "{n}");
+        // the wait comes before any conntrack, WAN or gate action of the MASTER run
+        let wait = n.find("awake-settled").unwrap();
+        assert!(wait < n.find("ctresync master").unwrap());
+        assert!(wait < n.find("GATE=").unwrap());
+    }
+
+    #[test]
+    fn a_tick_that_comes_much_later_than_planned_is_a_pause() {
+        let t0 = std::time::Instant::now();
+        let ms = |n| std::time::Duration::from_millis(n);
+        let mut w = PauseWatch::new(t0);
+        assert!(w.tick(t0 + ms(52), 50).is_none(), "a normal tick");
+        assert!(w.tick(t0 + ms(52 + 120), 50).is_none(), "a slow tick is not a pause");
+        let g = w.tick(t0 + ms(52 + 120 + 410), 50).expect("0.41 s frozen");
+        assert_eq!(g.as_millis(), 410);
+        assert!(w.tick(t0 + ms(52 + 120 + 410 + 50), 50).is_none(), "back to normal");
     }
 
     #[test]
