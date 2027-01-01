@@ -551,6 +551,14 @@ src_install() {
 }
 
 pkg_postinst() {
+	# net-dns/unbound installs /etc/unbound/var as root:unbound 0770 for the anchor file of auto-trust-anchor-file; Patronus keeps its anchor in
+	# /var/lib/unbound/root.key (the directory unbound writes), so this one is empty and nothing writes there. root:unbound 0750: the service can still
+	# read it, group write is gone (image gate normalize-fs-perms; health check "BAD directory mode: /etc/unbound/var is 770"). Not touched when it holds
+	# files (an administrator keeps the anchor there on purpose); an update of net-dns/unbound puts 0770 back and the next update of this package undoes it.
+	if [[ -d ${EROOT}/etc/unbound/var && -z $(ls -A "${EROOT}/etc/unbound/var" 2>/dev/null) ]]; then
+		chown root:unbound "${EROOT}/etc/unbound/var" 2>/dev/null && chmod 0750 "${EROOT}/etc/unbound/var" \
+			|| ewarn "could not tighten ${EROOT}/etc/unbound/var to root:unbound 0750"
+	fi
 	# installs without boot environments: every kernel a top-level menu entry (GRUB can fall back to the previous one), then a fresh grub.cfg with the
 	# fallback chain. ZFS boot-environment installs (a static menu owned by the installer's hook) and image builds (ROOT set) are left alone.
 	if [[ -z ${ROOT} && ! -e /etc/horcrux/be.conf && ! -e /etc/kernel/postinst.d/90-horcrux-be && -f /etc/default/grub ]]; then

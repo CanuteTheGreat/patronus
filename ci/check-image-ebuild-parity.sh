@@ -20,6 +20,10 @@ E=$P/image/patronus-image.ebuild
 for g in 'files/\*\.initd' 'files/\*\.service' 'files/\*\.timer'; do
   grep -Eq "$g" "$E" || bad "$E does not install by glob over $g (a hand-kept list loses new service files)"
 done
+# /etc/unbound/var (net-dns/unbound: root:unbound 0770, unused by Patronus) is tightened to root:unbound 0750 by every way the product is installed
+for e in "$E" gentoo/net-firewall/patronus/patronus-0.2.0.ebuild gentoo/net-firewall/patronus/patronus-9999.ebuild; do
+  grep -q 'chmod 0750 "${EROOT}/etc/unbound/var"' "$e" || bad "$e does not tighten /etc/unbound/var to root:unbound 0750 in pkg_postinst"
+done
 grep -q 'newconfd files/patronus.confd patronus' "$E" || bad "$E does not install /etc/conf.d/patronus"
 grep -q 'pamd_mimic_system patronus auth account' "$E" || bad "$E does not install the patronus PAM service"
 
