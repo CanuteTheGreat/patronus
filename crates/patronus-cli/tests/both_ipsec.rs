@@ -12,7 +12,10 @@ use serde_json::{json, Value};
 /// charon) and `systemctl` or an init script (stop charon when no tunnel is left). Stand-ins that accept every call, put in place
 /// only where the real one is missing, and removed again at the end. The two tests share them and the
 /// `/etc/swanctl` file, so they run one after the other.
-struct FakeTools(Vec<&'static str>, #[allow(dead_code)] tokio::sync::MutexGuard<'static, ()>);
+struct FakeTools(
+    Vec<&'static str>,
+    #[allow(dead_code)] tokio::sync::MutexGuard<'static, ()>,
+);
 
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -20,7 +23,11 @@ impl FakeTools {
     async fn new() -> Self {
         let guard = ONE_AT_A_TIME.lock().await;
         let mut made = Vec::new();
-        for path in ["/usr/sbin/swanctl", "/usr/bin/systemctl", "/etc/init.d/strongswan"] {
+        for path in [
+            "/usr/sbin/swanctl",
+            "/usr/bin/systemctl",
+            "/etc/init.d/strongswan",
+        ] {
             let p = std::path::Path::new(path);
             if !p.exists() {
                 std::fs::write(p, "#!/bin/sh\nexit 0\n").unwrap();
