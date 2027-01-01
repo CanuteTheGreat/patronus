@@ -1,8 +1,7 @@
 feature = "put-api-system-updates-channel"
-text = ""
+text = "Show or set the update channel and mirror"
 api = ["PUT /api/system/updates/channel"]
 page = ["templates/system.html", "ui2/js/sys-updates.js"]
-command = []
+command = ["update channel"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

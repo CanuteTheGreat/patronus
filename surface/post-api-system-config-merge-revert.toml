@@ -1,8 +1,7 @@
 feature = "post-api-system-config-merge-revert"
-text = ""
+text = "Add new defaults of a package to /etc/patronus/*.toml"
 api = ["POST /api/system/config-merge/revert"]
 page = ["templates/system.html", "ui2/js/sys-updates.js"]
-command = []
+command = ["config merge"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"
