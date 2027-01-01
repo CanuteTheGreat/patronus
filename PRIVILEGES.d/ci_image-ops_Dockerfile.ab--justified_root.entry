@@ -1,0 +1,1 @@
+ci/image-ops/Dockerfile.ab | justified[root] | emerges the package as root inside the build (Portage needs root) and only compares file lists; nothing runs in it | manual A/B proof image (package-ab.yml), built on a CI runner, never shipped or run, removed at the end of the job
