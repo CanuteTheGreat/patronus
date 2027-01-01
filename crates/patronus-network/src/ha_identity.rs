@@ -1777,7 +1777,11 @@ mod tests {
             takeover.lines().any(|l| l == "-c"),
             "a takeover with a dead peer still commits what the external cache holds: {takeover}"
         );
-        assert_eq!(ready.split_whitespace().next(), Some("confirmed"), "the gate is released either way");
+        assert_eq!(
+            ready.split_whitespace().next(),
+            Some("confirmed"),
+            "the gate is released either way"
+        );
     }
 
     /// Fault 17, captured on the rebased build (run 11, 26.6 s): the bulk of the peer arrives in bursts (4 packets, then 360); a wait that
