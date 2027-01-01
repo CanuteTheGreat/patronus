@@ -48,7 +48,8 @@ async fn round() -> Round {
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let t0 = Instant::now();
     let commits = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let last_ms = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)); // of the last commit, since t0 (+1, 0 = none)
+    // when the last commit happened, in ms since t0, plus 1 (0 = none yet)
+    let last_ms = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     // the holder: commits back to back, so the lock is hardly ever free, for 4 stall times
     let (s2, c2, l2) = (stop.clone(), commits.clone(), last_ms.clone());
     let holder = tokio::spawn(async move {
@@ -62,7 +63,10 @@ async fn round() -> Round {
                 .unwrap();
             tx.commit().await.unwrap();
             c2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            l2.store(t0.elapsed().as_millis() as u64 + 1, std::sync::atomic::Ordering::SeqCst);
+            l2.store(
+                t0.elapsed().as_millis() as u64 + 1,
+                std::sync::atomic::Ordering::SeqCst,
+            );
         }
     });
     tokio::time::sleep(Duration::from_millis(50)).await;
