@@ -1,8 +1,7 @@
 feature = "put-api-firewall-mgmt-only"
-text = ""
+text = "Switch management-network-only access on or off"
 api = ["PUT /api/firewall/mgmt-only"]
 page = ["templates/interfaces.html", "ui2/js/fw-settings.js"]
-command = []
+command = ["firewall mgmt-only set"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

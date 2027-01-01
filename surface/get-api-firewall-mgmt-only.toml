@@ -1,8 +1,7 @@
 feature = "get-api-firewall-mgmt-only"
-text = ""
+text = "Show if SSH and the web page answer only on the management network"
 api = ["GET /api/firewall/mgmt-only"]
 page = ["templates/interfaces.html", "ui2/js/fw-settings.js", "ui2/js/net-interfaces.js"]
-command = []
+command = ["firewall mgmt-only show"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

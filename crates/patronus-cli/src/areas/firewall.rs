@@ -51,6 +51,160 @@ pub enum FirewallCommands {
         #[command(subcommand)]
         action: NatCommands,
     },
+
+    /// Named lists of addresses, ports or countries that rules can use (the Firewall page, Lists)
+    Alias {
+        #[command(subcommand)]
+        action: AliasCommands,
+    },
+
+    /// Time windows that switch rules on and off (the Firewall page, Schedules)
+    Schedule {
+        #[command(subcommand)]
+        action: ScheduleCommands,
+    },
+
+    /// Named sets of network ports that rules can use as one (the Firewall page, Interface groups)
+    Group {
+        #[command(subcommand)]
+        action: GroupCommands,
+    },
+
+    /// Show or set: with a management network, SSH and the web page answer only there
+    #[command(name = "mgmt-only")]
+    MgmtOnly {
+        #[command(subcommand)]
+        action: MgmtOnlyCommands,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum AliasCommands {
+    /// List the lists
+    List {
+        /// Format of the answer
+        #[arg(short, long, value_parser = one_of(fwrules::OUTPUT_FORMATS), default_value = fwrules::OUTPUT_TABLE)]
+        output: String,
+    },
+    /// Show one list with everything in it
+    Show {
+        /// Name of the list
+        name: String,
+        /// Format of the answer
+        #[arg(short, long, value_parser = one_of(fwrules::OUTPUT_FORMATS), default_value = fwrules::OUTPUT_TABLE)]
+        output: String,
+    },
+    /// Add a list: it is stored and loaded at once
+    Add(AliasAdd),
+    /// Change a list: only the options you give are changed; the type cannot change
+    Edit(AliasAdd),
+    /// Delete a list (refused while a rule uses it)
+    Delete {
+        /// Name of the list
+        name: String,
+    },
+}
+
+/// Options of `firewall alias add` and `edit`: the fields of the list form.
+#[derive(Args)]
+pub struct AliasAdd {
+    /// Name of the list: a letter, then letters, digits or _ (at most 31)
+    pub name: String,
+    /// What it holds: addresses, ports, addresses or ports from a web list, or countries
+    #[arg(long = "type", value_parser = one_of(patronus_firewall::list_admin::ALIAS_TYPES), default_value = "host")]
+    pub alias_type: String,
+    /// What is in the list: addresses, networks, ports or country codes (comma list; repeat the option to add more)
+    #[arg(long, value_delimiter = ',')]
+    pub entries: Vec<String>,
+    /// Web list types: the address the list is downloaded from
+    #[arg(long, value_name = "URL")]
+    pub url: Option<String>,
+    /// Web list types: download again after this many hours
+    #[arg(long, value_name = "HOURS")]
+    pub refresh_hours: Option<f64>,
+    /// What is this list for?
+    #[arg(long)]
+    pub description: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum ScheduleCommands {
+    /// List the schedules and whether each one is on now
+    List {
+        /// Format of the answer
+        #[arg(short, long, value_parser = one_of(fwrules::OUTPUT_FORMATS), default_value = fwrules::OUTPUT_TABLE)]
+        output: String,
+    },
+    /// Add a schedule
+    Add(ScheduleAdd),
+    /// Replace a schedule (give every option again)
+    Edit(ScheduleAdd),
+    /// Delete a schedule
+    Delete {
+        /// Name of the schedule
+        name: String,
+    },
+}
+
+#[derive(Args)]
+pub struct ScheduleAdd {
+    /// Name of the schedule: a letter, then letters, digits or _ (at most 31)
+    pub name: String,
+    /// Days it is on (comma list)
+    #[arg(long, required = true, value_delimiter = ',', value_parser = one_of(patronus_firewall::list_admin::SCHEDULE_DAYS))]
+    pub days: Vec<String>,
+    /// Time of day it starts, HH:MM
+    #[arg(long, required = true)]
+    pub start: String,
+    /// Time of day it ends, HH:MM (an end before the start runs past midnight)
+    #[arg(long, required = true)]
+    pub end: String,
+    /// What is this schedule for?
+    #[arg(long)]
+    pub description: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum GroupCommands {
+    /// List the groups with the ports they mean now and the rules that use them
+    List {
+        /// Format of the answer
+        #[arg(short, long, value_parser = one_of(fwrules::OUTPUT_FORMATS), default_value = fwrules::OUTPUT_TABLE)]
+        output: String,
+    },
+    /// Add a group
+    Add(GroupAdd),
+    /// Replace the members of a group
+    Edit(GroupAdd),
+    /// Delete a group (refused while a rule uses it)
+    Delete {
+        /// Name of the group
+        name: String,
+    },
+}
+
+#[derive(Args)]
+pub struct GroupAdd {
+    /// Name of the group
+    pub name: String,
+    /// Members: port names or roles such as @lan, @opt1 (comma list)
+    #[arg(long, required = true, value_delimiter = ',')]
+    pub members: Vec<String>,
+    /// What is this group for?
+    #[arg(long)]
+    pub description: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum MgmtOnlyCommands {
+    /// Show if SSH and the web page answer only on the management network
+    Show,
+    /// Switch it on or off
+    Set {
+        /// on or off
+        #[arg(value_parser = one_of(&["on", "off"]))]
+        state: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -406,6 +560,25 @@ pub const HELP: &[crate::help::H] = &[
     crate::help::H("firewall rule move", "", "Move a firewall rule in the list", "patronus firewall rule move 12 top\npatronus firewall rule move 12 --above 5"),
     crate::help::H("firewall rule allow-above", "", "Allow traffic with a new rule above the one that blocks it", "patronus firewall rule allow-above 7 --source 192.168.10.20 --expires-in 2h"),
     crate::help::H("firewall rule hits", "", "Show how many times each rule matched traffic", "patronus firewall rule hits\npatronus firewall rule hits -o json"),
+    crate::help::H("firewall alias", "", "Show and change the named lists rules can use", "patronus firewall alias list"),
+    crate::help::H("firewall alias list", "", "Show the lists", "patronus firewall alias list\npatronus firewall alias list -o json"),
+    crate::help::H("firewall alias show", "", "Show one list with everything in it", "patronus firewall alias show printers"),
+    crate::help::H("firewall alias add", "", "Add a list of addresses, ports or countries", "patronus firewall alias add printers --entries 192.168.10.20,192.168.10.21\npatronus firewall alias add blocked --type geoip --entries CN,RU"),
+    crate::help::H("firewall alias edit", "", "Change a list", "patronus firewall alias edit printers --entries 192.168.10.20"),
+    crate::help::H("firewall alias delete", "", "Delete a list", "patronus firewall alias delete printers"),
+    crate::help::H("firewall schedule", "", "Show and change the time windows for rules", "patronus firewall schedule list"),
+    crate::help::H("firewall schedule list", "", "Show the schedules and whether each is on now", "patronus firewall schedule list"),
+    crate::help::H("firewall schedule add", "", "Add a schedule", "patronus firewall schedule add workdays --days mon,tue,wed,thu,fri --start 08:00 --end 18:00"),
+    crate::help::H("firewall schedule edit", "", "Replace a schedule", "patronus firewall schedule edit workdays --days mon,tue --start 09:00 --end 17:00"),
+    crate::help::H("firewall schedule delete", "", "Delete a schedule", "patronus firewall schedule delete workdays"),
+    crate::help::H("firewall group", "", "Show and change the groups of network ports", "patronus firewall group list"),
+    crate::help::H("firewall group list", "", "Show the groups", "patronus firewall group list"),
+    crate::help::H("firewall group add", "", "Add a group of network ports", "patronus firewall group add inside --members @lan,@opt1"),
+    crate::help::H("firewall group edit", "", "Replace the members of a group", "patronus firewall group edit inside --members @lan"),
+    crate::help::H("firewall group delete", "", "Delete a group", "patronus firewall group delete inside"),
+    crate::help::H("firewall mgmt-only", "", "Show or set management-network-only access", "patronus firewall mgmt-only show"),
+    crate::help::H("firewall mgmt-only show", "", "Show if SSH and the web page answer only on the management network", "patronus firewall mgmt-only show"),
+    crate::help::H("firewall mgmt-only set", "", "Switch management-network-only access on or off", "patronus firewall mgmt-only set off"),
     crate::help::H("firewall nat", "", "Show and change port forwards and NAT", "patronus firewall nat list"),
     crate::help::H("firewall nat list", "", "Show the port forwards and NAT rules", "patronus firewall nat list\npatronus firewall nat list -o json"),
     crate::help::H("firewall nat add", "", "Add a port forward or a NAT rule", "patronus firewall nat add --type DNAT --interface @wan --protocol tcp --external-port 8022 --target 192.168.10.5:22"),

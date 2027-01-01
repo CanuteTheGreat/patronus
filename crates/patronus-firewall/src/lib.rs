@@ -17,6 +17,7 @@ pub mod hit_store;
 pub mod hits;
 pub mod ifgroups;
 pub mod ipv6;
+pub mod list_admin;
 pub mod nftables;
 pub mod rule_admin;
 pub mod rules;

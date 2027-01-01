@@ -73,7 +73,22 @@ edge run	service
 edge status	read
 edge sync	change
 firewall apply	change
+firewall alias add	change
+firewall alias delete	change
+firewall alias edit	change
+firewall alias list	read
+firewall alias show	read
 firewall flush	change
+firewall group add	change
+firewall group delete	change
+firewall group edit	change
+firewall group list	read
+firewall mgmt-only set	change
+firewall mgmt-only show	read
+firewall schedule add	change
+firewall schedule delete	change
+firewall schedule edit	change
+firewall schedule list	read
 firewall nat add	change
 firewall nat delete	change
 firewall nat edit	change

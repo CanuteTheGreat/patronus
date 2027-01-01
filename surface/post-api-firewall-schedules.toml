@@ -1,8 +1,7 @@
 feature = "post-api-firewall-schedules"
-text = ""
+text = "Add a schedule"
 api = ["POST /api/firewall/schedules"]
 page = ["templates/firewall.html", "ui2/js/fw-lists.js"]
-command = []
+command = ["firewall schedule add"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

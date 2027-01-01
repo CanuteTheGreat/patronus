@@ -596,6 +596,40 @@ const SCENARIOS: &[Sc] = &[
         &["1", "--target", "192.0.2.6:22"],
     ),
     sc("firewall nat outbound set", &["manual"]),
+    sc("firewall alias add", &["printers", "--entries", "192.0.2.20,192.0.2.21"]),
+    sc_after(
+        "firewall alias edit",
+        &["firewall alias add printers --entries 192.0.2.20"],
+        &["printers", "--entries", "192.0.2.30"],
+    ),
+    sc_after(
+        "firewall alias delete",
+        &["firewall alias add printers --entries 192.0.2.20"],
+        &["printers"],
+    ),
+    sc("firewall schedule add", &["workdays", "--days", "mon,tue", "--start", "08:00", "--end", "18:00"]),
+    sc_after(
+        "firewall schedule edit",
+        &["firewall schedule add workdays --days mon --start 08:00 --end 18:00"],
+        &["workdays", "--days", "tue", "--start", "09:00", "--end", "17:00"],
+    ),
+    sc_after(
+        "firewall schedule delete",
+        &["firewall schedule add workdays --days mon --start 08:00 --end 18:00"],
+        &["workdays"],
+    ),
+    sc("firewall group add", &["inside", "--members", "@lan"]),
+    sc_after(
+        "firewall group edit",
+        &["firewall group add inside --members @lan"],
+        &["inside", "--members", "@lan,@opt1"],
+    ),
+    sc_after(
+        "firewall group delete",
+        &["firewall group add inside --members @lan"],
+        &["inside"],
+    ),
+    sc("firewall mgmt-only set", &["off"]),
     // a port that does not exist: the command must refuse and say which ports there are
     sc("interface set", &["nosuchnic0", "--role", "lan"]),
     sc("interface up", &["nosuchnic0"]),

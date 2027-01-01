@@ -1,7 +1,7 @@
 feature = "put-api-firewall-interface-groups-by"
-text = ""
+text = "Replace the members of a group"
 api = ["PUT /api/firewall/interface-groups/:name"]
-page = []
-command = []
+page = ["ui2/js/fw-settings.js"]
+command = ["firewall group edit"]
 privilege = "firewall"
-status = "api-only"
+status = "both"

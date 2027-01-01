@@ -1,8 +1,7 @@
 feature = "delete-api-firewall-interface-groups-by"
-text = ""
+text = "Delete a group"
 api = ["DELETE /api/firewall/interface-groups/:name"]
 page = ["ui2/js/fw-settings.js"]
-command = []
+command = ["firewall group delete"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"
