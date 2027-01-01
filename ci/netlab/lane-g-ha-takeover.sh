@@ -193,7 +193,10 @@ for _ in range(3):
 PY
 handover_round() { # $1 = supervise (1|0); prints the longest silence of the round in $work/sil
     local sup=$1 end g4 g6
-    N c ping -c1 -W1 10.77.0.1 >/dev/null || true; N c ping -6 -c1 -W1 "fe80::1%$BASE" >/dev/null || true
+    # state, not time: both families must answer before the hand-over starts, else the round measures a pair that never worked (CI run 73749: v6 silent
+    # for 73.95 s of a 75 s window with the supervisor, v4 fine: the v6 side was not there from the start, or died at the take-over; the log could not tell which)
+    wait_for 15 N c ping -c1 -W1 10.77.0.1 >/dev/null 2>&1 || fail "precondition: the client gets no IPv4 answer from 10.77.0.1 before the hand-over (supervisor $sup)"
+    wait_for 15 N c ping -6 -c1 -W1 "fe80::1%$BASE" >/dev/null 2>&1 || fail "precondition: the client gets no IPv6 answer from fe80::1 before the hand-over (supervisor $sup)"
     end=$(( $(date +%s) + TRIAL_S ))
     bg N c ping -D -O -n -i 0.05 -c $(( TRIAL_S * 20 )) 10.77.0.1 >"$work/p4" 2>&1
     bg N c ping -D -O -n -i 0.05 -c $(( TRIAL_S * 20 )) "fe80::1%$BASE" >"$work/p6" 2>&1
@@ -202,9 +205,23 @@ handover_round() { # $1 = supervise (1|0); prints the longest silence of the rou
     write_member a 1 10.77.0.3 10.77.0.2 100
     kill -HUP "$(cat "$work/ka-a.pid")"
     wait_for 60 has_addr b 'inet 10.77.0.1/24' || fail "b did not take over"
+    took=$(date +%s.%N)
     N c python3 "$work/steal.py"
     sleep $(( end - $(date +%s) + 1 ))
     g4=$(gaps "$work/p4" $end); g6=$(gaps "$work/p6" $end)
+    # where the silence sits, relative to the take-over (so that a failure says: before it, at it, or never healed)
+    for f in p4 p6; do
+        python3 -I - "$work/$f" "$took" "$end" "$f" <<'PY'
+import re,sys
+ts=[float(m.group(1)) for l in open(sys.argv[1]) if (m:=re.match(r'\[(\d+\.\d+)\].*bytes from',l))]
+took=float(sys.argv[2]); end=float(sys.argv[3])
+if not ts: print("  %s: no reply at all"%sys.argv[4]); sys.exit()
+g=max(((b-a,a,b) for a,b in zip(ts,ts[1:])), default=(0,ts[0],ts[0]))
+tail=(end-ts[-1],ts[-1],end)
+w=max(g,tail)
+print("  %s: first reply %+.1f s, last reply %+.1f s, longest silence %.2f s from %+.1f s to %+.1f s (0 = the take-over)"%(sys.argv[4],ts[0]-took,ts[-1]-took,w[0],w[1]-took,w[2]-took))
+PY
+    done
     echo "  silence v4 ${g4}s v6 ${g6}s (supervisor $sup)"
     awk -v a="$g4" -v b="$g6" 'BEGIN{print (a>b?a:b)}' >"$work/sil"
 }
