@@ -977,7 +977,6 @@ fn commit_connections() {
     }
 }
 
-
 /// Detects that this member was frozen or starved: its own 50 ms loop comes back much later than planned (CLOCK_MONOTONIC, so a
 /// whole-VM pause counts as well as SIGSTOP). Pure: the caller passes the time.
 #[derive(Debug)]
@@ -1004,7 +1003,12 @@ impl PauseWatch {
 /// Write `1` or `0` into a flag file that keepalived watches, in place and without truncating (an empty file would read as `0` for a moment).
 fn write_flag(path: &str, on: bool) {
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+    {
         let _ = f.write_all(if on { b"1\n" } else { b"0\n" });
     }
 }
@@ -1035,7 +1039,9 @@ pub fn supervise(vrid: u8, main_pid: &str, vrrp_pid_cfg: &str) -> ! {
     loop {
         let now = std::time::Instant::now();
         if let Some(gap) = pause.tick(now, 50) {
-            let owner = std::fs::read_to_string(OWNER_FILE).map(|t| t.trim() == "1").unwrap_or(false);
+            let owner = std::fs::read_to_string(OWNER_FILE)
+                .map(|t| t.trim() == "1")
+                .unwrap_or(false);
             if !owner && held_from.is_none() {
                 write_flag(HOLD_FILE, true);
                 crate::ha_awake::mark_unconfirmed_after_gap(adir, "election-gap");
@@ -2066,14 +2072,27 @@ mod tests {
     fn a_held_member_is_in_fault_through_a_weightless_tracked_file() {
         let c = render_keepalived(&params()).unwrap();
         // weight 0: keepalived ignores a weighted tracked file for an instance of a sync group
-        assert!(c.contains(&format!("track_file patronus_hold {{\n    file {HOLD_FILE}\n    weight 0\n}}")), "{c}");
-        assert_eq!(c.matches("    track_file {\n        patronus_hold\n    }").count(), 2, "both instances: {c}");
+        assert!(
+            c.contains(&format!(
+                "track_file patronus_hold {{\n    file {HOLD_FILE}\n    weight 0\n}}"
+            )),
+            "{c}"
+        );
+        assert_eq!(
+            c.matches("    track_file {\n        patronus_hold\n    }")
+                .count(),
+            2,
+            "both instances: {c}"
+        );
     }
 
     #[test]
     fn the_notify_script_waits_for_an_unconfirmed_member_and_follows_the_real_role() {
         let n = render_notify(&params());
-        assert!(n.contains("awake-settled") && n.contains("unconfirmed-lost-role"), "{n}");
+        assert!(
+            n.contains("awake-settled") && n.contains("unconfirmed-lost-role"),
+            "{n}"
+        );
         assert!(n.contains("setowner 1") && n.contains("setowner 0"), "{n}");
         // the wait comes before any conntrack, WAN or gate action of the MASTER run
         let wait = n.find("awake-settled").unwrap();
@@ -2087,10 +2106,16 @@ mod tests {
         let ms = |n| std::time::Duration::from_millis(n);
         let mut w = PauseWatch::new(t0);
         assert!(w.tick(t0 + ms(52), 50).is_none(), "a normal tick");
-        assert!(w.tick(t0 + ms(52 + 120), 50).is_none(), "a slow tick is not a pause");
+        assert!(
+            w.tick(t0 + ms(52 + 120), 50).is_none(),
+            "a slow tick is not a pause"
+        );
         let g = w.tick(t0 + ms(52 + 120 + 410), 50).expect("0.41 s frozen");
         assert_eq!(g.as_millis(), 410);
-        assert!(w.tick(t0 + ms(52 + 120 + 410 + 50), 50).is_none(), "back to normal");
+        assert!(
+            w.tick(t0 + ms(52 + 120 + 410 + 50), 50).is_none(),
+            "back to normal"
+        );
     }
 
     #[test]
