@@ -1,8 +1,7 @@
 feature = "put-api-system-settings-by"
-text = ""
+text = "Change a setting"
 api = ["PUT /api/system/settings/:key"]
 page = ["ui2/js/sys-access.js"]
-command = []
+command = ["system setting set"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

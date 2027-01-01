@@ -1,8 +1,7 @@
 feature = "post-api-system-groups"
-text = ""
+text = "Add a group with privileges per area"
 api = ["POST /api/system/groups"]
 page = ["templates/system.html", "ui2/js/sys-access.js"]
-command = []
+command = ["system group add"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

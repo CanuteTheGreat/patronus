@@ -1,8 +1,7 @@
 feature = "post-api-system-settings-by-revert"
-text = ""
+text = "Put a setting back to an earlier value"
 api = ["POST /api/system/settings/:key/revert"]
 page = ["ui2/js/sys-access.js"]
-command = []
+command = ["system setting revert"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

@@ -1,8 +1,7 @@
 feature = "post-api-system-services-by-restart"
-text = ""
+text = "Stop a service and start it again"
 api = ["POST /api/system/services/:name/restart"]
 page = ["templates/system.html", "templates/widgets/live.html"]
-command = []
+command = ["system service restart"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

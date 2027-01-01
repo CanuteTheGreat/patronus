@@ -1,8 +1,7 @@
 feature = "get-api-system-settings"
-text = ""
+text = "List every stored setting"
 api = ["GET /api/system/settings"]
 page = ["ui2/js/sys-access.js"]
-command = []
+command = ["system setting list"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

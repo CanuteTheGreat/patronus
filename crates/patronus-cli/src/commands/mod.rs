@@ -85,6 +85,8 @@ pub mod segmentation;
 pub mod service;
 pub mod site;
 pub mod status;
+#[cfg(any(feature = "web", feature = "web-multicall"))]
+pub mod system;
 pub mod tunnel;
 pub mod udprelay;
 pub mod update;

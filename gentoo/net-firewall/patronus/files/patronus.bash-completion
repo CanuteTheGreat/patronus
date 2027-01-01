@@ -249,6 +249,25 @@ _patronus() {
             "backup target/delete") node="backup target delete" ;;
             "backup target/run") node="backup target run" ;;
             "/factory-reset") node="factory-reset" ;;
+            "/system") node="system" ;;
+            "system/service") node="system service" ;;
+            "system service/list") node="system service list" ;;
+            "system service/start") node="system service start" ;;
+            "system service/stop") node="system service stop" ;;
+            "system service/restart") node="system service restart" ;;
+            "system/group") node="system group" ;;
+            "system group/list") node="system group list" ;;
+            "system group/add") node="system group add" ;;
+            "system group/delete") node="system group delete" ;;
+            "system/auth-server") node="system auth-server" ;;
+            "system auth-server/list") node="system auth-server list" ;;
+            "system auth-server/add") node="system auth-server add" ;;
+            "system auth-server/delete") node="system auth-server delete" ;;
+            "system/setting") node="system setting" ;;
+            "system setting/list") node="system setting list" ;;
+            "system setting/history") node="system setting history" ;;
+            "system setting/set") node="system setting set" ;;
+            "system setting/revert") node="system setting revert" ;;
             "/cron") node="cron" ;;
             "cron/list") node="cron list" ;;
             "cron/show") node="cron show" ;;
@@ -588,7 +607,7 @@ _patronus() {
         esac
     done
     case "$node" in
-        "") words="--config --db --help --verbose --version -V -c -h -v api-key apply backup bgp captive-portal cert completions config cron ddns device dhcp dns doctor edge factory-reset firewall firmware gateway gitops guest ha host import interface ipdb kea-ddns logs metrics nic-identity ntp offload plugin qos relay route segmentation service services status udp-relay update users vpn web-settings wifi ztp" ;;
+        "") words="--config --db --help --verbose --version -V -c -h -v api-key apply backup bgp captive-portal cert completions config cron ddns device dhcp dns doctor edge factory-reset firewall firmware gateway gitops guest ha host import interface ipdb kea-ddns logs metrics nic-identity ntp offload plugin qos relay route segmentation service services status system udp-relay update users vpn web-settings wifi ztp" ;;
         "logs") words="--db --help --previous-boot -h" ;;
         "apply") words="--bootstrap --db --dry-run --help --phase -h" ;;
         "doctor") words="--bundle --db --help --json --repair -h" ;;
@@ -834,6 +853,25 @@ _patronus() {
         "backup target delete") words="--db --help -h" ;;
         "backup target run") words="--db --help -h" ;;
         "factory-reset") words="--confirm --db --help -h" ;;
+        "system") words="--db --help -h auth-server group service setting" ;;
+        "system service") words="--db --help -h list restart start stop" ;;
+        "system service list") words="--db --help --output -h -o" ;;
+        "system service start") words="--db --help -h" ;;
+        "system service stop") words="--db --help -h" ;;
+        "system service restart") words="--db --help -h" ;;
+        "system group") words="--db --help -h add delete list" ;;
+        "system group list") words="--db --help --output -h -o" ;;
+        "system group add") words="--db --description --help --privilege -h" ;;
+        "system group delete") words="--db --help -h" ;;
+        "system auth-server") words="--db --help -h add delete list" ;;
+        "system auth-server list") words="--db --help --output -h -o" ;;
+        "system auth-server add") words="--base-dn --bind-dn --bind-password-file --db --default-role --help --kind --operator-group --port --secret-file --timeout-secs --tls --user-filter -h" ;;
+        "system auth-server delete") words="--db --help -h" ;;
+        "system setting") words="--db --help -h history list revert set" ;;
+        "system setting list") words="--db --help --output -h -o" ;;
+        "system setting history") words="--db --help --output -h -o" ;;
+        "system setting set") words="--db --help -h" ;;
+        "system setting revert") words="--db --help -h" ;;
         "cron") words="--db --help -h add disable enable list remove show status" ;;
         "cron list") words="--db --help -h" ;;
         "cron show") words="--db --help -h" ;;

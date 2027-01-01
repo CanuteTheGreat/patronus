@@ -1,8 +1,7 @@
 feature = "get-api-system-auth-servers"
-text = ""
+text = "List the login servers"
 api = ["GET /api/system/auth-servers"]
 page = ["templates/system.html", "ui2/js/sys-access.js"]
-command = []
+command = ["system auth-server list"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"
