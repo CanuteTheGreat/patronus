@@ -1,8 +1,7 @@
 feature = "get-api-device-address"
-text = ""
+text = "Show how the unit gets its address"
 api = ["GET /api/device/address"]
 page = ["templates/device.html"]
-command = []
+command = ["device address show"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

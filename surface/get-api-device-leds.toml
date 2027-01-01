@@ -1,8 +1,7 @@
 feature = "get-api-device-leds"
-text = ""
+text = "Show whether the lights are on"
 api = ["GET /api/device/leds"]
 page = ["templates/device.html"]
-command = []
+command = ["device leds show"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

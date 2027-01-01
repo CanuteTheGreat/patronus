@@ -1,8 +1,7 @@
 feature = "post-api-wifi-block"
-text = ""
+text = "Keep a device off the networks"
 api = ["POST /api/wifi/block"]
 page = ["templates/wifi.html", "ui2/js/net-wifi.js"]
-command = []
+command = ["wifi block"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

@@ -1,8 +1,7 @@
 feature = "get-api-device-ssh-keys"
-text = ""
+text = "List the keys that may sign in"
 api = ["GET /api/device/ssh-keys"]
 page = ["templates/device.html"]
-command = []
+command = ["device ssh-key list"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

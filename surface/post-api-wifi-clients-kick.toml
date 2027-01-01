@@ -1,8 +1,7 @@
 feature = "post-api-wifi-clients-kick"
-text = ""
+text = "Disconnect one device from a network"
 api = ["POST /api/wifi/clients/kick"]
 page = ["templates/wifi.html", "ui2/js/net-wifi.js"]
-command = []
+command = ["wifi kick"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

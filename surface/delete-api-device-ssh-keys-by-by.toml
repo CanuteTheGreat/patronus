@@ -1,8 +1,7 @@
 feature = "delete-api-device-ssh-keys-by-by"
-text = ""
+text = "Take a key away"
 api = ["DELETE /api/device/ssh-keys/:user/:fingerprint"]
 page = ["templates/device.html"]
-command = []
+command = ["device ssh-key delete"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"
