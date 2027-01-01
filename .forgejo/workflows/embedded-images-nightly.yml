@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'optional comma list of images to build: ax1800-openrc,ax1800-systemd,slate-nor,ar750s-payload (empty = all)'
+        description: 'optional comma list of images to build: ax1800-openrc,ax1800-systemd,slate-nor,ar750s-payload (empty = all); ax1800-payload only on request'
         required: false
         default: ''
       publish:
@@ -91,6 +91,37 @@ jobs:
         # which the lane watcher (gentoo-binhost inputs hash) sees and the lane rebuilds from. A failed publish fails a SCHEDULED run on main, never a branch or manual run.
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event.inputs.publish != 'false' }}   # also after a red update-index publish: one missing secret must not hide the other
         continue-on-error: ${{ github.event_name != 'schedule' }}   # a scheduled run on main that cannot publish is RED (the scripts exit 1 then); branch and manual runs stay green
+        env:
+          UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
+        run: |
+          bash ci/embedded-common/router-payload.sh version >/dev/null
+          v=$(bash ci/embedded-common/router-payload.sh pack ax1800 ci-out/pack/patronus-cli ci-out/router-payload)
+          bash ci/embedded-common/router-payload.sh publish ax1800 ci-out/router-payload/patronus-router-ax1800-$v.tar.xz "$v"
+
+  ax1800-payload:
+    name: GL-AX1800 program package only (patronus-cli -> payload of the lane arm64/ax1800; no image, no update index)
+    # Only on request (only=ax1800-payload), never scheduled: the scheduled image job above publishes the same package after its gates. This one builds
+    # the program alone and publishes nothing but the package patronus-router-ax1800 + current/VERSION (the lane watcher sees it, docs 14.8), so a
+    # program package can be put in the lane without a new image in the update index. It needs no signing key. A failed publish FAILS this job: it exists to publish.
+    if: ${{ contains(github.event.inputs.only, 'ax1800-payload') }}
+    runs-on: arm64
+    timeout-minutes: 1440   # no wall-clock cap of our own (the runner's platform limit still applies); the stall guard kills a stuck step
+    container:
+      image: catthehacker/ubuntu:act-latest
+    env:
+      ISO_STALL_MIN: '90'
+      ISO_STALL_PROBE: docker stats --no-stream --format '{{.CPUPerc}}' pax1800-${{ github.run_id }}-${{ github.run_attempt }}-openrc | awk '{sub(/%/,""); exit !($1+0>5)}'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Builder container (image cached on the host)
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh up openrc
+      - name: Build the program only
+        run: bash ci/iso-stall-guard.sh -- bash ci/embedded-aarch64/ax1800/ci-docker.sh payload openrc
+      - name: Remove the builder container
+        if: always()
+        run: docker rm -f pax1800-${{ github.run_id }}-${{ github.run_attempt }}-openrc >/dev/null 2>&1 || true
+      - name: Pack the program and publish it as the package of the board lane (main only, publish != false)
+        if: ${{ github.ref == 'refs/heads/main' && github.event.inputs.publish != 'false' }}
         env:
           UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
         run: |

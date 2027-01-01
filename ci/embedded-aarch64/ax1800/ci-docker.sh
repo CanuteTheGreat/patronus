@@ -5,13 +5,14 @@
 # sibling builder container with `docker cp` (a -v bind of the job's checkout would resolve on the host, not here).
 #   up     build/reuse the builder image, start the container, copy the checkout in
 #   build  ci-build.sh for this variant: host tests, patronus-cli, (systemd), userland, assemble, NAND budget
+#   payload  only the program (stage-patronus.sh): no image, no signing key, no gate; copies patronus-cli to ./ci-out/pack for router-payload.sh (job ax1800-payload)
 #   qemu   qemu-gate.sh for this variant (QEMU aarch64 virt; TCG on hosts without KVM)
 #   resilience  boot-resilience-gate.sh: two APs booted at once with the router dead / slow / late, power cuts, damaged settings
 #   rollback  rollback-gate.sh: the image's boot rollback under a real U-Boot (good image confirms, bad images revert)
 #   pkg    pkg-gate.sh (openrc): package updates in the booted root (one package, bad signature, full disk, broken service, downgrade, power cuts)
 #   down   copy summaries/results/serial logs and the signed sysupgrade tar (+ .asc: what ci/update-publish.sh publishes) out to ./ci-out, remove the container
 set -euo pipefail
-CMD=${1:?usage: ci-docker.sh up|build|qemu|resilience|rollback|pkg|down <openrc|systemd>}; V=${2:?variant}
+CMD=${1:?usage: ci-docker.sh up|build|payload|qemu|resilience|rollback|pkg|down <openrc|systemd>}; V=${2:?variant}
 case "$V" in openrc|systemd) ;; *) echo "variant must be openrc or systemd"; exit 2;; esac
 H=ci/embedded-aarch64/ax1800
 IMG=pembed-ax1800-builder:$(sha256sum "$H/Dockerfile.builder" | cut -c1-12)
@@ -31,6 +32,16 @@ build)
   # reads and deletes it after assemble.sh; no key = assemble.sh refuses to make an unsigned image
   if [ -n "${RELEASE_SIGNING_KEY:-}" ]; then printf '%s\n' "$RELEASE_SIGNING_KEY" | docker exec -i "$C" sh -c 'umask 077; cat > /w/.release-signing-key'; fi
   docker exec -e PKG_LANE_SOURCES="${PKG_LANE_SOURCES:-}" -e VARIANTS="$V" -e SOURCE_REV="$SHA" -e SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD 2>/dev/null || true)" -e PATRONUS_BUILD_CHANNEL="${PATRONUS_BUILD_CHANNEL:-}" -e TAG="ci-$(echo "$SHA" | cut -c1-8)" "$C" bash /w/src/$H/ci-build.sh ;;
+payload)   # the program alone, built exactly like `build` builds it (same cache volume, features and build info), nothing else
+  docker exec -e SOURCE_REV="$SHA" -e SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD 2>/dev/null || true)" -e PATRONUS_BUILD_CHANNEL="${PATRONUS_BUILD_CHANNEL:-}" "$C" bash -c '
+    mkdir -p /out /cache/cargo /cache/target; export CARGO_HOME=/cache/cargo CARGO_TARGET_DIR=/cache/target
+    [ -d /cache/cargo/bin ] || cp -a /root/.cargo/. /cache/cargo/
+    export PATH=/cache/cargo/bin:$PATH
+    bash /w/src/'"$H"'/stage-patronus.sh || { tail -40 /out/build-patronus-cli.log; exit 1; }
+    mkdir -p /out/pack && cp /cache/target/aarch64-unknown-linux-musl/release/patronus-cli /out/pack/'
+  mkdir -p ci-out/pack
+  docker cp "$C:/out/pack/patronus-cli" ci-out/pack/patronus-cli
+  ls -l ci-out/pack/patronus-cli ;;
 qemu)
   docker exec -e VIRT_KERNEL=/out/stock/virt-kernel.bin -e UNIT_DIR=/out/unit -e RESULTS=/out/qemu-$V "$C" \
     sh -c "bash /w/src/$H/qemu-gate.sh $V \$(ls -d /out/images/$V/*/ | head -1)" ;;
