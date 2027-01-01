@@ -71,17 +71,37 @@ pub fn parse(s: &str) -> Awake {
 }
 
 /// May the member act now? `None` = yes; `Some(why)` = still waiting. The two bounds turn the wait into a yes by themselves.
+/// Same as `waiting_with(a, now_ms, true)`: a resync is taken to be running, so a member that heard its peer waits for the confirmation.
 pub fn waiting(a: &Awake, now_ms: u64) -> Option<String> {
+    waiting_with(a, now_ms, true)
+}
+
+/// The file whose presence says "the connection table is being resynced right now" (written by the notify script when `ctresync` starts,
+/// removed by `ctready` when it ends): the only thing a member that heard its peer still has to wait for.
+pub const RESYNC_MARK: &str = "resyncing";
+
+/// `waiting` that knows whether a resync is running. Found with the owner-frozen SIGSTOP lane (16 of 100 trials, gateway silent 6.3 s): an
+/// owner paused 0.6 s, its peer took over for 0.3 s and yielded at the first advert of the thawed owner, so the owner never heard a
+/// LOWER advert: no `rxlower`, no resync, nothing to confirm it, and it waited for `MAX_MS` with its peer heard, without announcing, while
+/// the switch still pointed the virtual MAC at the peer. Without a running resync the wait ends after `DEAD_PEER_MS`, peer heard or not:
+/// a resync that matters starts within an advert of the thaw (the peer master advertises every 100 ms), long before.
+pub fn waiting_with(a: &Awake, now_ms: u64, resyncing: bool) -> Option<String> {
     let Awake::Unconfirmed {
-        since_ms,
-        reason,
-        peer_heard,
+        since_ms, reason, ..
     } = a
     else {
         return None;
     };
     let age = now_ms.saturating_sub(*since_ms);
-    if age >= MAX_MS || (!*peer_heard && age >= DEAD_PEER_MS) {
+    let peer = matches!(
+        a,
+        Awake::Unconfirmed {
+            peer_heard: true,
+            ..
+        }
+    );
+    let soft_over = age >= DEAD_PEER_MS && !(peer && resyncing);
+    if age >= MAX_MS || soft_over {
         None
     } else {
         Some(format!("unconfirmed since {age} ms ({reason})"))
@@ -176,9 +196,18 @@ fn mark_after_gap_at(dir: &Path, reason: &str, now: u64) -> bool {
     true
 }
 
+/// Is a resync running? The marker counts for `MAX_MS` only (a notify script that was killed leaves it behind).
+fn resync_running(dir: &Path) -> bool {
+    std::fs::metadata(dir.join(RESYNC_MARK))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|e| e.as_millis() < u128::from(MAX_MS))
+}
+
 /// `Some(why)` while the member must not act (announce, refresh, reclaim, promote, open the WAN).
 pub fn must_wait(dir: &Path) -> Option<String> {
-    waiting(&read(dir), now_ms())
+    waiting_with(&read(dir), now_ms(), resync_running(dir))
 }
 
 /// Did the loop that should tick every `period_ms` sleep for much longer (a pause of the process or the whole guest, or starvation)?
@@ -294,6 +323,53 @@ mod tests {
         confirm(&d);
         assert_eq!(read(&d), Awake::Confirmed);
         assert!(confirmed_at(&d).is_some());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The owner-frozen lane (16 of 100 trials, silence 6.3 s): peer heard, no resync ever started. Red before `waiting_with`
+    /// (the member waited for `MAX_MS`), green after: it is released after `DEAD_PEER_MS`. A running resync still holds it up to `MAX_MS`.
+    #[test]
+    fn a_member_that_heard_its_peer_but_has_no_resync_running_is_released_after_the_soft_bound() {
+        let d = std::env::temp_dir().join(format!("awake-soft-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let since = now_ms() - (DEAD_PEER_MS + 300);
+        std::fs::write(
+            d.join(FILE_NAME),
+            format!("unconfirmed {since} reclaim-gap peer\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            must_wait(&d),
+            None,
+            "no resync, {} ms after the mark: released",
+            DEAD_PEER_MS + 300
+        );
+        std::fs::write(d.join(RESYNC_MARK), "").unwrap();
+        assert!(
+            must_wait(&d).is_some(),
+            "a resync is running: it still waits for the confirmation"
+        );
+        let since = now_ms() - (MAX_MS + 100);
+        std::fs::write(
+            d.join(FILE_NAME),
+            format!("unconfirmed {since} reclaim-gap peer\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            must_wait(&d),
+            None,
+            "the hard bound holds with a resync running"
+        );
+        // within the soft bound nothing changes
+        let since = now_ms() - 200;
+        std::fs::write(
+            d.join(FILE_NAME),
+            format!("unconfirmed {since} reclaim-gap peer\n"),
+        )
+        .unwrap();
+        std::fs::remove_file(d.join(RESYNC_MARK)).unwrap();
+        assert!(must_wait(&d).is_some());
         let _ = std::fs::remove_dir_all(&d);
     }
 }
