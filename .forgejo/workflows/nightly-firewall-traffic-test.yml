@@ -131,7 +131,7 @@ jobs:
           # fail with "Pool overlaps with other one on this address space".
           docker network rm patronus-fw-net-${{ github.run_id }} 2>/dev/null || true
           for net in $(docker network ls -q); do
-            subnet=$(docker network inspect "$net" --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null)
+            subnet=$(docker network inspect "$net" --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null) || continue   # another job removed it between ls and inspect (run 75288)
             case "$subnet" in *172.30.0.0/24*) docker network rm "$net" 2>/dev/null || true ;; esac
           done
           docker network create --subnet 172.30.0.0/24 patronus-fw-net-${{ github.run_id }}
@@ -324,7 +324,7 @@ jobs:
           # network we don't own and must not touch.
           docker network rm patronus-sdwan-net-${{ github.run_id }} 2>/dev/null || true
           for net in $(docker network ls -q); do
-            subnet=$(docker network inspect "$net" --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null)
+            subnet=$(docker network inspect "$net" --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null) || continue   # another job removed it between ls and inspect (run 75288)
             case "$subnet" in *10.231.31.0/24*) docker network rm "$net" 2>/dev/null || true ;; esac
           done
           docker network create --subnet 10.231.31.0/24 patronus-sdwan-net-${{ github.run_id }}

@@ -1,0 +1,45 @@
+name: Site check (links and claims, before landing)
+
+# The website deploy builds the site from site/, docs/ and SECURITY.md and refuses broken links and unreviewed "not yet / not supported" sentences,
+# but it runs on main only: a branch that changed a doc turned the deploy red after it had landed (75067, 75287, 2027-01-01). Same three checks here,
+# on every branch that touches those files, a side workflow the landing train waits for. Builds no image, deploys nothing, needs no secret.
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'site/**'
+      - 'docs/**'
+      - 'branding/**'
+      - 'SECURITY.md'
+      - 'ci/ux-qa/check_site_claims.py'
+      - '.forgejo/workflows/site-check.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  site-check:
+    runs-on: arm64-light
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+      - name: Install tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq python3 python3-markdown
+      - name: Build the site, check every link and every claim
+        run: |
+          set -e
+          python3 site/build.py
+          python3 site/check.py
+          python3 ci/ux-qa/check_site_claims.py site/dist
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
