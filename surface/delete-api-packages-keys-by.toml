@@ -1,8 +1,7 @@
 feature = "delete-api-packages-keys-by"
-text = ""
+text = "Stop trusting a key"
 api = ["DELETE /api/packages/keys/:id"]
 page = ["templates/packages.html", "ui2/js/sys-packages.js"]
-command = []
+command = ["plugin key delete"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

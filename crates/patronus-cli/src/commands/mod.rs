@@ -73,8 +73,12 @@ pub mod nic_identity;
 pub mod ntp;
 pub mod offload;
 pub mod output;
+#[cfg(all(feature = "plugins", any(feature = "web", feature = "web-multicall")))]
+pub mod packages;
 #[cfg(feature = "plugins")]
 pub mod plugin;
+#[cfg(all(feature = "plugins", any(feature = "web", feature = "web-multicall")))]
+pub mod pluginctl;
 pub mod policy;
 #[cfg(feature = "qos")]
 pub mod qos;

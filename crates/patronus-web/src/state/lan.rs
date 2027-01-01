@@ -51,6 +51,12 @@ impl LanManager {
         self
     }
 
+    /// Record the changes this manager makes (snapshots, audit) for `actor`; the command line says `cli`.
+    pub fn as_actor(mut self, actor: &'static str) -> Self {
+        self.ops.actor = actor;
+        self
+    }
+
     /// Custom appliers (tests).
     pub fn with_appliers(store: Arc<ConfigStore>, v: Vec<Arc<dyn Applier>>) -> Self {
         Self {

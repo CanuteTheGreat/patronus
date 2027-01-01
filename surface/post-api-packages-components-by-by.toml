@@ -1,8 +1,7 @@
 feature = "post-api-packages-components-by-by"
-text = ""
+text = "Install an optional program"
 api = ["POST /api/packages/components/:id/:action"]
 page = ["templates/packages.html", "ui2/js/sys-packages.js"]
-command = []
+command = ["packages install", "packages update", "packages remove"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"
