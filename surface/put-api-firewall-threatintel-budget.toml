@@ -1,8 +1,7 @@
 feature = "put-api-firewall-threatintel-budget"
-text = ""
+text = "Limit the entries all threat feeds may hold"
 api = ["PUT /api/firewall/threatintel-budget"]
 page = ["templates/firewall.html", "ui2/js/fw-lists.js"]
-command = []
+command = ["firewall threat budget"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

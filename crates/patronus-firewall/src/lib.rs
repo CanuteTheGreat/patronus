@@ -9,6 +9,7 @@ pub mod aliases;
 pub mod applier;
 pub mod asn;
 pub mod expiry;
+pub mod feed_admin;
 pub mod feeds;
 pub mod fqdn;
 pub mod ha_rules;

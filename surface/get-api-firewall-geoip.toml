@@ -1,8 +1,7 @@
 feature = "get-api-firewall-geoip"
-text = ""
+text = "Show the country database and its lists"
 api = ["GET /api/firewall/geoip"]
 page = ["templates/firewall.html", "ui2/js/fw-lists.js"]
-command = []
+command = ["firewall geoip show"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

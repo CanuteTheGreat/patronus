@@ -1,8 +1,7 @@
 feature = "put-api-firewall-wan-guard"
-text = ""
+text = "Choose what is blocked on the internet side"
 api = ["PUT /api/firewall/wan-guard"]
 page = ["templates/firewall.html", "ui2/js/fw-settings.js"]
-command = []
+command = ["firewall wan-guard set"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

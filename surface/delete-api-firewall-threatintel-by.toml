@@ -1,8 +1,7 @@
 feature = "delete-api-firewall-threatintel-by"
-text = ""
+text = "Remove a threat feed you configured"
 api = ["DELETE /api/firewall/threatintel/:id"]
 page = ["templates/firewall.html", "ui2/js/fw-lists.js"]
-command = []
+command = ["firewall threat delete"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

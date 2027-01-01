@@ -1,8 +1,7 @@
 feature = "put-api-firewall-hardening"
-text = ""
+text = "Change the hardening settings"
 api = ["PUT /api/firewall/hardening"]
 page = ["templates/firewall.html", "ui2/js/fw-settings.js"]
-command = []
+command = ["firewall hardening set"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

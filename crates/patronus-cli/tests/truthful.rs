@@ -630,6 +630,16 @@ const SCENARIOS: &[Sc] = &[
         &["inside"],
     ),
     sc("firewall mgmt-only set", &["off"]),
+    sc("firewall wan-guard set", &["--block-private", "on"]),
+    sc("firewall hardening set", &["--inbound-action", "reject"]),
+    sc("firewall geoip set", &["--refresh-days", "14"]),
+    sc("firewall threat set", &["my_feed", "--url", "https://192.0.2.1/list.txt", "--enabled", "on"]),
+    sc_after(
+        "firewall threat delete",
+        &["firewall threat set my_feed --url https://192.0.2.1/list.txt --enabled on"],
+        &["my_feed"],
+    ),
+    sc("firewall threat budget", &["500000"]),
     // a port that does not exist: the command must refuse and say which ports there are
     sc("interface set", &["nosuchnic0", "--role", "lan"]),
     sc("interface up", &["nosuchnic0"]),

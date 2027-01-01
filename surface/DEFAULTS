@@ -21,3 +21,4 @@ post-api-routing-gateways	gateway add	--failback-ramp	0	0	templates/routing.html
 post-api-routing-gateways	gateway add	--latency-threshold	500	500	templates/routing.html
 post-api-routing-gateways	gateway add	--loss-threshold	20	20	templates/routing.html
 post-api-routing-routes	route add	--enabled	true	true	templates/routing.html
+put-api-firewall-geoip	firewall geoip set	--refresh-days	30	30	templates/firewall.html

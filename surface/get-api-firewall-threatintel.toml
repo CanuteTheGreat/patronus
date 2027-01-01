@@ -1,8 +1,7 @@
 feature = "get-api-firewall-threatintel"
-text = ""
+text = "Show the threat feeds"
 api = ["GET /api/firewall/threatintel"]
 page = ["templates/firewall.html", "ui2/js/fw-lists.js"]
-command = []
+command = ["firewall threat list"]
 privilege = "firewall"
-status = "page-only"
-priority = "P2"
+status = "both"

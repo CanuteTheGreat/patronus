@@ -1714,6 +1714,10 @@ complete -c patronus -n '__fish_seen_subcommand_from firewall' -a 'nat' -d 'Show
 complete -c patronus -n '__fish_seen_subcommand_from firewall' -a 'alias' -d 'Show and change the named lists rules can use'
 complete -c patronus -n '__fish_seen_subcommand_from firewall' -a 'schedule' -d 'Show and change the time windows for rules'
 complete -c patronus -n '__fish_seen_subcommand_from firewall' -a 'group' -d 'Show and change the groups of network ports'
+complete -c patronus -n '__fish_seen_subcommand_from firewall' -a 'wan-guard' -d 'Show or set blocking of private and unallocated sources'
+complete -c patronus -n '__fish_seen_subcommand_from firewall' -a 'hardening' -d 'Show or set protections against flooding'
+complete -c patronus -n '__fish_seen_subcommand_from firewall' -a 'geoip' -d 'Country database and lists made from countries'
+complete -c patronus -n '__fish_seen_subcommand_from firewall' -a 'threat' -d 'Lists of known-bad addresses to block'
 complete -c patronus -n '__fish_seen_subcommand_from firewall' -a 'mgmt-only' -d 'Show or set management-network-only access'
 complete -c patronus -n '__fish_seen_subcommand_from firewall' -l db
 complete -c patronus -n '__fish_seen_subcommand_from firewall' -l help
@@ -1961,6 +1965,82 @@ complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_s
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from wan-guard' -a 'show' -d 'Show what is blocked on the internet side'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from wan-guard' -a 'set' -d 'Choose what is blocked on the internet side'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from wan-guard' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from wan-guard' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from wan-guard' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from wan-guard; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from wan-guard; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from wan-guard; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from wan-guard; and __fish_seen_subcommand_from set' -l block-private
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from wan-guard; and __fish_seen_subcommand_from set' -l block-bogons
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from wan-guard; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from wan-guard; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from wan-guard; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening' -a 'show' -d 'Show the hardening settings'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening' -a 'set' -d 'Change the hardening settings'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening; and __fish_seen_subcommand_from set' -l inbound-action
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening; and __fish_seen_subcommand_from set' -l synflood
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening; and __fish_seen_subcommand_from set' -l synflood-rate
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening; and __fish_seen_subcommand_from set' -l synflood-burst
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening; and __fish_seen_subcommand_from set' -l mss-clamp
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening; and __fish_seen_subcommand_from set' -l drop-ipv4-options
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from hardening; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip' -a 'show' -d 'Show the country database and its lists'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip' -a 'set' -d 'Choose where the country database comes from'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip' -a 'lookup' -d 'Find out which country an address is in'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip; and __fish_seen_subcommand_from show' -l output
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip; and __fish_seen_subcommand_from show' -s o
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip; and __fish_seen_subcommand_from set' -l db-url
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip; and __fish_seen_subcommand_from set' -l refresh-days
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip; and __fish_seen_subcommand_from lookup' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip; and __fish_seen_subcommand_from lookup' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from geoip; and __fish_seen_subcommand_from lookup' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat' -a 'list' -d 'Show the threat feeds'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat' -a 'set' -d 'Turn a threat feed on or off or change it'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat' -a 'delete' -d 'Remove a threat feed you configured'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat' -a 'budget' -d 'Limit the entries all threat feeds may hold'
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from set' -l enabled
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from set' -l url
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from set' -l direction
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from set' -l refresh-hours
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from set' -l max-entries
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from set' -l description
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from budget' -l db
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from budget' -l help
+complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from threat; and __fish_seen_subcommand_from budget' -s h
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from mgmt-only' -a 'show' -d 'Show if SSH and the web page answer only on the management network'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from mgmt-only' -a 'set' -d 'Switch management-network-only access on or off'
 complete -c patronus -n '__fish_seen_subcommand_from firewall; and __fish_seen_subcommand_from mgmt-only' -l db
