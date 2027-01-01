@@ -178,6 +178,13 @@ PY
 RAMIN=200; RAMAX=600
 WINDOW=${WINDOW:-10}; STALL=${STALL:-0.45}
 # one trial: $1 = who is frozen (owner|standby), $2 = seconds
+# the pid of the real supervisor process of member $1 (the pid file holds the shell that started it)
+sup_pid() {
+    local p
+    for p in $(pgrep -f '[h]a-identity supervise'); do
+        [[ $(ip netns identify "$p" 2>/dev/null) == "$1" ]] && { echo "$p"; return; }
+    done
+}
 sigstop_trial() {
     local rem who=$1 st=$2 victim kill pids p holders first end g4 g6 t hold_a hold_b
     local own=b oth=a
@@ -188,7 +195,7 @@ sigstop_trial() {
     bg N c ping -D -O -n -i 0.05 -c $(( WINDOW * 20 )) 10.77.0.1 >"$work/p4" 2>&1
     bg N c ping -D -O -n -i 0.05 -c $(( WINDOW * 20 )) "fe80::1%$BASE" >"$work/p6" 2>&1
     sleep 2
-    pids="$(cat "$work/ka-$victim.pid") $(pgrep -P "$(cat "$work/ka-$victim.pid")" | tr '\n' ' ') $(cat "$work/radvd-$victim.pid" 2>/dev/null) $(cat "$work/sup-$victim.pid" 2>/dev/null)"
+    pids="$(cat "$work/ka-$victim.pid") $(pgrep -P "$(cat "$work/ka-$victim.pid")" | tr '\n' ' ') $(cat "$work/radvd-$victim.pid" 2>/dev/null) $(sup_pid $victim)"
     if [[ ${PAUSE_NIC:-1} == 1 ]]; then
         # a paused VM receives nothing while it is paused: the adverts of the live peer wait outside (in the hypervisor), they do not pile up in the socket.
         # SIGSTOP alone leaves the kernel running, which queues them in the socket and keeps the order "read first" for keepalived.
@@ -203,6 +210,7 @@ sigstop_trial() {
             echo "    diag $dm: holds=$(has_addr $dm 'inet 10.77.0.1/24' && echo yes || echo no) bonus=$(N $dm cat /run/patronus/ha-owner 2>/dev/null) $(grep -E 'Effective priority|Base priority|Track file|Track File|Weight|Value|Current state|State =' /tmp/keepalived.data 2>/dev/null | tr -s ' \n' ' ' | cut -c1-400)"
         done
     fi
+    if [[ -n ${DIAGPS:-} ]]; then echo "    frozen pids: $(ps -o pid=,stat=,args= -p $(echo $pids | tr ' ' ',') 2>&1 | cut -c1-110 | tr '\n' '|')"; fi
     kill -STOP $pids; sleep "$st"; kill -CONT $pids
     if [[ ${PAUSE_NIC:-1} == 1 ]]; then N $victim tc filter del dev $BASE ingress prio 1; N $victim tc filter del dev $BASE ingress prio 2; fi
     holders=0
