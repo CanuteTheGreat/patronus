@@ -47,6 +47,7 @@ Updates and backup:
   config          Back up, compare and roll back the configuration
   factory-reset   Put the router back to its first-boot settings
   import          Take over the settings of another router
+  packages        Install, update and remove optional programs
   update          Check for updates and install them
 
 This router:
@@ -66,7 +67,7 @@ This router:
 Automation:
   cron            Run commands on a schedule
   gitops          Apply settings that are kept in a git repository
-  plugin          Make and check signed plugins
+  plugin          Install, manage and make signed plugins
   ztp             Fetch and apply the first configuration from a server
 
 Common options:
@@ -6016,17 +6017,24 @@ Show the help of a command
 Usage: patronus gitops help help
 
 === patronus plugin hidden=false aliases=[]
-Make and check signed plugins
+Install, manage and make signed plugins
 
-Signed plugins: make keys and bundles, check a bundle (USE=plugins)
+Signed plugins: install and manage them, make keys and bundles (USE=plugins)
 
 Usage: patronus plugin [OPTIONS] <COMMAND>
 
 Commands:
-  keygen  Make a signing key pair
-  pack    Pack a plugin folder into a signed bundle
-  verify  Check a bundle against a public key
-  help    Show the help of a command
+  list      List the installed plugins and trusted keys
+  install   Install a plugin from a signed bundle
+  enable    Switch a plugin on
+  disable   Switch a plugin off
+  remove    Remove a plugin
+  settings  Show and change the settings of a plugin
+  key       Show and change the keys you trust
+  keygen    Make a signing key pair
+  pack      Pack a plugin folder into a signed bundle
+  verify    Check a bundle against a public key
+  help      Show the help of a command
 
 Options:
   -h, --help
@@ -6039,6 +6047,322 @@ Common options:
 
 Examples:
   patronus plugin verify bundle.pbundle --pub key.pub
+
+=== patronus plugin list hidden=false aliases=[]
+List the installed plugins and trusted keys
+
+List the installed plugins and the keys you trust
+
+Usage: patronus plugin list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus plugin list
+
+=== patronus plugin install hidden=false aliases=[]
+Install a plugin from a signed bundle
+
+Install (or update) a plugin from a signed bundle file
+
+Usage: patronus plugin install [OPTIONS] <BUNDLE>
+
+Arguments:
+  <BUNDLE>
+          The bundle file (made by `plugin pack`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus plugin install my.pbundle
+
+=== patronus plugin enable hidden=false aliases=[]
+Switch a plugin on
+
+Usage: patronus plugin enable [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the plugin
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus plugin enable my-plugin
+
+=== patronus plugin disable hidden=false aliases=[]
+Switch a plugin off
+
+Usage: patronus plugin disable [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the plugin
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus plugin disable my-plugin
+
+=== patronus plugin remove hidden=false aliases=[]
+Remove a plugin
+
+Usage: patronus plugin remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the plugin
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus plugin remove my-plugin
+
+=== patronus plugin settings hidden=false aliases=[]
+Show and change the settings of a plugin
+
+Usage: patronus plugin settings [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show the settings of a plugin
+  set   Change settings of a plugin
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus plugin settings show my-plugin
+
+=== patronus plugin settings show hidden=false aliases=[]
+Show the settings of a plugin
+
+Show the settings of a plugin (secrets are never shown)
+
+Usage: patronus plugin settings show [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the plugin
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus plugin settings show my-plugin
+
+=== patronus plugin settings set hidden=false aliases=[]
+Change settings of a plugin
+
+Change settings of a plugin (all or nothing; the plugin restarts when they
+changed)
+
+Usage: patronus plugin settings set [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the plugin
+
+Options:
+      --set <KEY=VALUE>
+          KEY=VALUE (repeatable; a list is comma separated)
+
+      --set-file <KEY=FILE>
+          KEY=FILE: read the value from the first line of the file (for secrets;
+          repeatable)
+
+      --clear <KEY>
+          Put a setting back to its default (repeatable)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus plugin settings set my-plugin --set port=8080 --set-file
+  token=/root/token
+
+=== patronus plugin settings help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus plugin settings help [COMMAND]
+
+Commands:
+  show  Show the settings of a plugin
+  set   Change settings of a plugin
+  help  Show the help of a command
+
+=== patronus plugin settings help show hidden=false aliases=[]
+Show the settings of a plugin
+
+Usage: patronus plugin settings help show
+
+=== patronus plugin settings help set hidden=false aliases=[]
+Change settings of a plugin
+
+Usage: patronus plugin settings help set
+
+=== patronus plugin settings help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus plugin settings help help
+
+=== patronus plugin key hidden=false aliases=[]
+Show and change the keys you trust
+
+The public keys whose signed bundles this router accepts
+
+Usage: patronus plugin key [OPTIONS] <COMMAND>
+
+Commands:
+  add     Trust a public key
+  delete  Stop trusting a key
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus plugin key add mykey --pub mykey.pub
+
+=== patronus plugin key add hidden=false aliases=[]
+Trust a public key
+
+Usage: patronus plugin key add [OPTIONS] --pub <FILE> <LABEL>
+
+Arguments:
+  <LABEL>
+          A name for the key
+
+Options:
+      --pub <FILE>
+          The public key file (made by `plugin keygen`)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus plugin key add mykey --pub mykey.pub
+
+=== patronus plugin key delete hidden=false aliases=[]
+Stop trusting a key
+
+Usage: patronus plugin key delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Key id, as `plugin list` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus plugin key delete 1a2b3c4d
+
+=== patronus plugin key help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus plugin key help [COMMAND]
+
+Commands:
+  add     Trust a public key
+  delete  Stop trusting a key
+  help    Show the help of a command
+
+=== patronus plugin key help add hidden=false aliases=[]
+Trust a public key
+
+Usage: patronus plugin key help add
+
+=== patronus plugin key help delete hidden=false aliases=[]
+Stop trusting a key
+
+Usage: patronus plugin key help delete
+
+=== patronus plugin key help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus plugin key help help
 
 === patronus plugin keygen hidden=false aliases=[]
 Make a signing key pair
@@ -6123,10 +6447,80 @@ Show the help of a command
 Usage: patronus plugin help [COMMAND]
 
 Commands:
-  keygen  Make a signing key pair
-  pack    Pack a plugin folder into a signed bundle
-  verify  Check a bundle against a public key
-  help    Show the help of a command
+  list      List the installed plugins and trusted keys
+  install   Install a plugin from a signed bundle
+  enable    Switch a plugin on
+  disable   Switch a plugin off
+  remove    Remove a plugin
+  settings  Show and change the settings of a plugin
+  key       Show and change the keys you trust
+  keygen    Make a signing key pair
+  pack      Pack a plugin folder into a signed bundle
+  verify    Check a bundle against a public key
+  help      Show the help of a command
+
+=== patronus plugin help list hidden=false aliases=[]
+List the installed plugins and trusted keys
+
+Usage: patronus plugin help list
+
+=== patronus plugin help install hidden=false aliases=[]
+Install a plugin from a signed bundle
+
+Usage: patronus plugin help install
+
+=== patronus plugin help enable hidden=false aliases=[]
+Switch a plugin on
+
+Usage: patronus plugin help enable
+
+=== patronus plugin help disable hidden=false aliases=[]
+Switch a plugin off
+
+Usage: patronus plugin help disable
+
+=== patronus plugin help remove hidden=false aliases=[]
+Remove a plugin
+
+Usage: patronus plugin help remove
+
+=== patronus plugin help settings hidden=false aliases=[]
+Show and change the settings of a plugin
+
+Usage: patronus plugin help settings [COMMAND]
+
+Commands:
+  show  Show the settings of a plugin
+  set   Change settings of a plugin
+
+=== patronus plugin help settings show hidden=false aliases=[]
+Show the settings of a plugin
+
+Usage: patronus plugin help settings show
+
+=== patronus plugin help settings set hidden=false aliases=[]
+Change settings of a plugin
+
+Usage: patronus plugin help settings set
+
+=== patronus plugin help key hidden=false aliases=[]
+Show and change the keys you trust
+
+Usage: patronus plugin help key [COMMAND]
+
+Commands:
+  add     Trust a public key
+  delete  Stop trusting a key
+
+=== patronus plugin help key add hidden=false aliases=[]
+Trust a public key
+
+Usage: patronus plugin help key add
+
+=== patronus plugin help key delete hidden=false aliases=[]
+Stop trusting a key
+
+Usage: patronus plugin help key delete
 
 === patronus plugin help keygen hidden=false aliases=[]
 Make a signing key pair
@@ -6147,6 +6541,312 @@ Usage: patronus plugin help verify
 Show the help of a command
 
 Usage: patronus plugin help help
+
+=== patronus packages hidden=false aliases=[]
+Install, update and remove optional programs
+
+Optional programs of this router: see, install, update, remove, repair (the
+Packages page)
+
+Usage: patronus packages [OPTIONS] <COMMAND>
+
+Commands:
+  list     List the optional programs and the latest jobs
+  install  Install an optional program
+  update   Update an optional program
+  remove   Remove an optional program
+  repair   Repair the package system
+  job      Look at a running or finished job
+  help     Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus packages list
+
+=== patronus packages list hidden=false aliases=[]
+List the optional programs and the latest jobs
+
+List the optional programs, whether they are installed, and the latest jobs
+
+Usage: patronus packages list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus packages list
+
+=== patronus packages install hidden=false aliases=[]
+Install an optional program
+
+Install a program (runs in the background; see `packages job`)
+
+Usage: patronus packages install [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Name, as `packages list` shows it
+
+Options:
+      --wait
+          Wait until the job ends and show how it went
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus packages install suricata --wait
+
+=== patronus packages update hidden=false aliases=[]
+Update an optional program
+
+Update a program to the newest version
+
+Usage: patronus packages update [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Name, as `packages list` shows it
+
+Options:
+      --wait
+          Wait until the job ends and show how it went
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus packages update suricata
+
+=== patronus packages remove hidden=false aliases=[]
+Remove an optional program
+
+Usage: patronus packages remove [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Name, as `packages list` shows it
+
+Options:
+      --wait
+          Wait until the job ends and show how it went
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus packages remove suricata
+
+=== patronus packages repair hidden=false aliases=[]
+Repair the package system
+
+Repair the package system (fetch the package tree again)
+
+Usage: patronus packages repair [OPTIONS]
+
+Options:
+      --wait
+          Wait until the job ends and show how it went
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus packages repair --wait
+
+=== patronus packages job hidden=false aliases=[]
+Look at a running or finished job
+
+Look at a job: how far it is and what it said
+
+Usage: patronus packages job [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show the state of a job
+  log   Show the output of a job
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus packages job show 3
+
+=== patronus packages job show hidden=false aliases=[]
+Show the state of a job
+
+Usage: patronus packages job show [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Number of the job
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus packages job show 3
+
+=== patronus packages job log hidden=false aliases=[]
+Show the output of a job
+
+Usage: patronus packages job log [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Number of the job
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus packages job log 3
+
+=== patronus packages job help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus packages job help [COMMAND]
+
+Commands:
+  show  Show the state of a job
+  log   Show the output of a job
+  help  Show the help of a command
+
+=== patronus packages job help show hidden=false aliases=[]
+Show the state of a job
+
+Usage: patronus packages job help show
+
+=== patronus packages job help log hidden=false aliases=[]
+Show the output of a job
+
+Usage: patronus packages job help log
+
+=== patronus packages job help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus packages job help help
+
+=== patronus packages help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus packages help [COMMAND]
+
+Commands:
+  list     List the optional programs and the latest jobs
+  install  Install an optional program
+  update   Update an optional program
+  remove   Remove an optional program
+  repair   Repair the package system
+  job      Look at a running or finished job
+  help     Show the help of a command
+
+=== patronus packages help list hidden=false aliases=[]
+List the optional programs and the latest jobs
+
+Usage: patronus packages help list
+
+=== patronus packages help install hidden=false aliases=[]
+Install an optional program
+
+Usage: patronus packages help install
+
+=== patronus packages help update hidden=false aliases=[]
+Update an optional program
+
+Usage: patronus packages help update
+
+=== patronus packages help remove hidden=false aliases=[]
+Remove an optional program
+
+Usage: patronus packages help remove
+
+=== patronus packages help repair hidden=false aliases=[]
+Repair the package system
+
+Usage: patronus packages help repair
+
+=== patronus packages help job hidden=false aliases=[]
+Look at a running or finished job
+
+Usage: patronus packages help job [COMMAND]
+
+Commands:
+  show  Show the state of a job
+  log   Show the output of a job
+
+=== patronus packages help job show hidden=false aliases=[]
+Show the state of a job
+
+Usage: patronus packages help job show
+
+=== patronus packages help job log hidden=false aliases=[]
+Show the output of a job
+
+Usage: patronus packages help job log
+
+=== patronus packages help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus packages help help
 
 === patronus ap-wifi hidden=true aliases=[]
 Old name of `patronus wifi ap`
@@ -24711,7 +25411,8 @@ Commands:
   ipsec           Set up IPsec tunnels and remote access
   config          Back up, compare and roll back the configuration
   gitops          Apply settings that are kept in a git repository
-  plugin          Make and check signed plugins
+  plugin          Install, manage and make signed plugins
+  packages        Install, update and remove optional programs
   wifi            Show and change access points and channels
   users           Recover web UI accounts on this router
   api-key         Make, list and revoke API keys for scripts
@@ -25680,14 +26381,84 @@ Apply every new commit of the repository
 Usage: patronus help gitops watch
 
 === patronus help plugin hidden=false aliases=[]
-Make and check signed plugins
+Install, manage and make signed plugins
 
 Usage: patronus help plugin [COMMAND]
 
 Commands:
-  keygen  Make a signing key pair
-  pack    Pack a plugin folder into a signed bundle
-  verify  Check a bundle against a public key
+  list      List the installed plugins and trusted keys
+  install   Install a plugin from a signed bundle
+  enable    Switch a plugin on
+  disable   Switch a plugin off
+  remove    Remove a plugin
+  settings  Show and change the settings of a plugin
+  key       Show and change the keys you trust
+  keygen    Make a signing key pair
+  pack      Pack a plugin folder into a signed bundle
+  verify    Check a bundle against a public key
+
+=== patronus help plugin list hidden=false aliases=[]
+List the installed plugins and trusted keys
+
+Usage: patronus help plugin list
+
+=== patronus help plugin install hidden=false aliases=[]
+Install a plugin from a signed bundle
+
+Usage: patronus help plugin install
+
+=== patronus help plugin enable hidden=false aliases=[]
+Switch a plugin on
+
+Usage: patronus help plugin enable
+
+=== patronus help plugin disable hidden=false aliases=[]
+Switch a plugin off
+
+Usage: patronus help plugin disable
+
+=== patronus help plugin remove hidden=false aliases=[]
+Remove a plugin
+
+Usage: patronus help plugin remove
+
+=== patronus help plugin settings hidden=false aliases=[]
+Show and change the settings of a plugin
+
+Usage: patronus help plugin settings [COMMAND]
+
+Commands:
+  show  Show the settings of a plugin
+  set   Change settings of a plugin
+
+=== patronus help plugin settings show hidden=false aliases=[]
+Show the settings of a plugin
+
+Usage: patronus help plugin settings show
+
+=== patronus help plugin settings set hidden=false aliases=[]
+Change settings of a plugin
+
+Usage: patronus help plugin settings set
+
+=== patronus help plugin key hidden=false aliases=[]
+Show and change the keys you trust
+
+Usage: patronus help plugin key [COMMAND]
+
+Commands:
+  add     Trust a public key
+  delete  Stop trusting a key
+
+=== patronus help plugin key add hidden=false aliases=[]
+Trust a public key
+
+Usage: patronus help plugin key add
+
+=== patronus help plugin key delete hidden=false aliases=[]
+Stop trusting a key
+
+Usage: patronus help plugin key delete
 
 === patronus help plugin keygen hidden=false aliases=[]
 Make a signing key pair
@@ -25703,6 +26474,63 @@ Usage: patronus help plugin pack
 Check a bundle against a public key
 
 Usage: patronus help plugin verify
+
+=== patronus help packages hidden=false aliases=[]
+Install, update and remove optional programs
+
+Usage: patronus help packages [COMMAND]
+
+Commands:
+  list     List the optional programs and the latest jobs
+  install  Install an optional program
+  update   Update an optional program
+  remove   Remove an optional program
+  repair   Repair the package system
+  job      Look at a running or finished job
+
+=== patronus help packages list hidden=false aliases=[]
+List the optional programs and the latest jobs
+
+Usage: patronus help packages list
+
+=== patronus help packages install hidden=false aliases=[]
+Install an optional program
+
+Usage: patronus help packages install
+
+=== patronus help packages update hidden=false aliases=[]
+Update an optional program
+
+Usage: patronus help packages update
+
+=== patronus help packages remove hidden=false aliases=[]
+Remove an optional program
+
+Usage: patronus help packages remove
+
+=== patronus help packages repair hidden=false aliases=[]
+Repair the package system
+
+Usage: patronus help packages repair
+
+=== patronus help packages job hidden=false aliases=[]
+Look at a running or finished job
+
+Usage: patronus help packages job [COMMAND]
+
+Commands:
+  show  Show the state of a job
+  log   Show the output of a job
+
+=== patronus help packages job show hidden=false aliases=[]
+Show the state of a job
+
+Usage: patronus help packages job show
+
+=== patronus help packages job log hidden=false aliases=[]
+Show the output of a job
+
+Usage: patronus help packages job log
 
 === patronus help ap-wifi hidden=true aliases=[]
 Old name of `patronus wifi ap`

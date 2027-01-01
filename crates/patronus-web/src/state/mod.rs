@@ -163,12 +163,12 @@ impl AppState {
 /// The state the command line works through (`patronus backup`, `patronus system ...`): the same managers
 /// the pages use, over an opened store, with the real firewall applier.
 pub async fn for_cli(store: Arc<ConfigStore>) -> anyhow::Result<AppState> {
-    AppState::with_monitoring(
-        store,
-        Arc::new(patronus_firewall::FirewallApplier),
-        MonitoringManager::idle(),
-    )
-    .await
+    let fw: Arc<dyn Applier> = Arc::new(patronus_firewall::FirewallApplier);
+    let mut st =
+        AppState::with_monitoring(store.clone(), fw.clone(), MonitoringManager::idle()).await?;
+    // what the command changes is recorded as the command's, not the web interface's
+    st.lan = Arc::new(LanManager::new(store).with_firewall(fw).as_actor("cli"));
+    Ok(st)
 }
 
 /// Every subsystem applier patronus-web can drive (each through `patronus

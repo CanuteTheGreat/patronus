@@ -289,8 +289,24 @@ offload apply	change
 offload set	change
 offload show	read
 offload unset	change
+packages install	change
+packages job log	read
+packages job show	read
+packages list	read
+packages remove	change
+packages repair	change
+packages update	change
+plugin disable	change
+plugin enable	change
+plugin install	change
+plugin key add	change
+plugin key delete	change
 plugin keygen	change
+plugin list	read
 plugin pack	change
+plugin remove	change
+plugin settings set	change
+plugin settings show	read
 plugin verify	read
 policy create	removed
 policy delete	removed

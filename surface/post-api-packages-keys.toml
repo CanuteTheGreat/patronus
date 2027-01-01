@@ -1,8 +1,7 @@
 feature = "post-api-packages-keys"
-text = ""
+text = "Trust a public key"
 api = ["POST /api/packages/keys"]
 page = ["templates/packages.html", "ui2/js/sys-packages.js"]
-command = []
+command = ["plugin key add"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

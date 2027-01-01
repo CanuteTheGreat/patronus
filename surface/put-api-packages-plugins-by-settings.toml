@@ -1,8 +1,7 @@
 feature = "put-api-packages-plugins-by-settings"
-text = ""
+text = "Change settings of a plugin"
 api = ["PUT /api/packages/plugins/:name/settings"]
 page = ["templates/packages.html", "ui2/js/sys-packages.js"]
-command = []
+command = ["plugin settings set"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

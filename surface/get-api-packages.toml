@@ -1,8 +1,7 @@
 feature = "get-api-packages"
-text = ""
+text = "List the optional programs and the latest jobs"
 api = ["GET /api/packages"]
 page = ["templates/base.html", "templates/packages.html", "ui2/js/net-common.js", "ui2/js/sys-common.js", "ui2/js/sys-packages.js"]
-command = []
+command = ["packages list", "plugin list"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"
