@@ -18,6 +18,10 @@ INIT=${1:?openrc|systemd}
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok - $*"; }
 N() { local ns=$1; shift; ip netns exec "$ns" "$@"; }
+# This test does not source lib.sh. The sqlite3 CLI waits 0 ms for a lock by default, and both stores are live (A's web, B's web and
+# applyd commit into them), so a write that lands in a commit window died with "Error in 2nd command line argument: database is locked"
+# (ha-sync-v2-test.sh openrc, 5 commits). Wait for the lock like the product does (20 s busy_timeout), as lib.sh does for the other lanes.
+sqlite3() { command sqlite3 -cmd ".timeout ${NL_SQLITE_BUSY_MS:-10000}" "$@"; }
 rs_sum() { ip netns exec hb nft list ruleset | sed -E 's/counter packets [0-9]+ bytes [0-9]+/counter/' | md5sum | cut -c1-12; }
 has() { grep -qF -- "$2" <<<"$1" || fail "$3: $1"; }
 wait_for() { # DESC SECONDS cmd...
