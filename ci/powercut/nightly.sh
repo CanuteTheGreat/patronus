@@ -3,7 +3,9 @@
 # the published baseline image installed in a VM, this tree's programs as version X, three power cuts of a real update (Portage, update.safe_swap on) and the
 # three bad versions (never boots / no network / self-test fails). One combo a night: systemd, ZFS on odd days of the year, XFS on even ones.
 # The full campaign (30 cuts per combo, OpenRC and systemd, ZFS and XFS) is ci/powercut/campaign.py by hand: docs/UPDATE-POLICY.md.
-set -euo pipefail
+set -Eeuo pipefail
+# every failing command names itself (line, command): a silent exit 1 of this job (runs 70435, 74213) must not happen again; the box has its own traps
+trap 'rc=$?; echo "NIGHTLY-FAIL rc=$rc line=${BASH_LINENO[0]} command: $BASH_COMMAND" >&2' ERR
 here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../.." && pwd)
 # The job runs in a container of its own: the docker daemon is the host's and cannot see this container's paths. So nothing here is bind-mounted:
 # the downloads are made in $work (the job's own disk), then copied into a docker volume that is /w of the box; the evidence comes back with docker cp.
@@ -57,4 +59,5 @@ rc=0
 docker run --name "$box" --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN --cpus 4 --memory 8g --memory-swap 8g \
   -v "$vol":/w pc-qemu:ci bash /w/src/ci/powercut/nightly-box.sh "$INIT_MODE" "$fs" &
 wait $! || rc=$?          # (in the background and waited for: a TERM of the stall guard reaches the trap at once and the evidence is saved)
+[ $rc = 0 ] || echo "NIGHTLY-FAIL: the box exited with rc=$rc (its own NIGHTLY-BOX-FAIL / NIGHTLY-BOX-EXIT line says where; 137 = killed, 143 = terminated)" >&2
 exit $rc
