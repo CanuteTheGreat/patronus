@@ -15,7 +15,12 @@ ROOT=$SYS $T-emerge -q --keep-going --nodeps sys-libs/libcap sys-apps/util-linux
 ls -l $SYS/usr/lib/libmount.so* $SYS/usr/lib/libcap.so* $SYS/usr/lib/libucontext* 2>&1 | head
 step "host tools"; emerge -q --noreplace dev-build/meson dev-util/gperf dev-python/jinja2 dev-python/pyelftools 2>&1 | tail -3
 step "systemd v$V source"
-mkdir -p /tmp/sd && cd /tmp/sd && { [ -d systemd-$V ] || { curl -sfL https://github.com/systemd/systemd/archive/refs/tags/v$V.tar.gz -o sd.tgz && tar xzf sd.tgz; }; }
+[ "$V" = 262.2 ] || { echo "Unpinned systemd $V" >&2; exit 1; }
+mkdir -p /tmp/sd && cd /tmp/sd || exit 1
+# download-allow: pinned systemd SHA256 checked before extraction
+curl -fsSL "https://github.com/systemd/systemd/archive/refs/tags/v$V.tar.gz" -o sd.tgz || exit 1
+echo "116432ee9dce9bfef4c7da7963c6de41899ab44197f2876ee99545707a5c7c1f  sd.tgz" | sha256sum -c - || { echo "REJECTED sd.tgz: SHA256 mismatch" >&2; exit 1; }
+rm -rf "systemd-$V" && tar xzf sd.tgz || exit 1
 cd /tmp/sd/systemd-$V || exit 1
 cat > /tmp/sd/cross.ini <<EOF
 [binaries]

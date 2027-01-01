@@ -9,6 +9,7 @@ OW=/w/owrt/target/linux
 V=6.12.113
 cd /tmp
 curl -fsSL -o linux.tar.xz https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$V.tar.xz || { echo FAIL download; exit 1; }
+echo "e09b6727e5c521253f0d41694900b9c38fb7604db7d35238a8197aa9f7de2428  linux.tar.xz" | sha256sum -c - || { echo "REJECTED linux.tar.xz: SHA256 mismatch" >&2; exit 1; }
 tar xf linux.tar.xz && cd linux-$V
 cp -a $OW/generic/files/. . ; cp -a $OW/ath79/files/. .
 echo "== $(date) patches"

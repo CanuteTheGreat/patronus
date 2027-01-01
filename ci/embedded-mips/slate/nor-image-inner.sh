@@ -25,6 +25,7 @@ bash /w/stage-openrc.sh || exit 1
 # libucontext (systemd on musl/mips): distfile via portage, built by hand for mips
 echo 'sys-libs/libucontext *' >> $SYS/etc/portage/package.accept_keywords/e
 mkdir -p /var/cache/distfiles; [ -e /var/cache/distfiles/libucontext-1.5.1.tar.xz ] || curl -fsSL -o /var/cache/distfiles/libucontext-1.5.1.tar.xz https://distfiles.ariadne.space/libucontext/libucontext-1.5.1.tar.xz || exit 1
+echo "a198a77a2de44ec101515d1c263beef5c0d2006044b99ea060ed50a16db5eab4  /var/cache/distfiles/libucontext-1.5.1.tar.xz" | sha256sum -c - || { echo "REJECTED /var/cache/distfiles/libucontext-1.5.1.tar.xz: SHA256 mismatch" >&2; exit 1; }
 bash /w/ucx.sh && bash /w/ucx2.sh || exit 1
 bash /w/stage-systemd.sh || exit 1
 [ -f /out/stage-systemd.ok ] || { echo "stage systemd failed"; exit 1; }

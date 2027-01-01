@@ -52,6 +52,11 @@ jobs:
           # commit metadata only: the leak guard and changelog check read history, not old file
           # contents, and a full-history clone is ~90 MB from the git host on every push
           filter: blob:none
+      - name: Check new downloads
+        run: |
+          base=$(git merge-base HEAD origin/main) || exit 1
+          if [ "$base" = "$(git rev-parse HEAD)" ]; then base=HEAD^; fi
+          python3 ci/check-downloads.py "$base"
       - run: python3 ci/check-public-leaks.py
       # the least-privilege gate (workflow privgate runs only on main and pull requests, never on a landing train: run 67096
       # was red on main for a Dockerfile the landing run had not looked at). Seconds, stdlib only.

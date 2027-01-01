@@ -137,6 +137,12 @@ publish)
       curl -fsSL --retry 5 -o "$f" "https://github.com/$GH_REPO/releases/download/$RELTAG/$staged" \
         || { echo "no staged payload $staged (did the $arch build job upload it?)"; exit 1; }
     fi
+    # Bind the commit-specific staging name to GitHub's upload-time digest, even for local copies.
+    digest=$(gh_assets | python3 -I -c 'import json,sys
+print(next(a["digest"] for a in json.load(sys.stdin) if a["name"] == sys.argv[1]))' "$staged") || exit 1
+    [ "$digest" = "sha256:$(sha256sum "$f" | cut -d" " -f1)" ] || {
+      echo "REJECTED $staged: upload SHA256 missing or mismatched" >&2; exit 1;
+    }
     [ -s "$f" ] || { echo "empty $f"; exit 1; }
     # a damaged staged file must not be reused by every later run: remove it, the next run builds it again
     staged_ok "$f" || { echo "the staged payload $staged is damaged or incomplete: removed from the release, the next run builds it again"; gh_delete_named "$staged"; exit 1; }

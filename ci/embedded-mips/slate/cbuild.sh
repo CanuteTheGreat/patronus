@@ -6,6 +6,7 @@ T=mips-unknown-linux-musl; SYS=/usr/$T; CF="-Os -march=mips32r2 -msoft-float -ff
 mkdir -p /tmp/cb && cd /tmp/cb
 # --- wpa_supplicant 2.11 (WPA-PSK/SAE client only, nl80211, internal crypto, no EAP/TLS library)
 [ -f wpa_supplicant-2.11.tar.gz ] || curl -sfLO https://w1.fi/releases/wpa_supplicant-2.11.tar.gz
+echo "912ea06f74e30a8e36fbb68064d6cdff218d8d591db0fc5d75dee6c81ac7fc0a  wpa_supplicant-2.11.tar.gz" | sha256sum -c - || { echo "REJECTED wpa_supplicant-2.11.tar.gz: SHA256 mismatch" >&2; exit 1; }
 rm -rf wpa_supplicant-2.11 && tar xzf wpa_supplicant-2.11.tar.gz && cd wpa_supplicant-2.11/wpa_supplicant
 cat > .config <<'EOF'
 CONFIG_DRIVER_NL80211=y
@@ -30,6 +31,7 @@ cd /tmp/cb
 # --- dropbear (bundled libtom, no zlib)
 DV=2026.94; cp /var/cache/distfiles/dropbear-$DV.tar.bz2 . 2>/dev/null
 [ -f dropbear-$DV.tar.bz2 ] || curl -sfLO https://matt.ucc.asn.au/dropbear/releases/dropbear-$DV.tar.bz2 || curl -sfLO https://dropbear.nl/mirror/releases/dropbear-$DV.tar.bz2
+echo "e098034a843699200c8c977a991fff73159735bf795d5f72ef672c41a6b1ae81  dropbear-$DV.tar.bz2" | sha256sum -c - || { echo "REJECTED dropbear-$DV.tar.bz2: SHA256 mismatch" >&2; exit 1; }
 rm -rf dropbear-$DV && tar xjf dropbear-$DV.tar.bz2 && cd dropbear-$DV
 ./configure --host=$T --prefix=/usr --disable-zlib --enable-bundled-libtom --disable-pam --disable-lastlog --disable-utmp --disable-utmpx --disable-wtmp --disable-wtmpx --disable-syslog CFLAGS="$CF" > /out/dropbear-build.log 2>&1 && \
 make -j4 PROGRAMS="dropbear dbclient dropbearkey scp" MULTI=1 >> /out/dropbear-build.log 2>&1; echo "dropbear rc=$?"

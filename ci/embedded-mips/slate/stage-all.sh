@@ -59,11 +59,20 @@ EOF
   [ -x /rootfs/bin/busybox ] && [ -x /rootfs/usr/sbin/hostapd ] && touch /out/stage-rootfs.ok
 fi
 if [ ! -f /out/stage-openssl.ok ]; then
-  step openssl; (cd /tmp && rm -rf ossl && mkdir ossl && cd ossl && curl -sfLO https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz || curl -sfLO https://www.openssl.org/source/openssl-3.6.5.tar.gz; ls -l; tar xf openssl-3.6.5.tar.gz && cd openssl-3.6.5 && \
-  ./Configure linux-generic32 --cross-compile-prefix=$T- --prefix=$SYS/usr --libdir=lib no-shared no-asm no-tests no-docs no-apps no-engine no-legacy no-comp no-ssl3 no-dtls no-sctp no-quic no-idea no-seed no-rc2 no-rc4 no-bf no-cast no-md2 no-md4 no-mdc2 no-whirlpool no-camellia no-aria no-sm2 no-sm3 no-sm4 no-srp no-ocsp no-cms no-ct no-ts no-dso -Os -march=mips32r2 -msoft-float -ffunction-sections -fdata-sections >/out/openssl.log 2>&1 && make -j4 build_libs >>/out/openssl.log 2>&1 && make install_dev >>/out/openssl.log 2>&1) && ls -l $SYS/usr/lib/libssl.a && touch /out/stage-openssl.ok
+  step openssl; (cd /tmp && rm -rf ossl && mkdir ossl && cd ossl || exit 1
+  # download-allow: both release mirrors must match the same pinned SHA256
+  curl -sfLO https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz || curl -sfLO https://www.openssl.org/source/openssl-3.6.5.tar.gz || exit 1
+  echo "a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98  openssl-3.6.5.tar.gz" | sha256sum -c - || { echo "REJECTED openssl-3.6.5.tar.gz: SHA256 mismatch" >&2; exit 1; }
+  tar xf openssl-3.6.5.tar.gz && cd openssl-3.6.5 && \
+  ./Configure linux-generic32 --cross-compile-prefix=$T- --prefix=$SYS/usr --libdir=lib no-shared no-asm no-tests no-docs no-apps no-engine no-legacy no-comp no-ssl3 no-dtls no-sctp no-quic no-idea no-seed no-rc2 no-rc4 no-bf no-cast no-md2 no-md4 no-mdc2 no-whirlpool no-camellia no-aria no-sm2 no-sm3 no-sm4 no-srp no-ocsp no-cms no-ct no-ts no-dso -Os -march=mips32r2 -msoft-float -ffunction-sections -fdata-sections >/out/openssl.log 2>&1 && make -j4 build_libs >>/out/openssl.log 2>&1 && make install_dev >>/out/openssl.log 2>&1) && ls -l $SYS/usr/lib/libssl.a && touch /out/stage-openssl.ok || exit 1
 fi
 if [ ! -f /out/stage-rust.ok ]; then
-  step rust; command -v rustup >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal >/dev/null 2>&1
+if ! command -v rustup >/dev/null; then
+  rustdir=$(mktemp -d) || exit 1
+  python3 "/w/fetch-verified.py" "rustup-$(uname -m)" "$rustdir/rustup-init" || exit 1
+  chmod +x "$rustdir/rustup-init" && "$rustdir/rustup-init" -y --default-toolchain none --profile minimal || exit 1
+  rm -rf "$rustdir"
+fi
   . "$HOME/.cargo/env"; rustup toolchain install nightly-2026-10-18 --profile minimal -c rust-src 2>&1 | tail -2 && touch /out/stage-rust.ok
 fi
 step all-done

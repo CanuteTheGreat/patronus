@@ -5,7 +5,12 @@ T=mips-unknown-linux-musl
 SYS=/usr/$T
 exec > >(tee -a /out/rust-g.log) 2>&1
 echo "== $(date) rustup"
-command -v rustup >/dev/null || { curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal >/dev/null 2>&1; }
+if ! command -v rustup >/dev/null; then
+  rustdir=$(mktemp -d) || exit 1
+  python3 "$(dirname "$0")/../fetch-verified.py" "rustup-$(uname -m)" "$rustdir/rustup-init" || exit 1
+  chmod +x "$rustdir/rustup-init" && "$rustdir/rustup-init" -y --default-toolchain none --profile minimal || exit 1
+  rm -rf "$rustdir"
+fi
 . "$HOME/.cargo/env"
 rustup toolchain install nightly-2026-10-18 --profile minimal -c rust-src 2>&1 | tail -2
 mkdir -p /tmp/static-unwind

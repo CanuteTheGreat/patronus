@@ -34,10 +34,7 @@ if [ ${#need[@]} -gt 0 ]; then
   $SUDO apt-get update -qq
   DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq --no-install-recommends "${need[@]}" ca-certificates build-essential
 fi
-if ! command -v cargo >/dev/null; then
-  curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
-  . "$HOME/.cargo/env"
-fi
+export PATH="$HOME/.cargo/bin:$PATH"
 bash ci/install-rust.sh x86_64-unknown-linux-musl   # pinned toolchain (rust-toolchain.toml)
 echo "::endgroup::"
 

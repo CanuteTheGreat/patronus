@@ -4,7 +4,12 @@
 set -uo pipefail
 V=${SD_VERSION:-262.2}
 mkdir -p /tmp/sd /out && cd /tmp/sd
-[ -d systemd-$V ] || { curl -sfL https://github.com/systemd/systemd/archive/refs/tags/v$V.tar.gz -o sd.tgz && tar xzf sd.tgz; } || exit 1
+[ "$V" = 262.2 ] || { echo "Unpinned systemd $V" >&2; exit 1; }
+mkdir -p /tmp/sd && cd /tmp/sd || exit 1
+# download-allow: pinned systemd SHA256 checked before extraction
+curl -fsSL "https://github.com/systemd/systemd/archive/refs/tags/v$V.tar.gz" -o sd.tgz || exit 1
+echo "116432ee9dce9bfef4c7da7963c6de41899ab44197f2876ee99545707a5c7c1f  sd.tgz" | sha256sum -c - || { echo "REJECTED sd.tgz: SHA256 mismatch" >&2; exit 1; }
+rm -rf "systemd-$V" && tar xzf sd.tgz || exit 1
 cd systemd-$V
 OFF="resolve networkd timesyncd logind hostnamed localed machined portabled sysext mountfsd userdb timedated nsresourced coredump pstore oomd efi tpm environment-d binfmt hibernate backlight vconsole quotacheck storagetm hwdb rfkill xdg-autostart firstboot randomseed repart homed importd remote kmod seccomp apparmor selinux audit pam acl blkid openssl libcryptsetup libfido2 qrencode gnutls microhttpd libcurl idn pcre2 p11kit tpm2 elfutils zlib bzip2 xz lz4 zstd bpf-framework bootloader ukify analyze utmp"
 ARGS="-Dlibc=musl -Dmode=release -Dauto_features=disabled -Dlibmount=enabled -Dtests=false -Dman=disabled -Dhtml=disabled -Dsystemd-multicall-binary=true -Dsplit-bin=true -Drootprefix=/usr -Dsysvinit-path= -Dsysvrcnd-path= -Ddefault-network=false"
