@@ -227,5 +227,11 @@ for who in ${WHO:-standby owner}; do
     done
 done
 stop_all
+if [[ $BAD -ne 0 ]]; then
+    # the evidence of a red run: what the notify script, the resync and the supervisors logged
+    for f in /run/patronus/ha-v2-notify.log /run/patronus/ha-ct-resync.log "$work"/sup-*.log; do
+        [[ -s $f ]] && { echo "--- $f"; tail -n 60 "$f"; }
+    done
+fi
 [[ $BAD -eq 0 ]] || fail "$BAD bad observations"
 echo "PASS lane-g-ha-sigstop"
