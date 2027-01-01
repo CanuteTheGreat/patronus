@@ -75,6 +75,10 @@ def expected(inst, versions):
     return max(cand, key=vkey) if cand else None
 
 
+class StoreMissing(Exception):
+    pass
+
+
 class Rig:
     """One throw-away machine: store, package database and release file as the CLI reads them."""
 
@@ -96,9 +100,12 @@ class Rig:
         if tier == "embedded":
             self.env["PATRONUS_UPDATE_INDEX"] = index
         # create the store (migrations), then point the updater at the overlay
-        subprocess.run([cli, "--db", self.db, "update", "settings"], env={**self.env, "PATRONUS_INSTALLER_UPDATE_FILE": "/nonexistent"},
-                       capture_output=True, text=True, timeout=120)
+        r = subprocess.run([cli, "--db", self.db, "update", "settings"], env={**self.env, "PATRONUS_INSTALLER_UPDATE_FILE": "/nonexistent"},
+                           capture_output=True, text=True, timeout=120)
         c = sqlite3.connect(self.db, timeout=20)
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE name='system_config'").fetchone():
+            c.close()
+            raise StoreMissing((r.stderr or r.stdout).strip()[-300:] or "no output")
         c.execute("INSERT INTO system_config (key, value, updated_at) VALUES ('update.repo_location', ?, strftime('%s','now')) "
                   "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (self.overlay_root(overlay),))
         c.commit()
@@ -176,7 +183,11 @@ def main():
         for label, tier, board, init, vs in machines:
             key = (tier, board, init)
             if key not in rigs:
-                rigs[key] = Rig(cli, tier, board, init, a.overlay, a.index)
+                try:
+                    rigs[key] = Rig(cli, tier, board, init, a.overlay, a.index)
+                except StoreMissing as e:
+                    print(f"FAIL RELEASE ALARM: the cli did not create its store, nothing could be checked: {e}")
+                    return 1
             rig = rigs[key]
             newest = max(vs, key=vkey)
             newest_all = newest if newest_all is None or vkey(newest) > vkey(newest_all) else newest_all

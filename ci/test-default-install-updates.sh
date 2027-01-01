@@ -47,12 +47,19 @@ import json, sys
 r = json.load(open(sys.argv[1]))
 assert r["boards_checked"] == 4 and r["alarms"] == 0, r
 P
-# negative control: a CLI that offers nothing (what a default install got before 2026-12-31) must be RED
-cat > "$W/deaf-cli" <<'S'
+# negative control: a CLI that is deaf ONLY where the decision is made (`update status` says nothing about what it will install: what a default install
+# got before 2026-12-31) must be RED. Everything else goes to the real CLI, so the store is created and the alarm itself runs.
+REAL=$(readlink -f "$CLI")
+cat > "$W/deaf-cli" <<S
 #!/bin/sh
-echo "Track:    Stable (releases)"; exit 0
+case " \$* " in *" update status "*) echo "Track:    Stable (releases)"; exit 0;; esac
+exec "$REAL" "\$@"
 S
 chmod +x "$W/deaf-cli"
 if $CHK --cli "$W/deaf-cli" --overlay "$W/o1" --flavours server-openrc-x86_64 > "$W/neg.out" 2>&1; then echo "the alarm stayed green for a CLI that offers nothing"; cat "$W/neg.out"; exit 1; fi
-grep -q "FAIL RELEASE ALARM" "$W/neg.out"
-echo "ok: the release alarm is green on real decisions and red on a CLI that offers nothing"
+grep -q "FAIL RELEASE ALARM" "$W/neg.out" || { echo "the negative control failed for another reason than the alarm:"; cat "$W/neg.out"; exit 1; }
+# and a CLI that cannot create its store is said plainly, never a traceback
+printf '#!/bin/sh\nexit 0\n' > "$W/mute-cli"; chmod +x "$W/mute-cli"
+if $CHK --cli "$W/mute-cli" --overlay "$W/o1" --flavours server-openrc-x86_64 > "$W/mute.out" 2>&1; then echo "green for a CLI without a store"; exit 1; fi
+grep -q "FAIL RELEASE ALARM: the cli did not create its store" "$W/mute.out" && ! grep -q Traceback "$W/mute.out" || { echo "no clear line for a missing store:"; cat "$W/mute.out"; exit 1; }
+echo "ok: the release alarm is green on real decisions, red on a CLI that offers nothing, and says so when the CLI has no store"
