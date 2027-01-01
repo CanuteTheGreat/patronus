@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'optional comma list of images to build: ax1800-openrc,ax1800-systemd,slate-nor (empty = all)'
+        description: 'optional comma list of images to build: ax1800-openrc,ax1800-systemd,slate-nor,ar750s-payload (empty = all)'
         required: false
         default: ''
       publish:
@@ -182,6 +182,28 @@ jobs:
           UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: bash ci/update-publish.sh ci-out/images/systemd/*/patronus-*-sysupgrade.tar
+
+  ar750s-payload:
+    name: GL-AR750S program package (NAND-tier binary -> payload of the lane mips/ar750s)
+    if: ${{ github.event_name == 'schedule' || github.event.inputs.only == '' || contains(github.event.inputs.only, 'ar750s-payload') }}
+    # Same job container as slate-nor. The AR750S NAND tier has no scheduled image job, so its program package was published by hand; this job does it like the
+    # GL-AX1800 one: on main (and only then, and only with publish != false) the cross-built NAND-tier binary is packed and published as the Forgejo generic package
+    # patronus-router-ar750s + current/VERSION, which the lane watcher sees (docs 14.8). A branch run only builds and packs.
+    runs-on: embedded-mips-arm64
+    timeout-minutes: 720
+    steps:
+      - name: Checkout (git, the builder image has no node)
+        run: |
+          rm -rf /tmp/src && mkdir -p /tmp/src && cd /tmp/src
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          git -c http.extraheader="Authorization: token ${{ github.token }}" fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: Cross-build the NAND-tier binary, pack it, publish it (main only; nothing when the publish secret is not set)
+        env:
+          UPDATE_PUBLISH_TOKEN: ${{ secrets.UPDATE_PUBLISH_TOKEN }}
+        run: |
+          pub=; [ "${{ github.ref }}" = refs/heads/main ] && [ "${{ github.event.inputs.publish }}" != false ] && pub=publish
+          bash /tmp/src/ci/iso-stall-guard.sh -- bash /tmp/src/ci/embedded-mips/slate/nand-payload.sh $pub
 
   slate-nor:
     name: NOR tier size budget (16 MiB NOR-only routers, OpenRC and systemd variants)

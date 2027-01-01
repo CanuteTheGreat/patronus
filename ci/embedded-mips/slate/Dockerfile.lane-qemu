@@ -1,0 +1,9 @@
+# The test host of the GL-AR750S lane proofs (docs/embedded-routers.md 14.10): qemu-system-mips (malta, big endian), the tools of slate/lane-gate.sh,
+# slate/pkg-gate.sh and tests/nor-kernel-test.sh (busybox, gnupg, gpgv, xz, squashfs, ext4 tools, a C compiler for the U-Boot simulator).
+# Built ONCE and kept in the registry (git.canutethegreat.com/canutethegreat/patronus-lane-qemu:<tag>); every run uses it with `docker run --rm` and
+# installs nothing. Build + push: `bash ci/embedded-mips/slate/lane-qemu-image.sh`.
+FROM debian:bookworm-slim
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      qemu-system-mips openssh-client squashfs-tools e2fsprogs busybox-static gnupg gpgv xz-utils curl ca-certificates \
+      git build-essential python3 procps iproute2 netcat-openbsd xxd coreutils util-linux mtd-utils \
+ && rm -rf /var/lib/apt/lists/*
