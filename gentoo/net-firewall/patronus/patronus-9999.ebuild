@@ -338,7 +338,12 @@ src_compile() {
 		break
 	done
 
-	cargo_src_compile
+	# No cargo_src_compile here (measured in runs 73610/74576/74125, 2027-01-01): src_install builds and installs every
+	# binary itself with `cargo install --path ...` (own feature set per crate, own temp target dir), so the whole-workspace
+	# `cargo build --release` that used to run here (all 46 members, a fat-LTO link per binary, 1049 units) produced
+	# target/release files that nothing installs or reads. Same flags for the installed binaries: the exports above still
+	# reach src_install (Portage keeps the exported environment between phases).
+	einfo "src_compile: nothing to build here, src_install builds each installed binary once (cargo install)"
 }
 
 src_install() {

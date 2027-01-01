@@ -41,6 +41,12 @@ ARG PATRONUS_USE="web cli api dashboard nftables wireguard multiwan monitoring p
 RUN echo 'FEATURES="${FEATURES} -sandbox -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox"' \
     >> /etc/portage/make.conf
 
+# cargo.eclass runs cargo with -v (one "Running rustc ..." line of ~2 KB per unit, 1049 units) and a progress bar line per unit:
+# the runner keeps only the first 2 MiB of a job log, so the log ended 2 minutes into a 30 to 80 minute compile (runs 73610,
+# 74576, 74125) and nothing showed where the time went. Quiet cargo prints each "Compiling" and the errors; the compiler
+# flags and the result are unchanged (ci/image-ops/ab-package.sh compares the installed files).
+RUN echo 'CARGO_TERM_VERBOSE=false' >> /etc/portage/make.conf && echo 'CARGO_TERM_PROGRESS_WHEN=never' >> /etc/portage/make.conf
+
 RUN emerge-webrsync
 
 # Register this project's own overlay as a local Portage repo (already a

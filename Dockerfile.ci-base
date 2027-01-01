@@ -12,7 +12,10 @@ FROM gentoo/stage3:amd64-systemd
 
 # Superset of every USE flag CI emerges (rust-ci.yml gentoo-docker-build USE_ALL)
 # so all their RDEPENDs (openvpn, strongswan, ...) are pre-installed here.
-ARG PATRONUS_USE="web cli api dashboard nftables dhcp dns unbound vpn wireguard openvpn ipsec multiwan monitoring prometheus captive-portal vlan qos backup systemd"
+# ci/check-ci-base-use.py (lint job) fails when USE_ALL has a flag this list lacks. It did: reverse-proxy (haproxy) and
+# kea-ddns (kea, boost, log4cplus) were missing, so every Gentoo Docker Build whose `emerge --onlydeps` layer was not in the
+# BuildKit cache compiled boost-1.91 for 35 min (runs 74576, 74644, 74125: 35 to 38 min of 112 to 148).
+ARG PATRONUS_USE="web cli api dashboard nftables dhcp dns unbound ntp vpn wireguard openvpn ipsec multiwan monitoring prometheus captive-portal vlan qos backup reverse-proxy kea-ddns systemd"
 
 # See Dockerfile for why: Portage's namespace-based sandbox FEATURES
 # (ipc-sandbox/network-sandbox/pid-sandbox) need unshare(2), which fails with

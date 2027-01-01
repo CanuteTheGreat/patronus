@@ -67,6 +67,8 @@ jobs:
       # on main (trial merge of origin/main): the Rust test of the same name runs an hour later in the unit shards, and a
       # branch cut before that file existed only meets it when it lands (ci/check-command-registry.py, seconds)
       - run: python3 ci/check-command-registry.py --self-test && python3 ci/check-command-registry.py --merge-main
+      # the CI base image holds the dependencies of every USE flag the Gentoo Docker Build emerges (else boost compiles for 35 min per run)
+      - run: python3 ci/check-ci-base-use.py --self-test && python3 ci/check-ci-base-use.py
       - name: No fixed CI time cap that can cut a healthy job (ci/check-job-caps.py) and the job stall guard self-test
         run: |
           python3 ci/check-job-caps.py
@@ -968,6 +970,8 @@ jobs:
         # freed blocks to the host after a prune -- an explicit fstrim
         # inside the VM is required too (confirmed: a prune alone left the
         # host at ~18GB free; following it with fstrim recovered >500GB).
+        # fstrim of a Docker Desktop VM (the old macOS runner) is gone: on the Linux rw-man hosts `fstrim -av` ran through a
+        # privileged busybox + nsenter and took 1 to 12 min of every run (runs 73610 236 s, 74644 702 s) for nothing.
         run: |
           # This runner is shared with other repos' CI (rustinion, Android,
           # etc.) -- deliberately conservative here: only remove things
@@ -976,15 +980,6 @@ jobs:
           # that would also nuke other projects' live caches on this box.
           docker image prune -f 2>&1 || true
           docker builder prune -f --filter until=1h 2>&1 || true
-          # Reclaim the now-freed blocks from the host's actual physical
-          # disk too (see comment above) -- punches holes in the
-          # thin-provisioned Docker Desktop VM disk via the guest's own
-          # fstrim, run from a throwaway privileged container that nsenters
-          # into the VM's real (pid 1) namespace. Safe to run unconditionally:
-          # fstrim only reclaims blocks the filesystem already considers
-          # free, it never touches live data.
-          docker run --rm --privileged --pid=host busybox:latest \
-            sh -c 'nsenter --target 1 --mount --uts --ipc --net -- fstrim -av' 2>&1 || true
           df -h / 2>&1 || true
 
       - name: Build Gentoo/Portage image (using prebuilt CI base if available)
@@ -1043,6 +1038,8 @@ jobs:
             attempt=$((attempt + 1))
             sleep $((attempt * 10))
           done
+          # where the time went (layers, and any Portage package the CI base image should already hold); never fails the job
+          python3 ci/image-ops/build_report.py /tmp/docker-build.log || true
 
       - name: Smoke-test the built image
         # patronus-web has no CLI arg parsing (no clap) and the image has no

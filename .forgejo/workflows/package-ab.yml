@@ -1,0 +1,57 @@
+name: Package A/B (same commit, old ebuild vs this tree's ebuild)
+
+# Manual proof that a change to the ebuild, Dockerfile flags or cargo setup leaves the package users get unchanged: the same commit is
+# emerged twice in one docker build (ci/image-ops/Dockerfile.ab) - once with the ebuild of the ref `old_ref` (default main), once with this
+# tree's ebuild and the quiet-cargo make.conf - and every file, link and directory of net-firewall/patronus (path + sha256) is compared.
+# Red = the package differs. One job of the size of one Gentoo Docker Build x2; never scheduled.
+on:
+  workflow_dispatch:
+    inputs:
+      old_ref:
+        description: "git ref whose ebuild is the 'before' (default main)"
+        required: false
+        default: main
+
+concurrency:
+  group: patronus-package-ab
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  package-ab:
+    name: Package A/B (old ebuild vs new ebuild)
+    runs-on: [linux-cross-x86_64, image-build-x86_64]
+    container: catthehacker/ubuntu:act-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Job stall guard (no output, CPU or file change for 20 min ends the job, naming the last step)
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
+      - name: Build both packages and compare
+        env:
+          OLD_REF: ${{ github.event.inputs.old_ref || 'main' }}
+        run: |
+          set -eu
+          git show "origin/${OLD_REF}:gentoo/net-firewall/patronus/patronus-9999.ebuild" > ci/image-ops/ab-old.ebuild 2>/dev/null \
+            || git show "${OLD_REF}:gentoo/net-firewall/patronus/patronus-9999.ebuild" > ci/image-ops/ab-old.ebuild
+          BASE=git.canutethegreat.com/canutethegreat/patronus-ci-base:latest
+          docker pull "$BASE"
+          USE_ALL="web cli api dashboard nftables dhcp dns unbound ntp vpn wireguard openvpn ipsec multiwan monitoring prometheus captive-portal vlan qos backup reverse-proxy kea-ddns systemd"
+          docker build --progress=plain -f ci/image-ops/Dockerfile.ab --target new \
+            --build-arg CI_BASE_IMAGE="$BASE" --build-arg USE_ALL="$USE_ALL" \
+            --build-arg PATRONUS_COMMIT="${{ github.sha }}" --build-arg PATRONUS_BRANCH="${{ github.ref_name }}" \
+            -t patronus/ab:${{ github.run_id }} . 2>&1 | tee /tmp/ab.log
+          rc=${PIPESTATUS[0]}
+          grep -E 'PACKAGE-SAME|PACKAGE-DIFFERENT|old build:|^#[0-9]+ [0-9.]+ [0-9a-f]{64}  /usr/bin' /tmp/ab.log || true
+          python3 ci/image-ops/build_report.py /tmp/ab.log || true
+          exit "$rc"
+      - name: Remove this run's image
+        if: always()
+        run: docker rmi patronus/ab:${{ github.run_id }} >/dev/null 2>&1 || true
+      - name: Job stall guard report
+        if: always()
+        run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" report
