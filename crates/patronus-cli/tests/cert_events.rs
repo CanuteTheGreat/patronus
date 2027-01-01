@@ -29,9 +29,7 @@ async fn cert_from_the_command_line_reaches_the_hook() {
         .unwrap();
     }
     let got = std::thread::spawn(move || {
-        listener
-            .set_nonblocking(false)
-            .expect("blocking listener");
+        listener.set_nonblocking(false).expect("blocking listener");
         let (mut s, _) = listener.accept().unwrap();
         s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let mut buf = vec![0u8; 16384];
@@ -40,7 +38,13 @@ async fn cert_from_the_command_line_reaches_the_hook() {
         String::from_utf8_lossy(&buf[..n]).to_string()
     });
     let out = Command::new(BIN)
-        .args(["--db", db.to_str().unwrap(), "cert", "ca-create", "EventsCA"])
+        .args([
+            "--db",
+            db.to_str().unwrap(),
+            "cert",
+            "ca-create",
+            "EventsCA",
+        ])
         .output()
         .unwrap();
     assert!(
