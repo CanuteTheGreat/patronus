@@ -184,6 +184,28 @@ def main():
             if not ok:
                 failures.append("8b")
 
+        # 8c two slices in different areas each lower their own ceiling: no conflict, and green
+        ceil = sorted((g / "surface/ratchet").iterdir())
+        a1, a2 = ceil[0].name, ceil[-1].name
+        sh("git", "checkout", "-q", "main")
+        sh("git", "checkout", "-qb", "three")
+        (g / "surface/ratchet" / a1).write_text("P3 = 99\n")
+        sh("git", "commit", "-qam", "three")
+        sh("git", "checkout", "-q", "main")
+        sh("git", "checkout", "-qb", "four")
+        (g / "surface/ratchet" / a2).write_text("P3 = 99\n")
+        sh("git", "commit", "-qam", "four")
+        m = subprocess.run(["git", "merge", "-q", "--no-edit", "three"], cwd=g, capture_output=True, text=True)
+        print(("ok   " if m.returncode == 0 else "FAIL ") + "8c two slices in different areas merge without a conflict\n" + ("" if m.returncode == 0 else m.stdout + m.stderr))
+        if m.returncode:
+            failures.append("8c")
+        else:
+            r = run(g)
+            ok = r.returncode != 0 and "add up to" in r.stderr
+            print(("ok   " if ok else "FAIL ") + "8d area ceilings above the total in surface/RATCHET are red\n" + ("" if ok else r.stdout + r.stderr))
+            if not ok:
+                failures.append("8d")
+
         # 9..11 the defaults of the page forms are compared with the defaults of the commands
         d = fresh("9")
         edit(d, "crates/patronus-web/templates/firewall.html", lambda s: s.replace('<option value="input" selected>', '<option value="input">', 1).replace('<option value="forward">', '<option value="forward" selected>', 1))

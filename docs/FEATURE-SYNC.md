@@ -49,7 +49,7 @@ It is red when
 1. a route or command exists and has no file (new on one side), or a file has no route or command any more;
 2. a generated field differs from the code: a page began to call a route, a route lost its page, a command
    was added, renamed or removed (`command = [...]` names a command that does not exist);
-3. an open gap has no priority, or the number of open gaps of a priority is above `surface/RATCHET`;
+3. an open gap has no priority, or the number of open gaps of a priority is above its ceiling (`surface/ratchet/<area>`, one small file per area, or the tree-wide total in `surface/RATCHET`, which the area ceilings may not exceed);
 4. a `none-needed` file has no reason, no `review_by`, or the date has passed.
 
 `python3 ci/test-feature-sync.py` is the proof: eight cases (a route alone, a command alone, a page alone,
@@ -71,7 +71,7 @@ command that says done must have changed something" is that test (`truthful.txt`
    the ratchet, so it is red until the ceiling is raised on purpose with a reason in the commit), or set
    `status = "none-needed"` with `reason` and `review_by`.
 4. Put the new command in `command = [...]` of the route's file and run `--write` again: the status turns to
-   `both`. When gaps went down, lower the ceiling: `python3 ci/feature-sync.py --ratchet`.
+   `both`. When gaps went down, lower your area's ceiling: `python3 ci/feature-sync.py --ratchet` (it writes only `surface/ratchet/`, so slices in different areas never conflict; the tree-wide total in `surface/RATCHET` is lowered by `--ratchet --total` when a round of work is done; a new gap in a new area needs a new area file and a higher total, on purpose).
 
 `python3 ci/feature-sync.py --gaps` lists the open gaps by priority.
 

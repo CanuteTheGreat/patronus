@@ -11,7 +11,8 @@ and writes/judges surface/*.toml, one file per feature (rules and fields: ci/par
 
   ci/feature-sync.py               judge (red when one side changed alone)         -> exit 1
   ci/feature-sync.py --write       regenerate the files; a new gap needs --open FEATURE=P1|P2|P3 (or @file)
-  ci/feature-sync.py --ratchet     lower surface/RATCHET to the current counts
+  ci/feature-sync.py --ratchet     lower the ceilings in surface/ratchet/ (one file per area) to the current counts
+                                   (+ --total: the tree-wide total in surface/RATCHET too)
   ci/feature-sync.py --gaps        list the open gaps by priority
 
 The link route -> command is a human decision kept in the file (`command = [...]`); the check proves that every
@@ -403,10 +404,71 @@ def write_files(feats, saved, opened, today):
     return unreviewed
 
 
+# ---------------------------------------------------------------- ratchet per area
+# surface/ratchet/<area> holds the most open gaps allowed in that area ("P2 = 3", a missing line is 0), so two slices in
+# different areas never touch the same file. surface/RATCHET keeps the total for the whole tree (lowered on purpose
+# when a round of work is finished): the counts may not pass it and the area ceilings may not add up to more.
+RATCHET_DIR = SURFACE / "ratchet"
+
+
+def ratchet_area(name):
+    """api-firewall-aliases -> firewall-aliases (first two words after the method and api); cmd-x -> cmd-x."""
+    w = re.sub(r"^(get|post|put|patch|delete)-", "", name).split("-")
+    if w[0] == "api":
+        w = w[1:]
+    return "-".join(w[:2]) or name
+
+
+def area_counts(rows):
+    out = collections.defaultdict(lambda: {p: 0 for p in core.PRIORITIES})
+    for n, r in rows.items():
+        if core.gap(r) and r.get("priority") in core.PRIORITIES:
+            out[ratchet_area(n)][r["priority"]] += 1
+    return out
+
+
+def read_area_ceilings():
+    out = {}
+    if RATCHET_DIR.is_dir():
+        for f in sorted(RATCHET_DIR.iterdir()):
+            out[f.name] = {p: 0 for p in core.PRIORITIES}
+            for line in f.read_text().splitlines():
+                if line.strip() and not line.startswith("#"):
+                    k, _, v = line.partition("=")
+                    out[f.name][k.strip()] = int(v)
+    return out
+
+
+def write_area_ceilings(rows):
+    RATCHET_DIR.mkdir(exist_ok=True)
+    want = {a: c for a, c in area_counts(rows).items() if any(c.values())}
+    for f in RATCHET_DIR.iterdir():
+        if f.name not in want:
+            f.unlink()
+    for a, c in want.items():
+        (RATCHET_DIR / a).write_text("".join(f"{p} = {c[p]}\n" for p in core.PRIORITIES if c[p]))
+
+
+def judge_areas(rows, total_cap):
+    errors = []
+    ceil = read_area_ceilings()
+    for a, c in sorted(area_counts(rows).items()):
+        for p in core.PRIORITIES:
+            allowed = ceil.get(a, {}).get(p, 0)
+            if c[p] > allowed:
+                errors.append(f"open gaps {p} in {a}: {c[p]} is more than the {allowed} allowed in surface/ratchet/{a}")
+    for p in core.PRIORITIES:
+        tot = sum(c.get(p, 0) for c in ceil.values())
+        if tot > total_cap.get(p, 0):
+            errors.append(f"the area ceilings in surface/ratchet/ add up to {tot} {p}, more than the {total_cap.get(p, 0)} allowed in surface/RATCHET")
+    return errors
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--ratchet", action="store_true")
+    ap.add_argument("--total", action="store_true", help="with --ratchet: also lower the total in surface/RATCHET")
     ap.add_argument("--gaps", action="store_true")
     ap.add_argument("--open", action="append", default=[], metavar="FEATURE=P1|P2|P3")
     args = ap.parse_args(argv)
@@ -444,7 +506,9 @@ def main(argv=None):
         print(c)
         return 0
     if args.ratchet:
-        core.write_ratchet(SURFACE / "RATCHET", c)
+        write_area_ceilings(saved)
+        if args.total:  # only when a round of work is finished: the one line every branch would otherwise fight over
+            core.write_ratchet(SURFACE / "RATCHET", c)
         return 0
     errors = broken_links(feats, leaves) + core.judge(feats, saved, today)
     rows = compare_defaults(feats)
@@ -454,6 +518,7 @@ def main(argv=None):
     ceiling = core.read_ratchet(SURFACE / "RATCHET") if (SURFACE / "RATCHET").exists() else {}
     r_err, lower = core.judge_ratchet(c, ceiling)
     errors += r_err
+    errors += judge_areas(saved, ceiling)
     n_api = sum(1 for r in saved.values() if r["api"])
     print(
         f"{len(saved)} features ({n_api} routes, {len(leaves)} commands): "
