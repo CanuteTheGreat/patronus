@@ -123,7 +123,11 @@ _EITHER = re.compile(
 BUNDLED = {"/api/interfaces/nic-identity": ("/api/interfaces", "nic_identity")}
 # a page that picks the middle of the path from a variable (`'/api/interfaces/' + seg + '/' + name`): the routes it can
 # reach, each one counted when the page names that segment in quotes ({normalized call: segments})
-VARIABLE_SEGMENT = {"/api/interfaces/:/:": ("/api/interfaces/{}/:", ["vlans", "bonds", "bridges", "pppoe", "overlays"])}
+VARIABLE_SEGMENT = {
+    "/api/interfaces/:/:": ("/api/interfaces/{}/:", ["vlans", "bonds", "bridges", "pppoe", "overlays"]),
+    # the DNS page puts "hosts/<id>" or "domains/<id>" in the button and calls '/api/dns/' + that
+    "/api/dns/:": ("/api/dns/:/:", ["hosts", "domains"]),
+}
 # a page that adds the name to the path only for a change (`'/x' + (isNew ? '' : '/' + name)` with `method: isNew ? 'POST' : 'PUT'`):
 # the item route counts for the changing methods the page names on the collection route
 ITEM_OF_COLLECTION = {"/api/firewall/interface-groups": "/api/firewall/interface-groups/:"}
@@ -163,7 +167,7 @@ def page_calls(root=ROOT):
                 calls[norm(p.rstrip("/"))][str(f.relative_to(base))] |= verbs_near(text, start, end)
             for call, (shape, segs) in VARIABLE_SEGMENT.items():
                 for seg in segs:
-                    if call in calls and str(f.relative_to(base)) in calls[call] and re.search(r"['\"`]" + seg + r"['\"`]", text):
+                    if call in calls and str(f.relative_to(base)) in calls[call] and re.search(r"['\"`]" + seg + r"['\"`/]", text):
                         calls[shape.format(seg)][str(f.relative_to(base))] |= calls[call][str(f.relative_to(base))]
             for coll, item in ITEM_OF_COLLECTION.items():
                 named = calls.get(coll, {}).get(str(f.relative_to(base)), set()) & {"PUT", "PATCH", "DELETE"}

@@ -24,6 +24,13 @@ pub enum RouteCommands {
         #[arg(short, long, default_value = "text", value_parser = clap::builder::PossibleValuesParser::new(netout::FORMATS))]
         output: String,
     },
+    /// Show the routing table the system uses now (what the Routing page lists)
+    #[cfg(any(feature = "web", feature = "web-multicall"))]
+    Table {
+        /// text (default) or json
+        #[arg(short, long, default_value = "text", value_parser = clap::builder::PossibleValuesParser::new(netout::FORMATS))]
+        output: String,
+    },
     /// Add a static route and apply it
     Add {
         /// Network, for example 10.20.0.0/16
@@ -132,6 +139,10 @@ pub enum GroupCommands {
 
 pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
     match cmd {
+        #[cfg(any(feature = "web", feature = "web-multicall"))]
+        Cmd::Route { action: RouteCommands::Table { output } } => {
+            commands::opsweb::route_table(ctx.db.as_deref(), &output).await
+        }
         Cmd::Route { action } => commands::routing::route(action, ctx.db).await,
     }
 }
@@ -140,6 +151,7 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
 pub const HELP: &[crate::help::H] = &[
     crate::help::H("route", crate::help::NET, "Send traffic for other networks through a gateway", "patronus route list\npatronus route add 10.20.0.0/16 --gateway 192.168.1.2"),
     crate::help::H("route list", "", "List the static routes", "patronus route list -o json"),
+    crate::help::H("route table", "", "Show the routing table the system uses now", "patronus route table -o json"),
     crate::help::H("route add", "", "Add a static route", "patronus route add 10.20.0.0/16 --gateway 192.168.1.2 --metric 10"),
     crate::help::H("route edit", "", "Change a static route", "patronus route edit 2 --gateway 192.168.1.3 --metric 20"),
     crate::help::H("route group", "", "Work with gateway groups (failover, load balancing)", "patronus route group list"),

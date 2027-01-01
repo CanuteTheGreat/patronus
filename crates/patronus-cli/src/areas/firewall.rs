@@ -128,6 +128,15 @@ pub enum AliasCommands {
         /// Name of the list
         name: String,
     },
+    /// Fetch the lists that come from a URL, a country or host names now
+    #[cfg(any(feature = "web", feature = "web-multicall"))]
+    Refresh {
+        /// Lists to refresh (default: all of them)
+        names: Vec<String>,
+        /// text (default) or json
+        #[arg(short, long, default_value = "text", value_parser = clap::builder::PossibleValuesParser::new(crate::commands::netout::FORMATS))]
+        output: String,
+    },
 }
 
 /// Options of `firewall alias add` and `edit`: the fields of the list form.
@@ -697,6 +706,7 @@ pub const HELP: &[crate::help::H] = &[
     crate::help::H("firewall alias", "", "Show and change the named lists rules can use", "patronus firewall alias list"),
     crate::help::H("firewall alias list", "", "Show the lists", "patronus firewall alias list\npatronus firewall alias list -o json"),
     crate::help::H("firewall alias show", "", "Show one list with everything in it", "patronus firewall alias show printers"),
+    crate::help::H("firewall alias refresh", "", "Fetch the lists that come from a URL or host names now", "patronus firewall alias refresh\npatronus firewall alias refresh blocked"),
     crate::help::H("firewall alias add", "", "Add a list of addresses, ports or countries", "patronus firewall alias add printers --entries 192.168.10.20,192.168.10.21\npatronus firewall alias add blocked --type geoip --entries CN,RU"),
     crate::help::H("firewall alias edit", "", "Change a list", "patronus firewall alias edit printers --entries 192.168.10.20"),
     crate::help::H("firewall alias delete", "", "Delete a list", "patronus firewall alias delete printers"),

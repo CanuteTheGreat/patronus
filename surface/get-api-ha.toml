@@ -2,6 +2,6 @@ feature = "get-api-ha"
 text = "Show settings, last push and receive, standby mode"
 api = ["GET /api/ha"]
 page = ["templates/ha.html", "ui2/js/sys-ha.js"]
-command = ["ha sync status"]
+command = ["ha sync status", "ha vip list"]
 privilege = "ha"
 status = "both"

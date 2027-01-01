@@ -7012,6 +7012,7 @@ Usage: patronus wifi [OPTIONS] <COMMAND>
 Commands:
   ap       Show, export, plan and apply access-point settings
   channel  Show the channel of every network and re-check it
+  uplink   Join another Wi-Fi network as a WAN uplink
   clients  Show the devices connected to the networks
   kick     Disconnect one device from a network
   block    Keep a device off the networks
@@ -7302,6 +7303,152 @@ Show the help of a command
 
 Usage: patronus wifi channel help help
 
+=== patronus wifi uplink hidden=false aliases=[]
+Join another Wi-Fi network as a WAN uplink
+
+The networks this router joins as a client (Wi-Fi as a WAN uplink)
+
+Usage: patronus wifi uplink [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the uplinks with their state
+  set     Add or change the uplink on a device
+  delete  Remove the uplink of a device
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus wifi uplink list
+
+=== patronus wifi uplink list hidden=false aliases=[]
+List the uplinks with their state
+
+Usage: patronus wifi uplink list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus wifi uplink list -o json
+
+=== patronus wifi uplink set hidden=false aliases=[]
+Add or change the uplink on a device
+
+Add or change the uplink on a device and apply it
+
+Usage: patronus wifi uplink set [OPTIONS] --ssid <SSID> <DEVICE>
+
+Arguments:
+  <DEVICE>
+          The wireless device, for example wlan0
+
+Options:
+      --ssid <SSID>
+          Name of the network to join
+
+      --security <SECURITY>
+          open, wpa2 or wpa3 (default wpa2)
+
+      --psk-file <PSK_FILE>
+          File with the passphrase (on change, without it the stored one stays)
+
+      --bssid <BSSID>
+          Join only this access point (MAC address)
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --disabled
+          Keep it but do not join
+
+      --enabled
+          Join again
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus wifi uplink set wlan1 --ssid Backup --psk-file /root/backup.psk
+
+=== patronus wifi uplink delete hidden=false aliases=[]
+Remove the uplink of a device
+
+Remove the uplink of a device (wpa_supplicant stops)
+
+Usage: patronus wifi uplink delete [OPTIONS] <DEVICE>
+
+Arguments:
+  <DEVICE>
+          The wireless device
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus wifi uplink delete wlan1
+
+=== patronus wifi uplink help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus wifi uplink help [COMMAND]
+
+Commands:
+  list    List the uplinks with their state
+  set     Add or change the uplink on a device
+  delete  Remove the uplink of a device
+  help    Show the help of a command
+
+=== patronus wifi uplink help list hidden=false aliases=[]
+List the uplinks with their state
+
+Usage: patronus wifi uplink help list
+
+=== patronus wifi uplink help set hidden=false aliases=[]
+Add or change the uplink on a device
+
+Usage: patronus wifi uplink help set
+
+=== patronus wifi uplink help delete hidden=false aliases=[]
+Remove the uplink of a device
+
+Usage: patronus wifi uplink help delete
+
+=== patronus wifi uplink help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus wifi uplink help help
+
 === patronus wifi clients hidden=false aliases=[]
 Show the devices connected to the networks
 
@@ -7411,6 +7558,7 @@ Usage: patronus wifi help [COMMAND]
 Commands:
   ap       Show, export, plan and apply access-point settings
   channel  Show the channel of every network and re-check it
+  uplink   Join another Wi-Fi network as a WAN uplink
   clients  Show the devices connected to the networks
   kick     Disconnect one device from a network
   block    Keep a device off the networks
@@ -7472,6 +7620,31 @@ Usage: patronus wifi help channel recheck
 Show the channel of every network
 
 Usage: patronus wifi help channel status
+
+=== patronus wifi help uplink hidden=false aliases=[]
+Join another Wi-Fi network as a WAN uplink
+
+Usage: patronus wifi help uplink [COMMAND]
+
+Commands:
+  list    List the uplinks with their state
+  set     Add or change the uplink on a device
+  delete  Remove the uplink of a device
+
+=== patronus wifi help uplink list hidden=false aliases=[]
+List the uplinks with their state
+
+Usage: patronus wifi help uplink list
+
+=== patronus wifi help uplink set hidden=false aliases=[]
+Add or change the uplink on a device
+
+Usage: patronus wifi help uplink set
+
+=== patronus wifi help uplink delete hidden=false aliases=[]
+Remove the uplink of a device
+
+Usage: patronus wifi help uplink delete
 
 === patronus wifi help clients hidden=false aliases=[]
 Show the devices connected to the networks
@@ -11774,12 +11947,15 @@ Two routers as a pair: configuration sync, standby and fail-over
 Usage: patronus ha [OPTIONS] <COMMAND>
 
 Commands:
-  sync      Sync the configuration to the peer, standby mode
-  fence     Keep a member's WAN quiet while the other is master
-  gate      Run the WAN gate of a pair (the service does this)
-  link      Run the lease sync of a pair (the service does this)
-  identity  Set up the shared LAN identity (the service does this)
-  help      Show the help of a command
+  sync         Sync the configuration to the peer, standby mode
+  vip          Show and change the virtual IPs of the pair
+  maintenance  Hand over to the peer for planned work
+  selftest     Show or run the self-test of the configuration sync
+  fence        Keep a member's WAN quiet while the other is master
+  gate         Run the WAN gate of a pair (the service does this)
+  link         Run the lease sync of a pair (the service does this)
+  identity     Set up the shared LAN identity (the service does this)
+  help         Show the help of a command
 
 Options:
   -h, --help
@@ -12182,6 +12358,330 @@ Usage: patronus ha sync help push-now
 Show the help of a command
 
 Usage: patronus ha sync help help
+
+=== patronus ha vip hidden=false aliases=[]
+Show and change the virtual IPs of the pair
+
+The virtual IPs of the pair
+
+Usage: patronus ha vip [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the virtual IPs
+  add     Add a virtual IP
+  edit    Change a virtual IP
+  delete  Delete a virtual IP
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha vip list
+
+=== patronus ha vip list hidden=false aliases=[]
+List the virtual IPs
+
+Usage: patronus ha vip list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha vip list -o json
+
+=== patronus ha vip add hidden=false aliases=[]
+Add a virtual IP
+
+Add a virtual IP and apply it
+
+Usage: patronus ha vip add [OPTIONS]
+
+Options:
+      --id <ID>
+          Id of the virtual IP to change (edit only)
+
+      --name <NAME>
+          Name (add: required)
+
+      --interface <INTERFACE>
+          Device name or role, for example @lan
+
+      --address <ADDRESS>
+          Address with prefix, for example 192.168.50.254/24
+
+      --vrid <VRID>
+          Virtual router id, 1-255 (default 51)
+
+      --mode <MODE>
+          carp (failover) or alias (extra address)
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --enabled
+          Use it (edit: switch it on)
+
+      --disabled
+          Keep it but do not use it
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha vip add --name gw --interface @lan --address 192.0.2.1/24
+
+=== patronus ha vip edit hidden=false aliases=[]
+Change a virtual IP
+
+Change a virtual IP: only the options you give change
+
+Usage: patronus ha vip edit [OPTIONS]
+
+Options:
+      --id <ID>
+          Id of the virtual IP to change (edit only)
+
+      --name <NAME>
+          Name (add: required)
+
+      --interface <INTERFACE>
+          Device name or role, for example @lan
+
+      --address <ADDRESS>
+          Address with prefix, for example 192.168.50.254/24
+
+      --vrid <VRID>
+          Virtual router id, 1-255 (default 51)
+
+      --mode <MODE>
+          carp (failover) or alias (extra address)
+
+      --description <DESCRIPTION>
+          Free text shown in the list
+
+      --enabled
+          Use it (edit: switch it on)
+
+      --disabled
+          Keep it but do not use it
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha vip edit --id 1 --vrid 52
+
+=== patronus ha vip delete hidden=false aliases=[]
+Delete a virtual IP
+
+Delete a virtual IP and apply it
+
+Usage: patronus ha vip delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Id of the virtual IP (see `patronus ha vip list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha vip delete 1
+
+=== patronus ha vip help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ha vip help [COMMAND]
+
+Commands:
+  list    List the virtual IPs
+  add     Add a virtual IP
+  edit    Change a virtual IP
+  delete  Delete a virtual IP
+  help    Show the help of a command
+
+=== patronus ha vip help list hidden=false aliases=[]
+List the virtual IPs
+
+Usage: patronus ha vip help list
+
+=== patronus ha vip help add hidden=false aliases=[]
+Add a virtual IP
+
+Usage: patronus ha vip help add
+
+=== patronus ha vip help edit hidden=false aliases=[]
+Change a virtual IP
+
+Usage: patronus ha vip help edit
+
+=== patronus ha vip help delete hidden=false aliases=[]
+Delete a virtual IP
+
+Usage: patronus ha vip help delete
+
+=== patronus ha vip help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ha vip help help
+
+=== patronus ha maintenance hidden=false aliases=[]
+Hand over to the peer for planned work
+
+Hand over to the peer for planned work (the HA page's maintenance switch)
+
+Usage: patronus ha maintenance [OPTIONS] <STATE>
+
+Arguments:
+  <STATE>
+          on or off
+
+Options:
+      --force
+          Hand the WAN over even though the peer is not heard or failed its own
+          WAN (you accept the risk)
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha maintenance on
+  patronus ha maintenance off
+
+=== patronus ha selftest hidden=false aliases=[]
+Show or run the self-test of the configuration sync
+
+The self-test of the configuration sync
+
+Usage: patronus ha selftest [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show the last self-test and what this member holds
+  run   Run the self-test now
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha selftest show
+
+=== patronus ha selftest show hidden=false aliases=[]
+Show the last self-test and what this member holds
+
+Usage: patronus ha selftest show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha selftest show -o json
+
+=== patronus ha selftest run hidden=false aliases=[]
+Run the self-test now
+
+Usage: patronus ha selftest run [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus ha selftest run
+
+=== patronus ha selftest help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ha selftest help [COMMAND]
+
+Commands:
+  show  Show the last self-test and what this member holds
+  run   Run the self-test now
+  help  Show the help of a command
+
+=== patronus ha selftest help show hidden=false aliases=[]
+Show the last self-test and what this member holds
+
+Usage: patronus ha selftest help show
+
+=== patronus ha selftest help run hidden=false aliases=[]
+Run the self-test now
+
+Usage: patronus ha selftest help run
+
+=== patronus ha selftest help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus ha selftest help help
 
 === patronus ha fence hidden=false aliases=[]
 Keep a member's WAN quiet while the other is master
@@ -12848,12 +13348,15 @@ Show the help of a command
 Usage: patronus ha help [COMMAND]
 
 Commands:
-  sync      Sync the configuration to the peer, standby mode
-  fence     Keep a member's WAN quiet while the other is master
-  gate      Run the WAN gate of a pair (the service does this)
-  link      Run the lease sync of a pair (the service does this)
-  identity  Set up the shared LAN identity (the service does this)
-  help      Show the help of a command
+  sync         Sync the configuration to the peer, standby mode
+  vip          Show and change the virtual IPs of the pair
+  maintenance  Hand over to the peer for planned work
+  selftest     Show or run the self-test of the configuration sync
+  fence        Keep a member's WAN quiet while the other is master
+  gate         Run the WAN gate of a pair (the service does this)
+  link         Run the lease sync of a pair (the service does this)
+  identity     Set up the shared LAN identity (the service does this)
+  help         Show the help of a command
 
 === patronus ha help sync hidden=false aliases=[]
 Sync the configuration to the peer, standby mode
@@ -12927,6 +13430,61 @@ Usage: patronus ha help sync configure
 Push the configuration to the peer once now
 
 Usage: patronus ha help sync push-now
+
+=== patronus ha help vip hidden=false aliases=[]
+Show and change the virtual IPs of the pair
+
+Usage: patronus ha help vip [COMMAND]
+
+Commands:
+  list    List the virtual IPs
+  add     Add a virtual IP
+  edit    Change a virtual IP
+  delete  Delete a virtual IP
+
+=== patronus ha help vip list hidden=false aliases=[]
+List the virtual IPs
+
+Usage: patronus ha help vip list
+
+=== patronus ha help vip add hidden=false aliases=[]
+Add a virtual IP
+
+Usage: patronus ha help vip add
+
+=== patronus ha help vip edit hidden=false aliases=[]
+Change a virtual IP
+
+Usage: patronus ha help vip edit
+
+=== patronus ha help vip delete hidden=false aliases=[]
+Delete a virtual IP
+
+Usage: patronus ha help vip delete
+
+=== patronus ha help maintenance hidden=false aliases=[]
+Hand over to the peer for planned work
+
+Usage: patronus ha help maintenance
+
+=== patronus ha help selftest hidden=false aliases=[]
+Show or run the self-test of the configuration sync
+
+Usage: patronus ha help selftest [COMMAND]
+
+Commands:
+  show  Show the last self-test and what this member holds
+  run   Run the self-test now
+
+=== patronus ha help selftest show hidden=false aliases=[]
+Show the last self-test and what this member holds
+
+Usage: patronus ha help selftest show
+
+=== patronus ha help selftest run hidden=false aliases=[]
+Run the self-test now
+
+Usage: patronus ha help selftest run
 
 === patronus ha help fence hidden=false aliases=[]
 Keep a member's WAN quiet while the other is master
@@ -16486,12 +17044,13 @@ page, Lists)
 Usage: patronus firewall alias [OPTIONS] <COMMAND>
 
 Commands:
-  list    Show the lists
-  show    Show one list with everything in it
-  add     Add a list of addresses, ports or countries
-  edit    Change a list
-  delete  Delete a list
-  help    Show the help of a command
+  list     Show the lists
+  show     Show one list with everything in it
+  add      Add a list of addresses, ports or countries
+  edit     Change a list
+  delete   Delete a list
+  refresh  Fetch the lists that come from a URL or host names now
+  help     Show the help of a command
 
 Options:
   -h, --help
@@ -16666,18 +17225,49 @@ Common options:
 Examples:
   patronus firewall alias delete printers
 
+=== patronus firewall alias refresh hidden=false aliases=[]
+Fetch the lists that come from a URL or host names now
+
+Fetch the lists that come from a URL, a country or host names now
+
+Usage: patronus firewall alias refresh [OPTIONS] [NAMES]...
+
+Arguments:
+  [NAMES]...
+          Lists to refresh (default: all of them)
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus firewall alias refresh
+  patronus firewall alias refresh blocked
+
 === patronus firewall alias help hidden=false aliases=[]
 Show the help of a command
 
 Usage: patronus firewall alias help [COMMAND]
 
 Commands:
-  list    Show the lists
-  show    Show one list with everything in it
-  add     Add a list of addresses, ports or countries
-  edit    Change a list
-  delete  Delete a list
-  help    Show the help of a command
+  list     Show the lists
+  show     Show one list with everything in it
+  add      Add a list of addresses, ports or countries
+  edit     Change a list
+  delete   Delete a list
+  refresh  Fetch the lists that come from a URL or host names now
+  help     Show the help of a command
 
 === patronus firewall alias help list hidden=false aliases=[]
 Show the lists
@@ -16703,6 +17293,11 @@ Usage: patronus firewall alias help edit
 Delete a list
 
 Usage: patronus firewall alias help delete
+
+=== patronus firewall alias help refresh hidden=false aliases=[]
+Fetch the lists that come from a URL or host names now
+
+Usage: patronus firewall alias help refresh
 
 === patronus firewall alias help help hidden=false aliases=[]
 Show the help of a command
@@ -17808,11 +18403,12 @@ Show and change the named lists rules can use
 Usage: patronus firewall help alias [COMMAND]
 
 Commands:
-  list    Show the lists
-  show    Show one list with everything in it
-  add     Add a list of addresses, ports or countries
-  edit    Change a list
-  delete  Delete a list
+  list     Show the lists
+  show     Show one list with everything in it
+  add      Add a list of addresses, ports or countries
+  edit     Change a list
+  delete   Delete a list
+  refresh  Fetch the lists that come from a URL or host names now
 
 === patronus firewall help alias list hidden=false aliases=[]
 Show the lists
@@ -17838,6 +18434,11 @@ Usage: patronus firewall help alias edit
 Delete a list
 
 Usage: patronus firewall help alias delete
+
+=== patronus firewall help alias refresh hidden=false aliases=[]
+Fetch the lists that come from a URL or host names now
+
+Usage: patronus firewall help alias refresh
 
 === patronus firewall help schedule hidden=false aliases=[]
 Show and change the time windows for rules
@@ -20970,6 +21571,7 @@ Usage: patronus route [OPTIONS] <COMMAND>
 
 Commands:
   list    List the static routes
+  table   Show the routing table the system uses now
   add     Add a static route
   edit    Change a static route
   delete  Delete a static route
@@ -21011,6 +21613,31 @@ Common options:
 
 Examples:
   patronus route list -o json
+
+=== patronus route table hidden=false aliases=[]
+Show the routing table the system uses now
+
+Show the routing table the system uses now (what the Routing page lists)
+
+Usage: patronus route table [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus route table -o json
 
 === patronus route add hidden=false aliases=[]
 Add a static route
@@ -21310,6 +21937,7 @@ Usage: patronus route help [COMMAND]
 
 Commands:
   list    List the static routes
+  table   Show the routing table the system uses now
   add     Add a static route
   edit    Change a static route
   delete  Delete a static route
@@ -21320,6 +21948,11 @@ Commands:
 List the static routes
 
 Usage: patronus route help list
+
+=== patronus route help table hidden=false aliases=[]
+Show the routing table the system uses now
+
+Usage: patronus route help table
 
 === patronus route help add hidden=false aliases=[]
 Add a static route
@@ -26571,6 +27204,7 @@ Usage: patronus help wifi [COMMAND]
 Commands:
   ap       Show, export, plan and apply access-point settings
   channel  Show the channel of every network and re-check it
+  uplink   Join another Wi-Fi network as a WAN uplink
   clients  Show the devices connected to the networks
   kick     Disconnect one device from a network
   block    Keep a device off the networks
@@ -26631,6 +27265,31 @@ Usage: patronus help wifi channel recheck
 Show the channel of every network
 
 Usage: patronus help wifi channel status
+
+=== patronus help wifi uplink hidden=false aliases=[]
+Join another Wi-Fi network as a WAN uplink
+
+Usage: patronus help wifi uplink [COMMAND]
+
+Commands:
+  list    List the uplinks with their state
+  set     Add or change the uplink on a device
+  delete  Remove the uplink of a device
+
+=== patronus help wifi uplink list hidden=false aliases=[]
+List the uplinks with their state
+
+Usage: patronus help wifi uplink list
+
+=== patronus help wifi uplink set hidden=false aliases=[]
+Add or change the uplink on a device
+
+Usage: patronus help wifi uplink set
+
+=== patronus help wifi uplink delete hidden=false aliases=[]
+Remove the uplink of a device
+
+Usage: patronus help wifi uplink delete
 
 === patronus help wifi clients hidden=false aliases=[]
 Show the devices connected to the networks
@@ -27435,11 +28094,14 @@ Run two routers as a pair
 Usage: patronus help ha [COMMAND]
 
 Commands:
-  sync      Sync the configuration to the peer, standby mode
-  fence     Keep a member's WAN quiet while the other is master
-  gate      Run the WAN gate of a pair (the service does this)
-  link      Run the lease sync of a pair (the service does this)
-  identity  Set up the shared LAN identity (the service does this)
+  sync         Sync the configuration to the peer, standby mode
+  vip          Show and change the virtual IPs of the pair
+  maintenance  Hand over to the peer for planned work
+  selftest     Show or run the self-test of the configuration sync
+  fence        Keep a member's WAN quiet while the other is master
+  gate         Run the WAN gate of a pair (the service does this)
+  link         Run the lease sync of a pair (the service does this)
+  identity     Set up the shared LAN identity (the service does this)
 
 === patronus help ha sync hidden=false aliases=[]
 Sync the configuration to the peer, standby mode
@@ -27513,6 +28175,61 @@ Usage: patronus help ha sync configure
 Push the configuration to the peer once now
 
 Usage: patronus help ha sync push-now
+
+=== patronus help ha vip hidden=false aliases=[]
+Show and change the virtual IPs of the pair
+
+Usage: patronus help ha vip [COMMAND]
+
+Commands:
+  list    List the virtual IPs
+  add     Add a virtual IP
+  edit    Change a virtual IP
+  delete  Delete a virtual IP
+
+=== patronus help ha vip list hidden=false aliases=[]
+List the virtual IPs
+
+Usage: patronus help ha vip list
+
+=== patronus help ha vip add hidden=false aliases=[]
+Add a virtual IP
+
+Usage: patronus help ha vip add
+
+=== patronus help ha vip edit hidden=false aliases=[]
+Change a virtual IP
+
+Usage: patronus help ha vip edit
+
+=== patronus help ha vip delete hidden=false aliases=[]
+Delete a virtual IP
+
+Usage: patronus help ha vip delete
+
+=== patronus help ha maintenance hidden=false aliases=[]
+Hand over to the peer for planned work
+
+Usage: patronus help ha maintenance
+
+=== patronus help ha selftest hidden=false aliases=[]
+Show or run the self-test of the configuration sync
+
+Usage: patronus help ha selftest [COMMAND]
+
+Commands:
+  show  Show the last self-test and what this member holds
+  run   Run the self-test now
+
+=== patronus help ha selftest show hidden=false aliases=[]
+Show the last self-test and what this member holds
+
+Usage: patronus help ha selftest show
+
+=== patronus help ha selftest run hidden=false aliases=[]
+Run the self-test now
+
+Usage: patronus help ha selftest run
 
 === patronus help ha fence hidden=false aliases=[]
 Keep a member's WAN quiet while the other is master
@@ -28182,11 +28899,12 @@ Show and change the named lists rules can use
 Usage: patronus help firewall alias [COMMAND]
 
 Commands:
-  list    Show the lists
-  show    Show one list with everything in it
-  add     Add a list of addresses, ports or countries
-  edit    Change a list
-  delete  Delete a list
+  list     Show the lists
+  show     Show one list with everything in it
+  add      Add a list of addresses, ports or countries
+  edit     Change a list
+  delete   Delete a list
+  refresh  Fetch the lists that come from a URL or host names now
 
 === patronus help firewall alias list hidden=false aliases=[]
 Show the lists
@@ -28212,6 +28930,11 @@ Usage: patronus help firewall alias edit
 Delete a list
 
 Usage: patronus help firewall alias delete
+
+=== patronus help firewall alias refresh hidden=false aliases=[]
+Fetch the lists that come from a URL or host names now
+
+Usage: patronus help firewall alias refresh
 
 === patronus help firewall schedule hidden=false aliases=[]
 Show and change the time windows for rules
@@ -28837,6 +29560,7 @@ Usage: patronus help route [COMMAND]
 
 Commands:
   list    List the static routes
+  table   Show the routing table the system uses now
   add     Add a static route
   edit    Change a static route
   delete  Delete a static route
@@ -28846,6 +29570,11 @@ Commands:
 List the static routes
 
 Usage: patronus help route list
+
+=== patronus help route table hidden=false aliases=[]
+Show the routing table the system uses now
+
+Usage: patronus help route table
 
 === patronus help route add hidden=false aliases=[]
 Add a static route

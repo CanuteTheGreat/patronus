@@ -1,8 +1,7 @@
 feature = "delete-api-wifi-uplinks-by"
-text = ""
+text = "Remove the uplink of a device"
 api = ["DELETE /api/wifi/uplinks/:device"]
 page = ["templates/interfaces.html"]
-command = []
+command = ["wifi uplink delete"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

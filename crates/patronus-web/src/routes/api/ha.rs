@@ -189,14 +189,9 @@ mod built {
     /// GET /api/ha/sync/selftest -- this node's last self-test report, what it holds (generation, hash) and the
     /// schema window it reads. The source reads it with its operator key.
     async fn sync_selftest(State(state): State<AppState>) -> Response {
-        use patronus_config::hasync_v2;
-        match patronus_network::ha_sync::v2_status(&state.config_store).await {
-            Ok(mut v) => {
-                v["schema"] = serde_json::json!({"oldest": hasync_v2::SCHEMA_OLDEST, "newest": hasync_v2::SCHEMA});
-                v["version"] = serde_json::json!(env!("CARGO_PKG_VERSION"));
-                Json(v).into_response()
-            }
-            Err(e) => err(anyhow::anyhow!("{e}")),
+        match crate::state::ha_sync::selftest_report(&state.config_store).await {
+            Ok(v) => Json(v).into_response(),
+            Err(e) => err(e),
         }
     }
 

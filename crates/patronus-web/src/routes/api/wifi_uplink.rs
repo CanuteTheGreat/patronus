@@ -24,7 +24,7 @@ fn error(code: StatusCode, m: impl std::fmt::Display) -> Response {
 }
 
 #[cfg(feature = "wifi-client")]
-mod imp {
+pub mod imp {
     use super::*;
     use axum::extract::{Path, State};
     use patronus_config::Applier;
@@ -43,34 +43,33 @@ mod imp {
     }
 
     pub async fn list(State(state): State<AppState>) -> Response {
-        match applier().status(&state.config_store).await {
+        match uplinks(&state.config_store).await {
             Ok(v) => Json(v).into_response(),
             Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
         }
     }
 
-    /// Write `new` (None = delete) for `device`, apply, put the old row back if the apply fails.
-    async fn change(
-        state: &AppState,
+    /// Write `new` (None = delete) for `device`, apply, put the old row back if the apply fails. The one
+    /// implementation of the page's routes and of `patronus wifi uplink`: the answer, or the status and words
+    /// of the refusal.
+    pub async fn change_uplink(
+        store: &patronus_config::ConfigStore,
         user: &str,
         device: &str,
         new: Option<WifiClientInput>,
-    ) -> Response {
+    ) -> Result<Value, (StatusCode, String)> {
         let _g = edit_lock().lock().await;
-        let store = &state.config_store;
-        let old = match wifi_client::get(store, device).await {
-            Ok(o) => o,
-            Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
-        };
+        let ise = |e: &dyn std::fmt::Display| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        let old = wifi_client::get(store, device).await.map_err(|e| ise(&e))?;
         if let Some(i) = &new {
             if let Err(e) = i.validated(old.as_ref()) {
-                return error(StatusCode::BAD_REQUEST, format!("Invalid input: {e}"));
+                return Err((StatusCode::BAD_REQUEST, format!("Invalid input: {e}")));
             }
         } else if old.is_none() {
-            return error(
+            return Err((
                 StatusCode::NOT_FOUND,
                 format!("no Wi-Fi uplink on {device}"),
-            );
+            ));
         }
         let what = if new.is_some() { "update" } else { "delete" };
         let _ = store
@@ -80,10 +79,7 @@ mod imp {
             Some(i) => wifi_client::save(store, i).await.map(Some),
             None => wifi_client::delete(store, device).await.map(|_| None),
         };
-        let saved = match written {
-            Ok(s) => s,
-            Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
-        };
+        let saved = written.map_err(|e| ise(&e))?;
         match applier().apply(store).await {
             Ok(rep) => {
                 let details = saved
@@ -93,13 +89,12 @@ mod imp {
                 let _ = store
                     .audit(user, what, "wifi_uplink", Some(device), &details)
                     .await;
-                Json(json!({
+                Ok(json!({
                     "ok": true,
                     "uplink": saved.map(|c| c.public()),
                     "applied": rep.applied,
                     "warnings": rep.warnings,
                 }))
-                .into_response()
             }
             Err(e) => {
                 // undo: the previous row (with its secret) or no row
@@ -126,11 +121,28 @@ mod imp {
                 } else {
                     "the previous setting could NOT be put back"
                 };
-                error(
+                Err((
                     StatusCode::CONFLICT,
                     format!("Wi-Fi uplink {device}: apply failed ({e}); {undone}"),
-                )
+                ))
             }
+        }
+    }
+
+    /// The uplinks with their live state (what `GET /api/wifi/uplinks` answers).
+    pub async fn uplinks(store: &patronus_config::ConfigStore) -> anyhow::Result<Value> {
+        Ok(applier().status(store).await?)
+    }
+
+    async fn change(
+        state: &AppState,
+        user: &str,
+        device: &str,
+        new: Option<WifiClientInput>,
+    ) -> Response {
+        match change_uplink(&state.config_store, user, device, new).await {
+            Ok(v) => Json(v).into_response(),
+            Err((c, m)) => error(c, m),
         }
     }
 
