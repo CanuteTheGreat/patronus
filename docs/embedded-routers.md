@@ -2405,14 +2405,15 @@ and `mips-ar750s` of `CanuteTheGreat/ctg-binhost-mirror`. Same signing key, same
   `X.Y.Z_pYYYYMMDDHHMM`: the Cargo version and the COMMIT time of the source, so it IS the payload version) and sets `current/VERSION`; the lane's inputs hash contains that file, so the watcher
   rebuilds the lane by itself, and `board-lane.sh` makes the ebuild and its Manifest for exactly that version. The image records its own binary as the same package and version (world list,
   base list, contents), so a device offered the same version sees "up to date". Updating it restarts `patronus-web` and `patronus-applyd` only (meta `restart=`), no reboot.
-  Today the payload is published by the `ax1800-openrc` job of `embedded-images-nightly.yml` on main (weekly with the images, or by dispatch), so a new Patronus version reaches the AX1800 lane
-  with that run's cadence, not on every commit. The AR750S NAND tier has no scheduled image job (only the NOR tier is built nightly, and it has no updater), so its payload is published by running
-  `router-payload.sh pack/publish ar750s` on the NAND build (`qemu-bundle.sh` with `NOR_CI_NAND=1`) by hand: not automated.
+  The payload is published by the `ax1800-openrc` job (AX1800) and the `ar750s-payload` job (AR750S: `slate/nand-payload.sh` cross-builds the NAND-tier binary, with `certs`) of
+  `embedded-images-nightly.yml` on main (weekly with the images, or by dispatch with `only=ar750s-payload`), so a new Patronus version reaches a lane with that run's cadence, not on every commit.
+  **Both need the repository secret `UPDATE_PUBLISH_TOKEN` (Forgejo package write); it is not set in `CanuteTheGreat/patronus` (2026-12-31: run 73165 passed every gate and printed "publishing is not
+  configured: nothing published"), so no payload exists and neither lane carries the program yet.** Setting that secret is the owner's step; nothing else is missing.
 - **Per component: package, or whole image only.** Package = changes through `patronus-pkg` without flashing:
   | Component | AX1800 | AR750S (NAND) | Why |
   |---|---|---|---|
   | kernel and its modules | package | package (uImage in NOR through the bootloader trial) | 14.9, 14.10 |
-  | Patronus program (CLI, web UI, apply daemon) | package | package (payload published by hand) | above |
+  | Patronus program (CLI, web UI, apply daemon) | package | package (payload from the `ar750s-payload` job) | above |
   | hostapd (Patronus patch) | package | package | 14.8 |
   | libnl (for hostapd) | package | in the base image | the Slate base brings it |
   | OpenSSH | image only | image only (dropbear) | built from a pinned tarball in the image build with the image's host-key and config handling; no lane build of it exists yet |
@@ -2424,14 +2425,21 @@ and `mips-ar750s` of `CanuteTheGreat/ctg-binhost-mirror`. Same signing key, same
   into the image. Without stored lists, or without the kernel tar, it stops with a message naming the lane and says nothing was built; an image never ships the updater without a world list.
 - **What a user can update today** (2026-12-30; a device is only updated by hand, nothing was rolled out): on a GL-AX1800 image built from this tree: hostapd and the kernel (with modules) from the
   lane `arm64/ax1800`, and the program once a main image run has published a payload. The GL-AR750S NAND tier: the same, once its lane is live. Everything else in the table needs a new image.
-- **State (2026-12-31).** `arm64/ax1800` is published on the home binhost and the GitHub mirror (libnl 3.12.0, hostapd 2.11-r106, kernel 6.12.123-r2); the program package is not in
-  it yet (no payload was published: the main image run has to pass its boot gates first). `mips/ar750s` is published the same way (hostapd 2.11-r106, kernel 6.12.112-r1), also without the program.
-  **Proven in QEMU against the live lane, GL-AX1800 only** (workflow job `ax1800-lane-proof`, run 72444): an image built from the lists stored in the repository (kernel r1, hostapd r105, the lane
+- **State (2026-12-31).** Both lanes are on the home binhost and the GitHub mirror: `arm64/ax1800` (libnl 3.12.0, hostapd 2.11-r107, kernel 6.12.123-r2) and `mips/ar750s` (hostapd 2.11-r107,
+  kernel 6.12.112-r2). The program package is in neither (see the secret above).
+  **Proven in QEMU against the live lanes.** GL-AX1800 (workflow job `ax1800-lane-proof`, run 72444): an image built from the lists stored in the repository (kernel r1, hostapd r105, the lane
   declared unreachable) lists the updates of the live lane; `patronus-pkg update` installs hostapd r106 without a reboot (overlay stacked, the layer's hostapd runs); the kernel package r2 is staged,
   booted once as a trial under a real U-Boot and confirmed by the boot guard, and the FIT handed to the board is byte for byte the one in the lane's package; the same with the home binhost blocked
   in the guest, everything then comes from the GitHub mirror. Stand-ins, stated in the run: the virt kernel boots instead of the real FIT, and the boot guard checks are cut to ssh and the web UI
-  (no radios, no board network in the guest). **Not run for the GL-AR750S**: its lane is live, but its gates (`slate/lane-gate.sh`, the live section of `nor-kernel-test.sh`, which plays the
-  U-Boot simulator of 14.10 for the kernel step) have not been run against it yet.
+  (no radios, no board network in the guest).
+  GL-AR750S (2026-12-31, not in CI: the gates need `qemu-system-mips`, which is in the registry image built from `slate/Dockerfile.lane-qemu`, `docker run --rm` on rw-man-06): an image built from the
+  stored lists (hostapd r106, kernel r1) lists the live lane's updates (hostapd r107, kernel r2, "a restart of the router"); `slate/lane-gate.sh` installs hostapd r107 with no reboot (overlay stacked,
+  the layer's hostapd is the one in `/usr/sbin`), from the home binhost, and again with it blocked in the guest, from GitHub (`FAILED: none`). The kernel step is **the U-Boot simulator**, not a Slate:
+  `nor-kernel-test.sh` with `LIVE_URL` = the home binhost and = the GitHub release installs the lane's kernel package through the real `patronus-pkg` and `nor-kernel`, trial, guard order
+  verify -> commit -> confirm (68 checks each). The lane's r2 kernel is the same uImage as r1 (same version string), so the test shows the mechanics, not a different kernel.
+  The gates found four faults that no host test could, all fixed: the AR750S `patronus-guard` had no `check` (every service update was rolled back by its own health check); busybox `wget https`
+  ran an `openssl s_client` helper the router does not have; busybox `ssl_client` rejected P-384 certificates (the home binhost, behind Cloudflare; a patch accepts any curve); the builder image's
+  `gpgv` crashed on the armoured index signature (stale build of the crc24 fix). The NAND root assembled from the lane also left an empty kernel directory that `check-rootfs` rejects.
 
 ### 14.9 Proven in QEMU on the AX1800 image (nightly: `ci-docker.sh pkg openrc`, `rollback-gate.sh`)
 
@@ -2446,7 +2454,8 @@ untouched), a broken kernel package (the bootloader puts the old kernel back aft
 ### 14.10 The GL-AR750S (NAND tier) as built and proven (2026-12-30)
 
 > Live lane (14.8): the kernel step of the NAND tier with the package of the live lane is `nor-kernel-test.sh` with `LIVE_URL=https://binhost.errant.solutions/mips/ar750s` and `LIVE_BASE=<the image's kernel version>`.
-> It runs against GL's U-Boot **simulator** (`uboot-sim`), not a Slate and not a real U-Boot; it has not been run yet.
+> It runs against GL's U-Boot **simulator** (`uboot-sim`), not a Slate and not a real U-Boot; run on 2026-12-31 against both sources, see 14.8. Both gates run in the registry image
+> `patronus-lane-qemu` (`slate/Dockerfile.lane-qemu`, `slate/lane-qemu-image.sh`; root inside a throw-away container because unsquashfs makes device nodes).
 
 Built the same way as the AX1800: `assemble.sh` installs `patronus-pkg` (`NOR_PROFILE` unset), the board kernel hook and the revert test are in the
 overlay (`pkg-kernel-hook`, `pkg-reverted`). What is different from the AX1800 is the kernel, which lives in NOR and is changed only through the
