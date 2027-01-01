@@ -12,7 +12,7 @@ export CLI_FEATURES=${NAND_PAYLOAD_FEATURES:-nftables,cli,dhcp-server,dns-server
 bash "$HERE/stage-patronus.sh"
 bin=$CARGO_TARGET_DIR/mips-unknown-linux-musl/release/patronus-cli
 [ -s "$bin" ] || { echo "nand-payload: no binary at $bin"; exit 1; }
-file "$bin" 2>/dev/null | grep -q "MIPS" || readelf -h "$bin" | grep -q "MIPS" || { echo "nand-payload: $bin is not a MIPS binary"; exit 1; }
+hdr=$(readelf -h "$bin"); case "$hdr" in *MIPS*) ;; *) echo "nand-payload: $bin is not a MIPS binary"; exit 1;; esac
 out=${NAND_PAYLOAD_OUT:-/out/router-payload}
 ver=$(bash "$SRC/ci/embedded-common/router-payload.sh" pack ar750s "$bin" "$out")
 echo "nand-payload: packed patronus-router-ar750s-$ver.tar.xz ($(stat -c %s "$out/patronus-router-ar750s-$ver.tar.xz") bytes)"

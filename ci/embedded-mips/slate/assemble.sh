@@ -93,6 +93,7 @@ else
     --lists-dir "$HERE/lane-lists" --fallback-tar "sys-kernel/patronus-kernel-ar750s=https://git.canutethegreat.com/api/packages/CanuteTheGreat/generic/patronus-kernel-ar750s/{ver}/patronus-kernel-ar750s-{ver}.tar.xz" \
     --extract-out "usr/share/patronus/kernel/ar750s.uImage=$LANE_UIMAGE" || { echo "assemble.sh: the lane mips-ar750s could not be used: no image without it"; exit 1; }
   mkdir -p "$R/etc/modules.d"; cp -a "$R"/usr/share/patronus/kernel/modules.d/. "$R/etc/modules.d/"; rm -rf "$R/usr/share/patronus/kernel/modules.d"
+  rmdir "$R/usr/share/patronus/kernel" 2>/dev/null || true   # the kernel package left only its uImage (taken out above) and modules.d: no shipped-kernels dir (the kernel is updated by package, check-rootfs wants SHA256SUMS for any kernel shipped in the root)
   [ -n "$(ls "$R/lib/modules")" ] || { echo "assemble.sh: the lane's kernel package has no modules"; exit 1; }
   . "$HERE/../../buildinfo.sh"   # commit time -> the version of the program package
   if PV=$(bash "$HERE/../../embedded-common/router-payload.sh" version 2>/dev/null); then bash "$HERE/../../embedded-common/router-payload.sh" lists "$R" "$PV"; else echo "assemble.sh: NOTE: no commit time for this source: the program is not recorded as a package (no update of it through the lane)"; fi

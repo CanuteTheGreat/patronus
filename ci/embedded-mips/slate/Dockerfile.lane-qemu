@@ -4,6 +4,8 @@
 # installs nothing. Build + push: `bash ci/embedded-mips/slate/lane-qemu-image.sh`.
 FROM debian:bookworm-slim
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      qemu-system-mips openssh-client squashfs-tools e2fsprogs busybox-static gnupg gpgv xz-utils curl ca-certificates \
+      qemu-system-mips seabios openssh-client squashfs-tools e2fsprogs busybox-static gnupg gpgv xz-utils curl ca-certificates \
       git build-essential python3 procps iproute2 netcat-openbsd xxd coreutils util-linux mtd-utils \
  && rm -rf /var/lib/apt/lists/*
+# no root needed: QEMU user networking, image files, squashfs -all-root; run with `docker run --user $(id -u)` for mounted work dirs
+USER 1000:1000
