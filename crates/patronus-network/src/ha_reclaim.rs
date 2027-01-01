@@ -262,6 +262,13 @@ pub fn burst_reason(seen_foreign: bool, took_over: bool) -> Option<Why> {
     }
 }
 
+/// The gap check of one round of the watch: `None` = no gap, `Some(true)` = the member is marked unconfirmed, `Some(false)` = the gap was noticed
+/// but the member had been confirmed after it woke (see `ha_awake::mark_unconfirmed_after_gap`).
+pub fn gap_step(adir: &std::path::Path, last_round: Option<Instant>, now: Instant) -> Option<bool> {
+    crate::ha_awake::gap_detected(last_round, now)
+        .then(|| crate::ha_awake::mark_unconfirmed_after_gap(adir, "reclaim-gap"))
+}
+
 /// One round of the watch with the "awake and confirmed" state (`ha_awake`): while the member must not act nothing is announced and a foreign
 /// frame is only remembered; afterwards the normal rules apply (the remembered frame starts its burst, a take-over during the wait announces).
 pub fn round(
@@ -380,12 +387,10 @@ pub fn watch(vrid: u8) -> ! {
         // "Awake and confirmed" (ha_awake): a member that was paused (a gap in this very loop) or that the gate saw being replaced acts on nothing it
         // believed before: no announcement, no refresh, no reclaim until the connection table is committed (or a bounded fallback).
         let adir = std::path::Path::new(crate::ha_identity::GATE_CTL);
-        if crate::ha_awake::gap_detected(last_round, now) {
-            if crate::ha_awake::mark_unconfirmed_after_gap(adir, "reclaim-gap") {
-                eprintln!("ha-identity: a gap of the announcer loop: waiting to be confirmed before announcing");
-            } else {
-                eprintln!("ha-identity: a gap of the announcer loop, but this member was confirmed after it woke: no wait");
-            }
+        match gap_step(adir, last_round, now) {
+            Some(true) => eprintln!("ha-identity: a gap of the announcer loop: waiting to be confirmed before announcing"),
+            Some(false) => eprintln!("ha-identity: a gap of the announcer loop, but this member was confirmed after it woke: no wait"),
+            None => {}
         }
         last_round = Some(now);
         if seen {
@@ -520,6 +525,42 @@ mod tests {
             "confirmed: the remembered frame announces once"
         );
         assert_eq!(round(&mut r, false, false, false, ms(1700)), None);
+    }
+
+    /// The order found with the SIGSTOP lane (4.6 to 7.5 s of gateway silence): after a thaw the take-over notify of keepalived confirms
+    /// (`ctready`) BEFORE the announcer loop notices its gap. Red without `mark_unconfirmed_after_gap`: the gap mark then follows the
+    /// confirmation, nothing confirms again, and a member that holds the address and has heard its peer waits for the 6 s bound.
+    #[test]
+    fn a_gap_noticed_after_the_takeover_confirmation_does_not_silence_the_announcer() {
+        let d = std::env::temp_dir().join(format!("reclaim-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let t = Instant::now();
+        // 1. thaw: the notify confirms (the file as the notify script writes it)
+        crate::ha_awake::confirm(&d);
+        // 2. 80 ms later the loop wakes: a gap of 2 s since its last round
+        assert_eq!(
+            gap_step(&d, Some(t), t + Duration::from_secs(2)),
+            Some(false),
+            "a confirmation after the thaw is not undone"
+        );
+        // 3. the peer's frames arrive: still nothing to wait for
+        crate::ha_awake::peer_heard(&d);
+        assert_eq!(crate::ha_awake::must_wait(&d), None);
+        // the other order (gap first, confirmation later) still waits for the confirmation
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(
+            gap_step(&d, Some(t), t + Duration::from_secs(2)),
+            Some(true)
+        );
+        crate::ha_awake::peer_heard(&d);
+        assert!(crate::ha_awake::must_wait(&d).is_some());
+        crate::ha_awake::confirm(&d);
+        assert_eq!(crate::ha_awake::must_wait(&d), None);
+        // no gap: nothing is marked
+        assert_eq!(gap_step(&d, Some(t), t + Duration::from_millis(100)), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
