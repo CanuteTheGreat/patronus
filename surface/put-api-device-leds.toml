@@ -1,8 +1,7 @@
 feature = "put-api-device-leds"
-text = ""
+text = "Switch the lights on or off"
 api = ["PUT /api/device/leds"]
 page = ["templates/device.html"]
-command = []
+command = ["device leds set"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

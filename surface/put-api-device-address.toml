@@ -1,8 +1,7 @@
 feature = "put-api-device-address"
-text = ""
+text = "Change the unit's address, with a way back"
 api = ["PUT /api/device/address"]
 page = ["templates/device.html"]
-command = []
+command = ["device address set"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

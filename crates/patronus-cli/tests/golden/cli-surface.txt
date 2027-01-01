@@ -49,6 +49,8 @@ Updates and backup:
 This router:
   apply           Apply the stored settings to this router
   completions     Print the shell completion script
+  device          Show and change the unit's lights, restart, SSH keys and
+  address
   doctor          Check the setup and show the fix for each problem
   host            Show or set the host name and time zone
   logs            Show the log of the previous boot
@@ -5528,6 +5530,10 @@ Usage: patronus wifi [OPTIONS] <COMMAND>
 Commands:
   ap       Show, export, plan and apply access-point settings
   channel  Show the channel of every network and re-check it
+  clients  Show the devices connected to the networks
+  kick     Disconnect one device from a network
+  block    Keep a device off the networks
+  reveal   Show the passphrase of a network
   help     Show the help of a command
 
 Options:
@@ -5814,6 +5820,107 @@ Show the help of a command
 
 Usage: patronus wifi channel help help
 
+=== patronus wifi clients hidden=false aliases=[]
+Show the devices connected to the networks
+
+Show the devices that are connected now
+
+Usage: patronus wifi clients [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus wifi clients
+
+=== patronus wifi kick hidden=false aliases=[]
+Disconnect one device from a network
+
+Disconnect one device from one network (it may join again)
+
+Usage: patronus wifi kick [OPTIONS] --interface <INTERFACE> --mac <MAC>
+
+Options:
+      --interface <INTERFACE>
+          The network's port name, as `patronus wifi clients` shows it
+
+      --mac <MAC>
+          The device's MAC address
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus wifi kick --interface wlan0 --mac aa:bb:cc:dd:ee:ff
+
+=== patronus wifi block hidden=false aliases=[]
+Keep a device off the networks
+
+Keep a device off a network, or off all of them
+
+Usage: patronus wifi block [OPTIONS] <MAC>
+
+Arguments:
+  <MAC>
+          The device's MAC address
+
+Options:
+      --network <NETWORK>
+          One network (its id), default all networks
+
+      --unblock
+          Let the device back in instead
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus wifi block aa:bb:cc:dd:ee:ff
+  patronus wifi block aa:bb:cc:dd:ee:ff --unblock
+
+=== patronus wifi reveal hidden=false aliases=[]
+Show the passphrase of a network
+
+Usage: patronus wifi reveal [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          The network's id (see `patronus wifi ap show`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus wifi reveal home
+
 === patronus wifi help hidden=false aliases=[]
 Show the help of a command
 
@@ -5822,6 +5929,10 @@ Usage: patronus wifi help [COMMAND]
 Commands:
   ap       Show, export, plan and apply access-point settings
   channel  Show the channel of every network and re-check it
+  clients  Show the devices connected to the networks
+  kick     Disconnect one device from a network
+  block    Keep a device off the networks
+  reveal   Show the passphrase of a network
   help     Show the help of a command
 
 === patronus wifi help ap hidden=false aliases=[]
@@ -5879,6 +5990,26 @@ Usage: patronus wifi help channel recheck
 Show the channel of every network
 
 Usage: patronus wifi help channel status
+
+=== patronus wifi help clients hidden=false aliases=[]
+Show the devices connected to the networks
+
+Usage: patronus wifi help clients
+
+=== patronus wifi help kick hidden=false aliases=[]
+Disconnect one device from a network
+
+Usage: patronus wifi help kick
+
+=== patronus wifi help block hidden=false aliases=[]
+Keep a device off the networks
+
+Usage: patronus wifi help block
+
+=== patronus wifi help reveal hidden=false aliases=[]
+Show the passphrase of a network
+
+Usage: patronus wifi help reveal
 
 === patronus wifi help help hidden=false aliases=[]
 Show the help of a command
@@ -6712,6 +6843,614 @@ Usage: patronus site help delete
 Show the help of a command
 
 Usage: patronus site help help
+
+=== patronus device hidden=false aliases=[]
+Show and change the unit's lights, restart, SSH keys and address
+
+This unit's own settings: LEDs, scheduled restart, SSH keys and address (the
+Device page; on a small router or access point)
+
+Usage: patronus device [OPTIONS] <COMMAND>
+
+Commands:
+  leds              Show or switch the status lights
+  restart-schedule  Show or set the automatic restart
+  ssh-key           Show and change the keys that may sign in
+  address           Show or change the unit's address
+  help              Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device leds show
+
+=== patronus device leds hidden=false aliases=[]
+Show or switch the status lights
+
+The status lights of the unit
+
+Usage: patronus device leds [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show whether the lights are on
+  set   Switch the lights on or off
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device leds show
+
+=== patronus device leds show hidden=false aliases=[]
+Show whether the lights are on
+
+Usage: patronus device leds show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device leds show
+
+=== patronus device leds set hidden=false aliases=[]
+Switch the lights on or off
+
+Usage: patronus device leds set [OPTIONS] <STATE>
+
+Arguments:
+  <STATE>
+          on or off
+          
+          [possible values: on, off]
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device leds set off
+
+=== patronus device leds help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus device leds help [COMMAND]
+
+Commands:
+  show  Show whether the lights are on
+  set   Switch the lights on or off
+  help  Show the help of a command
+
+=== patronus device leds help show hidden=false aliases=[]
+Show whether the lights are on
+
+Usage: patronus device leds help show
+
+=== patronus device leds help set hidden=false aliases=[]
+Switch the lights on or off
+
+Usage: patronus device leds help set
+
+=== patronus device leds help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus device leds help help
+
+=== patronus device restart-schedule hidden=false aliases=[]
+Show or set the automatic restart
+
+Restart the unit by itself at a fixed time
+
+Usage: patronus device restart-schedule [OPTIONS] <COMMAND>
+
+Commands:
+  show  Show when the unit restarts by itself
+  set   Set when the unit restarts by itself
+  help  Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device restart-schedule show
+
+=== patronus device restart-schedule show hidden=false aliases=[]
+Show when the unit restarts by itself
+
+Usage: patronus device restart-schedule show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device restart-schedule show
+
+=== patronus device restart-schedule set hidden=false aliases=[]
+Set when the unit restarts by itself
+
+Usage: patronus device restart-schedule set [OPTIONS] <MODE>
+
+Arguments:
+  <MODE>
+          off, daily or weekly
+          
+          [possible values: off, daily, weekly]
+
+Options:
+      --time <TIME>
+          Time of day, HH:MM (24 hours); default 04:30
+
+      --day <DAY>
+          Weekly: the day
+          
+          [possible values: sun, mon, tue, wed, thu, fri, sat]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device restart-schedule set weekly --day sun --time 04:30
+
+=== patronus device restart-schedule help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus device restart-schedule help [COMMAND]
+
+Commands:
+  show  Show when the unit restarts by itself
+  set   Set when the unit restarts by itself
+  help  Show the help of a command
+
+=== patronus device restart-schedule help show hidden=false aliases=[]
+Show when the unit restarts by itself
+
+Usage: patronus device restart-schedule help show
+
+=== patronus device restart-schedule help set hidden=false aliases=[]
+Set when the unit restarts by itself
+
+Usage: patronus device restart-schedule help set
+
+=== patronus device restart-schedule help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus device restart-schedule help help
+
+=== patronus device ssh-key hidden=false aliases=[]
+Show and change the keys that may sign in
+
+The keys that may sign in over SSH
+
+Usage: patronus device ssh-key [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the keys that may sign in
+  add     Allow a key to sign in
+  delete  Take a key away
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device ssh-key list
+
+=== patronus device ssh-key list hidden=false aliases=[]
+List the keys that may sign in
+
+Usage: patronus device ssh-key list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device ssh-key list
+
+=== patronus device ssh-key add hidden=false aliases=[]
+Allow a key to sign in
+
+Allow a key to sign in as an account
+
+Usage: patronus device ssh-key add [OPTIONS] <USER>
+
+Arguments:
+  <USER>
+          The account, such as root
+
+Options:
+      --key <LINE>
+          The public key: the whole line of the .pub file, in quotes
+
+      --key-file <FILE>
+          A file with the public key
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device ssh-key add root --key-file id_ed25519.pub
+
+=== patronus device ssh-key delete hidden=false aliases=[]
+Take a key away
+
+Usage: patronus device ssh-key delete [OPTIONS] <USER> <FINGERPRINT>
+
+Arguments:
+  <USER>
+          The account
+
+  <FINGERPRINT>
+          The key's fingerprint (see `patronus device ssh-key list`)
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device ssh-key delete root SHA256:abc
+
+=== patronus device ssh-key help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus device ssh-key help [COMMAND]
+
+Commands:
+  list    List the keys that may sign in
+  add     Allow a key to sign in
+  delete  Take a key away
+  help    Show the help of a command
+
+=== patronus device ssh-key help list hidden=false aliases=[]
+List the keys that may sign in
+
+Usage: patronus device ssh-key help list
+
+=== patronus device ssh-key help add hidden=false aliases=[]
+Allow a key to sign in
+
+Usage: patronus device ssh-key help add
+
+=== patronus device ssh-key help delete hidden=false aliases=[]
+Take a key away
+
+Usage: patronus device ssh-key help delete
+
+=== patronus device ssh-key help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus device ssh-key help help
+
+=== patronus device address hidden=false aliases=[]
+Show or change the unit's address
+
+The address this unit has on your network
+
+Usage: patronus device address [OPTIONS] <COMMAND>
+
+Commands:
+  show     Show how the unit gets its address
+  set      Change the unit's address, with a way back
+  confirm  Keep the new address
+  help     Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device address show
+
+=== patronus device address show hidden=false aliases=[]
+Show how the unit gets its address
+
+Show how the unit gets its address, and whether a change waits for confirmation
+
+Usage: patronus device address show [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device address show
+
+=== patronus device address set hidden=false aliases=[]
+Change the unit's address, with a way back
+
+Change the address; the old one comes back unless you confirm from the new one
+in time
+
+Usage: patronus device address set [OPTIONS] <MODE>
+
+Arguments:
+  <MODE>
+          dhcp = the network gives it, static = you choose it
+          
+          [possible values: dhcp, static]
+
+Options:
+      --address <ADDRESS>
+          Static: the address with its prefix, such as 192.168.1.5/24
+
+      --gateway <GATEWAY>
+          Static: the gateway
+
+      --dns <DNS>
+          Static: DNS servers (comma list, at most three); default the gateway
+          
+          [default: ""]
+
+      --confirm-within <SECONDS>
+          Seconds to confirm in (30 to 600)
+          
+          [default: 120]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device address set static --address 192.168.1.5/24 --gateway
+  192.168.1.1
+
+=== patronus device address confirm hidden=false aliases=[]
+Keep the new address
+
+Keep the new address (only after reaching the unit by it)
+
+Usage: patronus device address confirm [OPTIONS] --host <HOST>
+
+Options:
+      --host <HOST>
+          The address you reached the unit by
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus device address confirm --host 192.168.1.5
+
+=== patronus device address help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus device address help [COMMAND]
+
+Commands:
+  show     Show how the unit gets its address
+  set      Change the unit's address, with a way back
+  confirm  Keep the new address
+  help     Show the help of a command
+
+=== patronus device address help show hidden=false aliases=[]
+Show how the unit gets its address
+
+Usage: patronus device address help show
+
+=== patronus device address help set hidden=false aliases=[]
+Change the unit's address, with a way back
+
+Usage: patronus device address help set
+
+=== patronus device address help confirm hidden=false aliases=[]
+Keep the new address
+
+Usage: patronus device address help confirm
+
+=== patronus device address help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus device address help help
+
+=== patronus device help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus device help [COMMAND]
+
+Commands:
+  leds              Show or switch the status lights
+  restart-schedule  Show or set the automatic restart
+  ssh-key           Show and change the keys that may sign in
+  address           Show or change the unit's address
+  help              Show the help of a command
+
+=== patronus device help leds hidden=false aliases=[]
+Show or switch the status lights
+
+Usage: patronus device help leds [COMMAND]
+
+Commands:
+  show  Show whether the lights are on
+  set   Switch the lights on or off
+
+=== patronus device help leds show hidden=false aliases=[]
+Show whether the lights are on
+
+Usage: patronus device help leds show
+
+=== patronus device help leds set hidden=false aliases=[]
+Switch the lights on or off
+
+Usage: patronus device help leds set
+
+=== patronus device help restart-schedule hidden=false aliases=[]
+Show or set the automatic restart
+
+Usage: patronus device help restart-schedule [COMMAND]
+
+Commands:
+  show  Show when the unit restarts by itself
+  set   Set when the unit restarts by itself
+
+=== patronus device help restart-schedule show hidden=false aliases=[]
+Show when the unit restarts by itself
+
+Usage: patronus device help restart-schedule show
+
+=== patronus device help restart-schedule set hidden=false aliases=[]
+Set when the unit restarts by itself
+
+Usage: patronus device help restart-schedule set
+
+=== patronus device help ssh-key hidden=false aliases=[]
+Show and change the keys that may sign in
+
+Usage: patronus device help ssh-key [COMMAND]
+
+Commands:
+  list    List the keys that may sign in
+  add     Allow a key to sign in
+  delete  Take a key away
+
+=== patronus device help ssh-key list hidden=false aliases=[]
+List the keys that may sign in
+
+Usage: patronus device help ssh-key list
+
+=== patronus device help ssh-key add hidden=false aliases=[]
+Allow a key to sign in
+
+Usage: patronus device help ssh-key add
+
+=== patronus device help ssh-key delete hidden=false aliases=[]
+Take a key away
+
+Usage: patronus device help ssh-key delete
+
+=== patronus device help address hidden=false aliases=[]
+Show or change the unit's address
+
+Usage: patronus device help address [COMMAND]
+
+Commands:
+  show     Show how the unit gets its address
+  set      Change the unit's address, with a way back
+  confirm  Keep the new address
+
+=== patronus device help address show hidden=false aliases=[]
+Show how the unit gets its address
+
+Usage: patronus device help address show
+
+=== patronus device help address set hidden=false aliases=[]
+Change the unit's address, with a way back
+
+Usage: patronus device help address set
+
+=== patronus device help address confirm hidden=false aliases=[]
+Keep the new address
+
+Usage: patronus device help address confirm
+
+=== patronus device help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus device help help
 
 === patronus tunnel hidden=true aliases=[]
 Removed: use the web page VPN > WireGuard
@@ -21604,6 +22343,8 @@ Commands:
   users           Recover web UI accounts on this router
   api-key         Make, list and revoke API keys for scripts
   host            Show or set the host name and time zone
+  device          Show and change the unit's lights, restart, SSH keys and
+                  address
   guest           Run a separate network for visitors
   cron            Run commands on a schedule
   kea-ddns        Update DNS names from Kea DHCP leases
@@ -22520,6 +23261,10 @@ Usage: patronus help wifi [COMMAND]
 Commands:
   ap       Show, export, plan and apply access-point settings
   channel  Show the channel of every network and re-check it
+  clients  Show the devices connected to the networks
+  kick     Disconnect one device from a network
+  block    Keep a device off the networks
+  reveal   Show the passphrase of a network
 
 === patronus help wifi ap hidden=false aliases=[]
 Show, export, plan and apply access-point settings
@@ -22576,6 +23321,26 @@ Usage: patronus help wifi channel recheck
 Show the channel of every network
 
 Usage: patronus help wifi channel status
+
+=== patronus help wifi clients hidden=false aliases=[]
+Show the devices connected to the networks
+
+Usage: patronus help wifi clients
+
+=== patronus help wifi kick hidden=false aliases=[]
+Disconnect one device from a network
+
+Usage: patronus help wifi kick
+
+=== patronus help wifi block hidden=false aliases=[]
+Keep a device off the networks
+
+Usage: patronus help wifi block
+
+=== patronus help wifi reveal hidden=false aliases=[]
+Show the passphrase of a network
+
+Usage: patronus help wifi reveal
 
 === patronus help users hidden=false aliases=[]
 Recover web UI accounts on this router
@@ -22729,6 +23494,105 @@ Usage: patronus help site show
 Removed: use the SD-WAN dashboard Sites page
 
 Usage: patronus help site delete
+
+=== patronus help device hidden=false aliases=[]
+Show and change the unit's lights, restart, SSH keys and address
+
+Usage: patronus help device [COMMAND]
+
+Commands:
+  leds              Show or switch the status lights
+  restart-schedule  Show or set the automatic restart
+  ssh-key           Show and change the keys that may sign in
+  address           Show or change the unit's address
+
+=== patronus help device leds hidden=false aliases=[]
+Show or switch the status lights
+
+Usage: patronus help device leds [COMMAND]
+
+Commands:
+  show  Show whether the lights are on
+  set   Switch the lights on or off
+
+=== patronus help device leds show hidden=false aliases=[]
+Show whether the lights are on
+
+Usage: patronus help device leds show
+
+=== patronus help device leds set hidden=false aliases=[]
+Switch the lights on or off
+
+Usage: patronus help device leds set
+
+=== patronus help device restart-schedule hidden=false aliases=[]
+Show or set the automatic restart
+
+Usage: patronus help device restart-schedule [COMMAND]
+
+Commands:
+  show  Show when the unit restarts by itself
+  set   Set when the unit restarts by itself
+
+=== patronus help device restart-schedule show hidden=false aliases=[]
+Show when the unit restarts by itself
+
+Usage: patronus help device restart-schedule show
+
+=== patronus help device restart-schedule set hidden=false aliases=[]
+Set when the unit restarts by itself
+
+Usage: patronus help device restart-schedule set
+
+=== patronus help device ssh-key hidden=false aliases=[]
+Show and change the keys that may sign in
+
+Usage: patronus help device ssh-key [COMMAND]
+
+Commands:
+  list    List the keys that may sign in
+  add     Allow a key to sign in
+  delete  Take a key away
+
+=== patronus help device ssh-key list hidden=false aliases=[]
+List the keys that may sign in
+
+Usage: patronus help device ssh-key list
+
+=== patronus help device ssh-key add hidden=false aliases=[]
+Allow a key to sign in
+
+Usage: patronus help device ssh-key add
+
+=== patronus help device ssh-key delete hidden=false aliases=[]
+Take a key away
+
+Usage: patronus help device ssh-key delete
+
+=== patronus help device address hidden=false aliases=[]
+Show or change the unit's address
+
+Usage: patronus help device address [COMMAND]
+
+Commands:
+  show     Show how the unit gets its address
+  set      Change the unit's address, with a way back
+  confirm  Keep the new address
+
+=== patronus help device address show hidden=false aliases=[]
+Show how the unit gets its address
+
+Usage: patronus help device address show
+
+=== patronus help device address set hidden=false aliases=[]
+Change the unit's address, with a way back
+
+Usage: patronus help device address set
+
+=== patronus help device address confirm hidden=false aliases=[]
+Keep the new address
+
+Usage: patronus help device address confirm
 
 === patronus help tunnel hidden=true aliases=[]
 Removed: use the web page VPN > WireGuard

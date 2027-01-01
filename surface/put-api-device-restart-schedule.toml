@@ -1,8 +1,7 @@
 feature = "put-api-device-restart-schedule"
-text = ""
+text = "Set when the unit restarts by itself"
 api = ["PUT /api/device/restart-schedule"]
 page = ["templates/device.html"]
-command = []
+command = ["device restart-schedule set"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

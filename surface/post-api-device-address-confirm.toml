@@ -1,8 +1,7 @@
 feature = "post-api-device-address-confirm"
-text = ""
+text = "Keep the new address"
 api = ["POST /api/device/address/confirm"]
 page = ["templates/device.html"]
-command = []
+command = ["device address confirm"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

@@ -27,6 +27,37 @@ pub enum WifiCmd {
         #[command(subcommand)]
         action: crate::areas::wifi_chan::WifiChanCommands,
     },
+    /// Show the devices that are connected now
+    Clients {
+        /// text (default) or json
+        #[arg(short, long, default_value = "text", value_parser = clap::builder::PossibleValuesParser::new(crate::commands::netout::FORMATS))]
+        output: String,
+    },
+    /// Disconnect one device from one network (it may join again)
+    Kick {
+        /// The network's port name, as `patronus wifi clients` shows it
+        #[arg(long)]
+        interface: String,
+        /// The device's MAC address
+        #[arg(long)]
+        mac: String,
+    },
+    /// Keep a device off a network, or off all of them
+    Block {
+        /// The device's MAC address
+        mac: String,
+        /// One network (its id), default all networks
+        #[arg(long)]
+        network: Option<String>,
+        /// Let the device back in instead
+        #[arg(long)]
+        unblock: bool,
+    },
+    /// Show the passphrase of a network
+    Reveal {
+        /// The network's id (see `patronus wifi ap show`)
+        id: String,
+    },
 }
 
 pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
@@ -35,6 +66,12 @@ pub async fn run(cmd: Cmd, ctx: Ctx) -> anyhow::Result<()> {
             WifiCmd::Ap { action } => {
                 crate::areas::ap_wifi::run(crate::areas::ap_wifi::Cmd::ApWifi { action }, ctx).await
             }
+            WifiCmd::Clients { output } => crate::commands::apwifi::clients(&output).await,
+            WifiCmd::Kick { interface, mac } => crate::commands::apwifi::kick(&interface, &mac).await,
+            WifiCmd::Block { mac, network, unblock } => {
+                crate::commands::apwifi::block(&mac, network.as_deref(), unblock).await
+            }
+            WifiCmd::Reveal { id } => crate::commands::apwifi::reveal(&id).await,
             WifiCmd::Channel { action } => {
                 crate::areas::wifi_chan::run(
                     crate::areas::wifi_chan::Cmd::WifiChan { action },
@@ -54,6 +91,10 @@ pub const HELP: &[crate::help::H] = &[
     crate::help::H("wifi ap export", "", "Write the settings as a YAML document", "patronus wifi ap export > ap.yaml"),
     crate::help::H("wifi ap plan", "", "Show what a document would change (writes nothing)", "patronus wifi ap plan ap.yaml"),
     crate::help::H("wifi ap apply", "", "Apply a document and check every network", "patronus wifi ap apply ap.yaml"),
+    crate::help::H("wifi clients", "", "Show the devices connected to the networks", "patronus wifi clients"),
+    crate::help::H("wifi kick", "", "Disconnect one device from a network", "patronus wifi kick --interface wlan0 --mac aa:bb:cc:dd:ee:ff"),
+    crate::help::H("wifi block", "", "Keep a device off the networks", "patronus wifi block aa:bb:cc:dd:ee:ff\npatronus wifi block aa:bb:cc:dd:ee:ff --unblock"),
+    crate::help::H("wifi reveal", "", "Show the passphrase of a network", "patronus wifi reveal home"),
     crate::help::H("wifi channel", "", "Show the channel of every network and re-check it", "patronus wifi channel status"),
     crate::help::H("wifi channel run", "", "Run the channel service of one network", "patronus wifi channel run home"),
     crate::help::H("wifi channel recheck", "", "Check the channel of one network now", "patronus wifi channel recheck home"),

@@ -22,6 +22,7 @@ complete -c patronus -n '__fish_use_subcommand' -a 'wifi' -d 'Show and change ac
 complete -c patronus -n '__fish_use_subcommand' -a 'users' -d 'Recover web UI accounts on this router'
 complete -c patronus -n '__fish_use_subcommand' -a 'api-key' -d 'Make, list and revoke API keys for scripts'
 complete -c patronus -n '__fish_use_subcommand' -a 'host' -d 'Show or set the host name and time zone'
+complete -c patronus -n '__fish_use_subcommand' -a 'device' -d 'Show and change the units lights, restart, SSH keys and address'
 complete -c patronus -n '__fish_use_subcommand' -a 'guest' -d 'Run a separate network for visitors'
 complete -c patronus -n '__fish_use_subcommand' -a 'cron' -d 'Run commands on a schedule'
 complete -c patronus -n '__fish_use_subcommand' -a 'kea-ddns' -d 'Update DNS names from Kea DHCP leases'
@@ -843,6 +844,10 @@ complete -c patronus -n '__fish_seen_subcommand_from ap-wifi; and __fish_seen_su
 complete -c patronus -n '__fish_seen_subcommand_from ap-wifi; and __fish_seen_subcommand_from apply' -s h
 complete -c patronus -n '__fish_seen_subcommand_from wifi' -a 'ap' -d 'Show, export, plan and apply access-point settings'
 complete -c patronus -n '__fish_seen_subcommand_from wifi' -a 'channel' -d 'Show the channel of every network and re-check it'
+complete -c patronus -n '__fish_seen_subcommand_from wifi' -a 'clients' -d 'Show the devices connected to the networks'
+complete -c patronus -n '__fish_seen_subcommand_from wifi' -a 'kick' -d 'Disconnect one device from a network'
+complete -c patronus -n '__fish_seen_subcommand_from wifi' -a 'block' -d 'Keep a device off the networks'
+complete -c patronus -n '__fish_seen_subcommand_from wifi' -a 'reveal' -d 'Show the passphrase of a network'
 complete -c patronus -n '__fish_seen_subcommand_from wifi' -l db
 complete -c patronus -n '__fish_seen_subcommand_from wifi' -l help
 complete -c patronus -n '__fish_seen_subcommand_from wifi' -s h
@@ -881,6 +886,24 @@ complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subco
 complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from channel; and __fish_seen_subcommand_from status' -l db
 complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from channel; and __fish_seen_subcommand_from status' -l help
 complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from channel; and __fish_seen_subcommand_from status' -s h
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from clients' -l output
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from clients' -s o
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from clients' -l db
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from clients' -l help
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from clients' -s h
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from kick' -l interface
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from kick' -l mac
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from kick' -l db
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from kick' -l help
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from kick' -s h
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from block' -l network
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from block' -l unblock
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from block' -l db
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from block' -l help
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from block' -s h
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from reveal' -l db
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from reveal' -l help
+complete -c patronus -n '__fish_seen_subcommand_from wifi; and __fish_seen_subcommand_from reveal' -s h
 complete -c patronus -n '__fish_seen_subcommand_from users' -a 'list' -d 'List the web UI accounts'
 complete -c patronus -n '__fish_seen_subcommand_from users' -a 'add' -d 'Add a web UI account'
 complete -c patronus -n '__fish_seen_subcommand_from users' -a 'enable' -d 'Let a web UI account log in again'
@@ -1002,6 +1025,82 @@ complete -c patronus -n '__fish_seen_subcommand_from site; and __fish_seen_subco
 complete -c patronus -n '__fish_seen_subcommand_from site; and __fish_seen_subcommand_from delete' -l db
 complete -c patronus -n '__fish_seen_subcommand_from site; and __fish_seen_subcommand_from delete' -l help
 complete -c patronus -n '__fish_seen_subcommand_from site; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device' -a 'leds' -d 'Show or switch the status lights'
+complete -c patronus -n '__fish_seen_subcommand_from device' -a 'restart-schedule' -d 'Show or set the automatic restart'
+complete -c patronus -n '__fish_seen_subcommand_from device' -a 'ssh-key' -d 'Show and change the keys that may sign in'
+complete -c patronus -n '__fish_seen_subcommand_from device' -a 'address' -d 'Show or change the units address'
+complete -c patronus -n '__fish_seen_subcommand_from device' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from leds' -a 'show' -d 'Show whether the lights are on'
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from leds' -a 'set' -d 'Switch the lights on or off'
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from leds' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from leds' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from leds' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from leds; and __fish_seen_subcommand_from show' -l output
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from leds; and __fish_seen_subcommand_from show' -s o
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from leds; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from leds; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from leds; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from leds; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from leds; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from leds; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule' -a 'show' -d 'Show when the unit restarts by itself'
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule' -a 'set' -d 'Set when the unit restarts by itself'
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule; and __fish_seen_subcommand_from show' -l output
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule; and __fish_seen_subcommand_from show' -s o
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule; and __fish_seen_subcommand_from set' -l time
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule; and __fish_seen_subcommand_from set' -l day
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from restart-schedule; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key' -a 'list' -d 'List the keys that may sign in'
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key' -a 'add' -d 'Allow a key to sign in'
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key' -a 'delete' -d 'Take a key away'
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key; and __fish_seen_subcommand_from add' -l key
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key; and __fish_seen_subcommand_from add' -l key-file
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from ssh-key; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address' -a 'show' -d 'Show how the unit gets its address'
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address' -a 'set' -d 'Change the units address, with a way back'
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address' -a 'confirm' -d 'Keep the new address'
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from show' -l output
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from show' -s o
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from show' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from show' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from show' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from set' -l address
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from set' -l gateway
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from set' -l dns
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from set' -l confirm-within
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from confirm' -l host
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from confirm' -l db
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from confirm' -l help
+complete -c patronus -n '__fish_seen_subcommand_from device; and __fish_seen_subcommand_from address; and __fish_seen_subcommand_from confirm' -s h
 complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'create' -d 'Removed: use the web page VPN > WireGuard'
 complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'list' -d 'Removed: use the web page VPN > WireGuard'
 complete -c patronus -n '__fish_seen_subcommand_from tunnel' -a 'show' -d 'Removed: use the web page VPN > WireGuard'

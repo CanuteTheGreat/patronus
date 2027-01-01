@@ -51,3 +51,74 @@ pub fn apply(file: PathBuf) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(&r)?);
     Ok(())
 }
+
+use serde_json::{json, Value};
+
+/// The connected devices, or the words that say there are none.
+pub async fn clients(output: &str) -> Result<()> {
+    let v = patronus_network::sysops::op("wifi_clients", Value::Null).await?;
+    if super::netout::is_json(output) {
+        println!("{}", super::netout::to_text(&v)?);
+        return Ok(());
+    }
+    let list = v
+        .get("clients")
+        .and_then(Value::as_array)
+        .cloned()
+        .or_else(|| v.as_array().cloned())
+        .unwrap_or_default();
+    if list.is_empty() {
+        println!("No device is connected to the networks now.");
+    }
+    for c in list {
+        let g = |k: &str| super::lanops::show(&c[k]);
+        println!(
+            "{:<17} {:<10} {:<16} {:<15} signal {}",
+            g("mac"),
+            g("interface"),
+            g("network"),
+            g("ip"),
+            g("signal")
+        );
+    }
+    Ok(())
+}
+
+pub async fn kick(interface: &str, mac: &str) -> Result<()> {
+    patronus_network::sysops::op("wifi_kick", json!({ "interface": interface, "mac": mac }))
+        .await?;
+    println!("{mac} disconnected from {interface}; it may join again (use `patronus wifi block` to keep it out)");
+    Ok(())
+}
+
+pub async fn block(mac: &str, network: Option<&str>, unblock: bool) -> Result<()> {
+    let op = if unblock {
+        "wifi_unblock"
+    } else {
+        "wifi_block"
+    };
+    let r = patronus_network::sysops::op(op, json!({ "mac": mac, "network": network })).await?;
+    let where_ = network.unwrap_or("all networks");
+    if r.get("changed") == Some(&json!(false)) {
+        println!("{mac} on {where_}: already like that, nothing changed");
+    } else if unblock {
+        println!("{mac} may join {where_} again");
+    } else {
+        println!("{mac} is kept off {where_}; if it was connected it is disconnected");
+    }
+    Ok(())
+}
+
+pub async fn reveal(id: &str) -> Result<()> {
+    let v = patronus_network::sysops::op("wifi_key", json!({ "id": id }))
+        .await
+        .map_err(|e| {
+            if e.to_string().contains("no such network") {
+                anyhow::anyhow!("{e}; see `patronus wifi ap show` for the network ids")
+            } else {
+                e
+            }
+        })?;
+    println!("{}", v["key"].as_str().unwrap_or(""));
+    Ok(())
+}

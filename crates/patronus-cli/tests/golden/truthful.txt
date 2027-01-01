@@ -77,6 +77,16 @@ cert acme issue	change
 cert acme renew	change
 service ids-alerts	read
 service openvpn-export	change
+device leds set	change
+device leds show	read
+device restart-schedule set	change
+device restart-schedule show	read
+device ssh-key add	change
+device ssh-key delete	change
+device ssh-key list	read
+device address set	change
+device address confirm	change
+device address show	read
 firewall apply	change
 firewall alias add	change
 firewall alias delete	change
@@ -310,6 +320,10 @@ users group	change
 validate	read
 web	service
 wifi ap apply	change
+wifi clients	read
+wifi kick	change
+wifi block	change
+wifi reveal	read
 wifi ap export	read
 wifi ap plan	read
 wifi ap show	read

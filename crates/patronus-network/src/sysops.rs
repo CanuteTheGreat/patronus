@@ -636,6 +636,24 @@ fn merge_root(params: &Value) -> PathBuf {
 
 /// Run one operation as the current (root) user. `params` carries
 /// `scope` (`patronus`|`world`) and `sync` (bool) for updates.
+/// A privileged system operation for the web service and the command line alike: through
+/// `patronus applyd` (root) when this process is not root and its socket exists, else here (root).
+pub async fn op(action: &str, params: Value) -> anyhow::Result<Value> {
+    let socket = crate::applyd::socket_path();
+    if !nix::unistd::geteuid().is_root() && socket.exists() {
+        return crate::applyd::request_system(&socket, action, params)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"));
+    }
+    if !nix::unistd::geteuid().is_root() {
+        anyhow::bail!("this needs root: run it as root, or start patronus-applyd");
+    }
+    let action = action.to_string();
+    tokio::task::spawn_blocking(move || handle(&action, &params))
+        .await?
+        .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
 pub fn handle(action: &str, params: &Value) -> Result<Value> {
     handle_in(&state_dir(), action, params)
 }

@@ -1,8 +1,7 @@
 feature = "put-api-wifi"
-text = ""
+text = "Apply a document and check every network"
 api = ["PUT /api/wifi"]
 page = ["templates/wifi.html", "ui2/js/net-wifi.js"]
-command = []
+command = ["wifi ap apply"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

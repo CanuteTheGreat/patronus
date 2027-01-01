@@ -610,21 +610,7 @@ impl SystemManager {
         action: &str,
         params: serde_json::Value,
     ) -> anyhow::Result<serde_json::Value> {
-        let socket = patronus_network::applyd::socket_path();
-        if !nix::unistd::geteuid().is_root() && socket.exists() {
-            return patronus_network::applyd::request_system(&socket, action, params)
-                .await
-                .map_err(|e| anyhow::anyhow!("{e}"));
-        }
-        if !nix::unistd::geteuid().is_root() {
-            anyhow::bail!(
-                "this needs root: patronus-web runs unprivileged and patronus-applyd is not running"
-            );
-        }
-        let action = action.to_string();
-        tokio::task::spawn_blocking(move || patronus_network::sysops::handle(&action, &params))
-            .await?
-            .map_err(|e| anyhow::anyhow!("{e}"))
+        patronus_network::sysops::op(action, params).await
     }
 
     /// Hostname, DNS domain, time zone and resolvers as the system has them.

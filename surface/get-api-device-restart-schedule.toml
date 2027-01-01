@@ -1,8 +1,7 @@
 feature = "get-api-device-restart-schedule"
-text = ""
+text = "Show when the unit restarts by itself"
 api = ["GET /api/device/restart-schedule"]
 page = ["templates/device.html"]
-command = []
+command = ["device restart-schedule show"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

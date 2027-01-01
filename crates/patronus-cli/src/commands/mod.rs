@@ -18,6 +18,7 @@ pub mod daemon;
 #[cfg(feature = "dns-server")]
 pub mod ddns;
 pub mod deploy;
+pub mod device;
 #[cfg(feature = "dhcp-server")]
 pub mod dhcp;
 #[cfg(feature = "dns-server")]

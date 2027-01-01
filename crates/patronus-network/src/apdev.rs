@@ -178,6 +178,11 @@ pub fn leds_set(on: bool) -> Result<Value> {
 // scheduled restart
 // ---------------------------------------------------------------------------
 
+/// How often the unit restarts by itself (the page's drop-down and `--mode`).
+pub const RESTART_MODES: &[&str] = &["off", "daily", "weekly"];
+/// How the unit gets its address (the page's drop-down and `--mode`).
+pub const ADDRESS_MODES: &[&str] = &["dhcp", "static"];
+
 pub const DAYS: &[&str] = &["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 /// Validate a schedule: (RESTART, RESTART_TIME, RESTART_DAY).
@@ -187,7 +192,7 @@ pub fn check_schedule(
     day: Option<&str>,
 ) -> Result<(String, String, String)> {
     let mode = mode.trim().to_ascii_lowercase();
-    if !matches!(mode.as_str(), "off" | "daily" | "weekly") {
+    if !RESTART_MODES.contains(&mode.as_str()) {
         return Err(invalid(format!("schedule {mode:?}: off, daily or weekly")));
     }
     let time = time.unwrap_or("04:30").trim().to_string();

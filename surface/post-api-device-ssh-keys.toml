@@ -1,8 +1,7 @@
 feature = "post-api-device-ssh-keys"
-text = ""
+text = "Allow a key to sign in"
 api = ["POST /api/device/ssh-keys"]
 page = ["templates/device.html"]
-command = []
+command = ["device ssh-key add"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

@@ -1,8 +1,7 @@
 feature = "post-api-wifi-networks-by-reveal"
-text = ""
+text = "Show the passphrase of a network"
 api = ["POST /api/wifi/networks/:id/reveal"]
 page = ["templates/wifi.html", "ui2/js/net-wifi.js"]
-command = []
+command = ["wifi reveal"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

@@ -158,6 +158,10 @@ _patronus() {
             "wifi channel/run") node="wifi channel run" ;;
             "wifi channel/recheck") node="wifi channel recheck" ;;
             "wifi channel/status") node="wifi channel status" ;;
+            "wifi/clients") node="wifi clients" ;;
+            "wifi/kick") node="wifi kick" ;;
+            "wifi/block") node="wifi block" ;;
+            "wifi/reveal") node="wifi reveal" ;;
             "/users") node="users" ;;
             "users/list") node="users list" ;;
             "users/add") node="users add" ;;
@@ -183,6 +187,21 @@ _patronus() {
             "site/list") node="site list" ;;
             "site/show") node="site show" ;;
             "site/delete") node="site delete" ;;
+            "/device") node="device" ;;
+            "device/leds") node="device leds" ;;
+            "device leds/show") node="device leds show" ;;
+            "device leds/set") node="device leds set" ;;
+            "device/restart-schedule") node="device restart-schedule" ;;
+            "device restart-schedule/show") node="device restart-schedule show" ;;
+            "device restart-schedule/set") node="device restart-schedule set" ;;
+            "device/ssh-key") node="device ssh-key" ;;
+            "device ssh-key/list") node="device ssh-key list" ;;
+            "device ssh-key/add") node="device ssh-key add" ;;
+            "device ssh-key/delete") node="device ssh-key delete" ;;
+            "device/address") node="device address" ;;
+            "device address/show") node="device address show" ;;
+            "device address/set") node="device address set" ;;
+            "device address/confirm") node="device address confirm" ;;
             "/tunnel") node="tunnel" ;;
             "tunnel/create") node="tunnel create" ;;
             "tunnel/list") node="tunnel list" ;;
@@ -546,7 +565,7 @@ _patronus() {
         esac
     done
     case "$node" in
-        "") words="--config --db --help --verbose --version -V -c -h -v api-key apply bgp captive-portal cert completions config cron ddns dhcp dns doctor edge firewall gateway gitops guest ha host import interface ipdb kea-ddns logs metrics nic-identity ntp offload plugin qos relay route segmentation service services status udp-relay update users vpn web-settings wifi ztp" ;;
+        "") words="--config --db --help --verbose --version -V -c -h -v api-key apply bgp captive-portal cert completions config cron ddns device dhcp dns doctor edge firewall gateway gitops guest ha host import interface ipdb kea-ddns logs metrics nic-identity ntp offload plugin qos relay route segmentation service services status udp-relay update users vpn web-settings wifi ztp" ;;
         "logs") words="--db --help --previous-boot -h" ;;
         "apply") words="--bootstrap --db --dry-run --help --phase -h" ;;
         "doctor") words="--bundle --db --help --json --repair -h" ;;
@@ -691,7 +710,7 @@ _patronus() {
         "ap-wifi export") words="--db --help --json -h" ;;
         "ap-wifi plan") words="--db --help -h" ;;
         "ap-wifi apply") words="--db --help -h" ;;
-        "wifi") words="--db --help -h ap channel" ;;
+        "wifi") words="--db --help -h ap block channel clients kick reveal" ;;
         "wifi ap") words="--db --help -h apply export plan show" ;;
         "wifi ap show") words="--db --help -h" ;;
         "wifi ap export") words="--db --help --json -h" ;;
@@ -701,6 +720,10 @@ _patronus() {
         "wifi channel run") words="--db --help -h" ;;
         "wifi channel recheck") words="--db --help -h" ;;
         "wifi channel status") words="--db --help -h" ;;
+        "wifi clients") words="--db --help --output -h -o" ;;
+        "wifi kick") words="--db --help --interface --mac -h" ;;
+        "wifi block") words="--db --help --network --unblock -h" ;;
+        "wifi reveal") words="--db --help -h" ;;
         "users") words="--db --help -h add add-local-account delete disable enable group hash-password list reset-2fa role set-password" ;;
         "users list") words="--db --help --output -h -o" ;;
         "users add") words="--db --help --password-file --role -h" ;;
@@ -726,6 +749,21 @@ _patronus() {
         "site list") words="--db --help -h" ;;
         "site show") words="--db --help -h" ;;
         "site delete") words="--db --help -h" ;;
+        "device") words="--db --help -h address leds restart-schedule ssh-key" ;;
+        "device leds") words="--db --help -h set show" ;;
+        "device leds show") words="--db --help --output -h -o" ;;
+        "device leds set") words="--db --help -h" ;;
+        "device restart-schedule") words="--db --help -h set show" ;;
+        "device restart-schedule show") words="--db --help --output -h -o" ;;
+        "device restart-schedule set") words="--day --db --help --time -h" ;;
+        "device ssh-key") words="--db --help -h add delete list" ;;
+        "device ssh-key list") words="--db --help --output -h -o" ;;
+        "device ssh-key add") words="--db --help --key --key-file -h" ;;
+        "device ssh-key delete") words="--db --help -h" ;;
+        "device address") words="--db --help -h confirm set show" ;;
+        "device address show") words="--db --help --output -h -o" ;;
+        "device address set") words="--address --confirm-within --db --dns --gateway --help -h" ;;
+        "device address confirm") words="--db --help --host -h" ;;
         "tunnel") words="--db --help -h create delete list show start stop" ;;
         "tunnel create") words="--db --destination --help --protocol --source -d -h -p -s" ;;
         "tunnel list") words="--db --help -h" ;;

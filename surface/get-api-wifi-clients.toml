@@ -1,8 +1,7 @@
 feature = "get-api-wifi-clients"
-text = ""
+text = "Show the devices connected to the networks"
 api = ["GET /api/wifi/clients"]
 page = ["templates/wifi.html", "ui2/js/net-wifi.js"]
-command = []
+command = ["wifi clients"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"
