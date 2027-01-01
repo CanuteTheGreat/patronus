@@ -1,391 +1,62 @@
-# Ansible Collection for Patronus Firewall
+# Patronus firewall collection
 
-This Ansible collection provides modules for managing Patronus Firewall configurations using Infrastructure-as-Code principles.
+Run modules on the controller with Python 3 and an operator API key. They use
+the HTTPS API of patronus-web. They manage stored configuration and do not
+invoke a separate firewall apply or restart networking.
 
-## Installation
-
-### From Ansible Galaxy
-
-```bash
-ansible-galaxy collection install patronus.firewall
-```
-
-### From Source
+From this directory, install the collection and preview the example.
 
 ```bash
 ansible-galaxy collection build
-ansible-galaxy collection install patronus-firewall-0.1.0.tar.gz
+ansible-galaxy collection install patronus-firewall-0.1.0.tar.gz --force
+export PATRONUS_API_URL=https://router.example.org
+export PATRONUS_CA_PATH=/path/to/trusted-ca.pem  # omit for system trust
+read -rs -p 'Operator API token: ' PATRONUS_API_TOKEN
+export PATRONUS_API_TOKEN
+ansible-playbook -i localhost, playbooks/example.yml --check --diff
 ```
 
-## Requirements
-
-- Ansible 2.9 or higher
-- Python 3.6 or higher
-- PyYAML library
-
-## Modules
-
-### firewall_rule
-
-Manage Patronus firewall rules.
-
-**Parameters:**
-- `name` (required): Rule name
-- `description` (optional): Rule description
-- `action` (required): Action (allow, deny, reject)
-- `interface` (optional): Interface name
-- `direction` (optional): Direction (inbound, outbound)
-- `protocol` (optional): Protocol (tcp, udp, icmp, any)
-- `source_address` (optional): Source IP/CIDR
-- `source_ports` (optional): Source port list
-- `dest_address` (optional): Destination IP/CIDR
-- `dest_ports` (optional): Destination port list
-- `log` (optional, default: false): Enable logging
-- `enabled` (optional, default: true): Enable rule
-- `state` (optional, default: present): present or absent
-- `config_path` (optional, default: /etc/patronus/config): Config directory
-
-### nat_rule
-
-Manage Patronus NAT rules.
-
-**Parameters:**
-- `name` (required): Rule name
-- `description` (optional): Rule description
-- `nat_type` (required): NAT type (source, destination, port_forward)
-- `interface` (required): Interface name
-- `state` (optional, default: present): present or absent
-- `config_path` (optional, default: /etc/patronus/config): Config directory
-
-## Usage Examples
-
-### Basic Playbook
-
-```yaml
----
-- name: Configure Patronus Firewall
-  hosts: firewall
-  collections:
-    - patronus.firewall
-  tasks:
-    - name: Allow SSH from office
-      firewall_rule:
-        name: allow-ssh-office
-        description: SSH access from office network
-        action: allow
-        interface: wan0
-        direction: inbound
-        protocol: tcp
-        source_address: 203.0.113.0/24
-        dest_ports: [22]
-        log: true
-        enabled: true
-```
-
-### Complete Firewall Configuration
-
-```yaml
----
-- name: Deploy complete firewall ruleset
-  hosts: firewall
-  collections:
-    - patronus.firewall
-  vars:
-    office_network: 203.0.113.0/24
-    dmz_web_server: 192.168.100.10
-
-  tasks:
-    - name: Allow SSH from office
-      firewall_rule:
-        name: allow-ssh-office
-        description: SSH access for administrators
-        action: allow
-        interface: wan0
-        direction: inbound
-        protocol: tcp
-        source_address: "{{ office_network }}"
-        dest_ports: [22]
-        log: true
-        state: present
-
-    - name: Allow HTTPS management
-      firewall_rule:
-        name: allow-mgmt-https
-        description: Web UI access from office
-        action: allow
-        interface: wan0
-        direction: inbound
-        protocol: tcp
-        source_address: "{{ office_network }}"
-        dest_ports: [443]
-        log: true
-        state: present
-
-    - name: Allow web traffic to DMZ
-      firewall_rule:
-        name: allow-web-dmz
-        description: Public web server in DMZ
-        action: allow
-        interface: wan0
-        direction: inbound
-        protocol: tcp
-        dest_address: "{{ dmz_web_server }}"
-        dest_ports: [80, 443]
-        log: false
-        state: present
-
-    - name: Allow DNS from LAN
-      firewall_rule:
-        name: allow-dns-lan
-        description: DNS queries from LAN clients
-        action: allow
-        interface: lan0
-        direction: inbound
-        protocol: udp
-        dest_ports: [53]
-        log: false
-        state: present
-
-    - name: Block malicious networks
-      firewall_rule:
-        name: block-malicious
-        description: Block known malicious IP ranges
-        action: deny
-        interface: wan0
-        direction: inbound
-        source_address: 198.51.100.0/24
-        log: true
-        state: present
-
-    - name: Default deny inbound
-      firewall_rule:
-        name: deny-wan-default
-        description: Default deny all inbound WAN
-        action: deny
-        interface: wan0
-        direction: inbound
-        log: true
-        state: present
-
-    - name: Configure NAT for web server
-      nat_rule:
-        name: web-server-nat
-        description: Port forward to DMZ web server
-        nat_type: port_forward
-        interface: wan0
-        state: present
-```
-
-### Role-Based Organization
-
-Create a role: `roles/patronus_firewall/tasks/main.yml`
-
-```yaml
----
-- name: Configure WAN firewall rules
-  include_tasks: wan_rules.yml
-
-- name: Configure LAN firewall rules
-  include_tasks: lan_rules.yml
-
-- name: Configure NAT rules
-  include_tasks: nat_rules.yml
-```
-
-`roles/patronus_firewall/tasks/wan_rules.yml`:
-
-```yaml
----
-- name: Allow management from office
-  patronus.firewall.firewall_rule:
-    name: allow-mgmt-office
-    action: allow
-    interface: wan0
-    direction: inbound
-    source_address: "{{ office_network }}"
-    dest_ports: [22, 443]
-    protocol: tcp
-    log: true
-
-- name: Block all other WAN inbound
-  patronus.firewall.firewall_rule:
-    name: deny-wan-default
-    action: deny
-    interface: wan0
-    direction: inbound
-    log: true
-```
-
-### Using with Ansible Vault for Secrets
-
-```yaml
----
-- name: Configure firewall with sensitive data
-  hosts: firewall
-  vars_files:
-    - vault.yml  # Contains encrypted office_network variable
-  tasks:
-    - name: Allow SSH from encrypted office network
-      patronus.firewall.firewall_rule:
-        name: allow-ssh-office
-        action: allow
-        source_address: "{{ office_network }}"
-        dest_ports: [22]
-        protocol: tcp
-```
-
-### Dynamic Inventory Example
-
-```yaml
----
-- name: Configure all firewalls
-  hosts: tag_role_firewall  # Dynamic inventory from cloud provider
-  collections:
-    - patronus.firewall
-  tasks:
-    - name: Apply standard ruleset
-      include_role:
-        name: patronus_firewall
-```
-
-## Idempotency
-
-All modules are idempotent - they:
-- Only make changes when configuration differs from desired state
-- Report `changed: false` when no changes are needed
-- Support check mode (`--check`) for dry-run testing
-- Generate minimal diffs
-
-Example:
-
-```bash
-# First run - creates rules
-ansible-playbook firewall.yml
-# CHANGED: 5
-
-# Second run - no changes needed
-ansible-playbook firewall.yml
-# CHANGED: 0
-
-# Check mode - show what would change
-ansible-playbook firewall.yml --check --diff
-```
-
-## Integration with GitOps
-
-Combine with Patronus GitOps watcher for full automation:
-
-1. Store playbooks in Git repository
-2. Configure Patronus GitOps to watch the config directory
-3. Run Ansible playbook via CI/CD on merge to main
-4. GitOps watcher detects changes and applies automatically
-
-```yaml
-# .gitlab-ci.yml or .github/workflows/deploy.yml
-deploy:
-  script:
-    - ansible-playbook -i inventory firewall.yml
-  only:
-    - main
-```
-
-## How It Works
-
-Ansible modules generate declarative YAML configurations:
-
-```yaml
-apiVersion: patronus.firewall/v1
-kind: FirewallRule
-metadata:
-  name: allow-ssh-office
-  description: SSH access from office
-spec:
-  action: allow
-  interface: wan0
-  direction: inbound
-  protocol: tcp
-  source:
-    address: 203.0.113.0/24
-  destination:
-    ports: [22]
-  log: true
-  enabled: true
-```
-
-These files are written to `/etc/patronus/config/` and can be:
-- Applied directly by Patronus apply engine
-- Picked up by GitOps watcher
-- Version controlled in Git
-- Reviewed via pull requests
-
-## Benefits
-
-### vs Manual Configuration
-- **Reproducible**: Same playbook = same result every time
-- **Auditable**: Full history in Git + Ansible logs
-- **Testable**: Use `--check` mode to preview changes
-- **Scalable**: Manage hundreds of firewalls with one playbook
-
-### vs Raw YAML
-- **Simplified Syntax**: Ansible's YAML is cleaner than raw configs
-- **Variables & Templates**: Use Jinja2 templating
-- **Conditionals & Loops**: Dynamic rule generation
-- **Vault Integration**: Encrypt sensitive data
-
-### vs Terraform
-- **Procedural**: Step-by-step execution (vs declarative state)
-- **Existing Ecosystem**: Leverage existing Ansible infrastructure
-- **Agentless**: SSH-based, no agents required
-- **Configuration Management**: Not just firewall - full system config
-
-## Testing
-
-### Syntax Check
-
-```bash
-ansible-playbook firewall.yml --syntax-check
-```
-
-### Dry Run
-
-```bash
-ansible-playbook firewall.yml --check
-```
-
-### Diff Mode
-
-```bash
-ansible-playbook firewall.yml --check --diff
-```
-
-### Molecule Testing
-
-```yaml
-# molecule/default/converge.yml
----
-- name: Converge
-  hosts: all
-  tasks:
-    - name: Include firewall role
-      include_role:
-        name: patronus_firewall
-```
-
-## Contributing
-
-Contributions welcome! Please:
-1. Fork the repository
-2. Create a feature branch
-3. Add tests for new modules
-4. Update documentation
-5. Submit pull request
-
-## License
-
-MIT
-
-## Support
-
-- Documentation: https://patronus.errant.solutions/
-- Issues: https://github.com/CanuteTheGreat/patronus/issues
-- Community: https://community.patronus.firewall
+Adapt the lab names and addresses first. The example assumes a parent device
+`lab0` and an existing gateway `labgw`. Remove `--check` to write changes.
+Use `-e resource_state=absent` to remove the example objects. The key is
+sent as a bearer token. TLS verification is mandatory and redirects are refused.
+The equivalent task arguments are `api_url`, `token` (secret) and `ca_path`.
+
+## Resources
+
+Each module manages one object by unique `name`. Existing objects with the
+same name are updated, including default values for omitted managed fields.
+Duplicate names and non-user rules are refused. For deletion, supply just
+`name` and `state: absent` plus connection settings. All accept `description`
+(default empty, or the rule name for NAT). All except groups accept `enabled`
+(default true). Check mode reads current state and diff shows managed fields.
+
+| Module | Required for present | Options |
+| --- | --- | --- |
+| patronus.firewall.firewall_rule | interface, action (allow, deny, reject) | log (false), chain (input, output, forward), direction (inbound, outbound, any) |
+| patronus.firewall.nat_rule | interface, nat_type (masquerade, snat, dnat), translation_address | Use masquerade as its own target or an address for SNAT/DNAT |
+| patronus.firewall.interface | parent, vlan_id (1–4094) | VLAN only, protocol defaults to 802.1q or use 802.1ad |
+| patronus.firewall.gateway_group | members | trigger defaults to down or use loss, latency, loss_latency |
+
+Both rule modules accept `protocol` (any, tcp, udp, icmp), `source_address`,
+`dest_address` and `dest_port`, all defaulting to any. Use inbound for input
+(the default) and outbound for output. Supply members as comma-separated
+`gateway:tier:weight` entries sorted by tier then gateway, e.g. `wan:1:1,backup:2:1`.
+
+When migrating from file-based tasks, remove config_path. Use dest_port
+instead of dest_ports, and put the translated port in the DNAT target
+(address:port). Source port lists have no equivalent in this module.
+
+## API and tests
+
+Under `/api`, both `firewall/rules` and `firewall/nat` support GET and POST,
+with PUT and DELETE on the numeric ID. GET `interfaces` lists VLANs, POST
+`interfaces/vlans` upserts and DELETE `interfaces/vlans/{name}` removes.
+GET `routing` lists groups, POST `routing/groups` creates and PUT or DELETE
+`routing/groups/{name}` updates or removes.
+
+Run `python -m unittest discover -v tests` with ansible-core installed.
+`tests/lifecycle.sh` is for a disposable network-isolated Linux container
+only. Mount the checkout at /work with an Ansible venv at /work/venv and
+a debug patronus-web built with multiwan,vlan,tls-rustls. It needs NET_ADMIN
+in its own network namespace, iproute2, curl, openssl and sqlite3.
