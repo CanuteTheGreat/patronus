@@ -485,7 +485,8 @@ git push origin main v0.3.0
 ```
 
 `ci/release.sh` sets the workspace version, regenerates `CHANGELOG.md` from the commits since the last
-tag (`ci/changelog.py`), commits `release: v0.3.0` and creates the annotated tag. The tag push runs
-`release.yml`, which checks that the tag, `Cargo.toml` and the CHANGELOG agree, builds the release
+tag (`ci/changelog.py`), commits `release: v0.3.0` and creates the annotated tag, signed with the release key and checked
+against the published key ([RELEASE-KEY.md](RELEASE-KEY.md)). The tag push runs
+`release.yml`, which checks that the tag is signed by the release key and that the tag, `Cargo.toml` and the CHANGELOG agree, builds the release
 archives for both architectures, signs them, generates `THIRD-PARTY-LICENSES.txt` and publishes
 everything with the CHANGELOG section as release notes. Never create a `v*` tag by hand.

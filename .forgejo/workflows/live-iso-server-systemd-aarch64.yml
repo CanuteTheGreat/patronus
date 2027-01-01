@@ -81,7 +81,7 @@ jobs:
           git fetch -q --unshallow 2>/dev/null || true
           FORGEJO_TOKEN="$FORGEJO_TOKEN" python3 ci/iso-plan.py gate --exit-code --event "$GITHUB_EVENT_NAME" --only server-systemd-aarch64 --mode "${{ github.event.inputs.mode }}" --urgent "${{ github.event.inputs.urgent }}" --reason "${{ github.event.inputs.reason }}" || exit 0
           case "${GITHUB_REF_TYPE:-}" in
-            tag) mode=stable ;;
+            tag) mode=stable; bash ci/stable-release-gate.sh || exit 1 ;;
             *)   mode=daily ;;
           esac
           if [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ] && [ "${{ github.event.inputs.mode }}" != daily ]; then

@@ -3,6 +3,8 @@ name: Release
 # A pushed v* tag builds the two shipped binaries (patronus-web, patronus-cli) natively for the
 # architectures Patronus ships on and attaches the archives + .sha256 to the Forgejo release of that tag
 # (created here if it does not exist yet; the body is the CHANGELOG section of the version).
+# A release tag must be an annotated tag signed with the release key (keys/release-signing.asc on main) and every attached
+# file needs a good detached signature: ci/verify-release-signatures.py refuses to publish otherwise (docs/RELEASE-KEY.md).
 # The stable live ISO is attached to the same release by live-iso-<variant>.yml (docs/ISO-INSTALL.md "Stable ISO criteria").
 #
 # History: this workflow used to build x86_64/aarch64 gnu+musl and riscv64 with `cross` and upload through
@@ -20,6 +22,10 @@ on:
       tag:
         description: 'build and attach the archives of this existing tag (e.g. v0.2.0): for a tag pushed before this workflow was fixed'
         required: true
+      dry_run:
+        description: 'true = only verify the tag (semver, changelog, signature by the release key) and build/attach nothing'
+        required: false
+        default: 'false'
 
 env:
   PATRONUS_BUILD_CHANNEL: release   # what this build is: shown by `patronus --version`, the web UI and /etc/patronus-release (ci/buildinfo.sh)
@@ -58,6 +64,14 @@ jobs:
             { echo "::error::tag $tag but Cargo.toml says $cargo_ver: cut releases with ci/release.sh"; exit 1; }
           python3 ci/changelog.py --check
           python3 ci/changelog.py --section "$tag"
+      - name: Tag is signed by the release key (an unsigned, foreign-signed, expired or revoked tag is never released)
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -eu
+          # the key comes from main, not from the tagged commit: a tag cannot vouch for its own key
+          git rev-parse -q --verify refs/remotes/origin/main >/dev/null || git fetch -q --no-tags origin main:refs/remotes/origin/main
+          python3 ci/verify-release-signatures.py --tag "$TAG" --tag-only --pubkey-ref origin/main
       - name: Last nightly ISO builds are green (a red nightly blocks releases)
         if: ${{ github.event_name == 'push' }}
         env:
@@ -81,6 +95,7 @@ jobs:
 
   build-release:
     needs: [verify-release]
+    if: ${{ github.event.inputs.dry_run != 'true' }}
     name: Build and attach (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -159,6 +174,15 @@ jobs:
           files="$d.tar.gz $d.tar.gz.sha256"
           if [ "${{ matrix.target }}" = x86_64-unknown-linux-gnu ]; then files="$files THIRD-PARTY-LICENSES.txt"; fi
           bash gentoo/live-iso/common/sign-artifacts.sh $files
+
+      # stable gate: nothing is attached unless every archive, checksum and license file has a good signature of the release key
+      - name: Stable gate - every file has a good signature
+        run: |
+          set -eu
+          d=patronus-$TAG-${{ matrix.target }}
+          files="$d.tar.gz $d.tar.gz.sha256"
+          if [ "${{ matrix.target }}" = x86_64-unknown-linux-gnu ]; then files="$files THIRD-PARTY-LICENSES.txt"; fi
+          python3 ci/verify-release-signatures.py --no-tag --artifacts $files
 
       - name: Attach to the release
         env:

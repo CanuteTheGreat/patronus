@@ -42,8 +42,10 @@ and installed on Patronus systems by the package `sec-keys/openpgp-keys-errantso
     gpg --import signing-key.asc
     gpg --verify FILE.asc FILE
 
+Release tags (`vX.Y.Z`) are signed too (`git tag -v vX.Y.Z`). How to verify a tag, an ISO and a checksum file, and how the key is rotated or revoked: [docs/RELEASE-KEY.md](docs/RELEASE-KEY.md).
+
 A file whose signature does not verify must not be used. The CI publish step signs every file and refuses to publish anything it
-could not sign and verify.
+could not sign and verify; a stable release also needs a signed tag (`ci/verify-release-signatures.py`).
 
 Router images (embedded tier) carry the signature inside the image: `patronus-flash` and the boot-time upgrade installer check
 it with the key built into the running firmware and refuse an unsigned image or one with a bad signature, before anything is

@@ -20,6 +20,9 @@ on:
       - 'ci/check-image-triggers.py'
       - '.forgejo/workflows/iso-guard.yml'
       - '.forgejo/workflows/release.yml'
+      - 'ci/*release-signatures*'
+      - 'keys/**'
+      - 'docs/RELEASE-KEY.md'
   workflow_dispatch:
 
 concurrency:
