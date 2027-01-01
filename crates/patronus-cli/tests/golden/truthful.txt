@@ -98,6 +98,20 @@ backup target add	change
 backup target delete	change
 backup target run	change
 factory-reset	change
+system service list	read
+system service start	change
+system service stop	change
+system service restart	change
+system group list	read
+system group add	change
+system group delete	change
+system auth-server list	read
+system auth-server add	change
+system auth-server delete	change
+system setting list	read
+system setting history	read
+system setting set	change
+system setting revert	change
 firmware status	read
 firmware upload	change
 firmware install	change

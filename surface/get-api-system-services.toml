@@ -2,6 +2,6 @@ feature = "get-api-system-services"
 text = "Show which services are running"
 api = ["GET /api/system/services"]
 page = ["ui2/js/sys-general.js"]
-command = ["status"]
+command = ["status", "system service list"]
 privilege = "system"
 status = "both"

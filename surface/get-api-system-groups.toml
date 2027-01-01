@@ -1,8 +1,7 @@
 feature = "get-api-system-groups"
-text = ""
+text = "List the groups with privileges and members"
 api = ["GET /api/system/groups"]
 page = ["templates/system.html", "ui2/js/sys-access.js"]
-command = []
+command = ["system group list"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

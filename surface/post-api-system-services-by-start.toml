@@ -1,8 +1,7 @@
 feature = "post-api-system-services-by-start"
-text = ""
+text = "Start a service"
 api = ["POST /api/system/services/:name/start"]
 page = ["templates/system.html"]
-command = []
+command = ["system service start"]
 privilege = "system"
-status = "page-only"
-priority = "P2"
+status = "both"

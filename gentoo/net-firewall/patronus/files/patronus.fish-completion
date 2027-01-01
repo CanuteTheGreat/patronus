@@ -27,6 +27,7 @@ complete -c patronus -n '__fish_use_subcommand' -a 'firmware' -d 'Check and inst
 complete -c patronus -n '__fish_use_subcommand' -a 'guest' -d 'Run a separate network for visitors'
 complete -c patronus -n '__fish_use_subcommand' -a 'backup' -d 'Make, list and restore backup files of the settings'
 complete -c patronus -n '__fish_use_subcommand' -a 'factory-reset' -d 'Put the router back to its first-boot settings'
+complete -c patronus -n '__fish_use_subcommand' -a 'system' -d 'Control services, groups, login servers and settings'
 complete -c patronus -n '__fish_use_subcommand' -a 'cron' -d 'Run commands on a schedule'
 complete -c patronus -n '__fish_use_subcommand' -a 'kea-ddns' -d 'Update DNS names from Kea DHCP leases'
 complete -c patronus -n '__fish_use_subcommand' -a 'udp-relay' -d 'Relay UDP broadcasts between networks'
@@ -1333,6 +1334,104 @@ complete -c patronus -n '__fish_seen_subcommand_from factory-reset' -l confirm
 complete -c patronus -n '__fish_seen_subcommand_from factory-reset' -l db
 complete -c patronus -n '__fish_seen_subcommand_from factory-reset' -l help
 complete -c patronus -n '__fish_seen_subcommand_from factory-reset' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system' -a 'service' -d 'See and control the programs Patronus runs'
+complete -c patronus -n '__fish_seen_subcommand_from system' -a 'group' -d 'Show and change what web accounts may do'
+complete -c patronus -n '__fish_seen_subcommand_from system' -a 'auth-server' -d 'Show and change the servers that check logins'
+complete -c patronus -n '__fish_seen_subcommand_from system' -a 'setting' -d 'Show and change the stored settings'
+complete -c patronus -n '__fish_seen_subcommand_from system' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service' -a 'list' -d 'List the services and whether they run'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service' -a 'start' -d 'Start a service'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service' -a 'stop' -d 'Stop a service'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service' -a 'restart' -d 'Stop a service and start it again'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from start' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from start' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from start' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from stop' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from stop' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from stop' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from restart' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from restart' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from service; and __fish_seen_subcommand_from restart' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group' -a 'list' -d 'List the groups with privileges and members'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group' -a 'add' -d 'Add a group with privileges per area'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group' -a 'delete' -d 'Delete a group'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from add' -l description
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from add' -l privilege
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from group; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server' -a 'list' -d 'List the login servers'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server' -a 'add' -d 'Add a RADIUS or LDAP login server'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server' -a 'delete' -d 'Delete a login server'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -l kind
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -l port
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -l secret-file
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -l default-role
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -l timeout-secs
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -l base-dn
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -l bind-dn
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -l bind-password-file
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -l user-filter
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -l tls
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -l operator-group
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from add' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from delete' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from delete' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from auth-server; and __fish_seen_subcommand_from delete' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting' -a 'list' -d 'List every stored setting'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting' -a 'history' -d 'Show the changes of one setting'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting' -a 'set' -d 'Change a setting'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting' -a 'revert' -d 'Put a setting back to an earlier value'
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from list' -l output
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from list' -s o
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from list' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from list' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from list' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from history' -l output
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from history' -s o
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from history' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from history' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from history' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from set' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from set' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from set' -s h
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from revert' -l db
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from revert' -l help
+complete -c patronus -n '__fish_seen_subcommand_from system; and __fish_seen_subcommand_from setting; and __fish_seen_subcommand_from revert' -s h
 complete -c patronus -n '__fish_seen_subcommand_from cron' -a 'list' -d 'List the jobs'
 complete -c patronus -n '__fish_seen_subcommand_from cron' -a 'show' -d 'Show the cron file the jobs make'
 complete -c patronus -n '__fish_seen_subcommand_from cron' -a 'status' -d 'Show whether cron runs and the file is there'

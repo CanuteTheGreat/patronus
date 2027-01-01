@@ -475,6 +475,78 @@ pub async fn add_ldap_server(
     anyhow::bail!("Invalid server kind: this build has no LDAP support (USE=ldap)")
 }
 
+/// What the page's "Add a server" form sends (`POST /api/system/auth-servers`), also what
+/// `patronus system auth-server add` builds.
+#[derive(serde::Deserialize)]
+pub struct ServerInput {
+    pub name: String,
+    pub host: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// radius (default) | ldap
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// RADIUS shared secret
+    #[serde(default)]
+    pub secret: String,
+    /// LDAP: search start, search account, its password, user filter, TLS
+    /// mode (none | starttls | ldaps) and the group whose members are operators
+    #[serde(default)]
+    pub base_dn: String,
+    #[serde(default)]
+    pub bind_dn: String,
+    #[serde(default)]
+    pub bind_password: String,
+    #[serde(default)]
+    pub user_filter: Option<String>,
+    #[serde(default)]
+    pub tls: Option<String>,
+    #[serde(default)]
+    pub operator_group: String,
+    #[serde(default)]
+    pub default_role: Option<String>,
+    #[serde(default)]
+    pub timeout_secs: Option<u32>,
+}
+
+/// Add the server the form describes, with the checks of its kind. Returns its id.
+pub async fn add(store: &patronus_config::ConfigStore, i: &ServerInput) -> anyhow::Result<i64> {
+    match i.kind.as_deref().unwrap_or("radius") {
+        "radius" => {
+            add_server(
+                store,
+                &i.name,
+                &i.host,
+                i.port,
+                &i.secret,
+                i.default_role.as_deref(),
+                i.timeout_secs,
+            )
+            .await
+        }
+        "ldap" => {
+            add_ldap_server(
+                store,
+                &LdapInput {
+                    name: i.name.clone(),
+                    host: i.host.clone(),
+                    port: i.port,
+                    base_dn: i.base_dn.clone(),
+                    bind_dn: i.bind_dn.clone(),
+                    bind_password: i.bind_password.clone(),
+                    user_filter: i.user_filter.clone(),
+                    tls: i.tls.clone(),
+                    operator_group: i.operator_group.clone(),
+                    default_role: i.default_role.clone(),
+                    timeout_secs: i.timeout_secs,
+                },
+            )
+            .await
+        }
+        other => Err(anyhow::anyhow!("Invalid kind {other:?}: radius or ldap")),
+    }
+}
+
 pub async fn delete_server(store: &patronus_config::ConfigStore, id: i64) -> anyhow::Result<bool> {
     let pool = store.pool().map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(sqlx::query("DELETE FROM auth_servers WHERE id = ?")

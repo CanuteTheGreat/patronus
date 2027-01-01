@@ -59,6 +59,7 @@ This router:
   logs            Show the log of the previous boot
   services        List the commands the init system runs, and old names
   status          Show which services are running
+  system          Control services, groups, login servers and settings
   web-settings    Show or set the web UI ports and certificate
 
 Automation:
@@ -8968,6 +8969,784 @@ Common options:
 
 Examples:
   patronus factory-reset --confirm RESET
+
+=== patronus system hidden=false aliases=[]
+Control services, groups, login servers and settings
+
+Services, groups, login servers and stored settings of this router (the System
+page)
+
+Usage: patronus system [OPTIONS] <COMMAND>
+
+Commands:
+  service      See and control the programs Patronus runs
+  group        Show and change what web accounts may do
+  auth-server  Show and change the servers that check logins
+  setting      Show and change the stored settings
+  help         Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system service list
+
+=== patronus system service hidden=false aliases=[]
+See and control the programs Patronus runs
+
+The programs Patronus runs (web interface, DNS ...): see and control them
+
+Usage: patronus system service [OPTIONS] <COMMAND>
+
+Commands:
+  list     List the services and whether they run
+  start    Start a service
+  stop     Stop a service
+  restart  Stop a service and start it again
+  help     Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system service list
+
+=== patronus system service list hidden=false aliases=[]
+List the services and whether they run
+
+Usage: patronus system service list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system service list
+
+=== patronus system service start hidden=false aliases=[]
+Start a service
+
+Usage: patronus system service start [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name, as `system service list` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system service start unbound
+
+=== patronus system service stop hidden=false aliases=[]
+Stop a service
+
+Usage: patronus system service stop [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name, as `system service list` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system service stop unbound
+
+=== patronus system service restart hidden=false aliases=[]
+Stop a service and start it again
+
+Usage: patronus system service restart [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name, as `system service list` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system service restart patronus-web
+
+=== patronus system service help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus system service help [COMMAND]
+
+Commands:
+  list     List the services and whether they run
+  start    Start a service
+  stop     Stop a service
+  restart  Stop a service and start it again
+  help     Show the help of a command
+
+=== patronus system service help list hidden=false aliases=[]
+List the services and whether they run
+
+Usage: patronus system service help list
+
+=== patronus system service help start hidden=false aliases=[]
+Start a service
+
+Usage: patronus system service help start
+
+=== patronus system service help stop hidden=false aliases=[]
+Stop a service
+
+Usage: patronus system service help stop
+
+=== patronus system service help restart hidden=false aliases=[]
+Stop a service and start it again
+
+Usage: patronus system service help restart
+
+=== patronus system service help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus system service help help
+
+=== patronus system group hidden=false aliases=[]
+Show and change what web accounts may do
+
+Groups: what a web account may see and change, area by area
+
+Usage: patronus system group [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the groups with privileges and members
+  add     Add a group with privileges per area
+  delete  Delete a group
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system group list
+
+=== patronus system group list hidden=false aliases=[]
+List the groups with privileges and members
+
+List the groups with their privileges and members
+
+Usage: patronus system group list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system group list
+
+=== patronus system group add hidden=false aliases=[]
+Add a group with privileges per area
+
+Usage: patronus system group add [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Name of the group
+
+Options:
+      --description <DESCRIPTION>
+          What the group is for
+          
+          [default: ""]
+
+      --privilege <AREA=LEVEL>
+          AREA=read or AREA=write (repeatable); areas: dashboard, firewall,
+          interfaces, routing, vpn, services, qos, ha, segmentation, system
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system group add helpdesk --privilege firewall=read --privilege
+  dashboard=read
+
+=== patronus system group delete hidden=false aliases=[]
+Delete a group
+
+Delete a group (its members lose its privileges)
+
+Usage: patronus system group delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Number, as `system group list` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system group delete 2
+
+=== patronus system group help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus system group help [COMMAND]
+
+Commands:
+  list    List the groups with privileges and members
+  add     Add a group with privileges per area
+  delete  Delete a group
+  help    Show the help of a command
+
+=== patronus system group help list hidden=false aliases=[]
+List the groups with privileges and members
+
+Usage: patronus system group help list
+
+=== patronus system group help add hidden=false aliases=[]
+Add a group with privileges per area
+
+Usage: patronus system group help add
+
+=== patronus system group help delete hidden=false aliases=[]
+Delete a group
+
+Usage: patronus system group help delete
+
+=== patronus system group help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus system group help help
+
+=== patronus system auth-server hidden=false aliases=[]
+Show and change the servers that check logins
+
+Servers that check web logins (RADIUS, LDAP)
+
+Usage: patronus system auth-server [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the login servers
+  add     Add a RADIUS or LDAP login server
+  delete  Delete a login server
+  help    Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system auth-server list
+
+=== patronus system auth-server list hidden=false aliases=[]
+List the login servers
+
+List the login servers (secrets are never shown)
+
+Usage: patronus system auth-server list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system auth-server list
+
+=== patronus system auth-server add hidden=false aliases=[]
+Add a RADIUS or LDAP login server
+
+Add a RADIUS or LDAP server
+
+Usage: patronus system auth-server add [OPTIONS] <NAME> <HOST>
+
+Arguments:
+  <NAME>
+          Name of the server
+
+  <HOST>
+          Host name or address
+
+Options:
+      --kind <KIND>
+          radius or ldap
+          
+          [default: radius]
+          [possible values: radius, ldap]
+
+      --port <PORT>
+          Port (default: 1812 for RADIUS, 389 or 636 for LDAP)
+
+      --secret-file <FILE>
+          RADIUS: read the shared secret from the first line of this file
+
+      --default-role <DEFAULT_ROLE>
+          Role of an account this server accepts (readonly, operator or admin)
+
+      --timeout-secs <TIMEOUT_SECS>
+          Seconds to wait for an answer
+
+      --base-dn <BASE_DN>
+          LDAP: where the search starts
+          
+          [default: ""]
+
+      --bind-dn <BIND_DN>
+          LDAP: the account that searches
+          
+          [default: ""]
+
+      --bind-password-file <FILE>
+          LDAP: read that account's password from the first line of this file
+
+      --user-filter <USER_FILTER>
+          LDAP: how to find the user, with {user} for the name
+
+      --tls <TLS>
+          LDAP: none, starttls or ldaps
+
+      --operator-group <OPERATOR_GROUP>
+          LDAP: members of this group become operators
+          
+          [default: ""]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system auth-server add corp radius.example.net --secret-file
+  /root/radius-secret
+
+=== patronus system auth-server delete hidden=false aliases=[]
+Delete a login server
+
+Usage: patronus system auth-server delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          Number, as `system auth-server list` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system auth-server delete 1
+
+=== patronus system auth-server help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus system auth-server help [COMMAND]
+
+Commands:
+  list    List the login servers
+  add     Add a RADIUS or LDAP login server
+  delete  Delete a login server
+  help    Show the help of a command
+
+=== patronus system auth-server help list hidden=false aliases=[]
+List the login servers
+
+Usage: patronus system auth-server help list
+
+=== patronus system auth-server help add hidden=false aliases=[]
+Add a RADIUS or LDAP login server
+
+Usage: patronus system auth-server help add
+
+=== patronus system auth-server help delete hidden=false aliases=[]
+Delete a login server
+
+Usage: patronus system auth-server help delete
+
+=== patronus system auth-server help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus system auth-server help help
+
+=== patronus system setting hidden=false aliases=[]
+Show and change the stored settings
+
+Settings kept in the database, with who changed them and a way back
+
+Usage: patronus system setting [OPTIONS] <COMMAND>
+
+Commands:
+  list     List every stored setting
+  history  Show the changes of one setting
+  set      Change a setting
+  revert   Put a setting back to an earlier value
+  help     Show the help of a command
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system setting list
+
+=== patronus system setting list hidden=false aliases=[]
+List every stored setting
+
+List every stored setting: value, default and last change
+
+Usage: patronus system setting list [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system setting list
+
+=== patronus system setting history hidden=false aliases=[]
+Show the changes of one setting
+
+Show the changes of one setting, newest first
+
+Usage: patronus system setting history [OPTIONS] <KEY>
+
+Arguments:
+  <KEY>
+          Name of the setting, as `system setting list` shows it
+
+Options:
+  -o, --output <OUTPUT>
+          text (default) or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system setting history ui.default
+
+=== patronus system setting set hidden=false aliases=[]
+Change a setting
+
+Usage: patronus system setting set [OPTIONS] <KEY> <VALUE>
+
+Arguments:
+  <KEY>
+          Name of the setting
+
+  <VALUE>
+          The new value
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system setting set ui.default v2
+
+=== patronus system setting revert hidden=false aliases=[]
+Put a setting back to an earlier value
+
+Put a setting back to what it was before a change
+
+Usage: patronus system setting revert [OPTIONS] <KEY> <ID>
+
+Arguments:
+  <KEY>
+          Name of the setting
+
+  <ID>
+          Number of the change, as `system setting history` shows it
+
+Options:
+  -h, --help
+          Show the help (-h is the short form)
+
+Common options:
+      --db <FILE>
+          Config store (SQLite) file [default: $PATRONUS_DB or
+          /var/lib/patronus/config.db]
+
+Examples:
+  patronus system setting revert ui.default 3
+
+=== patronus system setting help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus system setting help [COMMAND]
+
+Commands:
+  list     List every stored setting
+  history  Show the changes of one setting
+  set      Change a setting
+  revert   Put a setting back to an earlier value
+  help     Show the help of a command
+
+=== patronus system setting help list hidden=false aliases=[]
+List every stored setting
+
+Usage: patronus system setting help list
+
+=== patronus system setting help history hidden=false aliases=[]
+Show the changes of one setting
+
+Usage: patronus system setting help history
+
+=== patronus system setting help set hidden=false aliases=[]
+Change a setting
+
+Usage: patronus system setting help set
+
+=== patronus system setting help revert hidden=false aliases=[]
+Put a setting back to an earlier value
+
+Usage: patronus system setting help revert
+
+=== patronus system setting help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus system setting help help
+
+=== patronus system help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus system help [COMMAND]
+
+Commands:
+  service      See and control the programs Patronus runs
+  group        Show and change what web accounts may do
+  auth-server  Show and change the servers that check logins
+  setting      Show and change the stored settings
+  help         Show the help of a command
+
+=== patronus system help service hidden=false aliases=[]
+See and control the programs Patronus runs
+
+Usage: patronus system help service [COMMAND]
+
+Commands:
+  list     List the services and whether they run
+  start    Start a service
+  stop     Stop a service
+  restart  Stop a service and start it again
+
+=== patronus system help service list hidden=false aliases=[]
+List the services and whether they run
+
+Usage: patronus system help service list
+
+=== patronus system help service start hidden=false aliases=[]
+Start a service
+
+Usage: patronus system help service start
+
+=== patronus system help service stop hidden=false aliases=[]
+Stop a service
+
+Usage: patronus system help service stop
+
+=== patronus system help service restart hidden=false aliases=[]
+Stop a service and start it again
+
+Usage: patronus system help service restart
+
+=== patronus system help group hidden=false aliases=[]
+Show and change what web accounts may do
+
+Usage: patronus system help group [COMMAND]
+
+Commands:
+  list    List the groups with privileges and members
+  add     Add a group with privileges per area
+  delete  Delete a group
+
+=== patronus system help group list hidden=false aliases=[]
+List the groups with privileges and members
+
+Usage: patronus system help group list
+
+=== patronus system help group add hidden=false aliases=[]
+Add a group with privileges per area
+
+Usage: patronus system help group add
+
+=== patronus system help group delete hidden=false aliases=[]
+Delete a group
+
+Usage: patronus system help group delete
+
+=== patronus system help auth-server hidden=false aliases=[]
+Show and change the servers that check logins
+
+Usage: patronus system help auth-server [COMMAND]
+
+Commands:
+  list    List the login servers
+  add     Add a RADIUS or LDAP login server
+  delete  Delete a login server
+
+=== patronus system help auth-server list hidden=false aliases=[]
+List the login servers
+
+Usage: patronus system help auth-server list
+
+=== patronus system help auth-server add hidden=false aliases=[]
+Add a RADIUS or LDAP login server
+
+Usage: patronus system help auth-server add
+
+=== patronus system help auth-server delete hidden=false aliases=[]
+Delete a login server
+
+Usage: patronus system help auth-server delete
+
+=== patronus system help setting hidden=false aliases=[]
+Show and change the stored settings
+
+Usage: patronus system help setting [COMMAND]
+
+Commands:
+  list     List every stored setting
+  history  Show the changes of one setting
+  set      Change a setting
+  revert   Put a setting back to an earlier value
+
+=== patronus system help setting list hidden=false aliases=[]
+List every stored setting
+
+Usage: patronus system help setting list
+
+=== patronus system help setting history hidden=false aliases=[]
+Show the changes of one setting
+
+Usage: patronus system help setting history
+
+=== patronus system help setting set hidden=false aliases=[]
+Change a setting
+
+Usage: patronus system help setting set
+
+=== patronus system help setting revert hidden=false aliases=[]
+Put a setting back to an earlier value
+
+Usage: patronus system help setting revert
+
+=== patronus system help help hidden=false aliases=[]
+Show the help of a command
+
+Usage: patronus system help help
 
 === patronus cron hidden=false aliases=[]
 Run commands on a schedule
@@ -23164,6 +23943,7 @@ Commands:
   guest           Run a separate network for visitors
   backup          Make, list and restore backup files of the settings
   factory-reset   Put the router back to its first-boot settings
+  system          Control services, groups, login servers and settings
   cron            Run commands on a schedule
   kea-ddns        Update DNS names from Kea DHCP leases
   udp-relay       Relay UDP broadcasts between networks
@@ -24701,6 +25481,129 @@ Usage: patronus help backup target run
 Put the router back to its first-boot settings
 
 Usage: patronus help factory-reset
+
+=== patronus help system hidden=false aliases=[]
+Control services, groups, login servers and settings
+
+Usage: patronus help system [COMMAND]
+
+Commands:
+  service      See and control the programs Patronus runs
+  group        Show and change what web accounts may do
+  auth-server  Show and change the servers that check logins
+  setting      Show and change the stored settings
+
+=== patronus help system service hidden=false aliases=[]
+See and control the programs Patronus runs
+
+Usage: patronus help system service [COMMAND]
+
+Commands:
+  list     List the services and whether they run
+  start    Start a service
+  stop     Stop a service
+  restart  Stop a service and start it again
+
+=== patronus help system service list hidden=false aliases=[]
+List the services and whether they run
+
+Usage: patronus help system service list
+
+=== patronus help system service start hidden=false aliases=[]
+Start a service
+
+Usage: patronus help system service start
+
+=== patronus help system service stop hidden=false aliases=[]
+Stop a service
+
+Usage: patronus help system service stop
+
+=== patronus help system service restart hidden=false aliases=[]
+Stop a service and start it again
+
+Usage: patronus help system service restart
+
+=== patronus help system group hidden=false aliases=[]
+Show and change what web accounts may do
+
+Usage: patronus help system group [COMMAND]
+
+Commands:
+  list    List the groups with privileges and members
+  add     Add a group with privileges per area
+  delete  Delete a group
+
+=== patronus help system group list hidden=false aliases=[]
+List the groups with privileges and members
+
+Usage: patronus help system group list
+
+=== patronus help system group add hidden=false aliases=[]
+Add a group with privileges per area
+
+Usage: patronus help system group add
+
+=== patronus help system group delete hidden=false aliases=[]
+Delete a group
+
+Usage: patronus help system group delete
+
+=== patronus help system auth-server hidden=false aliases=[]
+Show and change the servers that check logins
+
+Usage: patronus help system auth-server [COMMAND]
+
+Commands:
+  list    List the login servers
+  add     Add a RADIUS or LDAP login server
+  delete  Delete a login server
+
+=== patronus help system auth-server list hidden=false aliases=[]
+List the login servers
+
+Usage: patronus help system auth-server list
+
+=== patronus help system auth-server add hidden=false aliases=[]
+Add a RADIUS or LDAP login server
+
+Usage: patronus help system auth-server add
+
+=== patronus help system auth-server delete hidden=false aliases=[]
+Delete a login server
+
+Usage: patronus help system auth-server delete
+
+=== patronus help system setting hidden=false aliases=[]
+Show and change the stored settings
+
+Usage: patronus help system setting [COMMAND]
+
+Commands:
+  list     List every stored setting
+  history  Show the changes of one setting
+  set      Change a setting
+  revert   Put a setting back to an earlier value
+
+=== patronus help system setting list hidden=false aliases=[]
+List every stored setting
+
+Usage: patronus help system setting list
+
+=== patronus help system setting history hidden=false aliases=[]
+Show the changes of one setting
+
+Usage: patronus help system setting history
+
+=== patronus help system setting set hidden=false aliases=[]
+Change a setting
+
+Usage: patronus help system setting set
+
+=== patronus help system setting revert hidden=false aliases=[]
+Put a setting back to an earlier value
+
+Usage: patronus help system setting revert
 
 === patronus help cron hidden=false aliases=[]
 Run commands on a schedule
