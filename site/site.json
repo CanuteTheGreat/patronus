@@ -80,6 +80,10 @@
    "Versions, updates and rollback"
   ],
   [
+   "RELEASE-KEY.md",
+   "Release key: verify a download, rotation, revocation"
+  ],
+  [
    "THREAT-MODEL.md",
    "Threat model"
   ],
@@ -108,6 +112,11 @@
    "UPDATE-POLICY.md",
    "Versions, updates and rollback",
    "Version numbers, supported versions, security-fix targets, update and rollback paths"
+  ],
+  [
+   "RELEASE-KEY.md",
+   "Release key",
+   "How to verify a tag, an image and a checksum file; how the key is rotated or revoked"
   ],
   [
    "THREAT-MODEL.md",

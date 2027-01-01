@@ -9,9 +9,12 @@ trap cleanup EXIT
 pass=0; failn=0
 ok()   { pass=$((pass+1)); echo "ok   $*"; }
 bad()  { failn=$((failn+1)); echo "FAIL $*"; }
-gen()  { gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "$1 <$1@test.invalid>" ed25519 sign "${2:-1y}" 2>/dev/null
+# A key that is expired today but was valid when it signed: gpg runs with its clock a year back (key, tag and file signatures), no race with the real time
+# (a 3 s key was expired before it signed on a loaded host, iso-guard 75070).
+PAST=$T/gpg-past; printf '#!/bin/sh\nexec gpg --faked-system-time %s! "$@"\n' "$(date -u -d '1 year ago' +%Y%m%dT%H%M%S)" > "$PAST"; chmod 700 "$PAST"
+gen()  { "${GPG:-gpg}" --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "$1 <$1@test.invalid>" ed25519 sign "${2:-1y}" 2>/dev/null
          gpg --batch --with-colons --list-keys "$1@test.invalid" 2>/dev/null | awk -F: '/^fpr/{print $10; exit}'; }
-FPR=$(gen release); OTHER=$(gen other); EXPK=$(gen expiring seconds=3); REVK=$(gen revoked)
+FPR=$(gen release); OTHER=$(gen other); EXPK=$(GPG=$PAST gen expiring 30d); REVK=$(gen revoked)
 pubof() { gpg --batch --armor --export "$1"; }
 pubof "$FPR" > "$T/release.asc"; pubof "$OTHER" > "$T/other.asc"
 mkrepo() { # dir: a throw-away repo with one commit
@@ -19,7 +22,7 @@ mkrepo() { # dir: a throw-away repo with one commit
   git -C "$1" config gpg.program gpg; git -C "$1" commit -q --allow-empty -m init
 }
 sigs() { # dir key: sign every file of dir/out
-  for f in "$1"/out/*; do case $f in *.asc) ;; *) gpg --batch --quiet --pinentry-mode loopback --passphrase '' -u "$2" --armor --detach-sign -o "$f.asc" "$f";; esac; done
+  for f in "$1"/out/*; do case $f in *.asc) ;; *) "${GPG:-gpg}" --batch --quiet --pinentry-mode loopback --passphrase '' -u "$2" --armor --detach-sign -o "$f.asc" "$f";; esac; done
 }
 mkart() { mkdir -p "$1/out"; head -c 200000 /dev/urandom > "$1/out/p-v1.0.0-x86_64.iso"; echo tar > "$1/out/p-v1.0.0.tar.gz"
   (cd "$1/out" && sha256sum p-v1.0.0-x86_64.iso > p-v1.0.0-x86_64.iso.sha256); }
@@ -64,8 +67,7 @@ expect "signed checksum that does not match its ISO fails" 1 "does not match" $V
 R=$T/art6; mkrepo $R; git -C $R -c user.signingkey=$FPR tag -s -m v1.0.0 v1.0.0; mkdir $R/out
 expect "no artifacts at all fails" 1 "nothing in it" $V --repo $R --tag v1.0.0 --pubkey $T/release.asc --artifacts $R/out
 # 5. expired key: signed while valid, checked after the key expired
-R=$T/exp; mkrepo $R; git -C $R -c user.signingkey=$EXPK tag -s -m v1.0.0 v1.0.0; mkart $R; sigs $R $EXPK; pubof $EXPK > $T/exp.asc
-sleep 5
+R=$T/exp; mkrepo $R; git -C $R -c gpg.program="$PAST" -c user.signingkey=$EXPK tag -s -m v1.0.0 v1.0.0; mkart $R; GPG=$PAST sigs $R $EXPK; pubof $EXPK > $T/exp.asc
 expect "expired key fails (tag)" 1 "EXPIRED" $V --repo $R --tag v1.0.0 --pubkey $T/exp.asc --tag-only
 expect "expired key fails (artifacts)" 1 "EXPIRED" $V --no-tag --pubkey $T/exp.asc --artifacts $R/out
 # 6. revoked key: signed while valid, then the revocation certificate is published inside the key file

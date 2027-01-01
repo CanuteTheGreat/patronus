@@ -292,7 +292,9 @@ Older download names (for example <code>{CFG['key']}-daily-x86_64.iso</code>) st
     # a 404 can be served from any depth, so its asset links are host-root paths
     nf = re.sub(r'(href|src)="(assets/[^"]*)"', r'\1="/\2"', nf)
     write("404.html", nf)
-    write("security/index.html", page("security/", "Security", '<main class="wrap doc">' + md_to_html(open(os.path.join(ROOT, "SECURITY.md"), encoding="utf-8").read()) + '</main>', ""))
+    # SECURITY.md sits in the repo root, its links are relative to that; fix_links expects them relative to docs/
+    sec = re.sub(r'href="(?![a-z][a-z0-9+.-]*:|#|/)([^"]*)"', r'href="../\1"', md_to_html(open(os.path.join(ROOT, "SECURITY.md"), encoding="utf-8").read()), flags=re.I)
+    write("security/index.html", page("security/", "Security", '<main class="wrap doc">' + fix_links(sec, "security/") + '</main>', ""))
     host = f"{CFG['key']}.errant.solutions"
     arch_dirs = tuple(v for k, v in ARCHIVED.items())
     urls = sorted({"/" + (pp[:-len("index.html")] if pp.endswith("index.html") else pp) for pp in WRITTEN_HTML
