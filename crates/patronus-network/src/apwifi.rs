@@ -31,6 +31,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+/// What a person can pick for a Wi-Fi network's security, its bands and the channel widths: the page's selects, the
+/// command line and the checks below all read these.
+pub const NET_SECURITIES: &[&str] = &["wpa2", "wpa3", "wpa2+3"];
+pub const NET_BANDS: &[&str] = &["both", "24", "5"];
+pub const WIDTHS_5: &[u32] = &[20, 40, 80];
+pub const WIDTHS_24: &[u32] = &[20, 40];
+
 /// Where the access-point backend lives.
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -1847,13 +1854,13 @@ pub fn update(f: &EnvFile, input: &WifiInput) -> Result<EnvFile> {
         set.push(("AP_CHAN5".into(), check_chan(c, "5 GHz")?));
     }
     if let Some(w) = input.width5 {
-        if !matches!(w, 20 | 40 | 80) {
+        if !WIDTHS_5.contains(&w) {
             return Err(invalid("5 GHz channel width is 20, 40 or 80 MHz"));
         }
         set.push(("AP_HT5".into(), w.to_string()));
     }
     if let Some(w) = input.width24 {
-        if !matches!(w, 20 | 40) {
+        if !WIDTHS_24.contains(&w) {
             return Err(invalid("2.4 GHz channel width is 20 or 40 MHz"));
         }
         set.push(("AP_HT24".into(), w.to_string()));
@@ -2254,12 +2261,18 @@ pub fn update(f: &EnvFile, input: &WifiInput) -> Result<EnvFile> {
                 let ssid = n.ssid.as_str();
                 check_ssid(ssid)?;
                 let sec = n.security.as_deref().unwrap_or("wpa2");
-                if !matches!(sec, "wpa2" | "wpa3" | "wpa2+3") {
-                    return Err(invalid(format!("security {sec:?}: wpa2, wpa3 or wpa2+3")));
+                if !NET_SECURITIES.contains(&sec) {
+                    return Err(invalid(format!(
+                        "security {sec:?}: {}",
+                        NET_SECURITIES.join(", ")
+                    )));
                 }
                 let bands = n.bands.as_deref().unwrap_or("both");
-                if !matches!(bands, "both" | "24" | "5") {
-                    return Err(invalid(format!("bands {bands:?}: both, 24 or 5")));
+                if !NET_BANDS.contains(&bands) {
+                    return Err(invalid(format!(
+                        "bands {bands:?}: {}",
+                        NET_BANDS.join(", ")
+                    )));
                 }
                 let id = match &n.id {
                     Some(id) => {

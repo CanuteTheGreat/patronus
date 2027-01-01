@@ -843,6 +843,16 @@ mod insight_api_tests;
 mod missing_program_tests;
 #[cfg(test)]
 mod route_table_tests;
+#[cfg(all(
+    test,
+    feature = "dns",
+    feature = "dhcp",
+    feature = "ntp",
+    feature = "multiwan",
+    feature = "wifi-ap",
+    feature = "wifi-client"
+))]
+mod select_values_tests;
 #[cfg(test)]
 mod store_busy_tests;
 

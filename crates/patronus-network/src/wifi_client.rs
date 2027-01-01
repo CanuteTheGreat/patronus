@@ -38,6 +38,9 @@ pub enum Security {
     Wpa2Wpa3,
 }
 
+/// The security modes a person can pick for an uplink (`Security::parse` accepts these).
+pub const SECURITIES: &[&str] = &["open", "wpa2", "wpa2-nopmf", "wpa3", "wpa2-wpa3"];
+
 impl Security {
     pub fn parse(s: &str) -> Result<Self> {
         match s.trim() {
