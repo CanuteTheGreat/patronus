@@ -444,9 +444,9 @@ if [ \"$STATE\" = master ] && [ \"$KEPT\" != 1 ] && [ -s \"$AW\" ]; then\n\
   MARK=$(sed -n 's/^unconfirmed \\([0-9][0-9]*\\).*/\\1/p' \"$AW\" | head -1)\n\
   if [ -n \"$MARK\" ]; then\n\
     while holder && [ $(( $(date +%s%N) / 1000000 - MARK )) -lt {AWAKE_SETTLE_MS} ] 2>/dev/null; do sleep 0.05 2>/dev/null || sleep 1; done\n\
+    if holder; then printf '%s master %s awake-settled\\n' \"$(date +%s.%N)\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n\
+    else STATE=backup; printf '%s master %s unconfirmed-lost-role\\n' \"$(date +%s.%N)\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null; fi\n\
   fi\n\
-  if holder; then printf '%s master %s awake-settled\\n' \"$(date +%s.%N)\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null\n\
-  else STATE=backup; printf '%s master %s unconfirmed-lost-role\\n' \"$(date +%s.%N)\" \"$$\" >> /run/patronus/ha-v2-notify.log 2>/dev/null; fi\n\
 fi\n\
 if [ \"$KEPT\" != 1 ]; then if [ \"$STATE\" = master ]; then setowner 1; else setowner 0; fi; fi\n"
     ));
