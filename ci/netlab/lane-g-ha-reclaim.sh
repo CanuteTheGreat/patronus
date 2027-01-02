@@ -165,10 +165,10 @@ print(round(max(g,default=999),2))
 PY
 }
 RAMIN=200; RAMAX=600
-WINDOW=${WINDOW:-10}; STALL=${STALL:-0.45}
-# one round: owner a (150, 100 ms adverts), standby b (100, 220 ms: measured on its own, never synced), a is frozen for STALL s
+WINDOW=${WINDOW:-10}; HOLD=${HOLD:-0.3}
+# one round: owner a (150, 100 ms adverts), standby b (100, 220 ms: measured on its own, never synced), a is frozen until b has taken over
 run_trials() { # $1 = trials, $2 = supervise (1|0); prints the number of bad trials in $work/bad
-    local trials=$1 sup=$2 i bad=0 pa kids g4 g6 end
+    local trials=$1 sup=$2 i bad=0 ran=0 pa kids g4 g6 end
     write_member a 150 10.77.0.3 10.77.0.2 100
     write_member b 100 10.77.0.2 10.77.0.3 220 preempt
     for m in a b; do N $m "$svc" "$PAT" ha-identity prepare --base $BASE --vrid $VRID; done
@@ -187,22 +187,31 @@ run_trials() { # $1 = trials, $2 = supervise (1|0); prints the number of bad tri
         bg N c ping -D -O -n -i 0.05 -c $(( WINDOW * 20 )) "fe80::1%$BASE" >"$work/p6" 2>&1
         sleep 2
         pa=$(cat "$work/ka-a.pid"); kids=$(pgrep -P "$pa" | tr '\n' ' ')
-        kill -STOP $pa $kids; sleep "$STALL"; kill -CONT $pa $kids
+        # The bad order is forced, not hoped for: a stays frozen until b has really taken the address (so b speaks from the virtual
+        # MACs and the switch learns them on b's port), is held there for HOLD s, and only then continues (b falls back, a says nothing new).
+        # A fixed stall was too short for b's dead interval in some trials (no takeover, no fault), and the control went red by chance.
+        kill -STOP $pa $kids
+        if ! wait_for 5 has_addr b 'inet 10.77.0.1/24'; then kill -CONT $pa $kids; fail "trial $i: b did not take the address while a was frozen"; fi
+        sleep "$HOLD"; kill -CONT $pa $kids
         sleep "$WINDOW"
         g4=$(gaps "$work/p4" $end); g6=$(gaps "$work/p6" $end)
         echo "  trial $i (supervisor $sup): longest silence v4 ${g4}s v6 ${g6}s"
         awk -v a="$g4" -v b="$g6" 'BEGIN{exit !(a>3||b>3)}' && bad=$((bad+1))
+        ran=$i
+        # the control only has to SHOW the fault once: the takeover is forced, but whether the client is then silent for more than 3 s
+        # still depends on where its router advertisements fall (about every second trial), so it goes on until it has seen one
+        if [[ $sup == 0 && $bad -ge 1 ]]; then break; fi
         sleep 3
     done
-    echo "$bad" >"$work/bad"
+    echo "$bad" >"$work/bad"; echo "$ran" >"$work/ran"
     stop_all
 }
-TRIALS=${TRIALS:-8}
+TRIALS=${TRIALS:-8}; CTRIALS=${CTRIALS:-40}
 echo "=== control: no supervisor"
-run_trials "$TRIALS" 0
-cbad=$(cat "$work/bad")
-[[ $cbad -ge 1 ]] || fail "control: none of $TRIALS stalls silenced the gateway for more than 3 s, so the fix proves nothing"
-ok "control: $cbad of $TRIALS stalls left the gateway silent for more than 3 s (the bug is real)"
+run_trials "$CTRIALS" 0
+cbad=$(cat "$work/bad"); cran=$(cat "$work/ran")
+[[ $cbad -ge 1 ]] || fail "control: none of $CTRIALS forced stalls silenced the gateway for more than 3 s, so the fix proves nothing"
+ok "control: $cbad of $cran forced stalls left the gateway silent for more than 3 s (the bug is real)"
 echo "=== fix: with the supervisor"
 run_trials "$TRIALS" 1
 fbad=$(cat "$work/bad")
