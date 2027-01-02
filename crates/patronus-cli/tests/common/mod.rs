@@ -47,12 +47,15 @@ pub fn in_container() -> bool {
 /// `in_container()` and the firewall may really be changed: the CI runner's containers have no NET_ADMIN, so the
 /// commands that load a ruleset (VPN, plugins, virtual IPs) cannot be applied there and their tests say so and skip.
 pub fn can_change_the_firewall() -> bool {
-    in_container()
-        && Command::new("nft")
-            .args(["list", "tables"])
+    let works = |prog: &str, args: &[&str]| {
+        Command::new(prog)
+            .args(args)
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false)
+    };
+    // `ip` too: the interfaces are applied with it
+    in_container() && works("nft", &["list", "tables"]) && works("ip", &["link", "show"])
 }
 
 pub struct Both {
