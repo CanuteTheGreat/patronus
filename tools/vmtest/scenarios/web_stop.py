@@ -134,13 +134,18 @@ def define(args):
             m.check(f"no-half-answers-{rnd}", not odd, str(odd)[:200] + why)
 
         m.phase("stop while nft is running a change (held there on purpose): the change is finished, store and kernel agree")
-        # a stand-in nft in front of the real one (the unit's PATH has /usr/local/sbin first; PrivateTmp hides /tmp, so the
-        # marker lives in /var/lib/patronus, which the service may write): while the switch file exists it waits 4 s INSIDE the
-        # nft call, after the store row is written and before the kernel gets the change
-        put("/usr/local/sbin/nft", """#!/bin/sh
-if [ -f /var/lib/patronus/slow-nft.on ]; then echo $$ > /var/lib/patronus/slow-nft.started; sleep 4; fi
-exec REAL "$@"
-""".replace("REAL", fw_.execute("ls /usr/sbin/nft /sbin/nft /usr/bin/nft 2>/dev/null | head -1", 20)[1].strip() or "/usr/sbin/nft"))
+        # a stand-in nft IN PLACE OF the real binary (run 75739: a stand-in in /usr/local/sbin was found by the systemd unit's PATH
+        # but never by the OpenRC service's). The real nft is moved aside and the stand-in takes its path, so it is found under any PATH
+        # and by a full path. PrivateTmp hides /tmp from the unit, so the marker lives in /var/lib/patronus, which the service may write:
+        # while the switch file exists the stand-in waits 4 s INSIDE the nft call, after the store row is written and before the kernel
+        # gets the change.
+        real_nft = fw_.execute("readlink -f \"$(command -v nft)\"", 20)[1].strip().splitlines()[-1]
+        m.check("real-nft-found", real_nft.startswith("/"), real_nft)
+        fw_.succeed(f"mv {shlex.quote(real_nft)} {shlex.quote(real_nft)}.real")
+        put(real_nft, """#!/bin/sh
+if [ -f /var/lib/patronus/slow-nft.on ] && [ "$(id -un)" = patronus ]; then echo $$ > /var/lib/patronus/slow-nft.started; sleep 4; fi
+exec REAL.real "$@"
+""".replace("REAL", real_nft))
         fw_.succeed("rm -f /var/lib/patronus/slow-nft.started /tmp/slow.code; touch /var/lib/patronus/slow-nft.on; chown patronus /var/lib/patronus/slow-nft.on")
         slow_body = json.dumps({"name": "slow-nft", "chain": "input", "action": "accept", "interface": "any", "protocol": "tcp", "source": "any",
                                 "destination": "any", "port": "29999", "description": "slow-nft", "enabled": True})
@@ -148,7 +153,12 @@ exec REAL "$@"
             # download-allow: a POST to the service under test on 127.0.0.1, not a file download
             f"curl -sk -m 60 -b /tmp/vmt.jar -X POST -H 'content-type: application/json' -d {shlex.quote(slow_body)} -o /tmp/slow.body -w '%{{http_code}}' "
             f"https://127.0.0.1:{port}/api/firewall/rules > /tmp/slow.code") + " </dev/null >/dev/null 2>&1 &)")
-        fw_.wait_until(lambda: fw_.execute("test -s /var/lib/patronus/slow-nft.started", 20)[0] == 0, 30, 0.2, "nft of the change is running")
+        try:
+            fw_.wait_until(lambda: fw_.execute("test -s /var/lib/patronus/slow-nft.started", 20)[0] == 0, 30, 0.2, "nft of the change is running")
+        except Exception as e:   # say where the change went instead of only timing out
+            seen = fw_.execute("echo code=$(cat /tmp/slow.code 2>&1); head -c 300 /tmp/slow.body 2>&1; echo; ls -l " + shlex.quote(real_nft) + " /var/lib/patronus/slow-nft.* 2>&1", 30)[1]
+            m.check("stand-in-nft-is-the-one-the-service-runs", False, f"{e} | {seen.strip()[:500]} | service log: {fw_.unit_log(P['svc'], 30)[-800:]}")
+            raise
         m.check("stand-in-nft-is-the-one-the-service-runs", True, "the service's nft call went through the stand-in")
         t0 = time.time()
         fw_.succeed(fw_.init.stop(fw_._unit(P["svc"])), timeout=90)
@@ -156,7 +166,7 @@ exec REAL "$@"
         fw_.wait_until(lambda: fw_.execute("test -s /tmp/slow.code", 20)[0] == 0, 30, 0.5, "the change was answered")
         slow_code = fw_.execute("cat /tmp/slow.code", 20)[1].strip()
         slow_body_out = fw_.execute("head -c 400 /tmp/slow.body", 20)[1].strip()
-        fw_.succeed("rm -f /var/lib/patronus/slow-nft.on /usr/local/sbin/nft")
+        fw_.succeed(f"rm -f /var/lib/patronus/slow-nft.on; mv -f {shlex.quote(real_nft)}.real {shlex.quote(real_nft)}")
         m.check("change-inside-nft-is-finished", slow_code == "201", f"HTTP {slow_code} {slow_body_out} (stop took {took:.1f}s)")
         m.check("no-process-left-slow-nft", not web_pids(), str(web_pids()))
         fw_.succeed(fw_.init.start(fw_._unit(P["svc"])), timeout=120)
