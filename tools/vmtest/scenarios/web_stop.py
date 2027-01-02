@@ -7,6 +7,9 @@ The web service had no signal handling and the init script no retry. Now a stop 
   1. end within a few seconds although a log event stream is open and changes are being written,
   2. answer every change that it took with 201 only when the change is in the store (it finishes what it writes),
   3. leave no process behind and start again cleanly,
+and a change that is inside nft at the moment of the stop (held there on purpose by a slow nft stand-in, CI runs 72099 and
+74703: systemd's default stop killed the nft of a running change, 500 "nft script failed: " with no reason) is finished, not cut:
+201, and the rule is in the store AND in the kernel, or in neither;
 and a service that cannot answer TERM at all (frozen with SIGSTOP) must still be gone after the init
 system's own TERM, wait, KILL (OpenRC retry=TERM/30/KILL/5, systemd TimeoutStopSec=35s).
 
@@ -129,6 +132,41 @@ def define(args):
                 why = " | body: " + fw_.execute("cat /tmp/writes.err 2>/dev/null", 20)[1].strip()[:400]
                 why += " | service log: " + fw_.unit_log(P["svc"], 40)[-1500:]
             m.check(f"no-half-answers-{rnd}", not odd, str(odd)[:200] + why)
+
+        m.phase("stop while nft is running a change (held there on purpose): the change is finished, store and kernel agree")
+        # a stand-in nft in front of the real one (the unit's PATH has /usr/local/sbin first; PrivateTmp hides /tmp, so the
+        # marker lives in /var/lib/patronus, which the service may write): while the switch file exists it waits 4 s INSIDE the
+        # nft call, after the store row is written and before the kernel gets the change
+        put("/usr/local/sbin/nft", """#!/bin/sh
+if [ -f /var/lib/patronus/slow-nft.on ]; then echo $$ > /var/lib/patronus/slow-nft.started; sleep 4; fi
+exec REAL "$@"
+""".replace("REAL", fw_.execute("ls /usr/sbin/nft /sbin/nft /usr/bin/nft 2>/dev/null | head -1", 20)[1].strip() or "/usr/sbin/nft"))
+        fw_.succeed("rm -f /var/lib/patronus/slow-nft.started /tmp/slow.code; touch /var/lib/patronus/slow-nft.on; chown patronus /var/lib/patronus/slow-nft.on")
+        slow_body = json.dumps({"name": "slow-nft", "chain": "input", "action": "accept", "interface": "any", "protocol": "tcp", "source": "any",
+                                "destination": "any", "port": "29999", "description": "slow-nft", "enabled": True})
+        fw_.succeed("(setsid sh -c " + shlex.quote(
+            # download-allow: a POST to the service under test on 127.0.0.1, not a file download
+            f"curl -sk -m 60 -b /tmp/vmt.jar -X POST -H 'content-type: application/json' -d {shlex.quote(slow_body)} -o /tmp/slow.body -w '%{{http_code}}' "
+            f"https://127.0.0.1:{port}/api/firewall/rules > /tmp/slow.code") + " </dev/null >/dev/null 2>&1 &)")
+        fw_.wait_until(lambda: fw_.execute("test -s /var/lib/patronus/slow-nft.started", 20)[0] == 0, 30, 0.2, "nft of the change is running")
+        m.check("stand-in-nft-is-the-one-the-service-runs", True, "the service's nft call went through the stand-in")
+        t0 = time.time()
+        fw_.succeed(fw_.init.stop(fw_._unit(P["svc"])), timeout=90)
+        took = time.time() - t0
+        fw_.wait_until(lambda: fw_.execute("test -s /tmp/slow.code", 20)[0] == 0, 30, 0.5, "the change was answered")
+        slow_code = fw_.execute("cat /tmp/slow.code", 20)[1].strip()
+        slow_body_out = fw_.execute("head -c 400 /tmp/slow.body", 20)[1].strip()
+        fw_.succeed("rm -f /var/lib/patronus/slow-nft.on /usr/local/sbin/nft")
+        m.check("change-inside-nft-is-finished", slow_code == "201", f"HTTP {slow_code} {slow_body_out} (stop took {took:.1f}s)")
+        m.check("no-process-left-slow-nft", not web_pids(), str(web_pids()))
+        fw_.succeed(fw_.init.start(fw_._unit(P["svc"])), timeout=120)
+        fw_.wait_for_unit(P["svc"], 120)
+        login()
+        code, out = api("GET", "/firewall/rules")
+        in_store = code == 200 and "slow-nft" in {r["name"] for r in json.loads(out.strip().splitlines()[0])}
+        in_kernel = fw_.execute("nft list chain inet patronus input | grep -c 29999", 30)[1].strip() not in ("", "0")
+        m.check("store-and-kernel-agree-after-stop", in_store == in_kernel and (slow_code != "201" or in_store),
+                f"answer {slow_code}: rule in the store {in_store}, in the kernel {in_kernel}")
 
         m.phase("a service that is slow to answer TERM is waited for, not killed (the old default gave it 5 s and then KILLed a change in the middle)")
         pids = web_pids()

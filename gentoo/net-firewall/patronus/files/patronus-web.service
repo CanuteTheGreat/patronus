@@ -24,6 +24,11 @@ RestartSec=10s
 # Stop = TERM; the service finishes the requests that write and closes its streams (up to 25 s for a write
 # that is still running, usually a second), then exits 0. KILL only after 35 s: never in the middle of a change.
 KillSignal=SIGTERM
+# TERM goes to the web process ONLY (not to its nft child, which is a kernel transaction in flight: the
+# default KillMode=control-group sent it to the nft of a running change too, HTTP 500 "nft script failed: ",
+# CI runs 72099 / 74703). What is left in the control group when the web process has exited, or when the
+# 35 s are up, is KILLed.
+KillMode=mixed
 TimeoutStopSec=35s
 
 # patronus-web applies rules with nft (net_admin/net_raw as the patronus user)

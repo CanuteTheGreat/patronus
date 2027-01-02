@@ -57,6 +57,7 @@ else
 fi
 tmo=$(sed -n 's/^TimeoutStopSec=\([0-9]*\)s\?$/\1/p' "$F/patronus-web.service")
 { [ -n "$tmo" ] && [ "$tmo" -ge 30 ] && [ "$tmo" -le 60 ]; } || bad "$F/patronus-web.service: TimeoutStopSec must be set to 30..60 s (found '${tmo:-none}')"
+grep -qE '^KillMode=mixed$' "$F/patronus-web.service" || bad "$F/patronus-web.service: KillMode=mixed is missing; the default (control-group) sends TERM to the nft child of a running change (HTTP 500 'nft script failed: ', runs 72099 / 74703)"
 
 [ "$rc" = 0 ] && echo "ok - web listen: both init systems grant net_bind_service, no pinned ports, the default listeners are the standard ports only"
 exit "$rc"

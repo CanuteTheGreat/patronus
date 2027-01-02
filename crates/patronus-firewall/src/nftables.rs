@@ -6,7 +6,8 @@ use patronus_core::{
     },
     Error, Result,
 };
-use std::process::Command;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Command, ExitStatus};
 
 const TABLE_NAME: &str = "patronus";
 const TABLE_FAMILY: &str = "inet";
@@ -20,17 +21,87 @@ pub fn execute_nft_command(args: &[&str]) -> Result<String> {
         return Ok(String::new());
     }
 
-    let output = Command::new("nft")
+    let output = nft_command()
         .args(args)
         .output()
         .map_err(|e| Error::Firewall(format!("Failed to execute nft command: {}", e)))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(Error::Firewall(format!("nft command failed: {}", stderr)));
+        return Err(Error::Firewall(format!(
+            "nft command failed: {}",
+            failure_reason(&output.status, &stderr)
+        )));
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// The `nft` program. Tests point it at a stand-in script.
+#[cfg(not(test))]
+fn nft_program() -> std::path::PathBuf {
+    "nft".into()
+}
+#[cfg(test)]
+fn nft_program() -> std::path::PathBuf {
+    TEST_NFT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(|| "nft".into())
+}
+#[cfg(test)]
+static TEST_NFT: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// `nft` with SIGTERM ignored (an ignored signal survives exec).
+///
+/// A change that reaches nft is a kernel transaction: it is either committed whole or not at all,
+/// and the store row that goes with it is written (or taken back) by the caller once nft has
+/// answered. If nft dies from a signal in between, nobody knows which of the two happened: the
+/// rule can be in the kernel and not in the store. systemd's default stop (KillMode=control-group)
+/// sends TERM to every process of the service, nft included, in the very moment a request is
+/// applying its change (CI web-stop lane, runs 72099 and 74703: HTTP 500 "nft script failed: "
+/// with nothing after the colon). The web service finishes its running writes on TERM by design;
+/// nft must be allowed to finish with it. KILL at the end of the stop timeout still ends it.
+fn nft_command() -> Command {
+    let mut cmd = Command::new(nft_program());
+    // SAFETY: the closure runs between fork and exec and calls only sigaction (async-signal-safe)
+    unsafe {
+        cmd.pre_exec(|| {
+            let _ = nix::sys::signal::signal(
+                nix::sys::signal::Signal::SIGTERM,
+                nix::sys::signal::SigHandler::SigIgn,
+            );
+            Ok(())
+        });
+    }
+    cmd
+}
+
+/// Why an nft run failed, never empty: what nft said, else the signal that ended it, else its
+/// exit code. (A process ended by a signal has no exit code and said nothing, which used to make
+/// the message "nft script failed: " with no reason.)
+pub fn failure_reason(status: &ExitStatus, stderr: &str) -> String {
+    let said = stderr.trim();
+    let how = if let Some(sig) = status.signal() {
+        let name = nix::sys::signal::Signal::try_from(sig)
+            .map(|s| s.as_str().to_string())
+            .unwrap_or_else(|_| format!("signal {sig}"));
+        format!(
+            "nft was ended by signal {sig} ({name}) before it answered; the change may or may not have reached the kernel"
+        )
+    } else if let Some(code) = status.code() {
+        format!("nft exited with code {code}")
+    } else {
+        "nft ended without an exit status".to_string()
+    };
+    if said.is_empty() {
+        how
+    } else if status.signal().is_some() {
+        format!("{said} ({how})")
+    } else {
+        said.to_string()
+    }
 }
 
 /// Execute an nftables command from a script
@@ -40,7 +111,7 @@ pub fn execute_nft_script(script: &str) -> Result<String> {
         return Ok(String::new());
     }
 
-    let output = Command::new("nft")
+    let output = nft_command()
         .arg("-f")
         .arg("-")
         .stdin(std::process::Stdio::piped())
@@ -58,7 +129,10 @@ pub fn execute_nft_script(script: &str) -> Result<String> {
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(Error::Firewall(format!("nft script failed: {}", stderr)));
+        return Err(Error::Firewall(format!(
+            "nft script failed: {}",
+            failure_reason(&output.status, &stderr)
+        )));
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
@@ -1780,6 +1854,98 @@ mod render_contract_tests {
             l.postrouting[0].ends_with("oifname \"eth0\" counter masquerade comment \"hello #n1\""),
             "{}",
             l.postrouting[0]
+        );
+    }
+
+    // --- nft and a stop of the service (CI web-stop lane runs 72099, 74703) ---
+
+    fn stand_in(dir: &std::path::Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("nft");
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        *TEST_NFT.lock().unwrap() = Some(p);
+    }
+
+    /// one test at a time owns the stand-in
+    static NFT_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_stop_that_signals_the_running_nft_does_not_cut_the_change() {
+        let _s = NFT_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("pid");
+        let done = dir.path().join("committed");
+        // reads the script, is "busy" for a moment (the kernel transaction), then commits
+        stand_in(
+            dir.path(),
+            &format!(
+                "echo $$ > {pid}; cat >/dev/null; sleep 1; echo committed > {done}",
+                pid = pidfile.display(),
+                done = done.display()
+            ),
+        );
+        let t = std::thread::spawn(|| execute_nft_script("add table inet x\n"));
+        // the moment, on purpose: nft is running; what systemd's default stop does to it
+        let mut pid = None;
+        for _ in 0..200 {
+            if let Ok(s) = std::fs::read_to_string(&pidfile) {
+                if let Ok(n) = s.trim().parse::<i32>() {
+                    pid = Some(n);
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let pid = pid.expect("the stand-in nft started");
+        nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(pid),
+            nix::sys::signal::Signal::SIGTERM,
+        )
+        .unwrap();
+        let r = t.join().unwrap();
+        *TEST_NFT.lock().unwrap() = None;
+        assert!(
+            r.is_ok(),
+            "nft must finish the change it was running: {r:?}"
+        );
+        assert!(done.exists(), "the change was committed");
+    }
+
+    #[test]
+    fn an_nft_ended_by_a_signal_says_so() {
+        let _s = NFT_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        stand_in(dir.path(), "cat >/dev/null; kill -KILL $$");
+        let e = execute_nft_script("add table inet x\n")
+            .unwrap_err()
+            .to_string();
+        let c = execute_nft_command(&["list", "ruleset"])
+            .unwrap_err()
+            .to_string();
+        *TEST_NFT.lock().unwrap() = None;
+        for m in [e, c] {
+            assert!(m.contains("signal 9 (SIGKILL)"), "{m}");
+            assert!(!m.trim_end().ends_with(':'), "an empty reason: {m}");
+        }
+    }
+
+    #[test]
+    fn an_nft_that_fails_silently_still_gives_its_exit_code() {
+        let _s = NFT_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        stand_in(dir.path(), "cat >/dev/null; exit 3");
+        let e = execute_nft_script("x\n").unwrap_err().to_string();
+        stand_in(
+            dir.path(),
+            "cat >/dev/null; echo 'Error: bad rule' >&2; exit 1",
+        );
+        let e2 = execute_nft_script("x\n").unwrap_err().to_string();
+        *TEST_NFT.lock().unwrap() = None;
+        assert!(e.contains("exited with code 3"), "{e}");
+        assert!(
+            e2.contains("Error: bad rule") && !e2.contains("code"),
+            "{e2}"
         );
     }
 }
