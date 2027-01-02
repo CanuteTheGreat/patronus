@@ -193,6 +193,15 @@ def main():
             newest_all = newest if newest_all is None or vkey(newest) > vkey(newest_all) else newest_all
             ends = {}
             installs = [v for v in vs if kind_of(v) != "stable" or a.release_images]
+            if not installs:
+                # main's own tree carries the release and the live ebuild only, the daily builds live in the published overlay (76024)
+                # (main's tree = OVERLAY/gentoo/...). The published overlay without any is a fault: no installed machine would get an update.
+                if os.path.isdir(os.path.join(a.overlay, "gentoo", PKG)):
+                    print(f"NOTE {label}: main's own tree lists no build a published image carries: nothing to check here")
+                else:
+                    bad += 1
+                    print(f"FAIL RELEASE ALARM: {label}: the published overlay offers no daily build at all")
+                continue
             if a.allow_old_cli and installs and "Newer:" not in rig.offered(installs[0])[1]:
                 print(f"NOTE {label}: this patronus-cli does not have the default-install rule yet (an older payload): not checked")
                 continue
@@ -223,6 +232,9 @@ def main():
            "default_install_gets": overall_worst, "alarms": bad, "machines": rows, "embedded_note": emb_note}
     if a.report:
         json.dump(rep, open(a.report, "w"), indent=1)
+    if not bad and not checked:
+        print("NOTE nothing was checked")
+        return 0
     if bad:
         print(f"FAIL: {bad} of {checked} installed builds are left behind by the default settings")
         return 1
