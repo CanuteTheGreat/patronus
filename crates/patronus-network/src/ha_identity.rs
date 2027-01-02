@@ -72,8 +72,12 @@ pub const HOLD_FILE: &str = "/run/patronus/ha-hold";
 /// `1` while this member is a confirmed owner (written by the notify script with the role). A paused member that was an owner is the
 /// business of the gate and the announcer (its peer may really have taken over); only a paused BACKUP is held.
 pub const OWNER_FILE: &str = "/run/patronus/ha-owner";
-/// A supervisor tick (50 ms) that comes later than this means the member was frozen or starved (a VM pause, SIGSTOP, a stall).
-pub const PAUSE_GAP_MS: u64 = 250;
+/// A supervisor tick (50 ms) that comes this much later than planned means the member was frozen or starved (a VM pause, SIGSTOP, a stall).
+/// It must catch every freeze after which keepalived's master-down timer can fire: the last advert it read is up to one advert interval
+/// old (100 ms), the timer is 3 adverts + skew (0.36 s at priority 100), and the receive path stays blocked a few ms after the wake-up,
+/// so a freeze of about 0.2 s is enough (a lane run with a 0.2 s freeze stole the address while the old 250 ms margin, a 0.3 s gap,
+/// did not hold it). A false alarm only holds a BACKUP in FAULT for [`AWAKE_SETTLE_MS`].
+pub const PAUSE_GAP_MS: u64 = 60;
 /// After a pause a BACKUP is held (FAULT) and unconfirmed for this long: longer than a master-down interval at the default 100 ms advert (0.35 s),
 /// so the live owner's adverts are heard before the member may speak again.
 pub const AWAKE_SETTLE_MS: u64 = 600;
@@ -2111,13 +2115,17 @@ mod tests {
         let mut w = PauseWatch::new(t0);
         assert!(w.tick(t0 + ms(52), 50).is_none(), "a normal tick");
         assert!(
-            w.tick(t0 + ms(52 + 120), 50).is_none(),
+            w.tick(t0 + ms(52 + 95), 50).is_none(),
             "a slow tick is not a pause"
         );
-        let g = w.tick(t0 + ms(52 + 120 + 410), 50).expect("0.41 s frozen");
+        let g = w.tick(t0 + ms(52 + 95 + 410), 50).expect("0.41 s frozen");
         assert_eq!(g.as_millis(), 410);
+        let g = w
+            .tick(t0 + ms(52 + 95 + 410 + 200), 50)
+            .expect("a 0.2 s freeze (keepalived's master-down timer can fire after it)");
+        assert_eq!(g.as_millis(), 200);
         assert!(
-            w.tick(t0 + ms(52 + 120 + 410 + 50), 50).is_none(),
+            w.tick(t0 + ms(52 + 95 + 410 + 200 + 50), 50).is_none(),
             "back to normal"
         );
     }
