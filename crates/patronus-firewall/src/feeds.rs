@@ -830,7 +830,12 @@ impl Fetcher for CurlFetcher {
                 "--max-time",
                 "300",
                 "--connect-timeout",
-                "20",
+                "10",
+                // a link that stalls after it connected: give up when it moves under 1 kB/s for 30 s
+                "--speed-limit",
+                "1000",
+                "--speed-time",
+                "30",
                 "--max-filesize",
                 &max_bytes.to_string(),
                 "-A",
