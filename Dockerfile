@@ -92,8 +92,9 @@ RUN emerge --verbose --autounmask-write --onlydeps net-firewall/patronus && \
 COPY gentoo /var/db/repos/patronus-overlay
 RUN chmod -R a+rX /var/db/repos/patronus-overlay
 
-COPY . /usr/src/patronus
-RUN cd /usr/src/patronus && cargo vendor /var/cache/distfiles/patronus-vendor 2>&1 | tail -5 || true
+# (No `COPY . /usr/src/patronus` + `cargo vendor` any more: nothing read /usr/src/patronus or /var/cache/distfiles/patronus-vendor,
+# the ebuild fetches the commit itself (git-r3) and vendors its own crates. They cost 13 to 50 s of `cargo vendor` per run and a
+# source + vendor layer the image export had to write; the build context is now only gentoo/.)
 
 # The live (9999) ebuild is git-r3: it clones EGIT_REPO_URI, so without an override this image builds
 # whatever the remote's default branch HEAD is, NOT the commit under test. (The earlier

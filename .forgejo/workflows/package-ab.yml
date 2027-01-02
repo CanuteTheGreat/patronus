@@ -1,16 +1,16 @@
 name: Package A/B (same commit, old ebuild vs this tree's ebuild)
 
 # Manual proof that a change to the ebuild, Dockerfile flags or cargo setup leaves the package users get unchanged: the same commit is
-# emerged twice in one docker build (ci/image-ops/Dockerfile.ab) - once with the ebuild of the ref `old_ref` (default main), once with this
+# emerged twice in one docker build (ci/image-ops/Dockerfile.ab) - once with the ebuild of the ref `old_ref` (default: the merge-base with main), once with this
 # tree's ebuild and the quiet-cargo make.conf - and every file, link and directory of net-firewall/patronus (path + sha256) is compared.
 # Red = the package differs. One job of the size of one Gentoo Docker Build x2; never scheduled.
 on:
   workflow_dispatch:
     inputs:
       old_ref:
-        description: "git ref whose ebuild is the 'before' (default main)"
+        description: "git ref whose gentoo/ is the 'before' (default: the merge-base of this branch with main, so only this branch's own changes differ)"
         required: false
-        default: main
+        default: ""
 
 concurrency:
   group: patronus-package-ab
@@ -33,19 +33,21 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/ci/job-stall-guard.sh" start
       - name: Build both packages and compare
         env:
-          OLD_REF: ${{ github.event.inputs.old_ref || 'main' }}
+          OLD_REF: ${{ github.event.inputs.old_ref }}
         run: |
           set -eu
           # the "before" overlay = gentoo/ of OLD_REF; the commit both stages build = the head of OLD_REF (same source in both)
+          git fetch -q origin main
+          if [ -z "${OLD_REF}" ]; then SRC_SHA=$(git merge-base origin/main HEAD); else SRC_SHA=$(git rev-parse "origin/${OLD_REF}" 2>/dev/null || git rev-parse "${OLD_REF}"); fi
+          echo "before = gentoo/ of ${SRC_SHA}; both stages build that commit"
           mkdir -p ab-old
-          git archive "origin/${OLD_REF}" gentoo | tar -x -C ab-old
-          SRC_SHA=$(git rev-parse "origin/${OLD_REF}")
+          git archive "${SRC_SHA}" gentoo | tar -x -C ab-old
           BASE=git.canutethegreat.com/canutethegreat/patronus-ci-base:latest
           docker pull "$BASE"
           USE_ALL="web cli api dashboard nftables dhcp dns unbound ntp vpn wireguard openvpn ipsec multiwan monitoring prometheus captive-portal vlan qos backup reverse-proxy kea-ddns systemd"
           docker build --progress=plain -f ci/image-ops/Dockerfile.ab --target new \
             --build-arg CI_BASE_IMAGE="$BASE" --build-arg USE_ALL="$USE_ALL" \
-            --build-arg PATRONUS_COMMIT="$SRC_SHA" --build-arg PATRONUS_BRANCH="${OLD_REF}" --build-arg PARALLEL_MIN_KB="${PARALLEL_MIN_KB:-8000000}" \
+            --build-arg PATRONUS_COMMIT="$SRC_SHA" --build-arg PATRONUS_BRANCH="main" --build-arg PARALLEL_MIN_KB="${PARALLEL_MIN_KB:-8000000}" \
             -t patronus/ab:${{ github.run_id }} . 2>&1 | tee /tmp/ab.log
           rc=${PIPESTATUS[0]}
           grep -E 'PACKAGE-SAME|PACKAGE-DIFFERENT|old build:|^#[0-9]+ [0-9.]+ [0-9a-f]{64}  /usr/bin|^#[0-9]+ [0-9.]+ [0-7]{3,4} [a-z]+:[a-z]+ /usr/bin|MemAvailable|binaries: |memory.peak' /tmp/ab.log | sed -E 's/\x1b\[[0-9;]*m//g' || true
