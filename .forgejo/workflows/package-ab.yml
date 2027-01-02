@@ -36,17 +36,19 @@ jobs:
           OLD_REF: ${{ github.event.inputs.old_ref || 'main' }}
         run: |
           set -eu
-          git show "origin/${OLD_REF}:gentoo/net-firewall/patronus/patronus-9999.ebuild" > ci/image-ops/ab-old.ebuild 2>/dev/null \
-            || git show "${OLD_REF}:gentoo/net-firewall/patronus/patronus-9999.ebuild" > ci/image-ops/ab-old.ebuild
+          # the "before" overlay = gentoo/ of OLD_REF; the commit both stages build = the head of OLD_REF (same source in both)
+          mkdir -p ab-old
+          git archive "origin/${OLD_REF}" gentoo | tar -x -C ab-old
+          SRC_SHA=$(git rev-parse "origin/${OLD_REF}")
           BASE=git.canutethegreat.com/canutethegreat/patronus-ci-base:latest
           docker pull "$BASE"
           USE_ALL="web cli api dashboard nftables dhcp dns unbound ntp vpn wireguard openvpn ipsec multiwan monitoring prometheus captive-portal vlan qos backup reverse-proxy kea-ddns systemd"
           docker build --progress=plain -f ci/image-ops/Dockerfile.ab --target new \
             --build-arg CI_BASE_IMAGE="$BASE" --build-arg USE_ALL="$USE_ALL" \
-            --build-arg PATRONUS_COMMIT="${{ github.sha }}" --build-arg PATRONUS_BRANCH="${{ github.ref_name }}" \
+            --build-arg PATRONUS_COMMIT="$SRC_SHA" --build-arg PATRONUS_BRANCH="${OLD_REF}" --build-arg PARALLEL_MIN_KB="${PARALLEL_MIN_KB:-8000000}" \
             -t patronus/ab:${{ github.run_id }} . 2>&1 | tee /tmp/ab.log
           rc=${PIPESTATUS[0]}
-          grep -E 'PACKAGE-SAME|PACKAGE-DIFFERENT|old build:|^#[0-9]+ [0-9.]+ [0-9a-f]{64}  /usr/bin' /tmp/ab.log || true
+          grep -E 'PACKAGE-SAME|PACKAGE-DIFFERENT|old build:|^#[0-9]+ [0-9.]+ [0-9a-f]{64}  /usr/bin|^#[0-9]+ [0-9.]+ [0-7]{3,4} [a-z]+:[a-z]+ /usr/bin|MemAvailable|binaries: |memory.peak' /tmp/ab.log | sed -E 's/\x1b\[[0-9;]*m//g' || true
           python3 ci/image-ops/build_report.py /tmp/ab.log || true
           exit "$rc"
       - name: Remove this run's image

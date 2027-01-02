@@ -346,7 +346,40 @@ src_compile() {
 	einfo "src_compile: nothing to build here, src_install builds each installed binary once (cargo install)"
 }
 
+# The three installed binaries (patronus-cli, patronus-web, patronus-dashboard) are built by three independent `cargo install`
+# runs, each ending in one single-threaded fat-LTO rustc (measured run 75236: 10.4, 9.0 and 3.8 min of 13.6, 10.6 and 6.8 min,
+# one after the other = 31 min). They share nothing, so they can run side by side: each one into its own --root, then the
+# binary is installed with dobin. Same command line, same flags, same features per crate, so the same binaries
+# (.forgejo/workflows/package-ab.yml compares every installed file). Side by side needs memory for three LTO links: when
+# the build host has less than PATRONUS_PARALLEL_MIN_KB (default 12 GB) available, or PATRONUS_SERIAL_INSTALL is set, the
+# installs run one after the other exactly as before.
+_patronus_parallel_install() {
+	[[ -n ${PATRONUS_SERIAL_INSTALL} ]] && return 1
+	local avail_kb
+	avail_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null)
+	einfo "MemAvailable ${avail_kb:-unknown} kB, side by side needs ${PATRONUS_PARALLEL_MIN_KB:-12000000} kB"
+	[[ ${avail_kb:-0} -ge ${PATRONUS_PARALLEL_MIN_KB:-12000000} ]]
+}
+
+# _patronus_cargo_bg NAME CMD...: run CMD (a cargo install into its own root) in the background, every output line prefixed [NAME]
+_patronus_cargo_bg() {
+	local name=${1} ; shift
+	einfo "[${name}] ${*}"
+	{ cargo_env "${@}"; } > >(sed -u "s/^/[${name}] /") 2>&1 &
+	_PATRONUS_BG_PIDS[${name}]=$!
+}
+
+# _patronus_cargo_wait NAME: wait for that install, die when it failed, then install its binary
+_patronus_cargo_wait() {
+	local name=${1}
+	wait "${_PATRONUS_BG_PIDS[${name}]}" || die "cargo install (${name}) failed"
+	dobin "${T}/root-${name}/bin/${name}"
+}
+
 src_install() {
+	local parallel= ; declare -A _PATRONUS_BG_PIDS
+	_patronus_parallel_install && parallel=yes
+	einfo "binaries: $([[ ${parallel} ]] && echo 'three cargo installs side by side' || echo 'cargo installs one after the other')"
 	# the release file (every tier has /etc/patronus-release): what this install is. Commit and time come from the git
 	# checkout (src_compile), so a rebuild of the same commit is identical.
 	{
@@ -388,7 +421,14 @@ src_install() {
 	# Fix: pass `--path ./crates/patronus-cli` directly as an argument to
 	# cargo_src_install, which is the real, eclass-documented way to
 	# override the install path in a workspace.
-	cargo_src_install --path ./crates/patronus-cli
+	if [[ ${parallel} ]]; then
+		# what cargo_src_install runs, with the install root of this one binary
+		set -- "${CARGO}" install --path ./crates/patronus-cli --root "${T}/root-patronus-cli" \
+			${GIT_CRATES[@]:+--frozen} $(usex debug --debug "") ${ECARGO_ARGS[@]}
+		_patronus_cargo_bg patronus-cli "${@}"
+	else
+		cargo_src_install --path ./crates/patronus-cli
+	fi
 	# The binary is named patronus-cli, but every init script/unit, the docs
 	# and the elog text call it `patronus` -- which was never installed, so
 	# patronus-firewall (and the old patronus-web unit) could not start.
@@ -475,16 +515,21 @@ src_install() {
 		# TLS backend and the live threat-feed / journald readers are optional web features now (the router tier
 		# builds without them); the Gentoo build keeps all three
 		webfeatures+=( tls-rustls threat-feeds journal certs )
+		local instroot="${ED}/usr"; [[ ${parallel} ]] && instroot="${T}/root-patronus-web"
 		set -- "${CARGO}" install --path ./crates/patronus-web \
-			--root "${ED}/usr" \
+			--root "${instroot}" \
 			${GIT_CRATES[@]:+--frozen} \
 			--no-default-features \
 			--features "${webfeatures[*]}" \
 			$(usex debug --debug "")
-		einfo "${@}"
-		cargo_env "${@}" || die "cargo install (patronus-web) failed"
-		rm -f "${ED}/usr/.crates.toml" || die
-		rm -f "${ED}/usr/.crates2.json" || die
+		if [[ ${parallel} ]]; then
+			_patronus_cargo_bg patronus-web "${@}"
+		else
+			einfo "${@}"
+			cargo_env "${@}" || die "cargo install (patronus-web) failed"
+			rm -f "${ED}/usr/.crates.toml" || die
+			rm -f "${ED}/usr/.crates2.json" || die
+		fi
 	fi
 
 	# USE=dashboard: the multi-site SD-WAN enterprise dashboard
@@ -494,18 +539,31 @@ src_install() {
 	# --features list and die with "does not contain these features") --
 	# call cargo via cargo_env directly.
 	if use dashboard; then
+		local instroot="${ED}/usr"; [[ ${parallel} ]] && instroot="${T}/root-patronus-dashboard"
 		set -- "${CARGO}" install --path ./crates/patronus-dashboard \
-			--root "${ED}/usr" \
+			--root "${instroot}" \
 			${GIT_CRATES[@]:+--frozen} \
 			$(usex debug --debug "")
-		einfo "${@}"
-		cargo_env "${@}" || die "cargo install (patronus-dashboard) failed"
-		rm -f "${ED}/usr/.crates.toml" || die
-		rm -f "${ED}/usr/.crates2.json" || die
+		if [[ ${parallel} ]]; then
+			_patronus_cargo_bg patronus-dashboard "${@}"
+		else
+			einfo "${@}"
+			cargo_env "${@}" || die "cargo install (patronus-dashboard) failed"
+			rm -f "${ED}/usr/.crates.toml" || die
+			rm -f "${ED}/usr/.crates2.json" || die
+		fi
 		keepdir /var/lib/patronus/dashboard
 		fowners patronus:patronus /var/lib/patronus/dashboard
 		fperms 0750 /var/lib/patronus/dashboard
 	fi
+
+	if [[ ${parallel} ]]; then
+		# the binaries land in /usr/bin as cargo install put them there (0755, root); nothing else differs
+		_patronus_cargo_wait patronus-cli
+		use web && _patronus_cargo_wait patronus-web
+		use dashboard && _patronus_cargo_wait patronus-dashboard
+	fi
+	[[ -r /sys/fs/cgroup/memory.peak ]] && einfo "build container memory.peak so far: $(( $(</sys/fs/cgroup/memory.peak) / 1048576 )) MiB"
 
 	# Install init scripts based on USE flags
 	if use systemd; then

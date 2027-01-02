@@ -8,8 +8,7 @@ ARG USE_ALL
 ARG PATRONUS_COMMIT
 ARG PATRONUS_BRANCH
 RUN echo 'FEATURES="${FEATURES} -sandbox -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox"' >> /etc/portage/make.conf
-COPY gentoo /var/db/repos/patronus-overlay
-COPY ci/image-ops/ab-old.ebuild /var/db/repos/patronus-overlay/net-firewall/patronus/patronus-9999.ebuild
+COPY ab-old/gentoo /var/db/repos/patronus-overlay
 RUN chmod -R a+rX /var/db/repos/patronus-overlay && mkdir -p /etc/portage/repos.conf && \
     printf '[patronus]\nlocation = /var/db/repos/patronus-overlay\npriority = 50\n' > /etc/portage/repos.conf/patronus-overlay.conf && \
     echo "net-firewall/patronus ${USE_ALL} -openrc" > /etc/portage/package.use/patronus-docker-build && \
@@ -18,7 +17,7 @@ RUN chmod -R a+rX /var/db/repos/patronus-overlay && mkdir -p /etc/portage/repos.
 ENV EGIT_OVERRIDE_COMMIT_CANUTETHEGREAT_PATRONUS=${PATRONUS_COMMIT} EGIT_OVERRIDE_BRANCH_CANUTETHEGREAT_PATRONUS=${PATRONUS_BRANCH}
 RUN date -u +%T > /ab.start && emerge --verbose --nodeps --oneshot =net-firewall/patronus-9999 && date -u +%T > /ab.end
 RUN for c in /var/db/pkg/net-firewall/patronus-9999/CONTENTS; do awk '$1=="obj"{print $3"  "$2} $1=="sym"{print "sym "$2" "$4} $1=="dir"{print "dir "$2}' "$c"; done | sort -k2 > /ab.files; \
-    for b in patronus-cli patronus-web patronus-dashboard; do sha256sum /usr/bin/$b; done > /ab.bins; wc -l /ab.files
+    for b in patronus-cli patronus-web patronus-dashboard; do sha256sum /usr/bin/$b; stat -c '%a %U:%G %n' /usr/bin/$b; done > /ab.bins; wc -l /ab.files
 
 FROM ${CI_BASE_IMAGE} AS new
 ARG USE_ALL
@@ -26,6 +25,8 @@ ARG PATRONUS_COMMIT
 ARG PATRONUS_BRANCH
 RUN echo 'FEATURES="${FEATURES} -sandbox -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox"' >> /etc/portage/make.conf
 RUN echo 'CARGO_TERM_VERBOSE=false' >> /etc/portage/make.conf && echo 'CARGO_TERM_PROGRESS_WHEN=never' >> /etc/portage/make.conf
+ARG PARALLEL_MIN_KB=12000000
+RUN echo "PATRONUS_PARALLEL_MIN_KB=${PARALLEL_MIN_KB}" >> /etc/portage/make.conf
 COPY gentoo /var/db/repos/patronus-overlay
 RUN chmod -R a+rX /var/db/repos/patronus-overlay && mkdir -p /etc/portage/repos.conf && \
     printf '[patronus]\nlocation = /var/db/repos/patronus-overlay\npriority = 50\n' > /etc/portage/repos.conf/patronus-overlay.conf && \
@@ -39,7 +40,7 @@ COPY --from=old /ab.start /ab.old.start
 COPY --from=old /ab.end /ab.old.end
 RUN date -u +%T > /ab.start && emerge --verbose --nodeps --oneshot =net-firewall/patronus-9999 && date -u +%T > /ab.end
 RUN for c in /var/db/pkg/net-firewall/patronus-9999/CONTENTS; do awk '$1=="obj"{print $3"  "$2} $1=="sym"{print "sym "$2" "$4} $1=="dir"{print "dir "$2}' "$c"; done | sort -k2 > /ab.files; \
-    for b in patronus-cli patronus-web patronus-dashboard; do sha256sum /usr/bin/$b; done > /ab.bins; \
+    for b in patronus-cli patronus-web patronus-dashboard; do sha256sum /usr/bin/$b; stat -c '%a %U:%G %n' /usr/bin/$b; done > /ab.bins; \
     echo "old build: $(cat /ab.old.start) - $(cat /ab.old.end) UTC; new build: $(cat /ab.start) - $(cat /ab.end) UTC"; \
     echo "--- binaries old / new"; cat /ab.old.bins /ab.bins; \
-    if diff -u /ab.old.files /ab.files; then echo "PACKAGE-SAME: $(wc -l < /ab.files) entries, every file, link and directory identical"; else echo "PACKAGE-DIFFERENT"; exit 1; fi
+    if diff -u /ab.old.files /ab.files && diff -u /ab.old.bins /ab.bins; then echo "PACKAGE-SAME: $(wc -l < /ab.files) entries (path + sha256 of every file, links, directories) and mode/owner of the three binaries identical"; else echo "PACKAGE-DIFFERENT"; exit 1; fi
