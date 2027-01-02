@@ -38,6 +38,7 @@
   "lane-f-ipsec-rw.sh": 38,
   "lane-f-relay-cgnat.sh": 48,
   "lane-f-wireguard.sh": 19,
+  "lane-g-ha-sigstop.sh": 190,
   "lane-g-ha-wan.sh": 21,
   "lane-h-apikeys.sh": 60,
   "lane-h-diag.sh": 24,
