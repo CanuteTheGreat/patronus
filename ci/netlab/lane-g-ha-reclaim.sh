@@ -6,7 +6,7 @@
 # entries expired (17 s and more). The shipped supervisor now announces again when another speaker uses the virtual MACs.
 #   control: without the supervisor some of the stalls leave the gateway silent for more than 3 s (the bug is real here)
 #   fix:     with the supervisor no stall does, the silence stays at design 5.2 (2 s) and below
-# Real keepalived, real radvd (RAs every 200 to 600 ms so that they do not heal it by accident), a kernel client, namespaces.
+# (The control forces the bad order; see run_trials.) Real keepalived, real radvd (RAs every 200 to 600 ms so that they do not heal it by accident), a kernel client, namespaces.
 set -euo pipefail
 if [[ ${1:-} != inside ]]; then
     exec unshare --mount --net --pid --fork --mount-proc bash "$0" inside
