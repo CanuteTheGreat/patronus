@@ -205,7 +205,7 @@ async fn remote_copies_are_the_same_on_both_sides() {
 /// asks for the same confirmation. These apply for real, so only in a container.
 #[tokio::test]
 async fn restore_and_factory_reset_from_the_command_line() {
-    if !common::in_container() {
+    if !common::can_change_the_firewall() {
         eprintln!("skipped: the command line applies for real; runs in a container (or PATRONUS_TRUTHFUL_HOST_OK=1)");
         return;
     }
