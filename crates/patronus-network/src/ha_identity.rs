@@ -1028,6 +1028,12 @@ fn holds_identity(vrid: u8) -> bool {
     })
 }
 
+/// After a freeze: hold this member in FAULT unless it was the MASTER before the freeze (`was_owner`, read at the last tick before the gap)
+/// or the hold is already on. A member that was a BACKUP before the freeze is held even if keepalived has promoted it since.
+pub fn pause_needs_hold(was_owner: bool, already_held: bool) -> bool {
+    !was_owner && !already_held
+}
+
 /// The supervisor loop: 50 ms ticks, never returns.
 pub fn supervise(vrid: u8, main_pid: &str, vrrp_pid_cfg: &str) -> ! {
     let mut s = Supervisor::default();
@@ -1040,13 +1046,17 @@ pub fn supervise(vrid: u8, main_pid: &str, vrrp_pid_cfg: &str) -> ! {
     // a role it took is released at once (priority 0 advert), the live owner takes it again, and the member listens before it may speak.
     let adir = std::path::Path::new(GATE_CTL);
     let mut held_from: Option<std::time::Instant> = None;
+    let mut was_owner = false;
     loop {
         let now = std::time::Instant::now();
+        // the role as of the LAST tick, before any freeze: after a freeze keepalived may already have promoted this member on its expired
+        // timer and the notify script set OWNER_FILE to 1 before this tick runs (measured: 0.45 s freeze, notify 24 ms after the thaw,
+        // the supervisor tick came later and read "owner"), so the flag read now says nothing about what the member was before the pause.
+        let owner_now = std::fs::read_to_string(OWNER_FILE)
+            .map(|t| t.trim() == "1")
+            .unwrap_or(false);
         if let Some(gap) = pause.tick(now, 50) {
-            let owner = std::fs::read_to_string(OWNER_FILE)
-                .map(|t| t.trim() == "1")
-                .unwrap_or(false);
-            if !owner && held_from.is_none() {
+            if pause_needs_hold(was_owner, held_from.is_some()) {
                 write_flag(HOLD_FILE, true);
                 crate::ha_awake::mark_unconfirmed_after_gap(adir, "election-gap");
                 held_from = Some(now);
@@ -1057,6 +1067,7 @@ pub fn supervise(vrid: u8, main_pid: &str, vrrp_pid_cfg: &str) -> ! {
                 );
             }
         }
+        was_owner = owner_now && held_from.is_none();
         if let Some(t) = held_from {
             if now.duration_since(t).as_millis() as u64 >= AWAKE_SETTLE_MS {
                 write_flag(HOLD_FILE, false);
@@ -2106,6 +2117,14 @@ mod tests {
         let wait = n.find("awake-settled").unwrap();
         assert!(wait < n.find("ctresync master").unwrap());
         assert!(wait < n.find("GATE=").unwrap());
+    }
+
+    #[test]
+    fn a_backup_promoted_by_its_own_timer_during_a_freeze_is_still_held() {
+        // the role before the freeze decides, not the flag after it (the notify script sets it to 1 when keepalived promotes the member)
+        assert!(pause_needs_hold(false, false));
+        assert!(!pause_needs_hold(true, false));
+        assert!(!pause_needs_hold(false, true));
     }
 
     #[test]
