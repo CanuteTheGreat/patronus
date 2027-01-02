@@ -23,6 +23,12 @@ def one(combo, sc, out):
         box.start_disk(); box.start_vm()
         assert box.wait_ssh(), "baseline did not boot"
         time.sleep(45); r.put_scripts(box)
+        # The guest's own hourly trigger (patronus-autoupdate.timer, 10 min after a boot, then every hour) updates inside the update window (default 03:00-05:00 by
+        # the guest's clock) from the channel of the baseline, i.e. to Y: run 75078 (2027-01-02, the scenarios started while the guest clock was in the window) had
+        # never-boots start from Y, roll back to Y and wait the 3 hours for an X that cannot come. Moved to 12 hours away from the guest clock; the update below is `--now`.
+        box.ssh("h=$(( (10#$(date +%H) + 12) % 24 )); s=$(printf %02d:00 $h); e=$(printf %02d:00 $(( (h + 1) % 24 ))); "
+                "for kv in update.window_start=$s update.window_end=$e; do sqlite3 -cmd '.timeout 30000' /var/lib/patronus/config.db "
+                "\"INSERT INTO system_config (key,value,updated_at) VALUES ('${kv%%=*}','${kv#*=}',strftime('%s','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value\"; done", timeout=60)
         ok0, fp = r.settled(box)
         res["baseline_ok"] = ok0 and r.version_of(fp) == X
         # the bad versions only misbehave in the first 5 minutes after a start (a boot-only fault): the update itself runs later
