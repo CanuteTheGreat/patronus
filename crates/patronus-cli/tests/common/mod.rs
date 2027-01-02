@@ -168,10 +168,16 @@ impl Both {
 
     /// The real binary on the same database: (success, stdout + stderr without log lines).
     pub fn cli(&self, args: &[&str]) -> (bool, String) {
+        self.cli_env(args, &[])
+    }
+
+    /// The same with extra environment variables (`PATH` without the system tools, to see a failed apply).
+    pub fn cli_env(&self, args: &[&str], env: &[(&str, &str)]) -> (bool, String) {
         let out = Command::new(BIN)
             .arg("--db")
             .arg(&self.db)
             .args(args)
+            .envs(env.iter().copied())
             .env("PATRONUS_STORE_LOCK_WAIT_SECS", "30")
             .env("RUST_LOG", "error")
             .env("NO_COLOR", "1")
