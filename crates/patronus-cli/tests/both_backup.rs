@@ -205,7 +205,7 @@ async fn remote_copies_are_the_same_on_both_sides() {
 /// asks for the same confirmation. These apply for real, so only in a container.
 #[tokio::test]
 async fn restore_and_factory_reset_from_the_command_line() {
-    if !common::can_change_the_firewall() {
+    if !common::in_container() {
         eprintln!("skipped: the command line applies for real; runs in a container (or PATRONUS_TRUTHFUL_HOST_OK=1)");
         return;
     }
@@ -227,6 +227,24 @@ async fn restore_and_factory_reset_from_the_command_line() {
     let (ok, out) = t.cli(&["backup", "restore", &name]);
     if !ok && out.contains("Read-only file system") {
         eprintln!("skipped: this container may not write sysctls (run with --security-opt systempaths=unconfined): {out}");
+        return;
+    }
+    if !ok && out.contains("was undone because it could not be applied") {
+        // A machine that cannot apply the restored settings for real (a CI runner image without ip(8), a container
+        // without NET_ADMIN): the command must say so, name the cause, and leave the settings as they were.
+        assert!(out.contains(&name) || out.contains("restore of"), "{out}");
+        assert_eq!(
+            t.state
+                .config_store
+                .get_setting("ui.default")
+                .await
+                .unwrap(),
+            "v2",
+            "a restore that says it was undone must not have changed anything: {out}"
+        );
+        let (ok, out) = t.cli(&["factory-reset", "--confirm", "no"]);
+        assert!(!ok && out.contains("type RESET to confirm"), "{out}");
+        eprintln!("restore refused and undone, as it says: {out}");
         return;
     }
     assert!(ok && out.contains(&format!("Restored {name}")), "{out}");
@@ -253,4 +271,50 @@ async fn restore_and_factory_reset_from_the_command_line() {
     assert!(ok && out.contains("Factory reset done"), "{out}");
     let (_, list) = t.page(Method::GET, "/api/system/backups", None).await;
     assert!(names(&list).len() >= 2, "the reset kept a backup: {list}");
+}
+
+/// A restore that cannot be applied (here: the system tools `ip` and `nft` are not found) must say so, name the
+/// cause, exit with an error, and leave the settings as they were. This is what a machine without `ip(8)` or
+/// without the right to load a ruleset shows, so the real restore test above cannot depend on luck.
+#[tokio::test]
+async fn a_restore_that_cannot_be_applied_is_undone_and_says_so() {
+    let t = Both::new().await;
+    // an interface with a role, so that applying the configuration needs `ip`
+    t.state
+        .config_store
+        .set_interface_role("eth0", Some("lan"))
+        .await
+        .unwrap();
+    t.state
+        .config_store
+        .set_setting("ui.default", "v1")
+        .await
+        .unwrap();
+    let (ok, out) = t.cli(&["backup", "create"]);
+    assert!(ok, "{out}");
+    let name = out
+        .trim()
+        .strip_prefix("Backup made: ")
+        .unwrap()
+        .to_string();
+    t.state
+        .config_store
+        .set_setting("ui.default", "v2")
+        .await
+        .unwrap();
+    let (ok, out) = t.cli_env(&["backup", "restore", &name], &[("PATH", "/nonexistent")]);
+    assert!(!ok, "a restore that could not be applied must fail: {out}");
+    assert!(
+        out.contains("was undone because it could not be applied"),
+        "the command says why: {out}"
+    );
+    assert_eq!(
+        t.state
+            .config_store
+            .get_setting("ui.default")
+            .await
+            .unwrap(),
+        "v2",
+        "undone means nothing changed: {out}"
+    );
 }
